@@ -1,0 +1,1 @@
+-- Seed data goes here. It runs after every deploy, so keep it re-runnable (MERGE / IF NOT EXISTS).

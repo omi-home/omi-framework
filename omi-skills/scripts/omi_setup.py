@@ -2,11 +2,14 @@
 
 python omi_setup.py detect    [--root DIR] [--json] [--write]
 python omi_setup.py isolation [--root DIR] [--json] [--apply ID ...]
+python omi_setup.py scaffold  [--root DIR] --app PATH --stack S [--name N] [--database D]
 
 detect:    finds apps, stacks, databases, migrations folders and verify commands; prints
            the proposed .omi-skills.json (--write saves it if none exists yet).
 isolation: lists skills from other sources visible in the project, flags the ones that do
            an omi job, and with --apply turns them off in <root>/.claude/settings.json.
+scaffold:  copies templates/<stack>/ (database: templates/database/<engine>/) into the app,
+           naming {{name}} in the stack's casing; never overwrites a file.
 """
 import argparse
 import json
@@ -20,7 +23,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 from omi_check.config import CONFIG_NAME  # noqa: E402
-from omi_check.stacks import DEFAULT_MIGRATIONS  # noqa: E402
+from omi_check.stacks import DEFAULT_MIGRATIONS, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
 from omi_check.walk import IGNORED_DIRS  # noqa: E402
 
 SKIP_DIRS = IGNORED_DIRS | {".claude", ".idea", ".vscode"}
@@ -393,6 +396,40 @@ def apply_isolation(root: Path, ids: list[str]) -> list[str]:
 
 # ---------------------------------------------------------------- output
 
+TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
+NAME_CASE = {"go": to_kebab, "python": to_snake, "dotnet": to_pascal, "react": to_kebab, "nextjs": to_kebab,
+             "mssql": to_pascal, "postgres": to_snake}
+
+
+def _template_dir(stack: str, database: str | None) -> Path:
+    if stack not in STACKS:
+        raise ValueError(f"stack '{stack}' is not one of {', '.join(STACKS)}")
+    if stack != "database":
+        return TEMPLATES / stack
+    if database not in ("mssql", "postgres"):
+        raise ValueError("stack 'database' needs --database mssql or postgres")
+    return TEMPLATES / stack / database
+
+
+def scaffold(root: Path, app_path: str, stack: str, name: str | None = None,
+             database: str | None = None) -> list[str]:
+    """Copy the stack's skeleton into the app; return the project-relative paths created."""
+    source = _template_dir(stack, database)
+    app_path = app_path.replace("\\", "/").removeprefix("./").strip("/") or "."
+    app_dir = Path(root) / app_path
+    target = app_dir / "src" if stack == "nextjs" and (app_dir / "src" / "app").is_dir() else app_dir
+    rendered = NAME_CASE[database if stack == "database" else stack](name or app_dir.resolve().name)
+    created = []
+    for src in sorted(p for p in source.rglob("*") if p.is_file()):
+        dest = target / src.relative_to(source).as_posix().replace("{{name}}", rendered)
+        if dest.exists():
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(src.read_text(encoding="utf-8").replace("{{name}}", rendered), encoding="utf-8", newline="\n")
+        created.append(dest.relative_to(root).as_posix())
+    return created
+
+
 def _print_detect(result: dict) -> None:
     print(json.dumps(result["config"], indent=2, ensure_ascii=False))
     for n in result["notes"]:
@@ -421,14 +458,32 @@ def _print_isolation(result: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="omi-setup")
-    p.add_argument("command", choices=("detect", "isolation"))
+    p.add_argument("command", choices=("detect", "isolation", "scaffold"))
     p.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     p.add_argument("--json", action="store_true")
     p.add_argument("--write", action="store_true", help="detect: write .omi-skills.json if none exists")
     p.add_argument("--apply", nargs="+", metavar="ID", help="isolation: plugin ids or skill names to turn off")
+    p.add_argument("--app", help="scaffold: app path, relative to the root")
+    p.add_argument("--stack", help="scaffold: " + " | ".join(STACKS))
+    p.add_argument("--name", help="scaffold: name for {{name}} (default: the app folder's name)")
+    p.add_argument("--database", help="scaffold: mssql | postgres, for stack database")
     p.add_argument("--home", default=str(Path.home()), help=argparse.SUPPRESS)
     args = p.parse_args(argv)
     root = Path(args.root).resolve()  # project-scoped plugins are matched by absolute path
+
+    if args.command == "scaffold":
+        if not args.app or not args.stack:
+            p.error("scaffold needs --app and --stack")
+        try:
+            created = scaffold(root, args.app, args.stack, args.name, args.database)
+        except ValueError as e:
+            print(f"omi-setup: {e}", file=sys.stderr)
+            return 2
+        for path in created:
+            print(f"created {path}")
+        total = sum(1 for f in _template_dir(args.stack, args.database).rglob("*") if f.is_file())
+        print(f"omi-setup: {len(created)} created, {total - len(created)} already there")
+        return 0
 
     if args.command == "detect":
         result = detect(root)
