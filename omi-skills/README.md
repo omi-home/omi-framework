@@ -54,7 +54,7 @@ Both hooks do nothing in a project without `.omi-skills.json`.
 - `SessionStart`: prints `core/core.md` (≈ 400 tokens) with the project's stacks, verify commands and the omi-check command.
 - `Stop`: runs omi-check. New violations block the end of the turn once, with the list; the same set does not block again (the user decides), a changed set does. `mode: warn` only shows a message.
 
-Hooks call `python`; it must be on `PATH` (on macOS/Linux, a `python` that is Python 3.11+).
+Hooks run `python`, or `python3` where there is no `python` (macOS, most Linux); it must be Python 3.11+ on `PATH`.
 
 ## omi-check
 
