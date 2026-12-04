@@ -1,6 +1,6 @@
 omi-skills
 Copyright (c) 2026 omi-home
-Licensed under the MIT License (see .claude-plugin/plugin.json).
+Licensed under the MIT License (see LICENSE at the repository root).
 
 This plugin contains material distilled from the following open-source
 projects. All of it has been modified: skills were renamed, merged, split,
