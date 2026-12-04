@@ -1,0 +1,60 @@
+---
+name: board
+description: >
+  Use when tracking the workspace's work items: import an approved plan as tasks, see what is
+  open, in progress or blocked, look at one item or its history, add a bug or chore, record a
+  review finding to fix later, or gather open findings into a cleanup task.
+  Not for: writing the plan itself (use `plan`), carrying it out (use `execute`), or reviewing
+  code (use `review`).
+  Từ khoá: board, task, việc cần làm, backlog, trạng thái task, nhập plan, finding, lỗi để sau,
+  dọn dẹp, milestone.
+---
+
+The board is the workspace's task store: `.omi/board/board.db`. `<omi-board>` below means
+`python "<skill-dir>/../../scripts/omi_board.py" --root "<workspace>"`, where `<skill-dir>` is this
+skill's base directory and `<workspace>` the folder that holds `.omi/` (never a repo root).
+
+**Never open `board.db` directly** (no `sqlite3`, no SQL): use the CLI. Add `--json` when you need
+to read the result; it goes to stdout, errors are one `omi-board: ...` line on stderr (exit 1 for a
+bad key or value, 2 for a bad root or config).
+
+## When to run what
+
+- **After the user approves a plan:** `<omi-board> import-plan docs/plans/<plan>.md --repo <repo>`.
+  It creates one `feature` item for the plan and one `task` per `### Task <n>:` with its files,
+  risk, dependencies (declared, plus earlier tasks sharing a file), plan/spec/design links and a
+  `ui` label for tasks with a `Design:` line. Run it again after editing the plan: it updates what
+  the plan owns and never touches status, stage, assignee or milestone. `missing` in the output
+  lists tasks the board has but the plan no longer does: tell the user.
+- **What is going on:** `<omi-board> list` (filters `--status`, `--stage`, `--kind`, `--assignee`,
+  `--milestone`, `--label`, `--repo`), `<omi-board> show OMI-12`, `<omi-board> history OMI-12`.
+- **A bug or chore outside any plan:** `<omi-board> add bug "<title>" --body "<what, where>"
+  --priority p1 --repo <repo>`. Kinds: `feature`, `task`, `bug`, `chore`; priority `p0`–`p3`.
+- **Move work by hand** (the squad moves its own items): `<omi-board> move OMI-12 --status blocked`
+  or `--stage done`; `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`.
+- **Group into a release:** `<omi-board> milestone add v0.2.0 --due 2026-12-31`, then
+  `<omi-board> edit OMI-12 --milestone v0.2.0`; `<omi-board> milestone list` shows open/done counts.
+- **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label
+  OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.
+
+## Findings to fix later
+
+A finding is a review comment the user or main decided **not** to fix before merging (usually a
+`nit`, sometimes a small `risk`). A finding that must be fixed now goes back to the task instead.
+
+1. Copy the deferred `quick` review lines, unchanged, into a file, e.g.
+   `api/orders/handler.go:L42: 🔵 nit: name too short. Rename to orderCount.`
+2. `<omi-board> finding add --item OMI-12 --from deferred.md` (add `--file <path>` for lines
+   without a file). One at a time: `--file F --line 42 --severity nit --text "..."`.
+3. `<omi-board> finding list --status open --repo <repo>` shows what is waiting. When a repo has
+   piled up enough, ask the user, then `<omi-board> add chore "Clean up open findings in <repo>"`
+   and put the finding keys in its body.
+
+The squad picks findings for a new task by itself (`finding match`, at most 3, only on the task's
+own files). By hand: `<omi-board> finding dismiss F-7 --reason "<why>"` when the user decides a
+finding will not be fixed.
+
+## Backups
+
+`import-plan` backs the board up first when it already has items; `<omi-board> backup` does it on
+demand. Backups are `.omi/board/backups/board-<UTC time>.db`, newest 10 kept.

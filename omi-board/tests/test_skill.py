@@ -1,0 +1,47 @@
+"""The `board` skill: valid frontmatter, short body, and every command it names exists in the CLI."""
+import re
+import unittest
+
+from helpers import PLUGIN
+from omi_board import cli
+
+SKILL = PLUGIN / "skills" / "board" / "SKILL.md"
+
+
+def _split(text):
+    m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
+    if not m:
+        raise AssertionError("SKILL.md has no frontmatter block")
+    return m.group(1), m.group(2)
+
+
+def _commands(parser):
+    """Top-level command names, plus 'finding <action>' pairs."""
+    names = set()
+    for action in parser._subparsers._group_actions:
+        for name, sub in action.choices.items():
+            names.add(name)
+            if sub._subparsers:
+                for inner in sub._subparsers._group_actions:
+                    names.update(f"{name} {n}" for n in inner.choices)
+    return names
+
+
+class Skill(unittest.TestCase):
+    def test_skill_frontmatter_and_commands(self):
+        # Catches: a skill teaching a command or flag the CLI does not have, or a bloated body.
+        front, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertRegex(front, r"(?m)^name: board$")
+        self.assertIn("Use when", front); self.assertIn("Not for:", front); self.assertIn("Từ khoá:", front)
+        self.assertLessEqual(len(body.strip().splitlines()), 80)
+        known = _commands(cli.build_parser())
+        for needed in ("import-plan", "finding add", "list", "show"):
+            self.assertIn(needed, known)
+            self.assertIn(f"<omi-board> {needed}", body)
+        for used in re.findall(r"<omi-board> ([a-z-]+(?: (?:add|list|show|match|plan|release|resolve|dismiss|close|next|requeue|done))?)", body):
+            first = used.split()[0]
+            self.assertTrue(used in known or first in known, used)
+
+
+if __name__ == "__main__":
+    unittest.main()

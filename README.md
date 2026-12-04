@@ -1,6 +1,6 @@
 # omi-framework
 
-A Claude Code plugin marketplace. It currently holds one plugin, [`omi-skills`](omi-skills/README.md).
+A Claude Code plugin marketplace with two plugins: [`omi-skills`](omi-skills/README.md) and [`omi-board`](omi-board/README.md).
 
 ## omi-skills
 
@@ -16,6 +16,10 @@ Projects without that file get only the skills.
 Any step a script can do (detecting apps, listing skills to turn off, the debt ledger, the checks) runs as a script, so it costs no model quota.
 
 The skill table, hooks, config and `omi-check` options are described in [omi-skills/README.md](omi-skills/README.md).
+
+## omi-board
+
+`omi-board` is the workspace's task store: work items, milestones, plan import, file locks, the merge queue, agent runs and review findings in one SQLite file (`.omi/board/board.db`), behind a CLI with `--json`. Its `board` skill tells Claude when to import an approved plan, list work, or record a finding to fix later. Install it like omi-skills, with `omi-board@omi-framework`. Details in [omi-board/README.md](omi-board/README.md).
 
 ## Install
 
@@ -56,6 +60,12 @@ omi-skills/                       the plugin
   scripts/omi_debt.py             audit debt: shortcut ledger
   skills/<name>/SKILL.md          one folder per skill
   tests/                          tests for the skills, omi-check and hooks
+omi-board/                        the task store plugin
+  scripts/omi_board.py            CLI entry point
+  scripts/omi_board/              store, schema, one module per feature
+  skills/board/SKILL.md           the board skill
+  docs/database/board.md          schema and erDiagram
+  tests/                          tests for the CLI and the skill
 ```
 
 ## Develop
@@ -64,6 +74,7 @@ Run the tests from the repository root:
 
 ```bash
 python -m unittest discover -s omi-skills/tests -v
+python -m unittest discover -s omi-board/tests -v
 ```
 
 After you change the plugin, refresh the installed copy with `claude plugin marketplace update omi-framework`.

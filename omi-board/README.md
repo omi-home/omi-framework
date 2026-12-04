@@ -1,0 +1,56 @@
+# omi-board
+
+The workspace's task store, like a GitHub Project but local: work items, milestones, plan import, file locks, the merge queue, agent runs and review findings, in one SQLite file behind a non-interactive CLI. `omi-squad` (coming) and the main Claude session use only the CLI; the `board` skill teaches Claude when to run what.
+
+## Install (project scope)
+
+Run in the workspace folder that holds your repos, never in a repo root:
+
+```bash
+claude plugin marketplace add omi-home/omi-framework
+claude plugin install omi-board@omi-framework --scope project
+```
+
+Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib only).
+
+## Where the data lives
+
+- `<workspace>/.omi/board/board.db`: SQLite, WAL mode, `busy_timeout` 5 s, so parallel processes can write. Schema and erDiagram: [docs/database/board.md](docs/database/board.md).
+- `<workspace>/.omi/board/backups/board-<UTC time>.db`: `import-plan` makes one when the board already has items; `backup` makes one on demand; the newest 10 are kept.
+- Item keys are `<prefix>-<n>` (`OMI-12`), findings `F-<n>`; numbers are never reused. The prefix is `board.idPrefix` in `.omi/omi-setting.json` (default `OMI`, 2–10 capital letters or digits).
+
+## Commands
+
+`python omi-board/scripts/omi_board.py [--root <workspace>] <command> [--json] [--actor <who>]`. `--root` defaults to `CLAUDE_PROJECT_DIR`, else the current folder. `--actor` (default `main`) is written to the item's history.
+
+| Command | Does |
+|---|---|
+| `add <kind> <title> [--body --priority --risk --repo --parent]` | new item; kind `feature\|task\|bug\|chore`, priority `p0`–`p3` (default `p2`), risk `low\|high` |
+| `show <KEY>` / `list [--status --stage --kind --assignee --milestone --label --repo]` | read items |
+| `edit <KEY> [--title --body --priority --risk --estimate --repo --parent --milestone]` | change fields; `none` clears risk, repo, parent, milestone |
+| `move <KEY> (--status S \| --stage S)` | a stage sets its status: `ready`→`todo`, `running`/`fixing`→`in_progress`, `gate`/`review`/`merging`→`in_review`, `done`→`done`; `blocked` keeps the stage |
+| `assign <KEY> <who>` / `history <KEY>` | assignee; field-by-field history |
+| `label <KEY> <label> [--remove]` / `link <KEY> <spec\|plan\|design\|branch\|pr> <target>` / `depend <KEY> <ON_KEY> [--remove]` | relations; dependency cycles are refused |
+| `milestone add <name> [--due YYYY-MM-DD]` / `milestone list` / `milestone close <name>` | milestones with open/done counts |
+| `import-plan <plan.md> [--repo PATH]` | a plan becomes a feature plus one task per `### Task <n>:`; re-import updates only what the plan owns |
+| `lock <KEY>` / `unlock <KEY>` / `locks` | lock all of an item's files or none; a conflict names file and holder |
+| `queue add\|next\|requeue\|done <KEY>` / `queue list` | merge queue, one item `merging` at a time |
+| `agent-run add <KEY> [--slot --profile --harness --model --effort --session --input-tokens --output-tokens --cache-read-tokens --cache-creation-tokens --cost --duration-ms --outcome]` / `agent-run list [<KEY>]` | cost of each agent run, with totals |
+| `finding add\|list\|show\|match\|plan\|release\|resolve\|dismiss` | review findings that do not block a merge (see the `board` skill) |
+| `backup` | copy the board into `backups/` |
+
+Exit codes: `0` success; `1` user error (unknown key, bad value, lock conflict, empty queue), one `omi-board: ...` line on stderr; `2` bad root (a git repo root) or bad `.omi/omi-setting.json`.
+
+## JSON contract
+
+Command names, flags and the JSON they print with `--json` are a contract with `omi-squad`. A change to any of them bumps the omi-board version and keeps the old form working for one release. JSON is UTF-8 on stdout; errors never go to stdout.
+
+## Develop
+
+```bash
+python -m unittest discover -s omi-board/tests -v   # from omi-framework/
+```
+
+## Verified
+
+Not yet verified in a fresh session.
