@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import coordination, items, milestones, plan_import, store
+from . import agent_runs, coordination, items, milestones, plan_import, store
 from .store import BoardError, RootError
 
 NONE_WORDS = ("none", "")
@@ -173,6 +173,22 @@ def _cmd_queue(args, conn, root):
     return {"key": args.key}, f"{args.key}: queue {args.action}"
 
 
+def _cmd_agent_run(args, conn, root):
+    if args.action == "add":
+        if not args.key:
+            raise BoardError("agent-run add needs an item key")
+        fields = {column: getattr(args, column) for column in agent_runs.COLUMNS
+                  if column not in ("harness_session", "cost_usd") and getattr(args, column) is not None}
+        fields.update({c: v for c, v in (("harness_session", args.session), ("cost_usd", args.cost)) if v is not None})
+        run_id = agent_runs.add_run(conn, args.key, **fields)
+        return {"key": args.key, "run": run_id}, f"{args.key}: run {run_id} recorded"
+    data = {"runs": agent_runs.list_runs(conn, args.key), "totals": agent_runs.totals(conn, args.key)}
+    t = data["totals"]
+    text = (f"{t['runs']} runs, input {t['input_tokens']}, output {t['output_tokens']}, "
+            f"cache read {t['cache_read_tokens']}, cache creation {t['cache_creation_tokens']}, ${t['cost_usd']}")
+    return data, text
+
+
 # ---- parser -----------------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -239,6 +255,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("queue", _cmd_queue, "merge queue: add|next|requeue|done <KEY>, list")
     p.add_argument("action", choices=("add", "next", "requeue", "done", "list")); p.add_argument("key", nargs="?")
+
+    p = command("agent-run", _cmd_agent_run, "agent-run add <KEY> [--slot ... --outcome], list [<KEY>]")
+    p.add_argument("action", choices=("add", "list")); p.add_argument("key", nargs="?")
+    for flag in ("slot", "profile", "harness", "model", "effort", "session", "outcome"):
+        p.add_argument(f"--{flag}")
+    for flag in ("input-tokens", "output-tokens", "cache-read-tokens", "cache-creation-tokens", "duration-ms"):
+        p.add_argument(f"--{flag}", type=int)
+    p.add_argument("--cost", type=float, help="USD")
     return parser
 
 
