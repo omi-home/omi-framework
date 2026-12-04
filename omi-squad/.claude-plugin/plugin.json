@@ -1,0 +1,9 @@
+{
+  "name": "omi-squad",
+  "version": "0.1.0",
+  "description": "Run an approved plan's tasks with Claude Code engineers and a reviewer in Docker: gate, review and merge into develop, tracked in omi-board.",
+  "license": "MIT",
+  "author": {
+    "name": "omi-home"
+  }
+}
