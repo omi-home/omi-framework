@@ -17,7 +17,7 @@ OBJECT = re.compile(
 )
 OUTSIDE = "outside <schema>/<Type>/<Name>.sql"
 ENTRY = "schema.sql"
-ENTRY_ORDER = ("types", "sequences", "tables", "views", "functions", "procedures")
+ENTRY_ORDER = ("types", "sequences", "functions", "procedures", "tables", "views")
 
 
 def _name_ok(name: str, db: str) -> bool:
@@ -46,21 +46,9 @@ def object_files(cfg, app) -> list[str]:
     return sorted(iter_files(cfg, app, (".sql",)))
 
 
-def _tables_in_fk_order(cfg, app, rels: list[str]) -> list[str]:
-    """Every referenced table before the tables that reference it; ties by path.
-
-    A cycle keeps path order after a `-- cycle:` line (pgschema then reports the missing table).
-    shortcut: tables are matched by name across schemas; qualify refs if two schemas share a name.
-    """
-    name_of, refs = {}, {}
-    for rel in rels:
-        text = (cfg.root / app.project_path(rel)).read_text(encoding="utf-8", errors="replace")
-        tables, later_fk = parse_sql(text)
-        created = [t for t in tables if t.created]
-        name_of[rel] = created[0].name if created else rel.rsplit("/", 1)[-1][: -len(".sql")]
-        refs[rel] = {c.ref for t in tables for c in t.columns if c.ref} | {r for _, _, r in later_fk if r}
-    by_name = {name: rel for rel, name in name_of.items()}
-    deps = {rel: {by_name[r] for r in refs[rel] if r in by_name} - {rel} for rel in rels}
+def _topo(rels: list[str], deps: dict[str, set[str]], name_of: dict[str, str]) -> list[str]:
+    """Dependencies first, ties by path. A cycle keeps path order after a `-- cycle:` line
+    (pgschema then reports what is missing)."""
     done: list[str] = []
     remaining = sorted(rels)
     while remaining:
@@ -72,9 +60,27 @@ def _tables_in_fk_order(cfg, app, rels: list[str]) -> list[str]:
     return done
 
 
+def _stem(rel: str) -> str:
+    return rel.rsplit("/", 1)[-1][: -len(".sql")]
+
+
+def _mentions(text: str, names: set[str]) -> set[str]:
+    words = set(re.findall(r"\w+", _strip_sql_comments(text)))
+    return names & words
+
+
+SIGNATURE_END = re.compile(r"\bAS\b|\$\$|\bBEGIN\s+ATOMIC\b", re.I)
+
+
 def entry_lines(cfg, app) -> list[str]:
-    """Lines for the Postgres `schema.sql`, in pgschema's load order: types, sequences, tables
-    (foreign-key order), views, functions, procedures, then `security/`. Never `scripts/`."""
+    """Lines for the Postgres `schema.sql`, in an order pgschema can load (checked with 1.15):
+    types, sequences; functions and procedures (a table's trigger needs its function first);
+    tables in foreign-key order; functions and procedures whose signature names a table
+    (`RETURNS SETOF orders` needs the table first); views, each after the views it reads;
+    then `security/`. Never `scripts/`.
+
+    shortcut: objects are matched by name across schemas; qualify if two schemas share a name.
+    """
     by_kind: dict[str, list[str]] = {k: [] for k in ENTRY_ORDER}
     security = []
     for rel in object_files(cfg, app):
@@ -83,9 +89,32 @@ def entry_lines(cfg, app) -> list[str]:
             by_kind[parts[1]].append(rel)
         elif parts[0] == "security":
             security.append(rel)
-    by_kind["tables"] = _tables_in_fk_order(cfg, app, by_kind["tables"])
-    ordered =[rel for k in ENTRY_ORDER for rel in (by_kind[k] if k == "tables" else sorted(by_kind[k]))]
-    return [rel if rel.startswith("--") else f"\\i {rel}" for rel in ordered + sorted(security)]
+    text = {rel: (cfg.root / app.project_path(rel)).read_text(encoding="utf-8", errors="replace")
+            for rels in by_kind.values() for rel in rels}
+
+    name_of, refs = {}, {}
+    for rel in by_kind["tables"]:
+        tables, later_fk = parse_sql(text[rel])
+        created = [t for t in tables if t.created]
+        name_of[rel] = created[0].name if created else _stem(rel)
+        refs[rel] = {c.ref for t in tables for c in t.columns if c.ref} | {r for _, _, r in later_fk if r}
+    table_rel = {name: rel for rel, name in name_of.items()}
+    deps = {rel: {table_rel[r] for r in refs[rel] if r in table_rel} - {rel} for rel in by_kind["tables"]}
+    tables = _topo(by_kind["tables"], deps, name_of)
+
+    early, late = [], []
+    for rel in sorted(by_kind["functions"] + by_kind["procedures"], key=lambda r: (r.split("/")[1], r)):
+        body = _strip_sql_comments(text[rel])
+        m = SIGNATURE_END.search(body)
+        (late if _mentions(body[: m.start()] if m else body, set(table_rel)) else early).append(rel)
+
+    view_rel = {_stem(rel): rel for rel in by_kind["views"]}
+    view_deps = {rel: {view_rel[n] for n in _mentions(text[rel], set(view_rel))} - {rel} for rel in by_kind["views"]}
+    views = _topo(by_kind["views"], view_deps, {rel: _stem(rel) for rel in by_kind["views"]})
+
+    ordered = (sorted(by_kind["types"]) + sorted(by_kind["sequences"]) + early + tables + late + views
+               + sorted(security))
+    return [rel if rel.startswith("--") else f"\\i {rel}" for rel in ordered]
 
 
 def _entry_rule(cfg, app) -> list[Violation]:

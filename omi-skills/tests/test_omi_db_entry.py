@@ -70,6 +70,30 @@ class Entry(unittest.TestCase):
         self.assertLess(lines.index("\\i public/tables/orders.sql"), lines.index("-- cycle: a_items, b_items"))
         self.assertNotIn("\\i scripts/seed.sql", lines)
 
+    def test_entry_functions_around_tables(self):
+        # Catches (seen with pgschema 1.15): a table's trigger loaded before its function
+        # ("function set_updated_at() does not exist"), and a function returning a table's
+        # row type loaded before that table ('type "orders" does not exist').
+        extra = {
+            PG + "public/functions/set_updated_at.sql":
+                "CREATE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;",
+            PG + "public/functions/unpaid_orders.sql":
+                "CREATE FUNCTION unpaid_orders() RETURNS SETOF orders LANGUAGE sql AS $$ SELECT * FROM orders $$;",
+            PG + "public/functions/customer_count.sql":
+                "CREATE FUNCTION customer_count() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM customers $$;",
+            PG + "public/views/a_open_orders.sql": "CREATE VIEW a_open_orders AS SELECT * FROM b_all_orders;",
+            PG + "public/views/b_all_orders.sql": "CREATE VIEW b_all_orders AS SELECT * FROM orders;",
+        }
+        make_project(self._tmp.name, None, extra)
+        lines = self.lines()
+        first_table = lines.index("\\i public/tables/customers.sql")
+        self.assertLess(lines.index("\\i public/functions/set_updated_at.sql"), first_table)
+        self.assertLess(lines.index("\\i public/functions/customer_count.sql"), first_table)
+        self.assertGreater(lines.index("\\i public/functions/unpaid_orders.sql"),
+                           lines.index("\\i public/tables/orders.sql"))
+        self.assertLess(lines.index("\\i public/views/b_all_orders.sql"),
+                        lines.index("\\i public/views/a_open_orders.sql"))
+
     def test_entry_check_and_write(self):
         args = ["--root", str(self.root)]
         self.assertEqual(run(omi_db_entry, args + ["--check"])[0], 1)
