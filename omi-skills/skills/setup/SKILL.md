@@ -35,8 +35,8 @@ defaults and rules before writing anything.
 
 Run `<omi-setup> detect`. It finds each app folder and its stack from the files that prove
 it (`go.mod`; `pyproject.toml`, `requirements.txt`, `setup.py`; `*.csproj`, `*.sln`;
-`package.json` with `next` or `react`; `*.sqlproj`, or `database/<name>/` holding
-`*/tables/*.sql`, as a database project), the database from the drivers in the dependency
+`package.json` with `next` or `react`; `database/<name>/` holding `*/tables/*.sql` as a
+PostgreSQL database project), the database from the drivers in the dependency
 files, a migrations folder that is not the stack's default, and verify commands (a root
 `Makefile` `test` target, else the stack's test command for apps that have tests, else the
 `test` script of `package.json`). It prints the proposed config and `note:` lines for what
@@ -56,10 +56,11 @@ uses but keeps no database project for), offer the skeleton; ask before running 
 - A new code app runs its own generator first (`go mod init`, `uv init`, `dotnet new web`,
   `npm create vite@latest`, `npx create-next-app@latest`), then
   `<omi-setup> scaffold --app <path> --stack <stack>`.
-- A database without a database project: propose `database/<DbName>/` (ask the name) as a
-  new app `{"path": "database/<DbName>", "stack": "database", "database": "<engine>"}`,
-  add it to the config, then `<omi-setup> scaffold --app database/<DbName> --stack database
-  --database <engine>`. The `database` skill moves the schema into it.
+- A PostgreSQL database without a database project: propose `database/<db_name>/` (ask
+  the name) as a new app `{"path": "database/<db_name>", "stack": "database", "database":
+  "postgres"}`, add it to the config, then `<omi-setup> scaffold --app database/<db_name>
+  --stack database --database postgres`. The `database` skill moves the schema into it.
+  SQL Server has no database project yet: keep its migrations.
 - `scaffold` never overwrites a file and prints what it created. Never move existing files.
 
 ## 5. Baseline

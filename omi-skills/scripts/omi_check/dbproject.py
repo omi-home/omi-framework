@@ -21,7 +21,7 @@ ENTRY_ORDER = ("types", "sequences", "functions", "procedures", "tables", "views
 
 
 def _name_ok(name: str, db: str) -> bool:
-    return (db == "mssql" and name == "dbo") or bool(DB[db]["rx"].match(name))
+    return bool(DB[db]["rx"].match(name))
 
 
 def _object_file(app, rel: str, text: str) -> list[Violation]:
@@ -136,11 +136,11 @@ def check_dbproject(cfg) -> list[Violation]:
     for app in cfg.apps:
         if app.stack != "database":
             continue
-        folders, free = DB_FOLDERS[app.database], DB_FREE_FOLDERS[app.database]
+        folders, free = DB_FOLDERS, DB_FREE_FOLDERS
         bad_schemas = set()
         for rel in object_files(cfg, app):
             parts = rel.split("/")
-            if parts[0] in free or (app.database == "postgres" and rel == ENTRY):
+            if parts[0] in free or rel == ENTRY:
                 continue
             if len(parts) != 3 or parts[1] not in folders:
                 out.append(Violation("layout", app.project_path(rel), None, OUTSIDE, STACKS["database"].fix))
@@ -152,7 +152,6 @@ def check_dbproject(cfg) -> list[Violation]:
                                      f"rename to {DB[app.database]['fix'](parts[0])}"))
             text = (cfg.root / app.project_path(rel)).read_text(encoding="utf-8", errors="replace")
             out.extend(_object_file(app, rel, text))
-        if app.database == "postgres":
-            out.extend(_entry_rule(cfg, app))
+        out.extend(_entry_rule(cfg, app))
     return out
 

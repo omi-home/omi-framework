@@ -37,22 +37,11 @@ class Detect(unittest.TestCase):
         self.assertEqual(result["config"]["verify"], ["go -C api test ./...", "npm --prefix web test"])
         self.assertIn("tools: left out (package.json without react or next)", result["notes"])
 
-    def test_detect_sqlproj(self):
-        # Catches: a SQL Server database project missed, or its folders read as another stack.
-        root = make_project(self.tmp, None, {
-            "api/go.mod": "require github.com/microsoft/go-mssqldb v1\n",
-            "api/cmd/api/main.go": "",
-            "database/ShopDb/ShopDb.sqlproj": "<Project />",
-            "database/ShopDb/dbo/Tables/Customers.sql": "",
-            "database/ShopDb/tools/package.json": json.dumps({"dependencies": {"react": "19"}}),
-        })
-        result = omi_setup.detect(root)
-        self.assertEqual(result["config"]["apps"], [
-            {"path": "api", "stack": "go", "database": "mssql"},
-            {"path": "database/ShopDb", "stack": "database", "database": "mssql"},
-        ])
-        self.assertFalse(any("ShopDb" in n for n in result["notes"]), result["notes"])
-        self.assertIn("dotnet build database/ShopDb", result["config"]["verify"])
+    def test_detect_sqlproj_is_not_an_app(self):
+        # Catches: a SQL Server project proposed while only PostgreSQL projects are supported.
+        root = make_project(self.tmp, None, {"database/ShopDb/ShopDb.sqlproj": "<Project />",
+                                             "database/ShopDb/dbo/Tables/Customers.sql": ""})
+        self.assertEqual(omi_setup.detect(root)["config"]["apps"], [])
 
     def test_detect_postgres_project(self):
         root = make_project(self.tmp, None, {"database/shop_db/public/tables/x.sql": "",

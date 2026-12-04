@@ -120,13 +120,12 @@ class PlanCheck(unittest.TestCase):
     def test_plan_check_flags_risky(self):
         self.assertEqual([k for _, k in risky("ALTER TABLE orders DROP COLUMN total;")], ["DROP COLUMN"])
         self.assertEqual(risky("ALTER TABLE orders ADD COLUMN note text;"), [])
-        self.assertEqual([k for _, k in risky("CREATE TABLE [dbo].[tmp_ms_xx_Orders] ([Id] INT);")], ["table rebuild"])
         self.assertEqual([k for _, k in risky("DROP TABLE IF EXISTS old_orders;")], ["DROP TABLE"])
 
     def test_plan_check_column_types(self):
         self.assertEqual([k for _, k in risky("ALTER TABLE orders ALTER COLUMN total TYPE integer;")],
                          ["ALTER COLUMN type"])
-        self.assertEqual([k for _, k in risky("ALTER TABLE [dbo].[Orders] ALTER COLUMN [Note] NVARCHAR (100) NULL;")],
+        self.assertEqual([k for _, k in risky("ALTER TABLE orders ALTER COLUMN note SET DATA TYPE varchar(100);")],
                          ["ALTER COLUMN type"])
         self.assertEqual(risky("ALTER TABLE orders ALTER COLUMN note SET DEFAULT 'x';"), [])
 

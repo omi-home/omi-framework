@@ -26,11 +26,11 @@ class Scaffold(unittest.TestCase):
 
     def test_every_stack_has_a_template(self):
         self.assertEqual({p.name for p in TEMPLATES.iterdir()}, set(STACKS))
-        self.assertEqual({p.name for p in (TEMPLATES / "database").iterdir()}, {"mssql", "postgres"})
+        self.assertEqual({p.name for p in (TEMPLATES / "database").iterdir()}, {"postgres"})
 
     def test_scaffold_passes_omi_check(self):
         # Catches: templates drifting from what omi-check enforces.
-        cases = [(s, None) for s in STACKS if s != "database"] + [("database", "mssql"), ("database", "postgres")]
+        cases = [(s, None) for s in STACKS if s != "database"] + [("database", "postgres")]
         for stack, db in cases:
             with self.subTest(stack=stack, db=db):
                 app = {"path": "app", "stack": stack, **({"database": db} if db else {})}
@@ -45,22 +45,16 @@ class Scaffold(unittest.TestCase):
             ("go", None): "app/cmd/shop-api/main.go",
             ("python", None): "app/src/shop_api/main.py",
             ("dotnet", None): "app/src/ShopApi/Program.cs",
-            ("database", "mssql"): "app/ShopApi.sqlproj",
-            ("database", "postgres"): "app/schema.sql",
+            ("database", "postgres"): "app/public/tables/.gitkeep",
         }
         for (stack, db), want in cases.items():
             with self.subTest(stack=stack, db=db):
                 root = self.tmp / f"{stack}-{db}"
                 self.assertIn(want, scaffold(root, "app", stack, name="Shop Api", database=db))
-        sqlproj = (self.tmp / "database-mssql/app/ShopApi.sqlproj").read_text(encoding="utf-8")
-        self.assertIn("<Name>ShopApi</Name>", sqlproj)
-        self.assertNotIn("{{name}}", sqlproj)
 
     def test_scaffold_default_name(self):
         self.assertIn("orders-api/cmd/orders-api/main.go", scaffold(self.tmp, "orders-api", "go"))
-        root = self.tmp / "ShopDb"
-        root.mkdir()
-        self.assertIn("ShopDb.sqlproj", scaffold(root, ".", "database", database="mssql"))
+        self.assertIn("Shop/src/shop/main.py", scaffold(self.tmp, "Shop", "python"))
 
     def test_scaffold_never_overwrites(self):
         # Catches: scaffold after `go mod init` or an existing project wiping the user's files.
@@ -77,8 +71,9 @@ class Scaffold(unittest.TestCase):
         self.assertFalse((root / "app/features").exists())
 
     def test_scaffold_database_needs_engine(self):
-        with self.assertRaises(ValueError):
-            scaffold(self.tmp, "db", "database")
+        for db in (None, "mssql"):
+            with self.subTest(db=db), self.assertRaises(ValueError):
+                scaffold(self.tmp, "db", "database", database=db)
 
     def test_scaffold_cli(self):
         out = io.StringIO()

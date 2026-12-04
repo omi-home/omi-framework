@@ -3,7 +3,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .stacks import DEFAULT_MIGRATIONS, STACKS
+from .stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, STACKS
 
 CONFIG_NAME = ".omi-skills.json"
 STATE_DIR = ".omi-skills"
@@ -64,9 +64,10 @@ def _app(root: Path, i: int, raw) -> App:
     if database is not None and database not in DATABASES:
         raise ConfigError(f"{where}: database '{database}' is not one of {', '.join(DATABASES)}")
     if stack == "database":
-        if database is None:
-            raise ConfigError(f"{where}: stack 'database' needs 'database' ({' or '.join(DATABASES)})")
-        return App(path, stack, database, "*/Tables" if database == "mssql" else "*/tables")
+        if database not in DB_PROJECT_ENGINES:
+            raise ConfigError(f"{where}: stack 'database' needs 'database': 'postgres' "
+                              "(SQL Server database projects are not supported yet)")
+        return App(path, stack, database, "*/tables")
     migrations = raw.get("migrations") or DEFAULT_MIGRATIONS.get(stack)
     return App(path, stack, database, migrations)
 

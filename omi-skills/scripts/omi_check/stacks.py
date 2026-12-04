@@ -170,11 +170,11 @@ STACKS: dict[str, StackRules] = {
     ),
 }
 
-# Database projects (spec 6.9): <schema>/<type folder>/<Name>.sql, plus free top-level folders.
-DB_FOLDERS = {
-    "mssql": ("Tables", "Views", "StoredProcedures", "Functions", "Types", "Sequences"),
-    "postgres": ("tables", "views", "functions", "procedures", "types", "sequences"),
-}
-DB_FREE_FOLDERS = {"mssql": ("Security", "Scripts"), "postgres": ("security", "scripts")}
+# Database projects (spec 6.9): <schema>/<type folder>/<name>.sql, plus free top-level folders.
+# shortcut: PostgreSQL only; SQL Server projects (SDK-style .sqlproj) were built and removed
+# in 0.4.0 (git history), add them back when a user needs them.
+DB_PROJECT_ENGINES = ("postgres",)
+DB_FOLDERS = ("tables", "views", "functions", "procedures", "types", "sequences")
+DB_FREE_FOLDERS = ("security", "scripts")
 
 DEFAULT_MIGRATIONS = {"go": "migrations", "python": "alembic/versions", "dotnet": "src/*/Migrations"}

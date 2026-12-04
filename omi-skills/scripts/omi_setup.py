@@ -23,7 +23,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 from omi_check.config import CONFIG_NAME  # noqa: E402
-from omi_check.stacks import DEFAULT_MIGRATIONS, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
+from omi_check.stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
 from omi_check.walk import IGNORED_DIRS  # noqa: E402
 
 SKIP_DIRS = IGNORED_DIRS | {".claude", ".idea", ".vscode"}
@@ -172,12 +172,16 @@ def _makefile_test(root: Path) -> bool:
     return any(re.search(r"(?m)^test\s*:(?!=)", _read(root / n)) for n in ("Makefile", "makefile", "GNUmakefile"))
 
 
-def _database_project(rel: str, here: Path, files: set[str]) -> str | None:
-    """'mssql' for a folder with a .sqlproj; 'postgres' for database/<name>/ holding */tables/*.sql."""
-    if any(f.endswith(".sqlproj") for f in files):
-        return "mssql"
-    if rel.startswith("database/") and rel.count("/") == 1 and next(here.glob("*/tables/*.sql"), None):
-        return "postgres"
+def _database_project(rel: str, here: Path) -> str | None:
+    """'postgres' for database/<name>/ holding */tables/*.sql."""
+    if not (rel.startswith("database/") and rel.count("/") == 1):
+        return None
+    # Exact names: a Windows glob would take a SQL Server project's `dbo/Tables/` for `tables/`.
+    for schema in os.scandir(here):
+        tables = Path(schema.path) / "tables"
+        if schema.is_dir() and tables.is_dir() and "tables" in os.listdir(schema.path):
+            if any(f.endswith(".sql") for f in os.listdir(tables)):
+                return "postgres"
     return None
 
 
@@ -188,7 +192,7 @@ def detect(root: Path) -> dict:
         # Nothing inside a database project is another app (it may hold tooling of its own).
         if any(a["stack"] == "database" and rel.startswith(a["path"] + "/") for a in apps):
             continue
-        db_project = _database_project(rel, here, files)
+        db_project = _database_project(rel, here)
         if db_project:
             apps.append({"path": rel, "stack": "database", "database": db_project, "_tests": False})
             continue
@@ -224,9 +228,8 @@ def detect(root: Path) -> dict:
     else:
         for a in apps:
             if a["stack"] == "database":
-                if a["database"] == "mssql":  # the build resolves every reference (SQL71501)
-                    verify.append("dotnet build" if a["path"] == "." else f"dotnet build {_q(a['path'])}")
-            elif not a["_tests"]:
+                continue
+            if not a["_tests"]:
                 notes.append(f"{a['path']}: no tests found, no verify command")
             elif a["stack"] in TEST_COMMANDS:
                 verify.append(TEST_COMMANDS[a["stack"]](a["path"]))
@@ -417,7 +420,7 @@ def apply_isolation(root: Path, ids: list[str]) -> list[str]:
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 NAME_CASE = {"go": to_kebab, "python": to_snake, "dotnet": to_pascal, "react": to_kebab, "nextjs": to_kebab,
-             "mssql": to_pascal, "postgres": to_snake}
+             "postgres": to_snake}
 
 
 def _template_dir(stack: str, database: str | None) -> Path:
@@ -425,8 +428,8 @@ def _template_dir(stack: str, database: str | None) -> Path:
         raise ValueError(f"stack '{stack}' is not one of {', '.join(STACKS)}")
     if stack != "database":
         return TEMPLATES / stack
-    if database not in ("mssql", "postgres"):
-        raise ValueError("stack 'database' needs --database mssql or postgres")
+    if database not in DB_PROJECT_ENGINES:
+        raise ValueError("stack 'database' needs --database postgres")
     return TEMPLATES / stack / database
 
 
@@ -485,7 +488,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--app", help="scaffold: app path, relative to the root")
     p.add_argument("--stack", help="scaffold: " + " | ".join(STACKS))
     p.add_argument("--name", help="scaffold: name for {{name}} (default: the app folder's name)")
-    p.add_argument("--database", help="scaffold: mssql | postgres, for stack database")
+    p.add_argument("--database", help="scaffold: postgres, for stack database")
     p.add_argument("--home", default=str(Path.home()), help=argparse.SUPPRESS)
     args = p.parse_args(argv)
     root = Path(args.root).resolve()  # project-scoped plugins are matched by absolute path

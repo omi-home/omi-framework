@@ -11,7 +11,7 @@ sys.path.insert(0, str(SCRIPTS))
 import omi_db_docs  # noqa: E402
 
 PG_CFG = {"apps": [{"path": "database/shop_db", "stack": "database", "database": "postgres"}]}
-MS_CFG = {"apps": [{"path": "database/ShopDb", "stack": "database", "database": "mssql"}]}
+MS_CFG = {"apps": [{"path": "api", "stack": "go", "database": "mssql", "migrations": "migrations"}]}
 PG_CUSTOMERS = "CREATE TABLE customers (id bigserial PRIMARY KEY, full_name varchar(200) NOT NULL);"
 PG_ORDERS = ("CREATE TABLE orders (id bigserial PRIMARY KEY,\n"
              "  customer_id bigint NOT NULL REFERENCES customers(id), total numeric(12,2));")
@@ -50,11 +50,11 @@ class DbDocs(unittest.TestCase):
         self.assertIn('customers ||--o{ orders : "customer_id"', out)
         self.assertTrue(out.rstrip().endswith("```"), out)
 
-    def test_er_diagram_mssql_project(self):
+    def test_er_diagram_mssql_migrations(self):
         # Catches: [dbo].[Customers] kept as the entity name, so the relationship points nowhere.
         root = make_project(self.tmp, MS_CFG, {
-            "database/ShopDb/dbo/Tables/Customers.sql": MS_CUSTOMERS,
-            "database/ShopDb/dbo/Tables/Orders.sql": MS_ORDERS})
+            "api/migrations/0001_customers.sql": MS_CUSTOMERS,
+            "api/migrations/0002_orders.sql": MS_ORDERS})
         code, out = run(["--root", str(root)])
         self.assertEqual(code, 0, out)
         self.assertIn('Customers ||--o{ Orders : "CustomerId"', out)
@@ -91,12 +91,12 @@ class DbDocs(unittest.TestCase):
         self.assertEqual((code, out), (0, "customers\norders\n"))
 
     def test_two_database_apps_need_app(self):
-        cfg = {"apps": PG_CFG["apps"] + MS_CFG["apps"]}
-        root = make_project(self.tmp, cfg, {"database/shop_db/x": "", "database/ShopDb/x": ""})
+        cfg = {"apps": PG_CFG["apps"] + [{"path": "database/other_db", "stack": "database", "database": "postgres"}]}
+        root = make_project(self.tmp, cfg, {"database/shop_db/x": "", "database/other_db/x": ""})
         code, out = run(["--root", str(root)])
         self.assertEqual(code, 2)
         self.assertIn("--app", out)
-        code, out = run(["--root", str(root), "--app", "database/ShopDb"])
+        code, out = run(["--root", str(root), "--app", "database/other_db"])
         self.assertEqual(code, 0, out)
 
     def test_database_project_preferred_over_migrations(self):

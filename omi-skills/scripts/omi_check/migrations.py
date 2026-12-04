@@ -26,7 +26,7 @@ def migration_files(root: Path, app) -> list[Path]:
     out = []
     glob = app.migrations.rstrip("/")
     if app.stack == "database":
-        # Not Path.glob: on Windows it ignores case, and `dbo/tables/` is not a `Tables/` folder.
+        # Not Path.glob: on Windows it ignores case, and `public/Tables/` is not a `tables/` folder.
         found = (Path(d) / f for d, _, files in os.walk(base) for f in files)
         candidates = [p for p in found if fnmatchcase(p.relative_to(base).as_posix(), glob + "/*")]
     else:
