@@ -95,12 +95,12 @@ class Hooks(unittest.TestCase):
         self.assertIn("1 warning", out["systemMessage"])
 
     def test_stop_config_error_does_not_block(self):
-        # Catches: a typo in .omi-skills.json locking every turn.
+        # Catches: a typo in .omi/omi-setting.json locking every turn.
         root = make_project(self.tmp, "{broken", FILES)
         code, out = stop(root)
         self.assertEqual(code, 0)
         self.assertNotIn("decision", out)
-        self.assertIn(".omi-skills.json", out["systemMessage"])
+        self.assertIn(".omi/omi-setting.json", out["systemMessage"])
 
     def test_hooks_json_commands_run_with_only_python3(self):
         # Catches: hooks that call `python`, which macOS and most Linux lack, failing silently.

@@ -1,12 +1,16 @@
-"""Load and validate `<project>/.omi-skills.json`."""
+"""Load and validate omi-skills' config: section `skills` of `<workspace>/.omi/omi-setting.json`,
+else the legacy `<workspace>/.omi-skills.json` (read until 0.6.0)."""
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, STACKS
 
-CONFIG_NAME = ".omi-skills.json"
-STATE_DIR = ".omi-skills"
+SETTINGS_PATH = ".omi/omi-setting.json"
+STATE_DIR = ".omi/state"
+LEGACY_CONFIG = ".omi-skills.json"
+LEGACY_STATE_DIR = ".omi-skills"
+SETTINGS_VERSION = 1
 DATABASES = ("postgres", "mssql")
 MODES = ("block", "warn")
 
@@ -21,6 +25,7 @@ class App:
     stack: str
     database: str | None = None
     migrations: str | None = None
+    verify: list[str] = field(default_factory=list)
 
     def docs_dir(self) -> str:
         """App-relative folder of the schema docs."""
@@ -38,17 +43,18 @@ class Config:
     verify: list[str] = field(default_factory=list)
     ignore: list[str] = field(default_factory=list)
     mode: str = "block"
+    source: str = SETTINGS_PATH
 
 
-def _str_list(data: dict, key: str) -> list[str]:
+def _str_list(data: dict, key: str, where: str) -> list[str]:
     value = data.get(key, [])
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        raise ConfigError(f"{CONFIG_NAME}: '{key}' must be a list of strings")
+        raise ConfigError(f"{where}: '{key}' must be a list of strings")
     return value
 
 
-def _app(root: Path, i: int, raw) -> App:
-    where = f"{CONFIG_NAME}: apps[{i}]"
+def _app(root: Path, i: int, raw, prefix: str) -> App:
+    where = f"{prefix}apps[{i}]"
     if not isinstance(raw, dict):
         raise ConfigError(f"{where} must be an object")
     raw_path = str(raw.get("path") or "").strip().replace("\\", "/")
@@ -67,33 +73,76 @@ def _app(root: Path, i: int, raw) -> App:
         if database not in DB_PROJECT_ENGINES:
             raise ConfigError(f"{where}: stack 'database' needs 'database': 'postgres' "
                               "(SQL Server database projects are not supported yet)")
-        return App(path, stack, database, "*/tables")
-    migrations = raw.get("migrations") or DEFAULT_MIGRATIONS.get(stack)
-    return App(path, stack, database, migrations)
+        migrations = "*/tables"
+    else:
+        migrations = raw.get("migrations") or DEFAULT_MIGRATIONS.get(stack)
+    return App(path, stack, database, migrations, _str_list(raw, "verify", where))
 
 
-def load_config(root: Path) -> Config | None:
-    """Return None when the project has no config; raise ConfigError when it is invalid."""
-    root = Path(root)
-    file = root / CONFIG_NAME
-    if not file.is_file():
-        return None
+def _read_json(file: Path, name: str):
     try:
         data = json.loads(file.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as e:
-        raise ConfigError(f"{CONFIG_NAME}: invalid JSON ({e.msg}, line {e.lineno})") from None
+        raise ConfigError(f"{name}: invalid JSON ({e.msg}, line {e.lineno})") from None
     if not isinstance(data, dict):
-        raise ConfigError(f"{CONFIG_NAME}: invalid JSON, top level must be an object")
+        raise ConfigError(f"{name}: invalid JSON, top level must be an object")
+    return data
+
+
+def read_settings(root: Path) -> dict | None:
+    """The parsed `.omi/omi-setting.json` (every module's sections), or None when absent."""
+    file = Path(root) / SETTINGS_PATH
+    if not file.is_file():
+        return None
+    data = _read_json(file, SETTINGS_PATH)
+    version = data.get("version", SETTINGS_VERSION)
+    if version != SETTINGS_VERSION:
+        raise ConfigError(f"{SETTINGS_PATH}: version {version} is not supported (expected {SETTINGS_VERSION})")
+    return data
+
+
+def _source(root: Path) -> tuple[str, dict] | None:
+    """(file read, skills data): the settings file's `skills` section wins over the legacy file."""
+    settings = read_settings(root)
+    if settings is not None and "skills" in settings:
+        return SETTINGS_PATH, settings["skills"]
+    legacy = root / LEGACY_CONFIG
+    if legacy.is_file():
+        return LEGACY_CONFIG, _read_json(legacy, LEGACY_CONFIG)
+    return None
+
+
+def state_dir(root: Path) -> Path:
+    """Folder for baseline/state/stop-guard: legacy folder only while the legacy config is the one read."""
+    root = Path(root)
+    if "skills" not in (read_settings(root) or {}) and (root / LEGACY_CONFIG).is_file():
+        return root / LEGACY_STATE_DIR
+    return root / STATE_DIR
+
+
+def load_config(root: Path) -> Config | None:
+    """Return None when the project is not opted in; raise ConfigError when the config is invalid."""
+    root = Path(root)
+    found = _source(root)
+    if found is None:
+        return None
+    source, data = found
+    # Messages: `.omi/omi-setting.json: skills.apps[0]: ...` or legacy `.omi-skills.json: apps[0]: ...`.
+    prefix = f"{source}: skills." if source == SETTINGS_PATH else f"{source}: "
+    top = prefix.removesuffix(".").removesuffix(": ")
+    if not isinstance(data, dict):
+        raise ConfigError(f"{top}: must be an object")
     apps = data.get("apps")
     if not isinstance(apps, list) or not apps:
-        raise ConfigError(f"{CONFIG_NAME}: 'apps' must be a non-empty list")
+        raise ConfigError(f"{top}: 'apps' must be a non-empty list")
     mode = data.get("mode", "block")
     if mode not in MODES:
-        raise ConfigError(f"{CONFIG_NAME}: mode '{mode}' is not one of {', '.join(MODES)}")
+        raise ConfigError(f"{top}: mode '{mode}' is not one of {', '.join(MODES)}")
     return Config(
         root=root,
-        apps=[_app(root, i, a) for i, a in enumerate(apps)],
-        verify=_str_list(data, "verify"),
-        ignore=_str_list(data, "ignore"),
+        apps=[_app(root, i, a, prefix) for i, a in enumerate(apps)],
+        verify=_str_list(data, "verify", top),
+        ignore=_str_list(data, "ignore", top),
         mode=mode,
+        source=source,
     )

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import store
-from .config import CONFIG_NAME, ConfigError, load_config
+from .config import SETTINGS_PATH, ConfigError, load_config
 from .dbproject import check_dbproject
 from .layout import check_layout
 from .migrations import accept_docs_state, check_migrations
@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"omi-check: {e}", file=sys.stderr)
         return 2
     if result is None:
-        print(f"omi-check: no {CONFIG_NAME} in {args.root}; nothing to check")
+        print(f"omi-check: no {SETTINGS_PATH} (skills) in {args.root}; nothing to check")
         return 0
     if args.write_baseline:
         keys = [v.key for v in result.all if v.rule != "db-docs"]

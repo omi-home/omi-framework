@@ -1,9 +1,9 @@
-"""SessionStart hook: print the always-on core for projects with .omi-skills.json; silent otherwise."""
+"""SessionStart hook: print the always-on core when .omi/omi-setting.json has `skills`; silent otherwise."""
 import sys
 from pathlib import Path
 
 from _common import PLUGIN, SCRIPTS, project_root, read_payload
-from omi_check.config import CONFIG_NAME, ConfigError, load_config
+from omi_check.config import ConfigError, load_config
 
 
 def describe(cfg) -> str:
@@ -18,7 +18,7 @@ def main() -> None:
     try:
         cfg = load_config(root)
     except ConfigError as e:
-        print(f"omi-skills: {CONFIG_NAME} is invalid, conventions not loaded: {e}")
+        print(f"omi-skills: config is invalid, conventions not loaded: {e}")
         return
     if cfg is None:
         return

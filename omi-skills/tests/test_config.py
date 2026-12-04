@@ -1,0 +1,58 @@
+"""omi_check.config: `.omi/omi-setting.json` section `skills`, legacy `.omi-skills.json` fallback."""
+import tempfile
+import unittest
+
+from helpers import make_project
+from omi_check.config import ConfigError, load_config, state_dir
+
+
+class Config(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_reads_skills_section(self):
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."]}]},
+                            {"api/go.mod": ""})
+        cfg = load_config(root)
+        self.assertEqual(cfg.source, ".omi/omi-setting.json")
+        self.assertEqual(cfg.apps[0].verify, ["go test ./..."])
+        self.assertEqual(state_dir(root), root / ".omi" / "state")
+
+    def test_legacy_file_still_read(self):
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}]}, {"api/go.mod": ""}, legacy=True)
+        self.assertEqual(load_config(root).source, ".omi-skills.json")
+        self.assertEqual(state_dir(root), root / ".omi-skills")
+
+    def test_new_file_wins_over_legacy(self):
+        # Catches: a half-migrated workspace reading the old file and writing old state.
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}]}, {"api/go.mod": "", "web/x": ""})
+        (root / ".omi-skills.json").write_text('{"apps": [{"path": "web", "stack": "react"}]}', encoding="utf-8")
+        self.assertEqual(load_config(root).apps[0].path, "api")
+        self.assertEqual(state_dir(root), root / ".omi" / "state")
+
+    def test_settings_without_skills_is_not_opted_in(self):
+        # Catches: a squad/board-only workspace treated as an invalid omi-skills config.
+        root = make_project(self.tmp, '{"version": 1, "squad": {"maxParallel": 2}}', {})
+        self.assertIsNone(load_config(root))
+
+    def test_errors_name_the_file_and_section(self):
+        root = make_project(self.tmp, {"apps": [{"path": "nope", "stack": "go"}]}, {})
+        with self.assertRaisesRegex(ConfigError, r"^\.omi/omi-setting\.json: skills\.apps\[0\]: path 'nope'"):
+            load_config(root)
+
+    def test_bad_version_and_bad_app_verify(self):
+        root = make_project(self.tmp, '{"version": 2, "skills": {"apps": [{"path": ".", "stack": "go"}]}}', {})
+        with self.assertRaisesRegex(ConfigError, r"version 2 is not supported"):
+            load_config(root)
+        root2 = make_project(tempfile.mkdtemp(dir=self.tmp),
+                             {"apps": [{"path": ".", "stack": "go", "verify": "go test"}]}, {})
+        with self.assertRaisesRegex(ConfigError, r"skills\.apps\[0\]: 'verify' must be a list of strings"):
+            load_config(root2)
+
+
+if __name__ == "__main__":
+    unittest.main()

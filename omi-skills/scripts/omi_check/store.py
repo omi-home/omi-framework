@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from typing import Iterable
 
-from .config import STATE_DIR
+from .config import LEGACY_STATE_DIR as STATE_DIR  # moves to state_dir() in the next change
 
 LOCAL_FILES = ("state.json", "stop-guard")
 

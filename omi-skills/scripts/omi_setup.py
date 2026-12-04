@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from omi_check.config import CONFIG_NAME  # noqa: E402
+from omi_check.config import LEGACY_CONFIG as CONFIG_NAME  # noqa: E402  # Task 4 writes .omi/omi-setting.json
 from omi_check.stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
 from omi_check.walk import IGNORED_DIRS  # noqa: E402
 
