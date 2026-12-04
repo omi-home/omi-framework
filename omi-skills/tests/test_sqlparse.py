@@ -1,0 +1,93 @@
+"""sqlparse: column types and foreign-key targets, read for omi_db_docs and the Postgres entry order."""
+import unittest
+
+import helpers  # noqa: F401  (puts scripts/ on sys.path)
+from omi_check.sqlparse import parse_alembic, parse_ef, parse_sql
+
+SQL = '''CREATE TABLE customers (id bigserial PRIMARY KEY, full_name varchar(200) NOT NULL);
+CREATE TABLE orders (id bigserial PRIMARY KEY,
+  customer_id bigint NOT NULL REFERENCES customers(id), total numeric(12,2));
+ALTER TABLE orders ADD CONSTRAINT fk_x FOREIGN KEY (shop_id) REFERENCES public.shops(id);'''
+
+MSSQL = '''CREATE TABLE [dbo].[Orders] (
+    [Id] BIGINT IDENTITY NOT NULL PRIMARY KEY,
+    [CustomerId] BIGINT NOT NULL,
+    [Note] NVARCHAR(MAX) NULL,
+    CONSTRAINT [FK_Orders_Customers] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers] ([Id])
+);'''
+
+ALEMBIC = '''def upgrade():
+    op.create_table(
+        "orders",
+        sa.Column("id", sa.BigInteger(), primary_key=True),
+        sa.Column("customer_id", sa.BigInteger(), sa.ForeignKey("customers.id"), nullable=False),
+        sa.Column("note", sa.Text()),
+    )
+    op.create_foreign_key("fk", "orders", "shops", ["shop_id"], ["id"])
+'''
+
+EF = '''migrationBuilder.CreateTable(
+    name: "Orders",
+    columns: table => new
+    {
+        Id = table.Column<long>(type: "bigint", nullable: false),
+        CustomerId = table.Column<long>(type: "bigint", nullable: false),
+        Note = table.Column<string>(nullable: true)
+    },
+    constraints: table =>
+    {
+        table.PrimaryKey("PK_Orders", x => x.Id);
+        table.ForeignKey(
+            name: "FK_Orders_Customers_CustomerId",
+            column: x => x.CustomerId,
+            principalTable: "Customers",
+            principalColumn: "Id");
+    });
+migrationBuilder.AddForeignKey(
+    name: "FK",
+    table: "Orders",
+    column: "ShopId",
+    principalTable: "Shops",
+    principalColumn: "Id");
+'''
+
+
+def cols(table):
+    return {c.name: c for c in table.columns}
+
+
+class SqlParseTypesTest(unittest.TestCase):
+    def test_sql_types_and_refs(self):
+        tables, fks = parse_sql(SQL)
+        orders = cols(tables[1])
+        self.assertEqual((orders["customer_id"].sql_type, orders["customer_id"].ref), ("bigint", "customers"))
+        self.assertEqual(orders["total"].sql_type, "numeric(12,2)")
+        self.assertIsNone(orders["total"].ref)
+        self.assertEqual(cols(tables[0])["full_name"].sql_type, "varchar(200)")
+        self.assertIn(("orders", "shop_id", "shops"), fks)
+
+    def test_mssql_bracketed_refs(self):
+        tables, _ = parse_sql(MSSQL)
+        self.assertEqual(tables[0].name, "Orders")
+        c = cols(tables[0])
+        self.assertEqual((c["CustomerId"].sql_type, c["CustomerId"].ref, c["CustomerId"].has_fk),
+                         ("BIGINT", "Customers", True))
+        self.assertEqual(c["Note"].sql_type, "NVARCHAR(MAX)")
+
+    def test_alembic_types_and_refs(self):
+        tables, fks = parse_alembic(ALEMBIC)
+        c = cols(tables[0])
+        self.assertEqual((c["customer_id"].sql_type, c["customer_id"].ref), ("BigInteger", "customers"))
+        self.assertEqual(c["note"].sql_type, "Text")
+        self.assertIn(("orders", "shop_id", "shops"), fks)
+
+    def test_ef_types_and_refs(self):
+        tables, fks = parse_ef(EF)
+        c = cols(tables[0])
+        self.assertEqual((c["CustomerId"].sql_type, c["CustomerId"].ref), ("bigint", "Customers"))
+        self.assertEqual(c["Note"].sql_type, "string")
+        self.assertIn(("Orders", "ShopId", "Shops"), fks)
+
+
+if __name__ == "__main__":
+    unittest.main()

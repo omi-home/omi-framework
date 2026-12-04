@@ -127,7 +127,7 @@ def check_migrations(cfg, update_state: bool = True) -> list[Violation]:
         for f in migs:
             tables, fks = PARSERS[f.suffix](f.read_text(encoding="utf-8", errors="replace"))
             parsed.append((f.relative_to(cfg.root).as_posix(), tables))
-            later_fk |= fks
+            later_fk |= {(t, c) for t, c, _ in fks}
         for path, tables in parsed:  # a foreign key may be added in a later migration file
             for t in tables:
                 for c in t.columns:
