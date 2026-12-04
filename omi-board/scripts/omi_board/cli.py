@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import items, store
+from . import items, milestones, store
 from .store import BoardError, RootError
 
 NONE_WORDS = ("none", "")
@@ -70,27 +70,65 @@ def _cmd_list(args, conn, root):
 def _cmd_edit(args, conn, root):
     fields = {name: getattr(args, name) for name in ("title", "body", "priority", "estimate")
               if getattr(args, name) is not None}
-    fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "repo", "parent")
+    fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "repo", "parent", "milestone")
                    if getattr(args, name) is not None})
-    changed = items.set_fields(conn, args.key, args.actor, **fields)
-    return {"key": args.key, "changed": changed}, f"{args.key}: {', '.join(changed) or 'no change'}"
+    return _changed(args.key, items.set_fields(conn, args.key, args.actor, **fields))
 
 
 def _cmd_move(args, conn, root):
     fields = {"status": args.status} if args.status else {"stage": args.stage}
-    changed = items.set_fields(conn, args.key, args.actor, **fields)
-    return {"key": args.key, "changed": changed}, f"{args.key}: {', '.join(changed) or 'no change'}"
+    return _changed(args.key, items.set_fields(conn, args.key, args.actor, **fields))
 
 
 def _cmd_assign(args, conn, root):
-    changed = items.set_fields(conn, args.key, args.actor, assignee=_nullable(args.who))
-    return {"key": args.key, "changed": changed}, f"{args.key}: {', '.join(changed) or 'no change'}"
+    return _changed(args.key, items.set_fields(conn, args.key, args.actor, assignee=_nullable(args.who)))
 
 
 def _cmd_history(args, conn, root):
     data = items.history(conn, args.key)
     text = "\n".join(f"{e['at']}  {e['actor']}  {e['field']}: {e['old']} -> {e['new']}" for e in data)
     return data, text
+
+
+def _changed(key, changed):
+    return {"key": key, "changed": changed}, f"{key}: {', '.join(changed) or 'no change'}"
+
+
+def _cmd_label(args, conn, root):
+    if args.remove:
+        done = items.remove_label(conn, args.key, args.label, args.actor)
+    else:
+        done = items.add_label(conn, args.key, args.label, args.actor)
+    return _changed(args.key, ["label"] if done else [])
+
+
+def _cmd_link(args, conn, root):
+    return _changed(args.key, ["link"] if items.add_link(conn, args.key, args.kind, args.target, args.actor) else [])
+
+
+def _cmd_depend(args, conn, root):
+    if args.remove:
+        done = items.remove_dependency(conn, args.key, args.on_key, args.actor)
+    else:
+        done = items.add_dependency(conn, args.key, args.on_key, args.actor)
+    return _changed(args.key, ["depends_on"] if done else [])
+
+
+def _milestone_text(m):
+    return f"{m['name']}  {m['state']}  due {m['due_date'] or '-'}  open {m['open_items']}  done {m['done_items']}"
+
+
+def _cmd_milestone(args, conn, root):
+    if args.action != "list" and not args.name:
+        raise BoardError(f"milestone {args.action} needs a name")
+    if args.action == "add":
+        data = milestones.add_milestone(conn, args.name, args.due)
+    elif args.action == "close":
+        data = milestones.close_milestone(conn, args.name)
+    else:
+        data = milestones.list_milestones(conn)
+        return data, "\n".join(_milestone_text(m) for m in data) or "(no milestones)"
+    return data, _milestone_text(data)
 
 
 # ---- parser -----------------------------------------------------------------------------------------------
@@ -122,9 +160,9 @@ def build_parser() -> argparse.ArgumentParser:
     for flag in ("status", "stage", "kind", "assignee", "milestone", "label", "repo"):
         p.add_argument(f"--{flag}")
 
-    p = command("edit", _cmd_edit, "change item fields ('none' clears risk, repo, parent)")
+    p = command("edit", _cmd_edit, "change item fields ('none' clears risk, repo, parent, milestone)")
     p.add_argument("key")
-    for flag in ("title", "body", "priority", "risk", "estimate", "repo", "parent"):
+    for flag in ("title", "body", "priority", "risk", "estimate", "repo", "parent", "milestone"):
         p.add_argument(f"--{flag}")
 
     p = command("move", _cmd_move, "set status or stage (stage also sets its status)")
@@ -136,6 +174,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("key"); p.add_argument("who")
 
     command("history", _cmd_history, "list an item's field changes").add_argument("key")
+
+    p = command("label", _cmd_label, "add (or --remove) a label")
+    p.add_argument("key"); p.add_argument("label"); p.add_argument("--remove", action="store_true")
+
+    p = command("link", _cmd_link, "link a spec, plan, design, branch or pr")
+    p.add_argument("key"); p.add_argument("kind"); p.add_argument("target")
+
+    p = command("depend", _cmd_depend, "KEY depends on ON_KEY (or --remove)")
+    p.add_argument("key"); p.add_argument("on_key"); p.add_argument("--remove", action="store_true")
+
+    p = command("milestone", _cmd_milestone, "milestone add|list|close")
+    p.add_argument("action", choices=("add", "list", "close")); p.add_argument("name", nargs="?")
+    p.add_argument("--due", help="YYYY-MM-DD")
     return parser
 
 

@@ -146,3 +146,75 @@ def history(conn, key: str) -> list[dict]:
     item = get_item(conn, key)
     return [{"at": r["created_at"], "actor": r["actor"], "field": r["field"], "old": r["old_value"], "new": r["new_value"]}
             for r in conn.execute("SELECT * FROM item_events WHERE item_id=? ORDER BY id", (item["id"],))]
+
+
+# ---- labels, links, dependencies (each change writes an event: new = added value, old = removed value) ----
+
+LINK_KINDS = ("spec", "plan", "design", "branch", "pr")
+
+
+def add_label(conn, key: str, label: str, actor: str) -> bool:
+    item = get_item(conn, key)
+    if conn.execute("INSERT OR IGNORE INTO item_labels(item_id, label) VALUES (?,?)", (item["id"], label)).rowcount:
+        log_event(conn, item["id"], actor, "label", None, label)
+        return True
+    return False
+
+
+def remove_label(conn, key: str, label: str, actor: str) -> bool:
+    item = get_item(conn, key)
+    if conn.execute("DELETE FROM item_labels WHERE item_id=? AND label=?", (item["id"], label)).rowcount:
+        log_event(conn, item["id"], actor, "label", label, None)
+        return True
+    return False
+
+
+def add_link(conn, key: str, kind: str, target: str, actor: str) -> bool:
+    check_value("link kind", kind, LINK_KINDS)
+    item = get_item(conn, key)
+    if conn.execute("INSERT OR IGNORE INTO item_links(item_id, kind, target) VALUES (?,?,?)",
+                    (item["id"], kind, target)).rowcount:
+        log_event(conn, item["id"], actor, "link", None, f"{kind}:{target}")
+        return True
+    return False
+
+
+def _cycle_path(conn, item_id: int, depends_on_id: int) -> list[int] | None:
+    """BFS from depends_on along existing dependencies; the path back to item_id if adding the edge closes a cycle."""
+    previous, queue = {depends_on_id: None}, [depends_on_id]
+    while queue:
+        current = queue.pop(0)
+        if current == item_id:
+            path = []
+            while current is not None:
+                path.append(current)
+                current = previous[current]
+            return [item_id] + path[::-1]
+        for (nxt,) in conn.execute("SELECT depends_on_item_id FROM item_dependencies WHERE item_id=?", (current,)):
+            if nxt not in previous:
+                previous[nxt] = current
+                queue.append(nxt)
+    return None
+
+
+def add_dependency(conn, key: str, depends_on_key: str, actor: str) -> bool:
+    item, other = get_item(conn, key), get_item(conn, depends_on_key)
+    if item["id"] == other["id"]:
+        raise BoardError(f"{key} cannot depend on itself")
+    cycle = _cycle_path(conn, item["id"], other["id"])
+    if cycle:
+        raise BoardError("dependency cycle: " + " -> ".join(_key_of(conn, i) for i in cycle))
+    if conn.execute("INSERT OR IGNORE INTO item_dependencies(item_id, depends_on_item_id) VALUES (?,?)",
+                    (item["id"], other["id"])).rowcount:
+        log_event(conn, item["id"], actor, "depends_on", None, depends_on_key)
+        return True
+    return False
+
+
+def remove_dependency(conn, key: str, depends_on_key: str, actor: str) -> bool:
+    item, other = get_item(conn, key), get_item(conn, depends_on_key)
+    if conn.execute("DELETE FROM item_dependencies WHERE item_id=? AND depends_on_item_id=?",
+                    (item["id"], other["id"])).rowcount:
+        log_event(conn, item["id"], actor, "depends_on", depends_on_key, None)
+        return True
+    return False
