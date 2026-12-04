@@ -83,6 +83,10 @@ class DetectStack(unittest.TestCase):
             "flutter": ({"pubspec.yaml": "name: app"}, ["flutter"]),
             "wpf": ({"App/App.csproj": "<UseWPF>true</UseWPF>"}, ["wpf"]),
             "nothing": ({"README.md": "x"}, ["unknown"]),
+            "rn, csproj in node_modules": ({"package.json": json.dumps({"dependencies": {"react-native": "1"}}),
+                                            "node_modules/rnw/X.csproj": "UAP"}, ["react-native"]),
+            "null deps": ({"package.json": json.dumps({"dependencies": None, "devDependencies": {"vue": "3"}})},
+                          ["vue"]),
         }
         for name, (files, expected) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:

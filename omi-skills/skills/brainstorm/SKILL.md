@@ -55,14 +55,16 @@ what the project or their context answers, or reopen what they decided.
 If they asked for brainstorming (by name or by asking for a design discussion), end
 there. If not, end with a one-line offer: "Or if you'd rather I just dive in, say so."
 If they take it, this skill is done: state any big how-it-gets-made choice (platform,
-language, medium) in one line, then do the work normally.
+language, medium) in one line, then do the work normally. That is the whole first message.
 
 ## The conversation
 
 - **Ask only what changes the build** and neither the request nor the project answers.
   Otherwise state your call and reason as a proposal they can correct. Process steps
   (writing up, file locations, looking further) are your calls: do them and say so.
-- **Every question: one per message, with your recommendation.** Ask a single question,
+- **Every question: one per message, with your recommendation.** The closing invite to
+  correct what you played back ("what's wrong or missing?") is not a question in this
+  sense; it may sit before the one question. Ask a single question,
   then give the answer you recommend and why, so they can reply "ok" or correct it. When
   the choices can be named, list them briefly with trade-offs and mark your pick. When
   you cannot guess well, say so, and still give your best guess. Plain words just above
@@ -92,8 +94,9 @@ language, medium) in one line, then do the work normally.
   pick. One sensible way: say so and why the others don't fit; the design comes next.
 - **Show, don't tell:** when seeing helps, sketch it in text (a screen, layout, flow,
   options side by side). For UI look and feel, `ui-design` can help.
-- **Spike** when a quick throwaway build is the cheapest way to learn; offer one. Spikes
-  get minimal tests and skip plan and review. Bring what it taught back to the
+- **Spike** when a quick throwaway build is the cheapest way to learn; offer one. When
+  they just want to spike, get out of the way. Spikes get minimal tests and skip the
+  plan, implementation and review process. Bring what it taught back to the
   conversation.
 
 ## Play it back
@@ -126,7 +129,7 @@ Sort every question they would ask: **answered already** (put it in the doc), **
 (settle it, mark it as your call), **theirs** (only they can answer and it changes the
 build). Ask the "theirs" pile one question per message, most important first, each with your
 recommendation; update the doc; hand it over with a short list of your calls to check.
-That is the only round it produces.
+No further questions come out of the builder read after that pile.
 
 <HARD-GATE>
 Nothing gets built until your human partner approves the design doc (short or full).

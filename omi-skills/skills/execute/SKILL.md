@@ -82,7 +82,8 @@ of production, understand a dependency before mocking it.
 Hard to test means the design is too complicated: write the wished-for API and the
 assertion first; must mock everything → inject the dependency; huge setup → simplify.
 "Too simple to test", "I'll test after", "already tested by hand", "existing code has no
-tests" are not exceptions.
+tests" are not exceptions. Need to explore first? Fine: throw the exploration away, then
+start from a test.
 
 ## Verify before any claim
 
@@ -96,6 +97,7 @@ always-on conventions).
 | Claim | Requires | Not enough |
 |-------|----------|------------|
 | Tests pass | test output, 0 failures | an earlier run, "should pass" |
+| Linter clean | linter output, 0 errors | a partial check |
 | Build succeeds | build exit 0 | linter passing |
 | Bug fixed | the original symptom re-tested | code changed |
 | Regression test works | red → green observed | passes once |
@@ -109,6 +111,6 @@ you didn't check; "just this once".
 
 1. Run the full test/verify command once more and read it.
 2. Re-read the plan and spec as a checklist; report any gap.
-3. List every `Ruling:` in order, each with its cost if wrong: decisions you took for
+3. In your final message, list every `Ruling:` in order, each with its cost if wrong: decisions you took for
    your human partner.
 4. Suggest a `review` of the whole change, ideally in a fresh session.

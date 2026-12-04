@@ -141,7 +141,8 @@ With the spec in front of you, fix inline (no second review):
 4. **Review Focus:** up to five uncovered inputs or failure modes, each with its test in
    the owning task. Empty means you checked and found none.
 5. **Proportion:** several times longer than the spec, or mostly code blocks: replace
-   bodies with signatures, test names and assertions.
+   bodies with signatures, test names and assertions, and check each step is still
+   unambiguous.
 
 ## Handoff
 

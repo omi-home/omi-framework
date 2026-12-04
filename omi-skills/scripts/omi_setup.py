@@ -31,10 +31,15 @@ DB_PATTERNS = {
     "mssql": re.compile(r"(?i)go-mssqldb|pyodbc|pymssql|\bmssql\b|Microsoft\.Data\.SqlClient|EntityFrameworkCore\.SqlServer"),
 }
 TEST_COMMANDS = {
-    "go": lambda p: "go test ./..." if p == "." else f"go -C {p} test ./...",
-    "python": lambda p: "pytest" if p == "." else f"pytest {p}",
-    "dotnet": lambda p: "dotnet test" if p == "." else f"dotnet test {p}",
+    "go": lambda p: "go test ./..." if p == "." else f"go -C {_q(p)} test ./...",
+    "python": lambda p: "pytest" if p == "." else f"pytest {_q(p)}",
+    "dotnet": lambda p: "dotnet test" if p == "." else f"dotnet test {_q(p)}",
 }
+
+
+def _q(path: str) -> str:
+    """Quote a path with spaces; double quotes work in cmd, PowerShell and sh."""
+    return f'"{path}"' if " " in path else path
 
 
 # ---------------------------------------------------------------- detect
@@ -62,6 +67,23 @@ def _walk_dirs(root: Path):
                     stack.append((Path(e.path), f"{rel}/{e.name}" if rel else e.name, depth + 1))
 
 
+def _walk(here: Path):
+    """os.walk below `here` that never enters dependency, build or hidden folders.
+    Yields (POSIX path relative to `here`, folder names, file names)."""
+    for dirpath, dirs, files in os.walk(here):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        rel = Path(dirpath).relative_to(here).as_posix()
+        yield ("" if rel == "." else rel), dirs, files
+
+
+def _deps(pkg: dict) -> dict:
+    out = {}
+    for key in ("dependencies", "devDependencies"):
+        if isinstance(pkg.get(key), dict):
+            out.update(pkg[key])
+    return out
+
+
 def _package(here: Path) -> dict | None:
     try:
         pkg = json.loads(_read(here / "package.json") or "{}")
@@ -70,25 +92,37 @@ def _package(here: Path) -> dict | None:
     return pkg if isinstance(pkg, dict) else None
 
 
+def _web_stack(here: Path, files: set[str]) -> tuple[str | None, str]:
+    if "package.json" not in files:
+        return None, ""
+    pkg = _package(here)
+    if pkg is None:
+        return None, "package.json is not a valid JSON object"
+    deps = _deps(pkg)
+    if "next" in deps:
+        return "nextjs", ""
+    if "react" in deps:
+        return "react", ""
+    return None, "package.json without react or next"
+
+
 def _stack_of(here: Path, files: set[str]) -> tuple[str | None, str]:
     """(stack, reason); stack None with a reason when the folder is a project of no supported stack."""
+    web, reason = _web_stack(here, files)
+    backend = None
     if "go.mod" in files:
-        return "go", ""
-    if files & {"pyproject.toml", "requirements.txt", "setup.py"}:
-        return "python", ""
-    if any(f.endswith((".csproj", ".sln")) for f in files):
-        return "dotnet", ""
-    if "package.json" in files:
-        pkg = _package(here)
-        if pkg is None:
-            return None, "package.json is not a valid JSON object"
-        deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
-        if "next" in deps:
-            return "nextjs", ""
-        if "react" in deps:
-            return "react", ""
-        return None, "package.json without react or next"
-    return None, ""
+        backend = "go"
+    elif files & {"pyproject.toml", "setup.py"} or (
+            # requirements.txt alone (mkdocs, tooling) is a python app only next to python code
+            "requirements.txt" in files and (any(f.endswith(".py") for f in files) or (here / "src").is_dir())):
+        backend = "python"
+    elif any(f.endswith((".csproj", ".sln")) for f in files):
+        backend = "dotnet"
+    if backend and web:
+        return backend, f"also a {web} app in the same folder; one stack per path, move it or add it by hand"
+    if backend:
+        return backend, ""
+    return web, reason
 
 
 def _dependency_text(here: Path, files: set[str]) -> str:
@@ -96,7 +130,8 @@ def _dependency_text(here: Path, files: set[str]) -> str:
              or f.endswith(".csproj")]
     text = "".join(_read(here / f) for f in names)
     if any(f.endswith(".sln") for f in files):  # projects of a solution sit in subfolders
-        text += "".join(_read(p) for p in here.glob("**/*.csproj") if not set(p.parts) & SKIP_DIRS)
+        text += "".join(_read(Path(here, rel, f)) for rel, _, names in _walk(here) for f in names
+                        if f.endswith(".csproj"))
     return text
 
 
@@ -113,8 +148,9 @@ def _migrations(here: Path, stack: str) -> tuple[str | None, str]:
     if default and list(here.glob(default)):
         return None, ""
     names = {"go": ("migrations",), "python": ("versions", "migrations"), "dotnet": ("Migrations",)}[stack]
-    hits = sorted({p.relative_to(here).as_posix() for n in names for p in here.glob(f"**/{n}")
-                   if p.is_dir() and not set(p.relative_to(here).parts) & SKIP_DIRS})
+    found = {f"{rel}/{d}" if rel else d for rel, dirs, _ in _walk(here) for d in dirs if d in names}
+    # migrations/versions (Alembic, Flask-Migrate): keep the deepest folder, not its parent too.
+    hits = sorted(h for h in found if not any(o.startswith(h + "/") for o in found))
     if len(hits) == 1:
         return hits[0], ""
     if len(hits) > 1:
@@ -123,12 +159,14 @@ def _migrations(here: Path, stack: str) -> tuple[str | None, str]:
 
 
 def _has_tests(here: Path, stack: str) -> bool:
-    pattern = {"go": "**/*_test.go", "python": "**/test_*.py", "dotnet": "**/*Tests.csproj"}[stack]
-    return any(not set(p.relative_to(here).parts) & SKIP_DIRS for p in here.glob(pattern))
+    test = {"go": lambda f: f.endswith("_test.go"),
+            "python": lambda f: f.startswith("test_") and f.endswith(".py"),
+            "dotnet": lambda f: f.endswith("Tests.csproj")}[stack]
+    return any(test(f) for _, _, files in _walk(here) for f in files)
 
 
 def _makefile_test(root: Path) -> bool:
-    return any(re.search(r"(?m)^test\s*:", _read(root / n)) for n in ("Makefile", "makefile", "GNUmakefile"))
+    return any(re.search(r"(?m)^test\s*:(?!=)", _read(root / n)) for n in ("Makefile", "makefile", "GNUmakefile"))
 
 
 def detect(root: Path) -> dict:
@@ -140,6 +178,8 @@ def detect(root: Path) -> dict:
             if reason:
                 notes.append(f"{rel}: left out ({reason})")
             continue
+        if reason:
+            notes.append(f"{rel}: {reason}")
         # A nested folder of the same stack (a csproj under its solution, a sub-package) is part of that app.
         if any(a["stack"] == stack and (a["path"] == "." or rel.startswith(a["path"] + "/")) for a in apps):
             continue
@@ -169,7 +209,7 @@ def detect(root: Path) -> dict:
             elif a["stack"] in TEST_COMMANDS:
                 verify.append(TEST_COMMANDS[a["stack"]](a["path"]))
             else:
-                verify.append("npm test" if a["path"] == "." else f"npm --prefix {a['path']} test")
+                verify.append("npm test" if a["path"] == "." else f"npm --prefix {_q(a['path'])} test")
     for a in apps:
         del a["_tests"]
     if not apps:
@@ -182,7 +222,7 @@ def detect(root: Path) -> dict:
 # omi job → words that show another skill does the same job (matched on name + description).
 JOBS = {
     "brainstorm": r"brainstorm|design doc|clarify (?:intent|requirements)",
-    "plan": r"implementation plan|writing plans?|planning",
+    "plan": r"implementation plans?|writing plans?|plan before (?:coding|code)",
     "execute": r"executing plans?|test[- ]driven|\btdd\b|red[- ]green",
     "debug": r"debug|root cause",
     "lean": r"yagni|minimal (?:code|change)|over-?engineer|simplif",
@@ -213,12 +253,16 @@ def _frontmatter(text: str) -> dict:
     return meta
 
 
+NOT_FOR = re.compile(r"\bnot for\b", re.I)
+
+
 def _skills_in(folder: Path) -> list[dict]:
     out = []
     for md in sorted(folder.glob("*/SKILL.md")):
         meta = _frontmatter(_read(md))
         name = meta.get("name") or md.parent.name
-        text = f"{name} {meta.get('description', '')}"
+        # "Not for: planning, debugging" names jobs the skill does NOT do.
+        text = f"{name} {NOT_FOR.split(meta.get('description', ''))[0]}"
         out.append({"name": name, "jobs": [j for j, p in JOB_PATTERNS.items() if p.search(text)]})
     return out
 
@@ -231,7 +275,27 @@ def _load_json(path: Path) -> dict:
         return {}
 
 
-def _same_path(a: str, b: Path) -> bool:
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _synced_dirs(claude: Path) -> dict[str, Path]:
+    """name → folder of plugins synced from the claude.ai account (best effort: an internal layout)."""
+    out = {}
+    for manifest in (claude / "plugins" / "synced").glob("*/*/.claude-plugin/plugin.json"):
+        name = _load_json(manifest).get("name")
+        if isinstance(name, str):
+            out[name] = manifest.parent.parent
+    return out
+
+
+def _same_path(a, b: Path) -> bool:
+    if not isinstance(a, str) or not a:
+        return False
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(str(b)))
 
 
@@ -240,25 +304,31 @@ def isolation(root: Path, home: Path) -> dict:
     claude = home / ".claude"
     enabled: dict[str, bool] = {}
     for f in (claude / "settings.json", root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"):
-        enabled.update(_load_json(f).get("enabledPlugins") or {})
-    installed = _load_json(claude / "plugins" / "installed_plugins.json").get("plugins") or {}
+        enabled.update(_dict(_load_json(f).get("enabledPlugins")))
+    installed = _dict(_load_json(claude / "plugins" / "installed_plugins.json").get("plugins"))
+
+    def entry(pid: str, source: str, folder: Path | None) -> dict:
+        skills = _skills_in(folder / "skills") if folder else []
+        return {"id": pid, "source": source, "skills": [s["name"] for s in skills],
+                "jobs": sorted({j for s in skills for j in s["jobs"]})}
 
     plugins, notes = [], []
     for pid, entries in sorted(installed.items()):
-        if OMI_PLUGIN.match(pid):
+        if OMI_PLUGIN.match(pid) or enabled.get(pid) is not True:
             continue
-        here = [e for e in entries if e.get("scope") == "user" or _same_path(e.get("projectPath", ""), root)]
-        if not here or not enabled.get(pid, False):
-            continue
-        skills = _skills_in(Path(here[-1].get("installPath", "")) / "skills")
-        jobs = sorted({j for s in skills for j in s["jobs"]})
-        plugins.append({"id": pid, "source": "plugin", "skills": [s["name"] for s in skills], "jobs": jobs})
+        here = [e for e in _list(entries) if isinstance(e, dict) and isinstance(e.get("installPath"), str)
+                and (e.get("scope") == "user" or _same_path(e.get("projectPath"), root))]
+        if here:
+            plugins.append(entry(pid, "plugin", Path(here[-1]["installPath"])))
+    synced_dirs = _synced_dirs(claude)
     for pid, on in sorted(enabled.items()):
-        if pid.endswith("@synced") and on:
-            plugins.append({"id": pid, "source": "synced", "skills": [], "jobs": []})
-            notes.append(f"{pid}: synced from claude.ai, its skills are not on disk; check the session skill list")
+        if pid.endswith("@synced") and on is True:
+            folder = synced_dirs.get(pid.removesuffix("@synced"))
+            plugins.append(entry(pid, "synced", folder))
+            if folder is None:
+                notes.append(f"{pid}: synced from claude.ai, not found on disk; check the session skill list")
 
-    deny = set((_load_json(root / ".claude" / "settings.json").get("permissions") or {}).get("deny") or [])
+    deny = set(_list(_dict(_load_json(root / ".claude" / "settings.json").get("permissions")).get("deny")))
     skills = []
     for source, folder in (("personal", claude / "skills"), ("project", root / ".claude" / "skills")):
         for s in _skills_in(folder):
@@ -270,25 +340,54 @@ def isolation(root: Path, home: Path) -> dict:
     return {"plugins": plugins, "skills": skills, "synced": synced, "notes": notes}
 
 
-def apply_isolation(root: Path, ids: list[str]) -> list[str]:
-    """Turn off plugins (ids with '@') and deny standalone skills; keep every other key."""
-    path = root / ".claude" / "settings.json"
-    data = _load_json(path) if path.is_file() else {}
-    if path.is_file() and not data and _read(path).strip():
+def _strict_settings(path: Path) -> dict:
+    """Settings to rewrite: refuse anything we could not round-trip without losing text."""
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
+    except (UnicodeDecodeError, json.JSONDecodeError, OSError) as e:
+        raise SystemExit(f"omi-setup: {path} is not valid UTF-8 JSON ({e}); fix it first") from None
+    if not isinstance(data, dict):
         raise SystemExit(f"omi-setup: {path} is not a JSON object; fix it first")
-    done = []
+    for key, kind in (("enabledPlugins", dict), ("permissions", dict)):
+        if key in data and not isinstance(data[key], kind):
+            raise SystemExit(f"omi-setup: {path}: '{key}' is not an object; fix it first")
+    if "deny" in data.get("permissions", {}) and not isinstance(data["permissions"]["deny"], list):
+        raise SystemExit(f"omi-setup: {path}: 'permissions.deny' is not a list; fix it first")
+    return data
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)  # a crash mid-write never leaves a truncated settings file
+
+
+def apply_isolation(root: Path, ids: list[str]) -> list[str]:
+    """Turn off plugins (ids with '@') and deny standalone skills; keep every other key.
+    settings.local.json overrides settings.json, so a plugin it enables is turned off there too."""
+    path, local = root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"
+    data, local_data = _strict_settings(path), _strict_settings(local)
+    done, local_changed = [], False
     for i in ids:
         if "@" in i:
             data.setdefault("enabledPlugins", {})[i] = False
             done.append(f'enabledPlugins["{i}"] = false')
+            if local_data.get("enabledPlugins", {}).get(i) is True:
+                local_data["enabledPlugins"][i] = False
+                local_changed = True
+                done.append(f'enabledPlugins["{i}"] = false (settings.local.json)')
         else:
             deny = data.setdefault("permissions", {}).setdefault("deny", [])
             rule = f"Skill({i})"
             if rule not in deny:
                 deny.append(rule)
             done.append(f"permissions.deny += {rule}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _write_json(path, data)
+    if local_changed:
+        _write_json(local, local_data)
     return done
 
 
@@ -329,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--apply", nargs="+", metavar="ID", help="isolation: plugin ids or skill names to turn off")
     p.add_argument("--home", default=str(Path.home()), help=argparse.SUPPRESS)
     args = p.parse_args(argv)
-    root = Path(args.root)
+    root = Path(args.root).resolve()  # project-scoped plugins are matched by absolute path
 
     if args.command == "detect":
         result = detect(root)
@@ -344,13 +443,13 @@ def main(argv: list[str] | None = None) -> int:
             target.write_text(json.dumps(result["config"], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(json.dumps(result, ensure_ascii=False)) if args.json else _print_detect(result)
         if args.write:
-            print(f"omi-setup: wrote {CONFIG_NAME}")
+            print(f"omi-setup: wrote {CONFIG_NAME}", file=sys.stderr if args.json else sys.stdout)
         return 0
 
     if args.apply:
         for line in apply_isolation(root, args.apply):
             print(line)
-        print("omi-setup: .claude/settings.json updated")
+        print("omi-setup: settings updated")
         return 0
     result = isolation(root, Path(args.home))
     print(json.dumps(result, ensure_ascii=False)) if args.json else _print_isolation(result)

@@ -37,7 +37,7 @@ implementing, ask before assuming, put technical correctness over social comfort
   can't verify this without X. Should I investigate, ask, or proceed?" Conflicts with an
   earlier decision of your human partner: stop and discuss with them first.
 - **"Implement it properly"** (metrics, export, a fuller feature): grep for real usage
-  first. Unused: "Nothing calls this endpoint. Remove it (YAGNI)? Or is there usage I'm
+  first. Used: implement it properly. Unused: "Nothing calls this endpoint. Remove it (YAGNI)? Or is there usage I'm
   missing?" You and the reviewer both report to your human partner: a feature they don't
   need doesn't get added.
 

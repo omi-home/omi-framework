@@ -133,7 +133,7 @@ ledger so a deferral can't quietly become permanent.
 
 It finds the `shortcut:` comments (after `#`, `//`, `/*`, `--`, `<!--`), skips what the
 `.gitignore` files ignore, dependency and build folders, and Markdown, splits each
-comment into ceiling and upgrade at the first comma, tags rows with no upgrade
+comment into ceiling and upgrade at the first comma or semicolon, tags rows with no upgrade
 `no-trigger`, and prints the ledger grouped by file with the closing count
 (`<N> markers, <M> with no trigger.`, or `No shortcut debt. Clean ledger.`).
 

@@ -22,18 +22,24 @@ from omi_check.walk import IGNORED_DIRS  # noqa: E402
 
 COMMENT = r"(#|//|/[*]|--|<!--)"  # also valid as a git grep -E (POSIX ERE) pattern
 CLOSERS = re.compile(r"\s*(?:\*/|-->)\s*$")
+# git grep honours .gitignore; these are skipped even when not ignored (dependencies, not code).
+DEPENDENCY_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__"}
+MAX_BYTES = 2_000_000  # fallback walk: skip files this big (bundles, data)
 
 
 def _pattern(marker: str) -> re.Pattern:
-    return re.compile(COMMENT + r" ?" + re.escape(marker) + r":\s*(?P<body>.*)", re.I)
+    # The comment marker must start the line or follow a space: "--shortcut:" inside a string is not one.
+    return re.compile(r"(?:^|\s)" + COMMENT + r" ?" + re.escape(marker) + r":\s*(?P<body>.*)", re.I)
 
 
 def _git_hits(root: Path, folder: str, marker: str) -> list[tuple[str, int, str]] | None:
     """None when git is missing or fails."""
-    regex = COMMENT + " ?" + re.escape(marker) + ":"
+    regex = "(^|[[:space:]])" + COMMENT + " ?" + re.escape(marker) + ":"
     try:
+        # -z and quotePath=false: paths come back raw (non-ASCII, colons) instead of C-quoted.
         run = subprocess.run(
-            ["git", "grep", "--no-index", "--exclude-standard", "-n", "-I", "-i", "-E", regex, "--", folder or "."],
+            ["git", "-c", "core.quotePath=false", "grep", "--no-index", "--exclude-standard",
+             "-z", "-n", "-I", "-i", "-E", regex, "--", folder or "."],
             cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError:
         return None
@@ -41,19 +47,22 @@ def _git_hits(root: Path, folder: str, marker: str) -> list[tuple[str, int, str]
         return None
     hits = []
     for line in run.stdout.splitlines():
-        m = re.match(r"^(.*?):(\d+):(.*)$", line)
-        if m:
-            hits.append((m.group(1).replace("\\", "/"), int(m.group(2)), m.group(3)))
+        parts = line.split("\0", 2)
+        if len(parts) == 3 and parts[1].isdigit():
+            hits.append((parts[0].replace("\\", "/"), int(parts[1]), parts[2]))
     return hits
 
 
 def _walk_hits(root: Path, folder: str, pat: re.Pattern) -> list[tuple[str, int, str]]:
     hits = []
     for dirpath, dirs, files in os.walk(root / folder if folder else root):
-        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+        # Without git there is no .gitignore: skip build output and hidden folders too.
+        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and not d.startswith(".")]
         for f in files:
             path = Path(dirpath) / f
             try:
+                if path.stat().st_size > MAX_BYTES:
+                    continue
                 text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
@@ -81,15 +90,16 @@ def ledger(root: Path, folder: str = "", marker: str = "shortcut", blame: bool =
         hits = _walk_hits(root, folder, pat)
     rows = []
     for path, line, text in sorted(hits):
-        if path.lower().endswith((".md", ".markdown")) or set(path.split("/")) & IGNORED_DIRS:
+        if path.lower().endswith((".md", ".markdown")) or set(path.split("/")) & DEPENDENCY_DIRS:
             continue
         m = pat.search(text)
         if not m:
             continue
         body = CLOSERS.sub("", m.group("body")).strip()
-        ceiling, _, upgrade = body.partition(",")
-        row = {"path": path, "line": line, "ceiling": ceiling.strip(), "upgrade": upgrade.strip(),
-               "no_trigger": not upgrade.strip()}
+        # `shortcut: <ceiling>, <upgrade>`; a semicolon is accepted as the separator too.
+        ceiling, upgrade = (re.split(r"[,;]", body, maxsplit=1) + [""])[:2]
+        ceiling, upgrade = ceiling.strip().rstrip("."), upgrade.strip().rstrip(".")
+        row = {"path": path, "line": line, "ceiling": ceiling, "upgrade": upgrade, "no_trigger": not upgrade}
         if blame:
             row["owner"] = _blame(root, path, line)
         rows.append(row)
@@ -123,7 +133,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="also write the ledger to this file")
     args = p.parse_args(argv)
     root = Path(args.root)
-    rows = ledger(root, args.folder.replace("\\", "/").strip("/"), args.marker, args.blame)
+    folder = args.folder.replace("\\", "/").strip("/")
+    if not (root / folder).is_dir():
+        print(f"omi-debt: no folder '{folder or root}'", file=sys.stderr)
+        return 2
+    rows = ledger(root, folder, args.marker, args.blame)
     text = json.dumps(rows, ensure_ascii=False) if args.json else render(rows)
     print(text)
     if args.out:

@@ -43,9 +43,10 @@ demand). App polish rules and the pre-delivery checklist: `references/pro-rules.
 
 ## Workflow
 
-1. **Stack:** run `python "<skill-dir>/scripts/detect_stack.py" "<project-root>"`. It
-   prints the stack (first line) and extras such as `shadcn`, or `unknown`. Never assume
-   a stack; on `unknown`, ask the user if stack guidance matters.
+1. **Stack:** run `python "<skill-dir>/scripts/detect_stack.py" "<ui-app-folder>"`, the
+   folder of the UI app (in a monorepo the UI package, e.g. `apps/web`, not the repo
+   root). It prints the stack (first line) and extras such as `shadcn`, or `unknown`.
+   Never assume a stack; on `unknown`, ask the user if stack guidance matters.
 2. **From the request:** product type, audience and context of use, style keywords.
 3. **New page or project, or product-wide direction:** a design system.
    `<search> "<product> <industry> <keywords>" --design-system [-p "Name"]` returns
@@ -100,8 +101,9 @@ Without `--domain` the domain is guessed and can misroute ("font" hits two domai
 - **Persist:** `--persist --output-dir "<project-root>"` (always pass the output dir)
   writes `design-system/<slug>/MASTER.md`; add `--page "<name>"` for
   `pages/<name>.md`. An existing MASTER or page file is skipped. `--force` overwrites
-  MASTER: read the existing file first and use it only with the user's explicit
-  permission. To regenerate one page, delete its file and re-run without `--force`.
+  **both** MASTER and the page file named by `--page`: read the existing files first and
+  use it only with the user's explicit permission. To regenerate one page, delete its
+  file and re-run without `--force`.
 - **Building a page:** read `MASTER.md`; a `pages/<page>.md` file overrides it.
 
 ## Before delivering app UI

@@ -66,16 +66,21 @@ A new empty project needs no baseline.
 
 Only omi-skills should answer for its jobs in this project.
 1. Run `<omi-setup> isolation`. It lists the plugins enabled for this project (from
-   `installed_plugins.json` and the `enabledPlugins` of the user and project settings),
+   `installed_plugins.json` and the `enabledPlugins` of the user, project and local
+   settings),
    the personal (`~/.claude/skills`) and project (`.claude/skills`) skills not yet denied,
-   and flags each one whose name or description matches an omi job.
+   and flags each one whose name or description matches an omi job (the "Not for:" part
+   of a description is ignored).
 2. The flags are a keyword match: show them, and let the user confirm or correct them.
-   Skills synced from the claude.ai account are not on disk; the script names the enabled
-   `@synced` plugins. Only for those, compare with the skill list of this session.
+   Enabled `@synced` plugins (from the claude.ai account) are read from their local copy
+   when one exists; for a `note:` saying one was not found, compare with the skill list
+   of this session.
 3. Apply only what the user confirms: `<omi-setup> isolation --apply <id> ...`, where an id
    is a plugin (`name@marketplace`, set to `false` in `enabledPlugins`) or a standalone
    skill name (added as `Skill(<name>)` to `permissions.deny`). It merges into
-   `<project-root>/.claude/settings.json` and keeps every other key.
+   `<project-root>/.claude/settings.json` and keeps every other key; a plugin that
+   `settings.local.json` turns on is turned off there too. It refuses to touch a settings
+   file that is not valid UTF-8 JSON: tell the user to fix that file first.
 4. Tell the user that a deny rule stops Claude from invoking the skill, but the skill is
    still listed and the user can still run it by typing `/<name>`; to remove it
    completely, move the skill folder out of `.claude/skills` or `~/.claude/skills`.

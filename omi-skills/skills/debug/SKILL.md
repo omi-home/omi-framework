@@ -13,7 +13,7 @@ description: >
 # Debug
 
 **Iron law: no fix without root cause investigation first.** A symptom fix is a failure.
-Until Phase 1 is done, propose no fix. This holds most when it feels least needed: under
+Finish each phase before the next; until Phase 1 is done, propose no fix. This holds most when it feels least needed: under
 time pressure, when the fix looks obvious, when the bug looks simple, after a fix failed.
 
 ## Phase 1: Root cause
@@ -59,10 +59,12 @@ Do not know: say "I don't understand X", look further or ask.
 
 - you think "quick fix now, investigate later", "just try X", "it's probably X",
   "I'll test it by hand", or "this might work, though I don't fully understand it";
-- you change several things before one test run, or adapt a pattern you did not read;
+- you change several things before one test run, adapt a pattern you did not read, or
+  change a pattern you did read because "mine is different";
 - you list fixes before tracing the data flow;
 - your human partner says "Is that not happening?", "Will it show us...?",
-  "Stop guessing", or "We're stuck?": you assumed instead of checking.
+  "Stop guessing", or "We're stuck?": you assumed instead of checking. "Ultra-think
+  this" means question the fundamentals, not just the symptom.
 
 ## No root cause found
 
