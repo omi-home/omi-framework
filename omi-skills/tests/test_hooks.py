@@ -1,6 +1,7 @@
 """SessionStart and Stop hooks, run as Claude Code runs them: a subprocess with JSON on stdin."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,7 +61,7 @@ class Hooks(unittest.TestCase):
         # Catches: telling Claude to run a non-command ("none configured") when verify is empty.
         root = make_project(self.tmp, {"apps": CFG["apps"]}, FILES)
         _, out = run_hook("session_start.py", root, "SessionStart")
-        self.assertRegex(out, r"Run `python [^`]*omi-check\.py\" --root \"[^`]+\"`, read the output")
+        self.assertRegex(out, r"Run `python3? [^`]*omi-check\.py\" --root \"[^`]+\"`, read the output")
         self.assertNotIn("none configured", out)
 
     def test_stop_passes_clean_project(self):
@@ -100,6 +101,29 @@ class Hooks(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("decision", out)
         self.assertIn(".omi-skills.json", out["systemMessage"])
+
+    def test_hooks_json_commands_run_with_only_python3(self):
+        # Catches: hooks that call `python`, which macOS and most Linux lack, failing silently.
+        sh = shutil.which("sh")
+        if not sh:
+            self.skipTest("no sh")
+        root = make_project(self.tmp, CFG, FILES)
+        bin_dir = Path(self.tmp, "bin")
+        bin_dir.mkdir()
+        shim = bin_dir / "python3"
+        shim.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
+        env = dict(os.environ, PATH=str(bin_dir), CLAUDE_PROJECT_DIR=str(root), CLAUDE_PLUGIN_ROOT=str(PLUGIN))
+        hooks = json.loads((HOOKS / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        command = {event: groups[0]["hooks"][0]["command"] for event, groups in hooks.items()}
+        payload = json.dumps({"hook_event_name": "SessionStart", "cwd": str(root)})
+        p = subprocess.run([sh, "-c", command["SessionStart"]], input=payload, capture_output=True,
+                           text=True, encoding="utf-8", env=env, timeout=30)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("omi-check.py", p.stdout)
+        p = subprocess.run([sh, "-c", command["Stop"]], input=json.dumps({"hook_event_name": "Stop", "cwd": str(root)}),
+                           capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
 
 
 if __name__ == "__main__":

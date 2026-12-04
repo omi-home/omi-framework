@@ -1,4 +1,7 @@
 """SessionStart hook: print the always-on core for projects with .omi-skills.json; silent otherwise."""
+import sys
+from pathlib import Path
+
 from _common import PLUGIN, SCRIPTS, project_root, read_payload
 from omi_check.config import CONFIG_NAME, ConfigError, load_config
 
@@ -21,7 +24,9 @@ def main() -> None:
         return
     core = (PLUGIN / "core" / "core.md").read_text(encoding="utf-8")
     # --root: the Bash tool has no CLAUDE_PROJECT_DIR, and after a `cd` the cwd is not the project.
-    check = f'python "{(SCRIPTS / "omi-check.py").as_posix()}" --root "{root.as_posix()}"'
+    # The interpreter running this hook: macOS and most Linux have python3 but no `python`.
+    python = Path(sys.executable).name.removesuffix(".exe")
+    check = f'{python} "{(SCRIPTS / "omi-check.py").as_posix()}" --root "{root.as_posix()}"'
     if not cfg.verify:
         core = core.replace("`{verify}` and ", "")
     print(core.replace("{stack}", describe(cfg))

@@ -52,9 +52,11 @@ still name-checked.
   `loading`, `error`, `not-found`, `route`, `template`, `default`, `global-error`,
   metadata images, `sitemap`, `robots`, `manifest`). Everything else goes in
   `features/<feature>/`, `shared/` or `components/ui/` (optionally under `src/`), plus
-  `middleware`, `instrumentation`, root `*.config.*`, `next-env.d.ts`. shadcn: set
-  `aliases.utils` in `components.json` to `@/shared/utils`, so `cn()` lands in `shared/`
-  rather than `lib/utils.ts`.
+  `middleware`, `instrumentation`, root `*.config.*`, `next-env.d.ts`. shadcn: `init`
+  always writes `lib/utils.ts`, so after it move that file to `shared/utils.ts` and set
+  `aliases.utils` in `components.json` to `@/shared/utils`; `add` then rewrites
+  `@/lib/utils` imports to it (shadcn CLI 4.24; its own components import `cn` from the
+  `cn` package).
 - **Web naming** (`react`, `nextjs`): folders kebab-case (route segments such as
   `[id]`, `[...slug]`, `(group)`, `@slot`, `_private` are fine inside `app/`);
   `.tsx/.jsx` components PascalCase, hooks `useThing`, plus `index`/`main`; `.ts/.js`
