@@ -75,6 +75,7 @@ Any step a script can do runs as a script, not as model work: it costs no quota 
 | `scripts/omi_setup.py isolation` | `setup isolation` | lists skills from other sources and flags overlaps with omi jobs; `--apply <id> ...` turns them off in `.claude/settings.json` |
 | `scripts/omi_debt.py` | `audit debt` | builds the `shortcut:` ledger (`--marker`, `--blame`, `--out`) |
 | `skills/ui-design/scripts/search.py` | `ui-design` | searches the local design database |
+| `skills/ui-design/scripts/detect_stack.py` | `ui-design` | detects the UI stack for `search.py --stack` |
 
 ## Verified
 

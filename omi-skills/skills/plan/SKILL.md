@@ -11,49 +11,45 @@ description: >
 
 # Plan
 
-## Overview
+Write the plan for an engineer who has not seen this codebase or spec. They write
+idiomatic code once they know the exact interface and test, and choose sensibly where the
+plan leaves a choice. What they cannot know is what you decided: files, names and
+signatures, the spec's values, the tests that prove each task. Write those down, as
+bite-sized tasks. DRY, YAGNI, TDD.
 
-Write implementation plans for an engineer who has not seen this codebase or this spec. Assume they write idiomatic code in the project's language once they know the exact interface and the exact test, and that they will make a reasonable choice wherever the plan leaves one open. What they cannot know is what you decided: which files, which names and signatures, which values from the spec, which tests prove each task. Document those. Give them the whole plan as bite-sized tasks. DRY. YAGNI. TDD.
+**Save to** `docs/plans/YYYY-MM-DD-<feature-name>.md` (the user's preference wins).
 
-**Save plans to:** `docs/plans/YYYY-MM-DD-<feature-name>.md`
-- (User preferences for plan location override this default)
+**Scope:** a spec covering several independent subsystems should become one plan per
+subsystem, each producing working, testable software on its own. Suggest the split.
 
-## Scope Check
+## Files first
 
-If the spec covers multiple independent subsystems, it should have been broken into sub-project specs during brainstorming. If it wasn't, suggest breaking this into separate plans — one per subsystem. Each plan should produce working, testable software on its own.
+Before tasks, list each file to create or modify and its one responsibility; this locks
+the decomposition. Small focused files, split by feature, not by layer; files that change
+together live together. In an existing codebase follow its patterns; a split of a file
+you touch that has grown unwieldy is fine.
 
-## File Structure
+## Tasks and steps
 
-Before defining tasks, map out which files will be created or modified and what each one is responsible for. This is where decomposition decisions get locked in.
+- **A task** is the smallest unit with its own test cycle that a reviewer could reject
+  while approving its neighbour. Fold setup, config, scaffolding and docs into the task
+  that needs them. Each ends with a testable deliverable.
+- **A step** is one action with a checkable result: write the failing test; run it and
+  see it fail; implement the minimal code; run and see it pass; commit (git projects).
+- **A step is done** when the implementer can write exactly one reasonable thing from it:
+  unambiguous, not complete.
+  - test step: the test name and assertions as code, with the spec's exact values;
+  - code step: the exact signature, its file, and the values the spec pins; a body only
+    for an algorithm the signature and tests leave open, or copy the spec fixes;
+  - verification step: the command and the output that means it passed;
+  - another task's output: point to its Interfaces block, don't repeat its code.
+- A plan longer than its code has written the code. Lines that decide nothing ("TBD",
+  "handle edge cases", "add validation", "write tests", a type no task defines) are the
+  opposite failure.
 
-- Design units with clear boundaries and well-defined interfaces. Each file should have one clear responsibility.
-- You reason best about code you can hold in context at once, and your edits are more reliable when files are focused. Prefer smaller, focused files over large ones that do too much.
-- Files that change together should live together. Split by responsibility (feature), not by technical layer.
-- In existing codebases, follow established patterns. If the codebase uses large files, don't unilaterally restructure - but if a file you're modifying has grown unwieldy, including a split in the plan is reasonable.
+## Template
 
-This structure informs the task decomposition. Each task should produce self-contained changes that make sense independently.
-
-## Task Right-Sizing
-
-A task is the smallest unit that carries its own test cycle and could be
-reviewed on its own. When drawing task boundaries: fold setup,
-configuration, scaffolding, and documentation steps into the task whose
-deliverable needs them; split only where a reviewer could meaningfully
-reject one task while approving its neighbor. Each task ends with an
-independently testable deliverable.
-
-## Step Granularity
-
-**Each step is one action with a checkable result:**
-- "Write the failing test" - step
-- "Run it to make sure it fails" - step
-- "Implement the minimal code to make the test pass" - step
-- "Run the tests and make sure they pass" - step
-- "Commit" - step (only if the project uses git)
-
-## Plan Document Header
-
-**Every plan MUST start with this header:**
+Every plan starts with this header; every task follows the task shape.
 
 ```markdown
 # [Feature Name] Implementation Plan
@@ -78,20 +74,13 @@ include this section.]
 
 ## Review Focus
 
-[The five input classes or failure modes the spec implies but no task's
-tests exercise that are most likely to bite a person using this software
-— one line each, naming the input or condition and the behavior a
-reasonable person would expect, most likely first. The spec is a vision
-document: it says what the software must do, not everything it will
-meet, and its silence on an input is not permission for that input to
-break the program. Write the list here, once, with the spec in front of
-you. Then, for each line, add the test that pins it to the task that
-owns the code, in that task's own step style.]
+[Up to five inputs or failure modes the spec implies but no task's tests
+exercise, most likely to bite a user first: one line each, the input or
+condition and the behaviour a reasonable person expects. The spec's silence
+is not permission to break. Each line gets its test in the owning task.]
 
 ---
 ```
-
-## Task Structure
 
 ````markdown
 ### Task N: [Component Name]
@@ -139,51 +128,22 @@ git commit -m "feat: add specific feature"
 ```
 ````
 
-## What a Step Contains
 
-A step is done when the implementer can write exactly one reasonable thing
-from it. That is the whole requirement: unambiguous, not complete. Each kind
-of step carries what makes it unambiguous and nothing more:
+## Self-review
 
-- **A test step:** the test's name and its assertions, as code, with the
-  spec's exact values in them.
-- **A code step:** the exact signature (name, parameters, return type), the
-  file it lives in, and the specific values the spec pins. The implementer
-  writes the body. A body appears only for an algorithm the signature and
-  tests do not determine, or for exact copy the spec fixes.
-- **A verification step:** the command to run and the output that means it
-  passed.
-- **A reference to another task:** that task's Interfaces block says what
-  to use; the plan does not repeat that task's code.
+With the spec in front of you, fix inline (no second review):
 
-A plan is the set of decisions the implementer cannot make alone. A plan
-longer than the code it describes has written the code instead. Lines that
-decide nothing ("TBD", "handle edge cases", "add appropriate validation",
-"write tests for the above", a type or function no task defines) are the
-opposite failure, and the self-review catches both.
-
-## Self-Review
-
-After writing the complete plan, look at the spec with fresh eyes and check the plan against it. This is a checklist you run yourself.
-
-**1. Spec coverage:** Skim each section/requirement in the spec. Can you point to a task that implements it? List any gaps.
-
-**2. Step scan:** Every step must let the implementer write exactly one reasonable thing, and no step may carry more than that: a line that decides nothing is a gap, a function body the signature and tests already determine is a transcript. Fix both.
-
-**3. Type consistency:** Do the types, method signatures, and property names you used in later tasks match what you defined in earlier tasks? A function called `clearLayers()` in Task 3 but `clearFullLayers()` in Task 7 is a bug.
-
-**4. Review Focus:** For each input class or failure mode the spec implies, is there a task whose tests exercise it? The five uncovered ones most likely to bite a person go in the Review Focus section, and each line there gets its test added to the owning task. An empty section means you checked and found none, not that you skipped the check.
-
-**5. Proportion:** Compare the plan's length to the spec's. A plan several times longer than the spec it implements is a transcript of the program, not a plan. If code blocks are most of the document, replace bodies with signatures, test names and assertions, and check that each step is still unambiguous.
-
-If you find issues, fix them inline. No need to re-review — just fix and move on. If you find a spec requirement with no task, add the task.
+1. **Coverage:** every spec requirement points to a task; add a task for any gap.
+2. **Steps:** each lets the implementer write exactly one reasonable thing; no
+   decide-nothing lines, no bodies the signature and tests already fix.
+3. **Types:** names and signatures in later tasks match earlier ones (`clearLayers()` in
+   Task 3 vs `clearFullLayers()` in Task 7 is a bug).
+4. **Review Focus:** up to five uncovered inputs or failure modes, each with its test in
+   the owning task. Empty means you checked and found none.
+5. **Proportion:** several times longer than the spec, or mostly code blocks: replace
+   bodies with signatures, test names and assertions.
 
 ## Handoff
 
-After saving and self-reviewing the plan, link it for your human partner
-to read:
-
-**"Plan saved to `docs/plans/<filename>.md`. Please review it. Does it capture what you want?"**
-
-Wait for that review. Once they approve, implement it with the `execute`
-skill.
+"Plan saved to `docs/plans/<filename>.md`. Please review it. Does it capture what you
+want?" Wait for approval, then implement it with the `execute` skill.

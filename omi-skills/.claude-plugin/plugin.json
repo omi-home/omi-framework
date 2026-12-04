@@ -1,6 +1,6 @@
 {
   "name": "omi-skills",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "One skill per job for full-stack work with Claude Code.",
   "license": "MIT",
   "author": {

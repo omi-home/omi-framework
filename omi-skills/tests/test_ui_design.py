@@ -11,6 +11,7 @@ if str(UI_SCRIPTS) not in sys.path:
 
 from core import STACK_CURRENT_VERSIONS, search_stack  # noqa: E402
 from design_system import _detect_page_type, generate_design_system  # noqa: E402
+from detect_stack import detect  # noqa: E402
 
 
 class DesignSystemFiles(unittest.TestCase):
@@ -70,10 +71,32 @@ def run_script(name, *args):
                           text=True, encoding="utf-8", timeout=60)
 
 
+class DetectStack(unittest.TestCase):
+    def test_stacks_from_project_files(self):
+        # Catches: the model guessing a stack (a wrong default misroutes every stack search).
+        import json
+        cases = {
+            "next+shadcn": ({"package.json": json.dumps({"dependencies": {"next": "15", "react": "19"}}),
+                             "components.json": "{}"}, ["nextjs", "shadcn"]),
+            "react-native": ({"package.json": json.dumps({"dependencies": {"react-native": "0.76", "react": "19"}})},
+                             ["react-native"]),
+            "flutter": ({"pubspec.yaml": "name: app"}, ["flutter"]),
+            "wpf": ({"App/App.csproj": "<UseWPF>true</UseWPF>"}, ["wpf"]),
+            "nothing": ({"README.md": "x"}, ["unknown"]),
+        }
+        for name, (files, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                for rel, text in files.items():
+                    (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / rel).write_text(text, encoding="utf-8")
+                self.assertEqual(detect(Path(tmp)), expected)
+
+
 class CommandLine(unittest.TestCase):
     def test_scripts_run_isolated(self):
         # Catches: "No module named 'core'" when Python runs with -I (no script folder on sys.path).
-        for name, args in (("search.py", ("modal focus", "--domain", "ux")), ("validate_data.py", ())):
+        for name, args in (("search.py", ("modal focus", "--domain", "ux")), ("validate_data.py", ()),
+                           ("detect_stack.py", (".",))):
             with self.subTest(name=name):
                 p = run_script(name, *args)
                 self.assertEqual(p.returncode, 0, p.stderr)
