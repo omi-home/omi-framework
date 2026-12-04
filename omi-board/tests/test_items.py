@@ -1,6 +1,7 @@
 """omi_board.items via the CLI: keys, fields, stage-derived status, history, filters, concurrent adds."""
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,24 @@ class Items(unittest.TestCase):
         self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "doing")[0], 1)
         self.assertEqual(run_cli(self.root, "show", "OMI-9")[0], 1)
         self.assertEqual(run_cli(self.root, "add", "epic", "x")[0], 1)
+        # Catches (review 4): an empty --status taken as "no status" and clearing the stage.
+        run_cli(self.root, "move", "OMI-1", "--stage", "running")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "")[0], 1)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["stage"], "running")
+
+    def test_busy_database_exit_3_one_line(self):
+        # Catches (review 3): a lock held past busy_timeout printing a traceback with exit 1, like a user error.
+        run_cli(self.root, "add", "task", "T")
+        holder = sqlite3.connect(self.root / ".omi/board/board.db", isolation_level=None)
+        holder.execute("BEGIN IMMEDIATE")
+        try:
+            proc = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), "add", "task", "x"],
+                                  capture_output=True, text=True, timeout=60)
+        finally:
+            holder.execute("ROLLBACK"); holder.close()
+        self.assertEqual(proc.returncode, 3)
+        self.assertEqual(proc.stderr.strip().splitlines(), [proc.stderr.strip()])
+        self.assertIn("omi-board: database busy", proc.stderr)
 
     def test_edit_logs_only_changes_and_parent(self):
         run_cli(self.root, "add", "feature", "F"); run_cli(self.root, "add", "task", "T")

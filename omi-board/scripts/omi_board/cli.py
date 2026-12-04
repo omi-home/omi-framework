@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -77,7 +78,7 @@ def _cmd_edit(args, conn, root):
 
 
 def _cmd_move(args, conn, root):
-    fields = {"status": args.status} if args.status else {"stage": args.stage}
+    fields = {"status": args.status} if args.status is not None else {"stage": args.stage}
     return _changed(args.key, items.set_fields(conn, args.key, args.actor, **fields))
 
 
@@ -135,7 +136,9 @@ def _cmd_milestone(args, conn, root):
 def _cmd_import_plan(args, conn, root):
     if conn.execute("SELECT 1 FROM items LIMIT 1").fetchone():
         store.backup(root)   # snapshot of the committed board, taken before this transaction writes
-    data = plan_import.import_plan(conn, root, Path(args.plan), repo=args.repo, actor=args.actor)
+    plan = Path(args.plan)   # relative to the workspace, as the board skill writes it, not to the shell's cwd
+    data = plan_import.import_plan(conn, root, plan if plan.is_absolute() else root / plan, repo=args.repo,
+                                   actor=args.actor)
     text = (f"feature {data['feature']}; created {', '.join(data['created']) or '-'}; "
             f"updated {', '.join(data['updated']) or '-'}")
     if data["missing"]:
@@ -378,6 +381,11 @@ def main(argv: list[str] | None = None) -> int:
     except RootError as exc:
         print(f"omi-board: {exc}", file=sys.stderr)
         return 2
+    except sqlite3.OperationalError as exc:
+        if "locked" not in str(exc) and "busy" not in str(exc):
+            raise
+        print(f"omi-board: database busy, retry: {exc}", file=sys.stderr)
+        return 3   # another process held the write lock past busy_timeout; nothing was written
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     elif text:

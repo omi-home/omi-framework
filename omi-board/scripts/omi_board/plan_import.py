@@ -167,23 +167,43 @@ def _sync_links(conn, key, wanted: set, actor) -> bool:
     return changed
 
 
-def _sync_dependencies(conn, task_keys: dict[int, str], wanted: dict[int, set[int]], actor) -> set[str]:
-    """Make dependencies between this plan's tasks equal `wanted`; dependencies to other items stay."""
-    ids = {items.get_item(conn, key)["id"]: number for number, key in task_keys.items()}
+def _sync_dependencies(conn, plan_rel: str, task_keys: dict[int, str], wanted: dict[int, set[int]], actor) -> set[str]:
+    """Make dependencies between this plan's tasks equal `wanted`. A dependency on a task the plan no longer has is
+    dropped too (else it would block forever); dependencies to items outside the plan stay."""
+    owned = {r["id"]: (r["plan_task_number"], r["key"]) for r in conn.execute(
+        "SELECT id, plan_task_number, key FROM items WHERE plan_path=? AND plan_task_number > 0", (plan_rel,))}
+    key_of = {number: key for number, key in owned.values()}
     current = {number: set() for number in task_keys}
-    marks = ",".join("?" * len(ids))
+    marks = ",".join("?" * len(owned))
     for item_id, on_id in conn.execute(f"SELECT item_id, depends_on_item_id FROM item_dependencies"
                                        f" WHERE item_id IN ({marks}) AND depends_on_item_id IN ({marks})",
-                                       (*ids, *ids)):
-        current[ids[item_id]].add(ids[on_id])
+                                       (*owned, *owned)):
+        number = owned[item_id][0]
+        if number in current:
+            current[number].add(owned[on_id][0])
     changed = set()
     for number, key in task_keys.items():
         for on in sorted(current[number] - wanted[number]):
-            items.remove_dependency(conn, key, task_keys[on], actor); changed.add(key)
+            items.remove_dependency(conn, key, key_of[on], actor); changed.add(key)
     for number, key in task_keys.items():
         for on in sorted(wanted[number] - current[number]):
             items.add_dependency(conn, key, task_keys[on], actor); changed.add(key)
     return changed
+
+
+def _refuse_renumbering(conn, plan_rel: str, tasks: list[dict]) -> None:
+    """Items are identified by task number, so a renumbered plan would hand one item's status (maybe `done`) to
+    another task's work. Sign of it: a task's new title is the stored title of another task of this plan."""
+    stored = {r["plan_task_number"]: r for r in conn.execute(
+        "SELECT plan_task_number, key, title, status FROM items WHERE plan_path=? AND plan_task_number > 0", (plan_rel,))}
+    by_title = {r["title"]: r for r in stored.values()}
+    for task in tasks:
+        own, other = stored.get(task["number"]), by_title.get(task["title"])
+        if own and other and own["title"] != task["title"] and other["plan_task_number"] != task["number"]:
+            raise BoardError(
+                f"Task {task['number']} '{task['title']}' has the title of {other['key']} (Task {other['plan_task_number']}),"
+                f" but Task {task['number']} is {own['key']} ({own['status']}, '{own['title']}'): were tasks renumbered?"
+                " Keep each task's number; drop a task by deleting its section")
 
 
 def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: str) -> dict:
@@ -204,6 +224,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
                 raise BoardError(f"Task {task['number']} depends on Task {on}, which the plan does not have")
 
     prefix, plan_rel = id_prefix(root), _relative(root, plan_path)
+    _refuse_renumbering(conn, plan_rel, plan["tasks"])
     spec = None
     if plan["spec"]:
         m = _BACKTICK.search(plan["spec"])
@@ -235,7 +256,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
         wanted[task["number"]] = set(task["depends"]) | {
             earlier["number"] for earlier in plan["tasks"]
             if earlier["number"] < task["number"] and paths & {p for _, p in earlier["files"]}}
-    changed |= _sync_dependencies(conn, task_keys, wanted, actor) - set(result["created"])
+    changed |= _sync_dependencies(conn, plan_rel, task_keys, wanted, actor) - set(result["created"])
 
     result["updated"] = sorted(changed, key=lambda k: int(k.rsplit("-", 1)[1]))
     result["missing"] = [r[0] for r in conn.execute(

@@ -92,6 +92,34 @@ class ImportPlan(unittest.TestCase):
         self.plan.write_text(text[:text.index("### Task 3:")], encoding="utf-8")
         self.assertEqual(run_cli_json(self.root, "import-plan", str(self.plan))["missing"], [3])
 
+    def test_dependency_on_task_removed_from_plan_is_dropped(self):
+        # Catches (review 1): a task kept waiting forever on a task the plan no longer has.
+        run_cli(self.root, "import-plan", str(self.plan))
+        text = self.plan.read_text(encoding="utf-8")
+        text = text[:text.index("### Task 1:")] + text[text.index("### Task 2:"):].replace("**Depends:** Task 1", "**Depends:** none")
+        self.plan.write_text(text, encoding="utf-8")
+        out = run_cli_json(self.root, "import-plan", str(self.plan))
+        self.assertEqual(out["missing"], [1])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["depends_on"], [])
+
+    def test_renumbered_started_task_refused(self):
+        # Catches (review 2): after renumbering, a done item silently taking another task's title and work.
+        run_cli(self.root, "import-plan", str(self.plan))
+        run_cli(self.root, "move", "OMI-3", "--stage", "done")
+        text = self.plan.read_text(encoding="utf-8")
+        text = text[:text.index("### Task 2:")] + text[text.index("### Task 3:"):].replace("### Task 3: Gamma", "### Task 2: Gamma")
+        self.plan.write_text(text, encoding="utf-8")
+        code, _, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 1)
+        for part in ("Task 2 'Gamma'", "OMI-4", "OMI-3 (done, 'Beta')", "renumbered"):
+            self.assertIn(part, err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["title"], "Beta")      # nothing written
+
+    def test_relative_plan_path_is_from_root(self):
+        # Catches (review 5): `import-plan docs/plans/x.md` failing when the shell's cwd is not the workspace.
+        out = run_cli_json(self.root, "import-plan", "docs/plans/shop.md")
+        self.assertEqual(out["created"][0], "OMI-1")
+
     def test_unknown_dependency_and_missing_file_exit_1(self):
         self.plan.write_text(self.plan.read_text(encoding="utf-8").replace("Depends:** Task 1", "Depends:** Task 9"),
                              encoding="utf-8")

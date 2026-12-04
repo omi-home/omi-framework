@@ -32,14 +32,14 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 | `assign <KEY> <who>` / `history <KEY>` | assignee; field-by-field history |
 | `label <KEY> <label> [--remove]` / `link <KEY> <spec\|plan\|design\|branch\|pr> <target>` / `depend <KEY> <ON_KEY> [--remove]` | relations; dependency cycles are refused |
 | `milestone add <name> [--due YYYY-MM-DD]` / `milestone list` / `milestone close <name>` | milestones with open/done counts |
-| `import-plan <plan.md> [--repo PATH]` | a plan becomes a feature plus one task per `### Task <n>:`; re-import updates only what the plan owns |
+| `import-plan <plan.md> [--repo PATH]` | a plan becomes a feature plus one task per `### Task <n>:`; re-import updates only what the plan owns and refuses a renumbered plan; a relative path is read from `--root` |
 | `lock <KEY>` / `unlock <KEY>` / `locks` | lock all of an item's files or none; a conflict names file and holder |
 | `queue add\|next\|requeue\|done <KEY>` / `queue list` | merge queue, one item `merging` at a time |
 | `agent-run add <KEY> [--slot --profile --harness --model --effort --session --input-tokens --output-tokens --cache-read-tokens --cache-creation-tokens --cost --duration-ms --outcome]` / `agent-run list [<KEY>]` | cost of each agent run, with totals |
 | `finding add\|list\|show\|match\|plan\|release\|resolve\|dismiss` | review findings that do not block a merge (see the `board` skill) |
 | `backup` | copy the board into `backups/` |
 
-Exit codes: `0` success; `1` user error (unknown key, bad value, lock conflict, empty queue), one `omi-board: ...` line on stderr; `2` bad root (a git repo root) or bad `.omi/omi-setting.json`.
+Exit codes: `0` success; `1` user error (unknown key, bad value, lock conflict, empty queue), one `omi-board: ...` line on stderr; `2` bad root (a git repo root) or bad `.omi/omi-setting.json`; `3` database busy (another process held the write lock over 5 s; nothing was written, retry).
 
 ## JSON contract
 

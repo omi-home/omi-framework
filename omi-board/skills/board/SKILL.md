@@ -16,7 +16,7 @@ skill's base directory and `<workspace>` the folder that holds `.omi/` (never a 
 
 **Never open `board.db` directly** (no `sqlite3`, no SQL): use the CLI. Add `--json` when you need
 to read the result; it goes to stdout, errors are one `omi-board: ...` line on stderr (exit 1 for a
-bad key or value, 2 for a bad root or config).
+bad key or value, 2 for a bad root or config, 3 when the database stayed busy: retry).
 
 ## When to run what
 
@@ -25,7 +25,8 @@ bad key or value, 2 for a bad root or config).
   risk, dependencies (declared, plus earlier tasks sharing a file), plan/spec/design links and a
   `ui` label for tasks with a `Design:` line. Run it again after editing the plan: it updates what
   the plan owns and never touches status, stage, assignee or milestone. `missing` in the output
-  lists tasks the board has but the plan no longer does: tell the user.
+  lists tasks the board has but the plan no longer does: tell the user. Never renumber tasks in
+  an imported plan (the import refuses it): items are matched by task number.
 - **What is going on:** `<omi-board> list` (filters `--status`, `--stage`, `--kind`, `--assignee`,
   `--milestone`, `--label`, `--repo`), `<omi-board> show OMI-12`, `<omi-board> history OMI-12`.
 - **A bug or chore outside any plan:** `<omi-board> add bug "<title>" --body "<what, where>"

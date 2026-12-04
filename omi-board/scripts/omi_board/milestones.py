@@ -1,7 +1,6 @@
 """Milestones of project 1: add, list with item counts, close, and set an item's milestone."""
 from datetime import date
 
-from . import items
 from .store import BoardError, update_row
 
 
@@ -39,7 +38,3 @@ def close_milestone(conn, name: str) -> dict:
     row = _row(conn, name)
     update_row(conn, "milestones", row["id"], state="closed")
     return _dict(conn, _row(conn, name))
-
-
-def set_milestone(conn, key: str, name: str | None, actor: str) -> list[str]:
-    return items.set_fields(conn, key, actor, milestone=name)
