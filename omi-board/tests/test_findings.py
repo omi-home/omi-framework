@@ -1,0 +1,96 @@
+"""Findings that do not block a merge. Fixture plan with b.py renamed to api/x.go, repo sandbox/api:
+OMI-1 feature, OMI-2 Alpha (a.py, api/x.go), OMI-3 Beta (api/x.go), OMI-4 Gamma (c.py)."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import make_root, run_cli, run_cli_json
+from omi_board.findings import parse_quick
+from omi_board.store import BoardError
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "plan.md"
+
+
+class ParseQuick(unittest.TestCase):
+    def test_lines_and_default_file(self):
+        got = parse_quick("- `api/x.go:L42: 🔵 nit: name too short.`\nL5-7: q: why?\nprose\n", "api/y.go")
+        self.assertEqual([(f["file"], f["line_start"], f["line_end"], f["severity"], f["text"]) for f in got],
+                         [("api/x.go", 42, None, "nit", "name too short."), ("api/y.go", 5, 7, "q", "why?")])
+        with self.assertRaises(BoardError):
+            parse_quick("L5: nit: x. y.", None)
+
+
+class Findings(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        plan = self.root / "plan.md"
+        plan.write_text(FIXTURE.read_text(encoding="utf-8").replace("`b.py`", "`api/x.go`"), encoding="utf-8")
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def add(self, file, severity, line="1"):
+        return run_cli_json(self.root, "finding", "add", "--item", "OMI-2", "--file", file, "--line", line,
+                            "--severity", severity, "--text", f"{severity} in {file}")["keys"][0]
+
+    def test_add_from_quick_review_lines(self):
+        deferred = self.root / "deferred.md"
+        deferred.write_text("- `api/x.go:L42: 🔵 nit: name too short. Rename to orderCount.`\n"
+                            "api/y.go:L10-12: 🟡 risk: no retry on 429. Wrap in withBackoff(3).\n"
+                            "some prose line\n", encoding="utf-8")
+        keys = run_cli_json(self.root, "finding", "add", "--item", "OMI-2", "--from", str(deferred))["keys"]
+        self.assertEqual(keys, ["F-1", "F-2"])
+        f2 = run_cli_json(self.root, "finding", "show", "F-2")
+        self.assertEqual((f2["file"], f2["line_start"], f2["line_end"], f2["severity"], f2["repo"], f2["found_in"]),
+                         ("api/y.go", 10, 12, "risk", "sandbox/api", "OMI-2"))
+        self.assertEqual(f2["text"], "no retry on 429. Wrap in withBackoff(3).")
+
+    def test_match_only_own_files_and_cap(self):         # Review Focus 4
+        # OMI-3 files: api/x.go. Findings: 4 nits + 1 risk on api/x.go, 1 bug on api/x.go, 1 nit on api/z.go.
+        nits = [self.add("api/x.go", "nit") for _ in range(4)]
+        self.risk_key = self.add("api/x.go", "risk")
+        self.bug_key = self.add("api/x.go", "bug")
+        self.q_key = self.add("api/x.go", "q")
+        self.other_file_key = self.add("api/z.go", "nit")
+        got = [f["key"] for f in run_cli_json(self.root, "finding", "match", "OMI-3")]
+        self.assertEqual(len(got), 3)
+        self.assertEqual(got[0], self.risk_key)          # risk first
+        self.assertEqual(got[1:], nits[:2])              # then the oldest nits
+        self.assertNotIn(self.bug_key, got); self.assertNotIn(self.q_key, got); self.assertNotIn(self.other_file_key, got)
+        run_cli(self.root, "edit", "OMI-3", "--repo", "web")      # same path, other repo: not its file
+        self.assertEqual(run_cli_json(self.root, "finding", "match", "OMI-3"), [])
+
+    def test_lifecycle(self):
+        self.add("api/x.go", "nit"); self.add("api/x.go", "risk")
+        run_cli(self.root, "finding", "plan", "F-1", "F-2", "--item", "OMI-3")
+        self.assertEqual(run_cli(self.root, "finding", "plan", "F-1", "--item", "OMI-4")[0], 1)   # not open
+        run_cli(self.root, "finding", "release", "F-2")
+        self.assertEqual(run_cli_json(self.root, "finding", "resolve", "--item", "OMI-3")["keys"], ["F-1"])
+        f1 = run_cli_json(self.root, "finding", "show", "F-1")
+        self.assertEqual((f1["status"], f1["fixed_by"]), ("fixed", "OMI-3"))
+        self.assertEqual(run_cli_json(self.root, "finding", "show", "F-2")["status"], "open")
+        run_cli(self.root, "finding", "dismiss", "F-2", "--reason", "by design")
+        self.assertEqual(run_cli_json(self.root, "finding", "show", "F-2")["reason"], "by design")
+        self.assertEqual([f["key"] for f in run_cli_json(self.root, "finding", "list", "--status", "open")], [])
+        self.assertEqual(run_cli(self.root, "finding", "dismiss", "F-1", "--reason", "x")[0], 1)    # already fixed
+
+    def test_release_by_item(self):
+        self.add("api/x.go", "nit"); self.add("api/x.go", "nit")
+        run_cli(self.root, "finding", "plan", "F-1", "F-2", "--item", "OMI-3")
+        self.assertEqual(run_cli_json(self.root, "finding", "release", "--item", "OMI-3")["keys"], ["F-1", "F-2"])
+        self.assertEqual([f["key"] for f in run_cli_json(self.root, "finding", "list", "--status", "open",
+                                                         "--file", "api/x.go")], ["F-1", "F-2"])
+
+    def test_quick_line_without_file_needs_default(self):
+        deferred = self.root / "deferred.md"
+        deferred.write_text("L5: nit: x. y.\n", encoding="utf-8")
+        code, _, err = run_cli(self.root, "finding", "add", "--item", "OMI-2", "--from", str(deferred))
+        self.assertEqual(code, 1); self.assertIn("L5: nit: x. y.", err)
+        keys = run_cli_json(self.root, "finding", "add", "--item", "OMI-2", "--from", str(deferred), "--file", "api/x.go")["keys"]
+        self.assertEqual(run_cli_json(self.root, "finding", "show", keys[0])["file"], "api/x.go")
+
+
+if __name__ == "__main__":
+    unittest.main()

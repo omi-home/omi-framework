@@ -1,0 +1,188 @@
+"""Board schema as ordered migrations: MIGRATIONS[i] is schema version i + 1. Never edit a released one; append."""
+import sqlite3
+
+_NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+_STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NULL DEFAULT {_NOW}"
+
+MIGRATIONS: list[str] = [
+    f"""
+CREATE TABLE schema_version (
+    id INTEGER PRIMARY KEY,
+    version INTEGER NOT NULL UNIQUE,
+    {_STAMPS}
+);
+CREATE TABLE projects (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    {_STAMPS}
+);
+CREATE TABLE milestones (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL,
+    due_date TEXT,
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','closed')),
+    {_STAMPS},
+    UNIQUE (project_id, name)
+);
+CREATE TABLE items (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('feature','task','bug','chore')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','in_progress','in_review','done','blocked')),
+    stage TEXT CHECK (stage IN ('ready','running','gate','review','merging','done','fixing')),
+    priority TEXT NOT NULL DEFAULT 'p2' CHECK (priority IN ('p0','p1','p2','p3')),
+    assignee TEXT,
+    risk TEXT CHECK (risk IN ('low','high')),
+    estimate TEXT,
+    repo_path TEXT,
+    parent_item_id INTEGER REFERENCES items(id),
+    milestone_id INTEGER REFERENCES milestones(id),
+    plan_path TEXT,
+    plan_task_number INTEGER,
+    {_STAMPS},
+    UNIQUE (project_id, number),
+    UNIQUE (plan_path, plan_task_number)
+);
+CREATE INDEX items_parent_item_id ON items(parent_item_id);
+CREATE INDEX items_milestone_id ON items(milestone_id);
+CREATE TABLE item_labels (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    label TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (item_id, label)
+);
+CREATE TABLE item_files (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    path TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('create','modify','test')),
+    {_STAMPS},
+    UNIQUE (item_id, path)
+);
+CREATE TABLE item_dependencies (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    depends_on_item_id INTEGER NOT NULL REFERENCES items(id),
+    {_STAMPS},
+    UNIQUE (item_id, depends_on_item_id),
+    CHECK (item_id <> depends_on_item_id)
+);
+CREATE INDEX item_dependencies_depends_on_item_id ON item_dependencies(depends_on_item_id);
+CREATE TABLE item_links (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spec','plan','design','branch','pr')),
+    target TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (item_id, kind, target)
+);
+CREATE TABLE file_locks (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    repo_path TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (repo_path, path)
+);
+CREATE INDEX file_locks_item_id ON file_locks(item_id);
+CREATE TABLE merge_queue (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL UNIQUE REFERENCES items(id),
+    state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','merging')),
+    {_STAMPS}
+);
+CREATE TABLE agent_runs (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    slot TEXT,
+    profile TEXT,
+    harness TEXT,
+    model TEXT,
+    effort TEXT,
+    harness_session TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_creation_tokens INTEGER,
+    cost_usd REAL,
+    duration_ms INTEGER,
+    outcome TEXT,
+    {_STAMPS}
+);
+CREATE INDEX agent_runs_item_id ON agent_runs(item_id);
+CREATE TABLE item_events (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    actor TEXT NOT NULL,
+    field TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT,
+    {_STAMPS}
+);
+CREATE INDEX item_events_item_id ON item_events(item_id);
+CREATE TABLE findings (
+    id INTEGER PRIMARY KEY,
+    number INTEGER NOT NULL UNIQUE,
+    key TEXT NOT NULL UNIQUE,
+    found_in_item_id INTEGER REFERENCES items(id),
+    repo_path TEXT,
+    file_path TEXT NOT NULL,
+    line_start INTEGER NOT NULL,
+    line_end INTEGER,
+    severity TEXT NOT NULL CHECK (severity IN ('bug','risk','nit','q')),
+    text TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','planned','fixed','dismissed')),
+    reason TEXT,
+    fixed_by_item_id INTEGER REFERENCES items(id),
+    {_STAMPS}
+);
+CREATE INDEX findings_found_in_item_id ON findings(found_in_item_id);
+CREATE INDEX findings_fixed_by_item_id ON findings(fixed_by_item_id);
+""",
+]
+
+
+def _statements(script: str):
+    """Split a migration into single statements (execute() takes one; executescript() would COMMIT early)."""
+    buf = ""
+    for line in script.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            yield buf.strip()
+            buf = ""
+    if buf.strip():
+        raise ValueError(f"incomplete statement in migration: {buf.strip()[:60]}")
+
+
+def _applied(conn) -> set[int]:
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'").fetchone():
+        return set()
+    return {r[0] for r in conn.execute("SELECT version FROM schema_version")}
+
+
+def migrate(conn) -> list[int]:
+    """Apply every missing migration, each in its own BEGIN IMMEDIATE transaction; return the versions applied now."""
+    done = []
+    for version, script in enumerate(MIGRATIONS, start=1):
+        if version in _applied(conn):
+            continue
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if version in _applied(conn):  # another process applied it while we waited for the lock
+                conn.execute("ROLLBACK")
+                continue
+            for stmt in _statements(script):
+                conn.execute(stmt)
+            conn.execute("INSERT INTO schema_version(version) VALUES (?)", (version,))
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        done.append(version)
+    return done

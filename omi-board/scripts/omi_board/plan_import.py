@@ -1,0 +1,265 @@
+"""Read an implementation plan (the omi-skills `plan` format) and import it as one feature item plus one task item
+per `### Task <n>:` section. Idempotent: an item is identified by (plan path, task number), and a re-import
+changes only what the plan owns (title, body, risk, repo, parent, files, plan dependencies, plan links, the
+`ui` label), never status, stage, assignee or milestone.
+"""
+import re
+from pathlib import Path
+
+from . import items
+from .store import BoardError, id_prefix, update_row
+
+_TITLE = re.compile(r"^# (.+?)(?:\s+Implementation Plan)?\s*$")
+_TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
+_HEADING = re.compile(r"^#{1,3} ")
+_FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test):\s*(.*)$")
+_DEPENDS = re.compile(r"\*\*Depends:\*\*\s*([^·]*)")
+_RISK = re.compile(r"\*\*Risk:\*\*\s*(\S+)")
+_DESIGN = re.compile(r"\*\*Design:\*\*\s*`([^`]+)`")
+_TASK_REF = re.compile(r"Task\s+(\d+)(?:\s*[–-]\s*(?:Task\s+)?(\d+))?")
+_LINE_SUFFIX = re.compile(r":[0-9][0-9,\-–]*$")
+_BACKTICK = re.compile(r"`([^`]+)`")
+PLAN_LINK_KINDS = ("plan", "spec", "design")
+
+
+def _unfenced(lines):
+    """Yield (line, inside_fence) so examples in ``` blocks are never read as plan metadata."""
+    fenced = False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            yield line, True
+        else:
+            yield line, fenced
+
+
+def _paths(rest: str) -> list[str]:
+    """Backticked paths of a Files bullet, skipping text inside (...) and dropping a `:12,40` line suffix."""
+    out, depth, i = [], 0, 0
+    while i < len(rest):
+        ch = rest[i]
+        if ch == "`":
+            end = rest.find("`", i + 1)
+            if end < 0:
+                break
+            span = rest[i + 1:end].strip()
+            if depth == 0 and span and " " not in span:
+                out.append(_LINE_SUFFIX.sub("", span))
+            i = end + 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+        i += 1
+    return out
+
+
+def _depends(text: str) -> list[int]:
+    found = set()
+    for start, end in _TASK_REF.findall(text):
+        found.update(range(int(start), int(end or start) + 1))
+    return sorted(found)
+
+
+def _parse_task(number: int, title: str, lines: list[str]) -> dict:
+    task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "depends": [],
+            "risk": None, "design": None}
+    seen, in_files, got_depends = set(), False, False
+    for line, fenced in _unfenced(lines):
+        if fenced:
+            in_files = False
+            continue
+        stripped = line.strip()
+        if stripped.startswith("**Files:**"):
+            in_files = True
+            continue
+        bullet = _FILES_BULLET.match(stripped)
+        if in_files and bullet:
+            for path in _paths(bullet.group(2)):
+                if path not in seen:
+                    seen.add(path)
+                    task["files"].append((bullet.group(1).lower(), path))
+            continue
+        in_files = False
+        if not got_depends and (m := _DEPENDS.search(line)):
+            task["depends"], got_depends = _depends(m.group(1)), True
+        if task["risk"] is None and (m := _RISK.search(line)):
+            risk = m.group(1).strip("*`.,").lower()
+            if risk not in items.RISKS:
+                raise BoardError(f"Task {number}: risk '{risk}' must be low or high")
+            task["risk"] = risk
+        if task["design"] is None and (m := _DESIGN.search(line)):
+            task["design"] = m.group(1)
+    return task
+
+
+def parse_plan(text: str) -> dict:
+    plan = {"title": None, "goal": None, "spec": None, "tasks": []}
+    current = None   # (number, title, lines) of the task being read
+    for line, fenced in _unfenced(text.splitlines()):
+        if not fenced and _HEADING.match(line):
+            if current:
+                plan["tasks"].append(_parse_task(*current))
+                current = None
+            if m := _TASK.match(line):
+                current = (int(m.group(1)), m.group(2), [])
+            elif plan["title"] is None and (m := _TITLE.match(line)):
+                plan["title"] = m.group(1)
+            continue
+        if current:
+            current[2].append(line)
+        elif not fenced and line.startswith("**Goal:**") and plan["goal"] is None:
+            plan["goal"] = line[len("**Goal:**"):].strip()
+        elif not fenced and line.startswith("**Spec:**") and plan["spec"] is None:
+            plan["spec"] = line[len("**Spec:**"):].strip()
+    if current:
+        plan["tasks"].append(_parse_task(*current))
+    return plan
+
+
+# ---- import -----------------------------------------------------------------------------------------------
+
+def _relative(root: Path, plan_path: Path) -> str:
+    try:
+        return plan_path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return plan_path.resolve().as_posix()
+
+
+def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, repo, parent, actor) -> tuple[str, bool, bool]:
+    """(key, created, changed) for the item (plan_rel, number)."""
+    row = conn.execute("SELECT key FROM items WHERE plan_path=? AND plan_task_number=?", (plan_rel, number)).fetchone()
+    if row is None:
+        key = items.add_item(conn, prefix, kind, title, body=body, risk=risk, repo=repo, parent=parent, actor=actor)
+        update_row(conn, "items", items.get_item(conn, key)["id"], plan_path=plan_rel, plan_task_number=number)
+        return key, True, False
+    fields = {"title": title, "body": body, "risk": risk, "parent": parent}
+    if repo is not None:
+        fields["repo"] = repo
+    return row["key"], False, bool(items.set_fields(conn, row["key"], actor, **fields))
+
+
+def _sync_files(conn, key, files, actor) -> bool:
+    item_id = items.get_item(conn, key)["id"]
+    current = [(r["action"], r["path"]) for r in
+               conn.execute("SELECT action, path FROM item_files WHERE item_id=? ORDER BY id", (item_id,))]
+    if current == files:
+        return False
+    conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
+    conn.executemany("INSERT INTO item_files(item_id, path, action) VALUES (?,?,?)",
+                     [(item_id, path, action) for action, path in files])
+    items.log_event(conn, item_id, actor, "files", ", ".join(p for _, p in current) or None,
+                    ", ".join(p for _, p in files) or None)
+    return True
+
+
+def _sync_links(conn, key, wanted: set, actor) -> bool:
+    item_id = items.get_item(conn, key)["id"]
+    current = {(r["kind"], r["target"]) for r in conn.execute(
+        f"SELECT kind, target FROM item_links WHERE item_id=? AND kind IN ({','.join('?' * len(PLAN_LINK_KINDS))})",
+        (item_id, *PLAN_LINK_KINDS))}
+    changed = False
+    for kind, target in sorted(current - wanted):
+        changed |= items.remove_link(conn, key, kind, target, actor)
+    for kind, target in sorted(wanted - current):
+        changed |= items.add_link(conn, key, kind, target, actor)
+    return changed
+
+
+def _sync_dependencies(conn, plan_rel: str, task_keys: dict[int, str], wanted: dict[int, set[int]], actor) -> set[str]:
+    """Make dependencies between this plan's tasks equal `wanted`. A dependency on a task the plan no longer has is
+    dropped too (else it would block forever); dependencies to items outside the plan stay."""
+    owned = {r["id"]: (r["plan_task_number"], r["key"]) for r in conn.execute(
+        "SELECT id, plan_task_number, key FROM items WHERE plan_path=? AND plan_task_number > 0", (plan_rel,))}
+    key_of = {number: key for number, key in owned.values()}
+    current = {number: set() for number in task_keys}
+    marks = ",".join("?" * len(owned))
+    for item_id, on_id in conn.execute(f"SELECT item_id, depends_on_item_id FROM item_dependencies"
+                                       f" WHERE item_id IN ({marks}) AND depends_on_item_id IN ({marks})",
+                                       (*owned, *owned)):
+        number = owned[item_id][0]
+        if number in current:
+            current[number].add(owned[on_id][0])
+    changed = set()
+    for number, key in task_keys.items():
+        for on in sorted(current[number] - wanted[number]):
+            items.remove_dependency(conn, key, key_of[on], actor); changed.add(key)
+    for number, key in task_keys.items():
+        for on in sorted(wanted[number] - current[number]):
+            items.add_dependency(conn, key, task_keys[on], actor); changed.add(key)
+    return changed
+
+
+def _refuse_renumbering(conn, plan_rel: str, tasks: list[dict]) -> None:
+    """Items are identified by task number, so a renumbered plan would hand one item's status (maybe `done`) to
+    another task's work. Sign of it: a task's new title is the stored title of another task of this plan."""
+    stored = {r["plan_task_number"]: r for r in conn.execute(
+        "SELECT plan_task_number, key, title, status FROM items WHERE plan_path=? AND plan_task_number > 0", (plan_rel,))}
+    by_title = {r["title"]: r for r in stored.values()}
+    for task in tasks:
+        own, other = stored.get(task["number"]), by_title.get(task["title"])
+        if own and other and own["title"] != task["title"] and other["plan_task_number"] != task["number"]:
+            raise BoardError(
+                f"Task {task['number']} '{task['title']}' has the title of {other['key']} (Task {other['plan_task_number']}),"
+                f" but Task {task['number']} is {own['key']} ({own['status']}, '{own['title']}'): were tasks renumbered?"
+                " Keep each task's number; drop a task by deleting its section")
+
+
+def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: str) -> dict:
+    root, plan_path = Path(root), Path(plan_path)
+    try:
+        text = plan_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BoardError(f"cannot read plan {plan_path}: {exc.strerror}") from None
+    plan = parse_plan(text)
+    if not plan["tasks"]:
+        raise BoardError(f"{plan_path}: no '### Task <n>: <title>' sections")
+    numbers = [t["number"] for t in plan["tasks"]]
+    if len(set(numbers)) != len(numbers):
+        raise BoardError(f"{plan_path}: task numbers repeat")
+    for task in plan["tasks"]:
+        for on in task["depends"]:
+            if on not in numbers or on == task["number"]:
+                raise BoardError(f"Task {task['number']} depends on Task {on}, which the plan does not have")
+
+    prefix, plan_rel = id_prefix(root), _relative(root, plan_path)
+    _refuse_renumbering(conn, plan_rel, plan["tasks"])
+    spec = None
+    if plan["spec"]:
+        m = _BACKTICK.search(plan["spec"])
+        spec = m.group(1) if m else plan["spec"]
+    result, changed = {"feature": None, "created": [], "updated": [], "missing": []}, set()
+
+    def record(key, created, did_change):
+        if created:
+            result["created"].append(key)
+        elif did_change:
+            changed.add(key)
+
+    feature, created, did = _upsert(conn, prefix, plan_rel, 0, "feature", plan["title"] or plan_path.stem,
+                                    plan["goal"] or "", None, repo, None, actor)
+    base_links = {("plan", plan_rel)} | ({("spec", spec)} if spec else set())
+    record(feature, created, did | _sync_links(conn, feature, base_links, actor))
+    result["feature"] = feature
+
+    task_keys, wanted = {}, {}
+    for task in plan["tasks"]:
+        key, created, did = _upsert(conn, prefix, plan_rel, task["number"], "task", task["title"], task["body"],
+                                    task["risk"], repo, feature, actor)
+        did |= _sync_files(conn, key, task["files"], actor)
+        did |= _sync_links(conn, key, base_links | ({("design", task["design"])} if task["design"] else set()), actor)
+        did |= (items.add_label if task["design"] else items.remove_label)(conn, key, "ui", actor)
+        record(key, created, did)
+        task_keys[task["number"]] = key
+        paths = {p for _, p in task["files"]}
+        wanted[task["number"]] = set(task["depends"]) | {
+            earlier["number"] for earlier in plan["tasks"]
+            if earlier["number"] < task["number"] and paths & {p for _, p in earlier["files"]}}
+    changed |= _sync_dependencies(conn, plan_rel, task_keys, wanted, actor) - set(result["created"])
+
+    result["updated"] = sorted(changed, key=lambda k: int(k.rsplit("-", 1)[1]))
+    result["missing"] = [r[0] for r in conn.execute(
+        "SELECT plan_task_number FROM items WHERE plan_path=? AND plan_task_number > 0 ORDER BY plan_task_number",
+        (plan_rel,)) if r[0] not in numbers]
+    return result

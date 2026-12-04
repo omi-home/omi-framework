@@ -1,0 +1,133 @@
+"""omi_board.plan_import: parse a plan, import it as a feature + tasks, re-import without losing board state."""
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import make_root, run_cli, run_cli_json
+from omi_board.plan_import import parse_plan
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+FIXTURE = FIXTURES / "plan.md"
+
+
+class ParsePlan(unittest.TestCase):
+    def test_parse_fixture(self):
+        plan = parse_plan(FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual((plan["title"], plan["goal"], plan["spec"]),
+                         ("Shop", "Sell things online.", "`docs/specs/shop.md`, section 2."))
+        beta = plan["tasks"][1]
+        # Catches: metadata or files read from a fenced example inside the task.
+        self.assertEqual((beta["number"], beta["title"], beta["files"], beta["depends"], beta["risk"]),
+                         (2, "Beta", [("modify", "b.py")], [1], "high"))
+        self.assertEqual(plan["tasks"][2]["design"], "docs/design/orders/list.html")
+
+    def test_parse_plan_on_real_plan(self):
+        plan = parse_plan((FIXTURES / "real-plan.md").read_text(encoding="utf-8"))
+        self.assertEqual(len(plan["tasks"]), 7)
+        t4, t5, t6 = plan["tasks"][3], plan["tasks"][4], plan["tasks"][5]
+        self.assertEqual((t4["risk"], t4["depends"]), ("high", [1, 2]))
+        self.assertEqual(t5["depends"], [])                     # the template line in its code block is not read
+        self.assertEqual(t6["depends"], [1, 2, 3, 4, 5])        # "Task 1–5"
+        paths = [p for _, p in t6["files"]]
+        # Catches: backtick text inside "(...)" taken as a file, or a ":82,99" line suffix kept.
+        self.assertIn("scripts/omi_db_docs.py", paths); self.assertIn("skills/setup/references/config.md", paths)
+        self.assertNotIn(".omi/omi-setting.json", paths)
+
+
+class ImportPlan(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        self.plan = self.root / "docs/plans/shop.md"
+        self.plan.parent.mkdir(parents=True)
+        shutil.copy(FIXTURE, self.plan)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_import_creates_items_with_files_deps_risk(self):
+        out = run_cli_json(self.root, "import-plan", str(FIXTURE), "--repo", "sandbox/api")
+        self.assertEqual(out["feature"], "OMI-1"); self.assertEqual(out["created"], ["OMI-1", "OMI-2", "OMI-3", "OMI-4"])
+        t2 = run_cli_json(self.root, "show", "OMI-3")
+        self.assertEqual((t2["parent"], t2["risk"], t2["repo"]), ("OMI-1", "high", "sandbox/api"))
+        self.assertEqual(t2["depends_on"], ["OMI-2"])
+        self.assertEqual(t2["files"], [{"action": "modify", "path": "b.py"}])
+        t3 = run_cli_json(self.root, "show", "OMI-4")
+        self.assertIn({"kind": "design", "target": "docs/design/orders/list.html"}, t3["links"])
+        self.assertEqual([i["key"] for i in run_cli_json(self.root, "list", "--label", "ui")], ["OMI-4"])
+        feature = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((feature["kind"], feature["title"]), ("feature", "Shop"))
+        self.assertIn({"kind": "spec", "target": "docs/specs/shop.md"}, feature["links"])
+
+    def test_shared_file_adds_dependency(self):
+        # Catches: two tasks editing one file dispatched in parallel because the plan forgot Depends.
+        self.plan.write_text(FIXTURE.read_text(encoding="utf-8").replace("Create: `c.py`", "Create: `c.py`\n- Modify: `a.py`"),
+                             encoding="utf-8")
+        run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-4")["depends_on"], ["OMI-2"])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["depends_on"], ["OMI-2"])   # explicit + shared b.py, once
+
+    def test_reimport_updates_only(self):               # Review Focus 2
+        run_cli(self.root, "import-plan", str(self.plan))
+        run_cli(self.root, "move", "OMI-2", "--stage", "running")
+        run_cli(self.root, "add", "bug", "Outside the plan")
+        run_cli(self.root, "depend", "OMI-4", "OMI-5")     # to an item outside the plan: must survive
+        self.plan.write_text(self.plan.read_text(encoding="utf-8").replace("Task 1: Alpha", "Task 1: Alpha two")
+                             .replace("`a.py`", "`a2.py`").replace("**Design:** `docs/design/orders/list.html`\n", ""),
+                             encoding="utf-8")
+        out = run_cli_json(self.root, "import-plan", str(self.plan))
+        self.assertEqual(out["created"], []); self.assertIn("OMI-2", out["updated"]); self.assertNotIn("OMI-3", out["updated"])
+        t1 = run_cli_json(self.root, "show", "OMI-2")
+        self.assertEqual((t1["title"], t1["stage"]), ("Alpha two", "running"))
+        self.assertEqual([f["path"] for f in t1["files"]], ["a2.py", "b.py"])
+        t3 = run_cli_json(self.root, "show", "OMI-4")
+        self.assertEqual((t3["labels"], t3["depends_on"]), ([], ["OMI-5"]))
+        self.assertNotIn("design", [link["kind"] for link in t3["links"]])
+        self.assertEqual(len(list((self.root / ".omi/board/backups").glob("*.db"))), 1)
+
+    def test_task_removed_from_plan_is_reported_missing(self):
+        run_cli(self.root, "import-plan", str(self.plan))
+        text = self.plan.read_text(encoding="utf-8")
+        self.plan.write_text(text[:text.index("### Task 3:")], encoding="utf-8")
+        self.assertEqual(run_cli_json(self.root, "import-plan", str(self.plan))["missing"], [3])
+
+    def test_dependency_on_task_removed_from_plan_is_dropped(self):
+        # Catches (review 1): a task kept waiting forever on a task the plan no longer has.
+        run_cli(self.root, "import-plan", str(self.plan))
+        text = self.plan.read_text(encoding="utf-8")
+        text = text[:text.index("### Task 1:")] + text[text.index("### Task 2:"):].replace("**Depends:** Task 1", "**Depends:** none")
+        self.plan.write_text(text, encoding="utf-8")
+        out = run_cli_json(self.root, "import-plan", str(self.plan))
+        self.assertEqual(out["missing"], [1])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["depends_on"], [])
+
+    def test_renumbered_started_task_refused(self):
+        # Catches (review 2): after renumbering, a done item silently taking another task's title and work.
+        run_cli(self.root, "import-plan", str(self.plan))
+        run_cli(self.root, "move", "OMI-3", "--stage", "done")
+        text = self.plan.read_text(encoding="utf-8")
+        text = text[:text.index("### Task 2:")] + text[text.index("### Task 3:"):].replace("### Task 3: Gamma", "### Task 2: Gamma")
+        self.plan.write_text(text, encoding="utf-8")
+        code, _, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 1)
+        for part in ("Task 2 'Gamma'", "OMI-4", "OMI-3 (done, 'Beta')", "renumbered"):
+            self.assertIn(part, err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["title"], "Beta")      # nothing written
+
+    def test_relative_plan_path_is_from_root(self):
+        # Catches (review 5): `import-plan docs/plans/x.md` failing when the shell's cwd is not the workspace.
+        out = run_cli_json(self.root, "import-plan", "docs/plans/shop.md")
+        self.assertEqual(out["created"][0], "OMI-1")
+
+    def test_unknown_dependency_and_missing_file_exit_1(self):
+        self.plan.write_text(self.plan.read_text(encoding="utf-8").replace("Depends:** Task 1", "Depends:** Task 9"),
+                             encoding="utf-8")
+        code, _, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 1); self.assertIn("Task 9", err)
+        self.assertEqual(run_cli_json(self.root, "list"), [])        # all or nothing
+        self.assertEqual(run_cli(self.root, "import-plan", str(self.root / "nope.md"))[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

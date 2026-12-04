@@ -1,0 +1,71 @@
+"""File locks and the merge queue. Fixture plan: OMI-1 feature, OMI-2 Alpha (a.py, b.py), OMI-3 Beta (b.py), OMI-4 Gamma (c.py)."""
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import SCRIPT, make_root, run_cli, run_cli_json
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "plan.md"
+
+
+class Coordination(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan))
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_lock_all_or_nothing(self):                 # Review Focus 3
+        run_cli(self.root, "lock", "OMI-2")             # Alpha: a.py, b.py
+        run_cli(self.root, "lock", "OMI-4")             # Gamma: c.py, no overlap
+        code, _, err = run_cli(self.root, "lock", "OMI-3")   # Beta: b.py
+        self.assertEqual(code, 1); self.assertIn("b.py (OMI-2)", err)
+        self.assertEqual({l["path"] for l in run_cli_json(self.root, "locks")}, {"a.py", "b.py", "c.py"})
+        self.assertEqual(run_cli(self.root, "lock", "OMI-2")[0], 0)      # already held by itself: fine
+        run_cli(self.root, "unlock", "OMI-2")
+        self.assertEqual(run_cli(self.root, "lock", "OMI-3")[0], 0)
+        self.assertEqual({(l["path"], l["key"]) for l in run_cli_json(self.root, "locks")}, {("b.py", "OMI-3"), ("c.py", "OMI-4")})
+
+    def test_same_path_in_another_repo_is_free(self):
+        run_cli(self.root, "edit", "OMI-3", "--repo", "web")
+        run_cli(self.root, "lock", "OMI-2")
+        self.assertEqual(run_cli(self.root, "lock", "OMI-3")[0], 0)
+
+    def test_queue_order_and_requeue(self):
+        for k in ("OMI-2", "OMI-3", "OMI-4"): run_cli(self.root, "queue", "add", k)
+        self.assertEqual(run_cli(self.root, "queue", "add", "OMI-2")[0], 1)    # already queued
+        self.assertEqual(run_cli_json(self.root, "queue", "next")["key"], "OMI-2")
+        self.assertEqual(run_cli(self.root, "queue", "next")[0], 1)      # one merging at a time
+        run_cli(self.root, "queue", "requeue", "OMI-2")
+        self.assertEqual([q["key"] for q in run_cli_json(self.root, "queue", "list")], ["OMI-3", "OMI-4", "OMI-2"])
+        self.assertEqual(run_cli_json(self.root, "queue", "next")["key"], "OMI-3")
+        run_cli(self.root, "queue", "done", "OMI-3")
+        self.assertEqual([(q["position"], q["key"], q["state"]) for q in run_cli_json(self.root, "queue", "list")],
+                         [(1, "OMI-4", "queued"), (2, "OMI-2", "queued")])
+        code, _, err = run_cli(self.root, "queue", "next"); run_cli(self.root, "queue", "done", "OMI-4")
+        run_cli(self.root, "queue", "next"); run_cli(self.root, "queue", "done", "OMI-2")
+        code, _, err = run_cli(self.root, "queue", "next")
+        self.assertEqual(code, 1); self.assertIn("merge queue empty or busy", err)
+        self.assertIn("queue", [e["field"] for e in run_cli_json(self.root, "history", "OMI-2")])
+
+    def test_concurrent_lock_one_winner(self):
+        # Catches: two dispatches both locking shared.py because each checked before the other wrote.
+        tasks = "".join(f"### Task {n}: T{n}\n\n**Files:**\n- Modify: `shared.py`\n\n" for n in range(1, 7))
+        plan = self.root / "shared.md"
+        plan.write_text(f"# Shared Implementation Plan\n\n{tasks}", encoding="utf-8")
+        keys = run_cli_json(self.root, "import-plan", str(plan))["created"][1:]
+        procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(self.root), "lock", key],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for key in keys]
+        codes = [p.wait(timeout=60) for p in procs]
+        self.assertEqual(sorted(codes), [0, 1, 1, 1, 1, 1])
+
+
+if __name__ == "__main__":
+    unittest.main()
