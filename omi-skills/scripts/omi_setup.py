@@ -172,10 +172,26 @@ def _makefile_test(root: Path) -> bool:
     return any(re.search(r"(?m)^test\s*:(?!=)", _read(root / n)) for n in ("Makefile", "makefile", "GNUmakefile"))
 
 
+def _database_project(rel: str, here: Path, files: set[str]) -> str | None:
+    """'mssql' for a folder with a .sqlproj; 'postgres' for database/<name>/ holding */tables/*.sql."""
+    if any(f.endswith(".sqlproj") for f in files):
+        return "mssql"
+    if rel.startswith("database/") and rel.count("/") == 1 and next(here.glob("*/tables/*.sql"), None):
+        return "postgres"
+    return None
+
+
 def detect(root: Path) -> dict:
     """Return {"config": proposed .omi-skills.json, "notes": [...]}."""
     apps, notes = [], []
     for rel, here, files in _walk_dirs(root):
+        # Nothing inside a database project is another app (it may hold tooling of its own).
+        if any(a["stack"] == "database" and rel.startswith(a["path"] + "/") for a in apps):
+            continue
+        db_project = _database_project(rel, here, files)
+        if db_project:
+            apps.append({"path": rel, "stack": "database", "database": db_project, "_tests": False})
+            continue
         stack, reason = _stack_of(here, files)
         if stack is None:
             if reason:
@@ -207,7 +223,10 @@ def detect(root: Path) -> dict:
         verify.append("make test")
     else:
         for a in apps:
-            if not a["_tests"]:
+            if a["stack"] == "database":
+                if a["database"] == "mssql":  # the build resolves every reference (SQL71501)
+                    verify.append("dotnet build" if a["path"] == "." else f"dotnet build {_q(a['path'])}")
+            elif not a["_tests"]:
                 notes.append(f"{a['path']}: no tests found, no verify command")
             elif a["stack"] in TEST_COMMANDS:
                 verify.append(TEST_COMMANDS[a["stack"]](a["path"]))
@@ -216,7 +235,7 @@ def detect(root: Path) -> dict:
     for a in apps:
         del a["_tests"]
     if not apps:
-        notes.append("no app of a supported stack found (go, python, dotnet, react, nextjs)")
+        notes.append("no app of a supported stack found (go, python, dotnet, react, nextjs, database project)")
     return {"config": {"apps": apps, "verify": verify, "mode": "block"}, "notes": notes}
 
 

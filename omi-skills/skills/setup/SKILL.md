@@ -2,8 +2,8 @@
 name: setup
 description: >
   Use to opt a project into omi-skills or change how it is set up: detect its apps and
-  stacks, write `.omi-skills.json`, accept existing violations as the omi-check baseline,
-  and check which skills from other sources are still visible (`isolation`). Also when
+  stacks, write `.omi-skills.json`, create the folder skeleton (including a database
+  project), accept existing violations as the omi-check baseline, and check which skills from other sources are still visible (`isolation`). Also when
   the user asks why omi-check or the always-on conventions are not running.
   Not for: writing feature code (use `lean` or `execute`), reviewing a change (`review`),
   auditing code quality (`audit`), or fixing a failing check's root cause (`debug`).
@@ -15,7 +15,7 @@ argument-hint: "[isolation]"
 # Setup
 
 Opt this project into omi-skills, or adjust it. With the argument `isolation`, run
-only the isolation check (step 5).
+only the isolation check (step 6).
 
 `<omi-check>` below means `python "<skill-dir>/../../scripts/omi-check.py" --root "<project-root>"`,
 and `<omi-setup>` means `python "<skill-dir>/../../scripts/omi_setup.py"` with `--root "<project-root>"`
@@ -35,7 +35,8 @@ defaults and rules before writing anything.
 
 Run `<omi-setup> detect`. It finds each app folder and its stack from the files that prove
 it (`go.mod`; `pyproject.toml`, `requirements.txt`, `setup.py`; `*.csproj`, `*.sln`;
-`package.json` with `next` or `react`), the database from the drivers in the dependency
+`package.json` with `next` or `react`; `*.sqlproj`, or `database/<name>/` holding
+`*/tables/*.sql`, as a database project), the database from the drivers in the dependency
 files, a migrations folder that is not the stack's default, and verify commands (a root
 `Makefile` `test` target, else the stack's test command for apps that have tests, else the
 `test` script of `package.json`). It prints the proposed config and `note:` lines for what
@@ -48,7 +49,20 @@ note with the user (or by reading the one file it names). When the user accepts 
 proposal unchanged, run `<omi-setup> detect --write`; it never overwrites an existing
 file. Otherwise write the edited JSON yourself.
 
-## 4. Baseline
+## 4. Skeleton
+
+For each app whose layout folders are missing (a new project, or a database the project
+uses but keeps no database project for), offer the skeleton; ask before running anything.
+- A new code app runs its own generator first (`go mod init`, `uv init`, `dotnet new web`,
+  `npm create vite@latest`, `npx create-next-app@latest`), then
+  `<omi-setup> scaffold --app <path> --stack <stack>`.
+- A database without a database project: propose `database/<DbName>/` (ask the name) as a
+  new app `{"path": "database/<DbName>", "stack": "database", "database": "<engine>"}`,
+  add it to the config, then `<omi-setup> scaffold --app database/<DbName> --stack database
+  --database <engine>`. The `database` skill moves the schema into it.
+- `scaffold` never overwrites a file and prints what it created. Never move existing files.
+
+## 5. Baseline
 
 Run `<omi-check> --summary --warn`. It prints the count of violations per rule with up to
 three examples each. If there are any:
@@ -62,7 +76,7 @@ three examples each. If there are any:
 
 A new empty project needs no baseline.
 
-## 5. Isolation
+## 6. Isolation
 
 Only omi-skills should answer for its jobs in this project.
 1. Run `<omi-setup> isolation`. It lists the plugins enabled for this project (from
@@ -85,7 +99,7 @@ Only omi-skills should answer for its jobs in this project.
    still listed and the user can still run it by typing `/<name>`; to remove it
    completely, move the skill folder out of `.claude/skills` or `~/.claude/skills`.
 
-## 6. Finish
+## 7. Finish
 
 Tell the user to start a new session in this project: the always-on conventions load
 at session start, and the Stop hook runs omi-check at the end of every turn.
