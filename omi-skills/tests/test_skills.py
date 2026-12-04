@@ -1,0 +1,130 @@
+"""Lint for omi-skills: one skill per job, valid frontmatter, no dangling paths.
+
+Run from omi-framework/: python -m unittest discover -s omi-skills/tests -v
+"""
+import re
+import unittest
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parent.parent
+SKILLS = PLUGIN / "skills"
+EXPECTED_SKILLS = [
+    "brainstorm", "plan", "execute", "debug", "lean", "review",
+    "review-feedback", "audit", "ui-design", "e2e", "commit", "brief", "setup",
+]
+SOURCE_NAMES = re.compile(
+    r"(?i)superpowers|ponytail|caveman|\bcave\b|lean-build|ui-ux-pro-max"
+)
+PATH_PREFIX = r"(?:references|scripts|ui)/"
+BACKTICK_PATH = re.compile(r"`(" + PATH_PREFIX + r"[^`\s]+)`")
+LINK_PATH = re.compile(r"\]\((" + PATH_PREFIX + r"[^)\s]+)\)")
+
+
+def parse_frontmatter(text):
+    """Return a dict from the block between the first two '---' lines.
+
+    Supports `key: value` and folded/literal blocks (`key: >` / `key: |`).
+    """
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        return {}
+    meta, key, block = {}, None, None
+    for line in lines[1:end]:
+        if block is not None and (line.startswith((" ", "\t")) or not line.strip()):
+            block.append(line.strip())
+            continue
+        if block is not None:
+            meta[key] = " ".join(p for p in block if p)
+            block = None
+        m = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", line)
+        if not m:
+            continue
+        key, value = m.group(1), m.group(2).strip()
+        if value in (">", "|", ">-", "|-"):
+            block = []
+        else:
+            meta[key] = value.strip("\"'")
+    if block is not None:
+        meta[key] = " ".join(p for p in block if p)
+    return meta
+
+
+def skill_dirs():
+    return sorted(p for p in SKILLS.iterdir() if p.is_dir()) if SKILLS.is_dir() else []
+
+
+def skill_meta(d):
+    return parse_frontmatter((d / "SKILL.md").read_text(encoding="utf-8"))
+
+
+class SkillLint(unittest.TestCase):
+    def test_expected_skills_present(self):
+        self.assertTrue(SKILLS.is_dir(), f"missing {SKILLS}")
+        self.assertEqual({d.name for d in skill_dirs()}, set(EXPECTED_SKILLS))
+
+    def test_frontmatter(self):
+        for d in skill_dirs():
+            with self.subTest(skill=d.name):
+                self.assertTrue((d / "SKILL.md").is_file(), "SKILL.md missing")
+                meta = skill_meta(d)
+                self.assertEqual(meta.get("name"), d.name)
+                desc = meta.get("description", "")
+                self.assertTrue(desc, "description missing")
+                self.assertLessEqual(len(desc), 1024)
+                self.assertIn("Từ khoá:", desc)
+
+    def test_descriptions_name_alternatives(self):
+        for d in skill_dirs():
+            if d.name == "brief":
+                continue
+            with self.subTest(skill=d.name):
+                self.assertRegex(skill_meta(d).get("description", ""), r"[Nn]ot for")
+
+    def test_referenced_paths_exist(self):
+        for d in skill_dirs():
+            for md in d.rglob("*.md"):
+                text = md.read_text(encoding="utf-8")
+                for ref in BACKTICK_PATH.findall(text) + LINK_PATH.findall(text):
+                    ref = ref.split("#")[0].rstrip(".,;:")
+                    if "<" in ref:
+                        continue
+                    with self.subTest(skill=d.name, file=md.name, ref=ref):
+                        if "*" in ref:
+                            self.assertTrue(list(d.glob(ref)), f"no match for {ref}")
+                        else:
+                            self.assertTrue((d / ref).exists(), f"{ref} not found")
+
+    def test_no_source_names(self):
+        if not SKILLS.is_dir():
+            self.fail(f"missing {SKILLS}")
+        for f in SKILLS.rglob("*"):
+            if not f.is_file():
+                continue
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            for n, line in enumerate(text.splitlines(), 1):
+                m = SOURCE_NAMES.search(line)
+                if m:
+                    self.fail(f"{f.relative_to(SKILLS)}:{n} mentions '{m.group(0)}'")
+
+    def test_body_length(self):
+        for d in skill_dirs():
+            with self.subTest(skill=d.name):
+                lines = (d / "SKILL.md").read_text(encoding="utf-8").splitlines()
+                self.assertLessEqual(len(lines), 500)
+
+    def test_config_doc_lists_all_stacks(self):
+        # Catches: the setup reference drifting from the stacks omi-check supports.
+        import helpers  # noqa: F401  (puts scripts/ on sys.path)
+        from omi_check.stacks import STACKS
+        doc = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        for name in STACKS:
+            with self.subTest(stack=name):
+                self.assertIn(f"`{name}`", doc)
+
+
+if __name__ == "__main__":
+    unittest.main()

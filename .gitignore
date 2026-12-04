@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.omi-skills/
+.DS_Store

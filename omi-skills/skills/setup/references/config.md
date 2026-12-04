@@ -1,0 +1,93 @@
+# `.omi-skills.json` and omi-check rules
+
+## The file
+
+At the project root:
+
+```json
+{
+  "apps": [
+    {"path": "api", "stack": "go", "database": "postgres", "migrations": "migrations"},
+    {"path": "web", "stack": "nextjs"}
+  ],
+  "verify": ["go test ./...", "npm --prefix web test"],
+  "ignore": ["web/legacy/**"],
+  "mode": "block"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `apps[].path` | App folder, relative to the project root, `/` separators. Must exist. `.` when the app is the project root; it then skips the other apps' folders. |
+| `apps[].stack` | `go`, `python`, `dotnet`, `react` or `nextjs`. |
+| `apps[].database` | Backends only, optional: `postgres` or `mssql`. Turns on the database rules. |
+| `apps[].migrations` | Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. |
+| `verify` | Commands that prove the project works. Shown to Claude in the always-on conventions. |
+| `ignore` | Globs relative to the project root that omi-check skips (generated code, legacy folders). |
+| `mode` | `block` (default): the Stop hook blocks a turn with new violations. `warn`: report only. |
+
+Never scanned: `.git`, `node_modules`, `.next`, `dist`, `build`, `out`, `bin`, `obj`,
+`.venv`, `venv`, `__pycache__`, `vendor`, `coverage`, `.omi-skills`.
+
+`.omi-skills/` holds `baseline.json` (keep it in version control) and the local
+`state.json` and `stop-guard` (ignored by the `.gitignore` written there).
+
+## Layout (`layout`) and naming (`naming`)
+
+Paths are relative to the app. `tests/`, `test/` and `e2e/` may hold anything but are
+still name-checked.
+
+- **`go`** (`.go`): `cmd/<app>/…` and `internal/<feature>/…` (shared code in
+  `internal/platform/`). Files `snake_case.go`; packages lowercase without `_`;
+  `cmd/` folders may use `-`.
+- **`python`** (`.py`): `src/<pkg>/features/<feature>/…`, `src/<pkg>/shared/…`, and
+  `src/<pkg>/{__init__,__main__,main,app,config}.py`, plus `alembic/env.py` and a root
+  `conftest.py`. Every folder and file `snake_case` (PEP 8).
+- **`dotnet`** (`.cs`): `src/<App>/Features/<Feature>/…`, `src/<App>/Shared/…`,
+  `src/<App>/Properties/…`, `src/<App>/Program.cs`. Folders and files PascalCase
+  (dotted names such as `Shop.Api` are fine); `src/` and `tests/` stay lowercase.
+- **`react`** (`.ts .tsx .js .jsx`): `src/features/<feature>/…`, `src/shared/…`,
+  `src/components/ui/…` (shadcn), `src/{main,App,index}.tsx`, `src/vite-env.d.ts`, root `*.config.*`.
+- **`nextjs`**: `app/` (or `src/app/`) holds only route files (`page`, `layout`,
+  `loading`, `error`, `not-found`, `route`, `template`, `default`, `global-error`,
+  metadata images, `sitemap`, `robots`, `manifest`). Everything else goes in
+  `features/<feature>/`, `shared/` or `components/ui/` (optionally under `src/`), plus
+  `middleware`, `instrumentation`, root `*.config.*`, `next-env.d.ts`. shadcn: set
+  `aliases.utils` in `components.json` to `@/shared/utils`, so `cn()` lands in `shared/`
+  rather than `lib/utils.ts`.
+- **Web naming** (`react`, `nextjs`): folders kebab-case (route segments such as
+  `[id]`, `[...slug]`, `(group)`, `@slot`, `_private` are fine inside `app/`);
+  `.tsx/.jsx` components PascalCase, hooks `useThing`, plus `index`/`main`; `.ts/.js`
+  modules camelCase or kebab-case. Suffixes `.test`, `.spec`, `.stories`, `.d` are fine.
+  Files directly in `components/ui/` may be kebab-case (`dropdown-menu.tsx`), as the
+  shadcn CLI writes them.
+
+## Database (apps with `database`)
+
+Read from the migration files: SQL (`CREATE TABLE`, `ALTER TABLE … ADD`), Alembic
+(`op.create_table`, `op.add_column`), EF Core (`CreateTable`, `AddColumn`; designer
+and snapshot files skipped). Regex-level, not a full parser.
+
+| Rule | Checks | PostgreSQL | MSSQL |
+|---|---|---|---|
+| `db-name` | Table and column casing; no `ord`, `flg`, `amt`, `tbl`, `mst` | `order_items`, `customer_id` | `OrderItems`, `CustomerId` |
+| `db-fk` | A column named like a reference has a real foreign key | `customer_id … REFERENCES customers(id)` | `CustomerId` + `FOREIGN KEY` |
+| `db-table` | Created tables have a primary key and both timestamps | `id`, `created_at`, `updated_at` | `Id`, `CreatedAt`, `UpdatedAt` |
+| `db-docs` | A changed migration comes with a change in `<app>/docs/database/*.md` | | |
+
+`db-docs` compares file hashes with the last accepted state in `.omi-skills/state.json`.
+The first run only records the state. The docs must change in the same check window as
+the migration (the same turn, for the Stop hook): a docs-only edit is recorded at once and
+does not cover a later migration.
+
+## Output and exit codes
+
+`<path>:<line>: [<rule>] <problem> → <fix>`, then a summary line. Exit `0` when there
+are no new violations (or with `--warn` / `mode: warn`), `1` when there are new ones,
+`2` when `.omi-skills.json` is invalid. `--json` prints `{"new": [...], "baselined": N}`.
+`--write-baseline` accepts everything currently reported. An open `db-docs` gap is accepted
+by recording today's migrations and docs as in step, not as a baseline key, so a later edit
+to the same migration is still checked. It is the only command that
+writes `baseline.json`: a check never removes keys, so a file that is only absent for
+now (another branch) keeps its entry. Re-run it after fixing baselined violations, or a
+fixed one that comes back passes silently.

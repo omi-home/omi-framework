@@ -1,0 +1,81 @@
+# omi-skills
+
+One Claude Code plugin with exactly one skill per job (clarify, plan, execute, debug, write lean code, review, handle review feedback, audit, UI design, browser testing, commit messages, terse replies, project setup). Install it per project, never globally.
+
+In a project that opts in with `.omi-skills.json`, it also loads a short set of always-on conventions at session start and runs `omi-check` (layout, naming, database rules) at the end of every turn. Projects without that file see only the skills.
+
+## Skills
+
+Inside Claude Code the skills are namespaced: `/omi-skills:plan`, `/omi-skills:review quick`, …
+
+| Skill | Job | Not for (use instead) |
+|---|---|---|
+| `brainstorm` | Clarify what to build and why; approaches; approved design doc in `docs/specs/` | writing the plan (`plan`), small clear changes (`lean`) |
+| `plan` | Task-by-task implementation plan in `docs/plans/` | unclear intent (`brainstorm`), carrying it out (`execute`) |
+| `execute` | Carry out a plan: test first, tick checkboxes, verify before "done" | bug causes (`debug`), reviewing (`review`) |
+| `debug` | Root cause before any fix, then fix with a reproducing test | new features (`execute`), reviews (`review`) |
+| `lean` | Smallest complete code change; `lite` / `full` / `ultra` | reviewing (`review`), multi-step plans (`execute`) |
+| `review` | Review one change, lists findings only; `quick` = one line per finding | fixing (`debug` / `execute`), whole repo (`audit`) |
+| `review-feedback` | Weigh and act on review comments you received | reviewing yourself (`review`) |
+| `audit` | Audit a repo or folder; `debt` = ledger of `shortcut:` comments | a single change (`review`) |
+| `ui-design` | UI/UX design with a searchable local database (needs Python 3) | backend logic (`lean`), browser tests (`e2e`) |
+| `e2e` | Drive a browser with playwright-cli (`npm i -g @playwright/cli@0.1.25`) | UI look (`ui-design`), unit tests (`execute`) |
+| `commit` | Conventional Commits message, follows your attribution rules | reviewing the change (`review`) |
+| `brief` | Terse replies for the rest of the session; manual only (`/omi-skills:brief`) | — |
+| `setup` | Opt a project in: write `.omi-skills.json`, baseline, skill isolation (`isolation`) | feature code (`lean` / `execute`) |
+
+## Install (project scope)
+
+From the workspace root (the folder that contains `omi-framework/`):
+
+```bash
+claude plugin marketplace add ./omi-framework
+claude plugin install omi-skills@omi-framework --scope project
+```
+
+This writes `enabledPlugins["omi-skills@omi-framework"] = true` into the project's `.claude/settings.json`. Start a new session to load the skills.
+
+## Update / uninstall
+
+```bash
+claude plugin marketplace update omi-framework   # after editing the plugin
+claude plugin uninstall omi-skills@omi-framework --scope project
+claude plugin marketplace remove omi-framework
+```
+
+## Project config
+
+Run `/omi-skills:setup` in the project. It writes `.omi-skills.json` at the project root (apps, stacks, databases, verify commands, ignores, `block`/`warn` mode); the fields and every rule are in `skills/setup/references/config.md`. `.omi-skills/baseline.json` holds accepted legacy violations; keep it in version control.
+
+## Hooks
+
+Both hooks do nothing in a project without `.omi-skills.json`.
+
+- `SessionStart`: prints `core/core.md` (≈ 400 tokens) with the project's stacks, verify commands and the omi-check command.
+- `Stop`: runs omi-check. New violations block the end of the turn once, with the list; the same set does not block again (the user decides), a changed set does. `mode: warn` only shows a message.
+
+Hooks call `python`; it must be on `PATH` (on macOS/Linux, a `python` that is Python 3.11+).
+
+## omi-check
+
+```bash
+python omi-skills/scripts/omi-check.py --root <project> [--warn] [--json] [--write-baseline]
+```
+
+Exit `0`: no new violations (or `--warn` / `mode: warn`). `1`: new violations. `2`: invalid `.omi-skills.json`. Rules: `layout`, `naming`, `db-name`, `db-fk`, `db-table`, `db-docs`.
+
+## Verified
+
+Verified 2026-12-03 (fresh session in omi-framework-workspace): 11/12 `omi-skills:*` visible to the model (`brief` is hidden by design via `disable-model-invocation`; `/omi-skills:brief` works); retired project skills: none left; overlapping skills from other sources: none exposed in the session (`superpowers@synced` from the claude.ai account is disabled at project scope via `enabledPlugins` in `.claude/settings.json`; marketplace copies of superpowers / ponytail / taste-skill disabled at project scope); routing of six sample requests: correct.
+
+Verified 2026-12-03, phase 2a (v0.2.0, fresh session, workspace configured with `sandbox/api` as Go + PostgreSQL): (a) the SessionStart conventions loaded: Claude named the stack, the empty verify list and the omi-check command; (b) creating `sandbox/api/helpers.go` was blocked once by the Stop hook (`[layout] outside the feature layout`), and Claude then asked whether to move it or baseline it, with no block loop; (c) `permissions.deny: ["Skill(<name>)"]` stops Claude from invoking the skill, but a user-typed `/<name>` still runs it, and the skill stays in the listed skills; (d) the `/context` Skills total was ~2.8k tokens, matching omi-skills' projected ~2.77k, so no extra skill set was exposed (names were not listed).
+
+## Develop
+
+Lint the skills and test omi-check and the hooks (from `omi-framework/`):
+
+```bash
+python -m unittest discover -s omi-skills/tests -v
+```
+
+Credits and licenses of the source projects: see `NOTICE`.
