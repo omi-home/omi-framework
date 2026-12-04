@@ -1,0 +1,69 @@
+# omi-framework
+
+A Claude Code plugin marketplace. It currently holds one plugin, [`omi-skills`](omi-skills/README.md).
+
+## omi-skills
+
+`omi-skills` gives Claude Code one skill per job: brainstorm, plan, execute, debug, lean, review, review-feedback, audit, ui-design, e2e, commit, brief and setup.
+
+If a project opts in with a `.omi-skills.json` file, the plugin also does two things:
+
+- At the start of each session, it loads a short set of project conventions.
+- At the end of every turn, it runs `omi-check`, which checks layout, naming and database rules.
+
+Projects without that file get only the skills.
+
+The skill table, hooks, config and `omi-check` options are described in [omi-skills/README.md](omi-skills/README.md).
+
+## Install
+
+Install the plugin per project, never globally. Run these commands in the project root.
+
+To install from GitHub:
+
+```bash
+claude plugin marketplace add omi-home/omi-framework
+claude plugin install omi-skills@omi-framework --scope project
+```
+
+To install from a local clone, give the path to the clone instead:
+
+```bash
+claude plugin marketplace add ./omi-framework
+claude plugin install omi-skills@omi-framework --scope project
+```
+
+Start a new session to load the skills. Then run `/omi-skills:setup` to opt the project in.
+
+Requirements:
+
+- Claude Code.
+- Python 3.11+ on `PATH`, available as `python`. The hooks, `omi-check` and `ui-design` need it.
+- `e2e` also needs `playwright-cli`.
+
+## Layout
+
+```
+.claude-plugin/marketplace.json   marketplace manifest
+omi-skills/                       the plugin
+  .claude-plugin/plugin.json      plugin manifest (name, version)
+  core/core.md                    conventions printed at session start
+  hooks/                          SessionStart and Stop hooks
+  scripts/omi-check.py            convention checker
+  skills/<name>/SKILL.md          one folder per skill
+  tests/                          tests for the skills, omi-check and hooks
+```
+
+## Develop
+
+Run the tests from the repository root:
+
+```bash
+python -m unittest discover -s omi-skills/tests -v
+```
+
+After you change the plugin, refresh the installed copy with `claude plugin marketplace update omi-framework`.
+
+## License
+
+The code is under the MIT License; see [LICENSE](LICENSE). Some skills are adapted from other open-source projects (MIT and Apache-2.0). [omi-skills/NOTICE](omi-skills/NOTICE) lists the credits and licenses for those projects.
