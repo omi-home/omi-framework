@@ -6,7 +6,7 @@ import re
 
 from .migrations import DB
 from .model import Violation
-from .sqlparse import IDENT, _strip_sql_comments, _unquote
+from .sqlparse import IDENT, _strip_sql_comments, _unquote, parse_sql
 from .stacks import DB_FOLDERS, DB_FREE_FOLDERS, STACKS
 from .walk import iter_files
 
@@ -46,11 +46,35 @@ def object_files(cfg, app) -> list[str]:
     return sorted(iter_files(cfg, app, (".sql",)))
 
 
-def entry_lines(cfg, app) -> list[str]:
-    """`\\i` lines for the Postgres `schema.sql`, in pgschema's load order.
+def _tables_in_fk_order(cfg, app, rels: list[str]) -> list[str]:
+    """Every referenced table before the tables that reference it; ties by path.
 
-    shortcut: tables are in name order, not foreign-key order; plan 2b Task 3b sorts them.
+    A cycle keeps path order after a `-- cycle:` line (pgschema then reports the missing table).
+    shortcut: tables are matched by name across schemas; qualify refs if two schemas share a name.
     """
+    name_of, refs = {}, {}
+    for rel in rels:
+        text = (cfg.root / app.project_path(rel)).read_text(encoding="utf-8", errors="replace")
+        tables, later_fk = parse_sql(text)
+        created = [t for t in tables if t.created]
+        name_of[rel] = created[0].name if created else rel.rsplit("/", 1)[-1][: -len(".sql")]
+        refs[rel] = {c.ref for t in tables for c in t.columns if c.ref} | {r for _, _, r in later_fk if r}
+    by_name = {name: rel for rel, name in name_of.items()}
+    deps = {rel: {by_name[r] for r in refs[rel] if r in by_name} - {rel} for rel in rels}
+    done: list[str] = []
+    remaining = sorted(rels)
+    while remaining:
+        ready = [rel for rel in remaining if deps[rel] <= set(done)]
+        if not ready:
+            return done + ["-- cycle: " + ", ".join(name_of[r] for r in remaining)] + remaining
+        done.append(ready[0])
+        remaining.remove(ready[0])
+    return done
+
+
+def entry_lines(cfg, app) -> list[str]:
+    """Lines for the Postgres `schema.sql`, in pgschema's load order: types, sequences, tables
+    (foreign-key order), views, functions, procedures, then `security/`. Never `scripts/`."""
     by_kind: dict[str, list[str]] = {k: [] for k in ENTRY_ORDER}
     security = []
     for rel in object_files(cfg, app):
@@ -59,8 +83,9 @@ def entry_lines(cfg, app) -> list[str]:
             by_kind[parts[1]].append(rel)
         elif parts[0] == "security":
             security.append(rel)
-    ordered = [rel for k in ENTRY_ORDER for rel in sorted(by_kind[k])] + sorted(security)
-    return [f"\\i {rel}" for rel in ordered]
+    by_kind["tables"] = _tables_in_fk_order(cfg, app, by_kind["tables"])
+    ordered =[rel for k in ENTRY_ORDER for rel in (by_kind[k] if k == "tables" else sorted(by_kind[k]))]
+    return [rel if rel.startswith("--") else f"\\i {rel}" for rel in ordered + sorted(security)]
 
 
 def _entry_rule(cfg, app) -> list[Violation]:
@@ -68,8 +93,10 @@ def _entry_rule(cfg, app) -> list[Violation]:
     entry = cfg.root / path
     if not entry.is_file():
         return [Violation("db-entry", path, None, "schema.sql is missing", "run omi_db_entry.py")]
-    lines = [ln.strip() for ln in entry.read_text(encoding="utf-8", errors="replace").splitlines()]
-    if [ln for ln in lines if ln.startswith("\\i ")] != entry_lines(cfg, app):
+    def includes(lines):
+        return [ln.strip() for ln in lines if ln.strip().startswith("\\i ")]
+
+    if includes(entry.read_text(encoding="utf-8", errors="replace").splitlines()) != includes(entry_lines(cfg, app)):
         return [Violation("db-entry", path, None, "schema.sql does not list the object files in load order",
                           "run omi_db_entry.py")]
     return []
