@@ -35,6 +35,17 @@ class LayoutRules(unittest.TestCase):
         self.assertEqual([(v.rule, v.path) for v in vs], [("layout", "api/handlers.go")])
         self.assertIn("internal/<feature>/", vs[0].fix)
 
+    def test_go_sqlc_output_names(self):
+        # Catches: sqlc's generated `<queries>.sql.go` flagged as a bad name, while the
+        # backend skill recommends sqlc; a real dotted name stays flagged.
+        root = make_project(self.tmp, {"apps": [GO]}, {
+            "api/internal/orders/db/queries.sql.go": "package db",
+            "api/internal/orders/db/order_items.sql.go": "package db",
+            "api/internal/orders/order.service.go": "package orders",
+        })
+        self.assertEqual([(v.rule, v.path) for v in check(root)],
+                         [("naming", "api/internal/orders/order.service.go")])
+
     def test_naming_per_stack(self):
         # Catches: wrong casing for each ecosystem going unreported (or good names flagged).
         root = make_project(self.tmp, {"apps": [

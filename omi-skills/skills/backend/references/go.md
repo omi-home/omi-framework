@@ -29,18 +29,32 @@ under `cmd/<name>/` or `internal/<feature>/` or `internal/platform/`.
 
 ```go
 func main() {
+	if err := run(); err != nil {
+		slog.Error("stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error { // returns instead of os.Exit, so deferred Close calls run
 	cfg, err := platform.LoadConfig()
-	if err != nil { slog.Error("config", "err", err); os.Exit(1) }
+	if err != nil {
+		return err
+	}
 	pool, err := platform.OpenDatabase(context.Background(), cfg.DatabaseURL)
-	if err != nil { slog.Error("database", "err", err); os.Exit(1) }
+	if err != nil {
+		return err
+	}
 	defer pool.Close()
 
 	mux := http.NewServeMux()
 	orders.Register(mux, orders.NewService(orders.NewRepository(pool)))
 	slog.Info("listening", "addr", cfg.Addr)
-	if err := http.ListenAndServe(cfg.Addr, mux); err != nil { slog.Error("serve", "err", err); os.Exit(1) }
+	return http.ListenAndServe(cfg.Addr, mux)
 }
 ```
+
+`NewService` takes a small interface declared in `service.go` (what the service needs
+from the repository), so tests can pass a fake.
 
 Each feature exposes `Register(mux *http.ServeMux, svc *Service)` that adds its routes:
 `mux.HandleFunc("GET /orders/{id}", h.get)`; read path values with `r.PathValue("id")`.
@@ -73,7 +87,8 @@ sql:
 
 Add one `sql:` entry per feature. Point `schema` at `tables/` (and `views/` when queries
 read views), not at `functions/`: function bodies can confuse the parser. Run
-`sqlc generate` after a schema or query change and commit the output. A schema change
+`sqlc generate` after a schema or query change and commit the output (its
+`<queries>.sql.go` names are accepted by omi-check). A schema change
 itself goes through the `database` skill first.
 
 ## Tests

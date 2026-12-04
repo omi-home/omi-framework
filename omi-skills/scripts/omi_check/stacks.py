@@ -58,6 +58,8 @@ def go_names(parts, i, is_file):
     name = parts[i]
     if is_file:
         stem, ext = _split(name, True)
+        if stem.endswith(".sql") and ext == ".go":
+            stem = stem[:-4]  # sqlc writes <queries>.sql.go
         if not SNAKE.match(stem):
             return f"'{name}' is not snake_case (Go file)", to_snake(stem) + ext
         return None

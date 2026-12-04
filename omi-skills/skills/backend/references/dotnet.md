@@ -71,11 +71,20 @@ EF Core database-first: the database project owns the schema, EF Core never migr
 Scaffold from a database that the project was deployed to (a local or test one):
 
 ```bash
+# once: the tool and the design-time package the tool needs in the app project
+dotnet new tool-manifest && dotnet tool install dotnet-ef
+dotnet add src/ShopApi package Microsoft.EntityFrameworkCore.Design
+
+# from src/ShopApi, with ConnectionStrings__ShopDb set in the environment or user secrets
 dotnet ef dbcontext scaffold "Name=ConnectionStrings:ShopDb" Npgsql.EntityFrameworkCore.PostgreSQL \
   --context ShopDbContext --context-dir Shared/Data --output-dir Shared/Data/Entities \
-  --namespace ShopApi.Shared.Data.Entities --context-namespace ShopApi.Shared.Data --force
+  --namespace ShopApi.Shared.Data.Entities --context-namespace ShopApi.Shared.Data \
+  --no-onconfiguring --force
 ```
 
+`--no-onconfiguring` matters: without it the context hard-wires Npgsql in
+`OnConfiguring`, which clashes with `AddDbContext` in `Program.cs` and with any test
+that swaps the provider. `COMMENT ON` text becomes XML doc comments on the entities.
 Re-run it after each schema change (the `database` skill deploys the change first). Put
 hand-written additions in `partial` classes in separate files so `--force` keeps them.
 No `dotnet ef migrations` in a new project.

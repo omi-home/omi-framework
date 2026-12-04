@@ -62,7 +62,11 @@ Run with `uvicorn shop_api.main:app`. Each feature's `router.py` declares
 
 Write SQLAlchemy 2.x models (`DeclarativeBase`, `Mapped[...]`, `mapped_column`) that
 match the table files in `database/<db_name>/public/tables/` exactly: same table and
-column names, types, nullability and foreign keys. Do not call `metadata.create_all()`
+column names, types, nullability and foreign keys. The defaults do not match PostgreSQL's
+usual types: `Mapped[int]` maps to `integer` and `Mapped[datetime]` to `timestamp`
+without time zone, so write `mapped_column(BigInteger, Identity(always=True),
+primary_key=True)` for a `bigint` identity and `DateTime(timezone=True)` for
+`timestamptz`. Do not call `metadata.create_all()`
 and do not add Alembic in a new project: the database project owns the schema. A schema
 change goes through the `database` skill first, then the model is updated to match.
 
