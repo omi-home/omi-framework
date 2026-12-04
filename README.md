@@ -6,7 +6,7 @@ A Claude Code plugin marketplace. It currently holds one plugin, [`omi-skills`](
 
 `omi-skills` gives Claude Code one skill per job: brainstorm, plan, execute, debug, lean, review, review-feedback, audit, ui-design, e2e, commit, brief and setup.
 
-If a project opts in with a `.omi-skills.json` file, the plugin also does two things:
+If a workspace opts in with a `skills` section in `.omi/omi-setting.json`, the plugin also does two things:
 
 - At the start of each session, it loads a short set of project conventions.
 - At the end of every turn, it runs `omi-check`, which checks layout, naming and database rules.
@@ -19,7 +19,7 @@ The skill table, hooks, config and `omi-check` options are described in [omi-ski
 
 ## Install
 
-Install the plugin per project, never globally. Run these commands in the project root.
+Install the plugin per workspace, never globally. Run these commands in the workspace folder that holds your repos, not in a repo root.
 
 To install from GitHub:
 

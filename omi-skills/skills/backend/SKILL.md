@@ -20,7 +20,7 @@ together.
 
 ## 1. Read what applies
 
-Read `.omi-skills.json`. For each app whose `stack` is `go`, `python` or `dotnet`, open
+Read the `skills` section of `.omi/omi-setting.json`. For each app whose `stack` is `go`, `python` or `dotnet`, open
 only that stack's reference: [go](references/go.md), [python](references/python.md),
 [dotnet](references/dotnet.md). No config, or the app's folders are missing: use `setup`
 (it writes the config and scaffolds the skeleton). Do not create the top folders by hand.

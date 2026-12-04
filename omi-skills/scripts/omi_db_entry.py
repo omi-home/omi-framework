@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cfg = load_config(root)
         if cfg is None:
-            raise ConfigError(f"no .omi-skills.json in {root}")
+            raise ConfigError(f"no .omi/omi-setting.json (skills) in {root}")
         app = _pick(cfg, args.app)
     except ConfigError as e:
         print(f"omi_db_entry: {e}", file=sys.stderr)

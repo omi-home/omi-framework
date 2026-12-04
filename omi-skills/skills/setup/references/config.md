@@ -1,21 +1,28 @@
-# `.omi-skills.json` and omi-check rules
+# `.omi/omi-setting.json` (`skills`) and omi-check rules
 
 ## The file
 
-At the project root:
+In the workspace folder (the one holding the repos, never a repo root). Other omi modules
+keep their own sections in the same file; omi-skills reads and writes only `skills`.
 
 ```json
 {
-  "apps": [
-    {"path": "api", "stack": "go", "database": "postgres", "migrations": "migrations"},
-    {"path": "web", "stack": "nextjs"},
-    {"path": "database/shop_db", "stack": "database", "database": "postgres"}
-  ],
-  "verify": ["go test ./...", "npm --prefix web test"],
-  "ignore": ["web/legacy/**"],
-  "mode": "block"
+  "version": 1,
+  "skills": {
+    "apps": [
+      {"path": "api", "stack": "go", "database": "postgres", "migrations": "migrations",
+       "verify": ["go test ./..."]},
+      {"path": "web", "stack": "nextjs", "verify": ["npm test"]},
+      {"path": "database/shop_db", "stack": "database", "database": "postgres"}
+    ],
+    "verify": [],
+    "ignore": ["web/legacy/**"],
+    "mode": "block"
+  }
 }
 ```
+
+`version` is `1` (or absent). A file without `skills` means omi-skills is not opted in.
 
 | Field | Meaning |
 |---|---|
@@ -23,15 +30,17 @@ At the project root:
 | `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, or `database` for a database project. |
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |
 | `apps[].migrations` | Backends only. Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. |
-| `verify` | Commands that prove the project works. Shown to Claude in the always-on conventions. |
+| `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. |
+| `verify` | Commands run from the project root (a root `make test`). Shown to Claude in the always-on conventions. |
 | `ignore` | Globs relative to the project root that omi-check skips (generated code, legacy folders). |
 | `mode` | `block` (default): the Stop hook blocks a turn with new violations. `warn`: report only. |
 
 Never scanned: `.git`, `node_modules`, `.next`, `dist`, `build`, `out`, `bin`, `obj`,
-`.venv`, `venv`, `__pycache__`, `vendor`, `coverage`, `.omi-skills`.
+`.venv`, `venv`, `__pycache__`, `vendor`, `coverage`, `.omi`, `.omi-skills`.
 
-`.omi-skills/` holds `baseline.json` (keep it in version control) and the local
-`state.json` and `stop-guard` (ignored by the `.gitignore` written there).
+`.omi/state/` holds `baseline.json`, `state.json` and `stop-guard`. The workspace is local,
+so no `.gitignore` is written. Legacy `.omi-skills.json` and `.omi-skills/` are still read
+until 0.6.0 (the new file wins when both exist); `omi_setup.py migrate` moves them.
 
 ## Layout (`layout`) and naming (`naming`)
 
@@ -95,7 +104,7 @@ and snapshot files skipped). Regex-level, not a full parser.
 | `db-table` | Created tables have a primary key and both timestamps | `id`, `created_at`, `updated_at` | `Id`, `CreatedAt`, `UpdatedAt` |
 | `db-docs` | A changed migration (or table file) comes with a change in `<app>/docs/database/*.md` (`<app>/docs/*.md` for a database project) | | |
 
-`db-docs` compares file hashes with the last accepted state in `.omi-skills/state.json`.
+`db-docs` compares file hashes with the last accepted state in `.omi/state/state.json`.
 The first run only records the state. The docs must change in the same check window as
 the migration (the same turn, for the Stop hook): a docs-only edit is recorded at once and
 does not cover a later migration.
@@ -104,7 +113,7 @@ does not cover a later migration.
 
 `<path>:<line>: [<rule>] <problem> → <fix>`, then a summary line. Exit `0` when there
 are no new violations (or with `--warn` / `mode: warn`), `1` when there are new ones,
-`2` when `.omi-skills.json` is invalid. `--json` prints `{"new": [...], "baselined": N}`.
+`2` when the config is invalid. `--json` prints `{"new": [...], "baselined": N}`.
 `--summary` prints the count of new violations per rule, with up to three examples each.
 `--write-baseline` accepts everything currently reported. An open `db-docs` gap is accepted
 by recording today's migrations and docs as in step, not as a baseline key, so a later edit
