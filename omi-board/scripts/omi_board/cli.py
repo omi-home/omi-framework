@@ -1,12 +1,17 @@
-"""omi-board CLI: commands map to feature modules; output is a table or, with --json, JSON on stdout."""
+"""omi-board CLI: commands map to feature modules; output is a table or, with --json, JSON on stdout.
+
+Each handler gets (args, conn, root) inside one BEGIN IMMEDIATE transaction and returns (json data, text).
+"""
 import argparse
 import json
 import os
 import sys
 from pathlib import Path
 
-from . import store
+from . import items, store
 from .store import BoardError, RootError
+
+NONE_WORDS = ("none", "")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -16,33 +21,139 @@ class _Parser(argparse.ArgumentParser):
         raise BoardError(message)
 
 
-def _common() -> argparse.ArgumentParser:
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--json", action="store_true", help="print JSON on stdout")
-    common.add_argument("--actor", default="main", help="who makes the change (item_events.actor)")
-    return common
+def _nullable(value):
+    """`--risk none` clears a nullable field."""
+    return None if value is not None and value.lower() in NONE_WORDS else value
 
 
-def _cmd_backup(args, root: Path):
+def _table(rows: list[dict]) -> str:
+    if not rows:
+        return "(no items)"
+    cols = ("key", "status", "stage", "kind", "title")
+    cells = [[str(r[c] or "-") for c in cols] for r in rows]
+    widths = [max(len(c.upper()), *(len(row[i]) for row in cells)) for i, c in enumerate(cols)]
+    lines = ["  ".join(c.upper().ljust(w) for c, w in zip(cols, widths)).rstrip()]
+    lines += ["  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in cells]
+    return "\n".join(lines)
+
+
+def _show_text(data: dict) -> str:
+    return "\n".join(f"{name}: {json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value}"
+                     for name, value in data.items())
+
+
+# ---- handlers ---------------------------------------------------------------------------------------------
+
+def _cmd_backup(args, conn, root):
     path = store.backup(root)
     return {"path": path.as_posix()}, path.as_posix()
 
+
+def _cmd_add(args, conn, root):
+    key = items.add_item(conn, store.id_prefix(root), args.kind, args.title, body=args.body or "",
+                         priority=args.priority, risk=args.risk, repo=args.repo, parent=args.parent, actor=args.actor)
+    return {"key": key}, key
+
+
+def _cmd_show(args, conn, root):
+    data = items.item_dict(conn, items.get_item(conn, args.key), full=True)
+    return data, _show_text(data)
+
+
+def _cmd_list(args, conn, root):
+    rows = items.list_items(conn, status=args.status, stage=args.stage, kind=args.kind, assignee=args.assignee,
+                            milestone=args.milestone, label=args.label, repo=args.repo)
+    data = [items.item_dict(conn, r) for r in rows]
+    return data, _table(data)
+
+
+def _cmd_edit(args, conn, root):
+    fields = {name: getattr(args, name) for name in ("title", "body", "priority", "estimate")
+              if getattr(args, name) is not None}
+    fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "repo", "parent")
+                   if getattr(args, name) is not None})
+    changed = items.set_fields(conn, args.key, args.actor, **fields)
+    return {"key": args.key, "changed": changed}, f"{args.key}: {', '.join(changed) or 'no change'}"
+
+
+def _cmd_move(args, conn, root):
+    fields = {"status": args.status} if args.status else {"stage": args.stage}
+    changed = items.set_fields(conn, args.key, args.actor, **fields)
+    return {"key": args.key, "changed": changed}, f"{args.key}: {', '.join(changed) or 'no change'}"
+
+
+def _cmd_assign(args, conn, root):
+    changed = items.set_fields(conn, args.key, args.actor, assignee=_nullable(args.who))
+    return {"key": args.key, "changed": changed}, f"{args.key}: {', '.join(changed) or 'no change'}"
+
+
+def _cmd_history(args, conn, root):
+    data = items.history(conn, args.key)
+    text = "\n".join(f"{e['at']}  {e['actor']}  {e['field']}: {e['old']} -> {e['new']}" for e in data)
+    return data, text
+
+
+# ---- parser -----------------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="omi_board.py", description="omi-board: the workspace task store")
     parser.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(),
                         help="workspace folder (default CLAUDE_PROJECT_DIR, else cwd)")
     sub = parser.add_subparsers(dest="command", required=True)
-    common = _common()
-    sub.add_parser("backup", parents=[common], help="copy board.db into .omi/board/backups/").set_defaults(run=_cmd_backup)
+    common = _Parser(add_help=False)
+    common.add_argument("--json", action="store_true", help="print JSON on stdout")
+    common.add_argument("--actor", default="main", help="who makes the change (item_events.actor)")
+
+    def command(name, run, help_text):
+        p = sub.add_parser(name, parents=[common], help=help_text)
+        p.set_defaults(run=run)
+        return p
+
+    command("backup", _cmd_backup, "copy board.db into .omi/board/backups/")
+
+    p = command("add", _cmd_add, "add an item")
+    p.add_argument("kind"); p.add_argument("title")
+    p.add_argument("--body"); p.add_argument("--priority", default="p2"); p.add_argument("--risk")
+    p.add_argument("--repo"); p.add_argument("--parent")
+
+    command("show", _cmd_show, "show one item").add_argument("key")
+
+    p = command("list", _cmd_list, "list items")
+    for flag in ("status", "stage", "kind", "assignee", "milestone", "label", "repo"):
+        p.add_argument(f"--{flag}")
+
+    p = command("edit", _cmd_edit, "change item fields ('none' clears risk, repo, parent)")
+    p.add_argument("key")
+    for flag in ("title", "body", "priority", "risk", "estimate", "repo", "parent"):
+        p.add_argument(f"--{flag}")
+
+    p = command("move", _cmd_move, "set status or stage (stage also sets its status)")
+    p.add_argument("key")
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--status"); group.add_argument("--stage")
+
+    p = command("assign", _cmd_assign, "set the assignee ('none' clears)")
+    p.add_argument("key"); p.add_argument("who")
+
+    command("history", _cmd_history, "list an item's field changes").add_argument("key")
     return parser
+
+
+def _run(args, root: Path):
+    if args.run is _cmd_backup:   # backup opens its own connection and must not hold a write transaction
+        return args.run(args, None, root)
+    conn = store.open_board(root)
+    try:
+        with store.transaction(conn):
+            return args.run(args, conn, root)
+    finally:
+        conn.close()
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
-        root = Path(args.root)
-        data, text = args.run(args, root)
+        data, text = _run(args, Path(args.root))
     except BoardError as exc:
         print(f"omi-board: {exc}", file=sys.stderr)
         return 1
