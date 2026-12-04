@@ -64,6 +64,26 @@ class Hooks(unittest.TestCase):
         self.assertRegex(out, r"Run `python3? [^`]*omi-check\.py\" --root \"[^`]+\"`, read the output")
         self.assertNotIn("none configured", out)
 
+    def test_session_start_per_app_verify(self):
+        # Catches: per-app test commands run from the workspace root, or a spaced path breaking the cd.
+        cfg = {"apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."]},
+                        {"path": "my web", "stack": "react", "verify": ["npm test"]}], "verify": ["make lint"]}
+        root = make_project(self.tmp, cfg, {"api/cmd/api/main.go": "", "my web/src/App.tsx": ""})
+        _, out = run_hook("session_start.py", root, "SessionStart")
+        self.assertIn('make lint; cd api && go test ./...; cd "my web" && npm test', out)
+
+    def test_session_start_flags_legacy_config(self):
+        # Catches: a workspace staying on the legacy file until it silently stops working in 0.6.0.
+        root = make_project(self.tmp, CFG, FILES, legacy=True)
+        _, out = run_hook("session_start.py", root, "SessionStart")
+        self.assertIn("omi-skills: .omi-skills.json is deprecated; run omi_setup.py migrate", out)
+
+    def test_hooks_silent_with_other_modules_only(self):
+        # Catches: a squad/board-only settings file making omi-skills talk or block.
+        root = make_project(self.tmp, '{"version": 1, "squad": {}}', {"main.go": ""})
+        self.assertEqual(run_hook("session_start.py", root, "SessionStart"), (0, ""))
+        self.assertEqual(run_hook("stop.py", root, "Stop"), (0, ""))
+
     def test_stop_passes_clean_project(self):
         # Catches: a clean project being blocked or nagged.
         root = make_project(self.tmp, CFG, FILES)
