@@ -179,6 +179,15 @@ def add_link(conn, key: str, kind: str, target: str, actor: str) -> bool:
     return False
 
 
+def remove_link(conn, key: str, kind: str, target: str, actor: str) -> bool:
+    item = get_item(conn, key)
+    if conn.execute("DELETE FROM item_links WHERE item_id=? AND kind=? AND target=?",
+                    (item["id"], kind, target)).rowcount:
+        log_event(conn, item["id"], actor, "link", f"{kind}:{target}", None)
+        return True
+    return False
+
+
 def _cycle_path(conn, item_id: int, depends_on_id: int) -> list[int] | None:
     """BFS from depends_on along existing dependencies; the path back to item_id if adding the edge closes a cycle."""
     previous, queue = {depends_on_id: None}, [depends_on_id]

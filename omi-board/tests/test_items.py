@@ -1,5 +1,6 @@
 """omi_board.items via the CLI: keys, fields, stage-derived status, history, filters, concurrent adds."""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,17 @@ class Items(unittest.TestCase):
         self.assertEqual([i["key"] for i in run_cli_json(self.root, "list", "--repo", "sandbox/api")], ["OMI-1"])
         code, out, _ = run_cli(self.root, "list")
         self.assertEqual(code, 0); self.assertIn("OMI-2", out); self.assertIn("todo", out)
+
+    def test_piped_json_is_utf8(self):
+        # Catches: Windows piping stdout as cp1252, so a title with "→" or Vietnamese crashes `--json` for squad.
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+        title = "Sửa lỗi → đăng nhập"
+        run_cli(self.root, "add", "task", title)
+        for args in (["show", "OMI-1", "--json"], ["list"]):
+            proc = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), *args],
+                                  capture_output=True, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+            self.assertIn(title, proc.stdout.decode("utf-8"))
 
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".

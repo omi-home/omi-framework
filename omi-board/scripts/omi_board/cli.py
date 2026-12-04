@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import items, milestones, store
+from . import items, milestones, plan_import, store
 from .store import BoardError, RootError
 
 NONE_WORDS = ("none", "")
@@ -131,6 +131,17 @@ def _cmd_milestone(args, conn, root):
     return data, _milestone_text(data)
 
 
+def _cmd_import_plan(args, conn, root):
+    if conn.execute("SELECT 1 FROM items LIMIT 1").fetchone():
+        store.backup(root)   # snapshot of the committed board, taken before this transaction writes
+    data = plan_import.import_plan(conn, root, Path(args.plan), repo=args.repo, actor=args.actor)
+    text = (f"feature {data['feature']}; created {', '.join(data['created']) or '-'}; "
+            f"updated {', '.join(data['updated']) or '-'}")
+    if data["missing"]:
+        text += f"; in the board but not in the plan: Task {', Task '.join(map(str, data['missing']))}"
+    return data, text
+
+
 # ---- parser -----------------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -187,6 +198,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("milestone", _cmd_milestone, "milestone add|list|close")
     p.add_argument("action", choices=("add", "list", "close")); p.add_argument("name", nargs="?")
     p.add_argument("--due", help="YYYY-MM-DD")
+
+    p = command("import-plan", _cmd_import_plan, "import or re-import a plan as a feature and its tasks")
+    p.add_argument("plan"); p.add_argument("--repo", help="repo path the tasks belong to, e.g. sandbox/api")
     return parser
 
 
