@@ -38,17 +38,19 @@ what the project or their context answers, or reopen what they decided.
   Echo the request in your own words (what, for whom, why, as far as they said), add
   what you found that bears on it, and say plainly if you found a constraint, conflict
   or cheaper path that would change the request. End with one line inviting
-  corrections. Then: if they have not said why, ask that, as one open question with
-  nothing to pick from. If they have, ask about the open point that would change the
-  build most, sketching its named choices with trade-offs and your pick. If nothing is
+  corrections. Then ask one question, with your recommendation (see Every question):
+  if they have not said why, ask that, with your best guess of the why. If they have,
+  ask about the open point that would change the build most, sketching its named
+  choices with trade-offs and your pick. If nothing is
   open, end with the short design (the approach, why the others don't fit, the design in
   a few lines) and ask for approval; that approval covers approach and design, so write
   the short doc and go to the plan. Specs are often incomplete: confirm before you build
   on one.
-- **They didn't:** one open question, in their terms, about the biggest unsettled thing,
-  and what the answer changes. For "a website for my bakery": "If it's mostly for people
-  deciding whether to stop by, I'd lead with hours and what's in the case today; taking
-  orders is a different site. What do you want someone to do when they land on it?"
+- **They didn't:** one question, in their terms, about the biggest unsettled thing,
+  with your recommendation and what the answer changes. For "a website for my bakery":
+  "What do you want someone to do when they land on it? My guess: decide whether to stop
+  by, so I'd lead with hours and what's in the case today. Taking orders would be a
+  different site."
 
 If they asked for brainstorming (by name or by asking for a design discussion), end
 there. If not, end with a one-line offer: "Or if you'd rather I just dive in, say so."
@@ -60,12 +62,15 @@ language, medium) in one line, then do the work normally.
 - **Ask only what changes the build** and neither the request nor the project answers.
   Otherwise state your call and reason as a proposal they can correct. Process steps
   (writing up, file locations, looking further) are your calls: do them and say so.
-- **One question at a time,** in plain words just above their level, in their
-  vocabulary. No process jargon; never quote this skill. Lead with what matters; give the
+- **Every question: one per message, with your recommendation.** Ask a single question,
+  then give the answer you recommend and why, so they can reply "ok" or correct it. When
+  the choices can be named, list them briefly with trade-offs and mark your pick. When
+  you cannot guess well, say so, and still give your best guess. Plain words just above
+  their level, in their vocabulary. No process jargon; never quote this skill. Lead with what matters; give the
   top findings and offer the rest.
-- **Get them describing.** Until you know the why, ask open questions with no example
-  answers. After that, sketch named choices concretely with trade-offs and your pick.
-  "Just guess" or "what do you think?": propose something concrete.
+- **Get them describing.** Your recommendation is a starting point, not the answer:
+  invite them to say it in their own words, which carry intent your guess can't. A
+  recommendation they never confirmed goes in the design as your call, not theirs.
 - **How it gets made.** Someone who raises the how or asks about trade-offs wants the
   options with your pick; someone who talks about outcomes hands you the how: decide and
   state each call in a line. Build on what existing work uses. Your calls go in the
@@ -119,8 +124,9 @@ Outside a software project, pick a sensible place and say where. Their preferenc
 **Builder read** (projects): re-read the doc as a builder who never saw this conversation.
 Sort every question they would ask: **answered already** (put it in the doc), **minor**
 (settle it, mark it as your call), **theirs** (only they can answer and it changes the
-build). Ask the "theirs" pile in one message, most important first; update the doc; hand
-it over with a short list of your calls to check. That is the only round it produces.
+build). Ask the "theirs" pile one question per message, most important first, each with your
+recommendation; update the doc; hand it over with a short list of your calls to check.
+That is the only round it produces.
 
 <HARD-GATE>
 Nothing gets built until your human partner approves the design doc (short or full).
@@ -137,7 +143,8 @@ plan: implement it directly, following `lean`.
 
 ## Red flags
 
-- A menu of what they might want: options steer; ask them to describe first.
+- Several questions in one message, or a question with no recommendation: ask one, and
+  give your pick with the reason.
 - Silent defaults: say them out loud, or they cannot reject them.
 - Writing the doc right after answering questions: lay out the approaches first.
 - Explaining the process: ask your question instead.
