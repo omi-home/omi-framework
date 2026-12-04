@@ -85,7 +85,7 @@ class Hooks(unittest.TestCase):
         (root / "api/helpers.go").unlink()
         (root / "api/more.go").unlink()
         self.assertEqual(stop(root), (0, None))
-        self.assertFalse((root / ".omi-skills" / "stop-guard").exists())
+        self.assertFalse((root / ".omi/state/stop-guard").exists())
 
     def test_stop_warn_mode(self):
         # Catches: warn mode still blocking legacy projects mid-migration.
