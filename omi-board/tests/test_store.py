@@ -1,0 +1,76 @@
+"""omi_board.store and schema: conventions, migrations, root checks, backups."""
+import re
+import tempfile
+import unittest
+
+from helpers import PLUGIN, make_root, run_cli
+from omi_board import schema, store
+from omi_board.store import open_board
+
+
+class Store(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_creates_db_with_conventions(self):
+        # Catches: a table without PK/timestamps or a reference without a real FK.
+        conn = open_board(make_root(self.tmp))
+        self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+        self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+            cols = {r["name"]: r for r in conn.execute(f"PRAGMA table_info({table})")}
+            self.assertEqual(cols["id"]["pk"], 1, table)
+            self.assertIn("created_at", cols, table); self.assertIn("updated_at", cols, table)
+            fks = {r["from"] for r in conn.execute(f"PRAGMA foreign_key_list({table})")}
+            self.assertEqual({c for c in cols if c.endswith("_id")} - fks, set(), table)
+        conn.close()
+
+    def test_migrate_twice_keeps_data(self):          # Review Focus 5
+        root = make_root(self.tmp)
+        conn = open_board(root); conn.execute("INSERT INTO projects(name) VALUES ('x')"); conn.commit(); conn.close()
+        conn = open_board(root)
+        self.assertEqual(schema.migrate(conn), [])
+        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1])
+        self.assertEqual(conn.execute("SELECT count(*) FROM projects").fetchone()[0], 2)
+        conn.close()
+
+    def test_refuses_repo_root_and_bad_prefix(self):
+        root = make_root(self.tmp); (root / ".git").mkdir()
+        self.assertEqual(run_cli(root, "backup")[0], 2)
+        root2 = make_root(tempfile.mkdtemp(dir=self.tmp), {"version": 1, "board": {"idPrefix": "omi"}})
+        code, _, err = run_cli(root2, "backup")
+        self.assertEqual(code, 2); self.assertIn("board.idPrefix 'omi'", err)
+
+    def test_id_prefix_default_and_setting(self):
+        self.assertEqual(store.id_prefix(make_root(self.tmp)), "OMI")
+        root2 = make_root(tempfile.mkdtemp(dir=self.tmp), {"version": 1, "board": {"idPrefix": "SHOP2"}})
+        self.assertEqual(store.id_prefix(root2), "SHOP2")
+
+    def test_backup_keeps_ten(self):
+        root = make_root(self.tmp)
+        for _ in range(12):
+            store.backup(root)     # names must differ: include microseconds when the second repeats
+        self.assertEqual(len(list((root / ".omi/board/backups").glob("board-*.db"))), 10)
+
+    def test_backup_cli_json(self):
+        root = make_root(self.tmp)
+        code, out, _ = run_cli(root, "backup", "--json")
+        self.assertEqual(code, 0); self.assertIn("board-", out)
+
+    def test_docs_list_every_table(self):
+        # Catches: a schema change that forgets docs/database/board.md.
+        conn = open_board(make_root(self.tmp))
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        conn.close()
+        doc = (PLUGIN / "docs/database/board.md").read_text(encoding="utf-8")
+        self.assertRegex(doc, r"```mermaid\s+erDiagram")
+        for table in tables:
+            self.assertRegex(doc, rf"\b{re.escape(table)}\b", table)
+
+
+if __name__ == "__main__":
+    unittest.main()

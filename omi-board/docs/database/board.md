@@ -1,0 +1,134 @@
+# board.db schema
+
+SQLite file `<workspace>/.omi/board/board.db` (WAL, `foreign_keys=ON`, `busy_timeout=5000`). Source of truth: `scripts/omi_board/schema.py` (`MIGRATIONS[i]` = version i + 1). Every table also has `id INTEGER PRIMARY KEY`, `created_at`, `updated_at` (UTC ISO-8601), left out of the diagram.
+
+```mermaid
+erDiagram
+    projects ||--o{ milestones : has
+    projects ||--o{ items : has
+    milestones |o--o{ items : groups
+    items |o--o{ items : "parent of"
+    items ||--o{ item_labels : has
+    items ||--o{ item_files : has
+    items ||--o{ item_dependencies : "depends (item_id)"
+    items ||--o{ item_dependencies : "is depended on (depends_on_item_id)"
+    items ||--o{ item_links : has
+    items ||--o{ file_locks : holds
+    items ||--o| merge_queue : "queued in"
+    items ||--o{ agent_runs : "run for"
+    items ||--o{ item_events : "history of"
+    items |o--o{ findings : "found in (found_in_item_id)"
+    items |o--o{ findings : "fixed by (fixed_by_item_id)"
+
+    schema_version {
+        integer version UK
+    }
+    projects {
+        text name
+    }
+    milestones {
+        integer project_id FK
+        text name
+        text due_date
+        text state
+    }
+    items {
+        integer project_id FK
+        integer number
+        text key UK
+        text kind
+        text title
+        text body
+        text status
+        text stage
+        text priority
+        text assignee
+        text risk
+        text estimate
+        text repo_path
+        integer parent_item_id FK
+        integer milestone_id FK
+        text plan_path
+        integer plan_task_number
+    }
+    item_labels {
+        integer item_id FK
+        text label
+    }
+    item_files {
+        integer item_id FK
+        text path
+        text action
+    }
+    item_dependencies {
+        integer item_id FK
+        integer depends_on_item_id FK
+    }
+    item_links {
+        integer item_id FK
+        text kind
+        text target
+    }
+    file_locks {
+        integer item_id FK
+        text repo_path
+        text path
+    }
+    merge_queue {
+        integer item_id FK
+        text state
+    }
+    agent_runs {
+        integer item_id FK
+        text slot
+        text profile
+        text harness
+        text model
+        text effort
+        text harness_session
+        integer input_tokens
+        integer output_tokens
+        integer cache_read_tokens
+        integer cache_creation_tokens
+        real cost_usd
+        integer duration_ms
+        text outcome
+    }
+    item_events {
+        integer item_id FK
+        text actor
+        text field
+        text old_value
+        text new_value
+    }
+    findings {
+        integer number UK
+        text key UK
+        integer found_in_item_id FK
+        text repo_path
+        text file_path
+        integer line_start
+        integer line_end
+        text severity
+        text text
+        text status
+        text reason
+        integer fixed_by_item_id FK
+    }
+```
+
+## Tables
+
+- `schema_version`: one row per applied migration version.
+- `projects`: the workspace's project; v1 creates row 1 named after the workspace folder.
+- `milestones`: name (unique per project), due date, `open|closed`.
+- `items`: work items, key `<prefix>-<n>` (numbers never reused); kind `feature|task|bug|chore`, status `todo|in_progress|in_review|done|blocked`, stage `ready|running|gate|review|merging|done|fixing` or null, priority `p0..p3`, risk `low|high`; `(plan_path, plan_task_number)` identifies an imported plan task (0 = the plan's feature).
+- `item_labels`: free labels per item.
+- `item_files`: the task's files from the plan (`create|modify|test`), POSIX paths relative to the repo; used for file locks and finding match.
+- `item_dependencies`: item depends on another item; no self-dependency, no cycles (checked by the CLI).
+- `item_links`: `spec|plan|design|branch|pr` targets.
+- `file_locks`: files held by an item, unique per `(repo_path, path)`; `repo_path` is `''` when the item has no repo.
+- `merge_queue`: one row per queued item, `queued|merging`; order = row id (requeue re-inserts at the end).
+- `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome.
+- `item_events`: history of every item field change (actor, field, old → new).
+- `findings`: non-blocking review findings `F-<n>`: file and lines, severity `bug|risk|nit|q`, status `open|planned|fixed|dismissed`, the item they were found in and the item that fixes them.

@@ -3,12 +3,17 @@
   "owner": {
     "name": "omi-home"
   },
-  "description": "Local marketplace for the omi-skills plugin.",
+  "description": "Local marketplace for omi-framework: omi-skills (one skill per job) and omi-board (the workspace task store).",
   "plugins": [
     {
       "name": "omi-skills",
       "source": "./omi-skills",
       "description": "One skill per job: brainstorm, plan, execute, debug, lean, review, review-feedback, audit, backend, database, ui-design, e2e, commit, brief, setup. Project conventions enforced by omi-check and hooks."
+    },
+    {
+      "name": "omi-board",
+      "source": "./omi-board",
+      "description": "The workspace task store: items, milestones, plan import, file locks, merge queue, agent runs and findings in SQLite, behind a CLI with --json."
     }
   ]
 }
