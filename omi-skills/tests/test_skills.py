@@ -10,7 +10,7 @@ PLUGIN = Path(__file__).resolve().parent.parent
 SKILLS = PLUGIN / "skills"
 EXPECTED_SKILLS = [
     "brainstorm", "plan", "execute", "debug", "lean", "review",
-    "review-feedback", "audit", "ui-design", "e2e", "commit", "brief", "setup",
+    "review-feedback", "audit", "ui-design", "e2e", "commit", "brief", "setup", "database",
 ]
 SOURCE_NAMES = re.compile(
     r"(?i)superpowers|ponytail|caveman|\bcave\b|lean-build|ui-ux-pro-max"
@@ -115,6 +115,15 @@ class SkillLint(unittest.TestCase):
             with self.subTest(skill=d.name):
                 lines = (d / "SKILL.md").read_text(encoding="utf-8").splitlines()
                 self.assertLessEqual(len(lines), 500)
+
+    def test_database_references_cover_conventions(self):
+        # Catches: the database skill drifting from spec 6.6 / 6.9 (PostgreSQL projects in 0.4.0).
+        pg = (SKILLS / "database/references/postgres.md").read_text(encoding="utf-8")
+        dp = (SKILLS / "database/references/deploy.md").read_text(encoding="utf-8")
+        for term in ("COMMENT ON", "created_at", "updated_at", "snake_case", "public/tables/"):
+            self.assertIn(term, pg)
+        for term in ("pgschema plan", "--plan plan.json", "omi_db_plan_check.py", "expand/contract"):
+            self.assertIn(term, dp)
 
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.

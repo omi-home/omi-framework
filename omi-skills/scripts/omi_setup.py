@@ -258,6 +258,7 @@ JOBS = {
     "e2e": r"playwright|browser (?:test|automation)|end[- ]to[- ]end",
     "commit": r"commit message",
     "brief": r"terse|concise (?:replies|answers|mode)|fewer tokens|token[- ]sav",
+    "database": r"database schema|schema design|\bmigrations?\b|entity.relationship|\bpgschema\b",
 }
 JOB_PATTERNS = {job: re.compile(p, re.I) for job, p in JOBS.items()}
 OMI_PLUGIN = re.compile(r"^omi-skills@")
