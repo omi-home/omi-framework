@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import items, milestones, plan_import, store
+from . import coordination, items, milestones, plan_import, store
 from .store import BoardError, RootError
 
 NONE_WORDS = ("none", "")
@@ -142,6 +142,37 @@ def _cmd_import_plan(args, conn, root):
     return data, text
 
 
+def _cmd_lock(args, conn, root):
+    paths = coordination.lock(conn, args.key, args.actor)
+    return {"key": args.key, "paths": paths}, f"{args.key} holds {', '.join(paths) or 'no files'}"
+
+
+def _cmd_unlock(args, conn, root):
+    paths = coordination.unlock(conn, args.key, args.actor)
+    return {"key": args.key, "paths": paths}, f"{args.key} released {', '.join(paths) or 'nothing'}"
+
+
+def _cmd_locks(args, conn, root):
+    data = coordination.locks(conn)
+    return data, "\n".join(f"{l['repo'] or '.'}/{l['path']}  {l['key']}" for l in data) or "(no locks)"
+
+
+def _cmd_queue(args, conn, root):
+    if args.action == "list":
+        data = coordination.queue_list(conn)
+        return data, "\n".join(f"{q['position']}. {q['key']}  {q['state']}" for q in data) or "(queue empty)"
+    if args.action == "next":
+        key = coordination.queue_next(conn, args.actor)
+        if key is None:
+            raise BoardError("merge queue empty or busy")
+        return {"key": key}, key
+    if not args.key:
+        raise BoardError(f"queue {args.action} needs an item key")
+    {"add": coordination.queue_add, "requeue": coordination.queue_requeue,
+     "done": coordination.queue_done}[args.action](conn, args.key, args.actor)
+    return {"key": args.key}, f"{args.key}: queue {args.action}"
+
+
 # ---- parser -----------------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -201,6 +232,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("import-plan", _cmd_import_plan, "import or re-import a plan as a feature and its tasks")
     p.add_argument("plan"); p.add_argument("--repo", help="repo path the tasks belong to, e.g. sandbox/api")
+
+    command("lock", _cmd_lock, "lock all of an item's files, or none").add_argument("key")
+    command("unlock", _cmd_unlock, "release an item's file locks").add_argument("key")
+    command("locks", _cmd_locks, "list held file locks")
+
+    p = command("queue", _cmd_queue, "merge queue: add|next|requeue|done <KEY>, list")
+    p.add_argument("action", choices=("add", "next", "requeue", "done", "list")); p.add_argument("key", nargs="?")
     return parser
 
 
