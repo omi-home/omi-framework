@@ -5,7 +5,7 @@ from typing import Iterator
 
 IGNORED_DIRS = {
     ".git", "node_modules", ".next", "dist", "build", "out", "bin", "obj",
-    ".venv", "venv", "__pycache__", "vendor", "coverage", ".omi-skills",
+    ".venv", "venv", "__pycache__", "vendor", "coverage", ".omi-skills", ".omi",
 }
 
 

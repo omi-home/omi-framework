@@ -2,7 +2,7 @@
 
 One Claude Code plugin with exactly one skill per job (clarify, plan, execute, debug, write lean code, review, handle review feedback, audit, backend code, database design, UI design, browser testing, commit messages, terse replies, project setup). Install it per project, never globally.
 
-In a project that opts in with `.omi-skills.json`, it also loads a short set of always-on conventions at session start and runs `omi-check` (layout, naming, database rules) at the end of every turn. Projects without that file see only the skills.
+In a workspace that opts in with `.omi/omi-setting.json` (section `skills`), it also loads a short set of always-on conventions at session start and runs `omi-check` (layout, naming, database rules) at the end of every turn. Projects without that file see only the skills.
 
 ## Skills
 
@@ -24,7 +24,7 @@ Inside Claude Code the skills are namespaced: `/omi-skills:plan`, `/omi-skills:r
 | `e2e` | Drive a browser with playwright-cli (`npm i -g @playwright/cli@0.1.25`) | UI look (`ui-design`), unit tests (`execute`) |
 | `commit` | Conventional Commits message, follows your attribution rules | reviewing the change (`review`) |
 | `brief` | Terse replies for the rest of the session; manual only (`/omi-skills:brief`) | — |
-| `setup` | Opt a project in: write `.omi-skills.json`, baseline, skill isolation (`isolation`) | feature code (`lean` / `execute`) |
+| `setup` | Opt a project in: write `.omi/omi-setting.json`, baseline, skill isolation (`isolation`) | feature code (`lean` / `execute`) |
 
 ## Install (project scope)
 
@@ -47,11 +47,11 @@ claude plugin marketplace remove omi-framework
 
 ## Project config
 
-Run `/omi-skills:setup` in the project. It writes `.omi-skills.json` at the project root (apps, stacks, databases, verify commands, ignores, `block`/`warn` mode); the fields and every rule are in `skills/setup/references/config.md`. A PostgreSQL database can be its own app (`"stack": "database", "database": "postgres"`, at `database/<db_name>/`): one `CREATE` per file is the source of truth, deployed through a reviewed pgschema plan, no hand-written migrations. SQL Server database projects are not supported yet; SQL Server migrations still are. `setup` can scaffold an empty skeleton per stack from `templates/`. `.omi-skills/baseline.json` holds accepted legacy violations; keep it in version control.
+Run `/omi-skills:setup` in the workspace folder that holds your repos (never a repo root: setup refuses one). It writes the `skills` section of `.omi/omi-setting.json` (apps, stacks, databases, verify commands, ignores, `block`/`warn` mode); the fields and every rule are in `skills/setup/references/config.md`. A PostgreSQL database can be its own app (`"stack": "database", "database": "postgres"`, at `database/<db_name>/`): one `CREATE` per file is the source of truth, deployed through a reviewed pgschema plan, no hand-written migrations. SQL Server database projects are not supported yet; SQL Server migrations still are. `setup` can scaffold an empty skeleton per stack from `templates/`. `.omi/state/baseline.json` holds accepted legacy violations. A legacy `.omi-skills.json` is still read in 0.5.x; `omi_setup.py migrate` moves it.
 
 ## Hooks
 
-Both hooks do nothing in a project without `.omi-skills.json`.
+Both hooks do nothing in a project without a `skills` section in `.omi/omi-setting.json` (or a legacy `.omi-skills.json`).
 
 - `SessionStart`: prints `core/core.md` (≈ 400 tokens) with the project's stacks, verify commands and the omi-check command.
 - `Stop`: runs omi-check. New violations block the end of the turn once, with the list; the same set does not block again (the user decides), a changed set does. `mode: warn` only shows a message.
@@ -64,7 +64,7 @@ Hooks run `python`, or `python3` where there is no `python` (macOS, most Linux);
 python omi-skills/scripts/omi-check.py --root <project> [--warn] [--json] [--summary] [--write-baseline]
 ```
 
-Exit `0`: no new violations (or `--warn` / `mode: warn`). `1`: new violations. `2`: invalid `.omi-skills.json`. Rules: `layout`, `naming`, `db-name`, `db-fk`, `db-table`, `db-docs`, `db-entry`.
+Exit `0`: no new violations (or `--warn` / `mode: warn`). `1`: new violations. `2`: invalid config (`.omi/omi-setting.json` or legacy `.omi-skills.json`). Rules: `layout`, `naming`, `db-name`, `db-fk`, `db-table`, `db-docs`, `db-entry`.
 
 ## Script first
 
@@ -73,7 +73,8 @@ Any step a script can do runs as a script, not as model work: it costs no quota 
 | Script | Used by | Does |
 |---|---|---|
 | `scripts/omi-check.py` | hooks, `setup` | layout, naming and database rules; `--summary` counts per rule |
-| `scripts/omi_setup.py detect` | `setup` | finds apps, stacks, databases, migrations, verify commands; proposes (`--write`: writes) `.omi-skills.json` |
+| `scripts/omi_setup.py detect` | `setup` | finds apps, stacks, databases, migrations, verify commands; proposes (`--write`: writes) the `skills` section of `.omi/omi-setting.json` |
+| `scripts/omi_setup.py migrate` | `setup` | moves a legacy `.omi-skills.json` and `.omi-skills/` into `.omi/omi-setting.json` and `.omi/state/` |
 | `scripts/omi_setup.py isolation` | `setup isolation` | lists skills from other sources and flags overlaps with omi jobs; `--apply <id> ...` turns them off in `.claude/settings.json` |
 | `scripts/omi_setup.py scaffold` | `setup` | copies `templates/<stack>/` into an app; never overwrites a file |
 | `scripts/omi_db_docs.py` | `database` | prints the Mermaid `erDiagram` from table files or migrations (`--tables`, `--list`) |

@@ -2,7 +2,7 @@
 name: setup
 description: >
   Use to opt a project into omi-skills or change how it is set up: detect its apps and
-  stacks, write `.omi-skills.json`, create the folder skeleton (including a database
+  stacks, write `.omi/omi-setting.json`, create the folder skeleton (including a database
   project), accept existing violations as the omi-check baseline, and check which skills from other sources are still visible (`isolation`). Also when
   the user asks why omi-check or the always-on conventions are not running.
   Not for: writing feature code (use `lean` or `execute`), reviewing a change (`review`),
@@ -27,8 +27,9 @@ for what a script reports it could not decide (a `note:` line).
 
 ## 1. Read what exists
 
-If `.omi-skills.json` exists, read it and show it; ask what should change, then go to
-step 3 with the edits. Read [references/config.md](references/config.md) for the fields,
+If `.omi/omi-setting.json` has a `skills` section, show it; ask what should change, then
+go to step 3 with the edits. If a legacy `.omi-skills.json` exists instead, offer
+`<omi-setup> migrate` (moves it and its state into `.omi/`) and run it once the user agrees. Read [references/config.md](references/config.md) for the fields,
 defaults and rules before writing anything.
 
 ## 2. Detect apps
@@ -39,15 +40,18 @@ it (`go.mod`; `pyproject.toml`, `requirements.txt`, `setup.py`; `*.csproj`, `*.s
 PostgreSQL database project), the database from the drivers in the dependency
 files, a migrations folder that is not the stack's default, and verify commands (a root
 `Makefile` `test` target, else the stack's test command for apps that have tests, else the
-`test` script of `package.json`). It prints the proposed config and `note:` lines for what
+`test` script of `package.json`, each run inside its app folder). It prints the proposed config and `note:` lines for what
 it left out or could not decide.
 
 ## 3. Write the config
 
-Show the proposed `.omi-skills.json` and the notes, and ask before writing. Resolve each
+If the project root holds `.git`, stop: omi-framework installs in the workspace folder that
+holds the repos; tell the user to open Claude Code there (the script refuses with exit 2).
+Show the proposed `skills` section and the notes, and ask before writing. Resolve each
 note with the user (or by reading the one file it names). When the user accepts the
-proposal unchanged, run `<omi-setup> detect --write`; it never overwrites an existing
-file. Otherwise write the edited JSON yourself.
+proposal unchanged, run `<omi-setup> detect --write`; it adds the section to
+`.omi/omi-setting.json`, keeps other sections, and never overwrites `skills`. Otherwise
+write the edited section yourself.
 
 ## 4. Skeleton
 

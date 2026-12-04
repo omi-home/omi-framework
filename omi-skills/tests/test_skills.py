@@ -117,6 +117,12 @@ class SkillLint(unittest.TestCase):
                 lines = (d / "SKILL.md").read_text(encoding="utf-8").splitlines()
                 self.assertLessEqual(len(lines), 500)
 
+    def test_plan_template_has_squad_lines(self):
+        # Catches: plans that omi_board.py import-plan cannot read dependencies, risk or designs from.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        for term in ("**Depends:**", "**Risk:** low | high", "**Design:**"):
+            self.assertIn(term, text)
+
     def test_database_references_cover_conventions(self):
         # Catches: the database skill drifting from spec 6.6 / 6.9 (PostgreSQL projects in 0.4.0).
         pg = (SKILLS / "database/references/postgres.md").read_text(encoding="utf-8")

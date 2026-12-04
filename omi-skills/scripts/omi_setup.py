@@ -1,11 +1,14 @@
 """Setup helpers, so the setup skill runs scripts instead of reading files itself.
 
 python omi_setup.py detect    [--root DIR] [--json] [--write]
+python omi_setup.py migrate   [--root DIR]
 python omi_setup.py isolation [--root DIR] [--json] [--apply ID ...]
 python omi_setup.py scaffold  [--root DIR] --app PATH --stack S [--name N] [--database D]
 
 detect:    finds apps, stacks, databases, migrations folders and verify commands; prints
-           the proposed .omi-skills.json (--write saves it if none exists yet).
+           the proposed `skills` section (--write adds it to .omi/omi-setting.json if it has none).
+migrate:   moves a legacy .omi-skills.json and .omi-skills/ state into .omi/omi-setting.json
+           (section `skills`) and .omi/state/.
 isolation: lists skills from other sources visible in the project, flags the ones that do
            an omi job, and with --apply turns them off in <root>/.claude/settings.json.
 scaffold:  copies templates/<stack>/ (database: templates/database/<engine>/) into the app,
@@ -22,7 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from omi_check.config import CONFIG_NAME  # noqa: E402
+from omi_check.config import (LEGACY_CONFIG, LEGACY_STATE_DIR, SETTINGS_PATH, SETTINGS_VERSION,  # noqa: E402
+                              STATE_DIR, ConfigError, read_settings)
 from omi_check.stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
 from omi_check.walk import IGNORED_DIRS  # noqa: E402
 
@@ -33,16 +37,9 @@ DB_PATTERNS = {
     "postgres": re.compile(r"(?i)jackc/pgx|lib/pq|psycopg|asyncpg|npgsql"),
     "mssql": re.compile(r"(?i)go-mssqldb|pyodbc|pymssql|\bmssql\b|Microsoft\.Data\.SqlClient|EntityFrameworkCore\.SqlServer"),
 }
-TEST_COMMANDS = {
-    "go": lambda p: "go test ./..." if p == "." else f"go -C {_q(p)} test ./...",
-    "python": lambda p: "pytest" if p == "." else f"pytest {_q(p)}",
-    "dotnet": lambda p: "dotnet test" if p == "." else f"dotnet test {_q(p)}",
-}
-
-
-def _q(path: str) -> str:
-    """Quote a path with spaces; double quotes work in cmd, PowerShell and sh."""
-    return f'"{path}"' if " " in path else path
+# Run inside the app folder; SessionStart prefixes `cd <app> && `.
+TEST_COMMANDS = {"go": "go test ./...", "python": "pytest", "dotnet": "dotnet test"}
+STATE_FILES = ("state.json", "stop-guard", "baseline.json")
 
 
 # ---------------------------------------------------------------- detect
@@ -186,7 +183,7 @@ def _database_project(rel: str, here: Path) -> str | None:
 
 
 def detect(root: Path) -> dict:
-    """Return {"config": proposed .omi-skills.json, "notes": [...]}."""
+    """Return {"config": proposed `skills` section, "notes": [...]}."""
     apps, notes = [], []
     for rel, here, files in _walk_dirs(root):
         # Nothing inside a database project is another app (it may hold tooling of its own).
@@ -222,24 +219,80 @@ def detect(root: Path) -> dict:
                          else "test" in ((_package(here) or {}).get("scripts") or {}))
         apps.append(app)
 
-    verify = []
-    if _makefile_test(root):
-        verify.append("make test")
-    else:
-        for a in apps:
-            if a["stack"] == "database":
-                continue
-            if not a["_tests"]:
-                notes.append(f"{a['path']}: no tests found, no verify command")
-            elif a["stack"] in TEST_COMMANDS:
-                verify.append(TEST_COMMANDS[a["stack"]](a["path"]))
-            else:
-                verify.append("npm test" if a["path"] == "." else f"npm --prefix {_q(a['path'])} test")
+    verify = ["make test"] if _makefile_test(root) else []
     for a in apps:
-        del a["_tests"]
+        has_tests = a.pop("_tests")
+        if verify or a["stack"] == "database":
+            continue
+        if has_tests:
+            a["verify"] = [TEST_COMMANDS.get(a["stack"], "npm test")]
+        else:
+            notes.append(f"{a['path']}: no tests found, no verify command")
     if not apps:
         notes.append("no app of a supported stack found (go, python, dotnet, react, nextjs, database project)")
     return {"config": {"apps": apps, "verify": verify, "mode": "block"}, "notes": notes}
+
+
+# ---------------------------------------------------------------- settings file
+
+
+def repo_root_error(root: Path) -> str | None:
+    if (root / ".git").exists():
+        return (f"omi-setup: {root.as_posix()} is a git repository root; install omi-framework in the "
+                f"workspace folder that holds it (for example {root.parent.as_posix()})")
+    return None
+
+
+def _with_skills(root: Path, skills: dict) -> dict:
+    """The settings file with `skills` added, every other module's section kept."""
+    try:
+        settings = read_settings(root) or {}
+    except ConfigError as e:
+        raise ValueError(str(e)) from None
+    if "skills" in settings:
+        raise ValueError(f"{SETTINGS_PATH} already has a skills section, not overwritten")
+    return {"version": SETTINGS_VERSION, **settings, "skills": skills}
+
+
+def _save_settings(root: Path, data: dict) -> Path:
+    target = root / SETTINGS_PATH
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="")
+    return target
+
+
+def write_skills(root: Path, skills: dict) -> Path:
+    if (root / LEGACY_CONFIG).exists():
+        raise ValueError(f"{LEGACY_CONFIG} exists; run migrate first")
+    return _save_settings(root, _with_skills(root, skills))
+
+
+def migrate(root: Path) -> list[str]:
+    """Legacy config and state → .omi/. Every check runs before the first file is touched."""
+    legacy = root / LEGACY_CONFIG
+    if not legacy.is_file():
+        raise ValueError("nothing to migrate")
+    try:
+        skills = json.loads(legacy.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{LEGACY_CONFIG}: invalid JSON ({e.msg}, line {e.lineno})") from None
+    _save_settings(root, _with_skills(root, skills))
+    done = [f"moved {LEGACY_CONFIG} -> {SETTINGS_PATH} (skills)"]
+    old = root / LEGACY_STATE_DIR
+    for name in STATE_FILES:
+        if (old / name).is_file():
+            (root / STATE_DIR).mkdir(parents=True, exist_ok=True)
+            os.replace(old / name, root / STATE_DIR / name)
+            done.append(f"moved {LEGACY_STATE_DIR}/{name} -> {STATE_DIR}/{name}")
+    legacy.unlink()
+    (old / ".gitignore").unlink(missing_ok=True)
+    try:
+        old.rmdir()
+        done.append(f"removed {LEGACY_STATE_DIR}/")
+    except OSError:
+        if old.is_dir():
+            done.append(f"kept {LEGACY_STATE_DIR}/ (holds files omi-skills does not know)")
+    return done
 
 
 # ---------------------------------------------------------------- isolation
@@ -482,10 +535,10 @@ def _print_isolation(result: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="omi-setup")
-    p.add_argument("command", choices=("detect", "isolation", "scaffold"))
+    p.add_argument("command", choices=("detect", "migrate", "isolation", "scaffold"))
     p.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     p.add_argument("--json", action="store_true")
-    p.add_argument("--write", action="store_true", help="detect: write .omi-skills.json if none exists")
+    p.add_argument("--write", action="store_true", help=f"detect: add the skills section to {SETTINGS_PATH} if it has none")
     p.add_argument("--apply", nargs="+", metavar="ID", help="isolation: plugin ids or skill names to turn off")
     p.add_argument("--app", help="scaffold: app path, relative to the root")
     p.add_argument("--stack", help="scaffold: " + " | ".join(STACKS))
@@ -509,20 +562,36 @@ def main(argv: list[str] | None = None) -> int:
         print(f"omi-setup: {len(created)} created, {total - len(created)} already there")
         return 0
 
+    if args.command == "migrate" or (args.command == "detect" and args.write):
+        error = repo_root_error(root)
+        if error:
+            print(error, file=sys.stderr)
+            return 2
+
+    if args.command == "migrate":
+        try:
+            lines = migrate(root)
+        except ValueError as e:
+            print(f"omi-setup: {e}", file=sys.stderr)
+            return 1
+        for line in lines:
+            print(line)
+        return 0
+
     if args.command == "detect":
         result = detect(root)
         if args.write:
-            target = root / CONFIG_NAME
-            if target.exists():
-                print(f"omi-setup: {CONFIG_NAME} exists, not overwritten", file=sys.stderr)
-                return 1
             if not result["config"]["apps"]:
                 print("omi-setup: no apps found, nothing written", file=sys.stderr)
                 return 1
-            target.write_text(json.dumps(result["config"], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            try:
+                write_skills(root, result["config"])
+            except ValueError as e:
+                print(f"omi-setup: {e}", file=sys.stderr)
+                return 1
         print(json.dumps(result, ensure_ascii=False)) if args.json else _print_detect(result)
         if args.write:
-            print(f"omi-setup: wrote {CONFIG_NAME}", file=sys.stderr if args.json else sys.stdout)
+            print(f"omi-setup: wrote {SETTINGS_PATH} (skills)", file=sys.stderr if args.json else sys.stdout)
         return 0
 
     if args.apply:

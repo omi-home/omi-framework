@@ -141,14 +141,14 @@ class LayoutRules(unittest.TestCase):
     def test_config_errors(self):
         # Catches: a broken config crashing or being silently ignored.
         from omi_check.config import ConfigError, load_config
-        cases = {
-            "{not json": "json",
-            json.dumps({"apps": [{"path": "api", "stack": "rust"}]}): "stack",
-            json.dumps({"apps": [{"path": "missing", "stack": "go"}]}): "path",
-            json.dumps({"apps": [{"stack": "go"}]}): "required",
-            json.dumps({"apps": [{"path": "api", "stack": "go", "database": "mysql"}]}): "database",
-        }
-        for raw, field in cases.items():
+        cases = [
+            ("{not json", "json"),
+            ({"apps": [{"path": "api", "stack": "rust"}]}, "stack"),
+            ({"apps": [{"path": "missing", "stack": "go"}]}, "path"),
+            ({"apps": [{"stack": "go"}]}, "required"),
+            ({"apps": [{"path": "api", "stack": "go", "database": "mysql"}]}, "database"),
+        ]
+        for raw, field in cases:
             with self.subTest(field=field), tempfile.TemporaryDirectory() as t:
                 root = make_project(t, raw, {"api/cmd/a/main.go": ""})
                 with self.assertRaises(ConfigError) as cm:

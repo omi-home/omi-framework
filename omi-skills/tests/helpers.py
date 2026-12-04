@@ -11,16 +11,22 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 
-def make_project(tmp, config, files):
-    """Write `.omi-skills.json` (unless config is None) and files under tmp."""
+def make_project(tmp, config, files, legacy=False):
+    """Write files under tmp, then the config unless it is None: `.omi/omi-setting.json` as
+    {"version": 1, "skills": config} (a str config is the whole file), or `.omi-skills.json` if legacy."""
     root = Path(tmp)
     for rel, text in files.items():
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
     if config is not None:
-        raw = config if isinstance(config, str) else json.dumps(config)
-        (root / ".omi-skills.json").write_text(raw, encoding="utf-8")
+        if legacy:
+            raw, target = (config if isinstance(config, str) else json.dumps(config)), root / ".omi-skills.json"
+        else:
+            raw = config if isinstance(config, str) else json.dumps({"version": 1, "skills": config})
+            target = root / ".omi/omi-setting.json"
+            target.parent.mkdir(exist_ok=True)
+        target.write_text(raw, encoding="utf-8")
     return root
 
 

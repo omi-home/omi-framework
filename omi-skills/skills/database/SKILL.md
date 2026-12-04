@@ -23,7 +23,7 @@ for `omi_db_entry.py`, `omi_db_docs.py` and `omi_db_plan_check.py`; the first tw
 
 ## 1. Read what applies
 
-Read `.omi-skills.json`. Open only what it needs:
+Read the `skills` section of `.omi/omi-setting.json`. Open only what it needs:
 - an app with `"stack": "database"` → [references/postgres.md](references/postgres.md);
   building or deploying it → [references/deploy.md](references/deploy.md)
 - a backend app with `database` and migrations (PostgreSQL or SQL Server) →

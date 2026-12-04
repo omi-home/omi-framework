@@ -79,7 +79,7 @@ def _pick(cfg, wanted: str | None) -> App:
     projects = [a for a in apps if a.stack == "database"]
     candidates = projects or apps
     if not candidates:
-        raise ConfigError("no app with a database in .omi-skills.json")
+        raise ConfigError("no app with a database in .omi/omi-setting.json (skills)")
     if len(candidates) > 1:
         raise ConfigError(f"several apps with a database ({', '.join(a.path for a in candidates)}); pass --app")
     return candidates[0]
@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cfg = load_config(root)
         if cfg is None:
-            raise ConfigError(f"no .omi-skills.json in {root}")
+            raise ConfigError(f"no .omi/omi-setting.json (skills) in {root}")
         app = _pick(cfg, args.app)
     except ConfigError as e:
         print(f"omi_db_docs: {e}", file=sys.stderr)

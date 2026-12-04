@@ -10,7 +10,7 @@ CFG = {"apps": [{"path": "api", "stack": "go"}]}
 
 
 def baseline_keys(root):
-    return json.loads((Path(root) / ".omi-skills" / "baseline.json").read_text(encoding="utf-8"))["violations"]
+    return json.loads((Path(root) / ".omi/state/baseline.json").read_text(encoding="utf-8"))["violations"]
 
 
 class Baseline(unittest.TestCase):
@@ -57,14 +57,27 @@ class Baseline(unittest.TestCase):
         store.write_baseline(root, [v1.key])
         self.assertEqual(store.filter_new(root, [v2]), ([], 1))
 
-    def test_state_dir_gitignore(self):
-        # Catches: local state files (state.json, stop-guard) ending up in version control.
+    def test_state_lives_in_omi_state(self):
+        # Catches: state written to the legacy folder, or a .gitignore in a workspace that is not shared.
         root = make_project(self.tmp, CFG, {"api/a.go": ""})
         run_main(["--root", str(root), "--write-baseline"])
-        ignore = (root / ".omi-skills" / ".gitignore").read_text(encoding="utf-8").split()
-        self.assertIn("state.json", ignore)
-        self.assertIn("stop-guard", ignore)
-        self.assertNotIn("baseline.json", ignore)
+        self.assertTrue((root / ".omi/state/baseline.json").is_file())
+        self.assertFalse((root / ".omi/state/.gitignore").exists())
+        self.assertFalse((root / ".omi-skills").exists())
+
+    def test_legacy_project_keeps_legacy_state(self):
+        # Catches: a not-yet-migrated workspace losing its baseline.
+        root = make_project(self.tmp, CFG, {"api/a.go": ""}, legacy=True)
+        run_main(["--root", str(root), "--write-baseline"])
+        self.assertTrue((root / ".omi-skills/baseline.json").is_file())
+        self.assertFalse((root / ".omi").exists())
+
+    def test_omi_folder_not_scanned(self):
+        # Catches: board.db, runs/ and hub/ under .omi reported as layout/naming violations.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]},
+                            {"cmd/app/main.go": "", ".omi/squad/runs/OMI-1/BadName.go": ""})
+        code, out = run_main(["--root", str(root)])
+        self.assertEqual(code, 0, out)
 
     def test_summary_counts_per_rule(self):
         # Catches: setup having to count violations itself instead of reading one summary.

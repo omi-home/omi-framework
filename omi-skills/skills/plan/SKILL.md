@@ -43,6 +43,7 @@ you touch that has grown unwieldy is fine.
     for an algorithm the signature and tests leave open, or copy the spec fixes;
   - verification step: the command and the output that means it passed;
   - another task's output: point to its Interfaces block, don't repeat its code.
+- Risk is high when the task touches auth, money, schema or migrations, concurrency, or input from outside; Depends lists the tasks whose output this one consumes; tasks sharing a file depend on each other.
 - A plan longer than its code has written the code. Lines that decide nothing ("TBD",
   "handle edge cases", "add validation", "write tests", a type no task defines) are the
   opposite failure.
@@ -89,6 +90,9 @@ is not permission to break. Each line gets its test in the owning task.]
 - Create: `exact/path/to/file.py`
 - Modify: `exact/path/to/existing.py:123-145`
 - Test: `tests/exact/path/to/test.py`
+
+**Depends:** Task 2, Task 3 (or `none`) · **Risk:** low | high
+**Design:** `docs/design/<feature>/<screen>.html` (UI tasks only; omit otherwise)
 
 **Interfaces:**
 - Consumes: [what this task uses from earlier tasks — exact signatures]

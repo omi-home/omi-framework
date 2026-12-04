@@ -1,24 +1,20 @@
-"""Files under `<project>/.omi-skills/`: baseline.json (shared), state.json and stop-guard (local)."""
+"""Files in the state folder (`.omi/state/`, legacy `.omi-skills/`): baseline.json, state.json, stop-guard."""
 import json
 from pathlib import Path
 from typing import Iterable
 
-from .config import STATE_DIR
-
-LOCAL_FILES = ("state.json", "stop-guard")
+from .config import state_dir
 
 
 def ensure_state_dir(root: Path) -> Path:
-    d = Path(root) / STATE_DIR
-    d.mkdir(exist_ok=True)
-    gi = d / ".gitignore"
-    if not gi.exists():
-        gi.write_text("\n".join(LOCAL_FILES) + "\n", encoding="utf-8")
+    """The workspace is local only, so no .gitignore is written."""
+    d = state_dir(root)
+    d.mkdir(parents=True, exist_ok=True)
     return d
 
 
 def load_baseline(root: Path) -> set[str]:
-    f = Path(root) / STATE_DIR / "baseline.json"
+    f = state_dir(root) / "baseline.json"
     if not f.is_file():
         return set()
     try:
@@ -42,7 +38,7 @@ def filter_new(root: Path, violations: list) -> tuple[list, int]:
 
 
 def load_state(root: Path) -> dict:
-    f = Path(root) / STATE_DIR / "state.json"
+    f = state_dir(root) / "state.json"
     try:
         data = json.loads(f.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}

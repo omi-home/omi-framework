@@ -91,7 +91,7 @@ start from a test.
 find the command that proves the claim, run it fresh and complete, read the exit code and
 failure count, and only then claim, quoting the evidence. Otherwise state the real status.
 
-In a project with `.omi-skills.json`, verifying includes omi-check (the command is in the
+In a project with `.omi/omi-setting.json` (section `skills`), verifying includes omi-check (the command is in the
 always-on conventions).
 
 | Claim | Requires | Not enough |

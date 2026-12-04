@@ -31,10 +31,10 @@ class Detect(unittest.TestCase):
         })
         result = omi_setup.detect(root)
         self.assertEqual(result["config"]["apps"], [
-            {"path": "api", "stack": "go", "database": "postgres"},
-            {"path": "web", "stack": "nextjs"},
+            {"path": "api", "stack": "go", "database": "postgres", "verify": ["go test ./..."]},
+            {"path": "web", "stack": "nextjs", "verify": ["npm test"]},
         ])
-        self.assertEqual(result["config"]["verify"], ["go -C api test ./...", "npm --prefix web test"])
+        self.assertEqual(result["config"]["verify"], [])
         self.assertIn("tools: left out (package.json without react or next)", result["notes"])
 
     def test_detect_sqlproj_is_not_an_app(self):
@@ -78,9 +78,79 @@ class Detect(unittest.TestCase):
         root = make_project(self.tmp, None, {"go.mod": "", "Makefile": "test:\n\tgo test ./...\n"})
         self.assertEqual(omi_setup.detect(root)["config"]["verify"], ["make test"])
         self.assertEqual(omi_setup.main(["detect", "--root", str(root), "--write"]), 0)
-        written = json.loads((root / ".omi-skills.json").read_text(encoding="utf-8"))
+        written = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))["skills"]
         self.assertEqual(written["apps"], [{"path": ".", "stack": "go"}])
         self.assertEqual(omi_setup.main(["detect", "--root", str(root), "--write"]), 1)
+
+    def test_detect_per_app_verify(self):
+        # Catches: test commands that only work from the workspace root, or a verify key on an app without tests.
+        root = make_project(self.tmp, None, {"api/go.mod": "", "api/x_test.go": "", "web/package.json":
+            json.dumps({"devDependencies": {"react": "19"}, "scripts": {"test": "vitest"}}), "svc/pyproject.toml": ""})
+        cfg = omi_setup.detect(root)["config"]
+        self.assertEqual(cfg["verify"], [])
+        self.assertEqual({a["path"]: a.get("verify") for a in cfg["apps"]},
+                         {"api": ["go test ./..."], "web": ["npm test"], "svc": None})
+
+    def test_write_merges_and_never_overwrites(self):
+        # Catches: setup dropping another module's section, or replacing an existing skills section.
+        root = make_project(self.tmp, '{"version": 1, "squad": {"maxParallel": 3}}', {"go.mod": ""})
+        self.assertEqual(omi_setup.main(["detect", "--root", str(root), "--write"]), 0)
+        data = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["squad"], {"maxParallel": 3})
+        self.assertEqual(data["skills"]["apps"], [{"path": ".", "stack": "go"}])
+        self.assertEqual(omi_setup.main(["detect", "--root", str(root), "--write"]), 1)
+
+    def test_write_refuses_while_legacy_exists(self):
+        # Catches: two configs side by side, the legacy one silently ignored.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]}, {"go.mod": ""}, legacy=True)
+        self.assertEqual(omi_setup.main(["detect", "--root", str(root), "--write"]), 1)
+        self.assertFalse((root / ".omi").exists())
+
+    def test_refuses_repo_root(self):
+        # Catches: .omi/ and .claude/ written into a code repo instead of the workspace that holds it.
+        root = make_project(self.tmp, None, {"go.mod": "", ".git/HEAD": "ref: refs/heads/main\n"})
+        self.assertEqual(omi_setup.main(["detect", "--root", str(root), "--write"]), 2)
+        self.assertEqual(omi_setup.main(["migrate", "--root", str(root)]), 2)
+        self.assertFalse((root / ".omi").exists())
+
+    def test_migrate_moves_config_and_state(self):
+        # Catches: a migration that loses the baseline or leaves the legacy files behind.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}], "mode": "warn"},
+                            {"go.mod": "", ".omi-skills/baseline.json": '{"version": 1, "violations": []}',
+                             ".omi-skills/.gitignore": "state.json\n"}, legacy=True)
+        self.assertEqual(omi_setup.main(["migrate", "--root", str(root)]), 0)
+        data = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(data, {"version": 1, "skills": {"apps": [{"path": ".", "stack": "go"}], "mode": "warn"}})
+        self.assertTrue((root / ".omi/state/baseline.json").is_file())
+        self.assertFalse((root / ".omi-skills.json").exists())
+        self.assertFalse((root / ".omi-skills").exists())
+
+    def test_migrate_keeps_unknown_files_and_other_sections(self):
+        # Catches: migrate deleting a file it does not know, or dropping squad's section.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]},
+                            {"go.mod": "", ".omi-skills/notes.txt": "mine", ".omi/omi-setting.json": '{"squad": {"x": 1}}'},
+                            legacy=True)
+        self.assertEqual(omi_setup.main(["migrate", "--root", str(root)]), 0)
+        data = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["squad"], {"x": 1})
+        self.assertEqual((root / ".omi-skills/notes.txt").read_text(encoding="utf-8"), "mine")
+
+    def test_migrate_twice_touches_nothing(self):
+        # Catches: a second run failing half-way or rewriting the migrated file.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]}, {"go.mod": ""}, legacy=True)
+        self.assertEqual(omi_setup.main(["migrate", "--root", str(root)]), 0)
+        before = (root / ".omi/omi-setting.json").read_bytes()
+        self.assertEqual(omi_setup.main(["migrate", "--root", str(root)]), 1)
+        self.assertEqual((root / ".omi/omi-setting.json").read_bytes(), before)
+
+    def test_migrate_refuses_when_skills_already_there(self):
+        # Catches: migrate overwriting a skills section someone already wrote; nothing may move then.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]},
+                            {"go.mod": "", ".omi-skills/state.json": "{}"})
+        (root / ".omi-skills.json").write_text('{"apps": [{"path": ".", "stack": "go"}]}', encoding="utf-8")
+        self.assertEqual(omi_setup.main(["migrate", "--root", str(root)]), 1)
+        self.assertTrue((root / ".omi-skills.json").is_file())
+        self.assertTrue((root / ".omi-skills/state.json").is_file())
 
 
     def test_layouts_reviewers_found_wrong(self):
@@ -96,10 +166,10 @@ class Detect(unittest.TestCase):
         })
         result = omi_setup.detect(root)
         self.assertEqual(result["config"]["apps"], [
-            {"path": "my web", "stack": "react"},
-            {"path": "svc", "stack": "python", "database": "postgres", "migrations": "migrations/versions"},
+            {"path": "my web", "stack": "react", "verify": ["npm test"]},
+            {"path": "svc", "stack": "python", "database": "postgres", "migrations": "migrations/versions",
+             "verify": ["pytest"]},
         ])
-        self.assertEqual(result["config"]["verify"], ['npm --prefix "my web" test', "pytest svc"])
 
     def test_backend_and_web_in_one_folder_is_noted(self):
         # Catches: a react app silently dropped when it shares a folder with a backend.

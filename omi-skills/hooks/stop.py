@@ -4,7 +4,7 @@ import hashlib
 from _common import emit, project_root, read_payload
 from omi_check import store
 from omi_check.cli import run_check
-from omi_check.config import CONFIG_NAME, ConfigError
+from omi_check.config import ConfigError, state_dir
 
 
 def main() -> None:
@@ -12,11 +12,11 @@ def main() -> None:
     try:
         result = run_check(root)
     except ConfigError as e:
-        emit({"systemMessage": f"omi-skills: {CONFIG_NAME}: {e}"})
+        emit({"systemMessage": f"omi-skills: {e}"})
         return
     if result is None:
         return
-    guard = root / ".omi-skills" / "stop-guard"
+    guard = state_dir(root) / "stop-guard"
     n = len(result.new)
     if not n:
         guard.unlink(missing_ok=True)
