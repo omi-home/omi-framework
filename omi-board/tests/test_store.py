@@ -1,6 +1,8 @@
 """omi_board.store and schema: conventions, migrations, root checks, backups."""
 import re
+import sqlite3
 import tempfile
+import threading
 import unittest
 
 from helpers import PLUGIN, make_root, run_cli
@@ -27,6 +29,22 @@ class Store(unittest.TestCase):
             self.assertIn("created_at", cols, table); self.assertIn("updated_at", cols, table)
             fks = {r["from"] for r in conn.execute(f"PRAGMA foreign_key_list({table})")}
             self.assertEqual({c for c in cols if c.endswith("_id")} - fks, set(), table)
+        conn.close()
+
+    def test_first_open_waits_for_wal_switch(self):
+        # Catches (race found after 0.1.0, ~4% of 8 parallel first opens): `PRAGMA journal_mode=WAL` does not wait
+        # on busy_timeout while another process holds the write lock, so it failed at once.
+        root = make_root(self.tmp)
+        (root / ".omi/board").mkdir(parents=True)
+        other = sqlite3.connect(root / ".omi/board/board.db", isolation_level=None, check_same_thread=False)
+        other.execute("CREATE TABLE x(y)"); other.execute("BEGIN IMMEDIATE")   # another process writing
+        timer = threading.Timer(0.3, lambda: (other.execute("COMMIT"), other.close()))
+        timer.start()
+        try:
+            conn = open_board(root)
+        finally:
+            timer.join()
+        self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         conn.close()
 
     def test_migrate_twice_keeps_data(self):          # Review Focus 5

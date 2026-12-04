@@ -2,6 +2,7 @@
 import json
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +50,23 @@ def id_prefix(root: Path) -> str:
     return value
 
 
+def _switch_to_wal(conn, wait_seconds: float = 5.0) -> None:
+    """`PRAGMA journal_mode=WAL` returns "database is locked" at once, without busy_timeout, while another process
+    holds the write lock; that happens when several processes create the board together. Retry like busy_timeout.
+    Once the file is WAL it stays WAL, so later opens pass on the first try."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+            break
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+    if mode != "wal":
+        raise RootError(f"board.db cannot use WAL mode (journal mode is {mode}); put the workspace on a local disk")
+
+
 def open_board(root: Path) -> sqlite3.Connection:
     """Check the root and config, open (creating if needed) the board with its pragmas, migrate it."""
     root = Path(root)
@@ -59,7 +77,7 @@ def open_board(root: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA journal_mode=WAL")
+    _switch_to_wal(conn)
     schema.migrate(conn)
     if not conn.execute("SELECT 1 FROM projects WHERE id=1").fetchone():
         conn.execute("INSERT OR IGNORE INTO projects(id, name) VALUES (1, ?)", (root.resolve().name,))

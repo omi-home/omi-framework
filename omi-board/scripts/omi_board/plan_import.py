@@ -34,7 +34,8 @@ def _unfenced(lines):
 
 
 def _paths(rest: str) -> list[str]:
-    """Backticked paths of a Files bullet, skipping text inside (...) and dropping a `:12,40` line suffix."""
+    """Backticked paths of a Files bullet up to its first sentence end, skipping text inside (...) and spans with
+    spaces, and dropping a `:12,40` line suffix."""
     out, depth, i = [], 0, 0
     while i < len(rest):
         ch = rest[i]
@@ -51,6 +52,8 @@ def _paths(rest: str) -> list[str]:
             depth += 1
         elif ch == ")" and depth:
             depth -= 1
+        elif ch == "." and depth == 0 and rest[i + 1:i + 2] in ("", " ", "\t"):
+            break   # the path list ended; what follows is prose, whose `code` is not a file
         i += 1
     return out
 

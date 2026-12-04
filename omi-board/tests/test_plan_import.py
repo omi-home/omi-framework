@@ -22,6 +22,15 @@ class ParsePlan(unittest.TestCase):
                          (2, "Beta", [("modify", "b.py")], [1], "high"))
         self.assertEqual(plan["tasks"][2]["design"], "docs/design/orders/list.html")
 
+    def test_files_bullet_stops_at_sentence_end(self):
+        # Catches (0.1.0 bug): prose after the paths (`setUp` in the C0 plan, Task 4) stored as a file and locked.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Create: `a/x.py`, `Dockerfile` (title `# T`; `**Design:** \\`d/l.html\\``). Later tasks"
+                " (Tasks 5, 7) import this plan in `setUp`: OMI-1 feature.\n"
+                "- Modify: `b.py:12-40` (keep `run`), `c/y.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                         [("create", "a/x.py"), ("create", "Dockerfile"), ("modify", "b.py"), ("modify", "c/y.py")])
+
     def test_parse_plan_on_real_plan(self):
         plan = parse_plan((FIXTURES / "real-plan.md").read_text(encoding="utf-8"))
         self.assertEqual(len(plan["tasks"]), 7)
