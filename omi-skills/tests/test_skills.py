@@ -11,6 +11,7 @@ SKILLS = PLUGIN / "skills"
 EXPECTED_SKILLS = [
     "brainstorm", "plan", "execute", "debug", "lean", "review",
     "review-feedback", "audit", "ui-design", "e2e", "commit", "brief", "setup", "database",
+    "backend",
 ]
 SOURCE_NAMES = re.compile(
     r"(?i)superpowers|ponytail|caveman|\bcave\b|lean-build|ui-ux-pro-max"
@@ -124,6 +125,14 @@ class SkillLint(unittest.TestCase):
             self.assertIn(term, pg)
         for term in ("pgschema plan", "--plan plan.json", "omi_db_plan_check.py", "expand/contract"):
             self.assertIn(term, dp)
+
+    def test_backend_references_match_templates(self):
+        # Catches: a reference showing a layout the templates (and so omi-check) do not use.
+        for stack, marker in (("go", "internal/platform/"), ("python", "src/<pkg>/features/"),
+                              ("dotnet", "src/<App>/Features/")):
+            with self.subTest(stack=stack):
+                text = (SKILLS / f"backend/references/{stack}.md").read_text(encoding="utf-8")
+                self.assertIn(marker, text)
 
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.

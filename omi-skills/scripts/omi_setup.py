@@ -259,6 +259,7 @@ JOBS = {
     "commit": r"commit message",
     "brief": r"terse|concise (?:replies|answers|mode)|fewer tokens|token[- ]sav",
     "database": r"database schema|schema design|\bmigrations?\b|entity.relationship|\bpgschema\b",
+    "backend": r"\bbackend\b|api endpoints?|rest api|golang|fastapi|django|flask|asp\.net",
 }
 JOB_PATTERNS = {job: re.compile(p, re.I) for job, p in JOBS.items()}
 OMI_PLUGIN = re.compile(r"^omi-skills@")

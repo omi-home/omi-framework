@@ -7,8 +7,8 @@ description: >
   non-trivial logic, `shortcut:` comments for known limits. Also when the user complains
   about over-engineering or bloat. Levels: lite, full (default), ultra.
   Not for: reviewing a change (use `review`), auditing a repo (`audit`), carrying out a
-  multi-step plan (`execute`, which applies these rules inside), or finding a bug's
-  cause (`debug`).
+  multi-step plan (`execute`, which applies these rules inside), finding a bug's cause
+  (`debug`), where backend code goes (`backend`), or schema work (`database`).
   Từ khoá: viết code, sửa code, refactor, tối giản, gọn, đơn giản nhất, YAGNI,
   không over-engineer, thêm tính năng nhỏ.
 argument-hint: "[lite|full|ultra]"

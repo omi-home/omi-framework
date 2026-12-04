@@ -6,8 +6,8 @@ description: >
   colour, typography, spacing or layout, accessibility, responsive behaviour, animation,
   charts, or reviewing UI quality. Bundles a searchable local UI/UX database (styles,
   palettes, font pairings, UX guidelines, icons, chart types, stack guidance for React,
-  Next.js and more). Not for: backend, API or database work, non-visual logic (use
-  `lean` / `execute`), browser automation or end-to-end UI tests (`e2e`), or a general
+  Next.js and more). Not for: backend or API code (use `backend`), schema work
+  (`database`), non-visual logic (`lean` / `execute`), browser automation or end-to-end UI tests (`e2e`), or a general
   code review of a change (`review`).
   Từ khoá: giao diện, UI, UX, thiết kế giao diện, màu sắc, font chữ, bố cục, responsive,
   component, trợ năng, accessibility, dark mode, hiệu ứng.
