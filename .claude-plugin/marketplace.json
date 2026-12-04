@@ -8,7 +8,7 @@
     {
       "name": "omi-skills",
       "source": "./omi-skills",
-      "description": "One skill per job: brainstorm, plan, execute, debug, lean, review, review-feedback, audit, ui-design, e2e, commit, brief, setup. Project conventions enforced by omi-check and hooks."
+      "description": "One skill per job: brainstorm, plan, execute, debug, lean, review, review-feedback, audit, backend, database, ui-design, e2e, commit, brief, setup. Project conventions enforced by omi-check and hooks."
     }
   ]
 }

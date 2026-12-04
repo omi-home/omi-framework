@@ -46,7 +46,9 @@ demand). App polish rules and the pre-delivery checklist: `references/pro-rules.
 1. **Stack:** run `python "<skill-dir>/scripts/detect_stack.py" "<ui-app-folder>"`, the
    folder of the UI app (in a monorepo the UI package, e.g. `apps/web`, not the repo
    root). It prints the stack (first line) and extras such as `shadcn`, or `unknown`.
-   Never assume a stack; on `unknown`, ask the user if stack guidance matters.
+   Never assume a stack; on `unknown`, ask the user if stack guidance matters. Before
+   creating files in a React or Next.js app, read
+   [references/react-nextjs-layout.md](references/react-nextjs-layout.md).
 2. **From the request:** product type, audience and context of use, style keywords.
 3. **New page or project, or product-wide direction:** a design system.
    `<search> "<product> <industry> <keywords>" --design-system [-p "Name"]` returns

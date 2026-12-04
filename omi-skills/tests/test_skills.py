@@ -134,6 +134,12 @@ class SkillLint(unittest.TestCase):
                 text = (SKILLS / f"backend/references/{stack}.md").read_text(encoding="utf-8")
                 self.assertIn(marker, text)
 
+    def test_react_layout_reference(self):
+        # Catches: the React/Next.js layout reference drifting from the templates and omi-check.
+        text = (SKILLS / "ui-design/references/react-nextjs-layout.md").read_text(encoding="utf-8")
+        for term in ("src/features/", "app/", "components/ui/", "@/shared/utils"):
+            self.assertIn(term, text)
+
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.
         import helpers  # noqa: F401  (puts scripts/ on sys.path)
