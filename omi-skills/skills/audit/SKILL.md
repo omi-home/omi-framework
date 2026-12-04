@@ -8,7 +8,7 @@ description: >
   Not for: reviewing one change, commit, branch or PR (use `review`), or fixing what it
   finds (`debug`, `execute`).
   Từ khoá: audit, rà soát toàn bộ repo, kiểm tra cả dự án, tìm code thừa, xoá được gì,
-  nợ kỹ thuật, liệt kê shortcut.
+  nợ kỹ thuật, liệt kê shortcut, rà soát bảo mật.
 argument-hint: "[debt] [folder]"
 ---
 
@@ -41,9 +41,20 @@ tested and fixed later. This is a report the user asked for, so give it in full.
 1. **Bug:** wrong result, crash, missed edge case (empty, zero, last item,
    rounding, time zones), callers that disagree with what a function returns,
    the same rule applied differently in two places.
-2. **Risk:** security holes (injection, weak randomness, secrets in code,
-   missing checks on input from users), data loss (errors swallowed, writes
-   in the wrong order, no transaction).
+2. **Risk:** security holes and data loss. For every input from outside (users, files,
+   webhooks, other services) and every change to auth, check:
+   - **access:** a route, query or job without the login or permission check its
+     neighbours have; one user reaching another's data by changing an id (IDOR)
+   - **injection:** input reaching SQL, a shell, a file path (`../`), HTML (XSS), a
+     template, a URL the server fetches (SSRF), or a redirect target, without
+     parameters, escaping or an allow-list
+   - **secrets and data:** keys or passwords in code, config or logs; personal data or
+     tokens in logs, errors or URLs
+   - **crypto and sessions:** weak randomness for tokens, home-made crypto, plain or fast
+     password hashes, no CSRF protection on cookie-auth writes, sessions that never expire
+   - **unsafe parsing:** deserializing untrusted data (pickle, YAML load), uploads with no
+     type or size limit, unbounded input that can exhaust memory
+   - **data loss:** errors swallowed, writes in the wrong order, no transaction
 3. **Scale:** fine for one user, wrong for many: check-then-write races, the
    same work done by every process, memory or lists that only grow, a query
    per item, O(n^2) on big input, per-process state that must be shared.

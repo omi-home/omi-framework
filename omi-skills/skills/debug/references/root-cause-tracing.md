@@ -156,6 +156,42 @@ digraph principle {
 
 **NEVER fix just where the error appears.** Trace back to find the original trigger.
 
+## Multi-Component Systems: Instrument Each Boundary
+
+When the system has several components (CI → build → signing, API → service → database),
+add diagnostics at every boundary before proposing a fix, run once, and let the evidence
+show which layer breaks:
+
+```
+For EACH component boundary:
+  - Log what data enters component
+  - Log what data exits component
+  - Verify environment/config propagation
+  - Check state at each layer
+```
+
+Example (multi-layer system):
+
+```bash
+# Layer 1: Workflow
+echo "=== Secrets available in workflow: ==="
+echo "IDENTITY: $([ -n "${IDENTITY:-}" ] && echo SET || echo UNSET)"
+
+# Layer 2: Build script
+echo "=== Env vars in build script: ==="
+printenv IDENTITY >/dev/null 2>&1 && echo "IDENTITY in environment" || echo "IDENTITY not in environment"
+
+# Layer 3: Signing script
+echo "=== Keychain state: ==="
+security list-keychains
+security find-identity -v
+
+# Layer 4: Actual signing
+codesign --sign "$IDENTITY" --verbose=4 "$APP"
+```
+
+This reveals which layer fails (secrets → workflow ✓, workflow → build ✗).
+
 ## Stack Trace Tips
 
 **In tests:** Use `console.error()` not logger - logger may be suppressed

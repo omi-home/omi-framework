@@ -9,7 +9,7 @@ description: >
   planned work), answering review comments someone else left (`review-feedback`), or
   scanning a whole repo or folder (`audit`).
   Từ khoá: review code, xem lại thay đổi, review PR, review commit, kiểm tra code,
-  review nhanh, có thừa code không.
+  review nhanh, có thừa code không, review bảo mật.
 argument-hint: "[quick]"
 ---
 
@@ -42,9 +42,20 @@ Modes:
 1. **Bug:** wrong result, crash, missed edge case (empty, zero, last item,
    rounding, time zones), a caller broken by the change, a fix applied in one
    caller while the shared function stays broken.
-2. **Risk:** security holes (injection, weak randomness, secrets, missing
-   checks on input from users), data loss (errors swallowed, writes in the
-   wrong order, no transaction).
+2. **Risk:** security holes and data loss. For every input from outside (users, files,
+   webhooks, other services) and every change to auth, check:
+   - **access:** a route, query or job without the login or permission check its
+     neighbours have; one user reaching another's data by changing an id (IDOR)
+   - **injection:** input reaching SQL, a shell, a file path (`../`), HTML (XSS), a
+     template, a URL the server fetches (SSRF), or a redirect target, without
+     parameters, escaping or an allow-list
+   - **secrets and data:** keys or passwords in code, config or logs; personal data or
+     tokens in logs, errors or URLs
+   - **crypto and sessions:** weak randomness for tokens, home-made crypto, plain or fast
+     password hashes, no CSRF protection on cookie-auth writes, sessions that never expire
+   - **unsafe parsing:** deserializing untrusted data (pickle, YAML load), uploads with no
+     type or size limit, unbounded input that can exhaust memory
+   - **data loss:** errors swallowed, writes in the wrong order, no transaction
 3. **Scale:** fine for one user, wrong for many: check-then-write races, the
    same work done by every process, memory or lists that only grow, a query
    per item, O(n^2) on big input, per-process state that must be shared.
