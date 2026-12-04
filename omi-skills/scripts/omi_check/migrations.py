@@ -1,6 +1,8 @@
 """Rules 3-4 of spec 6.7 (and 6.6): database names, foreign keys, required columns, docs kept in step."""
 import hashlib
+import os
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from . import store
@@ -22,7 +24,14 @@ DB = {
 def migration_files(root: Path, app) -> list[Path]:
     base = root / app.path
     out = []
-    for p in base.glob(app.migrations.rstrip("/") + "/**/*"):
+    glob = app.migrations.rstrip("/")
+    if app.stack == "database":
+        # Not Path.glob: on Windows it ignores case, and `dbo/tables/` is not a `Tables/` folder.
+        found = (Path(d) / f for d, _, files in os.walk(base) for f in files)
+        candidates = [p for p in found if fnmatchcase(p.relative_to(base).as_posix(), glob + "/*")]
+    else:
+        candidates = base.glob(glob + "/**/*")
+    for p in candidates:
         if p.is_file() and p.suffix in PARSERS and not p.name.endswith(SKIP_SUFFIXES) and p.name != "__init__.py":
             out.append(p)
     return sorted(out)
@@ -78,7 +87,7 @@ def _hashes(root: Path, files) -> dict[str, str]:
 
 
 def _doc_hashes(root: Path, app) -> dict[str, str]:
-    return _hashes(root, sorted((root / app.path / "docs" / "database").glob("*.md")))
+    return _hashes(root, sorted((root / app.path / app.docs_dir()).glob("*.md")))
 
 
 def accept_docs_state(cfg) -> None:
@@ -105,9 +114,11 @@ def _docs_rule(cfg, app, migs: list[Path], state: dict) -> tuple[list[Violation]
     changed = [m for m, h in mig_h.items() if prev.get("migrations", {}).get(m) != h]
     docs_changed = doc_h != prev.get("docs", {})
     if changed and not docs_changed:
-        fix = f"update {app.project_path('docs/database')}/<feature>.md (erDiagram + one line per table)"
-        return [Violation("db-docs", m, None, "schema migration without a docs/database update", fix)
-                for m in changed], False
+        docs = app.docs_dir()
+        fix = f"update {app.project_path(docs)}/<feature>.md (erDiagram + one line per table)"
+        problem = ("table change without a docs update" if app.stack == "database"
+                   else "schema migration without a docs/database update")
+        return [Violation("db-docs", m, None, problem, fix) for m in changed], False
     if not docs_changed:
         return [], False
     # Record docs-only edits too, or a later migration passes on this old docs change.

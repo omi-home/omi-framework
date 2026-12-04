@@ -8,7 +8,8 @@ At the project root:
 {
   "apps": [
     {"path": "api", "stack": "go", "database": "postgres", "migrations": "migrations"},
-    {"path": "web", "stack": "nextjs"}
+    {"path": "web", "stack": "nextjs"},
+    {"path": "database/ShopDb", "stack": "database", "database": "mssql"}
   ],
   "verify": ["go test ./...", "npm --prefix web test"],
   "ignore": ["web/legacy/**"],
@@ -19,9 +20,9 @@ At the project root:
 | Field | Meaning |
 |---|---|
 | `apps[].path` | App folder, relative to the project root, `/` separators. Must exist. `.` when the app is the project root; it then skips the other apps' folders. |
-| `apps[].stack` | `go`, `python`, `dotnet`, `react` or `nextjs`. |
-| `apps[].database` | Backends only, optional: `postgres` or `mssql`. Turns on the database rules. |
-| `apps[].migrations` | Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. |
+| `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, or `database` for a database project. |
+| `apps[].database` | `postgres` or `mssql`. Required for stack `database`; optional on a backend with migrations. Turns on the database rules. |
+| `apps[].migrations` | Backends only. Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. |
 | `verify` | Commands that prove the project works. Shown to Claude in the always-on conventions. |
 | `ignore` | Globs relative to the project root that omi-check skips (generated code, legacy folders). |
 | `mode` | `block` (default): the Stop hook blocks a turn with new violations. `warn`: report only. |
@@ -64,9 +65,27 @@ still name-checked.
   Files directly in `components/ui/` may be kebab-case (`dropdown-menu.tsx`), as the
   shadcn CLI writes them.
 
-## Database (apps with `database`)
+## Database projects (stack `database`)
 
-Read from the migration files: SQL (`CREATE TABLE`, `ALTER TABLE … ADD`), Alembic
+A database's `CREATE` files are its source of truth; new projects have no hand-written
+migrations. One object per file, file name = object name:
+
+| | MSSQL (SDK-style `.sqlproj`) | PostgreSQL (pgschema) |
+|---|---|---|
+| Objects | `<schema>/{Tables,Views,StoredProcedures,Functions,Types,Sequences}/<Name>.sql` | `<schema>/{tables,views,functions,procedures,types,sequences}/<name>.sql` |
+| Free folders (any `.sql`) | `Security/`, `Scripts/` (`PostDeployment.sql`) | `security/`, `scripts/` |
+| Schema folders | `dbo` or PascalCase | snake_case |
+| Entry file | `<Db>.sqlproj` | `schema.sql`: `\i` lines written by `omi_db_entry.py` |
+| Docs | `docs/<feature>.md`, `docs/shared.md` | same |
+
+Rules: `layout` (a `.sql` file elsewhere; two `CREATE TABLE|VIEW|PROCEDURE|FUNCTION|TYPE|SEQUENCE`
+in one file), `naming` (schema folder or file name in the wrong case; file name ≠ the object it
+creates), `db-entry` (PostgreSQL: `schema.sql` missing or not listing every object file in load
+order). The table rules below run on the table files, and `db-docs` watches `docs/`.
+
+## Database rules (apps with `database`)
+
+Read from the migration files (a database project's table files): SQL (`CREATE TABLE`, `ALTER TABLE … ADD`), Alembic
 (`op.create_table`, `op.add_column`), EF Core (`CreateTable`, `AddColumn`; designer
 and snapshot files skipped). Regex-level, not a full parser.
 
@@ -75,7 +94,7 @@ and snapshot files skipped). Regex-level, not a full parser.
 | `db-name` | Table and column casing; no `ord`, `flg`, `amt`, `tbl`, `mst` | `order_items`, `customer_id` | `OrderItems`, `CustomerId` |
 | `db-fk` | A column named like a reference has a real foreign key | `customer_id … REFERENCES customers(id)` | `CustomerId` + `FOREIGN KEY` |
 | `db-table` | Created tables have a primary key and both timestamps | `id`, `created_at`, `updated_at` | `Id`, `CreatedAt`, `UpdatedAt` |
-| `db-docs` | A changed migration comes with a change in `<app>/docs/database/*.md` | | |
+| `db-docs` | A changed migration (or table file) comes with a change in `<app>/docs/database/*.md` (`<app>/docs/*.md` for a database project) | | |
 
 `db-docs` compares file hashes with the last accepted state in `.omi-skills/state.json`.
 The first run only records the state. The docs must change in the same check window as

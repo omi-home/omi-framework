@@ -22,6 +22,10 @@ class App:
     database: str | None = None
     migrations: str | None = None
 
+    def docs_dir(self) -> str:
+        """App-relative folder of the schema docs."""
+        return "docs" if self.stack == "database" else "docs/database"
+
     def project_path(self, rel: str) -> str:
         """App-relative path → project-relative path (an app may be the project root, path '.')."""
         return rel if self.path == "." else f"{self.path}/{rel}"
@@ -59,6 +63,10 @@ def _app(root: Path, i: int, raw) -> App:
     database = raw.get("database")
     if database is not None and database not in DATABASES:
         raise ConfigError(f"{where}: database '{database}' is not one of {', '.join(DATABASES)}")
+    if stack == "database":
+        if database is None:
+            raise ConfigError(f"{where}: stack 'database' needs 'database' ({' or '.join(DATABASES)})")
+        return App(path, stack, database, "*/Tables" if database == "mssql" else "*/tables")
     migrations = raw.get("migrations") or DEFAULT_MIGRATIONS.get(stack)
     return App(path, stack, database, migrations)
 

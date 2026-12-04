@@ -115,6 +115,7 @@ class StackRules:
     fix: str
     names: NameCheck
     next_app: bool = False
+    db_project: bool = False  # checked by dbproject.py, not by the feature layout rules
 
 
 def _rx(*patterns: str) -> tuple[re.Pattern, ...]:
@@ -160,6 +161,20 @@ STACKS: dict[str, StackRules] = {
         web_names,
         next_app=True,
     ),
+    "database": StackRules(
+        (".sql",),
+        (),
+        "move into <schema>/<Type>/<Name>.sql",
+        lambda parts, i, is_file: None,
+        db_project=True,
+    ),
 }
+
+# Database projects (spec 6.9): <schema>/<type folder>/<Name>.sql, plus free top-level folders.
+DB_FOLDERS = {
+    "mssql": ("Tables", "Views", "StoredProcedures", "Functions", "Types", "Sequences"),
+    "postgres": ("tables", "views", "functions", "procedures", "types", "sequences"),
+}
+DB_FREE_FOLDERS = {"mssql": ("Security", "Scripts"), "postgres": ("security", "scripts")}
 
 DEFAULT_MIGRATIONS = {"go": "migrations", "python": "alembic/versions", "dotnet": "src/*/Migrations"}

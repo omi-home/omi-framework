@@ -31,6 +31,8 @@ def check_layout(cfg) -> list[Violation]:
     seen_dirs: set[str] = set()
     for app in cfg.apps:
         rules = STACKS[app.stack]
+        if rules.db_project:
+            continue
         for rel in iter_files(cfg, app, rules.exts):
             if in_migrations(rel, app.migrations):
                 continue

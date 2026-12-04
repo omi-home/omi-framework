@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import store
 from .config import CONFIG_NAME, ConfigError, load_config
+from .dbproject import check_dbproject
 from .layout import check_layout
 from .migrations import accept_docs_state, check_migrations
 from .model import Violation
@@ -29,7 +30,8 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
     cfg = load_config(Path(root))
     if cfg is None:
         return None
-    found = sorted(check_layout(cfg) + check_migrations(cfg, update_state), key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
+    found = check_layout(cfg) + check_dbproject(cfg) + check_migrations(cfg, update_state)
+    found = sorted(found, key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
     new, baselined = store.filter_new(cfg.root, found)
     return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode)
 
