@@ -1,4 +1,4 @@
-"""Command line: python omi-check.py [--root DIR] [--warn] [--json] [--write-baseline]
+"""Command line: python omi-check.py [--root DIR] [--warn] [--json] [--summary] [--write-baseline]
 
 Exit codes: 0 clean (or warn mode / --warn), 1 new violations, 2 invalid config.
 """
@@ -39,8 +39,20 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     p.add_argument("--warn", action="store_true", help="report only, always exit 0")
     p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.add_argument("--summary", action="store_true", help="count new violations per rule, with examples")
     p.add_argument("--write-baseline", action="store_true", help="accept all current violations")
     return p
+
+
+def _print_summary(result: CheckResult, examples: int = 3) -> None:
+    by_rule: dict[str, list[Violation]] = {}
+    for v in result.new:
+        by_rule.setdefault(v.rule, []).append(v)
+    for rule, found in sorted(by_rule.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        print(f"{rule}: {len(found)}")
+        for v in found[:examples]:
+            print(f"  {v.format()}")
+    print(f"omi-check: {len(result.new)} new violation(s) ({result.baselined} in baseline)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.json:
         print(json.dumps({"new": [v.as_dict() for v in result.new], "baselined": result.baselined}, ensure_ascii=False))
+    elif args.summary:
+        _print_summary(result)
     else:
         for v in result.new:
             print(v.format())

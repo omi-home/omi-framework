@@ -1,0 +1,126 @@
+"""omi_setup.py: app detection and skill isolation, so setup needs no file reading by the model."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import SCRIPTS, make_project
+
+sys.path.insert(0, str(SCRIPTS))
+import omi_setup  # noqa: E402
+
+
+class Detect(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_go_postgres_and_next_web(self):
+        # Catches: a stack, driver or test command not read from the files that prove it.
+        root = make_project(self.tmp, None, {
+            "api/go.mod": "module x\nrequire github.com/jackc/pgx/v5 v5.0.0\n",
+            "api/migrations/0001.sql": "",
+            "api/internal/orders/orders_test.go": "",
+            "web/package.json": json.dumps({"dependencies": {"next": "15", "react": "19"},
+                                            "scripts": {"test": "vitest"}}),
+            "tools/package.json": json.dumps({"dependencies": {"lodash": "4"}}),
+        })
+        result = omi_setup.detect(root)
+        self.assertEqual(result["config"]["apps"], [
+            {"path": "api", "stack": "go", "database": "postgres"},
+            {"path": "web", "stack": "nextjs"},
+        ])
+        self.assertEqual(result["config"]["verify"], ["go -C api test ./...", "npm --prefix web test"])
+        self.assertIn("tools: left out (package.json without react or next)", result["notes"])
+
+    def test_nested_same_stack_is_one_app(self):
+        # Catches: every csproj of a solution proposed as its own app.
+        root = make_project(self.tmp, None, {
+            "Shop.sln": "",
+            "src/Shop.Api/Shop.Api.csproj": '<PackageReference Include="Npgsql" />',
+            "src/Shop.Api/Migrations/x.cs": "",
+        })
+        apps = omi_setup.detect(root)["config"]["apps"]
+        self.assertEqual(apps, [{"path": ".", "stack": "dotnet", "database": "postgres"}])
+
+    def test_custom_migrations_folder_and_ambiguous_db(self):
+        # Catches: migrations in a non-default folder going unchecked; a guessed database.
+        root = make_project(self.tmp, None, {
+            "a/go.mod": "require github.com/jackc/pgx/v5 v5\n",
+            "a/db/migrations/0001.sql": "",
+            "b/requirements.txt": "psycopg\npyodbc\n",
+        })
+        result = omi_setup.detect(root)
+        self.assertEqual(result["config"]["apps"][0], {"path": "a", "stack": "go", "database": "postgres",
+                                                       "migrations": "db/migrations"})
+        self.assertEqual(result["config"]["apps"][1], {"path": "b", "stack": "python"})
+        self.assertTrue(any("both postgres and mssql" in n for n in result["notes"]))
+
+    def test_makefile_test_wins_and_write_never_overwrites(self):
+        # Catches: invented per-app commands when the project has one; clobbering an existing config.
+        root = make_project(self.tmp, None, {"go.mod": "", "Makefile": "test:\n\tgo test ./...\n"})
+        self.assertEqual(omi_setup.detect(root)["config"]["verify"], ["make test"])
+        self.assertEqual(omi_setup.main(["detect", "--root", str(root), "--write"]), 0)
+        written = json.loads((root / ".omi-skills.json").read_text(encoding="utf-8"))
+        self.assertEqual(written["apps"], [{"path": ".", "stack": "go"}])
+        self.assertEqual(omi_setup.main(["detect", "--root", str(root), "--write"]), 1)
+
+
+class Isolation(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.root, self.home = base / "proj", base / "home"
+        skill = "---\nname: {n}\ndescription: >\n  {d}\n---\nbody\n"
+        make_project(self.home / ".claude", None, {
+            "settings.json": json.dumps({"enabledPlugins": {"helper@market": True, "off@market": True,
+                                                            "acct@synced": True}}),
+            "plugins/installed_plugins.json": json.dumps({"plugins": {
+                "helper@market": [{"scope": "project", "projectPath": str(self.root),
+                                   "installPath": str(base / "pl" / "helper")}],
+                "off@market": [{"scope": "user", "installPath": str(base / "pl" / "off")}],
+                "elsewhere@market": [{"scope": "project", "projectPath": str(base / "other"),
+                                      "installPath": str(base / "pl" / "helper")}],
+                "omi-skills@omi-framework": [{"scope": "user", "installPath": str(base / "pl" / "helper")}],
+            }}),
+            "skills/notes/SKILL.md": skill.format(n="notes", d="Keep a diary."),
+        })
+        make_project(base / "pl", None, {
+            "helper/skills/systematic/SKILL.md": skill.format(n="systematic", d="Find the root cause of bugs."),
+            "off/skills/x/SKILL.md": skill.format(n="x", d="Write a commit message."),
+        })
+        make_project(self.root, None, {
+            ".claude/settings.json": json.dumps({"enabledPlugins": {"off@market": False}, "model": "opus"}),
+            ".claude/skills/tdd/SKILL.md": skill.format(n="tdd", d="Test-driven development."),
+        })
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_lists_visible_skills_and_flags_overlaps(self):
+        # Catches: listing plugins of other projects, disabled ones or omi itself; missed overlaps.
+        r = omi_setup.isolation(self.root, self.home)
+        self.assertEqual([(p["id"], p["jobs"]) for p in r["plugins"]],
+                         [("helper@market", ["debug"]), ("acct@synced", [])])
+        self.assertEqual([(s["name"], s["source"], s["jobs"]) for s in r["skills"]],
+                         [("notes", "personal", []), ("tdd", "project", ["execute"])])
+
+    def test_apply_merges_and_hides_denied(self):
+        # Catches: settings keys lost on write, duplicate deny rules, denied skills listed again.
+        omi_setup.apply_isolation(self.root, ["helper@market", "tdd"])
+        omi_setup.apply_isolation(self.root, ["tdd"])
+        data = json.loads((self.root / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["model"], "opus")
+        self.assertEqual(data["enabledPlugins"], {"off@market": False, "helper@market": False})
+        self.assertEqual(data["permissions"]["deny"], ["Skill(tdd)"])
+        r = omi_setup.isolation(self.root, self.home)
+        self.assertEqual([p["id"] for p in r["plugins"]], ["acct@synced"])
+        self.assertEqual([s["name"] for s in r["skills"]], ["notes"])
+
+
+if __name__ == "__main__":
+    unittest.main()

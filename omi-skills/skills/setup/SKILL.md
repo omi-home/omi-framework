@@ -17,8 +17,13 @@ argument-hint: "[isolation]"
 Opt this project into omi-skills, or adjust it. With the argument `isolation`, run
 only the isolation check (step 5).
 
-`<omi-check>` below means `python "<skill-dir>/../../scripts/omi-check.py" --root "<project-root>"`.
-The project root is the folder Claude Code was opened in.
+`<omi-check>` below means `python "<skill-dir>/../../scripts/omi-check.py" --root "<project-root>"`,
+and `<omi-setup>` means `python "<skill-dir>/../../scripts/omi_setup.py"` with `--root "<project-root>"`
+after its command. The project root is the folder Claude Code was opened in.
+
+The scripts do the reading, counting and writing. Do not redo their work by reading
+files yourself: run them, show their output, and ask the user. Read project files only
+for what a script reports it could not decide (a `note:` line).
 
 ## 1. Read what exists
 
@@ -28,32 +33,26 @@ defaults and rules before writing anything.
 
 ## 2. Detect apps
 
-Find each app folder and its stack. Do not guess from folder names alone:
-
-| Evidence | Stack |
-|---|---|
-| `go.mod` | `go` |
-| `pyproject.toml`, `requirements.txt`, `setup.py` | `python` |
-| `*.csproj`, `*.sln` | `dotnet` |
-| `package.json` with `next` in dependencies | `nextjs` |
-| `package.json` with `react` and no `next` | `react` |
-
-Database for a backend app: drivers (`pgx`, `lib/pq`, `psycopg`, `asyncpg`, `Npgsql`
-→ `postgres`; `go-mssqldb`, `pyodbc`/`mssql`, `Microsoft.Data.SqlClient`,
-`EntityFrameworkCore.SqlServer` → `mssql`), connection strings, or the migration tool's
-config. Migrations folder: the tool's default unless the project uses another one.
-Verify commands: what the project already runs (`go test ./...`, `pytest`,
-`dotnet test`, `npm test`), taken from its scripts or CI, not invented.
+Run `<omi-setup> detect`. It finds each app folder and its stack from the files that prove
+it (`go.mod`; `pyproject.toml`, `requirements.txt`, `setup.py`; `*.csproj`, `*.sln`;
+`package.json` with `next` or `react`), the database from the drivers in the dependency
+files, a migrations folder that is not the stack's default, and verify commands (a root
+`Makefile` `test` target, else the stack's test command for apps that have tests, else the
+`test` script of `package.json`). It prints the proposed config and `note:` lines for what
+it left out or could not decide.
 
 ## 3. Write the config
 
-Show the proposed `.omi-skills.json` and ask before writing it. A folder that matches
-no supported stack is left out; say so.
+Show the proposed `.omi-skills.json` and the notes, and ask before writing. Resolve each
+note with the user (or by reading the one file it names). When the user accepts the
+proposal unchanged, run `<omi-setup> detect --write`; it never overwrites an existing
+file. Otherwise write the edited JSON yourself.
 
 ## 4. Baseline
 
-Run `<omi-check> --json`. If it reports violations in existing code:
-- Show the count per rule and a few examples.
+Run `<omi-check> --summary --warn`. It prints the count of violations per rule with up to
+three examples each. If there are any:
+- Show that output.
 - Ask whether to accept them as the baseline (`<omi-check> --write-baseline`). New
   violations are still reported. The baseline changes only when `--write-baseline` runs
   again, so re-run it after fixing baselined violations, or a fixed one that comes back
@@ -66,19 +65,20 @@ A new empty project needs no baseline.
 ## 5. Isolation
 
 Only omi-skills should answer for its jobs in this project.
-1. From the skill list available in this session, list every skill that is neither
-   `omi-skills:*` nor built into Claude Code. For each give its source: personal
-   (`~/.claude/skills`), project (`.claude/skills`), a plugin (`name@marketplace`), or a
-   plugin synced from the claude.ai account (`name@synced`).
-2. Mark the ones that do the same job as an omi skill (planning, reviewing, debugging,
-   TDD, terse replies, UI design, browser testing, commit messages…). Others may stay.
-3. Propose, in `<project-root>/.claude/settings.json`:
-   - a plugin: `"enabledPlugins": {"<name@marketplace>": false}`;
-   - a standalone skill: `"permissions": {"deny": ["Skill(<name>)"]}`.
-4. Apply only what the user confirms, merging into the existing JSON (keep every other
-   key). Tell the user that a deny rule stops Claude from invoking the skill, but the
-   skill is still listed and the user can still run it by typing `/<name>`; to remove
-   it completely, move the skill folder out of `.claude/skills` or `~/.claude/skills`.
+1. Run `<omi-setup> isolation`. It lists the plugins enabled for this project (from
+   `installed_plugins.json` and the `enabledPlugins` of the user and project settings),
+   the personal (`~/.claude/skills`) and project (`.claude/skills`) skills not yet denied,
+   and flags each one whose name or description matches an omi job.
+2. The flags are a keyword match: show them, and let the user confirm or correct them.
+   Skills synced from the claude.ai account are not on disk; the script names the enabled
+   `@synced` plugins. Only for those, compare with the skill list of this session.
+3. Apply only what the user confirms: `<omi-setup> isolation --apply <id> ...`, where an id
+   is a plugin (`name@marketplace`, set to `false` in `enabledPlugins`) or a standalone
+   skill name (added as `Skill(<name>)` to `permissions.deny`). It merges into
+   `<project-root>/.claude/settings.json` and keeps every other key.
+4. Tell the user that a deny rule stops Claude from invoking the skill, but the skill is
+   still listed and the user can still run it by typing `/<name>`; to remove it
+   completely, move the skill folder out of `.claude/skills` or `~/.claude/skills`.
 
 ## 6. Finish
 

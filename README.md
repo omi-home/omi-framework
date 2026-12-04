@@ -13,6 +13,8 @@ If a project opts in with a `.omi-skills.json` file, the plugin also does two th
 
 Projects without that file get only the skills.
 
+Any step a script can do (detecting apps, listing skills to turn off, the debt ledger, the checks) runs as a script, so it costs no model quota.
+
 The skill table, hooks, config and `omi-check` options are described in [omi-skills/README.md](omi-skills/README.md).
 
 ## Install
@@ -50,6 +52,8 @@ omi-skills/                       the plugin
   core/core.md                    conventions printed at session start
   hooks/                          SessionStart and Stop hooks
   scripts/omi-check.py            convention checker
+  scripts/omi_setup.py            setup: app detection, skill isolation
+  scripts/omi_debt.py             audit debt: shortcut ledger
   skills/<name>/SKILL.md          one folder per skill
   tests/                          tests for the skills, omi-check and hooks
 ```

@@ -59,10 +59,22 @@ Hooks call `python`; it must be on `PATH` (on macOS/Linux, a `python` that is Py
 ## omi-check
 
 ```bash
-python omi-skills/scripts/omi-check.py --root <project> [--warn] [--json] [--write-baseline]
+python omi-skills/scripts/omi-check.py --root <project> [--warn] [--json] [--summary] [--write-baseline]
 ```
 
 Exit `0`: no new violations (or `--warn` / `mode: warn`). `1`: new violations. `2`: invalid `.omi-skills.json`. Rules: `layout`, `naming`, `db-name`, `db-fk`, `db-table`, `db-docs`.
+
+## Script first
+
+Any step a script can do runs as a script, not as model work: it costs no quota and gives the same answer every time. The model runs the script, shows its output, and keeps only the judgement (what to accept, what to fix, what a finding means). A new skill follows the same rule: if a step is reading, counting, matching or merging files, write a script under `scripts/` with a test, and have the skill call it.
+
+| Script | Used by | Does |
+|---|---|---|
+| `scripts/omi-check.py` | hooks, `setup` | layout, naming and database rules; `--summary` counts per rule |
+| `scripts/omi_setup.py detect` | `setup` | finds apps, stacks, databases, migrations, verify commands; proposes (`--write`: writes) `.omi-skills.json` |
+| `scripts/omi_setup.py isolation` | `setup isolation` | lists skills from other sources and flags overlaps with omi jobs; `--apply <id> ...` turns them off in `.claude/settings.json` |
+| `scripts/omi_debt.py` | `audit debt` | builds the `shortcut:` ledger (`--marker`, `--blame`, `--out`) |
+| `skills/ui-design/scripts/search.py` | `ui-design` | searches the local design database |
 
 ## Verified
 

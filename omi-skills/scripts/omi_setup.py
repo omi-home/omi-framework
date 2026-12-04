@@ -1,0 +1,361 @@
+"""Setup helpers, so the setup skill runs scripts instead of reading files itself.
+
+python omi_setup.py detect    [--root DIR] [--json] [--write]
+python omi_setup.py isolation [--root DIR] [--json] [--apply ID ...]
+
+detect:    finds apps, stacks, databases, migrations folders and verify commands; prints
+           the proposed .omi-skills.json (--write saves it if none exists yet).
+isolation: lists skills from other sources visible in the project, flags the ones that do
+           an omi job, and with --apply turns them off in <root>/.claude/settings.json.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+from omi_check.config import CONFIG_NAME  # noqa: E402
+from omi_check.stacks import DEFAULT_MIGRATIONS  # noqa: E402
+from omi_check.walk import IGNORED_DIRS  # noqa: E402
+
+SKIP_DIRS = IGNORED_DIRS | {".claude", ".idea", ".vscode"}
+MAX_DEPTH = 4
+BACKENDS = ("go", "python", "dotnet")
+DB_PATTERNS = {
+    "postgres": re.compile(r"(?i)jackc/pgx|lib/pq|psycopg|asyncpg|npgsql"),
+    "mssql": re.compile(r"(?i)go-mssqldb|pyodbc|pymssql|\bmssql\b|Microsoft\.Data\.SqlClient|EntityFrameworkCore\.SqlServer"),
+}
+TEST_COMMANDS = {
+    "go": lambda p: "go test ./..." if p == "." else f"go -C {p} test ./...",
+    "python": lambda p: "pytest" if p == "." else f"pytest {p}",
+    "dotnet": lambda p: "dotnet test" if p == "." else f"dotnet test {p}",
+}
+
+
+# ---------------------------------------------------------------- detect
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8-sig", errors="ignore")
+    except OSError:
+        return ""
+
+
+def _walk_dirs(root: Path):
+    """Yield (project-relative POSIX path, Path, file names) down to MAX_DEPTH."""
+    stack = [(root, "", 0)]
+    while stack:
+        here, rel, depth = stack.pop()
+        try:
+            entries = list(os.scandir(here))
+        except OSError:
+            continue
+        yield rel or ".", here, {e.name for e in entries if e.is_file()}
+        if depth < MAX_DEPTH:
+            for e in sorted(entries, key=lambda e: e.name, reverse=True):
+                if e.is_dir(follow_symlinks=False) and e.name not in SKIP_DIRS and not e.name.startswith("."):
+                    stack.append((Path(e.path), f"{rel}/{e.name}" if rel else e.name, depth + 1))
+
+
+def _package(here: Path) -> dict | None:
+    try:
+        pkg = json.loads(_read(here / "package.json") or "{}")
+    except json.JSONDecodeError:
+        return None
+    return pkg if isinstance(pkg, dict) else None
+
+
+def _stack_of(here: Path, files: set[str]) -> tuple[str | None, str]:
+    """(stack, reason); stack None with a reason when the folder is a project of no supported stack."""
+    if "go.mod" in files:
+        return "go", ""
+    if files & {"pyproject.toml", "requirements.txt", "setup.py"}:
+        return "python", ""
+    if any(f.endswith((".csproj", ".sln")) for f in files):
+        return "dotnet", ""
+    if "package.json" in files:
+        pkg = _package(here)
+        if pkg is None:
+            return None, "package.json is not a valid JSON object"
+        deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+        if "next" in deps:
+            return "nextjs", ""
+        if "react" in deps:
+            return "react", ""
+        return None, "package.json without react or next"
+    return None, ""
+
+
+def _dependency_text(here: Path, files: set[str]) -> str:
+    names = [f for f in files if f in ("go.mod", "pyproject.toml", "requirements.txt", "setup.py", "Pipfile")
+             or f.endswith(".csproj")]
+    text = "".join(_read(here / f) for f in names)
+    if any(f.endswith(".sln") for f in files):  # projects of a solution sit in subfolders
+        text += "".join(_read(p) for p in here.glob("**/*.csproj") if not set(p.parts) & SKIP_DIRS)
+    return text
+
+
+def _database(text: str) -> tuple[str | None, str]:
+    found = [db for db, pat in DB_PATTERNS.items() if pat.search(text)]
+    if len(found) > 1:
+        return None, f"drivers for both {' and '.join(found)}; set 'database' by hand"
+    return (found[0], "") if found else (None, "")
+
+
+def _migrations(here: Path, stack: str) -> tuple[str | None, str]:
+    """None when the default applies or nothing was found; a glob when the project uses another folder."""
+    default = DEFAULT_MIGRATIONS.get(stack)
+    if default and list(here.glob(default)):
+        return None, ""
+    names = {"go": ("migrations",), "python": ("versions", "migrations"), "dotnet": ("Migrations",)}[stack]
+    hits = sorted({p.relative_to(here).as_posix() for n in names for p in here.glob(f"**/{n}")
+                   if p.is_dir() and not set(p.relative_to(here).parts) & SKIP_DIRS})
+    if len(hits) == 1:
+        return hits[0], ""
+    if len(hits) > 1:
+        return None, f"several migration folders ({', '.join(hits)}); set 'migrations' by hand"
+    return None, "no migrations folder found"
+
+
+def _has_tests(here: Path, stack: str) -> bool:
+    pattern = {"go": "**/*_test.go", "python": "**/test_*.py", "dotnet": "**/*Tests.csproj"}[stack]
+    return any(not set(p.relative_to(here).parts) & SKIP_DIRS for p in here.glob(pattern))
+
+
+def _makefile_test(root: Path) -> bool:
+    return any(re.search(r"(?m)^test\s*:", _read(root / n)) for n in ("Makefile", "makefile", "GNUmakefile"))
+
+
+def detect(root: Path) -> dict:
+    """Return {"config": proposed .omi-skills.json, "notes": [...]}."""
+    apps, notes = [], []
+    for rel, here, files in _walk_dirs(root):
+        stack, reason = _stack_of(here, files)
+        if stack is None:
+            if reason:
+                notes.append(f"{rel}: left out ({reason})")
+            continue
+        # A nested folder of the same stack (a csproj under its solution, a sub-package) is part of that app.
+        if any(a["stack"] == stack and (a["path"] == "." or rel.startswith(a["path"] + "/")) for a in apps):
+            continue
+        app = {"path": rel, "stack": stack}
+        if stack in BACKENDS:
+            db, why = _database(_dependency_text(here, files))
+            if why:
+                notes.append(f"{rel}: {why}")
+            if db:
+                app["database"] = db
+                mig, why = _migrations(here, stack)
+                if mig:
+                    app["migrations"] = mig
+                if why:
+                    notes.append(f"{rel}: {why}")
+        app["_tests"] = (_has_tests(here, stack) if stack in TEST_COMMANDS
+                         else "test" in ((_package(here) or {}).get("scripts") or {}))
+        apps.append(app)
+
+    verify = []
+    if _makefile_test(root):
+        verify.append("make test")
+    else:
+        for a in apps:
+            if not a["_tests"]:
+                notes.append(f"{a['path']}: no tests found, no verify command")
+            elif a["stack"] in TEST_COMMANDS:
+                verify.append(TEST_COMMANDS[a["stack"]](a["path"]))
+            else:
+                verify.append("npm test" if a["path"] == "." else f"npm --prefix {a['path']} test")
+    for a in apps:
+        del a["_tests"]
+    if not apps:
+        notes.append("no app of a supported stack found (go, python, dotnet, react, nextjs)")
+    return {"config": {"apps": apps, "verify": verify, "mode": "block"}, "notes": notes}
+
+
+# ---------------------------------------------------------------- isolation
+
+# omi job → words that show another skill does the same job (matched on name + description).
+JOBS = {
+    "brainstorm": r"brainstorm|design doc|clarify (?:intent|requirements)",
+    "plan": r"implementation plan|writing plans?|planning",
+    "execute": r"executing plans?|test[- ]driven|\btdd\b|red[- ]green",
+    "debug": r"debug|root cause",
+    "lean": r"yagni|minimal (?:code|change)|over-?engineer|simplif",
+    "review": r"code review|review (?:a |the )?(?:change|diff|pr|pull request)",
+    "review-feedback": r"review feedback|receiving (?:code )?review",
+    "audit": r"\baudit\b|tech(?:nical)? debt",
+    "ui-design": r"\bui\b|\bux\b|frontend design|design system",
+    "e2e": r"playwright|browser (?:test|automation)|end[- ]to[- ]end",
+    "commit": r"commit message",
+    "brief": r"terse|concise (?:replies|answers|mode)|fewer tokens|token[- ]sav",
+}
+JOB_PATTERNS = {job: re.compile(p, re.I) for job, p in JOBS.items()}
+OMI_PLUGIN = re.compile(r"^omi-skills@")
+
+
+def _frontmatter(text: str) -> dict:
+    m = re.match(r"---\s*\n(.*?)\n---", text, re.S)
+    if not m:
+        return {}
+    meta, key = {}, None
+    for line in m.group(1).splitlines():
+        kv = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", line)
+        if kv:
+            key, value = kv.group(1), kv.group(2).strip()
+            meta[key] = "" if value in (">", "|", ">-", "|-") else value.strip("\"'")
+        elif key and line.strip():
+            meta[key] = (meta[key] + " " + line.strip()).strip()
+    return meta
+
+
+def _skills_in(folder: Path) -> list[dict]:
+    out = []
+    for md in sorted(folder.glob("*/SKILL.md")):
+        meta = _frontmatter(_read(md))
+        name = meta.get("name") or md.parent.name
+        text = f"{name} {meta.get('description', '')}"
+        out.append({"name": name, "jobs": [j for j, p in JOB_PATTERNS.items() if p.search(text)]})
+    return out
+
+
+def _load_json(path: Path) -> dict:
+    try:
+        data = json.loads(_read(path) or "{}")
+        return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _same_path(a: str, b: Path) -> bool:
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(str(b)))
+
+
+def isolation(root: Path, home: Path) -> dict:
+    """Return {"plugins": [...], "skills": [...], "synced": bool, "notes": [...]}."""
+    claude = home / ".claude"
+    enabled: dict[str, bool] = {}
+    for f in (claude / "settings.json", root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"):
+        enabled.update(_load_json(f).get("enabledPlugins") or {})
+    installed = _load_json(claude / "plugins" / "installed_plugins.json").get("plugins") or {}
+
+    plugins, notes = [], []
+    for pid, entries in sorted(installed.items()):
+        if OMI_PLUGIN.match(pid):
+            continue
+        here = [e for e in entries if e.get("scope") == "user" or _same_path(e.get("projectPath", ""), root)]
+        if not here or not enabled.get(pid, False):
+            continue
+        skills = _skills_in(Path(here[-1].get("installPath", "")) / "skills")
+        jobs = sorted({j for s in skills for j in s["jobs"]})
+        plugins.append({"id": pid, "source": "plugin", "skills": [s["name"] for s in skills], "jobs": jobs})
+    for pid, on in sorted(enabled.items()):
+        if pid.endswith("@synced") and on:
+            plugins.append({"id": pid, "source": "synced", "skills": [], "jobs": []})
+            notes.append(f"{pid}: synced from claude.ai, its skills are not on disk; check the session skill list")
+
+    deny = set((_load_json(root / ".claude" / "settings.json").get("permissions") or {}).get("deny") or [])
+    skills = []
+    for source, folder in (("personal", claude / "skills"), ("project", root / ".claude" / "skills")):
+        for s in _skills_in(folder):
+            if f"Skill({s['name']})" not in deny:
+                skills.append({"name": s["name"], "source": source, "jobs": s["jobs"]})
+    synced = bool(_load_json(claude / "settings.json").get("syncClaudeAiSkills", True))
+    if synced:
+        notes.append("syncClaudeAiSkills is on: skills from the claude.ai account may also be listed in sessions")
+    return {"plugins": plugins, "skills": skills, "synced": synced, "notes": notes}
+
+
+def apply_isolation(root: Path, ids: list[str]) -> list[str]:
+    """Turn off plugins (ids with '@') and deny standalone skills; keep every other key."""
+    path = root / ".claude" / "settings.json"
+    data = _load_json(path) if path.is_file() else {}
+    if path.is_file() and not data and _read(path).strip():
+        raise SystemExit(f"omi-setup: {path} is not a JSON object; fix it first")
+    done = []
+    for i in ids:
+        if "@" in i:
+            data.setdefault("enabledPlugins", {})[i] = False
+            done.append(f'enabledPlugins["{i}"] = false')
+        else:
+            deny = data.setdefault("permissions", {}).setdefault("deny", [])
+            rule = f"Skill({i})"
+            if rule not in deny:
+                deny.append(rule)
+            done.append(f"permissions.deny += {rule}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return done
+
+
+# ---------------------------------------------------------------- output
+
+def _print_detect(result: dict) -> None:
+    print(json.dumps(result["config"], indent=2, ensure_ascii=False))
+    for n in result["notes"]:
+        print(f"note: {n}")
+
+
+def _print_isolation(result: dict) -> None:
+    flagged = 0
+    for p in result["plugins"]:
+        mark = f"overlaps {', '.join(p['jobs'])}" if p["jobs"] else "no overlap found"
+        flagged += bool(p["jobs"])
+        print(f"plugin {p['id']} ({p['source']}): {mark}")
+        if p["skills"]:
+            print(f"  skills: {', '.join(p['skills'])}")
+    for s in result["skills"]:
+        mark = f"overlaps {', '.join(s['jobs'])}" if s["jobs"] else "no overlap found"
+        flagged += bool(s["jobs"])
+        print(f"skill {s['name']} ({s['source']}): {mark}")
+    for n in result["notes"]:
+        print(f"note: {n}")
+    if not result["plugins"] and not result["skills"]:
+        print("omi-setup: no skills from other sources found on disk")
+    else:
+        print(f"omi-setup: {flagged} overlapping; turn off with: isolation --apply <plugin@marketplace|skill> ...")
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="omi-setup")
+    p.add_argument("command", choices=("detect", "isolation"))
+    p.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--write", action="store_true", help="detect: write .omi-skills.json if none exists")
+    p.add_argument("--apply", nargs="+", metavar="ID", help="isolation: plugin ids or skill names to turn off")
+    p.add_argument("--home", default=str(Path.home()), help=argparse.SUPPRESS)
+    args = p.parse_args(argv)
+    root = Path(args.root)
+
+    if args.command == "detect":
+        result = detect(root)
+        if args.write:
+            target = root / CONFIG_NAME
+            if target.exists():
+                print(f"omi-setup: {CONFIG_NAME} exists, not overwritten", file=sys.stderr)
+                return 1
+            if not result["config"]["apps"]:
+                print("omi-setup: no apps found, nothing written", file=sys.stderr)
+                return 1
+            target.write_text(json.dumps(result["config"], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(json.dumps(result, ensure_ascii=False)) if args.json else _print_detect(result)
+        if args.write:
+            print(f"omi-setup: wrote {CONFIG_NAME}")
+        return 0
+
+    if args.apply:
+        for line in apply_isolation(root, args.apply):
+            print(line)
+        print("omi-setup: .claude/settings.json updated")
+        return 0
+    result = isolation(root, Path(args.home))
+    print(json.dumps(result, ensure_ascii=False)) if args.json else _print_isolation(result)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

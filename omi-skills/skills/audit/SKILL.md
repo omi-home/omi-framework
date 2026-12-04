@@ -116,34 +116,22 @@ Every deliberate shortcut is marked with a `shortcut:` comment naming its
 ceiling and upgrade path (see the `lean` skill). This collects them into one
 ledger so a deferral can't quietly become permanent.
 
-**Scan.** Grep for comment markers, skipping `.git` and everything the
-`.gitignore` files ignore (dependencies, build output, caches, in any stack).
-Works with or without a git repo:
+**Run the script, do not grep yourself:**
 
-`git grep --no-index --exclude-standard -nE '(#|//|/[*]|--) ?shortcut:'`
+`python "<skill-dir>/../../scripts/omi_debt.py" --root "<project-root>" [folder]`
 
-Add other comment prefixes if the stack uses them. If the user names their
-own marker word (an older marker, or `TODO`), grep for that word as well or
-instead. Each hit is one ledger row. The comment prefix keeps prose that
-merely mentions the convention out of the ledger. Skip hits that are not a
-deferral, like a note about a keyboard shortcut.
+It finds the `shortcut:` comments (after `#`, `//`, `/*`, `--`, `<!--`), skips what the
+`.gitignore` files ignore, dependency and build folders, and Markdown, splits each
+comment into ceiling and upgrade at the first comma, tags rows with no upgrade
+`no-trigger`, and prints the ledger grouped by file with the closing count
+(`<N> markers, <M> with no trigger.`, or `No shortcut debt. Clean ledger.`).
 
-**Output.** One row per marker, grouped by file:
+Options: `--marker <word>` when the user names their own marker word (an older marker,
+or `TODO`); `--blame` for the author of each row (git projects); `--out <file>` to save
+the ledger (ask first; e.g. `SHORTCUT-DEBT.md`).
 
-`<file>:<line>, <what was simplified>. ceiling: <the limit named>. upgrade: <the trigger to revisit>.`
-
-The convention is `shortcut: <ceiling>, <upgrade path>`, so pull the ceiling
-and the trigger straight from the comment. Want an owner per row too? Add
-`git blame -L<line>,<line>` (git projects only).
-
-Flag the rot risk: any marker that names no upgrade path or trigger gets a
-`no-trigger` tag; those are the ones that silently rot.
-
-End with `<N> markers, <M> with no trigger.` Nothing found:
-`No shortcut debt. Clean ledger.`
-
-To persist the ledger, ask first, then write it to a file (e.g.
-`SHORTCUT-DEBT.md`).
+Show the output as it is. Read code only to drop a hit that is plainly not a deferral
+(a note about a keyboard shortcut), and say which rows you dropped.
 
 ## Boundaries
 

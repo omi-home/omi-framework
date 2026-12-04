@@ -85,6 +85,7 @@ does not cover a later migration.
 `<path>:<line>: [<rule>] <problem> → <fix>`, then a summary line. Exit `0` when there
 are no new violations (or with `--warn` / `mode: warn`), `1` when there are new ones,
 `2` when `.omi-skills.json` is invalid. `--json` prints `{"new": [...], "baselined": N}`.
+`--summary` prints the count of new violations per rule, with up to three examples each.
 `--write-baseline` accepts everything currently reported. An open `db-docs` gap is accepted
 by recording today's migrations and docs as in step, not as a baseline key, so a later edit
 to the same migration is still checked. It is the only command that

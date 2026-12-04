@@ -66,6 +66,16 @@ class Baseline(unittest.TestCase):
         self.assertIn("stop-guard", ignore)
         self.assertNotIn("baseline.json", ignore)
 
+    def test_summary_counts_per_rule(self):
+        # Catches: setup having to count violations itself instead of reading one summary.
+        root = make_project(self.tmp, CFG, {"api/a.go": "", "api/b.go": "", "api/c.go": "", "api/d.go": ""})
+        code, out = run_main(["--root", str(root), "--summary", "--warn"])
+        lines = out.strip().splitlines()
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "layout: 4")
+        self.assertEqual(sum(1 for line in lines if line.startswith("  ")), 3)
+        self.assertEqual(lines[-1], "omi-check: 4 new violation(s) (0 in baseline)")
+
 
 if __name__ == "__main__":
     unittest.main()
