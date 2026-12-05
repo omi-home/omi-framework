@@ -347,13 +347,25 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
             return _stop(sq, key, stop)
 
 
+def _free_unstarted(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
+    """A refused/infra stop before the engineer session existed: release locks, back to ready/todo."""
+    if runs.load_state(sq.root, key)["engineer_session"] is None:
+        board.unlock(key)
+        board.move_stage(key, "ready")
+        board.move_status(key, "todo")
+    return stop
+
+
 def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
     try:
-        return pipeline(sq, board, key, **opts)
+        stop = pipeline(sq, board, key, **opts)
     except InfraError as exc:
-        return Stop(key, "infra", str(exc))
+        return _free_unstarted(sq, board, key, Stop(key, "infra", str(exc)))
     except SquadError as exc:
-        return Stop(key, "refused", str(exc))
+        return _free_unstarted(sq, board, key, Stop(key, "refused", str(exc)))
+    if stop.kind in ("infra", "refused"):
+        return _free_unstarted(sq, board, key, stop)
+    return stop
 
 
 def run(sq: Squad, board: Board, keys: list[str], **opts) -> list[Stop]:

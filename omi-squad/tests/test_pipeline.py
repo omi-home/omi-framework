@@ -6,7 +6,7 @@ from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import git, run_cli
-from omi_squad import docker, pipeline, runs
+from omi_squad import docker, hub, pipeline, runs
 from omi_squad.config import InfraError
 
 HUB_LOG = ("log", "--format=%s", "develop")
@@ -197,6 +197,22 @@ class LowRisk(PipelineBase):
         self.assertIn("feat: elsewhere", seen["text"])
         self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // both")
         self.assertEqual(git(self.fake.hub(), "log", "--merges", "--oneline", "develop"), "")
+
+
+class RefusedDispatch(PipelineBase):
+    def test_refused_before_engineer_frees_item(self):
+        # Catches: an item left locked and in stage running after dispatch failed before the engineer started (OMI-18).
+        real = self.board.agent_run_start
+        self.board.agent_run_start = mock.Mock(side_effect=pipeline.SquadError("agent-run start refused"))
+        try:
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        finally:
+            self.board.agent_run_start = real
+        self.assertEqual(self.kinds(stops), [("OMI-2", "refused")])
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
+        self.assertEqual(self.board.call("locks"), [])
+        self.assertIn("OMI-2", [t["key"] for t in hub.next_tasks(self.sq, self.board)])
 
 
 class Exhausted(PipelineBase):
