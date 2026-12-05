@@ -16,7 +16,7 @@ EVENT_LIMIT = 30
 def open_readonly(root: Path) -> sqlite3.Connection:
     """Open board.db read-only; never creates or migrates (unlike store.open_board)."""
     store.check_root(root)
-    path = store.board_dir(root) / "board.db"
+    path = (store.board_dir(root) / "board.db").resolve()
     if not path.exists():
         raise BoardError(f"no board yet in {root}; import a plan first")
     conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5, check_same_thread=False)

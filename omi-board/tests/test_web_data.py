@@ -1,4 +1,5 @@
 """Read-only snapshot for the web view."""
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -38,6 +39,16 @@ class WebData(unittest.TestCase):
             with self.assertRaises(BoardError) as cm:
                 open_readonly(make_root(empty))
         self.assertIn("no board yet", str(cm.exception))
+
+    def test_relative_root(self):
+        parent = os.path.dirname(self.root.resolve())
+        cwd = os.getcwd()
+        os.chdir(parent)
+        try:
+            conn = open_readonly(type(self.root)(os.path.basename(self.root)))
+            conn.close()
+        finally:
+            os.chdir(cwd)
 
     def test_readonly(self):
         with self.assertRaises(sqlite3.OperationalError):
