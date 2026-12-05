@@ -117,6 +117,15 @@ class LowRisk(PipelineBase):
             code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, seen[0]), (0, before + 1), err)
 
+    def test_manual_gate_fail_ends_with_the_idle_step(self):
+        # Catches: `gate` skipping run/merge's idle step, so slots it started are never stopped.
+        self._infra_at_gate()
+        self.fake.verify_plan.write_text("1")
+        seen = []
+        with mock.patch.object(pipeline, "_finish", lambda sq, board, result: seen.append(result) or result):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, seen), (10, [[]]), err)
+
     def test_manual_gate_fail_still_reports(self):
         self._infra_at_gate()
         self.fake.verify_plan.write_text("1")

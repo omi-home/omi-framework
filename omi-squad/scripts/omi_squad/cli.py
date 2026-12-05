@@ -162,8 +162,11 @@ def _cmd_gate(args, root):
     ok, text = pipeline.gate(sq, board, args.key)
     if ok and stuck:
         return _stops_out(pipeline.run(sq, board, [args.key], start="review"))
-    return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), \
-        0 if ok else EXIT_NEEDS_MAIN
+    synced = pipeline._finish(sq, board, [])   # like run/merge: sync and stop the slots when nothing is active
+    lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]
+    return ({"key": args.key, "ok": ok, "detail": text, "stops": [vars(s) for s in synced]},
+            "\n".join([f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), *lines]),
+            0 if ok and not synced else EXIT_NEEDS_MAIN)
 
 
 def _cmd_merge(args, root):
