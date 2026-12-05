@@ -1,0 +1,100 @@
+"""Read-only snapshot for the web view."""
+import sqlite3
+import tempfile
+import unittest
+
+from helpers import make_root, run_cli, run_cli_json
+from omi_board.store import BoardError
+from omi_board.web_data import item_detail, open_readonly, snapshot
+
+
+class WebData(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+        self.keys = {}
+        for name in ("T1", "T2", "T3"):
+            key = run_cli_json(self.root, "add", "task", name, "--parent", "OMI-1")["key"]
+            self.keys[name] = key
+        self.t1, self.t2, self.t3 = (self.keys[n] for n in ("T1", "T2", "T3"))
+        for stage in ("running", "review"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        run_cli(self.root, "move", self.t2, "--status", "done")
+        run_cli(self.root, "agent-run", "add", self.t1, "--slot", "eng-1", "--outcome", "pass", "--cost", "0.31")
+        run_cli(self.root, "finding", "add", "--item", self.t1, "--file", "a.py", "--line", "3",
+                "--severity", "nit", "--text", "x")
+        self.conn = open_readonly(self.root)
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def items(self):
+        return {i["key"]: i for i in snapshot(self.conn)["items"]}
+
+    def test_no_board(self):
+        with tempfile.TemporaryDirectory() as empty:
+            with self.assertRaises(BoardError) as cm:
+                open_readonly(make_root(empty))
+        self.assertIn("no board yet", str(cm.exception))
+
+    def test_readonly(self):
+        with self.assertRaises(sqlite3.OperationalError):
+            self.conn.execute("UPDATE items SET title='x'")
+
+    def test_feature_progress(self):
+        items = self.items()
+        self.assertEqual((items["OMI-1"]["children_done"], items["OMI-1"]["children_total"]), (1, 3))
+        for key in (self.t1, self.t2, self.t3):
+            self.assertIsNone(items[key]["children_done"])
+            self.assertIsNone(items[key]["children_total"])
+
+    def test_stage_since_and_run(self):
+        items = self.items()
+        last = [h for h in run_cli_json(self.root, "history", self.t1) if h["field"] == "stage"][-1]
+        t1 = items[self.t1]
+        self.assertEqual(t1["stage_since"], last["at"])
+        self.assertEqual((t1["cost_usd"], t1["runs"]), (0.31, 1))
+        self.assertEqual(t1["last_run"]["outcome"], "pass")
+        self.assertIsNone(items[self.t3]["last_run"])
+        self.assertIsNone(items[self.t3]["stage_since"])
+
+    def test_trail_reworks_agents(self):
+        for stage in ("running", "gate", "fixing", "gate", "review", "fixing"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        run_cli(self.root, "agent-run", "start", self.t1, "--slot", "eng-1", "--model", "opus", "--effort", "high")
+        t1 = self.items()[self.t1]
+        gates = [h["at"] for h in run_cli_json(self.root, "history", self.t1)
+                 if h["field"] == "stage" and h["new"] == "gate"]
+        self.assertEqual(t1["reworks"], {"gate": 1, "review": 1})
+        self.assertEqual(t1["trail"]["gate"], gates[1])
+        self.assertEqual(t1["agents"]["engineer"]["model"], "opus")
+        self.assertEqual(t1["agents"]["engineer"]["outcome"], "running")
+        self.assertIsNone(t1["agents"]["review"])
+
+    def test_findings_and_events(self):
+        snap = snapshot(self.conn)
+        self.assertEqual(self.items()[self.t1]["open_findings"], 1)
+        self.assertLessEqual(len(snap["events"]), 30)
+        newest = self.conn.execute("SELECT new_value FROM item_events ORDER BY id DESC LIMIT 1").fetchone()[0]
+        self.assertEqual(snap["events"][0]["new"], newest)
+        self.assertEqual(set(snap["events"][0]), {"key", "at", "actor", "field", "old", "new"})
+
+    def test_items_match_cli(self):
+        cli = {i["key"]: i for i in run_cli_json(self.root, "list")}
+        got = self.items()
+        self.assertEqual(set(cli), set(got))
+        for key, expected in cli.items():
+            self.assertEqual({k: got[key][k] for k in expected}, expected)
+
+    def test_item_detail(self):
+        detail = item_detail(self.conn, self.t1)
+        for field in ("body", "history", "runs", "totals", "findings"):
+            self.assertIn(field, detail)
+        with self.assertRaises(BoardError):
+            item_detail(self.conn, "OMI-999")
+
+
+if __name__ == "__main__":
+    unittest.main()
