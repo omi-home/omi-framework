@@ -27,7 +27,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 from omi_check.config import (LEGACY_CONFIG, LEGACY_STATE_DIR, SETTINGS_PATH, SETTINGS_VERSION,  # noqa: E402
                               STATE_DIR, ConfigError, read_settings)
-from omi_check.stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
+from omi_check.stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, NO_SCAFFOLD, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
 from omi_check.walk import IGNORED_DIRS  # noqa: E402
 
 SKIP_DIRS = IGNORED_DIRS | {".claude", ".idea", ".vscode"}
@@ -551,6 +551,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "scaffold":
         if not args.app or not args.stack:
             p.error("scaffold needs --app and --stack")
+        if args.stack in NO_SCAFFOLD:
+            print(f"omi-setup: stack {args.stack} has no scaffold", file=sys.stderr)
+            return 1
         try:
             created = scaffold(root, args.app, args.stack, args.name, args.database)
         except ValueError as e:

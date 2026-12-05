@@ -110,6 +110,11 @@ def web_names(parts, i, is_file):
     return f"'{name}' is not camelCase or kebab-case", to_kebab(stem) + ext
 
 
+def plugin_names(parts, i, is_file):
+    """A plugin repo keeps kebab-case folders (omi-board/); only .py files must be snake_case."""
+    return python_names(parts, i, True) if is_file and parts[i].endswith(".py") else None
+
+
 @dataclass(frozen=True)
 class StackRules:
     exts: tuple[str, ...]
@@ -163,6 +168,7 @@ STACKS: dict[str, StackRules] = {
         web_names,
         next_app=True,
     ),
+    "plugin": StackRules((".py",), _rx(r".+"), "", plugin_names),  # a Claude Code plugin repo: no layout rule
     "database": StackRules(
         (".sql",),
         (),
@@ -171,6 +177,8 @@ STACKS: dict[str, StackRules] = {
         db_project=True,
     ),
 }
+
+NO_SCAFFOLD = ("plugin",)  # no skeleton to copy: a plugin repo has no fixed layout
 
 # Database projects (spec 6.9): <schema>/<type folder>/<name>.sql, plus free top-level folders.
 # shortcut: PostgreSQL only; SQL Server projects (SDK-style .sqlproj) were built and removed
