@@ -135,6 +135,22 @@ class LowRisk(PipelineBase):
         item = self.board.show("OMI-2")
         self.assertEqual((item["stage"], item["status"]), ("gate", "blocked"))
 
+    def test_manual_gate_infra_error_restores_the_item(self):
+        # Catches: an InfraError in a manual gate leaving a blocked item moved off `blocked`.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+
+        def broken(sq, board, key):
+            board.move_stage(key, "review")
+            board.move_status(key, "todo")
+            raise InfraError("slot gone")
+
+        with mock.patch.object(pipeline, "gate", broken):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 3, err)
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("gate", "blocked"))
+
     def test_manual_gate_fail_with_nothing_active_stops_slots(self):
         # Catches: `gate` leaving the slots it started running when no task is active.
         self._infra_at_gate()
