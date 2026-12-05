@@ -124,7 +124,7 @@ class Runs(unittest.TestCase):
         message.write_text("rename x\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
         outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
-        self.assertEqual(outcome.kind, "ok")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
         argv = self.fake.harness_argvs()[-1]
         self.assertIn("--resume", argv)
         self.assertEqual(argv[argv.index("--resume") + 1], "s-1")
@@ -156,6 +156,41 @@ class Runs(unittest.TestCase):
         self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
         state = json.loads((self.fake.runs("OMI-2") / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(len(state["recorded"]), 1)
+
+    def test_run_recorded_at_start(self):
+        seen = []
+        agent = self.fake.agent
+
+        def watching(slot, argv, cwd):
+            seen.extend(self.board.call("agent-run", "list", "OMI-2")["runs"])
+            return agent(slot, argv, cwd)
+        self.fake.agent = watching
+        self.dispatch()
+        profile = self.sq.profiles["engineer"]
+        self.assertEqual(len(seen), 1)
+        self.assertEqual({k: seen[0][k] for k in ("outcome", "model", "effort", "slot")},
+                         {"outcome": "running", "model": profile["model"], "effort": profile["effort"],
+                          "slot": "eng-1"})
+
+    def test_run_finished_in_same_row(self):
+        self.dispatch()
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
+        runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        runs.collect(self.sq, self.board, "OMI-2")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055), ("ok", 0.055)])
+
+    def test_old_run_file_without_run_id(self):
+        folder = self.fake.runs("OMI-2")
+        folder.mkdir(parents=True, exist_ok=True)
+        meta = {"profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                "slot": "eng-1", "role": "engineer"}
+        from fake_squad import result_json
+        (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
+        runs.collect(self.sq, self.board, "OMI-2")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
 
 
 if __name__ == "__main__":

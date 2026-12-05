@@ -101,6 +101,8 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
     runs = packet.runs_dir(sq.root, key)
     slot = slots.claim(sq, board, kind, key)
     try:
+        meta = {**meta, "run_id": board.agent_run_start(
+            key, slot=slot, **{k: meta[k] for k in ("profile", "harness", "model", "effort")})}
         if kind == "eng":
             board.assign(key, slot)
         prepared = prepare_slot(sq, slot, repo, key, role)
@@ -154,7 +156,7 @@ def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
     data = json.loads(run_file.read_text(encoding="utf-8"))
     meta, parsed = data["meta"], claudecode.parse_result(data["stdout"])
     if run_file.name not in state["recorded"]:
-        board.agent_run(key, slot=meta["slot"], profile=meta["profile"], harness=meta["harness"],
+        board.agent_run(key, run=meta.get("run_id"), slot=meta["slot"], profile=meta["profile"], harness=meta["harness"],
                         model=meta["model"], effort=meta["effort"], session=parsed["session_id"],
                         input_tokens=parsed["input_tokens"], output_tokens=parsed["output_tokens"],
                         cache_read_tokens=parsed["cache_read_tokens"],
