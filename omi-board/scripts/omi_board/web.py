@@ -10,8 +10,9 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
+from . import documents
 from .store import BoardError
 from .web_data import item_detail, open_readonly, snapshot
 
@@ -87,6 +88,11 @@ class _Handler(BaseHTTPRequestHandler):
             elif path.startswith("/api/item/"):
                 key = path.removeprefix("/api/item/")
                 self._json(200, self._read(lambda conn: item_detail(conn, key)))
+            elif path == "/api/doc":
+                self._json(200, self._read(self._doc))
+            elif path == "/api/doc-diff":
+                ref = self._query("path")
+                self._json(200, {"diff": self._read(lambda conn: documents.diff(conn, ref))})
             elif path == "/api/events":
                 self._events()
             else:
@@ -97,6 +103,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(503, {"error": f"board busy: {exc}"})
         except GONE:
             pass
+
+    def _query(self, name) -> str:
+        return parse_qs(urlsplit(self.path).query).get(name, [""])[0]
+
+    def _doc(self, conn):
+        ref, version = self._query("path"), self._query("version")
+        doc = documents.get_doc(conn, ref)
+        if version:
+            if not version.isdigit():
+                raise BoardError(f"bad version {version}")
+            doc["content"] = documents.version_content(conn, ref, int(version))
+            doc["version"] = int(version)
+        return doc
 
     def _read(self, fn):
         conn = open_readonly(self.server.root)

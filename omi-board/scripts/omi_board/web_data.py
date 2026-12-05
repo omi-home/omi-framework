@@ -3,7 +3,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import coordination, store
+from . import coordination, documents, store
 from .agent_runs import list_runs, totals
 from .findings import list_findings
 from .items import get_item, history, item_dict, list_items
@@ -76,13 +76,29 @@ def snapshot(conn) -> dict:
         "locks": coordination.locks(conn),
         "queue": coordination.queue_list(conn),
         "findings": list_findings(conn, status="open"),
+        "documents": documents.list_docs(conn),
         "events": events,
         "totals": {**totals(conn, None), "today_cost_usd": round(today, 6)},
     }
 
 
+def _item_documents(conn, data) -> list[dict]:
+    """The item's and its parent's spec/plan/design links, each with the document's status (None: not synced yet)."""
+    links = list(data["links"])
+    if data["parent"]:
+        links += item_dict(conn, get_item(conn, data["parent"]))["links"]
+    out, seen = [], set()
+    for link in links:
+        if link["kind"] in ("spec", "plan", "design") and link["target"] not in seen:
+            seen.add(link["target"])
+            row = conn.execute("SELECT status FROM documents WHERE path=?", (link["target"].rstrip("/"),)).fetchone()
+            out.append({"kind": link["kind"], "path": link["target"], "status": row["status"] if row else None})
+    return out
+
+
 def item_detail(conn, key: str) -> dict:
     data = item_dict(conn, get_item(conn, key), full=True)
+    data["documents"] = _item_documents(conn, data)
     data.update(history=history(conn, key), runs=list_runs(conn, key), totals=totals(conn, key),
                 findings=list_findings(conn, item=key))
     return data

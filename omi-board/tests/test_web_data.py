@@ -50,6 +50,20 @@ class WebData(unittest.TestCase):
         finally:
             os.chdir(cwd)
 
+    def test_documents_in_snapshot_and_item_detail(self):
+        # Catches: docs missing from the snapshot, or an item's spec/plan links not resolved to document status.
+        (self.root / "docs/specs").mkdir(parents=True)
+        (self.root / "docs/specs/shop.md").write_text("# Shop\n", encoding="utf-8")
+        run_cli(self.root, "doc", "sync")
+        run_cli(self.root, "link", "OMI-1", "spec", "docs/specs/shop.md")
+        run_cli(self.root, "link", self.t1, "branch", "task/x")
+        snap = snapshot(self.conn)
+        self.assertEqual([d["path"] for d in snap["documents"]], ["docs/specs/shop.md"])
+        self.assertNotIn("content", snap["documents"][0])
+        docs = item_detail(self.conn, self.t1)["documents"]   # the parent's link shows on the child
+        self.assertEqual([(d["path"], d["status"]) for d in docs], [("docs/specs/shop.md", "draft")])
+        self.assertEqual(item_detail(self.conn, "OMI-1")["documents"], docs)
+
     def test_readonly(self):
         with self.assertRaises(sqlite3.OperationalError):
             self.conn.execute("UPDATE items SET title='x'")

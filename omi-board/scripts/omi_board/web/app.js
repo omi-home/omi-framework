@@ -1,4 +1,5 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
+import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, diffSnapshots, elapsed, filterItems, flowSteps,
   modelLabel, money, pipelineItems, reworkSummary,
@@ -18,6 +19,7 @@ const ICON = {
   flag: '<svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>',
   close: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   hier: '<svg class="i" viewBox="0 0 24 24"><path d="M4 5h8M8 12h12M8 19h12M4 5v14"/></svg>',
+  doc: '<svg class="i" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
   kanban: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>',
 };
 const STEP_ICON = {
@@ -47,18 +49,25 @@ let snap = null;
 let flash = new Set();
 const collapsed = new Set();
 let openKey = null;
+let docOpen = false;
 const NO_EPIC = "~no-epic";
 
 // ---------- state in location.hash ----------
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  return { view: p.get("view") === "hierarchy" ? "hierarchy" : "kanban", milestone: p.get("milestone") || null,
+  const view = ["hierarchy", "docs"].includes(p.get("view")) ? p.get("view") : "kanban";
+  return { view, doc: p.get("doc") || null, ver: p.get("ver") || null, diff: p.get("diff") === "1",
+    dkind: p.get("dkind") || null, dstatus: p.get("dstatus") || null, milestone: p.get("milestone") || null,
     repo: p.get("repo") || null, kind: p.get("kind") || null, text: p.get("q") || "" };
 }
 function writeHash(s) {
   const p = new URLSearchParams();
   if (s.view !== "kanban") p.set("view", s.view);
   for (const [k, v] of [["milestone", s.milestone], ["repo", s.repo], ["kind", s.kind], ["q", s.text]]) if (v) p.set(k, v);
+  if (s.view === "docs") {
+    for (const [k, v] of [["doc", s.doc], ["ver", s.ver], ["dkind", s.dkind], ["dstatus", s.dstatus]]) if (v) p.set(k, v);
+    if (s.diff) p.set("diff", "1");
+  }
   const h = p.toString();
   history.replaceState(null, "", h ? `#${h}` : location.pathname + location.search);
 }
@@ -87,6 +96,7 @@ function chrome() {
     <nav class="tabs" aria-label="View">
       <a class="tab" data-view="kanban" href="#">${ICON.kanban}Kanban <kbd>1</kbd></a>
       <a class="tab" data-view="hierarchy" href="#view=hierarchy">${ICON.hier}Hierarchy <kbd>2</kbd></a>
+      <a class="tab" data-view="docs" href="#view=docs">${ICON.doc}Docs <kbd>3</kbd></a>
     </nav>
     <div class="filters">
       <select class="filter" id="f-milestone" aria-label="Milestone"></select>
@@ -268,6 +278,60 @@ function renderKanban(items) {
       <div class="cards">${cols[col].length ? cols[col].map(card).join("") : '<div class="empty">Nothing here</div>'}</div></section>`).join("")}</div>`;
 }
 
+// ---------- docs ----------
+const DOC_STATUS = ["draft", "approved", "superseded"];
+const DOC_KIND = ["spec", "plan", "design"];
+const docPill = (d) => `<span class="pill dstat-${esc(d.status)}"><span class="d"></span>${esc(d.status)}</span>`;
+function renderDocs() {
+  const docs = snap.documents.filter((d) => (!state.dkind || d.kind === state.dkind) && (!state.dstatus || d.status === state.dstatus));
+  const sel = (id, all, values, cur) => `<select class="filter" id="${id}" aria-label="${all}"><option value="">${all}</option>${
+    values.map((v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${v}</option>`).join("")}</select>`;
+  const rows = docs.map((d) => `<div class="drow item ${d.path === state.doc ? "sel" : ""}" data-doc="${esc(d.path)}" tabindex="0">
+    <span><span class="ktag">${esc(d.kind)}</span></span><span class="title">${esc(d.title)}<span class="faint mono path">${esc(d.path)}</span></span>
+    <span>${docPill(d)}</span>
+    <span>${d.changed_since_approval ? '<span class="badge high">changed</span>' : ""}${d.missing ? '<span class="badge high">missing</span>' : ""}</span>
+    <span class="num">${d.latest}</span><span class="muted" data-ago="${esc(d.updated_at)}">${clock(d.updated_at)}</span></div>`).join("");
+  $("#content").innerHTML = `<div class="dtools">${sel("d-kind", "All kinds", DOC_KIND, state.dkind)}${sel("d-status", "All statuses", DOC_STATUS, state.dstatus)}</div>
+    <div class="dtable"><div class="drow head"><span>Kind</span><span>Title</span><span>Status</span><span>Changed</span><span>Versions</span><span>Updated</span></div>
+    ${rows || '<div class="empty">No documents. Run <span class="mono">doc sync</span>.</div>'}</div>`;
+}
+function diffHtml(text) {
+  if (!text) return '<div class="faint">No differences.</div>';
+  return `<pre class="diff">${text.split("\n").map((l) => {
+    const cls = l.startsWith("+++") || l.startsWith("---") ? "meta" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "";
+    return `<span class="${cls}">${esc(l)}</span>`;
+  }).join("\n")}</pre>`;
+}
+async function refreshDoc() {
+  const path = state.doc;
+  if (!path || state.view !== "docs") { if (docOpen) closePanel(); return; }
+  docOpen = true;
+  document.body.classList.add("open");
+  const get = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(r.status); return r.json(); };
+  const q = encodeURIComponent(path);
+  let d, diff = "";
+  try {
+    d = await get(`/api/doc?path=${q}${state.ver ? `&version=${encodeURIComponent(state.ver)}` : ""}`);
+    if (state.diff) diff = (await get(`/api/doc-diff?path=${q}`)).diff;
+  } catch {
+    if (state.doc === path) $("#panel").innerHTML = `<div class="scroll"><section>Could not load ${esc(path)}</section></div>`;
+    return;
+  }
+  if (state.doc !== path) return;
+  const shown = d.version || d.latest;
+  const versions = Array.from({ length: d.latest }, (_, i) => d.latest - i).map((n) =>
+    `<option value="${n}" ${n === shown ? "selected" : ""}>v${n}${n === d.approved_number ? " · approved" : ""}${n === d.latest ? " · latest" : ""}</option>`).join("");
+  $("#panel").innerHTML = `
+    <header><div class="k"><span class="ktag">${esc(d.kind)}</span><span class="mono faint path">${esc(d.path)}</span>
+      <button class="close" id="close" aria-label="Close">${ICON.close}</button></div>
+      <h3>${esc(d.title)}</h3>
+      <div class="tags">${docPill(d)}${d.changed_since_approval ? '<span class="badge high">changed since approval</span>' : ""}${d.missing ? '<span class="badge high">file missing</span>' : ""}
+        ${d.superseded_by ? `<a class="mono" href="#view=docs&doc=${encodeURIComponent(d.superseded_by)}">→ ${esc(d.superseded_by)}</a>` : ""}</div>
+      <div class="dctl"><label>Version <select id="d-ver" aria-label="Version">${versions}</select></label>
+        <label class="check"><input type="checkbox" id="d-diff" ${state.diff ? "checked" : ""} ${d.approved_number ? "" : "disabled"}> Diff vs approved</label></div></header>
+    <div class="scroll"><section>${state.diff ? diffHtml(diff) : `<div class="md">${markdown(d.content)}</div>`}</section></div>`;
+}
+
 // ---------- detail ----------
 function progressText(key) {
   const kids = new Map();
@@ -277,12 +341,14 @@ function progressText(key) {
 }
 async function openPanel(key) {
   openKey = key;
+  docOpen = false;
   document.body.classList.add("open");
   await refreshPanel();
   $("#close")?.focus();
 }
 function closePanel() {
   openKey = null;
+  if (docOpen) { docOpen = false; if (state.doc) setState({ doc: null, ver: null, diff: false }); }
   document.body.classList.remove("open");
 }
 async function refreshPanel() {
@@ -311,6 +377,7 @@ async function refreshPanel() {
         ${kv("In stage for", `<span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since) || "—"}</span>`)}${kv("Cost", money(d.totals?.cost_usd))}
         ${feat ? kv("Progress", progressText(d.key)) : kv("Depends on", `<span class="mono">${d.depends_on?.length ? d.depends_on.map(esc).join(", ") : "—"}</span>`)}
         ${d.links?.length ? kv("Links", d.links.map((l) => `<div class="mono" style="font-size:12px">${esc(l.kind)}: ${esc(l.target)}</div>`).join("")) : ""}</dl></section>
+      ${d.documents?.length ? `<section><h4>Documents</h4><ul class="files">${d.documents.map((x) => `<li><span class="ktag">${esc(x.kind)}</span> <a class="mono" href="#view=docs&doc=${encodeURIComponent(x.path)}" data-doclink>${esc(x.path)}</a> <span class="faint">${esc(x.status || "not synced")}</span></li>`).join("")}</ul></section>` : ""}
       ${d.body ? `<section><h4>Description</h4><div class="muted" style="white-space:pre-wrap">${esc(d.body)}</div></section>` : ""}
       ${feat ? "" : `${d.files?.length ? `<section><h4>Files</h4><ul class="files mono">${d.files.map((f) => `<li><span class="act">${esc(f.action)}</span>${esc(f.path)}</li>`).join("")}</ul></section>` : ""}
       <section><h4>Agent runs</h4><ul class="runs">${(d.runs || []).map((r) => `<li><span class="chip-slot">${esc(r.slot || "—")}</span><span class="muted">${esc(modelLabel(r.model))}${r.effort ? " · " + esc(r.effort) : ""}</span><span>${esc(r.outcome || "")}</span><span>${money(r.cost_usd)}</span></li>`).join("") || '<li class="faint">No runs yet</li>'}</ul></section>
@@ -323,6 +390,7 @@ async function refreshPanel() {
 function render() {
   if (!snap) return;
   const reduce = reduceMotion();
+  document.body.classList.toggle("v-docs", state.view === "docs");
   const items = filterItems(snap.items, state);
   const prevCards = [...document.querySelectorAll("#content .card[data-key]")];
   const before = new Map([...document.querySelectorAll("#content [data-key]")].map((el) => [el.dataset.key, el.getBoundingClientRect()]));
@@ -337,7 +405,9 @@ function render() {
   $("#project").textContent = snap.project ? `/ ${snap.project}` : "";
   for (const t of document.querySelectorAll(".tab")) (t.dataset.view === state.view ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current"));
   fillFilters(snap.items);
-  (state.view === "kanban" ? renderKanban : renderHierarchy)(items);
+  ({ kanban: renderKanban, hierarchy: renderHierarchy, docs: renderDocs })[state.view](items);
+  if (state.view === "docs") { if (state.doc) refreshDoc(); else if (docOpen) closePanel(); }
+  else if (docOpen) closePanel();
   renderStrip();
   for (const el of document.querySelectorAll("#content [data-key]")) {
     const old = before.get(el.dataset.key);
@@ -397,6 +467,12 @@ $("#f-milestone").addEventListener("change", (e) => setState({ milestone: e.targ
 $("#f-repo").addEventListener("change", (e) => setState({ repo: e.target.value || null }));
 $("#f-kind").addEventListener("change", (e) => setState({ kind: e.target.value || null }));
 $("#q").addEventListener("input", (e) => setState({ text: e.target.value }));
+document.addEventListener("change", (e) => {
+  if (e.target.id === "d-kind") setState({ dkind: e.target.value || null });
+  else if (e.target.id === "d-status") setState({ dstatus: e.target.value || null });
+  else if (e.target.id === "d-ver") setState({ ver: e.target.value || null });
+  else if (e.target.id === "d-diff") setState({ diff: e.target.checked });
+});
 window.addEventListener("hashchange", () => {
   state = readHash();
   $("#q").value = state.text;
@@ -413,6 +489,10 @@ document.addEventListener("click", (e) => {
     return render();
   }
   if (e.target.closest("#close") || e.target.id === "scrim") return closePanel();
+  const link = e.target.closest("[data-doclink]");
+  if (link) { e.preventDefault(); closePanel(); return setState({ view: "docs", doc: decodeURIComponent(link.getAttribute("href").split("doc=")[1]), ver: null, diff: false }); }
+  const drow = e.target.closest("[data-doc]");
+  if (drow && !e.target.closest("#panel")) return setState({ doc: drow.dataset.doc, ver: null, diff: false });
   const row = e.target.closest("[data-key]");
   if (row && !e.target.closest("#panel")) openPanel(row.dataset.key);
 });
@@ -421,6 +501,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closePanel();
   else if (e.key === "1") setState({ view: "kanban" });
   else if (e.key === "2") setState({ view: "hierarchy" });
+  else if (e.key === "3") setState({ view: "docs" });
+  else if (e.key === "Enter" && e.target.dataset?.doc) setState({ doc: e.target.dataset.doc, ver: null, diff: false });
   else if (e.key === "Enter" && e.target.dataset?.key) openPanel(e.target.dataset.key);
 });
 setInterval(tickClocks, 1000);

@@ -74,7 +74,7 @@ class Web(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("app.js", html)
         self.assertIn("app.css", html)
-        for path in ("/app.js", "/app.css", "/board.js"):
+        for path in ("/app.js", "/app.css", "/board.js", "/markdown.js"):
             self.assertEqual(self.get(path)[0], 200, path)
         for f in web.WEB.rglob("*"):
             if f.is_file():
@@ -104,6 +104,31 @@ class Web(unittest.TestCase):
         status, _, body = self.get("/api/item/OMI-999")
         self.assertEqual(status, 404)
         self.assertIn("error", json.loads(body))
+
+    def test_doc_routes(self):
+        # Catches: doc content/diff routes missing, or an unknown path crashing instead of a JSON 404.
+        (self.root / "docs/specs").mkdir(parents=True)
+        spec = self.root / "docs/specs/shop.md"
+        spec.write_text("# Shop\none\n", encoding="utf-8")
+        run_cli(self.root, "doc", "sync")
+        run_cli(self.root, "doc", "approve", "docs/specs/shop.md")
+        spec.write_text("# Shop\ntwo\n", encoding="utf-8")
+        run_cli(self.root, "doc", "sync")
+        status, _, body = self.get("/api/doc?path=docs/specs/shop.md")
+        doc = json.loads(body)
+        self.assertEqual((status, doc["latest"], doc["content"]), (200, 2, "# Shop\ntwo\n"))
+        status, _, body = self.get("/api/doc?path=docs/specs/shop.md&version=1")
+        self.assertEqual((status, json.loads(body)["content"]), (200, "# Shop\none\n"))
+        self.assertEqual(self.get("/api/doc?path=docs/specs/shop.md&version=9")[0], 404)
+        self.assertEqual(self.get("/api/doc?path=docs/specs/shop.md&version=x")[0], 404)
+        status, _, body = self.get("/api/doc-diff?path=docs/specs/shop.md")
+        self.assertEqual(status, 200)
+        self.assertIn("-one", json.loads(body)["diff"])
+        self.assertIn("+two", json.loads(body)["diff"])
+        for path in ("/api/doc?path=docs/nope.md", "/api/doc", "/api/doc-diff?path=docs/nope.md"):
+            status, _, body = self.get(path)
+            self.assertEqual(status, 404, path)
+            self.assertIn("error", json.loads(body))
 
     def test_static_and_index(self):
         # Catches: index not served at / or a missing file answered with something other than 404.
