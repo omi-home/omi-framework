@@ -84,17 +84,6 @@ def _add_version(conn, doc_id: int, content: str, sha: str) -> int:
                         (doc_id, number, sha, content)).lastrowid
 
 
-def _add_or_reuse(conn, doc_id: int, content: str, sha: str) -> None:
-    """Next version; content back to an older version's sha256 (UNIQUE per document) moves that row to the next
-    number instead, so its id, and an approval pointing at it, stay valid."""
-    old = conn.execute("SELECT id FROM document_versions WHERE document_id=? AND sha256=?", (doc_id, sha)).fetchone()
-    if old is None:
-        _add_version(conn, doc_id, content, sha)
-        return
-    number = conn.execute("SELECT max(number) + 1 FROM document_versions WHERE document_id=?", (doc_id,)).fetchone()[0]
-    update_row(conn, "document_versions", old["id"], number=number)
-
-
 def sync(conn, root: Path, paths: list[str] | None = None, actor="main") -> dict:
     """Snapshot the given paths (default: every spec, plan and design folder plus the known documents).
     New → document + version 1; sha256 changed → next version; unchanged → nothing; gone → kept, listed missing."""
@@ -124,7 +113,7 @@ def sync(conn, root: Path, paths: list[str] | None = None, actor="main") -> dict
                               (row["id"],)).fetchone()
         if latest["sha256"] == sha:
             continue
-        _add_or_reuse(conn, row["id"], content, sha)
+        _add_version(conn, row["id"], content, sha)   # append-only: v3 may repeat v1
         update_row(conn, "documents", row["id"], title=title)
         result["versioned"].append(rel)
     return result
@@ -143,14 +132,16 @@ def _root_of(conn) -> Path | None:
 
 def _dict(conn, row, root: Path | None) -> dict:
     latest = conn.execute("SELECT max(number) FROM document_versions WHERE document_id=?", (row["id"],)).fetchone()[0]
-    approved = conn.execute("SELECT number FROM document_versions WHERE id=?",
+    latest_sha = conn.execute("SELECT sha256 FROM document_versions WHERE document_id=? AND number=?",
+                              (row["id"], latest)).fetchone()[0]
+    approved = conn.execute("SELECT number, sha256 FROM document_versions WHERE id=?",
                             (row["approved_version_id"],)).fetchone() if row["approved_version_id"] else None
     superseded_by = conn.execute("SELECT path FROM documents WHERE id=?",
                                  (row["superseded_by_id"],)).fetchone() if row["superseded_by_id"] else None
     approved_number = approved[0] if approved else None
     return {"id": row["id"], "path": row["path"], "kind": row["kind"], "title": row["title"], "status": row["status"],
             "latest": latest, "approved_number": approved_number,
-            "changed_since_approval": approved_number is not None and approved_number != latest,
+            "changed_since_approval": approved is not None and approved[1] != latest_sha,
             "missing": root is not None and not _exists(root, row["path"], row["kind"]),
             "approved_by": row["approved_by"], "approved_at": row["approved_at"],
             "superseded_by": superseded_by[0] if superseded_by else None,

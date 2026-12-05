@@ -47,14 +47,21 @@ class Documents(unittest.TestCase):
         self.assertEqual(documents.sync(self.conn, self.root, [SPEC])["versioned"], [SPEC])
         self.assertEqual((self.versions(SPEC), documents.get_doc(self.conn, SPEC)["latest"]), (2, 2))
 
-    def test_content_back_to_an_older_version(self):
-        # Catches: UNIQUE(document_id, sha256) failing the sync when an edit is undone.
-        self.write(SPEC, "# A\n"); documents.sync(self.conn, self.root)
-        self.write(SPEC, "# B\n"); documents.sync(self.conn, self.root)
-        self.write(SPEC, "# A\n")
-        self.assertEqual(documents.sync(self.conn, self.root)["versioned"], [SPEC])
-        doc = documents.get_doc(self.conn, SPEC)
-        self.assertEqual((doc["latest"], doc["content"], doc["title"], self.versions(SPEC)), (3, "# A\n", "A", 2))
+    def test_history_is_append_only_and_revert_is_unchanged(self):
+        # Catches: an undone edit rewriting history, or still flagged as changed since approval.
+        rel = "docs/design/orders"
+        self.write(f"{rel}/a.html", "A\n"); self.write(f"{rel}/approved", "")
+        documents.sync(self.conn, self.root)                                   # v1 approved (legacy)
+        self.write(f"{rel}/a.html", "B\n"); documents.sync(self.conn, self.root)
+        self.assertTrue(documents.get_doc(self.conn, rel)["changed_since_approval"])
+        self.write(f"{rel}/a.html", "A\n")
+        self.assertEqual(documents.sync(self.conn, self.root)["versioned"], [rel])
+        doc = documents.get_doc(self.conn, rel)
+        self.assertEqual((doc["latest"], doc["approved_number"], doc["changed_since_approval"]), (3, 1, False))
+        rows = self.conn.execute("SELECT number, sha256 FROM document_versions WHERE document_id=? ORDER BY number",
+                                 (doc["id"],)).fetchall()
+        self.assertEqual([r[0] for r in rows], [1, 2, 3])
+        self.assertEqual(rows[0][1], rows[2][1])
 
     def test_plan_title_drops_plan_suffix(self):
         self.write("docs/plans/a.md", "# Shop Implementation Plan\n")

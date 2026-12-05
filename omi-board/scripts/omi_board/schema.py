@@ -202,7 +202,6 @@ CREATE TABLE document_versions (
     sha256 TEXT NOT NULL,
     content TEXT NOT NULL,
     {_STAMPS},
-    UNIQUE (document_id, sha256),
     UNIQUE (document_id, number)
 );
 """,
