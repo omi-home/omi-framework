@@ -35,8 +35,16 @@ class _Handler(BaseHTTPRequestHandler):
 
     def __getattr__(self, name):
         if name.startswith("do_"):   # any method but GET: the page never writes
-            return lambda: self._send(405, b"method not allowed", "text/plain; charset=utf-8")
+            return lambda: self._host_ok() and self._send(405, b"method not allowed", "text/plain; charset=utf-8")
         raise AttributeError(name)
+
+    def _host_ok(self) -> bool:
+        """Refuse a foreign Host (DNS rebinding: evil.example re-pointed to 127.0.0.1); answer 403 and return False."""
+        port = self.server.server_address[1]
+        if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return True
+        self._send(403, b"forbidden", "text/plain; charset=utf-8")
+        return False
 
     def _send(self, code, body: bytes, ctype, no_store=False):
         self.send_response(code)
@@ -52,6 +60,8 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(code, body, "application/json; charset=utf-8", no_store=True)
 
     def do_GET(self):
+        if not self._host_ok():
+            return
         path = unquote(urlsplit(self.path).path)
         try:
             if path == "/api/board":

@@ -37,11 +37,11 @@ class Web(unittest.TestCase):
         web.POLL_SECONDS = self._poll
         self._tmp.cleanup()
 
-    def get(self, path, method="GET"):
+    def get(self, path, method="GET", headers=None):
         """(status, headers, body) over a raw connection, so the path is sent exactly as written."""
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
-            conn.request(method, path)
+            conn.request(method, path, headers=headers or {})
             resp = conn.getresponse()
             return resp.status, resp, resp.read().decode("utf-8")
         finally:
@@ -108,6 +108,12 @@ class Web(unittest.TestCase):
     def test_post_refused(self):
         # Catches: a write method accepted (or answered 501) on a read-only page.
         self.assertEqual(self.get("/api/board", method="POST")[0], 405)
+
+    def test_foreign_host_refused(self):
+        # Catches: DNS rebinding, a page on evil.example re-pointed to 127.0.0.1 reading the board.
+        for method in ("GET", "POST"):
+            self.assertEqual(self.get("/api/board", method=method, headers={"Host": "evil.example"})[0], 403, method)
+        self.assertEqual(self.get("/api/board", headers={"Host": f"localhost:{self.port}"})[0], 200)
 
     def test_sse_pushes_on_change(self):
         # Catches: the stream not noticing a commit from another connection.
