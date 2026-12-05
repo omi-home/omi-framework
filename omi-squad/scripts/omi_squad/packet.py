@@ -42,13 +42,9 @@ def _design_feature(path: str) -> PurePosixPath:
     return PurePosixPath(*parts[:3])
 
 
-def check_design(root: Path, item: dict, board: Board | None = None) -> None:
+def check_design(root: Path, item: dict, board: Board) -> None:
     """Each design folder of the item must be approved on the board and unchanged since."""
-    features = dict.fromkeys(_design_feature(path).as_posix() for path in design_paths(item))
-    if not features:
-        return
-    board = board or Board(root)
-    for feature in features:
+    for feature in dict.fromkeys(_design_feature(path).as_posix() for path in design_paths(item)):
         try:
             board.require_approved("design", feature)
         except SquadError as exc:
