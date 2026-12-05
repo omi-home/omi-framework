@@ -28,7 +28,7 @@ class Skill(unittest.TestCase):
         self.assertIn("Use when", front); self.assertIn("Not for:", front); self.assertIn("Từ khoá:", front)
         self.assertLessEqual(len(body.strip().splitlines()), 80)
         known = _commands()
-        for needed in ("init", "next", "run", "fix", "status"):
+        for needed in ("init", "next", "run", "fix", "status", "release", "review-plan"):
             self.assertIn(needed, known)
             self.assertIn(f"<omi-squad> {needed}", body)
         for used in re.findall(r"<omi-squad> ([a-z-]+)", body):

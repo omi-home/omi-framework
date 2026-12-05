@@ -50,6 +50,7 @@ Section `squad` of `<workspace>/.omi/omi-setting.json`; every key is optional:
 | `run <KEY>... \| --wave [--profile --model --effort]` | dispatch → gate → review (high risk) → merge queue for each task, in parallel, until each reaches a stop; then sync the host repos and stop the slots if nothing else runs |
 | `fix <KEY> <file>` | resume the task's engineer session with the file (an answer or findings to fix), then continue from the gate |
 | `review-plan <plan>` | one quick review of the finished plan's whole diff since `init` |
+| `release <repo>` / `release finish <repo>` | full suite, version, CHANGELOG, push develop, PR develop → main (needs `gh`); after the user merges it on GitHub: tag main, sync develop, close the milestone |
 | `status` | every started task with stage, slot, attempts, tokens and cost; totals; Docker resources; kept work |
 | `up` / `down` | build the image if needed and start the slots / remove slots and their volumes |
 | `clean [--all]` | remove everything labelled for this workspace in Docker (`--all`: images and build cache too) |

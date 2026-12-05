@@ -63,6 +63,13 @@ When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the
 Filter it with `review-feedback`; findings you accept become `bug` items
 (`omi_board.py add bug ...`) and run like any task. Then tell the user.
 
+## Release (only when the user says so)
+
+`<omi-squad> release <repo>` (needs `gh` logged in, no task in flight): full suite, version from
+Conventional Commits, `CHANGELOG.md`, push `develop`, PR `develop → main`, milestone. Then stop:
+**the user merges the PR on GitHub.** After that, `<omi-squad> release finish <repo>` tags `main`,
+syncs `develop` and closes the milestone. Never merge the PR yourself.
+
 ## Watching and cleaning
 
 - `<omi-squad> status`: every task with stage, slot, attempts, tokens and cost; totals; Docker

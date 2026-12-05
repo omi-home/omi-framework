@@ -11,7 +11,7 @@ from pathlib import Path
 
 import shutil
 
-from . import config, docker, hub, packet, pipeline, runs, workspace
+from . import config, docker, hub, packet, pipeline, release, runs, workspace
 from .board import Board
 from .config import ConfigError, InfraError, SquadError
 
@@ -139,6 +139,20 @@ def _cmd_review_plan(args, root):
     return data, text if data else "no findings", code
 
 
+def _cmd_release(args, root):
+    sq, board = config.load(root), Board(root)
+    if args.first == "finish":
+        if not args.repo:
+            raise SquadError("release finish needs the repo path, e.g. sandbox/api")
+        data = release.finish(sq, board, args.repo)
+        return data, f"{args.repo} {data['version']}: tagged on main, develop synced, milestone closed"
+    if args.repo:
+        raise SquadError("usage: release <repo> | release finish <repo>")
+    data = release.start(sq, board, args.first)
+    return data, (f"{args.first} {data['version']}: PR #{data['pr']} open; merge it on GitHub, then "
+                  f"'omi_squad.py release finish {args.first}'")
+
+
 def _cmd_gate(args, root):
     ok, text = pipeline.gate(config.load(root), Board(root), args.key)
     return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), \
@@ -179,6 +193,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("key"); p.add_argument("file")
     command("review-plan", _cmd_review_plan, "one quick review of a finished plan's whole diff (background)") \
         .add_argument("plan")
+    p = command("release", _cmd_release, "release <repo>: version, CHANGELOG, PR develop -> main; "
+                                         "release finish <repo>: after the user merged it, tag and sync")
+    p.add_argument("first", metavar="repo|finish"); p.add_argument("repo", nargs="?")
     command("gate", _cmd_gate, "run the gate on a task branch (recovery, debugging)").add_argument("key")
     command("merge", _cmd_merge, "merge every queued task (recovery)")
     command("collect", _cmd_collect, "record an item's finished agent runs and read its report (recovery)") \
