@@ -31,6 +31,15 @@ class PipelineBase(unittest.TestCase):
     def kinds(self, stops):
         return [(s.key, s.kind) for s in stops]
 
+    def _infra_at_gate(self, key="OMI-2"):
+        def broken(sq, board, key):
+            board.move_stage(key, "gate")
+            raise InfraError("slot gone")
+
+        with mock.patch.object(pipeline, "gate", broken):
+            self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, [key])), [(key, "infra")])
+        self.assertEqual(self.board.show(key)["stage"], "gate")
+
 
 class LowRisk(PipelineBase):
     def test_low_risk_task_merges(self):
@@ -77,15 +86,6 @@ class LowRisk(PipelineBase):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertIn("extra.go", captured["text"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
-
-    def _infra_at_gate(self):
-        def broken(sq, board, key):
-            board.move_stage(key, "gate")
-            raise InfraError("slot gone")
-
-        with mock.patch.object(pipeline, "gate", broken):
-            self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "infra")])
-        self.assertEqual(self.board.show("OMI-2")["stage"], "gate")
 
     def test_manual_gate_after_infra_continues_to_merge(self):
         # Catches: a passing `gate` leaving the item in stage gate, which no command resumes (OMI-8).
@@ -210,6 +210,15 @@ class HighRisk(PipelineBase):
         self.assertIn("--resume", reviews[1])
         self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["attempts"], 1)   # review fixes count
 
+
+    def test_manual_gate_after_infra_reviews_then_merges(self):
+        # Catches: a passing manual gate skipping the review of a high-risk item.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self._infra_at_gate("OMI-3")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        self.assertIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
 
     def test_previous_findings_are_not_new(self):
         # Catches: a re-review that lists its old findings as fixed stopping as `findings` forever (OMI-17).
