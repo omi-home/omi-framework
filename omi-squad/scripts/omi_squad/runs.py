@@ -18,7 +18,7 @@ from .hub import hub_path
 STATUSES = ("DONE", "BLOCKED", "NEEDS_DECISION")
 TEMPLATES = PLUGIN_DIR / "templates"
 EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None, "base_sha": None,
-               "gated_sha": None, "reviewed_sha": None, "recorded": []}
+               "gated_sha": None, "reviewed_sha": None}
 
 
 @dataclass
