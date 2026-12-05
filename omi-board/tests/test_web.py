@@ -179,6 +179,24 @@ class Web(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.get("/api/board")[0], 200)
 
+    def test_shutdown_closes_open_streams(self):
+        # Catches: a stream thread outliving the server and keeping its board connection (and file handle) open.
+        opened, real = [], web.open_readonly
+
+        def spy(root):
+            conn = real(root)
+            opened.append(conn)
+            return conn
+        with mock.patch.object(web, "open_readonly", spy):
+            _, next_event = self.events()
+            next_event()
+        self.assertTrue(opened)
+        self.server.shutdown()
+        self.server.server_close()   # joins the stream threads
+        for conn in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+
     def test_port_fallback(self):
         # Catches: a busy port failing instead of moving to the next one.
         with socket.socket() as held:

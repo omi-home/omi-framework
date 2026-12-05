@@ -5,6 +5,7 @@ Binds 127.0.0.1 only; GET only. Every request opens its own read-only connection
 import json
 import os
 import sqlite3
+import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,10 +25,24 @@ GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 
 class _Server(ThreadingHTTPServer):
-    daemon_threads = True
+    # Non-daemon threads that server_close() joins: it first sets `stopping`, so every SSE loop ends and closes its connection.
+    daemon_threads = False
+    block_on_close = True
     # On Windows SO_REUSEADDR lets a second server bind a port another one holds, which defeats the fallback;
     # elsewhere it only allows binding a port still in TIME_WAIT, so a restart keeps 8765.
     allow_reuse_address = os.name != "nt"
+
+    def __init__(self, *args, **kwargs):
+        self.stopping = threading.Event()
+        super().__init__(*args, **kwargs)
+
+    def shutdown(self):
+        self.stopping.set()
+        super().shutdown()
+
+    def server_close(self):
+        self.stopping.set()
+        super().server_close()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -119,8 +134,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             self._push(first)
             last = time.monotonic()
-            while True:
-                time.sleep(POLL_SECONDS)
+            while not self.server.stopping.wait(POLL_SECONDS):
                 try:
                     now_version = conn.execute("PRAGMA data_version").fetchone()[0]
                     if now_version != version:
