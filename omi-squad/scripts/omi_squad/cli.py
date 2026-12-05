@@ -154,12 +154,15 @@ def _cmd_release(args, root):
 
 
 def _cmd_gate(args, root):
-    """Recovery: gate the branch; when it passes, go on with review and merge like `run`."""
+    """Recovery: gate the branch; when it passes and the item was stuck at the gate, go on like `run`."""
     sq, board = config.load(root), Board(root)
+    item = board.show(args.key)
+    stuck = item["stage"] == "gate" and item["status"] != "blocked"   # read before gate() moves the stage
     ok, text = pipeline.gate(sq, board, args.key)
-    if ok:
+    if ok and stuck:
         return _stops_out(pipeline.run(sq, board, [args.key], start="review"))
-    return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate FAIL\n{text}".strip(), EXIT_NEEDS_MAIN
+    return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), \
+        0 if ok else EXIT_NEEDS_MAIN
 
 
 def _cmd_merge(args, root):

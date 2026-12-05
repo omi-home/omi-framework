@@ -95,6 +95,14 @@ class LowRisk(PipelineBase):
         self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
         self.assertEqual(len(self.fake.harness_argvs()), 1)   # no second dispatch
 
+    def test_manual_gate_on_blocked_item_does_not_merge(self):
+        # Catches: `gate` merging an item that waits for main's answer.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+
     def test_manual_gate_fail_still_reports(self):
         self._infra_at_gate()
         self.fake.verify_plan.write_text("1")
