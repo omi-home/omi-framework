@@ -105,6 +105,10 @@ class Web(unittest.TestCase):
             self.assertEqual(status, 404, path)
             self.assertNotIn("def ", body, path)
 
+    def test_nul_path_is_404(self):
+        # Catches: an embedded NUL byte raising ValueError in Path.resolve (traceback, dropped connection).
+        self.assertEqual(self.get("/%00")[0], 404)
+
     def test_post_refused(self):
         # Catches: a write method accepted (or answered 501) on a read-only page.
         self.assertEqual(self.get("/api/board", method="POST")[0], 405)

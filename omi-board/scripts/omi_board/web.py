@@ -88,8 +88,12 @@ class _Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def _static(self, path):
-        target = (WEB / (path.lstrip("/") or "index.html")).resolve()
-        if target.parent != WEB or not target.is_file() or target.suffix not in TYPES:
+        try:
+            target = (WEB / (path.lstrip("/") or "index.html")).resolve()
+            found = target.parent == WEB and target.is_file() and target.suffix in TYPES
+        except ValueError:   # an embedded NUL byte (GET /%00)
+            found = False
+        if not found:
             self._send(404, b"not found", "text/plain; charset=utf-8")
             return
         self._send(200, target.read_bytes(), f"{TYPES[target.suffix]}; charset=utf-8")
