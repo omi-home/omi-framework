@@ -142,6 +142,16 @@ class Web(unittest.TestCase):
         self.assertGreaterEqual(len(calls), 2)
         self.assertEqual(self.status_of(snap), "done")
 
+    def test_sse_busy_at_start_is_503(self):
+        # Catches: a failed first read sent after the 200 stream headers, giving a second status line in the stream.
+        def busy(conn):
+            raise sqlite3.OperationalError("database is locked")
+        with mock.patch.object(web, "snapshot", busy):
+            status, resp, body = self.get("/api/events")
+        self.assertEqual(status, 503)
+        self.assertIn("application/json", resp.getheader("Content-Type"))
+        self.assertIn("error", json.loads(body))
+
     def test_client_disconnect_keeps_server(self):
         # Catches: a closed tab killing the server or leaving it unable to answer.
         conn, next_event = self.events()

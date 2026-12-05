@@ -97,12 +97,20 @@ class _Handler(BaseHTTPRequestHandler):
     def _events(self):
         conn = open_readonly(self.server.root)
         try:
+            version = conn.execute("PRAGMA data_version").fetchone()[0]   # read before the headers: a busy board
+            first = snapshot(conn)                                          # still gets do_GET's 503 JSON
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            version = conn.execute("PRAGMA data_version").fetchone()[0]
-            self._push(snapshot(conn))
+            self._stream(conn, version, first)
+        finally:
+            conn.close()
+
+    def _stream(self, conn, version, first):
+        """Headers are out: from here an error ends the stream instead of writing a second status line."""
+        try:
+            self._push(first)
             last = time.monotonic()
             while True:
                 time.sleep(POLL_SECONDS)
@@ -117,10 +125,8 @@ class _Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()
                     last = time.monotonic()
-        except GONE:
+        except (*GONE, sqlite3.Error, BoardError):
             pass
-        finally:
-            conn.close()
 
     def _push(self, data):
         self.wfile.write(f"event: board\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8"))
