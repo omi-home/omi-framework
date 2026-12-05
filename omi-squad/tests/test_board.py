@@ -1,0 +1,102 @@
+"""Board client: real omi-board CLI from the dev sibling, one subprocess per call."""
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from helpers import PLUGIN, make_root
+from omi_squad import board as board_mod
+from omi_squad.board import Board
+from omi_squad.config import ConfigError, InfraError, SquadError
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
+
+
+class BoardClient(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self._tmp.name) / "ws")
+        self.board = Board(self.root, SCRIPT)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_round_trip(self):
+        self.assertEqual(self.board.call("add", "task", "T1")["key"], "OMI-1")
+        self.assertEqual(self.board.show("OMI-1")["status"], "todo")
+        self.board.move_stage("OMI-1", "running")
+        self.assertEqual(self.board.show("OMI-1")["status"], "in_progress")
+        self.board.assign("OMI-1", "eng-1")
+        self.assertEqual(self.board.show("OMI-1")["assignee"], "eng-1")
+        events = self.board.call("history", "OMI-1")
+        self.assertTrue(events and all(e["actor"] == "squad" for e in events))
+
+    def test_user_error_is_squad_error(self):
+        # Catches: a board error swallowed, or turned into a traceback instead of one readable line.
+        with self.assertRaises(SquadError) as ctx:
+            self.board.show("OMI-99")
+        self.assertTrue(str(ctx.exception).startswith("omi-board:"), str(ctx.exception))
+
+    def test_config_error_is_config_error(self):
+        (self.root / ".git").mkdir()
+        with self.assertRaises(ConfigError):
+            self.board.show("OMI-1")
+
+    def test_busy_retried(self):
+        # Catches: a background dispatch failing because another process held the write lock for a moment.
+        busy = subprocess.CompletedProcess([], 3, "", "omi-board: database busy, retry")
+        ok = subprocess.CompletedProcess([], 0, '{"key": "OMI-1"}', "")
+        with mock.patch.object(board_mod.subprocess, "run", side_effect=[busy, busy, ok]) as run, \
+                mock.patch.object(board_mod.time, "sleep") as sleep:
+            self.assertEqual(self.board.call("add", "task", "T"), {"key": "OMI-1"})
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_busy_too_long_is_infra(self):
+        busy = subprocess.CompletedProcess([], 3, "", "omi-board: database busy, retry")
+        with mock.patch.object(board_mod.subprocess, "run", return_value=busy), \
+                mock.patch.object(board_mod.time, "sleep"):
+            with self.assertRaises(InfraError):
+                self.board.call("list")
+
+    def test_queue_next_empty_is_none(self):
+        self.assertIsNone(self.board.queue("next"))
+        self.board.call("add", "task", "T1")
+        self.board.queue("add", "OMI-1")
+        self.assertEqual(self.board.queue("next"), {"key": "OMI-1"})
+        self.assertIsNone(self.board.queue("next"))   # OMI-1 is merging: busy
+
+    def test_lock_unlock_and_findings(self):
+        plan = self.root / "docs" / "plans" / "p.md"
+        plan.parent.mkdir(parents=True)
+        shutil.copy(FIXTURES / "plan-two-tasks.md", plan)
+        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.assertEqual(self.board.lock("OMI-2"), ["a.go", "shared.go"])
+        with self.assertRaises(SquadError) as ctx:
+            self.board.lock("OMI-3")
+        self.assertIn("shared.go (OMI-2)", str(ctx.exception))
+        self.board.unlock("OMI-2")
+        self.board.finding("add", "--repo", "sandbox/api", "--file", "a.go", "--line", "3",
+                           "--severity", "nit", "--text", "name")
+        self.assertEqual([f["key"] for f in self.board.finding("match", "OMI-2")], ["F-1"])
+        self.board.agent_run("OMI-2", slot="eng-1", input_tokens=10, cost=0.5)
+        self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["totals"]["cost_usd"], 0.5)
+
+    def test_tasks_of_plan(self):
+        plan = self.root / "docs" / "plans" / "p.md"
+        plan.parent.mkdir(parents=True)
+        shutil.copy(FIXTURES / "plan-two-tasks.md", plan)
+        self.board.call("import-plan", "docs/plans/p.md")
+        self.board.call("add", "task", "unrelated")
+        self.assertEqual([t["key"] for t in self.board.tasks_of_plan("docs/plans/p.md")], ["OMI-2", "OMI-3"])
+
+    def test_default_script_located(self):
+        with mock.patch.dict("os.environ", {"OMI_BOARD_DIR": str(SCRIPT.parent.parent)}):
+            self.assertEqual(Board(self.root).script, SCRIPT)
+
+
+if __name__ == "__main__":
+    unittest.main()

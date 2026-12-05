@@ -1,0 +1,78 @@
+"""omi-board client: every board read and write goes through `omi_board.py ... --json`, never the db file."""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from .config import ConfigError, InfraError, SquadError, locate_plugin
+
+BUSY_RETRIES = 3
+BUSY_WAIT_SECONDS = 2
+
+
+class Board:
+    def __init__(self, root: Path, script: Path | None = None):
+        self.root = Path(root)
+        self.script = Path(script) if script else (
+            locate_plugin("omi-board", self.root, "OMI_BOARD_DIR") / "scripts" / "omi_board.py")
+
+    def call(self, *args: str):
+        argv = [sys.executable, str(self.script), "--root", str(self.root), *map(str, args), "--json",
+                "--actor", "squad"]
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+        for attempt in range(BUSY_RETRIES + 1):
+            result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=env)
+            if result.returncode != 3:
+                break
+            if attempt < BUSY_RETRIES:
+                time.sleep(BUSY_WAIT_SECONDS)
+        message = (result.stderr.strip().splitlines() or [f"omi-board exited {result.returncode}"])[-1]
+        if result.returncode == 0:
+            return json.loads(result.stdout) if result.stdout.strip() else None
+        if result.returncode == 1:
+            raise SquadError(message)
+        if result.returncode == 2:
+            raise ConfigError(message)
+        raise InfraError(message)
+
+    def show(self, key: str) -> dict:
+        return self.call("show", key)
+
+    def tasks_of_plan(self, plan_rel: str) -> list[dict]:
+        link = {"kind": "plan", "target": plan_rel}
+        return [t for t in self.call("list", "--kind", "task") if link in t["links"]]
+
+    def move_stage(self, key: str, stage: str) -> dict:
+        return self.call("move", key, "--stage", stage)
+
+    def move_status(self, key: str, status: str) -> dict:
+        return self.call("move", key, "--status", status)
+
+    def assign(self, key: str, who: str) -> dict:
+        return self.call("assign", key, who)
+
+    def lock(self, key: str) -> list[str]:
+        return self.call("lock", key)["paths"]
+
+    def unlock(self, key: str) -> list[str]:
+        return self.call("unlock", key)["paths"]
+
+    def queue(self, action: str, key: str | None = None):
+        """`queue next` returns None when the queue is empty or another item is merging."""
+        try:
+            return self.call("queue", action, *([key] if key else []))
+        except SquadError as exc:
+            if action == "next" and "merge queue empty or busy" in str(exc):
+                return None
+            raise
+
+    def agent_run(self, key: str, **fields) -> dict:
+        """fields use the CLI flag names with '_' for '-': slot, session, input_tokens, cost, outcome, ..."""
+        flags = [x for name, value in fields.items() if value is not None
+                 for x in (f"--{name.replace('_', '-')}", str(value))]
+        return self.call("agent-run", "add", key, *flags)
+
+    def finding(self, action: str, *args: str):
+        return self.call("finding", action, *args)
