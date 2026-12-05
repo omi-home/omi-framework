@@ -1,0 +1,378 @@
+"""The run/fix pipeline: dispatch -> gate -> review (high risk) -> merge queue, with fix rounds, until a stop point.
+
+A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts go back to the engineer without
+waking main, until maxAttempts. Whichever process pops an item from the merge queue merges it and leaves the
+result in the item's state.json (`merge_result`) for the process that owns the item.
+"""
+import re
+import shutil
+import threading
+import time
+from dataclasses import dataclass
+
+from harness import claudecode
+from . import docker, hub, packet, runs, slots
+from .board import Board
+from .config import InfraError, Squad, SquadError, repo_of
+
+POLL_SECONDS = 10
+ACTIVE = ("running", "fixing", "gate", "review", "merging")
+FINDING = re.compile(r"^[-*]?\s*`?\S+:L\d+(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
+KEEP = ("report.md", "review.md", "summary.md", "state.json")
+
+
+@dataclass
+class Stop:
+    key: str
+    kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync
+    detail: str
+
+
+def needs_main(stop: Stop) -> bool:
+    return stop.kind != "merged"
+
+
+def _slug(path: str) -> str:
+    return path.replace("/", "--") or "root"
+
+
+def _write(sq: Squad, key: str, name: str, text: str) -> str:
+    """A message file in runs/<KEY>/; returns its container path."""
+    (packet.runs_dir(sq.root, key) / name).write_text(text, encoding="utf-8", newline="\n")
+    return f"/runs/{key}/{name}"
+
+
+def _numbered(sq: Squad, key: str, prefix: str) -> str:
+    folder = packet.runs_dir(sq.root, key)
+    n = 1
+    while (folder / f"{prefix}-{n}.md").exists():
+        n += 1
+    return f"{prefix}-{n}.md"
+
+
+def _verify_commands(sq: Squad, repo: str) -> list[tuple[str, str]]:
+    """(app path, command) for every app inside the repo."""
+    return [(app["path"], cmd) for app in sq.apps if repo_of(sq.root, app["path"]) == repo
+            for cmd in app.get("verify", [])]
+
+
+# ---- gate ---------------------------------------------------------------------------------------------------
+
+def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str]:
+    """Scope, each app's verify, omi-check, in the gate slot. Returns (ok, text for the engineer when not ok)."""
+    board.move_stage(key, "gate")
+    item = board.show(key)
+    repo = item["repo"] or ""
+    runs_dir = packet.runs_dir(sq.root, key)
+    slot = slots.claim(sq, board, "gate", key)
+    results = []
+    try:
+        prepared = runs.prepare_slot(sq, slot, repo, key, role=None)
+        scope = runs.job(sq, slot, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                         "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
+        if not scope["ok"]:
+            text = ("The gate refused the change: these files are outside the task's Files list:\n"
+                    + "\n".join(f"- {p}" for p in scope["outside"])
+                    + "\n\nUndo those changes (or move them out of this task) and commit.")
+            results.append("scope: FAIL " + ", ".join(scope["outside"]))
+            return False, text
+        results.append("scope: ok")
+        checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd)
+                  for i, (app, cmd) in enumerate(_verify_commands(sq, repo), start=1)]
+        checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/skills/scripts/omi-check.py --root /ws"))
+        for log, cwd, cmd in checks:
+            done = runs.job(sq, slot, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
+            results.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}\n{done['tail']}")
+            if not done["ok"]:
+                return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
+                               f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit.")
+        state = runs.load_state(sq.root, key)
+        state["gated_sha"] = prepared["head_sha"]
+        runs.save_state(sq.root, key, state)
+        return True, ""
+    finally:
+        slots.release(sq, slot)
+        with (runs_dir / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+            f.write("\n## Gate\n\n" + "\n".join(results) + "\n")
+
+
+# ---- review -------------------------------------------------------------------------------------------------
+
+def review(sq: Squad, board: Board, key: str) -> Stop | None:
+    item = board.show(key)
+    if item["risk"] != "high":
+        return None
+    board.move_stage(key, "review")
+    state = runs.load_state(sq.root, key)
+    folder = packet.runs_dir(sq.root, key)
+    previous = folder / "review.md"
+    again = bool(state["reviewer_session"] and state["reviewed_sha"])
+    if previous.exists():
+        shutil.copy2(previous, folder / "review-previous.md")
+        previous.unlink()
+    diff = (f"git diff {state['reviewed_sha']}..HEAD" if again else f"git diff origin/{sq.base_branch}...HEAD")
+    logs = sorted(p.name for p in folder.glob("gate-*.log"))
+    lines = [f"# Review request: {key} {item['title']}", "",
+             f"Repository: /ws/{item['repo']} (branch task/{key} checked out)",
+             f"Diff to review: `{diff}`" + (" (changes since your last review)" if again else ""),
+             f"Task packet: /runs/{key}/task.md",
+             "Gate logs (tests already ran; do not re-run them): "
+             + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
+    if again:
+        lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open.", ""]
+    lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
+              "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
+    request = _write(sq, key, "review-request.md", "\n".join(lines) + "\n")
+    stop = _run_reviewer(sq, board, key, request, state["reviewer_session"] if again else None)
+    state = runs.load_state(sq.root, key)
+    state["reviewed_sha"] = state["gated_sha"]
+    runs.save_state(sq.root, key, state)
+    return stop
+
+
+def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None) -> Stop | None:
+    """Run (or resume) the reviewer on a request file; a Stop when review.md has findings or is missing."""
+    profile = sq.profiles["reviewer"]
+    argv = (claudecode.resume_cmd(session, request, "reviewer") if session
+            else claudecode.build_cmd(request, "reviewer", profile["model"], profile["effort"]))
+    runs.agent_run(sq, board, key, kind="rev", role="reviewer", argv=argv,
+                   meta={"profile": "reviewer", "harness": profile["harness"], "model": profile["model"],
+                         "effort": profile["effort"]}, finish=False)
+    outcome = runs.collect(sq, board, key)
+    if outcome.kind != "ok":
+        return Stop(key, outcome.kind, outcome.detail)
+    written = packet.runs_dir(sq.root, key) / "review.md"
+    if not written.exists():
+        return Stop(key, "blocked", "reviewer wrote no review.md")
+    if FINDING.search(written.read_text(encoding="utf-8")):
+        return Stop(key, "findings", f"runs/{key}/review.md")
+    return None
+
+
+def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
+    """Spec 6.7 step 7: one quick review of the whole plan's diff, from develop at `init` to develop now."""
+    tasks = board.tasks_of_plan(plan_rel)
+    if not tasks or not tasks[0]["parent"]:
+        raise SquadError(f"{plan_rel}: no imported tasks; import the plan with omi-board first")
+    key, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
+    start = runs.load_state(sq.root, key)["base_sha"]
+    if not start:
+        raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
+    folder = packet.runs_dir(sq.root, key)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "review.md").unlink(missing_ok=True)
+    shutil.copy2(sq.root / plan_rel, folder / "plan.md")   # the plan lives in the workspace, not in the repo
+    request = _write(sq, key, "review-request.md", "\n".join([
+        f"# Plan review: {plan_rel}", "",
+        f"Repository: /ws/{repo}. Review the whole plan's change: `git diff {start}..origin/{sq.base_branch}`.",
+        f"The plan: /runs/{key}/plan.md.",
+        "Every task already passed its gate (tests, scope, omi-check): look for what crosses tasks.", "",
+        f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
+        "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]) + "\n")
+    return _run_reviewer(sq, board, key, request, None)
+
+
+# ---- merge --------------------------------------------------------------------------------------------------
+
+def _set_result(sq: Squad, key: str, kind: str, detail: str) -> None:
+    state = runs.load_state(sq.root, key)
+    state["merge_result"] = {"kind": kind, "detail": detail}
+    runs.save_state(sq.root, key, state)
+
+
+def _cleanup(sq: Squad, board: Board, key: str, repo: str) -> None:
+    """After a merge: gate clone back to develop, sessions' transcripts and the run's temporary files removed."""
+    runs.job(sq, "gate", "slot_job", "reset", "--repo", f"/ws/{repo}", "--base", sq.base_branch,
+             "--delete", f"task/{key}")
+    state = runs.load_state(sq.root, key)
+    for role, slot in (("engineer", "eng-1"), ("reviewer", "rev-1")):
+        if state[f"{role}_session"]:
+            docker.exec_(sq, slot, ["sh", "-c", f"rm -f {claudecode.transcript_glob(state[f'{role}_session'])}"],
+                         check=False)
+    for path in packet.runs_dir(sq.root, key).iterdir():
+        if path.name not in KEEP:
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+
+def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
+    """Rebase on develop, re-gate unless nothing changed, fast-forward develop. Result also goes to state.json."""
+    board.move_stage(key, "merging")
+    item = board.show(key)
+    repo = item["repo"] or ""
+    state = runs.load_state(sq.root, key)
+    slot = slots.claim(sq, board, "gate", key)
+    try:
+        runs.prepare_slot(sq, slot, repo, key, role=None)
+        rebased = runs.job(sq, slot, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                           "--base", sq.base_branch)
+        if not rebased["ok"]:
+            log = docker.exec_(sq, slot, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
+                               workdir=f"/ws/{repo}", check=False).stdout.strip()
+            text = ("Rebasing your branch on the latest develop conflicts in:\n"
+                    + "\n".join(f"- {p}" for p in rebased["conflicts"])
+                    + f"\n\nNew commits on develop since your branch started:\n```\n{log or '(see git log)'}\n```\n\n"
+                    f"Fetch, rebase task/{key} on origin/{sq.base_branch}, resolve the conflicts and commit.")
+            board.queue("done", key)
+            _set_result(sq, key, "conflict", text)
+            return None
+    finally:
+        slots.release(sq, slot)
+    if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
+        ok, text = gate(sq, board, key)
+        board.move_stage(key, "merging")
+        if not ok:
+            board.queue("done", key)
+            _set_result(sq, key, "gate_fail", text)
+            return None
+    slot = slots.claim(sq, board, "gate", key)
+    try:
+        done = runs.job(sq, slot, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                        "--base", sq.base_branch)
+        if not done["ok"]:
+            board.queue("requeue", key)   # develop moved since the rebase: try again from the end of the queue
+            return None
+        board.queue("done", key)
+        board.unlock(key)
+        board.finding("resolve", "--item", key)
+        board.move_stage(key, "done")
+        _cleanup(sq, board, key, repo)
+    finally:
+        slots.release(sq, slot)
+    _set_result(sq, key, "merged", done["develop_sha"])
+    return Stop(key, "merged", done["develop_sha"])
+
+
+def drain_queue(sq: Squad, board: Board) -> list[Stop]:
+    stops = []
+    while (popped := board.queue("next")) is not None:
+        key = popped["key"]
+        try:
+            stop = merge_one(sq, board, key)
+        except (InfraError, SquadError) as exc:
+            board.queue("done", key)   # never leave the queue blocked behind a broken item
+            _set_result(sq, key, "infra", str(exc))
+            stop = Stop(key, "infra", str(exc))
+        if stop:
+            stops.append(stop)
+    return stops
+
+
+def _merge(sq: Squad, board: Board, key: str) -> dict:
+    """Queue the item, help drain the queue, and wait until the item's merge result appears."""
+    state = runs.load_state(sq.root, key)
+    state.pop("merge_result", None)
+    runs.save_state(sq.root, key, state)
+    board.queue("add", key)
+    while True:
+        drain_queue(sq, board)
+        result = runs.load_state(sq.root, key).get("merge_result")
+        if result:
+            return result
+        time.sleep(POLL_SECONDS)
+
+
+# ---- fix rounds and the pipeline ----------------------------------------------------------------------------
+
+def _outcome_stop(key: str, outcome: runs.Outcome) -> Stop | None:
+    return None if outcome.kind == "ok" else Stop(key, outcome.kind, outcome.detail)
+
+
+def fix_round(sq: Squad, board: Board, key: str, message_file: str, count: bool = True) -> Stop | None:
+    state = runs.load_state(sq.root, key)
+    if count:
+        state["attempts"] += 1
+        runs.save_state(sq.root, key, state)
+        if state["attempts"] > sq.max_attempts:
+            board.move_status(key, "blocked")
+            board.finding("release", "--item", key)
+            return Stop(key, "max_attempts", f"attempts {state['attempts'] - 1}/{sq.max_attempts}")
+    board.move_stage(key, "fixing")
+    return _outcome_stop(key, runs.resume(sq, board, key, message_file))
+
+
+def _stop(sq: Squad, key: str, stop: Stop) -> Stop:
+    state = runs.load_state(sq.root, key)
+    state["last_stop"] = stop.kind
+    runs.save_state(sq.root, key, state)
+    return stop
+
+
+def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile: str | None = None,
+             model: str | None = None, effort: str | None = None, message_file: str | None = None) -> Stop:
+    if start == "fix":
+        # Answering a question is not a failed round; fixing findings is.
+        counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
+        stop = fix_round(sq, board, key, message_file, count=counted)
+    else:
+        item = board.show(key)
+        profile = profile or ("engineer-deep" if item["risk"] == "high" else "engineer")
+        stop = _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort))
+    if stop:
+        return _stop(sq, key, stop)
+    while True:
+        ok, text = gate(sq, board, key)
+        if not ok:
+            stop = fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "gate-fail"), text))
+            if stop:
+                return _stop(sq, key, stop)
+            continue
+        stop = review(sq, board, key)
+        if stop:
+            return _stop(sq, key, stop)
+        result = _merge(sq, board, key)
+        if result["kind"] in ("merged", "infra"):
+            return _stop(sq, key, Stop(key, result["kind"], result["detail"]))
+        stop = fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "conflict"), result["detail"]))
+        if stop:
+            return _stop(sq, key, stop)
+
+
+def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
+    try:
+        return pipeline(sq, board, key, **opts)
+    except InfraError as exc:
+        return Stop(key, "infra", str(exc))
+    except SquadError as exc:
+        return Stop(key, "refused", str(exc))
+
+
+def run(sq: Squad, board: Board, keys: list[str], **opts) -> list[Stop]:
+    """One pipeline per key in parallel; returns when every one has stopped. Then sync and down if idle."""
+    docker.up(sq)
+    stops: dict[str, Stop] = {}
+    threads = [threading.Thread(target=lambda k=k: stops.__setitem__(k, _safe(sq, board, k, opts))) for k in keys]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return _finish(sq, board, [stops[k] for k in keys])
+
+
+def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
+    docker.up(sq)
+    try:
+        stop = review_plan(sq, board, plan_rel)
+    except InfraError as exc:
+        stop = Stop(plan_rel, "infra", str(exc))
+    return _finish(sq, board, [stop] if stop else [])
+
+
+def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
+    """When nothing runs any more: sync every host repo, then down (keeping sessions a waiting task needs)."""
+    tasks = [i for i in board.call("list") if i["kind"] != "feature"]
+    waiting = [i for i in tasks if _waits_for_main(sq, i)]
+    if not any(i["stage"] in ACTIVE and i not in waiting for i in tasks):
+        for repo in hub.repos(sq):
+            try:
+                hub.sync(sq, repo)
+            except SquadError as exc:
+                result.append(Stop(repo, "sync", str(exc)))
+        docker.down(sq, keep_volumes=bool(waiting))   # a waiting task still needs its session
+    return result
+
+
+def _waits_for_main(sq: Squad, item: dict) -> bool:
+    """Blocked, or stopped at review findings: not running, but its sessions must survive."""
+    if item["status"] == "blocked":
+        return True
+    return item["stage"] == "review" and runs.load_state(sq.root, item["key"]).get("last_stop") == "findings"

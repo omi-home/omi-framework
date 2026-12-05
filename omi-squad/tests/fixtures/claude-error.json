@@ -1,0 +1,1 @@
+{"type": "result", "subtype": "error_max_turns", "is_error": true, "duration_ms": 61000, "num_turns": 40, "session_id": "s-2", "total_cost_usd": 0.9, "usage": {"input_tokens": 100, "cache_creation_input_tokens": 2000, "cache_read_input_tokens": 300000, "output_tokens": 4000}}

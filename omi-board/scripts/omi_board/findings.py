@@ -7,7 +7,7 @@ from .items import get_item, log_event
 from .store import BoardError, update_row
 
 SEVERITIES = ("bug", "risk", "nit", "q")
-_QUICK = re.compile(r"^[-*]?\s*`?(?:(?P<file>[^\s:`]+):)?L(?P<a>\d+)(?:-(?P<b>\d+))?: "
+_QUICK = re.compile(r"^[-*]?\s*`?(?:(?P<file>[^\s:`]+):)?L(?P<a>\d+)(?:-L?(?P<b>\d+))?: "
                     r"(?:🔴 |🟡 |🔵 |❓ )?(?P<sev>bug|risk|nit|q): (?P<text>.+?)`?$")
 
 

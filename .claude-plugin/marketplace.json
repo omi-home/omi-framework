@@ -3,7 +3,7 @@
   "owner": {
     "name": "omi-home"
   },
-  "description": "Local marketplace for omi-framework: omi-skills (one skill per job) and omi-board (the workspace task store).",
+  "description": "Local marketplace for omi-framework: omi-skills (one skill per job), omi-board (the workspace task store) and omi-squad (runs a plan's tasks with agents in Docker).",
   "plugins": [
     {
       "name": "omi-skills",
@@ -14,6 +14,11 @@
       "name": "omi-board",
       "source": "./omi-board",
       "description": "The workspace task store: items, milestones, plan import, file locks, merge queue, agent runs and findings in SQLite, behind a CLI with --json."
+    },
+    {
+      "name": "omi-squad",
+      "source": "./omi-squad",
+      "description": "Run an approved plan's tasks with Claude Code engineers and a reviewer in Docker: gate, review and merge into develop, tracked in omi-board."
     }
   ]
 }

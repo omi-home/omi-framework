@@ -1,0 +1,230 @@
+"""omi-squad CLI: commands map to feature modules; errors become one stderr line and an exit code.
+
+Exit codes: 0 done, 1 user error, 2 root/config error, 3 infrastructure error, 10 stopped where main must decide.
+Each handler gets (args, root) and returns (json data, text).
+"""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+import shutil
+
+from . import config, docker, hub, packet, pipeline, release, runs, workspace
+from .board import Board
+from .config import ConfigError, InfraError, SquadError
+
+EXIT_NEEDS_MAIN = 10
+
+
+class _Parser(argparse.ArgumentParser):
+    """Usage errors are user errors: exit 1 with one line."""
+
+    def error(self, message):
+        raise SquadError(message)
+
+
+def check_root(root: Path) -> None:
+    root = Path(root)
+    if not root.is_dir():
+        raise ConfigError(f"{root} is not a folder")
+    if (root / ".git").exists():
+        raise ConfigError(f"{root} is a git repository root; run it in the workspace folder that holds it")
+
+
+# ---- handlers ---------------------------------------------------------------------------------------------
+
+def _cmd_up(args, root):
+    started = docker.up(config.load(root))
+    return {"started": started}, f"started {', '.join(started)}" if started else "all slots already running"
+
+
+def _cmd_down(args, root):
+    docker.down(config.load(root))
+    return {"down": True}, "slots and volumes removed"
+
+
+def _cmd_clean(args, root):
+    sq = config.load(root)
+    removed = docker.clean(sq, args.all)
+    kept = workspace.status(sq, Board(root))["kept"]
+    text = "\n".join(removed + [f"kept {k['key']}: {k['reason']}" for k in kept]) or "nothing to remove"
+    return {"removed": removed, "kept": kept}, text
+
+
+def _cmd_setup(args, root):
+    changed = workspace.setup(root)
+    return {"changed": changed}, "\n".join(changed) or "already set up"
+
+
+def _cmd_status(args, root):
+    data = workspace.status(config.load(root), Board(root))
+    return data, workspace.status_text(data)
+
+
+def _cmd_init(args, root):
+    data = hub.init(config.load(root), Board(root), Path(args.plan).as_posix())
+    return data, f"repos {', '.join(data['repos'])}; ready {', '.join(data['ready']) or '-'}"
+
+
+def _cmd_next(args, root):
+    data = hub.next_tasks(config.load(root), Board(root))
+    return data, "\n".join(f"{t['key']}  {t['profile']}  {t['title']}" for t in data) or "(nothing ready)"
+
+
+def _cmd_sync(args, root):
+    sq = config.load(root)
+    data = {repo: hub.sync(sq, repo) for repo in ([args.repo] if args.repo else hub.repos(sq))}
+    return data, "\n".join(f"{repo} develop at {sha[:10]}" for repo, sha in data.items())
+
+
+OUTCOME_EXIT = {"ok": 0, "merged": 0, "infra": 3}
+
+
+def _outcome_out(key, kind, detail):
+    """One stop line; exit 0 when nothing needs main, 3 for infrastructure, 10 when main must decide."""
+    text = f"{key} {kind}" + (f": {detail}" if detail else "")
+    return {"key": key, "kind": kind, "detail": detail}, text, OUTCOME_EXIT.get(kind, EXIT_NEEDS_MAIN)
+
+
+def _cmd_collect(args, root):
+    outcome = runs.collect(config.load(root), Board(root), args.key)
+    return _outcome_out(args.key, outcome.kind, outcome.detail)
+
+
+def _stops_out(stops):
+    """One line per stop; exit 3 if any infrastructure stop, else 10 if main must decide, else 0."""
+    data = [{"key": s.key, "kind": s.kind, "detail": s.detail} for s in stops]
+    text = "\n".join(f"{s.key} {s.kind}" + (f": {s.detail}" if s.detail else "") for s in stops)
+    code = 3 if any(s.kind == "infra" for s in stops) else EXIT_NEEDS_MAIN if any(map(pipeline.needs_main, stops)) else 0
+    return data, text or "(nothing to run)", code
+
+
+def _cmd_run(args, root):
+    sq, board = config.load(root), Board(root)
+    if args.wave:
+        keys = [t["key"] for t in hub.next_tasks(sq, board)][:sq.max_parallel]
+    elif args.keys:
+        keys = args.keys
+    else:
+        raise SquadError("run needs item keys or --wave")
+    if args.profile and args.profile not in sq.profiles:
+        raise SquadError(f"unknown profile '{args.profile}'; known: {', '.join(sq.profiles)}")
+    if not keys:
+        return [], "(nothing ready)", 0
+    return _stops_out(pipeline.run(sq, board, keys, profile=args.profile, model=args.model, effort=args.effort))
+
+
+def _cmd_fix(args, root):
+    sq, board = config.load(root), Board(root)
+    source = Path(args.file)
+    source = source if source.is_absolute() or source.exists() else root / source
+    if not source.is_file():
+        raise SquadError(f"{args.file}: no such file")
+    folder = packet.runs_dir(root, args.key)
+    folder.mkdir(parents=True, exist_ok=True)
+    if source.resolve().parent != folder.resolve():
+        n = 1
+        while (folder / f"fix-{n}.md").exists():
+            n += 1
+        target = folder / f"fix-{n}.md"
+        shutil.copy2(source, target)
+        source = target
+    return _stops_out(pipeline.run(sq, board, [args.key], start="fix", message_file=f"/runs/{args.key}/{source.name}"))
+
+
+def _cmd_review_plan(args, root):
+    data, text, code = _stops_out(pipeline.run_plan_review(config.load(root), Board(root), Path(args.plan).as_posix()))
+    return data, text if data else "no findings", code
+
+
+def _cmd_release(args, root):
+    sq, board = config.load(root), Board(root)
+    if args.first == "finish":
+        if not args.repo:
+            raise SquadError("release finish needs the repo path, e.g. sandbox/api")
+        data = release.finish(sq, board, args.repo)
+        return data, f"{args.repo} {data['version']}: tagged on main, develop synced, milestone closed"
+    if args.repo:
+        raise SquadError("usage: release <repo> | release finish <repo>")
+    data = release.start(sq, board, args.first)
+    return data, (f"{args.first} {data['version']}: PR #{data['pr']} open; merge it on GitHub, then "
+                  f"'omi_squad.py release finish {args.first}'")
+
+
+def _cmd_gate(args, root):
+    ok, text = pipeline.gate(config.load(root), Board(root), args.key)
+    return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), \
+        0 if ok else EXIT_NEEDS_MAIN
+
+
+def _cmd_merge(args, root):
+    return _stops_out(pipeline.drain_queue(config.load(root), Board(root)))
+
+
+# ---- parser -----------------------------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = _Parser(prog="omi_squad.py", description="omi-squad: run an approved plan's tasks in Docker slots")
+    parser.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(),
+                        help="workspace folder (default CLAUDE_PROJECT_DIR, else cwd)")
+    sub = parser.add_subparsers(dest="command")
+    common = _Parser(add_help=False)
+    common.add_argument("--json", action="store_true", help="print JSON on stdout")
+
+    def command(name, run, help_text):
+        p = sub.add_parser(name, parents=[common], help=help_text)
+        p.set_defaults(run=run)
+        return p
+
+    command("setup", _cmd_setup, "main's role file, main's skill deny list, squad defaults (never overwrites)")
+    command("status", _cmd_status, "tasks with stage, attempts, tokens and cost; Docker resources; kept work")
+    command("up", _cmd_up, "build the image if needed and start the slots")
+    command("init", _cmd_init, "check Docker and git, push develop to the hub, mark the plan's tasks ready") \
+        .add_argument("plan", help="plan path relative to the workspace, as imported into the board")
+    command("next", _cmd_next, "list tasks ready to run, with the suggested profile")
+    command("sync", _cmd_sync, "fast-forward the host repo's develop from the hub").add_argument("repo", nargs="?")
+    p = command("run", _cmd_run, "run tasks through dispatch, gate, review and merge until each stops (background)")
+    p.add_argument("keys", nargs="*")
+    p.add_argument("--wave", action="store_true", help="every ready task, up to maxParallel")
+    p.add_argument("--profile"); p.add_argument("--model"); p.add_argument("--effort")
+    p = command("fix", _cmd_fix, "resume the task's engineer with a message file, then gate, review, merge")
+    p.add_argument("key"); p.add_argument("file")
+    command("review-plan", _cmd_review_plan, "one quick review of a finished plan's whole diff (background)") \
+        .add_argument("plan")
+    p = command("release", _cmd_release, "release <repo>: version, CHANGELOG, PR develop -> main; "
+                                         "release finish <repo>: after the user merged it, tag and sync")
+    p.add_argument("first", metavar="repo|finish"); p.add_argument("repo", nargs="?")
+    command("gate", _cmd_gate, "run the gate on a task branch (recovery, debugging)").add_argument("key")
+    command("merge", _cmd_merge, "merge every queued task (recovery)")
+    command("collect", _cmd_collect, "record an item's finished agent runs and read its report (recovery)") \
+        .add_argument("key")
+    command("down", _cmd_down, "remove the slots and their volumes")
+    command("clean", _cmd_clean, "remove everything the squad left in Docker (--all: images and build cache too)") \
+        .add_argument("--all", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = build_parser().parse_args(argv)
+        root = Path(args.root)
+        check_root(root)
+        if args.command is None:
+            raise SquadError("no command; see --help")
+        data, text, *code = args.run(args, root)   # a handler may add its own exit code (stop points)
+    except SquadError as exc:
+        print(f"omi-squad: {exc}", file=sys.stderr)
+        return 1
+    except ConfigError as exc:
+        print(f"omi-squad: {exc}", file=sys.stderr)
+        return 2
+    except InfraError as exc:
+        print(str(exc) if str(exc) == docker.DAEMON_DOWN else f"omi-squad: {exc}", file=sys.stderr)
+        return 3
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    elif text:
+        print(text)
+    return code[0] if code else 0

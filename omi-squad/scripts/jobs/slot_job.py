@@ -1,0 +1,64 @@
+"""Engineer/reviewer slot git work: prepare a task branch, push what the agent did, reset the slot.
+
+python3 slot_job.py prepare --repo DIR --hub HUB.git --branch task/KEY [--base develop]
+python3 slot_job.py finish  --repo DIR --branch task/KEY --message MSG [--base develop]
+python3 slot_job.py reset   --repo DIR [--base develop] [--delete task/KEY]
+"""
+import argparse
+import sys
+from pathlib import Path
+
+from jobkit import git, lines, ok, run
+
+
+def prepare(args) -> dict:
+    repo = Path(args.repo)
+    if not (repo / ".git").exists():
+        repo.parent.mkdir(parents=True, exist_ok=True)
+        git(repo.parent, "clone", "-q", str(args.hub), repo.name)
+    else:
+        git(repo, "fetch", "-q", "--prune", "origin")
+    remote = f"origin/{args.branch}"
+    created = not ok(repo, "rev-parse", "--verify", "-q", remote)
+    git(repo, "checkout", "-q", "-B", args.branch, f"origin/{args.base}" if created else remote)
+    return {"branch": args.branch, "base_sha": git(repo, "rev-parse", f"origin/{args.base}"),
+            "head_sha": git(repo, "rev-parse", "HEAD"), "created": created}
+
+
+def finish(args) -> dict:
+    repo = args.repo
+    git(repo, "add", "-A")
+    leftovers = not ok(repo, "diff", "--cached", "--quiet")
+    if leftovers:
+        git(repo, "commit", "-q", "-m", args.message)
+    git(repo, "push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{args.branch}")
+    git(repo, "fetch", "-q", "origin")
+    return {"head_sha": git(repo, "rev-parse", "HEAD"), "committed_leftovers": leftovers,
+            "files": lines(git(repo, "diff", "--name-only", f"origin/{args.base}...HEAD"))}
+
+
+def reset(args) -> dict:
+    repo = args.repo
+    git(repo, "fetch", "-q", "--prune", "origin")
+    git(repo, "checkout", "-q", "-f", "-B", args.base, f"origin/{args.base}")
+    git(repo, "reset", "-q", "--hard", f"origin/{args.base}")
+    git(repo, "clean", "-q", "-fdx")
+    if args.delete:
+        git(repo, "branch", "-q", "-D", args.delete, check=False)
+    return {}
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="slot_job.py")
+    p.add_argument("command", choices=("prepare", "finish", "reset"))
+    p.add_argument("--repo", required=True)
+    p.add_argument("--hub")
+    p.add_argument("--branch")
+    p.add_argument("--base", default="develop")
+    p.add_argument("--message", default="chore: leftovers")
+    p.add_argument("--delete")
+    return p
+
+
+if __name__ == "__main__":
+    sys.exit(run({"prepare": prepare, "finish": finish, "reset": reset}, parser()))

@@ -1,0 +1,79 @@
+# omi-squad
+
+Runs the tasks of an approved plan with Claude Code agents in Docker: each engineer works in its own container on a `task/<KEY>` branch, a gate checks scope, tests and omi-check, a reviewer reads high-risk diffs, and a merge queue fast-forwards `develop` one task at a time. The main Claude session is woken only when it has to decide. State lives in omi-board; `omi_squad.py` only calls its CLI.
+
+## Install (project scope)
+
+Run in the workspace folder that holds your repos, never in a repo root:
+
+```bash
+claude plugin marketplace add omi-home/omi-framework
+claude plugin install omi-squad@omi-framework --scope project
+```
+
+Requires:
+- Python 3.11+ (stdlib only), git, and omi-skills plus omi-board installed in the same workspace.
+- Docker Desktop running. When it is off, commands stop with a clear message; there is no host runner.
+- The environment variable `CLAUDE_CODE_OAUTH_TOKEN` (run `claude setup-token`, then `setx CLAUDE_CODE_OAUTH_TOKEN <token>` and open a new terminal). It is passed to containers by name only and is never written to a file.
+- Every code repo the squad works on is a git repo with a `develop` branch.
+
+## Configuration
+
+Section `squad` of `<workspace>/.omi/omi-setting.json`; every key is optional:
+
+```json
+"squad": {
+  "runner": "docker",
+  "baseBranch": "develop",
+  "maxParallel": 2,
+  "maxAttempts": 2,
+  "harnesses": {"claudecode": {"auth": "subscription"}},
+  "profiles": {
+    "engineer":      {"harness": "claudecode", "role": "engineer", "model": "sonnet", "effort": "medium"},
+    "engineer-deep": {"harness": "claudecode", "role": "engineer", "model": "opus",   "effort": "high"},
+    "reviewer":      {"harness": "claudecode", "role": "reviewer", "model": "opus",   "effort": "high"}
+  }
+}
+```
+
+`omi_squad.py` finds omi-board and omi-skills in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` (plugin folders), the workspace's install in `~/.claude/plugins/installed_plugins.json`, then the sibling folder in this repo.
+
+## Commands
+
+`python omi-squad/scripts/omi_squad.py [--root <workspace>] <command> [--json]`. Exit codes: `0` done; `1` user error; `2` bad root or config; `3` Docker, hub, harness or board unavailable; `10` stopped where main must decide.
+
+| Command | Does |
+|---|---|
+| `setup` | once per workspace: `.claude/AGENTS.md` for main (if missing), main's skill deny list, `squad` defaults (if missing) |
+| `init <plan>` | check Docker and git, push each repo's `develop` to its hub (`.omi/squad/hub/<repo>.git`), mark the plan's tasks ready |
+| `next` | ready tasks whose dependencies are done and whose files are free, with the suggested profile |
+| `run <KEY>... \| --wave [--profile --model --effort]` | dispatch → gate → review (high risk) → merge queue for each task, in parallel, until each reaches a stop; then sync the host repos and stop the slots if nothing else runs |
+| `fix <KEY> <file>` | resume the task's engineer session with the file (an answer or findings to fix), then continue from the gate |
+| `review-plan <plan>` | one quick review of the finished plan's whole diff since `init` |
+| `release <repo>` / `release finish <repo>` | full suite, version, CHANGELOG, push develop, PR develop → main (needs `gh`); after the user merges it on GitHub: tag main, sync develop, close the milestone |
+| `status` | every started task with stage, slot, attempts, tokens and cost; totals; Docker resources; kept work |
+| `up` / `down` | build the image if needed and start the slots / remove slots and their volumes |
+| `clean [--all]` | remove everything labelled for this workspace in Docker (`--all`: images and build cache too) |
+| `collect <KEY>` / `gate <KEY>` / `merge` / `sync [<repo>]` | recovery steps of `run`, one at a time |
+
+`run`, `fix` and `review-plan` print one line per stop: `merged`, `needs_decision`, `blocked`, `findings`, `max_attempts`, `infra`, `refused` or `sync`.
+
+## Verified
+
+Verified 2026-12-05 (dev folder, Claude Code 2.1.337 in the image, Docker Desktop 29.8.1 on Windows 11): a 3-task plan on a small Go repo (`sandbox/api`; two independent low-risk tasks, then one `Risk: high` task depending on both), run with `--root .` from the workspace.
+
+| Step | Wall time | Agent runs | Cost (API pricing; the subscription is charged against its quota) |
+|---|---|---|---|
+| `run --wave` 1: OMI-2, OMI-3 in parallel, image built in this run (~45 s, layers cached) | 1 m 44 s | 2 engineers, Sonnet medium, ~20 s each | $0.073 + $0.065 |
+| `run --wave` 2: OMI-4, high risk | 2 m 45 s | engineer-deep Opus high 111 s, reviewer Opus high 45 s | $0.483 + $0.269 |
+| `review-plan` | 49 s | reviewer Opus high 47 s | $0.278 |
+
+Total $1.17, 15.3k output tokens, about 1.0M cache-read tokens. Every task merged on the first attempt, and the host `develop` was fast-forwarded. After each wave `docker ps -a --filter label=omi.squad=<h>` was empty and no squad volume remained; only the image (1.9 GB) is kept. Claude Code woke main when each background run ended; no run lasted 30 min, so long waits are still untested.
+
+The first run found three bugs, all fixed with tests: with a relative `--root` the hub path was read against the repo, so the post-wave sync failed; the finding pattern missed `L9-L22` ranges (the reviewer's own style), so OMI-4 merged with two nits without stopping and `review-plan` printed "no findings" over three (omi-board's `finding add` had the same range bug); and `review-plan` did not give the reviewer the plan, which lives in the workspace, not in the repo.
+
+## Develop
+
+```bash
+python -m unittest discover -s omi-squad/tests -v   # from omi-framework/
+```

@@ -1,0 +1,81 @@
+---
+name: squad
+description: >
+  Use when running an approved plan's tasks with omi-squad: start the tasks in Docker, follow
+  them to merge, answer an engineer's question, send review findings back as a fix, see what runs
+  and what it costs, or clean up what the squad left in Docker.
+  Not for: writing the plan (use `plan`), importing it or tracking items (use `board`), or
+  writing code yourself (main never does; an engineer does).
+  Từ khoá: squad, chạy task, giao việc, engineer, reviewer, docker, chạy plan, sửa lại, merge,
+  chi phí token, dọn docker.
+---
+
+`<omi-squad>` below means `python "<skill-dir>/../../scripts/omi_squad.py" --root "<workspace>"`,
+where `<skill-dir>` is this skill's base directory and `<workspace>` the folder holding `.omi/`.
+Every command takes `--json`. Exit codes: `0` done, `1` your mistake (one line says what),
+`2` bad root or config, `3` Docker, hub, harness or board unavailable, `10` stopped where you
+must decide.
+
+**Never edit code in a repo, never resolve a conflict, never open `board.db`.** The scripts do
+everything deterministic; you read their stop lines and decide.
+
+## Once per workspace
+
+`<omi-squad> setup`: writes `.claude/AGENTS.md` (main's role) if missing, denies the engineer and
+reviewer skills to this session, adds the `squad` section of `.omi/omi-setting.json` with
+defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment variable (from
+`claude setup-token`); a missing one stops with the command that fixes it.
+
+## Running a plan
+
+1. The user approved the plan and you imported it with the `board` skill.
+2. `<omi-squad> init docs/plans/<plan>.md`: checks Docker and git, pushes `develop` to the hub,
+   marks the plan's tasks ready. Each repo needs a `develop` branch.
+3. `<omi-squad> next`: ready tasks (dependencies done, files free) with the suggested profile
+   (`engineer-deep` for `Risk: high`).
+4. `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the
+   background** (Bash `run_in_background`). Do not poll; you are notified when it ends. It runs
+   dispatch, gate, review (high risk only) and the merge queue, and ends only at a stop line:
+
+| Stop line | Do |
+|---|---|
+| `OMI-n merged: <sha>` | next `run --wave`; when `next` is empty, the end-of-plan review |
+| `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design |
+| `OMI-n findings: runs/OMI-n/review.md` | filter with `review-feedback` |
+| `OMI-n max_attempts: ...` | split the task or order it after another; re-plan with the user if needed |
+| `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it |
+
+Gate failures and rebase conflicts never reach you: the engineer gets them, up to
+`maxAttempts` rounds.
+
+## Sending work back
+
+Write the answer or the findings to fix in `.omi/squad/runs/OMI-n/fix-<k>.md`, then
+`<omi-squad> fix OMI-n .omi/squad/runs/OMI-n/fix-<k>.md` in the background. The same engineer
+session resumes, then gate, review and merge continue. Findings you defer go to the board:
+write them in `quick` form to a file and `omi_board.py finding add --item OMI-n --from <file>`
+(see the `board` skill); later tasks on those files fix them along the way.
+
+## End of plan
+
+When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one
+`quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`.
+Filter it with `review-feedback`; findings you accept become `bug` items
+(`omi_board.py add bug ...`) and run like any task. Then tell the user.
+
+## Release (only when the user says so)
+
+`<omi-squad> release <repo>` (needs `gh` logged in, no task in flight): full suite, version from
+Conventional Commits, `CHANGELOG.md`, push `develop`, PR `develop → main`, milestone. Then stop:
+**the user merges the PR on GitHub.** After that, `<omi-squad> release finish <repo>` tags `main`,
+syncs `develop` and closes the milestone. Never merge the PR yourself.
+
+## Watching and cleaning
+
+- `<omi-squad> status`: every task with stage, slot, attempts, tokens and cost; totals; Docker
+  resources held; blocked work kept with its branch and session.
+- `run` stops the slots by itself when nothing is left (sessions of waiting tasks are kept).
+  `<omi-squad> clean` removes what the squad left in Docker (`--all`: images too).
+- Recovery after an interrupted command: `<omi-squad> collect OMI-n`, `<omi-squad> merge`,
+  `<omi-squad> gate OMI-n`. `<omi-squad> sync` fast-forwards the host repo's `develop` from the
+  hub (it runs by itself after each wave); never edit `develop` by hand while the squad runs.

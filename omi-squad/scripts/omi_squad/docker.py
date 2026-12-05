@@ -1,0 +1,220 @@
+"""Docker side of the squad: one image per stack set, long-lived slots, exec into them, cleanup by label only.
+
+Every docker call goes through run(), so tests can replace it. Nothing here ever runs `docker system prune`.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from harness.claudecode import TOKEN_ENV
+from .config import PLUGIN_DIR, ConfigError, InfraError, Squad, locate_plugin
+
+DOCKER_DIR = PLUGIN_DIR / "docker"
+JOBS_DIR = PLUGIN_DIR / "scripts" / "jobs"
+STACK_LAYERS = ("go", "python", "dotnet")
+NO_LAYER = ("react", "nextjs", "database")   # node is in the base image; a database project needs only its engine
+DATABASE_LAYERS = ("postgres",)
+ROLE_SKILLS = {
+    "engineer": ("execute", "lean", "debug", "backend", "database", "ui-design", "e2e", "commit"),
+    "reviewer": ("review", "audit"),
+}
+DAEMON_DOWN = "Docker daemon không chạy: mở Docker Desktop rồi chạy lại"
+HOME_MOUNT = "/home/node/.claude"
+
+
+def run(argv: list[str], *, input: str | None = None, check: bool = True,
+        timeout: int | None = None) -> subprocess.CompletedProcess:
+    try:
+        result = subprocess.run(argv, input=input, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=timeout)
+    except FileNotFoundError:
+        raise InfraError("docker not found: install Docker Desktop") from None
+    except subprocess.TimeoutExpired:
+        raise InfraError(f"docker {argv[1]} timed out after {timeout} s") from None
+    if check and result.returncode != 0:
+        last = (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
+        raise InfraError(f"docker {argv[1]}: {last}")
+    return result
+
+
+def _lines(result: subprocess.CompletedProcess) -> list[str]:
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def ensure_daemon() -> None:
+    try:
+        down = run(["docker", "info"], check=False).returncode != 0
+    except InfraError:
+        down = True
+    if down:
+        raise InfraError(DAEMON_DOWN)
+
+
+def ensure_token() -> None:
+    if not os.environ.get(TOKEN_ENV):
+        raise InfraError(f"{TOKEN_ENV} is not set: run 'claude setup-token', then 'setx {TOKEN_ENV} <token>' "
+                         "and open a new terminal")
+
+
+def stacks_of(apps: list[dict]) -> list[str]:
+    stacks = set()
+    for i, app in enumerate(apps):
+        stack = app.get("stack")
+        if stack in STACK_LAYERS:
+            stacks.add(stack)
+        elif stack not in NO_LAYER:
+            raise ConfigError(f".omi/omi-setting.json: skills.apps[{i}].stack '{stack}' has no squad image layer")
+        if app.get("database") in DATABASE_LAYERS:
+            stacks.add(app["database"])
+    return sorted(stacks)
+
+
+def dockerfile(stacks: list[str]) -> str:
+    parts = [(DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")]
+    parts += [(DOCKER_DIR / "stacks" / f"{s}.Dockerfile").read_text(encoding="utf-8") for s in stacks]
+    return "\n".join(p.rstrip() + "\n" for p in parts) + "USER node\nWORKDIR /ws\n"
+
+
+def _version(plugin: Path) -> str:
+    return json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+
+
+def versions(sq: Squad) -> tuple[str, str]:
+    """(omi-skills version, omi-squad version): both go into the image tag."""
+    return _version(locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")), _version(PLUGIN_DIR)
+
+
+def image_name(sq: Squad, skills_version: str, squad_version: str) -> str:
+    stacks = stacks_of(sq.apps)
+    digest = hashlib.sha1((dockerfile(stacks) + skills_version + squad_version).encode("utf-8")).hexdigest()[:12]
+    return f"omi-agent-{'-'.join(stacks) or 'base'}:{digest}"
+
+
+def build_context(sq: Squad, dest: Path) -> Path:
+    skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
+    if dest.exists():
+        shutil.rmtree(dest)
+    ignore = shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc")
+    shutil.copytree(skills, dest / "omi" / "skills", ignore=ignore)
+    for role, keep in ROLE_SKILLS.items():
+        target = dest / "omi" / role
+        shutil.copytree(skills, target, ignore=ignore)
+        for skill in (target / "skills").iterdir():
+            if skill.name not in keep:
+                shutil.rmtree(skill)
+    shutil.copytree(JOBS_DIR, dest / "omi" / "jobs", ignore=ignore)
+    (dest / "Dockerfile").write_text(dockerfile(stacks_of(sq.apps)), encoding="utf-8", newline="\n")
+    return dest
+
+
+def slot_names(sq: Squad) -> list[str]:
+    return [f"eng-{n}" for n in range(1, sq.max_parallel + 1)] + ["rev-1", "gate"]
+
+
+def container(sq: Squad, slot: str) -> str:
+    return f"omi-{sq.label}-{slot}"
+
+
+def _label(sq: Squad) -> str:
+    return f"omi.squad={sq.label}"
+
+
+def _volume(sq: Squad, slot: str) -> str | None:
+    if slot.startswith("eng-"):
+        return f"omi-{sq.label}-eng-home"
+    if slot.startswith("rev-"):
+        return f"omi-{sq.label}-rev-home"
+    return None
+
+
+def squad_dir(sq: Squad) -> Path:
+    return sq.root / ".omi" / "squad"
+
+
+def _containers(sq: Squad, all_: bool) -> list[str]:
+    return _lines(run(["docker", "ps", *(["-a"] if all_ else []), "--filter", f"label={_label(sq)}",
+                       "--format", "{{.Names}}"]))
+
+
+def up(sq: Squad) -> list[str]:
+    """Build the image if missing, then start every slot that is not running. Returns the slots started."""
+    ensure_daemon()
+    ensure_token()
+    image = image_name(sq, *versions(sq))
+    if run(["docker", "image", "inspect", image], check=False).returncode != 0:
+        context = build_context(sq, squad_dir(sq) / "build")
+        run(["docker", "build", "-t", image, "--label", _label(sq), str(context)])
+        stale = _containers(sq, all_=True)
+        if stale:
+            run(["docker", "rm", "-f", *stale])   # they run the old image
+        old = [i for i in _lines(run(["docker", "image", "ls", "--filter", f"label={_label(sq)}",
+                                      "--format", "{{.Repository}}:{{.Tag}}"])) if i != image]
+        if old:
+            run(["docker", "rmi", *old])
+        run(["docker", "builder", "prune", "-f", "--filter", f"label={_label(sq)}"])
+    for name in {_volume(sq, s) for s in slot_names(sq)} - {None}:
+        run(["docker", "volume", "create", "--label", _label(sq), name])
+    hub, runs = squad_dir(sq) / "hub", squad_dir(sq) / "runs"
+    hub.mkdir(parents=True, exist_ok=True)
+    runs.mkdir(parents=True, exist_ok=True)
+    running = set(_containers(sq, all_=False))
+    started = []
+    for slot in slot_names(sq):
+        name = container(sq, slot)
+        if name in running:
+            continue
+        run(["docker", "rm", "-f", name], check=False)   # a stopped leftover with the same name
+        volume = _volume(sq, slot)
+        run(["docker", "run", "-d", "--name", name, "--label", _label(sq), "-e", TOKEN_ENV,
+             "-v", f"{hub}:/hub", "-v", f"{runs}:/runs", *(["-v", f"{volume}:{HOME_MOUNT}"] if volume else []),
+             image, "sleep", "infinity"])
+        started.append(slot)
+    return started
+
+
+def down(sq: Squad, keep_volumes: bool = False) -> None:
+    """Remove the slots; the session volumes too unless a task still waits on its session (blocked, findings)."""
+    names = _containers(sq, all_=True)
+    if names:
+        run(["docker", "rm", "-f", *names])
+    volumes = [] if keep_volumes else _lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))
+    if volumes:
+        run(["docker", "volume", "rm", *volumes])
+    for lock in (squad_dir(sq) / "slots").glob("*.lock"):
+        lock.unlink(missing_ok=True)
+
+
+def exec_(sq: Squad, slot: str, argv: list[str], *, workdir: str = "/ws", timeout: int | None = None,
+          check: bool = True) -> subprocess.CompletedProcess:
+    return run(["docker", "exec", "-u", "node", "-w", workdir, container(sq, slot), *argv],
+               timeout=timeout, check=check)
+
+
+def write_file(sq: Squad, slot: str, path: str, text: str) -> None:
+    run(["docker", "exec", "-i", "-u", "node", container(sq, slot), "sh", "-c",
+         'mkdir -p "$(dirname "$1")" && cat > "$1"', "_", path], input=text)
+
+
+def resources(sq: Squad) -> dict:
+    images = _lines(run(["docker", "image", "ls", "-q", "--filter", f"label={_label(sq)}"]))
+    sizes = _lines(run(["docker", "image", "inspect", "--format", "{{.Size}}", *images])) if images else []
+    return {"containers": len(_containers(sq, all_=True)),
+            "volumes": len(_lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))),
+            "image_bytes": sum(int(s) for s in sizes)}
+
+
+def clean(sq: Squad, all_: bool) -> list[str]:
+    removed = [f"container {c}" for c in _containers(sq, all_=True)]
+    removed += [f"volume {v}" for v in _lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))]
+    down(sq)
+    if all_:
+        images = _lines(run(["docker", "image", "ls", "--filter", f"label={_label(sq)}",
+                             "--format", "{{.Repository}}:{{.Tag}}"]))
+        if images:
+            run(["docker", "rmi", *images])
+        run(["docker", "builder", "prune", "-f", "--filter", f"label={_label(sq)}"])
+        removed += [f"image {i}" for i in images] + ["build cache"]
+    return removed

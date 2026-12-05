@@ -19,6 +19,11 @@ class ParseQuick(unittest.TestCase):
         with self.assertRaises(BoardError):
             parse_quick("L5: nit: x. y.", None)
 
+    def test_range_with_repeated_l(self):
+        # Catches: a reviewer writing `L9-L22` (seen in the first real squad run) being dropped as prose.
+        got = parse_quick("internal/o.go:L9-L22: nit: map is write-only.", None)
+        self.assertEqual([(f["file"], f["line_start"], f["line_end"]) for f in got], [("internal/o.go", 9, 22)])
+
 
 class Findings(unittest.TestCase):
     def setUp(self):

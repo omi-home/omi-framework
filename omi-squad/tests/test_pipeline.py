@@ -1,0 +1,230 @@
+"""run/fix pipeline end to end on the fake Docker: gate, review, merge queue, fix rounds, cleanup, exit codes."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fake_squad import FakeSquad
+from helpers import git, run_cli
+from omi_squad import docker, pipeline, runs
+from omi_squad.config import InfraError
+
+HUB_LOG = ("log", "--format=%s", "develop")
+
+
+class PipelineBase(unittest.TestCase):
+    plan = "plan-two-tasks.md"
+    squad = None
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fake = FakeSquad(Path(self._tmp.name), plan=self.plan, squad=self.squad).__enter__()
+        self.board, self.sq = self.fake.board, self.fake.sq
+        self._poll = mock.patch.object(pipeline, "POLL_SECONDS", 0.05)
+        self._poll.start()
+
+    def tearDown(self):
+        self._poll.stop()
+        self.fake.__exit__(None, None, None)
+        self._tmp.cleanup()
+
+    def kinds(self, stops):
+        return [(s.key, s.kind) for s in stops]
+
+
+class LowRisk(PipelineBase):
+    def test_low_risk_task_merges(self):
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+        self.assertEqual(self.board.call("locks"), [])
+        self.assertEqual(self.board.queue("list"), [])
+        self.assertNotIn("task/OMI-2", git(self.fake.hub(), "branch"))
+        runs_dir = self.fake.runs("OMI-2")
+        self.assertEqual(sorted(p.name for p in runs_dir.iterdir()), ["report.md", "state.json", "summary.md"])
+        self.assertIn("verify ran", (runs_dir / "summary.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.fake.downs, [False])        # queue empty, nobody waiting: volumes go too
+        self.assertEqual(git(self.fake.host, "rev-parse", "develop"), git(self.fake.hub(), "rev-parse", "develop"))
+        transcript_rm = [argv for _, argv in self.fake.calls if argv[0] == "sh" and "s-1.jsonl" in " ".join(argv)]
+        self.assertTrue(transcript_rm)
+        self.assertEqual(self.fake.harness_argvs("reviewer"), [])   # low risk: no reviewer
+
+    def test_gate_fail_resends_then_passes(self):
+        self.fake.verify_plan.write_text("1")
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        engineer = self.fake.harness_argvs()
+        self.assertEqual(len(engineer), 2)
+        self.assertIn("--resume", engineer[1])
+        message = [a for a in engineer[1] if "gate-fail-1.md" in a]
+        self.assertTrue(message)
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+
+    def test_scope_fail_names_file(self):
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"})
+        self.fake.verify_plan.write_text("0")
+        captured = {}
+        real_resume = runs.resume
+
+        def resume(sq, board, key, message_file, role="engineer"):
+            captured["text"] = (self.fake.runs(key) / Path(message_file).name).read_text(encoding="utf-8")
+            self.fake.agent = self.fake.agent_writes({}, also=lambda k, cwd: git(cwd, "rm", "-q", "extra.go"))
+            return real_resume(sq, board, key, message_file, role)
+
+        with mock.patch.object(runs, "resume", resume):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertIn("extra.go", captured["text"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+
+    def test_needs_decision_stops(self):
+        self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual([(s.kind, s.detail) for s in stops], [("needs_decision", "which table?")])
+        self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+        self.assertEqual(self.fake.downs, [True])          # someone waits for main: keep the session volumes
+
+    def test_fix_after_decision_does_not_count(self):
+        self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
+        pipeline.run(self.sq, self.board, ["OMI-2"])
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("use orders\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"a.go": "y\n"})
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # an answer is not a failed round
+
+    def test_conflict_goes_back_to_engineer(self):
+        # The first run's change to a.go meets another a.go change that lands on develop meanwhile.
+        def elsewhere(key, cwd):
+            if not (self.fake.tmp / "pushed").exists():
+                (self.fake.tmp / "pushed").write_text("1")
+                self.fake.push_to_develop({"a.go": "package a // elsewhere\n"})
+
+        def resolve(key, cwd):
+            git(cwd, "fetch", "-q", "origin")
+            git(cwd, "reset", "-q", "--hard", "origin/develop")
+            (cwd / "a.go").write_text("package a // both\n", encoding="utf-8")
+
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"}, also=elsewhere)
+        real_resume = runs.resume
+        seen = {}
+
+        def resume(sq, board, key, message_file, role="engineer"):
+            seen["text"] = (self.fake.runs(key) / Path(message_file).name).read_text(encoding="utf-8")
+            self.fake.agent = self.fake.agent_writes({}, also=resolve)
+            return real_resume(sq, board, key, message_file, role)
+
+        with mock.patch.object(runs, "resume", resume):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertIn("a.go", seen["text"])
+        self.assertIn("feat: elsewhere", seen["text"])
+        self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // both")
+        self.assertEqual(git(self.fake.hub(), "log", "--merges", "--oneline", "develop"), "")
+
+
+class Exhausted(PipelineBase):
+    squad = {"maxAttempts": 2}
+
+    def test_attempts_exhausted(self):
+        finding = self.board.finding("add", "--repo", "sandbox/api", "--file", "a.go", "--line", "1",
+                                     "--severity", "nit", "--text", "name")["keys"][0]
+        self.fake.verify_plan.write_text("1 1 1 1")
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual([(s.kind, s.detail) for s in stops], [("max_attempts", "attempts 2/2")])
+        self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
+        self.assertEqual(self.board.finding("show", finding)["status"], "open")
+        self.assertEqual(len(self.fake.harness_argvs()), 3)
+
+
+class HighRisk(PipelineBase):
+    def test_high_risk_findings_stop_then_fix(self):
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error", "No findings.")
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"])
+        self.assertEqual([(s.kind, s.detail) for s in stops], [("findings", "runs/OMI-3/review.md")])
+        self.assertEqual(self.board.show("OMI-3")["stage"], "review")
+        self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
+        request = (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")
+        self.assertIn("git diff origin/develop...HEAD", request)
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        reviews = self.fake.harness_argvs("reviewer")
+        self.assertEqual(len(reviews), 2)
+        self.assertIn("--resume", reviews[1])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["attempts"], 1)   # review fixes count
+
+
+class PlanReview(PipelineBase):
+    def test_review_plan_diff_since_init(self):
+        # Spec 6.7 step 7: one quick review of the whole plan's diff against develop at the start.
+        start = runs.load_state(self.sq.root, "OMI-1")["base_sha"]
+        self.assertEqual(start, git(self.fake.host, "rev-parse", "develop"))
+        pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
+        stop = pipeline.review_plan(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-1", "findings", "runs/OMI-1/review.md"))
+        request = (self.fake.runs("OMI-1") / "review-request.md").read_text(encoding="utf-8")
+        self.assertIn(f"git diff {start}..origin/develop", request)
+        # Catches: the reviewer judging scope blind because the plan lives outside the repo (first real run).
+        self.assertIn("/runs/OMI-1/plan.md", request)
+        self.assertEqual((self.fake.runs("OMI-1") / "plan.md").read_bytes(),
+                         (self.sq.root / "docs/plans/p.md").read_bytes())
+        self.assertEqual(self.board.show("OMI-1")["stage"], None)   # the feature item gets no stage
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
+        code, out, err = run_cli(self.sq.root, "review-plan", "docs/plans/p.md")
+        self.assertEqual((code, out.strip()), (0, "no findings"), err)
+
+
+class Parallel(PipelineBase):
+    plan = "plan-independent.md"
+
+    def test_two_tasks_merge_serially(self):
+        # Review Focus 2: both merge, one at a time, develop only fast-forwards.
+        self.fake.agent = self.fake.agent_writes(
+            lambda key: {"a.go": "package a // 2\n"} if key == "OMI-2" else {"b.go": "package a // 3\n"},
+            session=lambda key: f"s-{key}")
+        stops = pipeline.run(self.sq, self.board, ["OMI-2", "OMI-3"])
+        self.assertEqual(sorted(self.kinds(stops)), [("OMI-2", "merged"), ("OMI-3", "merged")])
+        log = git(self.fake.hub(), *HUB_LOG)
+        self.assertIn("feat: OMI-2", log)
+        self.assertIn("feat: OMI-3", log)
+        self.assertEqual(git(self.fake.hub(), "log", "--merges", "--oneline", "develop"), "")
+        self.assertEqual(self.fake.downs, [False])
+
+    def test_cli_exit_codes(self):
+        code, out, err = run_cli(self.sq.root, "run", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.fake.agent = self.fake.agent_writes({"b.go": "x\n"}, status="BLOCKED", question="no db")
+        code, out, err = run_cli(self.sq.root, "run", "--wave")
+        self.assertEqual((code, out.strip()), (10, "OMI-3 blocked: no db"), err)
+        with mock.patch.object(docker, "up", side_effect=InfraError(docker.DAEMON_DOWN)):
+            code, out, err = run_cli(self.sq.root, "run", "OMI-3")
+        self.assertEqual((code, err.strip()), (3, docker.DAEMON_DOWN))
+
+    def test_cli_fix_copies_message(self):
+        self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="q")
+        run_cli(self.sq.root, "run", "OMI-2")
+        answer = self.sq.root / "answer.md"
+        answer.write_text("do it\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"a.go": "z\n"})
+        code, out, err = run_cli(self.sq.root, "fix", "OMI-2", str(answer))
+        self.assertEqual(code, 0, err + out)
+        self.assertTrue((self.fake.runs("OMI-2") / "report.md").exists())
+        self.assertIn("/runs/OMI-2/fix-1.md", " ".join(self.fake.harness_argvs()[-1]))
+
+
+class FindingLine(unittest.TestCase):
+    def test_formats_reviewers_write(self):
+        # Catches: `L9-L22`, emoji or bulleted findings not stopping the run, so they merge unseen (first real run).
+        for line in ("a.go:L1: risk: x", "internal/o.go:L9-L22: nit: x", "- `a.go:L3-4: \U0001F535 nit: x`"):
+            self.assertTrue(pipeline.FINDING.search("prose\n" + line), line)
+        self.assertIsNone(pipeline.FINDING.search("No findings.\nVerdict: Ship."))
+
+if __name__ == "__main__":
+    unittest.main()
