@@ -158,6 +158,7 @@ def _cmd_gate(args, root):
     sq, board = config.load(root), Board(root)
     item = board.show(args.key)
     stuck = item["stage"] == "gate" and item["status"] != "blocked"   # read before gate() moves the stage
+    docker.up(sq)   # a finished run stopped the slots
     ok, text = pipeline.gate(sq, board, args.key)
     if ok and stuck:
         return _stops_out(pipeline.run(sq, board, [args.key], start="review"))

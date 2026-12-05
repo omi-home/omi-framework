@@ -103,6 +103,20 @@ class LowRisk(PipelineBase):
         self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
         self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
 
+    def test_manual_gate_brings_slots_up_first(self):
+        # Catches: `gate` failing after a run stopped the slots.
+        self._infra_at_gate()
+        seen, real_gate = [], pipeline.gate
+
+        def gate(sq, board, key):
+            seen.append(len(self.fake.ups))
+            return real_gate(sq, board, key)
+
+        before = len(self.fake.ups)
+        with mock.patch.object(pipeline, "gate", gate):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, seen[0]), (0, before + 1), err)
+
     def test_manual_gate_fail_still_reports(self):
         self._infra_at_gate()
         self.fake.verify_plan.write_text("1")
