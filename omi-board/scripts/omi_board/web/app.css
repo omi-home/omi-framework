@@ -212,7 +212,12 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .hrow.item:hover { background: var(--surface-2); }
 .hrow.feature { background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); height: 46px; cursor: pointer; }
 .hrow.feature .title { font-weight: 600; }
+.hrow.feature.epic { background: color-mix(in srgb, var(--st-review) 8%, var(--surface-2)); }
+.hrow.group { background: var(--surface-2); height: 34px; color: var(--text-muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.hrow.group .title { font-weight: 600; }
 .hrow.child .title { padding-left: 18px; position: relative; }
+.hrow.child.d2 .title { padding-left: 40px; } .hrow.child.d2 .title::before { left: 26px; }
+.hrow.child.d3 .title { padding-left: 62px; } .hrow.child.d3 .title::before { left: 48px; }
 .hrow.child .title::before { content: ""; position: absolute; left: 4px; top: -21px; bottom: 50%; width: 9px; border-left: 1px solid var(--border-strong); border-bottom: 1px solid var(--border-strong); border-bottom-left-radius: 5px; }
 .hrow .title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .hrow .title span.t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -226,6 +231,15 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .progress .txt { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .kind { color: var(--text-faint); display: grid; place-items: center; }
 .kind.feature { color: var(--accent); } .kind.bug { color: var(--st-blocked); }
+.kind.epic { color: var(--st-review); } .kind.nfr { color: var(--st-done); } .kind.change { color: var(--st-progress); }
+/* type tag before a title: [FR], [Bug], ... (titles are stored without it) */
+.ktag { display: inline-block; font: 600 10.5px var(--mono); line-height: 16px; padding: 0 5px; margin-right: 6px; border-radius: 4px;
+  border: 1px solid var(--border-strong); color: var(--text-muted); vertical-align: 1px; }
+.ktag.epic { color: var(--st-review); border-color: color-mix(in srgb, var(--st-review) 45%, transparent); }
+.ktag.feature { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.ktag.nfr { color: var(--st-done); border-color: color-mix(in srgb, var(--st-done) 45%, transparent); }
+.ktag.change { color: var(--st-progress); border-color: color-mix(in srgb, var(--st-progress) 45%, transparent); }
+.ktag.bug { color: var(--st-blocked); border-color: color-mix(in srgb, var(--st-blocked) 45%, transparent); }
 
 /* ---------- kanban ---------- */
 .board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; min-height: 100%; }

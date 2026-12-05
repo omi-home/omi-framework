@@ -40,7 +40,7 @@ def _table(rows: list[dict]) -> str:
     if not rows:
         return "(no items)"
     cols = ("key", "status", "stage", "kind", "title")
-    cells = [[str(r[c] or "-") for c in cols] for r in rows]
+    cells = [[str((items.tagged(r["kind"], r[c]) if c == "title" else r[c]) or "-") for c in cols] for r in rows]
     widths = [max(len(c.upper()), *(len(row[i]) for row in cells)) for i, c in enumerate(cols)]
     lines = ["  ".join(c.upper().ljust(w) for c, w in zip(cols, widths)).rstrip()]
     lines += ["  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in cells]
@@ -59,15 +59,33 @@ def _cmd_backup(args, conn, root):
     return {"path": path.as_posix()}, path.as_posix()
 
 
+def _read_text(path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BoardError(f"cannot read {path}: {exc.strerror}") from None
+
+
 def _cmd_add(args, conn, root):
-    key = items.add_item(conn, store.id_prefix(root), args.kind, args.title, body=args.body or "",
+    body = _read_text(args.body_file) if args.body_file is not None else args.body
+    if body is None:
+        body = items.template(args.kind)
+    elif missing := items.missing_sections(args.kind, body):
+        raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; "
+                         f"see `template {args.kind}` for the sections")
+    key = items.add_item(conn, store.id_prefix(root), args.kind, args.title, body=body,
                          priority=args.priority, risk=args.risk, repo=args.repo, parent=args.parent, actor=args.actor)
     return {"key": key}, key
 
 
 def _cmd_show(args, conn, root):
     data = items.item_dict(conn, items.get_item(conn, args.key), full=True)
-    return data, _show_text(data)
+    return data, _show_text({**data, "title": items.tagged(data["kind"], data["title"])})
+
+
+def _cmd_template(args, conn, root):
+    text = items.template(args.kind)
+    return {"kind": args.kind, "template": text}, text.rstrip("\n")
 
 
 def _cmd_list(args, conn, root):
@@ -296,8 +314,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("add", _cmd_add, "add an item")
     p.add_argument("kind"); p.add_argument("title")
-    p.add_argument("--body"); p.add_argument("--priority", default="p2"); p.add_argument("--risk")
-    p.add_argument("--repo"); p.add_argument("--parent")
+    body = p.add_mutually_exclusive_group()
+    body.add_argument("--body", help="must hold the kind's required `## ` sections; none given = the template")
+    body.add_argument("--body-file", help="read the body from this file")
+    p.add_argument("--priority", default="p2"); p.add_argument("--risk"); p.add_argument("--repo"); p.add_argument("--parent")
+
+    command("template", _cmd_template, "print the body template of a kind").add_argument("kind")
 
     command("show", _cmd_show, "show one item").add_argument("key")
 
@@ -379,7 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run(args, root: Path):
-    if args.run is _cmd_backup:   # backup opens its own connection and must not hold a write transaction
+    if args.run in (_cmd_backup, _cmd_template):   # backup opens its own connection; template needs no board
         return args.run(args, None, root)
     conn = store.open_board(root)
     try:

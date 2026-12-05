@@ -1,10 +1,13 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import {
-  ACTIVE_STAGES, COLUMNS, agentRows, buildTree, columns, diffSnapshots, elapsed, filterItems, flowSteps,
+  ACTIVE_STAGES, COLUMNS, agentRows, columns, diffSnapshots, elapsed, filterItems, flowSteps,
   modelLabel, money, pipelineItems, reworkSummary,
 } from "./board.js";
 
 const ICON = {
+  epic: '<svg class="i" viewBox="0 0 24 24"><path d="m3 20 6.5-11 4 6.5 2.5-4 5 8.5z"/><path d="M9.5 9V3l4 2-4 2"/></svg>',
+  nfr: '<svg class="i" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-5"/></svg>',
+  change: '<svg class="i" viewBox="0 0 24 24"><path d="M4 8h15l-3.5-3.5M20 16H5l3.5 3.5"/></svg>',
   chev: '<svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
   feature: '<svg class="i" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>',
   task: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>',
@@ -25,6 +28,10 @@ const STEP_ICON = {
   merging: '<svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M6 8.5v7M8 7c5 0 7 2 7.5 3"/></svg>',
   done: '<svg class="i" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg>',
 };
+// Kinds in display order with their tags (titles are stored without one). Containers group work; leaves are worked.
+const KIND_TAG = { epic: "Epic", feature: "FR", nfr: "NFR", change: "CR", task: "Task", bug: "Bug", chore: "Chore" };
+const CONTAINER = new Set(["epic", "feature", "nfr", "change"]);
+const isLeaf = (x) => !CONTAINER.has(x.kind);
 const STATUS_LABEL = { todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done", blocked: "Blocked" };
 const STATUS_VAR = { todo: "todo", in_progress: "progress", in_review: "review", done: "done", blocked: "blocked" };
 const STAGE_STATUS = { ready: "todo", running: "in_progress", fixing: "in_progress", gate: "in_review", review: "in_review", merging: "in_review", done: "done" };
@@ -40,6 +47,7 @@ let snap = null;
 let flash = new Set();
 const collapsed = new Set();
 let openKey = null;
+const NO_EPIC = "~no-epic";
 
 // ---------- state in location.hash ----------
 function readHash() {
@@ -63,6 +71,8 @@ function setState(patch) {
 
 // ---------- fragments ----------
 const kindIcon = (k) => `<span class="kind ${k}" title="${esc(k)}">${ICON[k] || ICON.task}</span>`;
+const tag = (k) => `<span class="ktag ${esc(k)}">${esc(KIND_TAG[k] || k)}</span>`;
+const titled = (x) => `${tag(x.kind)}${esc(x.title)}`;
 function pill(x) {
   const label = STATUS_LABEL[x.status] + (x.stage && x.stage !== "done" && x.stage !== "ready" ? " · " + x.stage : "");
   return `<span class="pill s-${x.status} ${ACTIVE_STAGES.includes(x.stage) ? "active" : ""}"><span class="d"></span>${esc(label)}</span>`;
@@ -97,15 +107,15 @@ function chrome() {
 }
 
 function fillFilters(items) {
-  const opts = (id, all, values, cur) => {
+  const opts = (id, all, values, cur, label = (v) => v) => {
     const el = $(id);
     el.innerHTML = `<option value="">${all}</option>` +
-      values.map((v) => `<option ${v === cur ? "selected" : ""} value="${esc(v)}">${esc(v)}</option>`).join("");
+      values.map((v) => `<option ${v === cur ? "selected" : ""} value="${esc(v)}">${esc(label(v))}</option>`).join("");
   };
   const uniq = (f) => [...new Set(items.map(f).filter(Boolean))].sort();
   opts("#f-milestone", "All milestones", snap.milestones.map((m) => m.name), state.milestone);
   opts("#f-repo", "All repos", uniq((x) => x.repo), state.repo);
-  opts("#f-kind", "All kinds", uniq((x) => x.kind), state.kind);
+  opts("#f-kind", "All kinds", Object.keys(KIND_TAG), state.kind, (k) => KIND_TAG[k]);
 }
 
 // ---------- squad strip ----------
@@ -142,18 +152,18 @@ function flow(item) {
 }
 function renderStrip() {
   const items = snap.items, byKey = new Map(items.map((x) => [x.key, x]));
-  const tasks = items.filter((x) => x.kind !== "feature");
+  const tasks = items.filter(isLeaf);
   const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((c) => [c, tasks.filter((t) => t.status === c).length]));
-  const flight = pipelineItems(items);
+  const flight = pipelineItems(tasks);
   const pipes = flight.map((x) => {
     const parent = byKey.get(x.parent);
     const n = reworkSummary(x).total;
     return `<div class="pipe" data-key="${esc(x.key)}">
       <div class="who"><div class="k">${kindIcon(x.kind)}<span class="mono">${esc(x.key)}</span>${x.risk === "high" ? '<span class="badge high">high</span>' : ""}${n ? `<span class="attempt">rework ${n}</span>` : ""}<span style="margin-left:auto">${money(costOf(x))}</span></div>
-        <div class="t">${esc(x.title)}</div>${parent ? `<div class="faint" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(parent.title)}</div>` : ""}</div>
+        <div class="t">${titled(x)}</div>${parent ? `<div class="faint" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(parent.title)}</div>` : ""}</div>
       ${flow(x)}</div>`;
   }).join("");
-  const rows = agentRows(items);
+  const rows = agentRows(tasks);
   const slots = [...new Set(["eng-1", "eng-2", "rev-1", "gate", ...rows.map((r) => r.agent)])];
   const agents = slots.map((a) => {
     const r = rows.find((x) => x.agent === a);
@@ -192,40 +202,60 @@ function renderEvents(fresh) {
 }
 
 // ---------- views ----------
+// Leaves (tasks, bugs, chores) under a container, at any depth: a container's progress and cost.
+function leavesUnder(key, kids) {
+  const out = [];
+  for (const c of kids.get(key) || []) (isLeaf(c) ? out.push(c) : out.push(...leavesUnder(c.key, kids)));
+  return out;
+}
+// Epics first, each with its FR/NFR/CR items and their tasks; everything without an epic under "No epic".
 function renderHierarchy(items) {
   let rows = `<div class="hrow head"><span></span><span>Key</span><span>Title</span><span>Status</span><span>Risk</span><span>Slot</span><span>Milestone</span><span style="text-align:right">Cost</span></div>`;
-  const child = (c, nested) => `<div class="hrow item ${nested ? "child" : ""}" data-key="${esc(c.key)}">
+  const keys = new Set(items.map((x) => x.key)), kids = new Map();
+  for (const x of items) if (x.parent && keys.has(x.parent)) kids.set(x.parent, [...(kids.get(x.parent) || []), x]);
+  const leaf = (c, depth) => `<div class="hrow item ${depth ? `child d${depth}` : ""}" data-key="${esc(c.key)}">
     <span></span><span class="mono muted">${esc(c.key)}</span>
-    <span class="title">${kindIcon(c.kind)}<span class="t">${esc(c.title)}</span></span>
+    <span class="title">${kindIcon(c.kind)}<span class="t">${titled(c)}</span></span>
     <span>${pill(c)}</span>
     <span>${c.risk === "high" ? '<span class="badge high">high</span>' : '<span class="faint">low</span>'}</span>
     <span>${c.assignee && live(c) ? `<span class="chip-slot">${esc(c.assignee)}</span>` : ""}</span>
     <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
-  for (const r of buildTree(items)) {
-    if (r.item.kind !== "feature") { rows += child(r.item, false); continue; }
-    const f = r.item, p = r.progress, pct = p.total ? (100 * p.done) / p.total : 0;
-    rows += `<div class="hrow feature item ${collapsed.has(f.key) ? "collapsed" : ""}" data-key="${esc(f.key)}">
+  const container = (f, depth) => {
+    const under = leavesUnder(f.key, kids), n = under.filter((c) => c.status === "done").length;
+    const pct = under.length ? (100 * n) / under.length : 0;
+    let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${collapsed.has(f.key) ? "collapsed" : ""}" data-key="${esc(f.key)}">
       <button class="chev" data-toggle="${esc(f.key)}" aria-label="Collapse">${ICON.chev}</button>
       <span class="mono muted">${esc(f.key)}</span>
-      <span class="title">${kindIcon("feature")}<span class="t">${esc(f.title)}</span></span>
-      <span class="progress"><span class="bar">${bar(pct)}</span><span class="txt">${p.done}/${p.total}</span></span>
-      <span></span><span></span><span class="muted">${ICON.flag} ${esc(f.milestone || "")}</span>
-      <span class="num">${money(r.children.reduce((a, c) => a + costOf(c), 0))}</span></div>`;
-    if (!collapsed.has(f.key)) for (const c of r.children) rows += child(c, true);
+      <span class="title">${kindIcon(f.kind)}<span class="t">${titled(f)}</span></span>
+      <span class="progress"><span class="bar">${bar(pct)}</span><span class="txt">${n}/${under.length}</span></span>
+      <span></span><span></span><span class="muted">${f.milestone ? `${ICON.flag} ${esc(f.milestone)}` : ""}</span>
+      <span class="num">${money(under.reduce((a, c) => a + costOf(c), 0))}</span></div>`;
+    if (!collapsed.has(f.key)) for (const c of kids.get(f.key) || []) html += node(c, depth + 1);
+    return html;
+  };
+  const node = (x, depth) => (isLeaf(x) ? leaf(x, depth) : container(x, depth));
+  const roots = items.filter((x) => !(x.parent && keys.has(x.parent)));
+  for (const e of roots.filter((x) => x.kind === "epic")) rows += node(e, 0);
+  const rest = roots.filter((x) => x.kind !== "epic");
+  if (rest.length) {
+    const open = !collapsed.has(NO_EPIC);
+    rows += `<div class="hrow group ${open ? "" : "collapsed"}"><button class="chev" data-toggle="${NO_EPIC}" aria-label="Collapse">${ICON.chev}</button>
+      <span></span><span class="title"><span class="t">No epic</span></span><span class="faint">${rest.length} items</span></div>`;
+    if (open) for (const x of rest) rows += node(x, 1);
   }
   $("#content").innerHTML = `<div class="htable">${rows}</div>`;
 }
 function renderKanban(items) {
   const byKey = new Map(snap.items.map((x) => [x.key, x]));
-  const cols = columns(items);
+  const cols = columns(items.filter(isLeaf));
   const card = (c) => {
     const active = ACTIVE_STAGES.includes(c.stage), parent = byKey.get(c.parent);
     const color = { in_progress: "var(--st-progress)", in_review: "var(--st-review)" }[c.status] || "var(--accent)";
     const showStage = (c.stage && c.stage !== "done" && c.stage !== "ready") || c.status === "blocked";
     return `<article class="card ${active ? "active" : ""}" style="--c:${color}" data-key="${esc(c.key)}" tabindex="0">
       <div class="top">${kindIcon(c.kind)}<span class="mono">${esc(c.key)}</span>${c.risk === "high" ? '<span class="badge high">high</span>' : ""}</div>
-      <div class="ttl">${esc(c.title)}</div>
-      ${parent ? `<div class="parent">${ICON.feature}${esc(parent.title)}</div>` : ""}
+      <div class="ttl">${titled(c)}</div>
+      ${parent ? `<div class="parent">${ICON[parent.kind] || ICON.feature}${esc(parent.title)}</div>` : ""}
       <div class="foot">${showStage ? pill(c) : ""}
         ${c.assignee && live(c) ? `<span class="chip-slot">${esc(c.assignee)}</span>` : ""}
         <span class="sp">${c.open_findings ? `<span class="finding" title="open findings">● ${c.open_findings}</span>` : ""}
@@ -239,6 +269,12 @@ function renderKanban(items) {
 }
 
 // ---------- detail ----------
+function progressText(key) {
+  const kids = new Map();
+  for (const x of snap?.items || []) if (x.parent) kids.set(x.parent, [...(kids.get(x.parent) || []), x]);
+  const all = leavesUnder(key, kids);
+  return `${all.filter((c) => c.status === "done").length} / ${all.length} tasks done`;
+}
 async function openPanel(key) {
   openKey = key;
   document.body.classList.add("open");
@@ -262,18 +298,18 @@ async function refreshPanel() {
     return;
   }
   if (openKey !== key) return;
-  const feat = d.kind === "feature";
+  const feat = CONTAINER.has(d.kind);
   const item = snap?.items.find((x) => x.key === key) || d;
   const kv = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   $("#panel").innerHTML = `
     <header><div class="k">${kindIcon(d.kind)}<span class="mono">${esc(d.key)}</span>${d.parent ? `<span class="faint">in ${esc(d.parent)}</span>` : ""}
       <button class="close" id="close" aria-label="Close">${ICON.close}</button></div>
-      <h3>${esc(d.title)}</h3>
+      <h3>${titled(d)}</h3>
       <div class="tags">${pill(d)}${d.risk === "high" ? '<span class="badge high">high risk</span>' : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
     <div class="scroll">
       <section><dl class="kv">${kv("Milestone", esc(d.milestone || "—"))}${kv("Repo", `<span class="mono">${esc(d.repo || "—")}</span>`)}
         ${kv("In stage for", `<span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since) || "—"}</span>`)}${kv("Cost", money(d.totals?.cost_usd))}
-        ${feat ? kv("Progress", `${item.children_done ?? 0} / ${item.children_total ?? 0} tasks done`) : kv("Depends on", `<span class="mono">${d.depends_on?.length ? d.depends_on.map(esc).join(", ") : "—"}</span>`)}
+        ${feat ? kv("Progress", progressText(d.key)) : kv("Depends on", `<span class="mono">${d.depends_on?.length ? d.depends_on.map(esc).join(", ") : "—"}</span>`)}
         ${d.links?.length ? kv("Links", d.links.map((l) => `<div class="mono" style="font-size:12px">${esc(l.kind)}: ${esc(l.target)}</div>`).join("")) : ""}</dl></section>
       ${d.body ? `<section><h4>Description</h4><div class="muted" style="white-space:pre-wrap">${esc(d.body)}</div></section>` : ""}
       ${feat ? "" : `${d.files?.length ? `<section><h4>Files</h4><ul class="files mono">${d.files.map((f) => `<li><span class="act">${esc(f.action)}</span>${esc(f.path)}</li>`).join("")}</ul></section>` : ""}
@@ -284,10 +320,19 @@ async function refreshPanel() {
 }
 
 // ---------- render with FLIP ----------
+// Hierarchy keeps the parents (epic, FR) of matched items, so a match stays in its place.
+function withAncestors(items) {
+  const byKey = new Map(snap.items.map((x) => [x.key, x])), keep = new Set(items.map((x) => x.key));
+  for (const x of items) {
+    for (let p = x.parent; p && !keep.has(p) && byKey.has(p); p = byKey.get(p).parent) keep.add(p);
+  }
+  return snap.items.filter((x) => keep.has(x.key));
+}
 function render() {
   if (!snap) return;
   const reduce = reduceMotion();
-  const items = filterItems(snap.items, state);
+  let items = filterItems(snap.items, state);
+  if (state.view === "hierarchy") items = withAncestors(items);
   const prevCards = [...document.querySelectorAll("#content .card[data-key]")];
   const before = new Map([...document.querySelectorAll("#content [data-key]")].map((el) => [el.dataset.key, el.getBoundingClientRect()]));
   const status = new Map(snap.items.map((x) => [x.key, x.status]));

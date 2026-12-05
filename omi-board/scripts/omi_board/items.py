@@ -2,9 +2,14 @@
 
 Callers run these inside store.transaction(): the next number is read under the write lock.
 """
+import re
+from pathlib import Path
+
 from .store import BoardError, update_row
 
-KINDS = ("feature", "task", "bug", "chore")
+KINDS = ("epic", "feature", "nfr", "change", "task", "bug", "chore")
+KIND_TAG = {"epic": "Epic", "feature": "FR", "nfr": "NFR", "change": "CR", "task": "Task", "bug": "Bug", "chore": "Chore"}
+EPIC_CHILD_KINDS = ("feature", "nfr", "change")
 STATUSES = ("todo", "in_progress", "in_review", "done", "blocked")
 STAGES = ("ready", "running", "gate", "review", "merging", "done", "fixing")
 PRIORITIES = ("p0", "p1", "p2", "p3")
@@ -25,6 +30,52 @@ _NOT_NULL = {"title", "body", "priority", "status"}
 def check_value(field: str, value, allowed) -> None:
     if value is not None and allowed and value not in allowed:
         raise BoardError(f"{field} '{value}' must be one of {'|'.join(allowed)}")
+
+
+_TEMPLATES = Path(__file__).resolve().parent / "templates"
+_SECTION = re.compile(r"^##\s+(.+?)\s*$", re.M)
+_OPTIONAL = re.compile(r"\s*\(optional\)$", re.I)
+# shortcut: the epic template lives here, not in templates/epic.md, which the task's file list left out.
+_EPIC_TEMPLATE = """## Goal
+
+<The outcome the features under this epic add up to.>
+
+## Features (optional)
+
+- <A feature, NFR or CR this epic groups; link them with `--parent`.>
+
+## Done when
+
+- [ ] <A check that shows the whole epic is done.>
+"""
+
+
+def template(kind: str) -> str:
+    check_value("kind", kind, KINDS)
+    return _EPIC_TEMPLATE if kind == "epic" else (_TEMPLATES / f"{kind}.md").read_text(encoding="utf-8")
+
+
+def missing_sections(kind: str, body: str) -> list[str]:
+    """Required `## ` headings of the kind's template that the body lacks (a heading ending in `(optional)` may go)."""
+    have = {_OPTIONAL.sub("", h).rstrip(":").strip().lower() for h in _SECTION.findall(body)}
+    return [h for h in _SECTION.findall(template(kind)) if not _OPTIONAL.search(h) and h.lower() not in have]
+
+
+def tagged(kind: str, title: str) -> str:
+    """`[FR] Login`: the type tag the CLI prints before a title (titles are stored without it)."""
+    return f"[{KIND_TAG.get(kind, kind)}] {title}"
+
+
+def check_parent(conn, kind: str, parent_id) -> None:
+    """An epic has no parent; an epic's direct children are features, NFRs and CRs."""
+    if parent_id is None:
+        return
+    if kind == "epic":
+        raise BoardError("an epic cannot have a parent")
+    parent = conn.execute("SELECT key, kind FROM items WHERE id=?", (parent_id,)).fetchone()
+    if parent["kind"] == "epic" and kind not in EPIC_CHILD_KINDS:
+        raise BoardError(f"a {kind} cannot be in epic {parent['key']}: an epic holds only "
+                         f"{', '.join(EPIC_CHILD_KINDS)}; put it under one of those")
 
 
 def get_item(conn, key: str):
@@ -64,6 +115,7 @@ def add_item(conn, prefix: str, kind: str, title: str, *, body="", priority="p2"
     check_value("priority", priority, PRIORITIES)
     check_value("risk", risk, RISKS)
     parent_id = get_item(conn, parent)["id"] if parent else None
+    check_parent(conn, kind, parent_id)
     number = conn.execute("SELECT coalesce(max(number), 0) + 1 FROM items WHERE project_id=1").fetchone()[0]
     key = f"{prefix}-{number}"
     cur = conn.execute(
@@ -92,6 +144,7 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
             new_id = get_item(conn, value)["id"] if value else None
             if new_id == item["id"]:
                 raise BoardError(f"{key} cannot be its own parent")
+            check_parent(conn, item["kind"], new_id)
             old_shown, new_shown, value = _key_of(conn, old), value, new_id
         elif name == "milestone":
             new_id = _milestone_id(conn, value) if value else None

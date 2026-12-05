@@ -145,6 +145,38 @@ CREATE TABLE findings (
 CREATE INDEX findings_found_in_item_id ON findings(found_in_item_id);
 CREATE INDEX findings_fixed_by_item_id ON findings(fixed_by_item_id);
 """,
+    # 2: kinds epic, nfr (non-functional requirement) and change (change request). SQLite cannot widen a CHECK, so
+    # items is rebuilt with the same columns, ids, constraints and indexes (migrate() runs it with foreign keys off).
+    f"""
+CREATE TABLE items_new (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('epic','feature','nfr','change','task','bug','chore')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','in_progress','in_review','done','blocked')),
+    stage TEXT CHECK (stage IN ('ready','running','gate','review','merging','done','fixing')),
+    priority TEXT NOT NULL DEFAULT 'p2' CHECK (priority IN ('p0','p1','p2','p3')),
+    assignee TEXT,
+    risk TEXT CHECK (risk IN ('low','high')),
+    estimate TEXT,
+    repo_path TEXT,
+    parent_item_id INTEGER REFERENCES items(id),
+    milestone_id INTEGER REFERENCES milestones(id),
+    plan_path TEXT,
+    plan_task_number INTEGER,
+    {_STAMPS},
+    UNIQUE (project_id, number),
+    UNIQUE (plan_path, plan_task_number)
+);
+INSERT INTO items_new SELECT * FROM items;
+DROP TABLE items;
+ALTER TABLE items_new RENAME TO items;
+CREATE INDEX items_parent_item_id ON items(parent_item_id);
+CREATE INDEX items_milestone_id ON items(milestone_id);
+""",
 ]
 
 
@@ -167,7 +199,21 @@ def _applied(conn) -> set[int]:
 
 
 def migrate(conn) -> list[int]:
-    """Apply every missing migration, each in its own BEGIN IMMEDIATE transaction; return the versions applied now."""
+    """Apply every missing migration, each in its own BEGIN IMMEDIATE transaction; return the versions applied now.
+
+    Foreign keys are off while a migration runs (a table rebuild drops a referenced table; the pragma is a no-op
+    inside a transaction) and `PRAGMA foreign_key_check` must be empty before its COMMIT."""
+    if len(_applied(conn)) == len(MIGRATIONS):
+        return []
+    fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        return _migrate(conn)
+    finally:
+        conn.execute(f"PRAGMA foreign_keys={'ON' if fk_on else 'OFF'}")
+
+
+def _migrate(conn) -> list[int]:
     done = []
     for version, script in enumerate(MIGRATIONS, start=1):
         if version in _applied(conn):
@@ -179,6 +225,9 @@ def migrate(conn) -> list[int]:
                 continue
             for stmt in _statements(script):
                 conn.execute(stmt)
+            broken = conn.execute("PRAGMA foreign_key_check").fetchone()
+            if broken:
+                raise sqlite3.IntegrityError(f"migration {version} breaks a foreign key: {tuple(broken)}")
             conn.execute("INSERT INTO schema_version(version) VALUES (?)", (version,))
             conn.execute("COMMIT")
         except BaseException:

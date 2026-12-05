@@ -124,6 +124,51 @@ class ImportPlan(unittest.TestCase):
             self.assertIn(part, err)
         self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["title"], "Beta")      # nothing written
 
+    def test_title_from_heading_without_plan(self):
+        # Catches: a BOM or a "... Plan" heading falling back to the file name as the feature title.
+        self.plan.write_text("\ufeff# Squad fixes Plan\n\n### Task 1: A\n", encoding="utf-8")
+        run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["title"], "Squad fixes")
+
+    def test_type_sets_feature_kind(self):
+        self._header("**Type:** change")
+        run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["kind"], "change")
+        self._header("**Type:** story")
+        code, _, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 1); self.assertIn("story", err)
+
+    def test_epic_and_milestone_lines(self):
+        run_cli(self.root, "add", "epic", "Shop epic")                          # OMI-1
+        run_cli(self.root, "milestone", "add", "M1"); run_cli(self.root, "milestone", "add", "M2")
+        self._header("**Epic:** OMI-1\n**Milestone:** M1")
+        self.assertEqual(run_cli_json(self.root, "import-plan", str(self.plan))["feature"], "OMI-2")
+        shown = [run_cli_json(self.root, "show", f"OMI-{n}") for n in range(2, 6)]
+        self.assertEqual(shown[0]["parent"], "OMI-1")
+        self.assertEqual([s["milestone"] for s in shown], ["M1"] * 4)
+        self.assertEqual([s["parent"] for s in shown[1:]], ["OMI-2"] * 3)
+        self._header("**Epic:** OMI-1\n**Milestone:** M2")                     # re-import keeps them in sync
+        self.assertIn("OMI-3", run_cli_json(self.root, "import-plan", str(self.plan))["updated"])
+        self.assertEqual([run_cli_json(self.root, "show", f"OMI-{n}")["milestone"] for n in range(2, 6)], ["M2"] * 4)
+        self._header("")                                                        # no lines: left as they are
+        run_cli(self.root, "import-plan", str(self.plan))
+        f = run_cli_json(self.root, "show", "OMI-2")
+        self.assertEqual((f["parent"], f["milestone"]), ("OMI-1", "M2"))
+
+    def test_epic_and_milestone_must_exist(self):
+        run_cli(self.root, "add", "task", "Not an epic")                        # OMI-1
+        self._header("**Milestone:** v9")
+        code, _, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 1); self.assertIn("milestone add", err)
+        self._header("**Epic:** OMI-1")
+        code, _, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 1); self.assertIn("epic", err)
+        self.assertEqual(len(run_cli_json(self.root, "list")), 1)               # nothing written
+
+    def _header(self, lines):
+        self.plan.write_text(FIXTURE.read_text(encoding="utf-8").replace("**Goal:**", f"{lines}\n\n**Goal:**"),
+                             encoding="utf-8")
+
     def test_relative_plan_path_is_from_root(self):
         # Catches (review 5): `import-plan docs/plans/x.md` failing when the shell's cwd is not the workspace.
         out = run_cli_json(self.root, "import-plan", "docs/plans/shop.md")
