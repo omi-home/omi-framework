@@ -8,7 +8,7 @@ only when present: without them, parent and milestone stay as they are.
 import re
 from pathlib import Path
 
-from . import items
+from . import documents, items
 from .store import BoardError, id_prefix, update_row
 
 _TITLE = re.compile(r"^# (.+?)(?:\s+(?:Implementation\s+)?Plan)?\s*$")
@@ -248,6 +248,30 @@ def _header_values(conn, plan: dict) -> tuple[str, object, object]:
     return kind, epic, milestone
 
 
+def _document_paths(root: Path, plan_rel: str, spec: str | None, tasks: list[dict]) -> list[str]:
+    """Plan, its spec when the file exists, and each distinct design folder (docs/design/<feature>) of the tasks;
+    a plan outside docs/plans (imported from elsewhere) records no documents at all."""
+    try:
+        documents._kind(documents._norm(plan_rel))
+    except BoardError:
+        return []
+    wanted = [plan_rel]
+    if spec and (root / spec).is_file():
+        wanted.append(spec)
+    for task in tasks:
+        if task["design"]:
+            wanted.append("/".join(task["design"].split("/")[:3]))
+    out = []
+    for rel in wanted:
+        try:
+            documents._kind(documents._norm(rel))
+        except BoardError:
+            continue
+        if rel not in out:
+            out.append(rel)
+    return out
+
+
 def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: str) -> dict:
     root, plan_path = Path(root), Path(plan_path)
     try:
@@ -271,7 +295,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
     if plan["spec"]:
         m = _BACKTICK.search(plan["spec"])
         spec = m.group(1) if m else plan["spec"]
-    result, changed = {"feature": None, "created": [], "updated": [], "missing": []}, set()
+    result, changed = {"feature": None, "created": [], "updated": [], "missing": [], "documents": None}, set()
 
     def record(key, created, did_change):
         if created:
@@ -305,4 +329,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
     result["missing"] = [r[0] for r in conn.execute(
         "SELECT plan_task_number FROM items WHERE plan_path=? AND plan_task_number > 0 ORDER BY plan_task_number",
         (plan_rel,)) if r[0] not in numbers]
+    doc_paths = _document_paths(root, plan_rel, spec, plan["tasks"])
+    result["documents"] = (documents.sync(conn, root, doc_paths, actor) if doc_paths
+                           else {"added": [], "versioned": [], "missing": []})   # a plan outside docs/ has none
     return result
