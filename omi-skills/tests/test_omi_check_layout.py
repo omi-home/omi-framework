@@ -23,6 +23,31 @@ class LayoutRules(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_plugin_stack_has_no_layout_rule(self):
+        # Catches: a plugin repo's scripts/ and tests/ folders flagged as layout violations.
+        root = make_project(self.tmp, {"apps": [{"path": "fw", "stack": "plugin"}]}, {
+            "fw/omi-board/scripts/omi_board/web_data.py": "",
+            "fw/omi-board/tests/test_web.py": "",
+        })
+        self.assertEqual(check(root), [])
+
+    def test_plugin_stack_keeps_python_names(self):
+        # Catches: the plugin stack dropping the Python file-name rule along with layout.
+        root = make_project(self.tmp, {"apps": [{"path": "fw", "stack": "plugin"}]}, {
+            "fw/omi-board/scripts/webData.py": "",
+        })
+        self.assertEqual([(v.rule, v.path) for v in check(root)],
+                         [("naming", "fw/omi-board/scripts/webData.py")])
+
+    def test_plugin_stack_allows_kebab_entry_script(self):
+        # Catches: entry scripts run by path (scripts/omi-check.py) flagged as bad Python names.
+        root = make_project(self.tmp, {"apps": [{"path": "fw", "stack": "plugin"}]}, {
+            "fw/omi-skills/scripts/omi-check.py": "",
+            "fw/omi-skills/scripts/webData.py": "",
+        })
+        self.assertEqual([(v.rule, v.path) for v in check(root)],
+                         [("naming", "fw/omi-skills/scripts/webData.py")])
+
     def test_go_layout(self):
         # Catches: a Go file at the app root slipping through the feature layout.
         root = make_project(self.tmp, {"apps": [GO]}, {

@@ -27,7 +27,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 from omi_check.config import (LEGACY_CONFIG, LEGACY_STATE_DIR, SETTINGS_PATH, SETTINGS_VERSION,  # noqa: E402
                               STATE_DIR, ConfigError, read_settings)
-from omi_check.stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
+from omi_check.stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, NO_SCAFFOLD, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
 from omi_check.walk import IGNORED_DIRS  # noqa: E402
 
 SKIP_DIRS = IGNORED_DIRS | {".claude", ".idea", ".vscode"}
@@ -541,7 +541,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--write", action="store_true", help=f"detect: add the skills section to {SETTINGS_PATH} if it has none")
     p.add_argument("--apply", nargs="+", metavar="ID", help="isolation: plugin ids or skill names to turn off")
     p.add_argument("--app", help="scaffold: app path, relative to the root")
-    p.add_argument("--stack", help="scaffold: " + " | ".join(STACKS))
+    p.add_argument("--stack", help="scaffold: " + " | ".join(s for s in STACKS if s not in NO_SCAFFOLD))
     p.add_argument("--name", help="scaffold: name for {{name}} (default: the app folder's name)")
     p.add_argument("--database", help="scaffold: postgres, for stack database")
     p.add_argument("--home", default=str(Path.home()), help=argparse.SUPPRESS)
@@ -551,6 +551,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "scaffold":
         if not args.app or not args.stack:
             p.error("scaffold needs --app and --stack")
+        if args.stack in NO_SCAFFOLD:
+            print(f"omi-setup: stack {args.stack} has no scaffold", file=sys.stderr)
+            return 1
         try:
             created = scaffold(root, args.app, args.stack, args.name, args.database)
         except ValueError as e:

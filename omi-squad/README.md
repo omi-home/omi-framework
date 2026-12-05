@@ -77,3 +77,5 @@ The first run found three bugs, all fixed with tests: with a relative `--root` t
 ```bash
 python -m unittest discover -s omi-squad/tests -v   # from omi-framework/
 ```
+
+Released 2026-12-05 as v0.1.0 (tag `omi-squad-v0.1.0`, with omi-board 0.1.2), installed from the marketplace in the workspace (project scope). In a fresh `claude -p` session, "Which skill would you use to run the approved plan's tasks?" → `omi-squad:squad` (it also named importing the plan with `omi-board:board` first).

@@ -15,7 +15,7 @@ from .config import PLUGIN_DIR, ConfigError, InfraError, Squad, locate_plugin
 DOCKER_DIR = PLUGIN_DIR / "docker"
 JOBS_DIR = PLUGIN_DIR / "scripts" / "jobs"
 STACK_LAYERS = ("go", "python", "dotnet")
-NO_LAYER = ("react", "nextjs", "database")   # node is in the base image; a database project needs only its engine
+NO_LAYER = ("react", "nextjs", "database", "plugin")   # node is in the base image; a database project needs only its engine
 DATABASE_LAYERS = ("postgres",)
 ROLE_SKILLS = {
     "engineer": ("execute", "lean", "debug", "backend", "database", "ui-design", "e2e", "commit"),

@@ -3,14 +3,14 @@ import io
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from helpers import PLUGIN, SCRIPTS, make_project, run_main
 
 sys.path.insert(0, str(SCRIPTS))
 import omi_setup  # noqa: E402
-from omi_check.stacks import STACKS  # noqa: E402
+from omi_check.stacks import NO_SCAFFOLD, STACKS  # noqa: E402
 from omi_setup import scaffold  # noqa: E402
 
 TEMPLATES = PLUGIN / "templates"
@@ -25,12 +25,12 @@ class Scaffold(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_every_stack_has_a_template(self):
-        self.assertEqual({p.name for p in TEMPLATES.iterdir()}, set(STACKS))
+        self.assertEqual({p.name for p in TEMPLATES.iterdir()}, set(STACKS) - set(NO_SCAFFOLD))
         self.assertEqual({p.name for p in (TEMPLATES / "database").iterdir()}, {"postgres"})
 
     def test_scaffold_passes_omi_check(self):
         # Catches: templates drifting from what omi-check enforces.
-        cases = [(s, None) for s in STACKS if s != "database"] + [("database", "postgres")]
+        cases = [(s, None) for s in STACKS if s not in ("database", *NO_SCAFFOLD)] + [("database", "postgres")]
         for stack, db in cases:
             with self.subTest(stack=stack, db=db):
                 app = {"path": "app", "stack": stack, **({"database": db} if db else {})}
@@ -55,6 +55,16 @@ class Scaffold(unittest.TestCase):
     def test_scaffold_default_name(self):
         self.assertIn("orders-api/cmd/orders-api/main.go", scaffold(self.tmp, "orders-api", "go"))
         self.assertIn("Shop/src/shop/main.py", scaffold(self.tmp, "Shop", "python"))
+
+    def test_scaffold_help_omits_plugin(self):
+        # Catches: --stack help advertising `plugin`, which has no scaffold.
+        buf = io.StringIO()
+        with redirect_stdout(buf), self.assertRaises(SystemExit):
+            omi_setup.main(["--help"])
+        text = " ".join(buf.getvalue().split())
+        stack_help = text.rsplit("--stack STACK", 1)[1].split("--name", 1)[0]
+        self.assertIn("go", stack_help)
+        self.assertNotIn("plugin", stack_help)
 
     def test_scaffold_never_overwrites(self):
         # Catches: scaffold after `go mod init` or an existing project wiping the user's files.
@@ -82,6 +92,13 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("created api/cmd/api/main.go", out.getvalue())
         self.assertIn("omi-setup: 2 created, 0 already there", out.getvalue())
+
+    def test_scaffold_refuses_plugin(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = omi_setup.main(["scaffold", "--root", str(self.tmp), "--app", "fw", "--stack", "plugin"])
+        self.assertEqual(code, 1)
+        self.assertIn("has no scaffold", err.getvalue())
 
 
 if __name__ == "__main__":

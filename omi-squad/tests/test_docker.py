@@ -90,6 +90,9 @@ class Docker(unittest.TestCase):
         with mock.patch.object(docker, "run", fake):
             self.assertEqual(docker.up(self.sq), ["eng-2", "rev-1"])
 
+    def test_plugin_stack_has_no_layer(self):
+        self.assertEqual(docker.stacks_of([{"path": "fw", "stack": "plugin"}]), [])
+
     def test_stacks_and_image_name(self):
         self.assertEqual(docker.stacks_of([{"stack": "go", "database": "postgres"}, {"stack": "nextjs"}]),
                          ["go", "postgres"])

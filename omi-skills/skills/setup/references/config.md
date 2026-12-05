@@ -27,7 +27,7 @@ keep their own sections in the same file; omi-skills reads and writes only `skil
 | Field | Meaning |
 |---|---|
 | `apps[].path` | App folder, relative to the project root, `/` separators. Must exist. `.` when the app is the project root; it then skips the other apps' folders. |
-| `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, or `database` for a database project. |
+| `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |
 | `apps[].migrations` | Backends only. Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. |
 | `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. |
