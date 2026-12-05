@@ -38,6 +38,8 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 | `queue add\|next\|requeue\|done <KEY>` / `queue list` | merge queue, one item `merging` at a time |
 | `agent-run add <KEY> [--slot --profile --harness --model --effort --session --input-tokens --output-tokens --cache-read-tokens --cache-creation-tokens --cost --duration-ms --outcome]` / `agent-run list [<KEY>]` | cost of each agent run, with totals |
 | `finding add\|list\|show\|match\|plan\|release\|resolve\|dismiss` | review findings that do not block a merge (see the `board` skill) |
+| `doc sync` / `doc list [--kind --status]` / `doc show <ref> [--version n]` / `doc diff <ref> [--from n --to m]` | specs, plans and designs of `docs/` snapshotted as versions (a new one only when the sha256 changes; the files are never written). `list` columns KIND STATUS CHANGED VERSIONS PATH TITLE; `CHANGED` is `yes` when edited since approval, `missing` when the file is gone. `<ref>` is a workspace-relative path or an id |
+| `doc approve <path> [--by user]` / `doc supersede <old> --by <new>` | approve the path's latest version (it is synced first); mark a document superseded. Unknown ref: exit 1 `omi-board: no document <ref>` |
 | `backup` | copy the board into `backups/` |
 
 Exit codes: `0` success; `1` user error (unknown key, bad value, lock conflict, empty queue), one `omi-board: ...` line on stderr; `2` bad root (a git repo root) or bad `.omi/omi-setting.json`; `3` database busy (another process held the write lock over 5 s; nothing was written, retry).

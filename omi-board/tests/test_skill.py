@@ -35,7 +35,7 @@ class Skill(unittest.TestCase):
         self.assertIn("Use when", front); self.assertIn("Not for:", front); self.assertIn("Từ khoá:", front)
         self.assertLessEqual(len(body.strip().splitlines()), 80)
         known = _commands(cli.build_parser())
-        for needed in ("import-plan", "finding add", "list", "show", "web", "template"):
+        for needed in ("import-plan", "finding add", "list", "show", "web", "template", "doc approve", "doc list", "doc diff"):
             self.assertIn(needed, known)
             self.assertIn(f"<omi-board> {needed}", body)
         for line in ("**Epic:**", "**Milestone:**", "**Type:**"):

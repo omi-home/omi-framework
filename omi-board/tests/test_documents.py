@@ -2,7 +2,7 @@
 import tempfile
 import unittest
 
-from helpers import make_root
+from helpers import make_root, run_cli, run_cli_json
 from omi_board import documents
 from omi_board.store import BoardError, open_board
 
@@ -119,6 +119,76 @@ class Documents(unittest.TestCase):
         for rel in ("docs/design/..", "docs/design/.", "docs//specs/a.md", "docs/specs/../plans/a.md"):
             with self.assertRaises(BoardError, msg=rel):
                 documents.snapshot(self.root, rel)
+
+    # ---- approve / supersede / diff and the `doc` commands ----
+
+    def approved_spec(self):
+        self.write(SPEC, "# Shop\n\nold line\n")
+        documents.approve(self.conn, self.root, SPEC, by="alice")
+
+    def test_approve_syncs_and_sets_state(self):
+        self.approved_spec()
+        doc = documents.get_doc(self.conn, SPEC)
+        self.assertEqual((doc["status"], doc["approved_number"], doc["approved_by"]), ("approved", 1, "alice"))
+        self.assertTrue(doc["approved_at"])
+
+    def test_approve_unknown_path_refused(self):
+        with self.assertRaises(BoardError):
+            documents.approve(self.conn, self.root, "docs/specs/none.md")
+
+    def test_edit_after_approval_shows_changed_and_diff(self):
+        # Catches: an edit after approval going unnoticed.
+        self.approved_spec()
+        self.conn.commit()
+        self.write(SPEC, "# Shop\n\nnew line\n")
+        self.assertEqual(run_cli(self.root, "doc", "sync")[0], 0)
+        code, out, _ = run_cli(self.root, "doc", "list")
+        self.assertRegex(out.splitlines()[0], r"^KIND\s+STATUS\s+CHANGED\s+VERSIONS\s+PATH\s+TITLE")
+        self.assertRegex(out.splitlines()[1], r"spec\s+approved\s+yes\s+2\s+" + SPEC)
+        diff = run_cli(self.root, "doc", "diff", SPEC)[1]
+        self.assertIn("+new line", diff)
+        self.assertIn("-old line", diff)
+        out = run_cli(self.root, "doc", "show", SPEC, "--version", "1")[1]
+        self.assertIn("old line", out)
+        self.assertNotIn("new line", out)
+
+    def test_diff_without_approval_is_from_empty_and_explicit_range(self):
+        self.write(SPEC, "# Shop\n")
+        documents.sync(self.conn, self.root)
+        self.assertIn("+# Shop", documents.diff(self.conn, SPEC))
+        self.write(SPEC, "# Shop\nx\n")
+        documents.sync(self.conn, self.root)
+        self.assertEqual(documents.diff(self.conn, SPEC, 1, 2).count("+x"), 1)
+        with self.assertRaises(BoardError):
+            documents.diff(self.conn, SPEC, 1, 9)
+
+    def test_missing_file_listed_missing(self):
+        self.approved_spec()
+        self.conn.commit()
+        (self.root / SPEC).unlink()
+        self.assertRegex(run_cli(self.root, "doc", "list")[1], r"approved\s+missing")
+
+    def test_supersede_sets_both_rows(self):
+        self.write(SPEC, "# Shop\n")
+        self.write("docs/specs/shop2.md", "# Shop 2\n")
+        documents.sync(self.conn, self.root)
+        documents.supersede(self.conn, SPEC, "docs/specs/shop2.md")
+        old = documents.get_doc(self.conn, SPEC)
+        self.assertEqual((old["status"], old["superseded_by"]), ("superseded", "docs/specs/shop2.md"))
+        self.assertEqual(documents.get_doc(self.conn, "docs/specs/shop2.md")["status"], "draft")
+
+    def test_unknown_ref_exit_1(self):
+        for args in (("show", "docs/specs/nope.md"), ("diff", "nope"), ("supersede", "a", "--by", "b")):
+            code, _, err = run_cli(self.root, "doc", *args)
+            self.assertEqual(code, 1)
+            self.assertIn("omi-board: no document", err)
+
+    def test_cli_approve_and_filters(self):
+        self.write(SPEC, "# Shop\n")
+        self.assertEqual(run_cli(self.root, "doc", "approve", SPEC, "--by", "bob")[0], 0)
+        rows = run_cli_json(self.root, "doc", "list", "--status", "approved", "--kind", "spec")
+        self.assertEqual([r["approved_by"] for r in rows], ["bob"])
+        self.assertEqual(run_cli_json(self.root, "doc", "show", SPEC)["content"], "# Shop\n")
 
 
 if __name__ == "__main__":

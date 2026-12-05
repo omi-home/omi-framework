@@ -1,5 +1,6 @@
 """Specs, plans and designs of the workspace as board documents. The files in docs/ stay the source: the board only
 snapshots them (a new version only when the sha256 changes) and keeps the approval state. It never writes them."""
+import difflib
 import hashlib
 from pathlib import Path
 
@@ -174,3 +175,55 @@ def list_docs(conn, kind=None, status=None) -> list[dict]:
         sql, args = sql + " AND status=?", args + [status]
     root = _root_of(conn)
     return [_dict(conn, r, root) for r in conn.execute(sql + " ORDER BY kind, path", args).fetchall()]
+
+
+def _row(conn, ref: str):
+    ref = str(ref)
+    row = conn.execute("SELECT * FROM documents WHERE project_id=? AND (path=? OR (? AND id=?))",
+                       (PROJECT_ID, ref.rstrip("/"), ref.isdigit(), int(ref) if ref.isdigit() else 0)).fetchone()
+    if row is None:
+        raise BoardError(f"no document {ref}")
+    return row
+
+
+def version_content(conn, ref: str, number: int) -> str:
+    """The stored content of one version of a document."""
+    row = _row(conn, ref)
+    found = conn.execute("SELECT content FROM document_versions WHERE document_id=? AND number=?",
+                         (row["id"], number)).fetchone()
+    if found is None:
+        raise BoardError(f"{row['path']} has no version {number}")
+    return found[0]
+
+
+def approve(conn, root: Path, rel: str, by="user", actor="main") -> dict:
+    """Sync this path, then approve its latest version."""
+    # shortcut: actor is not recorded (see sync).
+    rel = _norm(rel)
+    sync(conn, root, [rel], actor)
+    row = _row(conn, rel)
+    latest = conn.execute("SELECT id FROM document_versions WHERE document_id=? ORDER BY number DESC LIMIT 1",
+                          (row["id"],)).fetchone()[0]
+    update_row(conn, "documents", row["id"], status="approved", approved_version_id=latest, approved_by=by,
+               approved_at=conn.execute(f"SELECT {NOW_SQL}").fetchone()[0], superseded_by_id=None)
+    return get_doc(conn, rel)
+
+
+def supersede(conn, old_ref: str, new_ref: str, actor="main") -> dict:
+    old, new = _row(conn, old_ref), _row(conn, new_ref)
+    if old["id"] == new["id"]:
+        raise BoardError("a document cannot supersede itself")
+    update_row(conn, "documents", old["id"], status="superseded", superseded_by_id=new["id"])
+    return get_doc(conn, old["path"])
+
+
+def diff(conn, ref: str, from_n=None, to_n=None) -> str:
+    """Unified diff between two versions; default approved (else empty) → latest."""
+    row = _row(conn, ref)
+    data = _dict(conn, row, None)
+    from_n = data["approved_number"] if from_n is None else from_n
+    to_n = data["latest"] if to_n is None else to_n
+    old = version_content(conn, ref, from_n) if from_n else ""
+    new = version_content(conn, ref, to_n)
+    return "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
+                                        f"{row['path']} v{from_n or 0}", f"{row['path']} v{to_n}"))
