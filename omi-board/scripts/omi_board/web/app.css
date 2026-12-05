@@ -176,7 +176,7 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 /* ---------- main layout ---------- */
 .main { display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
 .content { overflow: auto; padding: 16px 20px 40px; min-width: 0; }
-.rail { border-left: 1px solid var(--border); background: var(--surface); overflow: auto; min-height: 0; }
+.rail { border-left: 1px solid var(--border); background: var(--surface); overflow: auto; overflow-x: hidden; min-height: 0; }
 .rail h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin: 0; padding: 14px 16px 8px; position: sticky; top: 0; background: var(--surface); }
 
 /* ---------- pills, badges ---------- */
@@ -250,9 +250,10 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 
 /* ---------- activity ---------- */
 .events { list-style: none; margin: 0; padding: 0 8px 16px; }
-.events li { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; padding: 8px; border-radius: 6px; font-size: 13px; align-items: start; }
+.events li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; padding: 8px; border-radius: 6px; font-size: 13px; align-items: start; }
 .events li .ic { margin-top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--text-faint)); justify-self: center; }
-.events li .when { color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.events li > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.events li .when { flex: none; white-space: nowrap; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .events li b { font-family: var(--mono); font-weight: 500; font-size: 12.5px; }
 .events li.fresh { animation: fresh 1.8s var(--ease); }
 
