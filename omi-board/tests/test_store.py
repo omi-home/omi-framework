@@ -109,7 +109,8 @@ class Store(unittest.TestCase):
             conn.close()
         self.assertTrue(before["items"] and before["item_links"] and before["agent_runs"])
         conn = open_board(root)
-        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1, 2, 3])
+        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                         list(range(1, len(schema.MIGRATIONS) + 1)))
         self.assertEqual({t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY id")] for t in tables}, before)
         self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual({r["table"] for r in conn.execute("PRAGMA foreign_key_list(documents)")},
