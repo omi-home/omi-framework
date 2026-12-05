@@ -49,13 +49,13 @@ class Board:
                 return None
             raise
 
-    def doc_sync(self, paths: list[str]) -> dict:
-        # shortcut: `doc sync` takes no paths, so this snapshots all of docs/; only a changed sha256 adds a version.
+    def doc_sync(self) -> dict:
+        """Snapshot every spec, plan and design of docs/; only a changed sha256 adds a version."""
         return self.call("doc", "sync")
 
     def require_approved(self, label: str, path: str) -> None:
         """Sync, then refuse a document that is not approved or changed since its approval (label: plan, design)."""
-        self.doc_sync([path])
+        self.doc_sync()
         doc = self.doc(path)
         if doc is None or doc["status"] != "approved":
             raise SquadError(f"{label} not approved: omi_board.py doc approve {path}")
