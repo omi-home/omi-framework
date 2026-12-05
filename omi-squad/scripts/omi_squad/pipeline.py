@@ -19,7 +19,7 @@ POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 FINDING = re.compile(r"^[-*]?\s*`?\S+:L\d+(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
 # A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next heading.
-HEADING = re.compile(r"^\s*(?:#+|\*\*)")
+HEADING = re.compile(r"^\s*(?:#+\s|\*\*[^*]+\*\*:?\s*$)")   # `#` heading, or a line that is bold only
 PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.I)
 KEEP = ("report.md", "review.md", "summary.md", "state.json")
 

@@ -171,6 +171,14 @@ class HighRisk(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
 
+    def test_bold_label_inside_previous_findings_keeps_the_section(self):
+        # Catches: a bold label with text (`**Fixed:** ...`) ending the section, so old findings count as new.
+        previous = ("## Previous findings\n\n**Fixed:** runs.py:L104-117\n"
+                    "- `runs.py:L104-117: risk: fixed.`\n")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
+
     def test_new_finding_before_previous_findings_stops(self):
         previous = "**Previous findings**\n\nruns.py:L104-117: risk: fixed.\n"
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
