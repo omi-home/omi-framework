@@ -74,6 +74,19 @@ class Runs(unittest.TestCase):
         self.assertIn("engineer", agents.lower())
         self.assertTrue((self.fake.slot_dir("eng-1") / ".omi" / "omi-setting.json").exists())
 
+    def test_slot_config_keeps_only_apps_of_the_repo(self):
+        path = self.sq.root / ".omi" / "omi-setting.json"
+        setting = json.loads(path.read_text(encoding="utf-8"))
+        setting["skills"]["apps"].append({"path": "sandbox/api/sub", "stack": "python"})
+        setting["skills"]["apps"].append({"path": "sandbox/api-x", "stack": "python"})
+        setting["skills"]["other"] = 1
+        path.write_text(json.dumps(setting), encoding="utf-8")
+        runs.prepare_slot(self.sq, "eng-1", "sandbox/api", "OMI-2")
+        copy = json.loads((self.fake.slot_dir("eng-1") / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual([a["path"] for a in copy["skills"]["apps"]], ["sandbox/api", "sandbox/api/sub"])
+        self.assertEqual(copy["skills"]["other"], 1)
+        self.assertEqual(copy["version"], 1)
+
     def test_overrides_model_and_effort(self):
         runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", "haiku", "low")
         argv = self.fake.harness_argvs()[0]

@@ -73,6 +73,26 @@ def _host_file(path: Path) -> str | None:
     return path.read_text(encoding="utf-8") if path.exists() else None
 
 
+def _setting_for_repo(text: str, root: Path, repo: str) -> str:
+    """The host config with `skills.apps` cut to the apps inside `repo`; paths are relative to /ws as on the host."""
+    setting = json.loads(text)
+    skills = setting.get("skills")
+    if not isinstance(skills, dict) or not isinstance(skills.get("apps"), list):
+        return text
+    kept = []
+    for app in skills["apps"]:
+        path = Path(str(app.get("path", "")).replace("\\", "/"))
+        if path.is_absolute():
+            try:
+                path = path.relative_to(root)
+            except ValueError:
+                continue
+        rel = os.path.normpath(path.as_posix()).replace("\\", "/")
+        if rel == repo or rel.startswith(repo + "/"):
+            kept.append({**app, "path": rel})
+    return json.dumps({**setting, "skills": {**skills, "apps": kept}}, indent=2) + "\n"
+
+
 def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str | None = "engineer") -> dict:
     """Workspace files of the container (role file unless role is None, as for the gate), then the task branch."""
     if role:
@@ -83,6 +103,8 @@ def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str | None = "
                          (sq.root / ".omi" / "state" / "baseline.json", "/ws/.omi/state/baseline.json")):
         text = _host_file(host)
         if text is not None:
+            if host.name == "omi-setting.json":
+                text = _setting_for_repo(text, sq.root, repo)
             docker.write_file(sq, slot, target, text)
     return job(sq, slot, "slot_job", "prepare", "--repo", f"/ws/{repo}",
                "--hub", f"/hub/{hub_path(sq.root, repo).name}", "--branch", f"task/{key}", "--base", sq.base_branch)
