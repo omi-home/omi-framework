@@ -101,6 +101,8 @@ test("reworkSummary", () => {
 test("modelLabel", () => {
   assert.equal(modelLabel("claude-opus-5-5"), "Opus 5.5");
   assert.equal(modelLabel("claude-haiku-5-5-20261001"), "Haiku 5.5");
+  assert.equal(modelLabel("claude-opus-5-5[1m]"), "Opus 5.5");
+  assert.equal(modelLabel("claude-haiku-5-5-20261001[1m]"), "Haiku 5.5");
   assert.equal(modelLabel("opus"), "Opus");
   assert.equal(modelLabel("gpt-4o"), "gpt-4o");
 });
