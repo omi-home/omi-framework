@@ -24,25 +24,6 @@ export function filterItems(items, { milestone = null, repo = null, kind = null,
   return items.filter((x) => matched.has(x.key) || (x.kind === "feature" && parents.has(x.key)));
 }
 
-export function buildTree(items) {
-  const keys = new Set(items.map((x) => x.key));
-  const kids = new Map();
-  for (const x of items) {
-    if (x.parent && keys.has(x.parent)) kids.set(x.parent, [...(kids.get(x.parent) || []), x]);
-  }
-  const roots = [];
-  for (const x of items) {
-    if (x.parent && keys.has(x.parent)) continue;
-    if (x.kind === "feature") {
-      const children = kids.get(x.key) || [];
-      roots.push({ item: x, children, progress: { done: children.filter((c) => c.status === "done").length, total: children.length } });
-    } else {
-      roots.push({ item: x, children: [], progress: { done: x.status === "done" ? 1 : 0, total: 1 } });
-    }
-  }
-  return roots;
-}
-
 export function columns(items) {
   const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
   for (const x of items) {

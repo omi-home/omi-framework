@@ -1,25 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildTree, columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
   key, kind: "task", parent: null, status: "todo", stage: null, assignee: null, stage_since: null,
   milestone: "M1", repo: "r", title: key, trail: {}, reworks: {}, agents: { engineer: null, review: null }, ...o,
-});
-
-test("buildTree", () => {
-  const items = [
-    it("OMI-1", { kind: "feature" }),
-    it("OMI-2", { parent: "OMI-1", status: "done" }), it("OMI-3", { parent: "OMI-1" }), it("OMI-4", { parent: "OMI-1" }),
-    it("OMI-5", { kind: "bug" }),
-  ];
-  const t = buildTree(items);
-  assert.equal(t.length, 2);
-  assert.deepEqual(t[0].progress, { done: 1, total: 3 });
-  assert.equal(t[0].children.length, 3);
-  assert.deepEqual(t[1].progress, { done: 0, total: 1 });
 });
 
 test("columns", () => {
