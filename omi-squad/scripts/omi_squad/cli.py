@@ -160,9 +160,7 @@ def _cmd_gate(args, root):
 
 
 def _cmd_merge(args, root):
-    sq = config.load(root)
-    docker.up(sq)   # a finished run stops the slots; merging needs them
-    return _stops_out(pipeline.drain_queue(sq, Board(root)))
+    return _stops_out(pipeline.merge_queued(config.load(root), Board(root)))
 
 
 # ---- parser -----------------------------------------------------------------------------------------------

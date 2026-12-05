@@ -254,6 +254,8 @@ class Parallel(PipelineBase):
         with mock.patch.object(pipeline, "drain_queue", lambda sq, board: seen.append(len(self.fake.ups)) or []):
             code, out, err = run_cli(self.sq.root, "merge")
         self.assertEqual((code, seen), (0, [1]), err)
+        # Catches: `merge` leaving the slots running when no task is active any more.
+        self.assertEqual(self.fake.downs, [False])
 
 
 class FindingLine(unittest.TestCase):

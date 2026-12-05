@@ -373,6 +373,12 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
     return _finish(sq, board, [stop] if stop else [])
 
 
+def merge_queued(sq: Squad, board: Board) -> list[Stop]:
+    """The `merge` recovery: slots up (a finished run stopped them), drain the queue, then down if idle."""
+    docker.up(sq)
+    return _finish(sq, board, drain_queue(sq, board))
+
+
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
     """When nothing runs any more: sync every host repo, then down (keeping sessions a waiting task needs)."""
     tasks = [i for i in board.call("list") if i["kind"] != "feature"]
