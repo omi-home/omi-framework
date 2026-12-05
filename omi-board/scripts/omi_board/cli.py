@@ -28,6 +28,14 @@ def _nullable(value):
     return None if value is not None and value.lower() in NONE_WORDS else value
 
 
+def _port(value):
+    """0 (any free port) or a port whose fallback range port..port+9 stays within 65535."""
+    port = int(value) if value.isdigit() else -1
+    if not 0 <= port <= 65535 - (web.PORT_TRIES - 1):
+        raise argparse.ArgumentTypeError(f"'{value}' must be 0-{65535 - (web.PORT_TRIES - 1)}")
+    return port
+
+
 def _table(rows: list[dict]) -> str:
     if not rows:
         return "(no items)"
@@ -284,7 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
     command("backup", _cmd_backup, "copy board.db into .omi/board/backups/")
 
     p = command("web", None, "serve a read-only live view of the board at 127.0.0.1 until Ctrl+C")
-    p.add_argument("--port", type=int, default=8765); p.add_argument("--no-open", action="store_true")
+    p.add_argument("--port", type=_port, default=8765); p.add_argument("--no-open", action="store_true")
 
     p = command("add", _cmd_add, "add an item")
     p.add_argument("kind"); p.add_argument("title")

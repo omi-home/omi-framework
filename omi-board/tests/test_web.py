@@ -177,6 +177,13 @@ class Web(unittest.TestCase):
             finally:
                 server.server_close()
 
+    def test_cli_port_out_of_range(self):
+        # Catches: bind raising OverflowError (a traceback) for a port past 65535.
+        for port in ("70000", "65530"):
+            code, _, err = run_cli(self.root, "web", "--no-open", "--port", port)
+            self.assertEqual(code, 1, port)
+            self.assertTrue(err.startswith("omi-board: "), err)
+
     def test_cli_no_board(self):
         # Catches: `web` creating a board or serving an empty page instead of the standard error.
         with tempfile.TemporaryDirectory() as empty:
