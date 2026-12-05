@@ -1,0 +1,148 @@
+// Pure page logic for the omi-board web view. No DOM access.
+
+export const ACTIVE_STAGES = ["running", "fixing", "gate", "review", "merging"];
+export const COLUMNS = ["todo", "in_progress", "in_review", "blocked"];
+export const STEPS = [["ready", "Ready"], ["running", "Engineer"], ["gate", "Gate"], ["review", "Review"], ["merging", "Merge"], ["done", "Done"]];
+
+const WHY = { gate: "gate failed", review: "review findings", merging: "merge conflict" };
+
+function stepIndex(item) {
+  const stage = item.stage === "fixing" ? "running" : item.stage;
+  const i = STEPS.findIndex(([id]) => id === stage);
+  if (i >= 0) return i;
+  if (item.status === "done") return STEPS.length - 1;
+  return item.status === "blocked" ? 1 : 0;
+}
+
+export function filterItems(items, { milestone = null, repo = null, kind = null, text = "" } = {}) {
+  const q = (text || "").toLowerCase();
+  const ok = (x) =>
+    (!milestone || x.milestone === milestone) && (!repo || x.repo === repo) && (!kind || x.kind === kind) &&
+    (!q || x.key.toLowerCase().includes(q) || (x.title || "").toLowerCase().includes(q));
+  const matched = new Set(items.filter(ok).map((x) => x.key));
+  const parents = new Set(items.filter((x) => matched.has(x.key) && x.parent).map((x) => x.parent));
+  return items.filter((x) => matched.has(x.key) || (x.kind === "feature" && parents.has(x.key)));
+}
+
+export function buildTree(items) {
+  const keys = new Set(items.map((x) => x.key));
+  const kids = new Map();
+  for (const x of items) {
+    if (x.parent && keys.has(x.parent)) kids.set(x.parent, [...(kids.get(x.parent) || []), x]);
+  }
+  const roots = [];
+  for (const x of items) {
+    if (x.parent && keys.has(x.parent)) continue;
+    if (x.kind === "feature") {
+      const children = kids.get(x.key) || [];
+      roots.push({ item: x, children, progress: { done: children.filter((c) => c.status === "done").length, total: children.length } });
+    } else {
+      roots.push({ item: x, children: [], progress: { done: x.status === "done" ? 1 : 0, total: 1 } });
+    }
+  }
+  return roots;
+}
+
+export function columns(items) {
+  const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
+  for (const x of items) {
+    if (x.kind !== "feature" && out[x.status]) out[x.status].push(x);
+  }
+  return out;
+}
+
+export function pipelineItems(items) {
+  return items
+    .filter((x) => x.kind !== "feature" && (ACTIVE_STAGES.includes(x.stage) || x.status === "blocked"))
+    .map((x, i) => ({ x, i }))
+    .sort((a, b) =>
+      (b.x.status === "blocked") - (a.x.status === "blocked") || stepIndex(b.x) - stepIndex(a.x) || a.i - b.i)
+    .map(({ x }) => x);
+}
+
+const modelOf = (a) => (a ? `${a.model} · ${a.effort}` : "");
+
+export function agentRows(items) {
+  const rows = [];
+  for (const x of pipelineItems(items)) {
+    if (x.status === "blocked") continue;
+    const ag = x.agents || {};
+    let agent, model;
+    if (x.stage === "running" || x.stage === "fixing") [agent, model] = [ag.engineer?.slot, modelOf(ag.engineer)];
+    else if (x.stage === "review") [agent, model] = [ag.review?.slot, modelOf(ag.review)];
+    else [agent, model] = ["gate", "script"];
+    if (agent) rows.push({ agent, key: x.key, stage: x.stage, model });
+  }
+  return rows.sort((a, b) => (a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : 0));
+}
+
+export function elapsed(sinceIso, nowMs) {
+  if (!sinceIso) return "";
+  const s = Math.max(0, Math.floor((nowMs - Date.parse(sinceIso)) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+export function money(usd) {
+  return `$${(usd || 0).toFixed(2)}`;
+}
+
+export function flowSteps(item, nowMs) {
+  const cur = stepIndex(item);
+  const trail = item.trail || {};
+  const ag = item.agents || {};
+  const active = ACTIVE_STAGES.includes(item.stage);
+  const entered = (i) => {
+    const id = STEPS[i][0];
+    return id === "running" ? trail.running || trail.fixing : trail[id];
+  };
+  return STEPS.map(([id, label], i) => {
+    const step = {
+      id, label, agent: "", model: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
+      state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : "now",
+    };
+    if (id === "running" && item.stage === "fixing") step.label = "Fixing";
+    const a = id === "running" ? ag.engineer : id === "review" ? ag.review : null;
+    if (a) {
+      step.agent = a.slot;
+      step.model = modelOf(a);
+      if (a.outcome === "running" && !active) step.interrupted = true;
+    } else if (id === "gate" || id === "merging") {
+      step.agent = "script";
+      step.model = "script";
+    }
+    if (step.state === "done" && entered(i) && entered(i + 1)) step.duration = elapsed(entered(i), Date.parse(entered(i + 1)));
+    return step;
+  });
+}
+
+export function reworkSummary(item) {
+  const parts = [];
+  let total = 0;
+  let farthest = null;
+  for (const stage of ["gate", "review", "merging"]) {
+    const n = (item.reworks || {})[stage] || 0;
+    if (!n) continue;
+    total += n;
+    parts.push({ stage, n, why: WHY[stage] });
+    const idx = STEPS.findIndex(([id]) => id === stage);
+    if (farthest === null || idx > farthest) farthest = idx;
+  }
+  return { total, farthest, parts };
+}
+
+export function diffSnapshots(prev, next) {
+  const out = { added: [], moved: [], changed: [] };
+  if (!prev) return out;
+  const list = (s) => (Array.isArray(s) ? s : s.items);
+  const old = new Map(list(prev).map((x) => [x.key, x]));
+  for (const x of list(next)) {
+    const o = old.get(x.key);
+    if (!o) out.added.push(x.key);
+    else if (o.status !== x.status) out.moved.push(x.key);
+    else if (JSON.stringify(o) !== JSON.stringify(x)) out.changed.push(x.key);
+  }
+  return out;
+}

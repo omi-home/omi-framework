@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildTree, columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary,
+} from "../../scripts/omi_board/web/board.js";
+
+const it = (key, o = {}) => ({
+  key, kind: "task", parent: null, status: "todo", stage: null, assignee: null, stage_since: null,
+  milestone: "M1", repo: "r", title: key, trail: {}, reworks: {}, agents: { engineer: null, review: null }, ...o,
+});
+
+test("buildTree", () => {
+  const items = [
+    it("OMI-1", { kind: "feature" }),
+    it("OMI-2", { parent: "OMI-1", status: "done" }), it("OMI-3", { parent: "OMI-1" }), it("OMI-4", { parent: "OMI-1" }),
+    it("OMI-5", { kind: "bug" }),
+  ];
+  const t = buildTree(items);
+  assert.equal(t.length, 2);
+  assert.deepEqual(t[0].progress, { done: 1, total: 3 });
+  assert.equal(t[0].children.length, 3);
+  assert.deepEqual(t[1].progress, { done: 0, total: 1 });
+});
+
+test("columns", () => {
+  const c = columns([it("F", { kind: "feature" }), it("A", { status: "blocked" }), it("B", { status: "done" }), it("C")]);
+  assert.deepEqual(c.blocked.map((x) => x.key), ["A"]);
+  assert.deepEqual(c.todo.map((x) => x.key), ["C"]);
+  assert.equal("done" in c, false);
+  assert.equal(Object.values(c).flat().some((x) => x.key === "F" || x.key === "B"), false);
+});
+
+test("filterItems", () => {
+  const items = [it("OMI-1", { kind: "feature" }), it("OMI-3", { parent: "OMI-1" }), it("OMI-4", { parent: "OMI-1", milestone: "M2" }),
+    it("OMI-9", { milestone: "M2" })];
+  assert.deepEqual(filterItems(items, { text: "omi-3" }).map((x) => x.key), ["OMI-1", "OMI-3"]);
+  assert.deepEqual(filterItems(items, { milestone: "M1" }).map((x) => x.key), ["OMI-1", "OMI-3"]);
+  assert.equal(filterItems(items, { milestone: null, repo: "", kind: null, text: "" }).length, 4);
+});
+
+test("agentRows", () => {
+  const items = [
+    it("A", { status: "in_review", stage: "review", agents: { engineer: null, review: { slot: "rev-1", model: "opus", effort: "high", outcome: "running" } } }),
+    it("B", { stage: "ready" }), it("C", { status: "blocked", stage: "gate" }),
+  ];
+  assert.deepEqual(agentRows(items), [{ agent: "rev-1", key: "A", stage: "review", model: "opus · high" }]);
+});
+
+test("diffSnapshots", () => {
+  const prev = { items: [it("A"), it("B")] };
+  const next = { items: [it("A", { status: "done" }), it("B", { title: "x" }), it("C")] };
+  assert.deepEqual(diffSnapshots(prev, next), { added: ["C"], moved: ["A"], changed: ["B"] });
+  assert.deepEqual(diffSnapshots(null, next), { added: [], moved: [], changed: [] });
+});
+
+test("elapsed and money", () => {
+  assert.equal(elapsed("2026-12-05T10:00:00.000Z", Date.parse("2026-12-05T11:03:10Z")), "1h 3m");
+  assert.equal(elapsed("2026-12-05T10:00:00.000Z", Date.parse("2026-12-05T10:00:45Z")), "45s");
+  assert.equal(elapsed("2026-12-05T10:00:00.000Z", Date.parse("2026-12-05T10:04:10Z")), "4m");
+  assert.equal(elapsed(null, 0), "");
+  assert.equal(money(1.17), "$1.17");
+  assert.equal(money(0), "$0.00");
+  assert.equal(money(0.31), "$0.31");
+});
+
+test("flowSteps in review", () => {
+  const item = it("A", {
+    status: "in_review", stage: "review", reworks: { gate: 1 },
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z" },
+    agents: {
+      engineer: { slot: "eng-2", model: "sonnet", effort: "medium", outcome: "ok" },
+      review: { slot: "rev-1", model: "opus", effort: "high", outcome: "running" },
+    },
+  });
+  const s = flowSteps(item, Date.parse("2026-12-05T10:20:00Z"));
+  assert.deepEqual(s.map((x) => x.state), ["done", "done", "done", "now", "todo", "todo"]);
+  assert.equal(s[3].agent, "rev-1");
+  assert.equal(s[3].model, "opus · high");
+  assert.equal(s[2].model, "script");
+  assert.equal(s[2].sentBack, 1);
+  assert.equal(s[1].duration, "10m");
+  assert.equal(s[1].agent, "eng-2");
+  assert.equal(s[3].interrupted, undefined);
+});
+
+test("flowSteps blocked and interrupted", () => {
+  const b = flowSteps(it("A", { status: "blocked", stage: null }), 0);
+  assert.equal(b[1].state, "fail");
+  const i = flowSteps(it("B", { stage: "ready", agents: { engineer: { slot: "eng-1", model: "sonnet", effort: "low", outcome: "running" }, review: null } }), 0);
+  assert.equal(i[1].interrupted, true);
+});
+
+test("reworkSummary", () => {
+  const r = reworkSummary(it("A", { reworks: { review: 1, gate: 1 } }));
+  assert.equal(r.total, 2);
+  assert.equal(r.farthest, 3);
+  assert.deepEqual(r.parts.map((p) => p.stage), ["gate", "review"]);
+  assert.equal(reworkSummary(it("B")).farthest, null);
+});
