@@ -230,6 +230,16 @@ class RefusedDispatch(PipelineBase):
         self.assertEqual(self.board.call("locks"), [])
         self.assertIn("OMI-2", [t["key"] for t in hub.next_tasks(self.sq, self.board)])
 
+    def test_infra_after_engineer_ran_keeps_item(self):
+        # Catches: started work freed for another run because the session id was not saved yet.
+        with mock.patch.object(runs, "collect", mock.Mock(side_effect=InfraError("board gone"))):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
+        self.assertTrue((self.fake.runs("OMI-2") / "run-1.json").exists())
+        self.assertIsNone(runs.load_state(self.sq.root, "OMI-2")["engineer_session"])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "running")
+        self.assertNotEqual(self.board.call("locks"), [])
+
 
 class Exhausted(PipelineBase):
     squad = {"maxAttempts": 2}
@@ -264,6 +274,7 @@ class HighRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
         # Catches: a still-open previous finding hidden in the Previous findings section, so it merges unseen.
         self.assertIn("repeat each still-open one as a finding line outside it", requests[0])
+        self.assertIn("`## Previous findings` section last in the file", requests[0])
         reviews = self.fake.harness_argvs("reviewer")
         self.assertEqual(len(reviews), 2)
         self.assertIn("--resume", reviews[1])
@@ -279,9 +290,15 @@ class HighRisk(PipelineBase):
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
         self.assertIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
 
+    def _previous(self, key="OMI-3"):
+        """The earlier review whose findings a re-review restates (copied to review-previous.md)."""
+        self.fake.runs(key).mkdir(parents=True, exist_ok=True)
+        (self.fake.runs(key) / "review.md").write_text("runs.py:L104-117: risk: unchecked\n", encoding="utf-8")
+
     def test_previous_findings_are_not_new(self):
         # Catches: a re-review that lists its old findings as fixed stopping as `findings` forever (OMI-17).
         previous = "## Previous findings\n\n- `runs.py:L104-117: risk: fixed.`\n"
+        self._previous()
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
@@ -290,12 +307,14 @@ class HighRisk(PipelineBase):
         # Catches: a bold label with text (`**Fixed:** ...`) ending the section, so old findings count as new.
         previous = ("## Previous findings\n\n**Fixed:** runs.py:L104-117\n"
                     "- `runs.py:L104-117: risk: fixed.`\n")
+        self._previous()
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
 
     def test_new_finding_before_previous_findings_stops(self):
         previous = "**Previous findings**\n\nruns.py:L104-117: risk: fixed.\n"
+        self._previous()
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: bug: wrong value\n\n" + previous)
         stops = pipeline.run(self.sq, self.board, ["OMI-3"])
@@ -305,6 +324,25 @@ class HighRisk(PipelineBase):
         # Catches: a Previous findings section placed first hiding the new findings under a later heading.
         review = ("## Previous findings\n\nruns.py:L104-117: risk: fixed.\n\n"
                   "## New findings\n\nshared.go:L1: bug: wrong value\n")
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes(review)
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "findings")])
+
+
+    def test_bold_only_label_inside_previous_findings_keeps_the_section(self):
+        # Catches: a bold-only label (`**Fixed:**`) ending the section, so old findings count as new.
+        previous = "## Previous findings\n\n**Fixed:**\n\nruns.py:L104-117: risk: fixed.\n"
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
+
+    def test_new_finding_appended_inside_previous_findings_stops(self):
+        # Catches: a new finding written after the previous list, with no heading, hidden as a previous one.
+        review = "## Previous findings\n\nruns.py:L104-117: risk: fixed.\nshared.go:L1: bug: wrong value\n"
+        self._previous()
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes(review)
         stops = pipeline.run(self.sq, self.board, ["OMI-3"])

@@ -17,9 +17,9 @@ from .config import InfraError, Squad, SquadError, repo_of
 
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
-FINDING = re.compile(r"^[-*]?\s*`?\S+:L\d+(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
-# A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next heading.
-HEADING = re.compile(r"^\s*(?:#+\s|\*\*[^*]+\*\*:?\s*$)")   # `#` heading, or a line that is bold only
+FINDING = re.compile(r"^[-*]?\s*`?(\S+):L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
+# A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
+HEADING = re.compile(r"^\s*#+\s")
 PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.I)
 KEEP = ("report.md", "review.md", "summary.md", "state.json")
 
@@ -123,8 +123,9 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
              + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
     if again:
         lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
-                  "under a `## Previous findings` heading, and repeat each still-open one as a finding line "
-                  "outside it: only finding lines outside that section stop the run.", ""]
+                  "in a `## Previous findings` section last in the file, and repeat each still-open one as a "
+                  "finding line outside it: inside that section, only lines restating a previous finding are "
+                  "ignored.", ""]
     lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
               "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
     request = _write(sq, key, "review-request.md", "\n".join(lines) + "\n")
@@ -135,15 +136,18 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     return stop
 
 
-def has_findings(text: str) -> bool:
-    """A finding line outside the review's "Previous findings" section (its heading to the next heading)."""
-    kept, skipping = [], False
+def has_findings(text: str, previous: str = "") -> bool:
+    """A finding line, except one inside the "Previous findings" section (its heading to the next `#` heading)
+    whose file and start line match a finding of the previous review."""
+    old = {m.groups() for m in FINDING.finditer(previous)}
+    inside = False
     for line in text.splitlines():
-        if HEADING.match(line):
-            skipping = bool(PREVIOUS.match(line))
-        if not skipping:
-            kept.append(line)
-    return bool(FINDING.search("\n".join(kept)))
+        if HEADING.match(line) or PREVIOUS.match(line):
+            inside = bool(PREVIOUS.match(line))
+        found = FINDING.match(line)
+        if found and not (inside and found.groups() in old):
+            return True
+    return False
 
 
 def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None) -> Stop | None:
@@ -160,7 +164,8 @@ def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str 
     written = packet.runs_dir(sq.root, key) / "review.md"
     if not written.exists():
         return Stop(key, "blocked", "reviewer wrote no review.md")
-    if has_findings(written.read_text(encoding="utf-8")):
+    before = written.with_name("review-previous.md")
+    if has_findings(written.read_text(encoding="utf-8"), before.read_text(encoding="utf-8") if before.exists() else ""):
         return Stop(key, "findings", f"runs/{key}/review.md")
     return None
 
@@ -348,8 +353,8 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
 
 
 def _free_unstarted(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
-    """A refused/infra stop before the engineer session existed: release locks, back to ready/todo."""
-    if runs.load_state(sq.root, key)["engineer_session"] is None:
+    """A refused/infra stop before any engineer run started (no run file): release locks, back to ready/todo."""
+    if not any(packet.runs_dir(sq.root, key).glob("run-*.json")):
         board.unlock(key)
         board.move_stage(key, "ready")
         board.move_status(key, "todo")
