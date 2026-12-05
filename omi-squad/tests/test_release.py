@@ -264,6 +264,14 @@ class PluginRelease(unittest.TestCase):
         code, out, err = run_cli(self.root, "release", "fw")
         self.assertEqual((code, out.strip()), (0, "fw: b 0.3.0, c 0.0.1: PR #9 open; merge it on GitHub, then "
                                                   "'omi_squad.py release finish fw'"), err)
+        scratch = Path(self._tmp.name) / "scratch"
+        subprocess.run(["git", "clone", "-q", "-b", "main", str(self.origin), str(scratch)], check=True)
+        git(scratch, "config", "user.name", "u"); git(scratch, "config", "user.email", "u@localhost")
+        git(scratch, "merge", "-q", "--no-ff", "-m", "Merge pull request #9", "origin/develop")
+        git(scratch, "push", "-q", "origin", "main")
+        code, out, err = run_cli(self.root, "release", "finish", "fw")
+        self.assertEqual((code, out.strip()), (0, "fw: b 0.3.0, c 0.0.1: tagged on main, develop synced, "
+                                                  "milestones closed"), err)
 
 
 if __name__ == "__main__":
