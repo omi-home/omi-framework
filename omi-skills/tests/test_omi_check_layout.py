@@ -39,6 +39,15 @@ class LayoutRules(unittest.TestCase):
         self.assertEqual([(v.rule, v.path) for v in check(root)],
                          [("naming", "fw/omi-board/scripts/webData.py")])
 
+    def test_plugin_stack_allows_kebab_entry_script(self):
+        # Catches: entry scripts run by path (scripts/omi-check.py) flagged as bad Python names.
+        root = make_project(self.tmp, {"apps": [{"path": "fw", "stack": "plugin"}]}, {
+            "fw/omi-skills/scripts/omi-check.py": "",
+            "fw/omi-skills/scripts/webData.py": "",
+        })
+        self.assertEqual([(v.rule, v.path) for v in check(root)],
+                         [("naming", "fw/omi-skills/scripts/webData.py")])
+
     def test_go_layout(self):
         # Catches: a Go file at the app root slipping through the feature layout.
         root = make_project(self.tmp, {"apps": [GO]}, {

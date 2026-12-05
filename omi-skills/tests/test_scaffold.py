@@ -56,6 +56,16 @@ class Scaffold(unittest.TestCase):
         self.assertIn("orders-api/cmd/orders-api/main.go", scaffold(self.tmp, "orders-api", "go"))
         self.assertIn("Shop/src/shop/main.py", scaffold(self.tmp, "Shop", "python"))
 
+    def test_scaffold_help_omits_plugin(self):
+        # Catches: --stack help advertising `plugin`, which has no scaffold.
+        buf = io.StringIO()
+        with redirect_stdout(buf), self.assertRaises(SystemExit):
+            omi_setup.main(["--help"])
+        text = " ".join(buf.getvalue().split())
+        stack_help = text.rsplit("--stack STACK", 1)[1].split("--name", 1)[0]
+        self.assertIn("go", stack_help)
+        self.assertNotIn("plugin", stack_help)
+
     def test_scaffold_never_overwrites(self):
         # Catches: scaffold after `go mod init` or an existing project wiping the user's files.
         root = make_project(self.tmp, None, {"app/cmd/api/main.go": "// mine\n"})

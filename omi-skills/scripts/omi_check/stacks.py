@@ -111,8 +111,12 @@ def web_names(parts, i, is_file):
 
 
 def plugin_names(parts, i, is_file):
-    """A plugin repo keeps kebab-case folders (omi-board/); only .py files must be snake_case."""
-    return python_names(parts, i, True) if is_file and parts[i].endswith(".py") else None
+    """A plugin repo keeps kebab-case folders (omi-board/); .py files must be snake_case,
+    except entry scripts run by path and never imported (scripts/omi-check.py)."""
+    name = parts[i]
+    if not (is_file and name.endswith(".py")) or KEBAB.match(name[:-3]):
+        return None
+    return python_names(parts, i, True)
 
 
 @dataclass(frozen=True)

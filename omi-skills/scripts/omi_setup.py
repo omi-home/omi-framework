@@ -541,7 +541,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--write", action="store_true", help=f"detect: add the skills section to {SETTINGS_PATH} if it has none")
     p.add_argument("--apply", nargs="+", metavar="ID", help="isolation: plugin ids or skill names to turn off")
     p.add_argument("--app", help="scaffold: app path, relative to the root")
-    p.add_argument("--stack", help="scaffold: " + " | ".join(STACKS))
+    p.add_argument("--stack", help="scaffold: " + " | ".join(s for s in STACKS if s not in NO_SCAFFOLD))
     p.add_argument("--name", help="scaffold: name for {{name}} (default: the app folder's name)")
     p.add_argument("--database", help="scaffold: postgres, for stack database")
     p.add_argument("--home", default=str(Path.home()), help=argparse.SUPPRESS)
