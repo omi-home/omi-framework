@@ -1,0 +1,61 @@
+"""Claude Code adapter: argv it builds, and how it reads (or survives) the harness's JSON output."""
+import unittest
+from pathlib import Path
+
+import helpers  # noqa: F401  (puts scripts/ on sys.path)
+from harness import claudecode
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+class ClaudeCode(unittest.TestCase):
+    def test_parse_ok(self):
+        result = claudecode.parse_result((FIXTURES / "claude-ok.json").read_text(encoding="utf-8"))
+        self.assertEqual(result, {"session_id": "s-1", "ok": True, "input_tokens": 12, "output_tokens": 559,
+                                  "cache_read_tokens": 77000, "cache_creation_tokens": 10400, "cost_usd": 0.055,
+                                  "duration_ms": 10000, "turns": 5, "error": None})
+
+    def test_parse_error_result(self):
+        # Catches: a run that hit max turns counted as success.
+        result = claudecode.parse_result((FIXTURES / "claude-error.json").read_text(encoding="utf-8"))
+        self.assertFalse(result["ok"])
+        self.assertIn("error_max_turns", result["error"])
+        self.assertEqual(result["session_id"], "s-2")   # kept: the session can still be resumed
+        self.assertEqual(result["cost_usd"], 0.9)
+
+    def test_parse_garbage(self):
+        # Catches: a killed container (no JSON) crashing the pipeline instead of becoming a clear stop.
+        for text in ("Killed", "", "[1, 2]", '{"session_id": "x"} trailing'):
+            with self.subTest(text=text):
+                result = claudecode.parse_result(text)
+                self.assertFalse(result["ok"])
+                self.assertTrue(result["error"])
+                self.assertIsNone(result["cost_usd"])
+
+    def test_parse_last_json_line(self):
+        # Hooks or warnings may print before the final JSON object.
+        text = "warning: something\n" + (FIXTURES / "claude-ok.json").read_text(encoding="utf-8")
+        self.assertTrue(claudecode.parse_result(text)["ok"])
+
+    def test_build_cmd(self):
+        argv = claudecode.build_cmd("/runs/OMI-1/task.md", "engineer", "sonnet", "medium")
+        self.assertEqual(argv[:2], ["claude", "-p"])
+        self.assertIn("/runs/OMI-1/task.md", argv[2])
+        self.assertEqual(argv[3:], ["--output-format", "json", "--model", "sonnet", "--effort", "medium",
+                                    "--dangerously-skip-permissions", "--plugin-dir", "/opt/omi/engineer"])
+        self.assertNotIn(claudecode.TOKEN_ENV, " ".join(argv))
+
+    def test_resume_cmd(self):
+        argv = claudecode.resume_cmd("s-1", "/runs/OMI-1/fix-1.md", "reviewer")
+        self.assertIn("/runs/OMI-1/fix-1.md", argv[2])
+        joined = " ".join(argv)
+        self.assertIn("--resume s-1", joined)
+        self.assertIn("--plugin-dir /opt/omi/reviewer", joined)
+        self.assertNotIn("--model", argv)
+
+    def test_transcript_glob(self):
+        self.assertEqual(claudecode.transcript_glob("s-1"), "/home/node/.claude/projects/*/s-1.jsonl")
+
+
+if __name__ == "__main__":
+    unittest.main()
