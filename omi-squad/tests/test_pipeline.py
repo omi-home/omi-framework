@@ -78,6 +78,31 @@ class LowRisk(PipelineBase):
         self.assertIn("extra.go", captured["text"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
 
+    def _infra_at_gate(self):
+        def broken(sq, board, key):
+            board.move_stage(key, "gate")
+            raise InfraError("slot gone")
+
+        with mock.patch.object(pipeline, "gate", broken):
+            self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "infra")])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "gate")
+
+    def test_manual_gate_after_infra_continues_to_merge(self):
+        # Catches: a passing `gate` leaving the item in stage gate, which no command resumes (OMI-8).
+        self._infra_at_gate()
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(len(self.fake.harness_argvs()), 1)   # no second dispatch
+
+    def test_manual_gate_fail_still_reports(self):
+        self._infra_at_gate()
+        self.fake.verify_plan.write_text("1")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertTrue(out.startswith("OMI-2 gate FAIL"), out)
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+
     def test_needs_decision_stops(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])

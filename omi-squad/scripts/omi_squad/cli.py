@@ -154,9 +154,12 @@ def _cmd_release(args, root):
 
 
 def _cmd_gate(args, root):
-    ok, text = pipeline.gate(config.load(root), Board(root), args.key)
-    return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), \
-        0 if ok else EXIT_NEEDS_MAIN
+    """Recovery: gate the branch; when it passes, go on with review and merge like `run`."""
+    sq, board = config.load(root), Board(root)
+    ok, text = pipeline.gate(sq, board, args.key)
+    if ok:
+        return _stops_out(pipeline.run(sq, board, [args.key], start="review"))
+    return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate FAIL\n{text}".strip(), EXIT_NEEDS_MAIN
 
 
 def _cmd_merge(args, root):

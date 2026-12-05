@@ -315,7 +315,9 @@ def _stop(sq: Squad, key: str, stop: Stop) -> Stop:
 
 def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile: str | None = None,
              model: str | None = None, effort: str | None = None, message_file: str | None = None) -> Stop:
-    if start == "fix":
+    if start == "review":
+        stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
+    elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
         counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
         stop = fix_round(sq, board, key, message_file, count=counted)
@@ -325,8 +327,10 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
         stop = _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort))
     if stop:
         return _stop(sq, key, stop)
+    gated = start == "review"
     while True:
-        ok, text = gate(sq, board, key)
+        ok, text = (True, "") if gated else gate(sq, board, key)
+        gated = False
         if not ok:
             stop = fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "gate-fail"), text))
             if stop:
