@@ -35,6 +35,30 @@ class AgentRuns(unittest.TestCase):
         self.assertEqual(run_cli(self.root, "agent-run", "add", "OMI-1", "--input-tokens", "many")[0], 1)
         self.assertEqual(run_cli(self.root, "agent-run", "add", "OMI-9")[0], 1)
 
+    def test_start_then_add_fills_one_row(self):
+        # Catches: add --run inserting a second row, or overwriting fields it was not given.
+        r = run_cli_json(self.root, "agent-run", "start", "OMI-1", "--slot", "eng-1", "--model", "opus",
+                         "--effort", "high")["run"]
+        rows = run_cli_json(self.root, "agent-run", "list", "OMI-1")["runs"]
+        self.assertEqual((len(rows), rows[0]["outcome"], rows[0]["model"]), (1, "running", "opus"))
+        out = run_cli_json(self.root, "agent-run", "add", "OMI-1", "--run", str(r), "--cost", "0.4",
+                           "--outcome", "ok", "--session", "s1")
+        self.assertEqual(out, {"key": "OMI-1", "run": r})
+        rows = run_cli_json(self.root, "agent-run", "list", "OMI-1")["runs"]
+        self.assertEqual((len(rows), rows[0]["cost_usd"], rows[0]["outcome"], rows[0]["model"], rows[0]["session"]),
+                         (1, 0.4, "ok", "opus", "s1"))
+
+    def test_add_without_run_inserts(self):
+        run_cli(self.root, "agent-run", "add", "OMI-1", "--cost", "1")
+        run_cli(self.root, "agent-run", "add", "OMI-1", "--cost", "2")
+        self.assertEqual(len(run_cli_json(self.root, "agent-run", "list", "OMI-1")["runs"]), 2)
+
+    def test_add_run_of_other_item_refused(self):
+        r = run_cli_json(self.root, "agent-run", "start", "OMI-2")["run"]
+        code, _, err = run_cli(self.root, "agent-run", "add", "OMI-1", "--run", str(r), "--outcome", "ok")
+        self.assertEqual(code, 1)
+        self.assertIn("is not a run of", err)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -178,12 +178,18 @@ def _cmd_queue(args, conn, root):
 
 
 def _cmd_agent_run(args, conn, root):
-    if args.action == "add":
+    if args.action in ("add", "start"):
         if not args.key:
-            raise BoardError("agent-run add needs an item key")
+            raise BoardError(f"agent-run {args.action} needs an item key")
         fields = {column: getattr(args, column) for column in agent_runs.COLUMNS
                   if column not in ("harness_session", "cost_usd") and getattr(args, column) is not None}
         fields.update({c: v for c, v in (("harness_session", args.session), ("cost_usd", args.cost)) if v is not None})
+        if args.action == "start":
+            run_id = agent_runs.start_run(conn, args.key, **fields)
+            return {"key": args.key, "run": run_id}, f"{args.key}: run {run_id} started"
+        if args.run_id is not None:
+            agent_runs.finish_run(conn, args.key, args.run_id, **fields)
+            return {"key": args.key, "run": args.run_id}, f"{args.key}: run {args.run_id} updated"
         run_id = agent_runs.add_run(conn, args.key, **fields)
         return {"key": args.key, "run": run_id}, f"{args.key}: run {run_id} recorded"
     data = {"runs": agent_runs.list_runs(conn, args.key), "totals": agent_runs.totals(conn, args.key)}
@@ -326,13 +332,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("queue", _cmd_queue, "merge queue: add|next|requeue|done <KEY>, list")
     p.add_argument("action", choices=("add", "next", "requeue", "done", "list")); p.add_argument("key", nargs="?")
 
-    p = command("agent-run", _cmd_agent_run, "agent-run add <KEY> [--slot ... --outcome], list [<KEY>]")
-    p.add_argument("action", choices=("add", "list")); p.add_argument("key", nargs="?")
+    p = command("agent-run", _cmd_agent_run, "agent-run start|add <KEY> [--run <id>] [--slot ... --outcome], list [<KEY>]")
+    p.add_argument("action", choices=("start", "add", "list")); p.add_argument("key", nargs="?")
     for flag in ("slot", "profile", "harness", "model", "effort", "session", "outcome"):
         p.add_argument(f"--{flag}")
     for flag in ("input-tokens", "output-tokens", "cache-read-tokens", "cache-creation-tokens", "duration-ms"):
         p.add_argument(f"--{flag}", type=int)
     p.add_argument("--cost", type=float, help="USD")
+    p.add_argument("--run", dest="run_id", type=int, help="add: update this run (from start) instead of inserting")
 
     finding = sub.add_parser("finding", help="findings that do not block a merge")
     fsub = finding.add_subparsers(dest="finding_action", required=True)
