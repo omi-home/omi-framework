@@ -114,6 +114,12 @@ class Documents(unittest.TestCase):
         with self.assertRaises(BoardError):
             documents.sync(self.conn, self.root, ["README.md"])
 
+    def test_dot_parts_refused(self):
+        # Catches: `docs/design/..` taken as a design folder named ".." (the whole docs/ tree).
+        for rel in ("docs/design/..", "docs/design/.", "docs//specs/a.md", "docs/specs/../plans/a.md"):
+            with self.assertRaises(BoardError, msg=rel):
+                documents.snapshot(self.root, rel)
+
 
 if __name__ == "__main__":
     unittest.main()

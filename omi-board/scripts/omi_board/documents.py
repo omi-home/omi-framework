@@ -13,7 +13,11 @@ PROJECT_ID = 1
 
 
 def _norm(rel: str) -> str:
-    return Path(rel).as_posix().rstrip("/")
+    """Workspace-relative POSIX path without a trailing slash; an empty, "." or ".." part is refused."""
+    rel = str(rel).rstrip("/")
+    if any(part in ("", ".", "..") for part in rel.split("/")):
+        raise BoardError(f"{rel or '(empty)'}: a document path has no empty, '.' or '..' part")
+    return rel
 
 
 def _kind(rel: str) -> str:
