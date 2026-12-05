@@ -123,8 +123,17 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
               "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
     request = _write(sq, key, "review-request.md", "\n".join(lines) + "\n")
+    stop = _run_reviewer(sq, board, key, request, state["reviewer_session"] if again else None)
+    state = runs.load_state(sq.root, key)
+    state["reviewed_sha"] = state["gated_sha"]
+    runs.save_state(sq.root, key, state)
+    return stop
+
+
+def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None) -> Stop | None:
+    """Run (or resume) the reviewer on a request file; a Stop when review.md has findings or is missing."""
     profile = sq.profiles["reviewer"]
-    argv = (claudecode.resume_cmd(state["reviewer_session"], request, "reviewer") if again
+    argv = (claudecode.resume_cmd(session, request, "reviewer") if session
             else claudecode.build_cmd(request, "reviewer", profile["model"], profile["effort"]))
     runs.agent_run(sq, board, key, kind="rev", role="reviewer", argv=argv,
                    meta={"profile": "reviewer", "harness": profile["harness"], "model": profile["model"],
@@ -132,14 +141,33 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     outcome = runs.collect(sq, board, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
-    state = runs.load_state(sq.root, key)
-    state["reviewed_sha"] = state["gated_sha"]
-    runs.save_state(sq.root, key, state)
-    if not previous.exists():
+    written = packet.runs_dir(sq.root, key) / "review.md"
+    if not written.exists():
         return Stop(key, "blocked", "reviewer wrote no review.md")
-    if FINDING.search(previous.read_text(encoding="utf-8")):
+    if FINDING.search(written.read_text(encoding="utf-8")):
         return Stop(key, "findings", f"runs/{key}/review.md")
     return None
+
+
+def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
+    """Spec 6.7 step 7: one quick review of the whole plan's diff, from develop at `init` to develop now."""
+    tasks = board.tasks_of_plan(plan_rel)
+    if not tasks or not tasks[0]["parent"]:
+        raise SquadError(f"{plan_rel}: no imported tasks; import the plan with omi-board first")
+    key, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
+    start = runs.load_state(sq.root, key)["base_sha"]
+    if not start:
+        raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
+    folder = packet.runs_dir(sq.root, key)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "review.md").unlink(missing_ok=True)
+    request = _write(sq, key, "review-request.md", "\n".join([
+        f"# Plan review: {plan_rel}", "",
+        f"Repository: /ws/{repo}. Review the whole plan's change: `git diff {start}..origin/{sq.base_branch}`.",
+        "Every task already passed its gate (tests, scope, omi-check): look for what crosses tasks.", "",
+        f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
+        "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]) + "\n")
+    return _run_reviewer(sq, board, key, request, None)
 
 
 # ---- merge --------------------------------------------------------------------------------------------------
@@ -315,7 +343,20 @@ def run(sq: Squad, board: Board, keys: list[str], **opts) -> list[Stop]:
         t.start()
     for t in threads:
         t.join()
-    result = [stops[k] for k in keys]
+    return _finish(sq, board, [stops[k] for k in keys])
+
+
+def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
+    docker.up(sq)
+    try:
+        stop = review_plan(sq, board, plan_rel)
+    except InfraError as exc:
+        stop = Stop(plan_rel, "infra", str(exc))
+    return _finish(sq, board, [stop] if stop else [])
+
+
+def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
+    """When nothing runs any more: sync every host repo, then down (keeping sessions a waiting task needs)."""
     tasks = [i for i in board.call("list") if i["kind"] != "feature"]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
     if not any(i["stage"] in ACTIVE and i not in waiting for i in tasks):

@@ -1,0 +1,109 @@
+"""setup (main role file, skill deny list, squad defaults) and status (items, costs, Docker, kept work)."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fake_squad import FakeSquad
+from helpers import PLUGIN, make_root, run_cli
+from omi_squad import config, docker, workspace
+from omi_squad.config import InfraError
+
+SKILLS = PLUGIN.parent / "omi-skills"
+
+
+class Setup(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1, "skills": {"apps": [], "mode": "block"}})
+        self._env = mock.patch.dict(os.environ, {"OMI_SKILLS_DIR": str(SKILLS)})
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def settings(self):
+        return json.loads((self.root / ".claude" / "settings.json").read_text(encoding="utf-8"))
+
+    def test_setup_fresh(self):
+        changed = workspace.setup(self.root)
+        self.assertIn(".claude/AGENTS.md created", changed)
+        agents = (self.root / ".claude" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(agents, (PLUGIN / "templates" / "main" / "AGENTS.md").read_text(encoding="utf-8"))
+        deny = self.settings()["permissions"]["deny"]
+        self.assertEqual(sorted(deny), sorted(f"Skill({s})" for s in workspace.MAIN_DENY))
+        setting = json.loads((self.root / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(setting["squad"], config.DEFAULTS)
+        self.assertEqual(setting["skills"], {"apps": [], "mode": "block"})
+
+    def test_setup_idempotent_and_never_overwrites(self):
+        # Catches: setup clobbering the user's role file, squad section, other settings, or duplicating rules.
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude" / "AGENTS.md").write_text("my own role\n", encoding="utf-8")
+        (self.root / ".claude" / "settings.json").write_text(json.dumps(
+            {"permissions": {"allow": ["Bash(git push:*)"], "deny": ["Skill(omi-skills:execute)"]},
+             "enabledPlugins": {"omi-skills@omi-framework": True}}), encoding="utf-8")
+        setting = json.loads((self.root / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
+        setting["squad"] = {"maxParallel": 3}
+        (self.root / ".omi" / "omi-setting.json").write_text(json.dumps(setting), encoding="utf-8")
+        workspace.setup(self.root)
+        self.assertEqual(workspace.setup(self.root), [])
+        self.assertEqual((self.root / ".claude" / "AGENTS.md").read_text(encoding="utf-8"), "my own role\n")
+        settings = self.settings()
+        self.assertEqual(len(settings["permissions"]["deny"]), len(workspace.MAIN_DENY))
+        self.assertEqual(settings["permissions"]["allow"], ["Bash(git push:*)"])
+        self.assertTrue(settings["enabledPlugins"]["omi-skills@omi-framework"])
+        setting = json.loads((self.root / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(setting["squad"], {"maxParallel": 3})
+
+    def test_main_keeps_its_skills(self):
+        kept = {"brainstorm", "plan", "review-feedback", "ui-design", "setup", "brief"}
+        denied = {s.split(":")[1] for s in workspace.MAIN_DENY}
+        self.assertEqual(kept & denied, set())
+        self.assertEqual(kept | denied, {p.name for p in (SKILLS / "skills").iterdir() if p.is_dir()})
+
+
+class Status(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
+
+    def tearDown(self):
+        self.fake.__exit__(None, None, None)
+        self._tmp.cleanup()
+
+    def test_status_totals(self):
+        board, sq = self.fake.board, self.fake.sq
+        board.agent_run("OMI-2", slot="eng-1", input_tokens=10, output_tokens=5, cost=0.5)
+        board.agent_run("OMI-2", slot="eng-1", input_tokens=1, output_tokens=1, cost=0.25)
+        board.agent_run("OMI-3", slot="eng-2", input_tokens=100, output_tokens=50, cost=1.0)
+        with mock.patch.object(docker, "ensure_daemon", side_effect=InfraError(docker.DAEMON_DOWN)):
+            data = workspace.status(sq, board)
+        items = {i["key"]: i for i in data["items"]}
+        self.assertEqual(sorted(items), ["OMI-2", "OMI-3"])
+        self.assertEqual((items["OMI-2"]["cost_usd"], items["OMI-2"]["input_tokens"]), (0.75, 11))
+        self.assertEqual(items["OMI-2"]["attempts"], 0)
+        self.assertEqual(data["totals"]["cost_usd"], 1.75)
+        self.assertIsNone(data["docker"])
+        self.assertEqual(data["kept"], [])
+
+    def test_kept_blocked_branch(self):
+        board, sq = self.fake.board, self.fake.sq
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status="BLOCKED", question="no db")
+        from omi_squad import runs
+        runs.dispatch(sq, board, "OMI-2", "engineer", None, None)
+        with mock.patch.object(docker, "resources", return_value={"containers": 4, "volumes": 2, "image_bytes": 9}):
+            data = workspace.status(sq, board)
+        self.assertEqual(data["kept"], [{"key": "OMI-2", "reason": "blocked: branch task/OMI-2 and its session kept"}])
+        self.assertEqual(data["docker"], {"containers": 4, "volumes": 2, "image_bytes": 9})
+        code, out, err = run_cli(sq.root, "status")
+        self.assertEqual(code, 0, err)
+        self.assertIn("OMI-2", out)
+        self.assertIn("total", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

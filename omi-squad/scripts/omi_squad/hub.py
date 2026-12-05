@@ -42,8 +42,16 @@ def init(sq: Squad, board: Board, plan_rel: str) -> dict:
     names = repos(sq)
     for repo in names:
         _push_base(sq, repo)
+    from . import runs   # runs imports hub: import here, not at module level
     ready = []
-    for task in board.tasks_of_plan(plan_rel):
+    tasks = board.tasks_of_plan(plan_rel)
+    if tasks and tasks[0]["parent"]:
+        feature, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
+        state = runs.load_state(sq.root, feature)
+        if state["base_sha"] is None:   # develop when the plan started: the end-of-plan review diffs from here
+            state["base_sha"] = _git(hub_path(sq.root, repo), "rev-parse", sq.base_branch).stdout.strip()
+            runs.save_state(sq.root, feature, state)
+    for task in tasks:
         if task["stage"] is None and task["status"] == "todo":
             board.move_stage(task["key"], "ready")
             ready.append(task["key"])

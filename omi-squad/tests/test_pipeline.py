@@ -159,6 +159,24 @@ class HighRisk(PipelineBase):
         self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["attempts"], 1)   # review fixes count
 
 
+class PlanReview(PipelineBase):
+    def test_review_plan_diff_since_init(self):
+        # Spec 6.7 step 7: one quick review of the whole plan's diff against develop at the start.
+        start = runs.load_state(self.sq.root, "OMI-1")["base_sha"]
+        self.assertEqual(start, git(self.fake.host, "rev-parse", "develop"))
+        pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
+        stop = pipeline.review_plan(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-1", "findings", "runs/OMI-1/review.md"))
+        request = (self.fake.runs("OMI-1") / "review-request.md").read_text(encoding="utf-8")
+        self.assertIn(f"git diff {start}..origin/develop", request)
+        self.assertEqual(self.board.show("OMI-1")["stage"], None)   # the feature item gets no stage
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
+        code, out, err = run_cli(self.sq.root, "review-plan", "docs/plans/p.md")
+        self.assertEqual((code, out.strip()), (0, "no findings"), err)
+
+
 class Parallel(PipelineBase):
     plan = "plan-independent.md"
 

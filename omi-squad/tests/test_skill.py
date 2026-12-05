@@ -1,0 +1,46 @@
+"""The `squad` skill and role templates: frontmatter, short bodies, and every command named exists."""
+import re
+import unittest
+
+from helpers import PLUGIN
+from omi_squad import cli
+
+SKILL = PLUGIN / "skills" / "squad" / "SKILL.md"
+
+
+def _split(text):
+    m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
+    if not m:
+        raise AssertionError("SKILL.md has no frontmatter block")
+    return m.group(1), m.group(2)
+
+
+def _commands():
+    parser = cli.build_parser()
+    return {name for action in parser._subparsers._group_actions for name in action.choices}
+
+
+class Skill(unittest.TestCase):
+    def test_skill_frontmatter_and_commands(self):
+        # Catches: the skill teaching a command the CLI does not have, or a bloated body.
+        front, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertRegex(front, r"(?m)^name: squad$")
+        self.assertIn("Use when", front); self.assertIn("Not for:", front); self.assertIn("Từ khoá:", front)
+        self.assertLessEqual(len(body.strip().splitlines()), 80)
+        known = _commands()
+        for needed in ("init", "next", "run", "fix", "status"):
+            self.assertIn(needed, known)
+            self.assertIn(f"<omi-squad> {needed}", body)
+        for used in re.findall(r"<omi-squad> ([a-z-]+)", body):
+            self.assertIn(used, known)
+
+    def test_templates_short(self):
+        for role in ("main", "engineer", "reviewer"):
+            with self.subTest(role):
+                text = (PLUGIN / "templates" / role / "AGENTS.md").read_text(encoding="utf-8")
+                self.assertLessEqual(len(text.strip().splitlines()), 40)
+                self.assertIn(f"Role: {'main' if role == 'main' else 'omi-' + role}", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import shutil
 
-from . import config, docker, hub, packet, pipeline, runs
+from . import config, docker, hub, packet, pipeline, runs, workspace
 from .board import Board
 from .config import ConfigError, InfraError, SquadError
 
@@ -46,8 +46,21 @@ def _cmd_down(args, root):
 
 
 def _cmd_clean(args, root):
-    removed = docker.clean(config.load(root), args.all)
-    return {"removed": removed, "kept": []}, "\n".join(removed) or "nothing to remove"
+    sq = config.load(root)
+    removed = docker.clean(sq, args.all)
+    kept = workspace.status(sq, Board(root))["kept"]
+    text = "\n".join(removed + [f"kept {k['key']}: {k['reason']}" for k in kept]) or "nothing to remove"
+    return {"removed": removed, "kept": kept}, text
+
+
+def _cmd_setup(args, root):
+    changed = workspace.setup(root)
+    return {"changed": changed}, "\n".join(changed) or "already set up"
+
+
+def _cmd_status(args, root):
+    data = workspace.status(config.load(root), Board(root))
+    return data, workspace.status_text(data)
 
 
 def _cmd_init(args, root):
@@ -121,6 +134,11 @@ def _cmd_fix(args, root):
     return _stops_out(pipeline.run(sq, board, [args.key], start="fix", message_file=f"/runs/{args.key}/{source.name}"))
 
 
+def _cmd_review_plan(args, root):
+    data, text, code = _stops_out(pipeline.run_plan_review(config.load(root), Board(root), Path(args.plan).as_posix()))
+    return data, text if data else "no findings", code
+
+
 def _cmd_gate(args, root):
     ok, text = pipeline.gate(config.load(root), Board(root), args.key)
     return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), \
@@ -146,6 +164,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.set_defaults(run=run)
         return p
 
+    command("setup", _cmd_setup, "main's role file, main's skill deny list, squad defaults (never overwrites)")
+    command("status", _cmd_status, "tasks with stage, attempts, tokens and cost; Docker resources; kept work")
     command("up", _cmd_up, "build the image if needed and start the slots")
     command("init", _cmd_init, "check Docker and git, push develop to the hub, mark the plan's tasks ready") \
         .add_argument("plan", help="plan path relative to the workspace, as imported into the board")
@@ -157,6 +177,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile"); p.add_argument("--model"); p.add_argument("--effort")
     p = command("fix", _cmd_fix, "resume the task's engineer with a message file, then gate, review, merge")
     p.add_argument("key"); p.add_argument("file")
+    command("review-plan", _cmd_review_plan, "one quick review of a finished plan's whole diff (background)") \
+        .add_argument("plan")
     command("gate", _cmd_gate, "run the gate on a task branch (recovery, debugging)").add_argument("key")
     command("merge", _cmd_merge, "merge every queued task (recovery)")
     command("collect", _cmd_collect, "record an item's finished agent runs and read its report (recovery)") \
