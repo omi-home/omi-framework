@@ -29,7 +29,7 @@ class Outcome:
 
 def load_state(root: Path, key: str) -> dict:
     path = packet.runs_dir(root, key) / "state.json"
-    return {**EMPTY_STATE, **(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})}
+    return {**EMPTY_STATE, "recorded": [], **(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})}
 
 
 def save_state(root: Path, key: str, state: dict) -> None:
