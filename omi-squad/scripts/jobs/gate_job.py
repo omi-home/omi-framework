@@ -55,6 +55,11 @@ def _regenerate(repo, paths: list[str]) -> None:
         git(repo, "add", "--", path)
 
 
+def _abort(repo, branch: str) -> None:
+    git(repo, "rebase", "--abort", check=False)
+    git(repo, "checkout", "-q", "-f", "-B", branch, f"origin/{branch}")
+
+
 def rebase(args) -> dict:
     repo = args.repo
     _checkout(repo, args.branch)
@@ -64,11 +69,14 @@ def rebase(args) -> dict:
         while True:
             conflicts = lines(git(repo, "diff", "--name-only", "--diff-filter=U"))
             if not conflicts or any(PurePosixPath(p).name not in LOCKFILES for p in conflicts):
-                git(repo, "rebase", "--abort", check=False)
-                git(repo, "checkout", "-q", "-f", "-B", args.branch, f"origin/{args.branch}")
+                _abort(repo, args.branch)
                 return {"ok": False, "noop": False, "head_sha": git(repo, "rev-parse", "HEAD"),
                         "conflicts": conflicts}
-            _regenerate(repo, conflicts)
+            try:
+                _regenerate(repo, conflicts)
+            except JobError:
+                _abort(repo, args.branch)   # never leave the gate clone mid-rebase for the next task
+                raise
             if subprocess.run(["git", "-C", str(repo), "rebase", "--continue"], capture_output=True,
                               env=NO_EDITOR).returncode == 0:
                 break

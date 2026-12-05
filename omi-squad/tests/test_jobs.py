@@ -137,6 +137,20 @@ class Jobs(unittest.TestCase):
         self.assertTrue(data["ok"], data)
         self.assertEqual(git(self.hub, "show", "task/OMI-1:go.sum"), "regen")
 
+    def test_lockfile_command_fails_aborts_cleanly(self):
+        # Catches: a failing regeneration leaving the gate clone stuck mid-rebase for the next task.
+        self.task_commit("OMI-1", {"go.sum": "task\n"})
+        before = git(self.hub, "rev-parse", "task/OMI-1")
+        self.task_commit("OMI-2", {"go.sum": "develop\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-2")[1]["ok"])
+        code, data = self.gate("rebase", "--branch", "task/OMI-1",
+                               env={"OMI_LOCKFILE_CMD_go.sum": f"{sys.executable} -c \"raise SystemExit(4)\""})
+        self.assertEqual(code, 1)
+        self.assertIn("failed", data["error"])
+        self.assertFalse((self.tmp / "gate" / ".git" / "rebase-merge").exists())
+        self.assertEqual(git(self.tmp / "gate", "status", "--porcelain"), "")
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), before)
+
     def test_rebase_real_conflict_aborts(self):
         # Review Focus 3: any other conflict aborts and leaves the branch exactly as it was.
         self.task_commit("OMI-1", {"a.txt": "task\n"})
