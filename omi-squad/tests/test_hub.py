@@ -1,0 +1,147 @@
+"""Hub bare repos, init, next (deps + locks) and sync back to the host repo, on real git."""
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from helpers import PLUGIN, git, make_repo, make_root, run_cli
+from omi_squad import config, docker, hub
+from omi_squad.board import Board
+from omi_squad.config import SquadError
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
+SETTING = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go"}]}}
+
+
+class Hub(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self._tmp.name) / "ws", SETTING)
+        self.host = make_repo(self.root / "sandbox" / "api", {"a.go": "package a\n", "shared.go": "package a\n"})
+        self.sq = config.load(self.root)
+        self.board = Board(self.root, SCRIPT)
+        (self.root / "docs" / "plans").mkdir(parents=True)
+        shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
+        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
+        self._daemon = mock.patch.object(docker, "ensure_daemon")
+        self._daemon.start()
+
+    def tearDown(self):
+        self._daemon.stop()
+        self._tmp.cleanup()
+
+    def hub_commit(self, files, message="feat: on hub"):
+        """A commit pushed to hub develop from a scratch clone (as a merged task would)."""
+        scratch = Path(self._tmp.name) / f"scratch-{len(message)}-{len(files)}"
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(hub.hub_path(self.root, "sandbox/api")),
+                        str(scratch)], check=True)
+        git(scratch, "config", "user.name", "t"); git(scratch, "config", "user.email", "t@localhost")
+        for name, text in files.items():
+            (scratch / name).write_text(text, encoding="utf-8")
+        git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")
+        return git(scratch, "rev-parse", "HEAD")
+
+    def test_init_creates_hub_and_marks_ready(self):
+        result = hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(result, {"repos": ["sandbox/api"], "ready": ["OMI-2", "OMI-3"]})
+        self.assertEqual(hub.hub_path(self.root, "sandbox/api"),
+                         self.root / ".omi" / "squad" / "hub" / "sandbox--api.git")
+        self.assertEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"),
+                         git(self.host, "rev-parse", "develop"))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "ready")
+        self.assertIsNone(self.board.show("OMI-1")["stage"])   # the feature item is not a task
+        self.board.move_stage("OMI-2", "running")
+        self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], [])   # never resets a stage
+
+    def test_init_pushes_new_host_commits(self):
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        (self.host / "b.go").write_text("package a\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: b")
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"),
+                         git(self.host, "rev-parse", "develop"))
+
+    def test_init_refuses_missing_develop(self):
+        git(self.host, "branch", "-m", "develop", "main")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "sandbox/api: no 'develop' branch; create it from main first")
+
+    def test_init_refuses_hub_ahead(self):
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.hub_commit({"x.go": "package a\n"})
+        (self.host / "y.go").write_text("package a\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: y")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertIn("hub develop is ahead of the host; run 'omi_squad.py sync' first", str(ctx.exception))
+
+    def test_init_needs_docker(self):
+        self._daemon.stop()
+        with mock.patch.object(docker, "run", side_effect=config.InfraError(docker.DAEMON_DOWN)):
+            with self.assertRaises(config.InfraError):
+                hub.init(self.sq, self.board, "docs/plans/p.md")
+        self._daemon.start()
+
+    def test_next_respects_deps_and_locks(self):
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        extra = self.board.call("add", "task", "Gamma", "--repo", "sandbox/api", "--risk", "high")["key"]   # OMI-4
+        self.board.move_stage(extra, "ready")
+        self.board.call("depend", extra, "OMI-2")
+        # OMI-2 and OMI-3 share shared.go: import-plan already made OMI-3 depend on OMI-2.
+        self.assertEqual([t["key"] for t in hub.next_tasks(self.sq, self.board)], ["OMI-2"])
+        self.assertEqual(hub.next_tasks(self.sq, self.board)[0]["profile"], "engineer")
+        self.board.move_stage("OMI-2", "done")
+        listed = {t["key"]: t["profile"] for t in hub.next_tasks(self.sq, self.board)}
+        self.assertEqual(listed, {"OMI-3": "engineer-deep", extra: "engineer-deep"})
+        # a lock held by another item hides a task even when its deps are done
+        (self.root / "docs" / "plans" / "q.md").write_text(
+            "# Q\n\n### Task 1: Holder\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Modify: `shared.go`\n",
+            encoding="utf-8")
+        holder = self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"][-1]
+        self.board.lock(holder)
+        self.assertEqual([t["key"] for t in hub.next_tasks(self.sq, self.board)], [extra])
+
+    def test_sync_fast_forward(self):
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        sha = self.hub_commit({"x.go": "package a\n"})
+        self.assertEqual(hub.sync(self.sq, "sandbox/api"), sha)
+        self.assertEqual(git(self.host, "rev-parse", "develop"), sha)
+        self.assertTrue((self.host / "x.go").exists())
+        git(self.host, "switch", "-q", "-c", "feature")
+        sha2 = self.hub_commit({"z.go": "package a\n"}, "feat: second on hub")
+        self.assertEqual(hub.sync(self.sq, "sandbox/api"), sha2)
+        self.assertEqual(git(self.host, "rev-parse", "develop"), sha2)
+
+    def test_sync_refuses_dirty(self):
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        (self.host / "a.go").write_text("package b\n", encoding="utf-8")
+        with self.assertRaises(SquadError) as ctx:
+            hub.sync(self.sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception), "sandbox/api: uncommitted changes; commit or stash them first")
+
+    def test_sync_refuses_non_ff(self):
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.hub_commit({"x.go": "package a\n"})
+        (self.host / "y.go").write_text("package a\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: y")
+        with self.assertRaises(SquadError) as ctx:
+            hub.sync(self.sq, "sandbox/api")
+        self.assertIn("host develop has commits the hub lacks", str(ctx.exception))
+
+    def test_cli_init_next_sync(self):
+        with mock.patch("omi_squad.board.locate_plugin", return_value=SCRIPT.parent.parent):
+            code, out, err = run_cli(self.root, "init", "docs/plans/p.md")
+            self.assertEqual(code, 0, err)
+            code, out, err = run_cli(self.root, "next")
+            self.assertEqual((code, out.split()[:2]), (0, ["OMI-2", "engineer"]))
+            code, out, err = run_cli(self.root, "sync", "--json")
+            self.assertEqual(code, 0, err)
+            self.assertIn("sandbox/api", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

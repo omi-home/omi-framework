@@ -9,7 +9,8 @@ import os
 import sys
 from pathlib import Path
 
-from . import config, docker
+from . import config, docker, hub
+from .board import Board
 from .config import ConfigError, InfraError, SquadError
 
 EXIT_NEEDS_MAIN = 10
@@ -47,6 +48,22 @@ def _cmd_clean(args, root):
     return {"removed": removed, "kept": []}, "\n".join(removed) or "nothing to remove"
 
 
+def _cmd_init(args, root):
+    data = hub.init(config.load(root), Board(root), Path(args.plan).as_posix())
+    return data, f"repos {', '.join(data['repos'])}; ready {', '.join(data['ready']) or '-'}"
+
+
+def _cmd_next(args, root):
+    data = hub.next_tasks(config.load(root), Board(root))
+    return data, "\n".join(f"{t['key']}  {t['profile']}  {t['title']}" for t in data) or "(nothing ready)"
+
+
+def _cmd_sync(args, root):
+    sq = config.load(root)
+    data = {repo: hub.sync(sq, repo) for repo in ([args.repo] if args.repo else hub.repos(sq))}
+    return data, "\n".join(f"{repo} develop at {sha[:10]}" for repo, sha in data.items())
+
+
 # ---- parser -----------------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -63,6 +80,10 @@ def build_parser() -> argparse.ArgumentParser:
         return p
 
     command("up", _cmd_up, "build the image if needed and start the slots")
+    command("init", _cmd_init, "check Docker and git, push develop to the hub, mark the plan's tasks ready") \
+        .add_argument("plan", help="plan path relative to the workspace, as imported into the board")
+    command("next", _cmd_next, "list tasks ready to run, with the suggested profile")
+    command("sync", _cmd_sync, "fast-forward the host repo's develop from the hub").add_argument("repo", nargs="?")
     command("down", _cmd_down, "remove the slots and their volumes")
     command("clean", _cmd_clean, "remove everything the squad left in Docker (--all: images and build cache too)") \
         .add_argument("--all", action="store_true")

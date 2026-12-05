@@ -1,0 +1,82 @@
+"""Hub bare repos (`.omi/squad/hub/<slug>.git`) between host repos and containers; init, next and sync.
+
+Host repo branches only move here, and only by fast-forward (spec 6.10 "Host repo").
+"""
+import subprocess
+from pathlib import Path
+
+from . import docker
+from .board import Board
+from .config import Squad, SquadError, repo_of
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
+
+
+def hub_path(root: Path, repo: str) -> Path:
+    return Path(root) / ".omi" / "squad" / "hub" / f"{repo.replace('/', '--')}.git"
+
+
+def repos(sq: Squad) -> list[str]:
+    return list(dict.fromkeys(repo_of(sq.root, app["path"]) for app in sq.apps))
+
+
+def _push_base(sq: Squad, repo: str) -> None:
+    host, hub, base = sq.root / repo, hub_path(sq.root, repo), sq.base_branch
+    if _git(host, "rev-parse", "--verify", "-q", f"refs/heads/{base}").returncode != 0:
+        raise SquadError(f"{repo}: no '{base}' branch; create it from main first")
+    if not hub.exists():
+        hub.parent.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(["git", "clone", "-q", "--bare", str(host), str(hub)], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise SquadError(f"{repo}: cannot create the hub: {result.stderr.strip()[-200:]}")
+        return
+    if _git(host, "push", "-q", str(hub), f"refs/heads/{base}:refs/heads/{base}").returncode != 0:
+        raise SquadError(f"{repo}: hub {base} is ahead of the host; run 'omi_squad.py sync' first")
+
+
+def init(sq: Squad, board: Board, plan_rel: str) -> dict:
+    docker.ensure_daemon()
+    names = repos(sq)
+    for repo in names:
+        _push_base(sq, repo)
+    ready = []
+    for task in board.tasks_of_plan(plan_rel):
+        if task["stage"] is None and task["status"] == "todo":
+            board.move_stage(task["key"], "ready")
+            ready.append(task["key"])
+    return {"repos": names, "ready": ready}
+
+
+def next_tasks(sq: Squad, board: Board) -> list[dict]:
+    items = board.call("list")
+    status = {i["key"]: i["status"] for i in items}
+    held = {(lock["repo"] or "", lock["path"]): lock["key"] for lock in board.call("locks")}
+    found = []
+    for item in items:
+        if item["kind"] == "feature" or item["stage"] != "ready":
+            continue
+        if any(status.get(dep) != "done" for dep in item["depends_on"]):
+            continue
+        if any(held.get((item["repo"] or "", f["path"]), item["key"]) != item["key"] for f in item["files"]):
+            continue
+        found.append({"key": item["key"], "title": item["title"],
+                      "profile": "engineer-deep" if item["risk"] == "high" else "engineer"})
+    return found
+
+
+def sync(sq: Squad, repo: str) -> str:
+    host, hub, base = sq.root / repo, hub_path(sq.root, repo), sq.base_branch
+    if _git(host, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+        raise SquadError(f"{repo}: uncommitted changes; commit or stash them first")
+    current = _git(host, "branch", "--show-current").stdout.strip()
+    if current == base:
+        result = _git(host, "pull", "-q", "--ff-only", str(hub), base)
+    else:
+        result = _git(host, "fetch", "-q", str(hub), f"refs/heads/{base}:refs/heads/{base}")
+    if result.returncode != 0:
+        raise SquadError(f"{repo}: host {base} has commits the hub lacks; "
+                         f"do not edit {base} by hand while the squad runs")
+    return _git(host, "rev-parse", base).stdout.strip()
