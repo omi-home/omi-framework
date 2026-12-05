@@ -1,0 +1,162 @@
+"""dispatch, resume and collect against the fake Docker: real git jobs, scripted agent, real board."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from fake_squad import FakeSquad
+from helpers import git
+from omi_squad import runs
+from omi_squad.config import SquadError
+
+
+class Report(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "report.md"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_report_parsing(self):
+        cases = {
+            "done": ("Status: DONE\nRulings: Ruling: used a map — simpler — none\nRuling: skip F-3 too wide\n",
+                     {"status": "DONE", "rulings": ["Ruling: used a map — simpler — none", "Ruling: skip F-3 too wide"],
+                      "skips": ["F-3"], "question": ""}),
+            "decision": ("Status: NEEDS_DECISION\nRulings: none\nQuestion: which table? I suggest orders.\n",
+                         {"status": "NEEDS_DECISION", "rulings": [], "skips": [],
+                          "question": "which table? I suggest orders."}),
+            "empty": ("", {"status": None, "rulings": [], "skips": [], "question": ""}),
+            "bad status": ("Status: FINISHED\n", {"status": None, "rulings": [], "skips": [], "question": ""}),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(name):
+                self.path.write_text(text, encoding="utf-8")
+                self.assertEqual(runs.read_report(self.path), expected)
+        self.path.unlink()
+        self.assertIsNone(runs.read_report(self.path)["status"])
+
+
+class Runs(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
+        self.board, self.sq = self.fake.board, self.fake.sq
+
+    def tearDown(self):
+        self.fake.__exit__(None, None, None)
+        self._tmp.cleanup()
+
+    def dispatch(self, key="OMI-2"):
+        return runs.dispatch(self.sq, self.board, key, "engineer", None, None)
+
+    def test_dispatch_happy_path(self):
+        outcome = self.dispatch()
+        self.assertEqual(outcome, runs.Outcome("ok", ""))
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["assignee"]), ("running", "eng-1"))
+        runs_list = self.board.call("agent-run", "list", "OMI-2")
+        self.assertEqual(len(runs_list["runs"]), 1)
+        self.assertEqual(runs_list["totals"]["cost_usd"], 0.055)
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertEqual(state["engineer_session"], "s-1")
+        self.assertEqual(state["base_sha"], git(self.fake.host, "rev-parse", "develop"))
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+        summary = (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- a.go", summary)
+        hub = self.sq.root / ".omi" / "squad" / "hub" / "sandbox--api.git"
+        self.assertIn("task/OMI-2", git(hub, "branch"))
+        argv = self.fake.harness_argvs()[0]
+        self.assertIn("--model", argv)
+        self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
+        agents = (self.fake.slot_dir("eng-1") / ".claude" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("engineer", agents.lower())
+        self.assertTrue((self.fake.slot_dir("eng-1") / ".omi" / "omi-setting.json").exists())
+
+    def test_overrides_model_and_effort(self):
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", "haiku", "low")
+        argv = self.fake.harness_argvs()[0]
+        self.assertEqual(argv[argv.index("--model") + 1], "haiku")
+        self.assertEqual(argv[argv.index("--effort") + 1], "low")
+        self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"][0]["profile"], "engineer-deep")
+
+    def test_dispatch_lock_conflict_changes_nothing(self):
+        self.board.lock("OMI-3")   # holds shared.go
+        with self.assertRaises(SquadError) as ctx:
+            self.dispatch("OMI-2")
+        self.assertIn("shared.go (OMI-3)", str(ctx.exception))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "ready")
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+        self.assertEqual(self.fake.harness_argvs(), [])
+
+    def test_harness_no_json(self):
+        # Review Focus 5: a killed run stops with a reason, and collect can replay it without double counting.
+        self.fake.agent = lambda slot, argv, cwd: "Killed"
+        outcome = self.dispatch()
+        self.assertEqual(outcome.kind, "infra")
+        self.assertIn("no JSON", outcome.detail)
+        self.assertTrue(list(self.fake.runs("OMI-2").glob("run-*.json")))
+        self.assertEqual(runs.collect(self.sq, self.board, "OMI-2").kind, "infra")
+        self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
+
+    def test_missing_report_blocks(self):
+        # Review Focus 5
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status=None)
+        outcome = self.dispatch()
+        self.assertEqual(outcome, runs.Outcome("blocked", "engineer wrote no valid report.md"))
+
+    def test_needs_decision(self):
+        self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
+        outcome = self.dispatch()
+        self.assertEqual(outcome, runs.Outcome("needs_decision", "which table?"))
+        self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
+
+    def test_skip_releases_finding(self):
+        key = self.board.finding("add", "--repo", "sandbox/api", "--file", "a.go", "--line", "1",
+                                 "--severity", "nit", "--text", "name")["keys"][0]
+        self.fake.agent = self.fake.agent_writes({"a.go": "y\n"}, rulings=[f"Ruling: skip {key} too wide"])
+        self.assertEqual(self.dispatch().kind, "ok")
+        self.assertEqual(self.board.finding("show", key)["status"], "open")
+
+    def test_resume_uses_session(self):
+        self.dispatch()
+        message = self.fake.runs("OMI-2") / "fix-1.md"
+        message.write_text("rename x\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
+        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "ok")
+        argv = self.fake.harness_argvs()[-1]
+        self.assertIn("--resume", argv)
+        self.assertEqual(argv[argv.index("--resume") + 1], "s-1")
+        self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 2)
+        hub = self.sq.root / ".omi" / "squad" / "hub" / "sandbox--api.git"
+        self.assertEqual(git(hub, "log", "--format=%s", "develop..task/OMI-2").splitlines(),
+                         ["feat: OMI-2", "feat: OMI-2"])
+
+    def test_report_is_fresh_each_run(self):
+        # Catches: an old DONE report read again after a resume that wrote none.
+        self.dispatch()
+        self.fake.agent = self.fake.agent_writes({}, status=None)
+        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "blocked")
+
+    def test_cli_collect_exit_codes(self):
+        from helpers import run_cli
+        self.dispatch()
+        code, out, err = run_cli(self.sq.root, "collect", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 ok"), err)
+        (self.fake.runs("OMI-2") / "report.md").write_text("Status: BLOCKED\nQuestion: no db\n", encoding="utf-8")
+        code, out, err = run_cli(self.sq.root, "collect", "OMI-2", "--json")
+        self.assertEqual(code, 10)
+        self.assertEqual(json.loads(out), {"key": "OMI-2", "kind": "blocked", "detail": "no db"})
+
+    def test_collect_idempotent(self):
+        self.dispatch()
+        self.assertEqual(runs.collect(self.sq, self.board, "OMI-2").kind, "ok")
+        self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
+        state = json.loads((self.fake.runs("OMI-2") / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(state["recorded"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

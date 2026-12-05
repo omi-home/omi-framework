@@ -1,0 +1,201 @@
+"""One agent run of a task: prepare a slot, run the harness, push the branch, then collect the result.
+
+Squad-private state per item lives in runs/<KEY>/state.json; every board change goes through the CLI.
+Each harness stdout is kept as runs/<KEY>/run-<n>.json until the task merges, so `collect` can replay it.
+"""
+import json
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from harness import claudecode
+from . import docker, packet, slots
+from .board import Board
+from .config import PLUGIN_DIR, InfraError, Squad
+from .hub import hub_path
+
+STATUSES = ("DONE", "BLOCKED", "NEEDS_DECISION")
+TEMPLATES = PLUGIN_DIR / "templates"
+EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None, "base_sha": None,
+               "gated_sha": None, "reviewed_sha": None, "recorded": []}
+
+
+@dataclass
+class Outcome:
+    kind: str     # ok | blocked | needs_decision | infra
+    detail: str
+
+
+def load_state(root: Path, key: str) -> dict:
+    path = packet.runs_dir(root, key) / "state.json"
+    return {**EMPTY_STATE, **(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})}
+
+
+def save_state(root: Path, key: str, state: dict) -> None:
+    path = packet.runs_dir(root, key) / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("state.json.tmp")
+    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_report(path: Path) -> dict:
+    report = {"status": None, "rulings": [], "skips": [], "question": ""}
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return report
+    m = re.search(r"^Status:\s*(\S+)", text, re.M)
+    if not m or m.group(1) not in STATUSES:
+        return report
+    report["status"] = m.group(1)
+    report["rulings"] = [line.strip() for line in re.findall(r"^(?:Rulings:\s*)?(Ruling:.*)$", text, re.M)]
+    report["skips"] = re.findall(r"Ruling:\s*skip\s+(F-\d+)", text)
+    q = re.search(r"^Question:\s*(.*)", text, re.M | re.S)
+    report["question"] = q.group(1).strip() if q else ""
+    return report
+
+
+def job(sq: Squad, slot: str, name: str, *args: str) -> dict:
+    """Run /opt/omi/jobs/<name>.py in a slot; its JSON, or InfraError with the job's error."""
+    result = docker.exec_(sq, slot, ["python3", f"/opt/omi/jobs/{name}.py", *args], check=False)
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        data = {"error": (result.stderr.strip().splitlines() or ["no output"])[-1]}
+    if result.returncode != 0:
+        raise InfraError(f"{name} {args[0]} in {slot}: {data.get('error')}")
+    return data
+
+
+def _host_file(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.exists() else None
+
+
+def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str = "engineer") -> dict:
+    docker.write_file(sq, slot, "/ws/.claude/AGENTS.md",
+                      (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8"))
+    for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),
+                         (sq.root / ".omi" / "state" / "state.json", "/ws/.omi/state/state.json"),
+                         (sq.root / ".omi" / "state" / "baseline.json", "/ws/.omi/state/baseline.json")):
+        text = _host_file(host)
+        if text is not None:
+            docker.write_file(sq, slot, target, text)
+    return job(sq, slot, "slot_job", "prepare", "--repo", f"/ws/{repo}",
+               "--hub", f"/hub/{hub_path(sq.root, repo).name}", "--branch", f"task/{key}", "--base", sq.base_branch)
+
+
+def _next_run_file(runs: Path) -> Path:
+    numbers = [int(m.group(1)) for p in runs.glob("run-*.json") if (m := re.fullmatch(r"run-(\d+)\.json", p.name))]
+    return runs / f"run-{max(numbers, default=0) + 1}.json"
+
+
+def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: list[str], meta: dict,
+              finish: bool) -> None:
+    """Claim a slot, prepare it, run the harness, push (engineer), keep the stdout; always frees the slot."""
+    item = board.show(key)
+    repo = item["repo"] or ""
+    runs = packet.runs_dir(sq.root, key)
+    slot = slots.claim(sq, board, kind, key)
+    try:
+        if kind == "eng":
+            board.assign(key, slot)
+        prepared = prepare_slot(sq, slot, repo, key, role)
+        state = load_state(sq.root, key)
+        if state["base_sha"] is None:
+            state["base_sha"] = prepared["base_sha"]
+            save_state(sq.root, key, state)
+        if role == "engineer":
+            (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
+            packet.build(sq.root, board, key, f"task/{key}")
+        result = docker.exec_(sq, slot, argv, workdir=f"/ws/{repo}" if repo else "/ws", check=False)
+        _next_run_file(runs).write_text(json.dumps({"meta": {**meta, "slot": slot, "role": role},
+                                                    "stdout": result.stdout}), encoding="utf-8")
+        if finish:
+            done = job(sq, slot, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                       "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
+            (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
+    finally:
+        slots.release(sq, slot)
+
+
+def _meta(sq: Squad, profile: str, model: str | None, effort: str | None) -> dict:
+    p = sq.profiles[profile]
+    return {"profile": profile, "harness": p["harness"], "model": model or p["model"], "effort": effort or p["effort"]}
+
+
+def dispatch(sq: Squad, board: Board, key: str, profile: str, model: str | None, effort: str | None) -> Outcome:
+    packet.check_design(sq.root, board.show(key))
+    board.lock(key)   # all files or none: a conflict raises before anything changes
+    board.move_stage(key, "running")
+    meta = _meta(sq, profile, model, effort)
+    argv = claudecode.build_cmd(f"/runs/{key}/task.md", "engineer", meta["model"], meta["effort"])
+    agent_run(sq, board, key, kind="eng", role="engineer", argv=argv, meta=meta, finish=True)
+    return collect(sq, board, key)
+
+
+def resume(sq: Squad, board: Board, key: str, message_file: str, role: str = "engineer") -> Outcome:
+    state = load_state(sq.root, key)
+    session = state[f"{role}_session"]
+    if not session:
+        return Outcome("infra", f"{key}: no {role} session to resume")
+    last = [r for r in board.call("agent-run", "list", key)["runs"] if r["session"] == session]
+    profile = last[-1]["profile"] if last and last[-1]["profile"] in sq.profiles else role
+    argv = claudecode.resume_cmd(session, message_file, role)
+    agent_run(sq, board, key, kind="eng" if role == "engineer" else "rev", role=role, argv=argv,
+              meta=_meta(sq, profile, None, None), finish=role == "engineer")
+    return collect(sq, board, key)
+
+
+def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
+    data = json.loads(run_file.read_text(encoding="utf-8"))
+    meta, parsed = data["meta"], claudecode.parse_result(data["stdout"])
+    if run_file.name not in state["recorded"]:
+        board.agent_run(key, slot=meta["slot"], profile=meta["profile"], harness=meta["harness"],
+                        model=meta["model"], effort=meta["effort"], session=parsed["session_id"],
+                        input_tokens=parsed["input_tokens"], output_tokens=parsed["output_tokens"],
+                        cache_read_tokens=parsed["cache_read_tokens"],
+                        cache_creation_tokens=parsed["cache_creation_tokens"], cost=parsed["cost_usd"],
+                        duration_ms=parsed["duration_ms"], outcome="ok" if parsed["ok"] else "error")
+        if parsed["session_id"]:
+            state[f"{meta['role']}_session"] = parsed["session_id"]
+        state["recorded"].append(run_file.name)
+    return {**parsed, "role": meta["role"]}
+
+
+def _summary(sq: Squad, key: str, report: dict) -> None:
+    runs = packet.runs_dir(sq.root, key)
+    finish = json.loads((runs / "finish.json").read_text(encoding="utf-8")) if (runs / "finish.json").exists() else {}
+    files = [f"- {f}" for f in finish.get("files", [])] or ["(none)"]
+    lines = [f"# {key} summary", "", "## Files changed", "", *files, "",
+             "## Rulings", "", *(report["rulings"] or ["none"]), ""]
+    (runs / "summary.md").write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
+def collect(sq: Squad, board: Board, key: str) -> Outcome:
+    """Record unrecorded runs, then read the latest one and the report. Safe to run again."""
+    runs = packet.runs_dir(sq.root, key)
+    state = load_state(sq.root, key)
+    files = sorted(runs.glob("run-*.json"), key=lambda p: int(re.search(r"\d+", p.name).group()))
+    if not files:
+        return Outcome("infra", f"{key}: no agent run to collect")
+    latest = [_record(board, key, state, f) for f in files][-1]
+    save_state(sq.root, key, state)
+    if not latest["ok"]:
+        return Outcome("infra", latest["error"])
+    if latest["role"] != "engineer":
+        return Outcome("ok", "")
+    report = read_report(runs / "report.md")
+    if report["status"] is None:
+        board.move_status(key, "blocked")
+        return Outcome("blocked", "engineer wrote no valid report.md")
+    if report["status"] != "DONE":
+        board.move_status(key, "blocked")
+        return Outcome(report["status"].lower(), report["question"])
+    planned = {f["key"] for f in board.finding("list", "--item", key, "--status", "planned") if f["fixed_by"] == key}
+    skipped = [k for k in report["skips"] if k in planned]
+    if skipped:
+        board.finding("release", *skipped)
+    _summary(sq, key, report)
+    return Outcome("ok", "")

@@ -9,7 +9,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import config, docker, hub
+from . import config, docker, hub, runs
 from .board import Board
 from .config import ConfigError, InfraError, SquadError
 
@@ -64,6 +64,20 @@ def _cmd_sync(args, root):
     return data, "\n".join(f"{repo} develop at {sha[:10]}" for repo, sha in data.items())
 
 
+OUTCOME_EXIT = {"ok": 0, "merged": 0, "infra": 3}
+
+
+def _outcome_out(key, kind, detail):
+    """One stop line; exit 0 when nothing needs main, 3 for infrastructure, 10 when main must decide."""
+    text = f"{key} {kind}" + (f": {detail}" if detail else "")
+    return {"key": key, "kind": kind, "detail": detail}, text, OUTCOME_EXIT.get(kind, EXIT_NEEDS_MAIN)
+
+
+def _cmd_collect(args, root):
+    outcome = runs.collect(config.load(root), Board(root), args.key)
+    return _outcome_out(args.key, outcome.kind, outcome.detail)
+
+
 # ---- parser -----------------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -84,6 +98,8 @@ def build_parser() -> argparse.ArgumentParser:
         .add_argument("plan", help="plan path relative to the workspace, as imported into the board")
     command("next", _cmd_next, "list tasks ready to run, with the suggested profile")
     command("sync", _cmd_sync, "fast-forward the host repo's develop from the hub").add_argument("repo", nargs="?")
+    command("collect", _cmd_collect, "record an item's finished agent runs and read its report (recovery)") \
+        .add_argument("key")
     command("down", _cmd_down, "remove the slots and their volumes")
     command("clean", _cmd_clean, "remove everything the squad left in Docker (--all: images and build cache too)") \
         .add_argument("--all", action="store_true")
@@ -97,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         check_root(root)
         if args.command is None:
             raise SquadError("no command; see --help")
-        data, text = args.run(args, root)
+        data, text, *code = args.run(args, root)   # a handler may add its own exit code (stop points)
     except SquadError as exc:
         print(f"omi-squad: {exc}", file=sys.stderr)
         return 1
@@ -111,4 +127,4 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     elif text:
         print(text)
-    return 0
+    return code[0] if code else 0
