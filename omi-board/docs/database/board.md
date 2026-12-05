@@ -19,6 +19,10 @@ erDiagram
     items ||--o{ item_events : "history of"
     items |o--o{ findings : "found in (found_in_item_id)"
     items |o--o{ findings : "fixed by (fixed_by_item_id)"
+    projects ||--o{ documents : has
+    documents ||--o{ document_versions : "versions of"
+    document_versions |o--o{ documents : "approved as (approved_version_id)"
+    documents |o--o{ documents : "superseded by (superseded_by_id)"
 
     schema_version {
         integer version UK
@@ -115,6 +119,23 @@ erDiagram
         text reason
         integer fixed_by_item_id FK
     }
+    documents {
+        integer project_id FK
+        text path
+        text kind
+        text title
+        text status
+        integer approved_version_id FK
+        text approved_by
+        text approved_at
+        integer superseded_by_id FK
+    }
+    document_versions {
+        integer document_id FK
+        integer number
+        text sha256
+        text content
+    }
 ```
 
 ## Tables
@@ -132,3 +153,5 @@ erDiagram
 - `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome.
 - `item_events`: history of every item field change (actor, field, old → new).
 - `findings`: non-blocking review findings `F-<n>`: file and lines, severity `bug|risk|nit|q`, status `open|planned|fixed|dismissed`, the item they were found in and the item that fixes them.
+- `documents`: a spec (`docs/specs/*.md`), plan (`docs/plans/*.md`) or design folder (`docs/design/<feature>`) of the workspace, path unique per project (v3); the file stays the source, the board never writes it. Kind `spec|plan|design`, title, status `draft|approved|superseded`, the approved version and who/when, the document that supersedes it; "changed since approval" = approved version ≠ latest, computed, not stored. Item ↔ document relations are `item_links` (`spec|plan|design`, target = path).
+- `document_versions`: a snapshot of a document's content, numbered 1, 2, … per document, stored only when the sha256 changes (unique per document); a design snapshot is its files by name, each `--- <name>` then the text (`.md/.html/.css/.js/.txt` up to 512 KiB; other files only named, `(not stored)`).

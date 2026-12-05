@@ -177,6 +177,35 @@ ALTER TABLE items_new RENAME TO items;
 CREATE INDEX items_parent_item_id ON items(parent_item_id);
 CREATE INDEX items_milestone_id ON items(milestone_id);
 """,
+    # 3: spec/plan/design documents snapshotted from docs/ (the files stay the source) with one version per sha256.
+    f"""
+CREATE TABLE documents (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    path TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('spec','plan','design')),
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','approved','superseded')),
+    approved_version_id INTEGER REFERENCES document_versions(id),
+    approved_by TEXT,
+    approved_at TEXT,
+    superseded_by_id INTEGER REFERENCES documents(id),
+    {_STAMPS},
+    UNIQUE (project_id, path)
+);
+CREATE INDEX documents_approved_version_id ON documents(approved_version_id);
+CREATE INDEX documents_superseded_by_id ON documents(superseded_by_id);
+CREATE TABLE document_versions (
+    id INTEGER PRIMARY KEY,
+    document_id INTEGER NOT NULL REFERENCES documents(id),
+    number INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    content TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (document_id, sha256),
+    UNIQUE (document_id, number)
+);
+""",
 ]
 
 

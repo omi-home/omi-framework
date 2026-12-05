@@ -77,11 +77,13 @@ class Store(unittest.TestCase):
             tables = [r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
             dump = lambda c: {t: [tuple(r) for r in c.execute(f"SELECT * FROM {t} ORDER BY id")] for t in tables}
-            index_sql = lambda c: sorted(r[0] for r in c.execute("SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"))
+            index_sql = lambda c: sorted(r[0] for r in c.execute(
+                "SELECT sql, tbl_name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL") if r[1] in tables)
             before, indexes = dump(conn), index_sql(conn)
             conn.close()
         conn = open_board(root)
-        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1, 2])
+        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                         list(range(1, len(schema.MIGRATIONS) + 1)))
         self.assertEqual(dump(conn), before)
         self.assertEqual(index_sql(conn), indexes)
         self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
@@ -92,6 +94,27 @@ class Store(unittest.TestCase):
         conn.close()
         self.assertEqual(run_cli_json(root, "add", "epic", "E")["key"], "OMI-6")
         self.assertEqual(run_cli_json(root, "show", "OMI-3")["depends_on"], ["OMI-2"])
+
+    def test_documents_migration_keeps_a_020_board(self):
+        # Catches: the documents migration losing items, links or runs of a board created by omi-board 0.2.0.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
+            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"))
+            run_cli(root, "add", "epic", "E")
+            run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
+            conn = open_board(root)
+            tables = [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
+            before = {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY id")] for t in tables}
+            conn.close()
+        self.assertTrue(before["items"] and before["item_links"] and before["agent_runs"])
+        conn = open_board(root)
+        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1, 2, 3])
+        self.assertEqual({t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY id")] for t in tables}, before)
+        self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual({r["table"] for r in conn.execute("PRAGMA foreign_key_list(documents)")},
+                         {"projects", "document_versions", "documents"})
+        conn.close()
 
     def test_refuses_repo_root_and_bad_prefix(self):
         root = make_root(self.tmp); (root / ".git").mkdir()

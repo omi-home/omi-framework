@@ -1,0 +1,112 @@
+"""omi_board.documents: snapshot spec/plan/design files into documents + versions, only when the sha256 changes."""
+import tempfile
+import unittest
+
+from helpers import make_root
+from omi_board import documents
+from omi_board.store import BoardError, open_board
+
+SPEC = "docs/specs/shop.md"
+
+
+class Documents(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        self.conn = open_board(self.root)
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def versions(self, rel):
+        return self.conn.execute("SELECT count(*) FROM document_versions v JOIN documents d ON d.id=v.document_id "
+                                 "WHERE d.path=?", (rel,)).fetchone()[0]
+
+    def test_new_spec_is_draft_v1(self):
+        self.write(SPEC, "intro\n# Shop\n\nbody\n")
+        self.assertEqual(documents.sync(self.conn, self.root), {"added": [SPEC], "versioned": [], "missing": []})
+        doc = documents.get_doc(self.conn, SPEC)
+        self.assertEqual((doc["kind"], doc["title"], doc["status"], doc["latest"]), ("spec", "Shop", "draft", 1))
+        self.assertEqual(doc["content"], "intro\n# Shop\n\nbody\n")
+        self.assertEqual((doc["approved_number"], doc["changed_since_approval"], doc["missing"]), (None, False, False))
+        self.assertEqual(documents.get_doc(self.conn, str(doc["id"]))["path"], SPEC)
+
+    def test_same_content_adds_no_version_and_edit_adds_v2(self):
+        # Catches: storing an identical snapshot on every sync (board bloat).
+        self.write(SPEC, "# Shop\n")
+        documents.sync(self.conn, self.root)
+        self.assertEqual(documents.sync(self.conn, self.root), {"added": [], "versioned": [], "missing": []})
+        self.assertEqual(self.versions(SPEC), 1)
+        self.write(SPEC, "# Shop\n\nmore\n")
+        self.assertEqual(documents.sync(self.conn, self.root, [SPEC])["versioned"], [SPEC])
+        self.assertEqual((self.versions(SPEC), documents.get_doc(self.conn, SPEC)["latest"]), (2, 2))
+
+    def test_content_back_to_an_older_version(self):
+        # Catches: UNIQUE(document_id, sha256) failing the sync when an edit is undone.
+        self.write(SPEC, "# A\n"); documents.sync(self.conn, self.root)
+        self.write(SPEC, "# B\n"); documents.sync(self.conn, self.root)
+        self.write(SPEC, "# A\n")
+        self.assertEqual(documents.sync(self.conn, self.root)["versioned"], [SPEC])
+        doc = documents.get_doc(self.conn, SPEC)
+        self.assertEqual((doc["latest"], doc["content"], doc["title"], self.versions(SPEC)), (3, "# A\n", "A", 2))
+
+    def test_plan_title_drops_plan_suffix(self):
+        self.write("docs/plans/a.md", "# Shop Implementation Plan\n")
+        self.write("docs/plans/b.md", "# Cart Plan\n")
+        documents.sync(self.conn, self.root)
+        titles = {d["path"]: (d["kind"], d["title"]) for d in documents.list_docs(self.conn, kind="plan")}
+        self.assertEqual(titles, {"docs/plans/a.md": ("plan", "Shop"), "docs/plans/b.md": ("plan", "Cart")})
+
+    def test_design_folder_with_image_and_legacy_approved(self):
+        # Catches: an image read as text (or failing sync), and the old `approved` marker lost on migration.
+        rel = "docs/design/orders"
+        self.write(f"{rel}/a.html", "<p>hi</p>\n")
+        (self.root / rel / "b.png").write_bytes(b"\x89PNG\x00\xff")
+        self.write(f"{rel}/approved", "")
+        self.assertEqual(documents.sync(self.conn, self.root)["added"], [rel])
+        doc = documents.get_doc(self.conn, rel + "/")
+        self.assertEqual((doc["kind"], doc["title"]), ("design", "orders"))
+        self.assertIn("--- a.html\n<p>hi</p>\n", doc["content"])
+        self.assertIn("--- b.png (not stored)", doc["content"])
+        self.assertNotIn("approved", doc["content"])
+        self.assertEqual((doc["status"], doc["approved_by"], doc["approved_number"]), ("approved", "legacy", 1))
+        self.assertFalse(doc["changed_since_approval"])
+        self.write(f"{rel}/a.html", "<p>bye</p>\n")
+        documents.sync(self.conn, self.root)
+        doc = documents.get_doc(self.conn, rel)
+        self.assertEqual((doc["status"], doc["latest"], doc["changed_since_approval"]), ("approved", 2, True))
+
+    def test_deleted_file_is_missing_and_kept(self):
+        self.write(SPEC, "# Shop\n")
+        documents.sync(self.conn, self.root)
+        (self.root / SPEC).unlink()
+        self.assertEqual(documents.sync(self.conn, self.root)["missing"], [SPEC])
+        doc = documents.get_doc(self.conn, SPEC)
+        self.assertEqual((doc["missing"], doc["latest"], doc["content"]), (True, 1, "# Shop\n"))
+        listed = documents.list_docs(self.conn)
+        self.assertEqual([(d["path"], d["missing"]) for d in listed], [(SPEC, True)])
+        self.assertNotIn("content", listed[0])
+
+    def test_list_filters_and_unknown_ref(self):
+        self.write(SPEC, "# Shop\n")
+        self.write("docs/plans/p.md", "# P\n")
+        documents.sync(self.conn, self.root)
+        self.assertEqual([d["path"] for d in documents.list_docs(self.conn, kind="spec")], [SPEC])
+        self.assertEqual(documents.list_docs(self.conn, status="approved"), [])
+        with self.assertRaises(BoardError):
+            documents.get_doc(self.conn, "docs/specs/none.md")
+
+    def test_path_outside_doc_folders_refused(self):
+        self.write("README.md", "# R\n")
+        with self.assertRaises(BoardError):
+            documents.sync(self.conn, self.root, ["README.md"])
+
+
+if __name__ == "__main__":
+    unittest.main()
