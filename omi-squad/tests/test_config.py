@@ -33,6 +33,18 @@ class Config(unittest.TestCase):
         self.assertEqual(sq.profiles["reviewer"]["role"], "reviewer")
         self.assertEqual(len(sq.label), 10)
 
+    def test_root_is_absolute(self):
+        # Catches: `--root .` leaving a relative hub path that `git -C <repo>` reads against the repo (first real run).
+        root = make_root(self.tmp, BASE)
+        old = os.getcwd()
+        os.chdir(root)
+        try:
+            sq = config.load(Path("."))
+        finally:
+            os.chdir(old)
+        self.assertTrue(sq.root.is_absolute())
+        self.assertEqual(sq.root, root.resolve())
+
     def test_bad_values_one_line(self):
         # Catches: a bad config crashing with a traceback or a multi-line message that does not name the key.
         cases = {

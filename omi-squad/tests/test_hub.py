@@ -130,7 +130,7 @@ class Hub(unittest.TestCase):
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: y")
         with self.assertRaises(SquadError) as ctx:
             hub.sync(self.sq, "sandbox/api")
-        self.assertIn("host develop has commits the hub lacks", str(ctx.exception))
+        self.assertIn("cannot fast-forward host develop from the hub", str(ctx.exception))
 
     def test_cli_init_next_sync(self):
         with mock.patch("omi_squad.board.locate_plugin", return_value=SCRIPT.parent.parent):

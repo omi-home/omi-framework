@@ -83,7 +83,7 @@ def _profiles(squad: dict) -> dict:
 
 
 def load(root: Path) -> Squad:
-    root = Path(root)
+    root = Path(root).resolve()   # git -C <repo> reads a relative hub path against the repo
     path = root / ".omi" / "omi-setting.json"
     try:
         setting = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -105,7 +105,7 @@ def load(root: Path) -> Squad:
     apps = setting.get("skills", {}).get("apps", []) if isinstance(setting.get("skills"), dict) else []
     return Squad(root=root, base_branch=str(squad["baseBranch"]), max_parallel=_positive(squad, "maxParallel"),
                  max_attempts=_positive(squad, "maxAttempts"), profiles=_profiles(squad), apps=list(apps),
-                 label=label_of(str(root.resolve())))
+                 label=label_of(str(root)))
 
 
 def repo_of(root: Path, app_path: str) -> str:

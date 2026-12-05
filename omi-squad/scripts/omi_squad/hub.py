@@ -85,6 +85,7 @@ def sync(sq: Squad, repo: str) -> str:
     else:
         result = _git(host, "fetch", "-q", str(hub), f"refs/heads/{base}:refs/heads/{base}")
     if result.returncode != 0:
-        raise SquadError(f"{repo}: host {base} has commits the hub lacks; "
+        detail = (result.stderr.strip().splitlines() or ["?"])[-1]
+        raise SquadError(f"{repo}: cannot fast-forward host {base} from the hub ({detail}); "
                          f"do not edit {base} by hand while the squad runs")
     return _git(host, "rev-parse", base).stdout.strip()
