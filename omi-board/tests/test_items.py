@@ -44,7 +44,7 @@ class Items(unittest.TestCase):
         run_cli(self.root, "add", "task", "T")
         self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "doing")[0], 1)
         self.assertEqual(run_cli(self.root, "show", "OMI-9")[0], 1)
-        self.assertEqual(run_cli(self.root, "add", "epic", "x")[0], 1)
+        self.assertEqual(run_cli(self.root, "add", "story", "x")[0], 1)
         # Catches (review 4): an empty --status taken as "no status" and clearing the stage.
         run_cli(self.root, "move", "OMI-1", "--stage", "running")
         self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "")[0], 1)
@@ -80,6 +80,49 @@ class Items(unittest.TestCase):
         self.assertEqual([i["key"] for i in run_cli_json(self.root, "list", "--repo", "sandbox/api")], ["OMI-1"])
         code, out, _ = run_cli(self.root, "list")
         self.assertEqual(code, 0); self.assertIn("OMI-2", out); self.assertIn("todo", out)
+
+    def test_epic_parent_rules(self):
+        # Catches: a task hung straight under an epic, or an epic nested under something.
+        run_cli(self.root, "add", "epic", "E")
+        self.assertEqual(run_cli(self.root, "add", "feature", "F", "--parent", "OMI-1")[0], 0)
+        self.assertEqual(run_cli(self.root, "add", "nfr", "N", "--parent", "OMI-1")[0], 0)
+        code, _, err = run_cli(self.root, "add", "task", "T", "--parent", "OMI-1")
+        self.assertEqual(code, 1); self.assertIn("epic", err)
+        run_cli(self.root, "add", "bug", "B")                                      # OMI-4
+        self.assertEqual(run_cli(self.root, "edit", "OMI-4", "--parent", "OMI-1")[0], 1)
+        self.assertEqual(run_cli(self.root, "edit", "OMI-4", "--parent", "OMI-2")[0], 0)   # a bug under a feature is fine
+        self.assertEqual(run_cli(self.root, "add", "epic", "E2", "--parent", "OMI-2")[0], 1)
+        run_cli(self.root, "add", "epic", "E2")                                    # OMI-5
+        self.assertEqual(run_cli(self.root, "edit", "OMI-5", "--parent", "OMI-1")[0], 1)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["parent"], "OMI-1")
+
+    def test_template_and_body_sections(self):
+        code, out, _ = run_cli(self.root, "template", "bug")
+        self.assertEqual(code, 0)
+        for section in ("## Observed", "## Expected", "## Repro", "## Where", "## Workaround (optional)"):
+            self.assertIn(section, out)
+        self.assertEqual(run_cli(self.root, "template", "story")[0], 1)
+        run_cli(self.root, "add", "bug", "No body")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["body"].strip(), out.strip())   # no body = template
+        code, _, err = run_cli(self.root, "add", "bug", "Short", "--body", "## Observed\nboom\n## Expected\nfine")
+        self.assertEqual(code, 1); self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertIn("Repro", err); self.assertIn("Where", err); self.assertNotIn("Workaround", err)
+        body = "## Observed\nboom\n## Expected\nfine\n## Repro\nrun it\n## Where\napi/x.go"
+        self.assertEqual(run_cli(self.root, "add", "bug", "Full", "--body", body)[0], 0)     # optional section left out
+        path = self.root / "body.md"; path.write_text("## What\nx\n", encoding="utf-8")
+        code, _, err = run_cli(self.root, "add", "chore", "C", "--body-file", str(path))
+        self.assertEqual(code, 1); self.assertIn("Why", err)
+        path.write_text("## What\nx\n## Why\ny\n", encoding="utf-8")
+        self.assertEqual(run_cli_json(self.root, "add", "chore", "C", "--body-file", str(path))["key"], "OMI-3")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["body"], "## What\nx\n## Why\ny\n")
+
+    def test_list_and_show_print_kind_tag(self):
+        run_cli(self.root, "add", "bug", "Crash"); run_cli(self.root, "add", "feature", "Login")
+        _, out, _ = run_cli(self.root, "list")
+        self.assertIn("[Bug] Crash", out); self.assertIn("[FR] Login", out)
+        _, out, _ = run_cli(self.root, "show", "OMI-2")
+        self.assertIn("[FR] Login", out)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["title"], "Login")     # stored without the tag
 
     def test_piped_json_is_utf8(self):
         # Catches: Windows piping stdout as cp1252, so a title with "→" or Vietnamese crashes `--json` for squad.

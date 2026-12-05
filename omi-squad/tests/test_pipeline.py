@@ -6,7 +6,7 @@ from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import git, run_cli
-from omi_squad import docker, pipeline, runs
+from omi_squad import docker, hub, pipeline, runs
 from omi_squad.config import InfraError
 
 HUB_LOG = ("log", "--format=%s", "develop")
@@ -30,6 +30,15 @@ class PipelineBase(unittest.TestCase):
 
     def kinds(self, stops):
         return [(s.key, s.kind) for s in stops]
+
+    def _infra_at_gate(self, key="OMI-2"):
+        def broken(sq, board, key):
+            board.move_stage(key, "gate")
+            raise InfraError("slot gone")
+
+        with mock.patch.object(pipeline, "gate", broken):
+            self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, [key])), [(key, "infra")])
+        self.assertEqual(self.board.show(key)["stage"], "gate")
 
 
 class LowRisk(PipelineBase):
@@ -78,6 +87,87 @@ class LowRisk(PipelineBase):
         self.assertIn("extra.go", captured["text"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
 
+    def test_manual_gate_after_infra_continues_to_merge(self):
+        # Catches: a passing `gate` leaving the item in stage gate, which no command resumes (OMI-8).
+        self._infra_at_gate()
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(len(self.fake.harness_argvs()), 1)   # no second dispatch
+
+    def test_manual_gate_on_blocked_item_does_not_merge(self):
+        # Catches: `gate` merging an item that waits for main's answer.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+
+    def test_manual_gate_brings_slots_up_first(self):
+        # Catches: `gate` failing after a run stopped the slots.
+        self._infra_at_gate()
+        seen, real_gate = [], pipeline.gate
+
+        def gate(sq, board, key):
+            seen.append(len(self.fake.ups))
+            return real_gate(sq, board, key)
+
+        before = len(self.fake.ups)
+        with mock.patch.object(pipeline, "gate", gate):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, seen[0]), (0, before + 1), err)
+
+    def test_manual_gate_fail_ends_with_the_idle_step(self):
+        # Catches: `gate` skipping run/merge's idle step, so slots it started are never stopped.
+        self._infra_at_gate()
+        self.fake.verify_plan.write_text("1")
+        seen = []
+        with mock.patch.object(pipeline, "_finish", lambda sq, board, result: seen.append(result) or result):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, seen), (10, [[]]), err)
+
+    def test_manual_gate_keeps_a_blocked_item_blocked(self):
+        # Catches: a manual gate on a blocked item clearing `blocked`, so main's open question is lost.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("gate", "blocked"))
+
+    def test_manual_gate_infra_error_restores_the_item(self):
+        # Catches: an InfraError in a manual gate leaving a blocked item moved off `blocked`.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+
+        def broken(sq, board, key):
+            board.move_stage(key, "review")
+            board.move_status(key, "todo")
+            raise InfraError("slot gone")
+
+        with mock.patch.object(pipeline, "gate", broken):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 3, err)
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("gate", "blocked"))
+
+    def test_manual_gate_fail_with_nothing_active_stops_slots(self):
+        # Catches: `gate` leaving the slots it started running when no task is active.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        self.fake.verify_plan.write_text("1")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertEqual(self.fake.downs, [True])   # the blocked task waits: keep its session volumes
+
+    def test_manual_gate_fail_still_reports(self):
+        self._infra_at_gate()
+        self.fake.verify_plan.write_text("1")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertTrue(out.startswith("OMI-2 gate FAIL"), out)
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+
     def test_needs_decision_stops(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
@@ -125,6 +215,32 @@ class LowRisk(PipelineBase):
         self.assertEqual(git(self.fake.hub(), "log", "--merges", "--oneline", "develop"), "")
 
 
+class RefusedDispatch(PipelineBase):
+    def test_refused_before_engineer_frees_item(self):
+        # Catches: an item left locked and in stage running after dispatch failed before the engineer started (OMI-18).
+        real = self.board.agent_run_start
+        self.board.agent_run_start = mock.Mock(side_effect=pipeline.SquadError("agent-run start refused"))
+        try:
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        finally:
+            self.board.agent_run_start = real
+        self.assertEqual(self.kinds(stops), [("OMI-2", "refused")])
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
+        self.assertEqual(self.board.call("locks"), [])
+        self.assertIn("OMI-2", [t["key"] for t in hub.next_tasks(self.sq, self.board)])
+
+    def test_infra_after_engineer_ran_keeps_item(self):
+        # Catches: started work freed for another run because the session id was not saved yet.
+        with mock.patch.object(runs, "collect", mock.Mock(side_effect=InfraError("board gone"))):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
+        self.assertTrue((self.fake.runs("OMI-2") / "run-1.json").exists())
+        self.assertIsNone(runs.load_state(self.sq.root, "OMI-2")["engineer_session"])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "running")
+        self.assertNotEqual(self.board.call("locks"), [])
+
+
 class Exhausted(PipelineBase):
     squad = {"maxAttempts": 2}
 
@@ -151,12 +267,86 @@ class HighRisk(PipelineBase):
         self.assertIn("git diff origin/develop...HEAD", request)
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        requests, write = [], self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: requests.append(
+            (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
         stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        # Catches: a still-open previous finding hidden in the Previous findings section, so it merges unseen.
+        self.assertIn("repeat each still-open one as a finding line outside it", requests[0])
+        self.assertIn("`## Previous findings` section last in the file", requests[0])
         reviews = self.fake.harness_argvs("reviewer")
         self.assertEqual(len(reviews), 2)
         self.assertIn("--resume", reviews[1])
         self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["attempts"], 1)   # review fixes count
+
+
+    def test_manual_gate_after_infra_reviews_then_merges(self):
+        # Catches: a passing manual gate skipping the review of a high-risk item.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self._infra_at_gate("OMI-3")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        self.assertIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
+
+    def _previous(self, key="OMI-3"):
+        """The earlier review whose findings a re-review restates (copied to review-previous.md)."""
+        self.fake.runs(key).mkdir(parents=True, exist_ok=True)
+        (self.fake.runs(key) / "review.md").write_text("runs.py:L104-117: risk: unchecked\n", encoding="utf-8")
+
+    def test_previous_findings_are_not_new(self):
+        # Catches: a re-review that lists its old findings as fixed stopping as `findings` forever (OMI-17).
+        previous = "## Previous findings\n\n- `runs.py:L104-117: risk: fixed.`\n"
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
+
+    def test_bold_label_inside_previous_findings_keeps_the_section(self):
+        # Catches: a bold label with text (`**Fixed:** ...`) ending the section, so old findings count as new.
+        previous = ("## Previous findings\n\n**Fixed:** runs.py:L104-117\n"
+                    "- `runs.py:L104-117: risk: fixed.`\n")
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
+
+    def test_new_finding_before_previous_findings_stops(self):
+        previous = "**Previous findings**\n\nruns.py:L104-117: risk: fixed.\n"
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: bug: wrong value\n\n" + previous)
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "findings")])
+
+    def test_new_finding_after_previous_findings_section_stops(self):
+        # Catches: a Previous findings section placed first hiding the new findings under a later heading.
+        review = ("## Previous findings\n\nruns.py:L104-117: risk: fixed.\n\n"
+                  "## New findings\n\nshared.go:L1: bug: wrong value\n")
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes(review)
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "findings")])
+
+
+    def test_bold_only_label_inside_previous_findings_keeps_the_section(self):
+        # Catches: a bold-only label (`**Fixed:**`) ending the section, so old findings count as new.
+        previous = "## Previous findings\n\n**Fixed:**\n\nruns.py:L104-117: risk: fixed.\n"
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
+
+    def test_new_finding_appended_inside_previous_findings_stops(self):
+        # Catches: a new finding written after the previous list, with no heading, hidden as a previous one.
+        review = "## Previous findings\n\nruns.py:L104-117: risk: fixed.\nshared.go:L1: bug: wrong value\n"
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes(review)
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "findings")])
 
 
 class PlanReview(PipelineBase):
@@ -217,6 +407,16 @@ class Parallel(PipelineBase):
         self.assertEqual(code, 0, err + out)
         self.assertTrue((self.fake.runs("OMI-2") / "report.md").exists())
         self.assertIn("/runs/OMI-2/fix-1.md", " ".join(self.fake.harness_argvs()[-1]))
+
+
+    def test_cli_merge_brings_slots_up_first(self):
+        # Catches: `merge` failing after a run stopped the slots (OMI-17).
+        seen = []
+        with mock.patch.object(pipeline, "drain_queue", lambda sq, board: seen.append(len(self.fake.ups)) or []):
+            code, out, err = run_cli(self.sq.root, "merge")
+        self.assertEqual((code, seen), (0, [1]), err)
+        # Catches: `merge` leaving the slots running when no task is active any more.
+        self.assertEqual(self.fake.downs, [False])
 
 
 class FindingLine(unittest.TestCase):

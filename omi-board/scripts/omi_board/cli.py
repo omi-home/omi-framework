@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import agent_runs, coordination, findings, items, milestones, plan_import, store
+from . import agent_runs, coordination, findings, items, milestones, plan_import, store, web
 from .store import BoardError, RootError
 
 NONE_WORDS = ("none", "")
@@ -28,11 +28,19 @@ def _nullable(value):
     return None if value is not None and value.lower() in NONE_WORDS else value
 
 
+def _port(value):
+    """0 (any free port) or a port whose fallback range port..port+9 stays within 65535."""
+    port = int(value) if value.isdigit() else -1
+    if not 0 <= port <= 65535 - (web.PORT_TRIES - 1):
+        raise argparse.ArgumentTypeError(f"'{value}' must be 0-{65535 - (web.PORT_TRIES - 1)}")
+    return port
+
+
 def _table(rows: list[dict]) -> str:
     if not rows:
         return "(no items)"
     cols = ("key", "status", "stage", "kind", "title")
-    cells = [[str(r[c] or "-") for c in cols] for r in rows]
+    cells = [[str((items.tagged(r["kind"], r[c]) if c == "title" else r[c]) or "-") for c in cols] for r in rows]
     widths = [max(len(c.upper()), *(len(row[i]) for row in cells)) for i, c in enumerate(cols)]
     lines = ["  ".join(c.upper().ljust(w) for c, w in zip(cols, widths)).rstrip()]
     lines += ["  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in cells]
@@ -51,15 +59,33 @@ def _cmd_backup(args, conn, root):
     return {"path": path.as_posix()}, path.as_posix()
 
 
+def _read_text(path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BoardError(f"cannot read {path}: {exc.strerror}") from None
+
+
 def _cmd_add(args, conn, root):
-    key = items.add_item(conn, store.id_prefix(root), args.kind, args.title, body=args.body or "",
+    body = _read_text(args.body_file) if args.body_file is not None else args.body
+    if body is None:
+        body = items.template(args.kind)
+    elif missing := items.missing_sections(args.kind, body):
+        raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; "
+                         f"see `template {args.kind}` for the sections")
+    key = items.add_item(conn, store.id_prefix(root), args.kind, args.title, body=body,
                          priority=args.priority, risk=args.risk, repo=args.repo, parent=args.parent, actor=args.actor)
     return {"key": key}, key
 
 
 def _cmd_show(args, conn, root):
     data = items.item_dict(conn, items.get_item(conn, args.key), full=True)
-    return data, _show_text(data)
+    return data, _show_text({**data, "title": items.tagged(data["kind"], data["title"])})
+
+
+def _cmd_template(args, conn, root):
+    text = items.template(args.kind)
+    return {"kind": args.kind, "template": text}, text.rstrip("\n")
 
 
 def _cmd_list(args, conn, root):
@@ -178,12 +204,18 @@ def _cmd_queue(args, conn, root):
 
 
 def _cmd_agent_run(args, conn, root):
-    if args.action == "add":
+    if args.action in ("add", "start"):
         if not args.key:
-            raise BoardError("agent-run add needs an item key")
+            raise BoardError(f"agent-run {args.action} needs an item key")
         fields = {column: getattr(args, column) for column in agent_runs.COLUMNS
                   if column not in ("harness_session", "cost_usd") and getattr(args, column) is not None}
         fields.update({c: v for c, v in (("harness_session", args.session), ("cost_usd", args.cost)) if v is not None})
+        if args.action == "start":
+            run_id = agent_runs.start_run(conn, args.key, **fields)
+            return {"key": args.key, "run": run_id}, f"{args.key}: run {run_id} started"
+        if args.run_id is not None:
+            agent_runs.finish_run(conn, args.key, args.run_id, **fields)
+            return {"key": args.key, "run": args.run_id}, f"{args.key}: run {args.run_id} updated"
         run_id = agent_runs.add_run(conn, args.key, **fields)
         return {"key": args.key, "run": run_id}, f"{args.key}: run {run_id} recorded"
     data = {"runs": agent_runs.list_runs(conn, args.key), "totals": agent_runs.totals(conn, args.key)}
@@ -277,10 +309,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     command("backup", _cmd_backup, "copy board.db into .omi/board/backups/")
 
+    p = command("web", None, "serve a read-only live view of the board at 127.0.0.1 until Ctrl+C")
+    p.add_argument("--port", type=_port, default=8765); p.add_argument("--no-open", action="store_true")
+
     p = command("add", _cmd_add, "add an item")
     p.add_argument("kind"); p.add_argument("title")
-    p.add_argument("--body"); p.add_argument("--priority", default="p2"); p.add_argument("--risk")
-    p.add_argument("--repo"); p.add_argument("--parent")
+    body = p.add_mutually_exclusive_group()
+    body.add_argument("--body", help="must hold the kind's required `## ` sections; none given = the template")
+    body.add_argument("--body-file", help="read the body from this file")
+    p.add_argument("--priority", default="p2"); p.add_argument("--risk"); p.add_argument("--repo"); p.add_argument("--parent")
+
+    command("template", _cmd_template, "print the body template of a kind").add_argument("kind")
 
     command("show", _cmd_show, "show one item").add_argument("key")
 
@@ -326,13 +365,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("queue", _cmd_queue, "merge queue: add|next|requeue|done <KEY>, list")
     p.add_argument("action", choices=("add", "next", "requeue", "done", "list")); p.add_argument("key", nargs="?")
 
-    p = command("agent-run", _cmd_agent_run, "agent-run add <KEY> [--slot ... --outcome], list [<KEY>]")
-    p.add_argument("action", choices=("add", "list")); p.add_argument("key", nargs="?")
+    p = command("agent-run", _cmd_agent_run, "agent-run start|add <KEY> [--run <id>] [--slot ... --outcome], list [<KEY>]")
+    p.add_argument("action", choices=("start", "add", "list")); p.add_argument("key", nargs="?")
     for flag in ("slot", "profile", "harness", "model", "effort", "session", "outcome"):
         p.add_argument(f"--{flag}")
     for flag in ("input-tokens", "output-tokens", "cache-read-tokens", "cache-creation-tokens", "duration-ms"):
         p.add_argument(f"--{flag}", type=int)
     p.add_argument("--cost", type=float, help="USD")
+    p.add_argument("--run", dest="run_id", type=int, help="add: update this run (from start) instead of inserting")
 
     finding = sub.add_parser("finding", help="findings that do not block a merge")
     fsub = finding.add_subparsers(dest="finding_action", required=True)
@@ -361,7 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run(args, root: Path):
-    if args.run is _cmd_backup:   # backup opens its own connection and must not hold a write transaction
+    if args.run in (_cmd_backup, _cmd_template):   # backup opens its own connection; template needs no board
         return args.run(args, None, root)
     conn = store.open_board(root)
     try:
@@ -374,6 +414,9 @@ def _run(args, root: Path):
 def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
+        if args.command == "web":   # like backup, it opens its own (read-only) connections
+            web.serve(Path(args.root), args.port, not args.no_open)
+            return 0
         data, text = _run(args, Path(args.root))
     except BoardError as exc:
         print(f"omi-board: {exc}", file=sys.stderr)

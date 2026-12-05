@@ -25,14 +25,15 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 
 | Command | Does |
 |---|---|
-| `add <kind> <title> [--body --priority --risk --repo --parent]` | new item; kind `feature\|task\|bug\|chore`, priority `p0`–`p3` (default `p2`), risk `low\|high` |
-| `show <KEY>` / `list [--status --stage --kind --assignee --milestone --label --repo]` | read items |
+| `add <kind> <title> [--body \| --body-file PATH] [--priority --risk --repo --parent]` | new item; kind `epic` (Epic), `feature` (FR), `nfr` (NFR), `change` (CR), `task`, `bug`, `chore`; priority `p0`–`p3` (default `p2`), risk `low\|high`. No body stores the kind's template; a body missing a required `## ` section is refused. An epic has no parent and holds only FR/NFR/CR |
+| `template <kind>` | print the kind's body template (`## ` sections; `(optional)` ones may be left out) |
+| `show <KEY>` / `list [--status --stage --kind --assignee --milestone --label --repo]` | read items; titles print with their type tag, `[FR] Login` (JSON keeps the bare title) |
 | `edit <KEY> [--title --body --priority --risk --estimate --repo --parent --milestone]` | change fields; `none` clears risk, repo, parent, milestone |
 | `move <KEY> (--status S \| --stage S)` | a stage sets its status: `ready`→`todo`, `running`/`fixing`→`in_progress`, `gate`/`review`/`merging`→`in_review`, `done`→`done`; `blocked` keeps the stage |
 | `assign <KEY> <who>` / `history <KEY>` | assignee; field-by-field history |
 | `label <KEY> <label> [--remove]` / `link <KEY> <spec\|plan\|design\|branch\|pr> <target>` / `depend <KEY> <ON_KEY> [--remove]` | relations; dependency cycles are refused |
 | `milestone add <name> [--due YYYY-MM-DD]` / `milestone list` / `milestone close <name>` | milestones with open/done counts |
-| `import-plan <plan.md> [--repo PATH]` | a plan becomes a feature plus one task per `### Task <n>:`; re-import updates only what the plan owns and refuses a renumbered plan; a relative path is read from `--root` |
+| `import-plan <plan.md> [--repo PATH]` | a plan becomes a feature (titled by its `# ` heading without ` Plan`) plus one task per `### Task <n>:`; optional header lines `**Type:** nfr\|change` (the feature's kind), `**Epic:** OMI-n` (its parent epic) and `**Milestone:** <name>` (on the feature and every task; must exist). Re-import updates only what the plan owns and refuses a renumbered plan; a relative path is read from `--root` |
 | `lock <KEY>` / `unlock <KEY>` / `locks` | lock all of an item's files or none; a conflict names file and holder |
 | `queue add\|next\|requeue\|done <KEY>` / `queue list` | merge queue, one item `merging` at a time |
 | `agent-run add <KEY> [--slot --profile --harness --model --effort --session --input-tokens --output-tokens --cache-read-tokens --cache-creation-tokens --cost --duration-ms --outcome]` / `agent-run list [<KEY>]` | cost of each agent run, with totals |
@@ -40,6 +41,14 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 | `backup` | copy the board into `backups/` |
 
 Exit codes: `0` success; `1` user error (unknown key, bad value, lock conflict, empty queue), one `omi-board: ...` line on stderr; `2` bad root (a git repo root) or bad `.omi/omi-setting.json`; `3` database busy (another process held the write lock over 5 s; nothing was written, retry).
+
+## Web view
+
+`python omi-board/scripts/omi_board.py [--root <workspace>] web [--port 8765] [--no-open]` serves a live page on `127.0.0.1` (default port 8765; if busy it tries the next, up to 8774) and opens it in the browser. It needs no network: no CDN, fonts or build step.
+
+It shows the squad strip (one workflow row per task in flight: Ready → Engineer → Gate → Review → Merge → Done, with agent, model · effort, clocks and rework loops; agents, merge queue, cost and progress beside it), then **Kanban** (default, key `1`: Todo, In progress, In review, Blocked; done tasks leave the board) or **Hierarchy** (key `2`: epics, then their FR/NFR/CR items with progress and tasks, done included; items without an epic under "No epic"), an activity list, and a detail panel per item (click a row or card; `Esc` closes). Filters (milestone, repo, kind), search and the view are kept in the URL hash. The page updates itself over server-sent events.
+
+It is read-only: the board is opened with `mode=ro`, nothing is created or migrated, and any request other than GET answers 405. With no board yet, the command exits 1.
 
 ## JSON contract
 

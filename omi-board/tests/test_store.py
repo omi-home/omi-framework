@@ -4,8 +4,9 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
-from helpers import PLUGIN, make_root, run_cli
+from helpers import PLUGIN, make_root, run_cli, run_cli_json
 from omi_board import schema, store
 from omi_board.store import open_board
 
@@ -52,9 +53,45 @@ class Store(unittest.TestCase):
         conn = open_board(root); conn.execute("INSERT INTO projects(name) VALUES ('x')"); conn.commit(); conn.close()
         conn = open_board(root)
         self.assertEqual(schema.migrate(conn), [])
-        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1])
+        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                         list(range(1, len(schema.MIGRATIONS) + 1)))
         self.assertEqual(conn.execute("SELECT count(*) FROM projects").fetchone()[0], 2)
         conn.close()
+
+    def test_kind_migration_keeps_every_row(self):
+        # Catches: rebuilding items for the wider kind CHECK losing rows, keys, foreign keys or indexes.
+        root = make_root(self.tmp)
+        plan = PLUGIN / "tests/fixtures/plan.md"
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:1]):
+            run_cli(root, "milestone", "add", "M1")
+            run_cli_json(root, "import-plan", str(plan))                       # OMI-1..4: files, links, deps
+            run_cli(root, "add", "bug", "B", "--parent", "OMI-1")               # OMI-5
+            run_cli(root, "edit", "OMI-2", "--milestone", "M1"); run_cli(root, "label", "OMI-2", "api")
+            run_cli(root, "move", "OMI-3", "--stage", "running"); run_cli(root, "lock", "OMI-3")
+            run_cli(root, "queue", "add", "OMI-2")
+            run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
+            run_cli(root, "finding", "add", "--item", "OMI-3", "--file", "b.py", "--line", "3", "--severity", "nit",
+                    "--text", "x")
+            conn = open_board(root)
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1])
+            tables = [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
+            dump = lambda c: {t: [tuple(r) for r in c.execute(f"SELECT * FROM {t} ORDER BY id")] for t in tables}
+            index_sql = lambda c: sorted(r[0] for r in c.execute("SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"))
+            before, indexes = dump(conn), index_sql(conn)
+            conn.close()
+        conn = open_board(root)
+        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1, 2])
+        self.assertEqual(dump(conn), before)
+        self.assertEqual(index_sql(conn), indexes)
+        self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        fks = {(r["from"], r["table"]) for r in conn.execute("PRAGMA foreign_key_list(items)")}
+        self.assertEqual(fks, {("project_id", "projects"), ("parent_item_id", "items"), ("milestone_id", "milestones")})
+        self.assertEqual({r["table"] for r in conn.execute("PRAGMA foreign_key_list(item_files)")}, {"items"})
+        conn.close()
+        self.assertEqual(run_cli_json(root, "add", "epic", "E")["key"], "OMI-6")
+        self.assertEqual(run_cli_json(root, "show", "OMI-3")["depends_on"], ["OMI-2"])
 
     def test_refuses_repo_root_and_bad_prefix(self):
         root = make_root(self.tmp); (root / ".git").mkdir()

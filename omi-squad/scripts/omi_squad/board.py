@@ -68,11 +68,18 @@ class Board:
                 return None
             raise
 
+    @staticmethod
+    def _flags(fields: dict) -> list[str]:
+        return [x for name, value in fields.items() if value is not None
+                for x in (f"--{name.replace('_', '-')}", str(value))]
+
     def agent_run(self, key: str, **fields) -> dict:
-        """fields use the CLI flag names with '_' for '-': slot, session, input_tokens, cost, outcome, ..."""
-        flags = [x for name, value in fields.items() if value is not None
-                 for x in (f"--{name.replace('_', '-')}", str(value))]
-        return self.call("agent-run", "add", key, *flags)
+        """fields use the CLI flag names with '_' for '-': slot, session, input_tokens, cost, outcome, run, ..."""
+        return self.call("agent-run", "add", key, *self._flags(fields))
+
+    def agent_run_start(self, key: str, **fields) -> int:
+        """Record a run as it starts (outcome running); agent_run(..., run=<id>) finishes it."""
+        return self.call("agent-run", "start", key, *self._flags(fields))["run"]
 
     def finding(self, action: str, *args: str):
         return self.call("finding", action, *args)

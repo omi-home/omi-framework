@@ -25,7 +25,8 @@ def resume_cmd(session_id: str, message_file: str, role: str) -> list[str]:
 
 def _empty(error: str) -> dict:
     return {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
-            "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None, "turns": None, "error": error}
+            "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None, "turns": None, "model": None,
+            "error": error}
 
 
 def _last_object(stdout: str) -> dict | None:
@@ -39,6 +40,14 @@ def _last_object(stdout: str) -> dict | None:
     return None
 
 
+def _main_model(data: dict) -> str | None:
+    """The model that cost the most: a run may also use a cheaper one (e.g. haiku for sub-tasks)."""
+    usage = data.get("modelUsage")
+    if not isinstance(usage, dict) or not usage:
+        return None
+    return max(usage, key=lambda m: (usage[m] or {}).get("costUSD") or 0)
+
+
 def parse_result(stdout: str) -> dict:
     data = _last_object(stdout or "")
     if data is None or "session_id" not in data:
@@ -50,7 +59,7 @@ def parse_result(stdout: str) -> dict:
             "cache_read_tokens": usage.get("cache_read_input_tokens"),
             "cache_creation_tokens": usage.get("cache_creation_input_tokens"),
             "cost_usd": data.get("total_cost_usd"), "duration_ms": data.get("duration_ms"),
-            "turns": data.get("num_turns"),
+            "turns": data.get("num_turns"), "model": _main_model(data),
             "error": f"{data.get('subtype')}: {str(data.get('result') or '')[:200]}" if failed else None}
 
 

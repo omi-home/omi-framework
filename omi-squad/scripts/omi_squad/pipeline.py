@@ -17,7 +17,10 @@ from .config import InfraError, Squad, SquadError, repo_of
 
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
-FINDING = re.compile(r"^[-*]?\s*`?\S+:L\d+(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
+FINDING = re.compile(r"^[-*]?\s*`?(\S+):L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
+# A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
+HEADING = re.compile(r"^\s*#+\s")
+PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.I)
 KEEP = ("report.md", "review.md", "summary.md", "state.json")
 
 
@@ -119,7 +122,10 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
              "Gate logs (tests already ran; do not re-run them): "
              + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
     if again:
-        lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open.", ""]
+        lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
+                  "in a `## Previous findings` section last in the file, and repeat each still-open one as a "
+                  "finding line outside it: inside that section, only lines restating a previous finding are "
+                  "ignored.", ""]
     lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
               "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
     request = _write(sq, key, "review-request.md", "\n".join(lines) + "\n")
@@ -128,6 +134,20 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     state["reviewed_sha"] = state["gated_sha"]
     runs.save_state(sq.root, key, state)
     return stop
+
+
+def has_findings(text: str, previous: str = "") -> bool:
+    """A finding line, except one inside the "Previous findings" section (its heading to the next `#` heading)
+    whose file and start line match a finding of the previous review."""
+    old = {m.groups() for m in FINDING.finditer(previous)}
+    inside = False
+    for line in text.splitlines():
+        if HEADING.match(line) or PREVIOUS.match(line):
+            inside = bool(PREVIOUS.match(line))
+        found = FINDING.match(line)
+        if found and not (inside and found.groups() in old):
+            return True
+    return False
 
 
 def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None) -> Stop | None:
@@ -144,7 +164,8 @@ def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str 
     written = packet.runs_dir(sq.root, key) / "review.md"
     if not written.exists():
         return Stop(key, "blocked", "reviewer wrote no review.md")
-    if FINDING.search(written.read_text(encoding="utf-8")):
+    before = written.with_name("review-previous.md")
+    if has_findings(written.read_text(encoding="utf-8"), before.read_text(encoding="utf-8") if before.exists() else ""):
         return Stop(key, "findings", f"runs/{key}/review.md")
     return None
 
@@ -299,7 +320,9 @@ def _stop(sq: Squad, key: str, stop: Stop) -> Stop:
 
 def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile: str | None = None,
              model: str | None = None, effort: str | None = None, message_file: str | None = None) -> Stop:
-    if start == "fix":
+    if start == "review":
+        stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
+    elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
         counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
         stop = fix_round(sq, board, key, message_file, count=counted)
@@ -309,8 +332,10 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
         stop = _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort))
     if stop:
         return _stop(sq, key, stop)
+    gated = start == "review"
     while True:
-        ok, text = gate(sq, board, key)
+        ok, text = (True, "") if gated else gate(sq, board, key)
+        gated = False
         if not ok:
             stop = fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "gate-fail"), text))
             if stop:
@@ -327,13 +352,25 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
             return _stop(sq, key, stop)
 
 
+def _free_unstarted(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
+    """A refused/infra stop before any engineer run started (no run file): release locks, back to ready/todo."""
+    if not any(packet.runs_dir(sq.root, key).glob("run-*.json")):
+        board.unlock(key)
+        board.move_stage(key, "ready")
+        board.move_status(key, "todo")
+    return stop
+
+
 def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
     try:
-        return pipeline(sq, board, key, **opts)
+        stop = pipeline(sq, board, key, **opts)
     except InfraError as exc:
-        return Stop(key, "infra", str(exc))
+        return _free_unstarted(sq, board, key, Stop(key, "infra", str(exc)))
     except SquadError as exc:
-        return Stop(key, "refused", str(exc))
+        return _free_unstarted(sq, board, key, Stop(key, "refused", str(exc)))
+    if stop.kind in ("infra", "refused"):
+        return _free_unstarted(sq, board, key, stop)
+    return stop
 
 
 def run(sq: Squad, board: Board, keys: list[str], **opts) -> list[Stop]:
@@ -355,6 +392,12 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
     except InfraError as exc:
         stop = Stop(plan_rel, "infra", str(exc))
     return _finish(sq, board, [stop] if stop else [])
+
+
+def merge_queued(sq: Squad, board: Board) -> list[Stop]:
+    """The `merge` recovery: slots up (a finished run stopped them), drain the queue, then down if idle."""
+    docker.up(sq)
+    return _finish(sq, board, drain_queue(sq, board))
 
 
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:

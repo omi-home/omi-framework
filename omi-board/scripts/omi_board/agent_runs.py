@@ -1,5 +1,6 @@
 """Agent runs: what each agent session cost, per item and in total."""
 from .items import get_item
+from .store import BoardError, update_row
 
 COLUMNS = ("slot", "profile", "harness", "model", "effort", "harness_session", "input_tokens", "output_tokens",
            "cache_read_tokens", "cache_creation_tokens", "cost_usd", "duration_ms", "outcome")
@@ -15,6 +16,21 @@ def add_run(conn, key: str, **fields) -> int:
     cur = conn.execute(f"INSERT INTO agent_runs({', '.join(names)}) VALUES ({', '.join('?' * len(names))})",
                        (item["id"], *fields.values()))
     return cur.lastrowid
+
+
+def start_run(conn, key: str, **fields) -> int:
+    """Record a run when it starts; finish_run fills in the rest."""
+    return add_run(conn, key, **{**fields, "outcome": "running"})
+
+
+def finish_run(conn, key: str, run_id: int, **fields) -> None:
+    unknown = set(fields) - set(COLUMNS)
+    if unknown:
+        raise ValueError(f"unknown agent_runs fields: {sorted(unknown)}")
+    item = get_item(conn, key)
+    if not conn.execute("SELECT 1 FROM agent_runs WHERE id=? AND item_id=?", (run_id, item["id"])).fetchone():
+        raise BoardError(f"run {run_id} is not a run of {key}")
+    update_row(conn, "agent_runs", run_id, **fields)
 
 
 def _where(conn, key):

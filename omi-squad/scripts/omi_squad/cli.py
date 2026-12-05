@@ -154,13 +154,35 @@ def _cmd_release(args, root):
 
 
 def _cmd_gate(args, root):
-    ok, text = pipeline.gate(config.load(root), Board(root), args.key)
-    return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), \
-        0 if ok else EXIT_NEEDS_MAIN
+    """Recovery: gate the branch; when it passes and the item was stuck at the gate, go on like `run`."""
+    sq, board = config.load(root), Board(root)
+    item = board.show(args.key)
+    stuck = item["stage"] == "gate" and item["status"] != "blocked"   # read before gate() moves the stage
+    docker.up(sq)   # a finished run stopped the slots
+
+    def restore():   # put back the stage and status gate() changed (a blocked item stays blocked)
+        if item["stage"]:
+            board.move_stage(args.key, item["stage"])
+        if board.show(args.key)["status"] != item["status"]:
+            board.move_status(args.key, item["status"])
+
+    try:
+        ok, text = pipeline.gate(sq, board, args.key)
+    except InfraError:
+        restore()
+        raise
+    if ok and stuck:
+        return _stops_out(pipeline.run(sq, board, [args.key], start="review"))
+    restore()
+    synced = pipeline._finish(sq, board, [])   # like run/merge: sync and stop the slots when nothing is active
+    lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]
+    return ({"key": args.key, "ok": ok, "detail": text, "stops": [vars(s) for s in synced]},
+            "\n".join([f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), *lines]),
+            0 if ok and not synced else EXIT_NEEDS_MAIN)
 
 
 def _cmd_merge(args, root):
-    return _stops_out(pipeline.drain_queue(config.load(root), Board(root)))
+    return _stops_out(pipeline.merge_queued(config.load(root), Board(root)))
 
 
 # ---- parser -----------------------------------------------------------------------------------------------

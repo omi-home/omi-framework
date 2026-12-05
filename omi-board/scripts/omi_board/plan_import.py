@@ -1,7 +1,9 @@
 """Read an implementation plan (the omi-skills `plan` format) and import it as one feature item plus one task item
 per `### Task <n>:` section. Idempotent: an item is identified by (plan path, task number), and a re-import
 changes only what the plan owns (title, body, risk, repo, parent, files, plan dependencies, plan links, the
-`ui` label), never status, stage, assignee or milestone.
+`ui` label, and the feature's kind), never status, stage or assignee. The optional header lines `**Type:**`
+(feature kind), `**Epic:**` (the feature's parent) and `**Milestone:**` (feature and tasks) are owned by the plan
+only when present: without them, parent and milestone stay as they are.
 """
 import re
 from pathlib import Path
@@ -9,7 +11,7 @@ from pathlib import Path
 from . import items
 from .store import BoardError, id_prefix, update_row
 
-_TITLE = re.compile(r"^# (.+?)(?:\s+Implementation Plan)?\s*$")
+_TITLE = re.compile(r"^# (.+?)(?:\s+(?:Implementation\s+)?Plan)?\s*$")
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
 _FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test):\s*(.*)$")
@@ -20,6 +22,8 @@ _TASK_REF = re.compile(r"Task\s+(\d+)(?:\s*[–-]\s*(?:Task\s+)?(\d+))?")
 _LINE_SUFFIX = re.compile(r":[0-9][0-9,\-–]*$")
 _BACKTICK = re.compile(r"`([^`]+)`")
 PLAN_LINK_KINDS = ("plan", "spec", "design")
+PLAN_KINDS = ("feature", "nfr", "change")
+_HEADER = {"**Goal:**": "goal", "**Spec:**": "spec", "**Type:**": "type", "**Epic:**": "epic", "**Milestone:**": "milestone"}
 
 
 def _unfenced(lines):
@@ -98,9 +102,9 @@ def _parse_task(number: int, title: str, lines: list[str]) -> dict:
 
 
 def parse_plan(text: str) -> dict:
-    plan = {"title": None, "goal": None, "spec": None, "tasks": []}
+    plan = {"title": None, "tasks": [], **{field: None for field in _HEADER.values()}}
     current = None   # (number, title, lines) of the task being read
-    for line, fenced in _unfenced(text.splitlines()):
+    for line, fenced in _unfenced(text.lstrip("\ufeff").splitlines()):
         if not fenced and _HEADING.match(line):
             if current:
                 plan["tasks"].append(_parse_task(*current))
@@ -112,10 +116,10 @@ def parse_plan(text: str) -> dict:
             continue
         if current:
             current[2].append(line)
-        elif not fenced and line.startswith("**Goal:**") and plan["goal"] is None:
-            plan["goal"] = line[len("**Goal:**"):].strip()
-        elif not fenced and line.startswith("**Spec:**") and plan["spec"] is None:
-            plan["spec"] = line[len("**Spec:**"):].strip()
+            continue
+        for label, field in _HEADER.items():
+            if not fenced and line.startswith(label) and plan[field] is None:
+                plan[field] = line[len(label):].strip()
     if current:
         plan["tasks"].append(_parse_task(*current))
     return plan
@@ -130,17 +134,34 @@ def _relative(root: Path, plan_path: Path) -> str:
         return plan_path.resolve().as_posix()
 
 
-def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, repo, parent, actor) -> tuple[str, bool, bool]:
-    """(key, created, changed) for the item (plan_rel, number)."""
-    row = conn.execute("SELECT key FROM items WHERE plan_path=? AND plan_task_number=?", (plan_rel, number)).fetchone()
-    if row is None:
-        key = items.add_item(conn, prefix, kind, title, body=body, risk=risk, repo=repo, parent=parent, actor=actor)
-        update_row(conn, "items", items.get_item(conn, key)["id"], plan_path=plan_rel, plan_task_number=number)
-        return key, True, False
-    fields = {"title": title, "body": body, "risk": risk, "parent": parent}
+_KEEP = object()   # a field the plan does not set: left as it is
+
+
+def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, repo, parent, milestone, actor) -> tuple[str, bool, bool]:
+    """(key, created, changed) for the item (plan_rel, number). parent/milestone may be _KEEP."""
+    row = conn.execute("SELECT key, kind FROM items WHERE plan_path=? AND plan_task_number=?", (plan_rel, number)).fetchone()
+    fields = {"title": title, "body": body, "risk": risk}
+    if parent is not _KEEP:
+        fields["parent"] = parent
+    if milestone is not _KEEP:
+        fields["milestone"] = milestone
     if repo is not None:
         fields["repo"] = repo
-    return row["key"], False, bool(items.set_fields(conn, row["key"], actor, **fields))
+    if row is None:
+        key = items.add_item(conn, prefix, kind, title, body=body, risk=risk, repo=repo,
+                             parent=fields.get("parent"), actor=actor)
+        item_id = items.get_item(conn, key)["id"]
+        update_row(conn, "items", item_id, plan_path=plan_rel, plan_task_number=number)
+        if fields.get("milestone"):
+            items.set_fields(conn, key, actor, milestone=fields["milestone"])
+        return key, True, False
+    changed = False
+    if row["kind"] != kind:
+        item_id = items.get_item(conn, row["key"])["id"]
+        update_row(conn, "items", item_id, kind=kind)
+        items.log_event(conn, item_id, actor, "kind", row["kind"], kind)
+        changed = True
+    return row["key"], False, bool(items.set_fields(conn, row["key"], actor, **fields)) or changed
 
 
 def _sync_files(conn, key, files, actor) -> bool:
@@ -209,6 +230,24 @@ def _refuse_renumbering(conn, plan_rel: str, tasks: list[dict]) -> None:
                 " Keep each task's number; drop a task by deleting its section")
 
 
+def _header_values(conn, plan: dict) -> tuple[str, object, object]:
+    """(feature kind, epic key or _KEEP, milestone name or _KEEP), checked before anything is written."""
+    kind = (plan["type"] or "feature").strip("`*. ").lower()
+    if kind not in PLAN_KINDS:
+        raise BoardError(f"**Type:** '{kind}' must be one of {'|'.join(PLAN_KINDS)}")
+    epic = milestone = _KEEP
+    if plan["epic"]:
+        epic = plan["epic"].strip("`*. ")
+        row = items.get_item(conn, epic)
+        if row["kind"] != "epic":
+            raise BoardError(f"**Epic:** {epic} is a {row['kind']}, not an epic")
+    if plan["milestone"]:
+        milestone = plan["milestone"].strip("`*. ")
+        if not conn.execute("SELECT 1 FROM milestones WHERE project_id=1 AND name=?", (milestone,)).fetchone():
+            raise BoardError(f"**Milestone:** {milestone} does not exist; create it first with `milestone add {milestone}`")
+    return kind, epic, milestone
+
+
 def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: str) -> dict:
     root, plan_path = Path(root), Path(plan_path)
     try:
@@ -240,8 +279,9 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
         elif did_change:
             changed.add(key)
 
-    feature, created, did = _upsert(conn, prefix, plan_rel, 0, "feature", plan["title"] or plan_path.stem,
-                                    plan["goal"] or "", None, repo, None, actor)
+    kind, epic, milestone = _header_values(conn, plan)
+    feature, created, did = _upsert(conn, prefix, plan_rel, 0, kind, plan["title"] or plan_path.stem,
+                                    plan["goal"] or "", None, repo, epic, milestone, actor)
     base_links = {("plan", plan_rel)} | ({("spec", spec)} if spec else set())
     record(feature, created, did | _sync_links(conn, feature, base_links, actor))
     result["feature"] = feature
@@ -249,7 +289,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
     task_keys, wanted = {}, {}
     for task in plan["tasks"]:
         key, created, did = _upsert(conn, prefix, plan_rel, task["number"], "task", task["title"], task["body"],
-                                    task["risk"], repo, feature, actor)
+                                    task["risk"], repo, feature, milestone, actor)
         did |= _sync_files(conn, key, task["files"], actor)
         did |= _sync_links(conn, key, base_links | ({("design", task["design"])} if task["design"] else set()), actor)
         did |= (items.add_label if task["design"] else items.remove_label)(conn, key, "ui", actor)

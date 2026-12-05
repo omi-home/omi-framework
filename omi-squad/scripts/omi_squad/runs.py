@@ -18,7 +18,7 @@ from .hub import hub_path
 STATUSES = ("DONE", "BLOCKED", "NEEDS_DECISION")
 TEMPLATES = PLUGIN_DIR / "templates"
 EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None, "base_sha": None,
-               "gated_sha": None, "reviewed_sha": None, "recorded": []}
+               "gated_sha": None, "reviewed_sha": None}
 
 
 @dataclass
@@ -29,7 +29,7 @@ class Outcome:
 
 def load_state(root: Path, key: str) -> dict:
     path = packet.runs_dir(root, key) / "state.json"
-    return {**EMPTY_STATE, **(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})}
+    return {**EMPTY_STATE, "recorded": [], **(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})}
 
 
 def save_state(root: Path, key: str, state: dict) -> None:
@@ -73,6 +73,26 @@ def _host_file(path: Path) -> str | None:
     return path.read_text(encoding="utf-8") if path.exists() else None
 
 
+def _setting_for_repo(text: str, root: Path, repo: str) -> str:
+    """The host config with `skills.apps` cut to the apps inside `repo`; paths are relative to /ws as on the host."""
+    setting = json.loads(text)
+    skills = setting.get("skills")
+    if not isinstance(skills, dict) or not isinstance(skills.get("apps"), list):
+        return text
+    kept = []
+    for app in skills["apps"]:
+        path = Path(str(app.get("path", "")).replace("\\", "/"))
+        if path.is_absolute():
+            try:
+                path = path.relative_to(root)
+            except ValueError:
+                continue
+        rel = os.path.normpath(path.as_posix()).replace("\\", "/")
+        if rel == repo or rel.startswith(repo + "/"):
+            kept.append({**app, "path": rel})
+    return json.dumps({**setting, "skills": {**skills, "apps": kept}}, indent=2) + "\n"
+
+
 def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str | None = "engineer") -> dict:
     """Workspace files of the container (role file unless role is None, as for the gate), then the task branch."""
     if role:
@@ -83,6 +103,8 @@ def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str | None = "
                          (sq.root / ".omi" / "state" / "baseline.json", "/ws/.omi/state/baseline.json")):
         text = _host_file(host)
         if text is not None:
+            if host.name == "omi-setting.json":
+                text = _setting_for_repo(text, sq.root, repo)
             docker.write_file(sq, slot, target, text)
     return job(sq, slot, "slot_job", "prepare", "--repo", f"/ws/{repo}",
                "--hub", f"/hub/{hub_path(sq.root, repo).name}", "--branch", f"task/{key}", "--base", sq.base_branch)
@@ -101,23 +123,29 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
     runs = packet.runs_dir(sq.root, key)
     slot = slots.claim(sq, board, kind, key)
     try:
-        if kind == "eng":
-            board.assign(key, slot)
-        prepared = prepare_slot(sq, slot, repo, key, role)
-        state = load_state(sq.root, key)
-        if state["base_sha"] is None:
-            state["base_sha"] = prepared["base_sha"]
-            save_state(sq.root, key, state)
-        if role == "engineer":
-            (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
-            packet.build(sq.root, board, key, f"task/{key}")
-        result = docker.exec_(sq, slot, argv, workdir=f"/ws/{repo}" if repo else "/ws", check=False)
-        _next_run_file(runs).write_text(json.dumps({"meta": {**meta, "slot": slot, "role": role},
-                                                    "stdout": result.stdout}), encoding="utf-8")
-        if finish:
-            done = job(sq, slot, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
-                       "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
-            (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
+        meta = {**meta, "run_id": board.agent_run_start(
+            key, slot=slot, **{k: meta[k] for k in ("profile", "harness", "model", "effort")})}
+        try:
+            if kind == "eng":
+                board.assign(key, slot)
+            prepared = prepare_slot(sq, slot, repo, key, role)
+            state = load_state(sq.root, key)
+            if state["base_sha"] is None:
+                state["base_sha"] = prepared["base_sha"]
+                save_state(sq.root, key, state)
+            if role == "engineer":
+                (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
+                packet.build(sq.root, board, key, f"task/{key}")
+            result = docker.exec_(sq, slot, argv, workdir=f"/ws/{repo}" if repo else "/ws", check=False)
+            _next_run_file(runs).write_text(json.dumps({"meta": {**meta, "slot": slot, "role": role},
+                                                        "stdout": result.stdout}), encoding="utf-8")
+            if finish:
+                done = job(sq, slot, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                           "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
+                (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
+        except BaseException:
+            board.agent_run(key, run=meta["run_id"], outcome="error")   # never leave the row "running"
+            raise
     finally:
         slots.release(sq, slot)
 
@@ -154,8 +182,8 @@ def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
     data = json.loads(run_file.read_text(encoding="utf-8"))
     meta, parsed = data["meta"], claudecode.parse_result(data["stdout"])
     if run_file.name not in state["recorded"]:
-        board.agent_run(key, slot=meta["slot"], profile=meta["profile"], harness=meta["harness"],
-                        model=meta["model"], effort=meta["effort"], session=parsed["session_id"],
+        board.agent_run(key, run=meta.get("run_id"), slot=meta["slot"], profile=meta["profile"], harness=meta["harness"],
+                        model=parsed["model"] or meta["model"], effort=meta["effort"], session=parsed["session_id"],
                         input_tokens=parsed["input_tokens"], output_tokens=parsed["output_tokens"],
                         cache_read_tokens=parsed["cache_read_tokens"],
                         cache_creation_tokens=parsed["cache_creation_tokens"], cost=parsed["cost_usd"],

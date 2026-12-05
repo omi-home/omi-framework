@@ -3,11 +3,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import git
 from omi_squad import runs
-from omi_squad.config import SquadError
+from omi_squad.config import InfraError, SquadError
 
 
 class Report(unittest.TestCase):
@@ -73,6 +74,19 @@ class Runs(unittest.TestCase):
         self.assertIn("engineer", agents.lower())
         self.assertTrue((self.fake.slot_dir("eng-1") / ".omi" / "omi-setting.json").exists())
 
+    def test_slot_config_keeps_only_apps_of_the_repo(self):
+        path = self.sq.root / ".omi" / "omi-setting.json"
+        setting = json.loads(path.read_text(encoding="utf-8"))
+        setting["skills"]["apps"].append({"path": "sandbox/api/sub", "stack": "python"})
+        setting["skills"]["apps"].append({"path": "sandbox/api-x", "stack": "python"})
+        setting["skills"]["other"] = 1
+        path.write_text(json.dumps(setting), encoding="utf-8")
+        runs.prepare_slot(self.sq, "eng-1", "sandbox/api", "OMI-2")
+        copy = json.loads((self.fake.slot_dir("eng-1") / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual([a["path"] for a in copy["skills"]["apps"]], ["sandbox/api", "sandbox/api/sub"])
+        self.assertEqual(copy["skills"]["other"], 1)
+        self.assertEqual(copy["version"], 1)
+
     def test_overrides_model_and_effort(self):
         runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", "haiku", "low")
         argv = self.fake.harness_argvs()[0]
@@ -124,7 +138,7 @@ class Runs(unittest.TestCase):
         message.write_text("rename x\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
         outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
-        self.assertEqual(outcome.kind, "ok")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
         argv = self.fake.harness_argvs()[-1]
         self.assertIn("--resume", argv)
         self.assertEqual(argv[argv.index("--resume") + 1], "s-1")
@@ -156,6 +170,55 @@ class Runs(unittest.TestCase):
         self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
         state = json.loads((self.fake.runs("OMI-2") / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(len(state["recorded"]), 1)
+
+    def test_run_recorded_at_start(self):
+        seen = []
+        agent = self.fake.agent
+
+        def watching(slot, argv, cwd):
+            seen.extend(self.board.call("agent-run", "list", "OMI-2")["runs"])
+            return agent(slot, argv, cwd)
+        self.fake.agent = watching
+        self.dispatch()
+        profile = self.sq.profiles["engineer"]
+        self.assertEqual(len(seen), 1)
+        self.assertEqual({k: seen[0][k] for k in ("outcome", "model", "effort", "slot")},
+                         {"outcome": "running", "model": profile["model"], "effort": profile["effort"],
+                          "slot": "eng-1"})
+
+    def test_run_ends_with_the_model_id(self):
+        self.dispatch()
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual(rows[0]["model"], "claude-sonnet-5-5")
+
+    def test_run_finished_in_same_row(self):
+        self.dispatch()
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
+        runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        runs.collect(self.sq, self.board, "OMI-2")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055), ("ok", 0.055)])
+
+    def test_old_run_file_without_run_id(self):
+        folder = self.fake.runs("OMI-2")
+        folder.mkdir(parents=True, exist_ok=True)
+        meta = {"profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                "slot": "eng-1", "role": "engineer"}
+        from fake_squad import result_json
+        (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
+        runs.collect(self.sq, self.board, "OMI-2")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
+
+    def test_failed_run_ends_error(self):
+        # Catches: a run row left "running" forever when the slot fails before the harness writes run-<n>.json.
+        with mock.patch.object(runs, "prepare_slot", side_effect=InfraError("prepare failed")):
+            with self.assertRaises(InfraError):
+                self.dispatch()
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([r["outcome"] for r in rows], ["error"])
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
 
 
 if __name__ == "__main__":

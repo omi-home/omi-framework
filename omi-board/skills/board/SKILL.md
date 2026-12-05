@@ -21,16 +21,26 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
 ## When to run what
 
 - **After the user approves a plan:** `<omi-board> import-plan docs/plans/<plan>.md --repo <repo>`.
-  It creates one `feature` item for the plan and one `task` per `### Task <n>:` with its files,
+  It creates one `feature` item (titled by the plan's `# ` heading) and one `task` per `### Task <n>:` with its files,
   risk, dependencies (declared, plus earlier tasks sharing a file), plan/spec/design links and a
   `ui` label for tasks with a `Design:` line. Run it again after editing the plan: it updates what
   the plan owns and never touches status, stage, assignee or milestone. `missing` in the output
   lists tasks the board has but the plan no longer does: tell the user. Never renumber tasks in
-  an imported plan (the import refuses it): items are matched by task number.
+  an imported plan (the import refuses it): items are matched by task number. Optional plan header
+  lines: `**Type:** nfr` or `change` (the plan's item kind), `**Epic:** OMI-3` (its epic) and
+  `**Milestone:** v0.2.0` (on the plan's item and every task; create it first with `milestone add`).
+- **The user wants to watch the board:** tell them to run `<omi-board> web` in their own terminal
+  (read-only live page in the browser; it serves until Ctrl+C).
 - **What is going on:** `<omi-board> list` (filters `--status`, `--stage`, `--kind`, `--assignee`,
   `--milestone`, `--label`, `--repo`), `<omi-board> show OMI-12`, `<omi-board> history OMI-12`.
-- **A bug or chore outside any plan:** `<omi-board> add bug "<title>" --body "<what, where>"
-  --priority p1 --repo <repo>`. Kinds: `feature`, `task`, `bug`, `chore`; priority `p0`–`p3`.
+- **Types:** `epic` (Epic: groups features), `feature` (FR), `nfr` (NFR: a measurable
+  non-functional requirement), `change` (CR: a change to an agreed requirement), `task`, `bug`,
+  `chore`. An epic has no parent and holds only FR/NFR/CR (`--parent OMI-3`); tasks, bugs and
+  chores go under those. `list`/`show` print the tag: `[Bug] Login fails`; never put it in a title.
+- **A bug, chore or requirement outside any plan:** `<omi-board> template bug` prints its `## `
+  sections; fill them all (those marked `(optional)` may go), then `<omi-board> add bug "<title>"
+  --body-file bug.md --priority p1 --repo <repo>` (or `--body "..."`). A body missing a required
+  section is refused; `add` with no body stores the empty template. Priority `p0`–`p3`.
 - **Move work by hand** (the squad moves its own items): `<omi-board> move OMI-12 --status blocked`
   or `--stage done`; `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`.
 - **Group into a release:** `<omi-board> milestone add v0.2.0 --due 2026-12-31`, then
