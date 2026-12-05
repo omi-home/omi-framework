@@ -103,23 +103,27 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
     try:
         meta = {**meta, "run_id": board.agent_run_start(
             key, slot=slot, **{k: meta[k] for k in ("profile", "harness", "model", "effort")})}
-        if kind == "eng":
-            board.assign(key, slot)
-        prepared = prepare_slot(sq, slot, repo, key, role)
-        state = load_state(sq.root, key)
-        if state["base_sha"] is None:
-            state["base_sha"] = prepared["base_sha"]
-            save_state(sq.root, key, state)
-        if role == "engineer":
-            (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
-            packet.build(sq.root, board, key, f"task/{key}")
-        result = docker.exec_(sq, slot, argv, workdir=f"/ws/{repo}" if repo else "/ws", check=False)
-        _next_run_file(runs).write_text(json.dumps({"meta": {**meta, "slot": slot, "role": role},
-                                                    "stdout": result.stdout}), encoding="utf-8")
-        if finish:
-            done = job(sq, slot, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
-                       "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
-            (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
+        try:
+            if kind == "eng":
+                board.assign(key, slot)
+            prepared = prepare_slot(sq, slot, repo, key, role)
+            state = load_state(sq.root, key)
+            if state["base_sha"] is None:
+                state["base_sha"] = prepared["base_sha"]
+                save_state(sq.root, key, state)
+            if role == "engineer":
+                (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
+                packet.build(sq.root, board, key, f"task/{key}")
+            result = docker.exec_(sq, slot, argv, workdir=f"/ws/{repo}" if repo else "/ws", check=False)
+            _next_run_file(runs).write_text(json.dumps({"meta": {**meta, "slot": slot, "role": role},
+                                                        "stdout": result.stdout}), encoding="utf-8")
+            if finish:
+                done = job(sq, slot, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                           "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
+                (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
+        except BaseException:
+            board.agent_run(key, run=meta["run_id"], outcome="error")   # never leave the row "running"
+            raise
     finally:
         slots.release(sq, slot)
 

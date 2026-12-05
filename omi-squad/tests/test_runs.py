@@ -3,11 +3,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import git
 from omi_squad import runs
-from omi_squad.config import SquadError
+from omi_squad.config import InfraError, SquadError
 
 
 class Report(unittest.TestCase):
@@ -191,6 +192,15 @@ class Runs(unittest.TestCase):
         runs.collect(self.sq, self.board, "OMI-2")
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
+
+    def test_failed_run_ends_error(self):
+        # Catches: a run row left "running" forever when the slot fails before the harness writes run-<n>.json.
+        with mock.patch.object(runs, "prepare_slot", side_effect=InfraError("prepare failed")):
+            with self.assertRaises(InfraError):
+                self.dispatch()
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([r["outcome"] for r in rows], ["error"])
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
 
 
 if __name__ == "__main__":
