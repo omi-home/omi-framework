@@ -1,5 +1,5 @@
-"""A fake Docker for pipeline tests: container paths map to temp folders, jobs run for real on the host,
-`claude` runs a scripted agent. Patches omi_squad.docker.exec_ and write_file."""
+"""A fake Docker for pipeline tests: container paths map to temp folders, jobs and git run for real on the host,
+`claude` runs a scripted engineer or reviewer. Patches omi_squad.docker (exec_, write_file, up, down, daemon)."""
 import json
 import os
 import re
@@ -17,9 +17,20 @@ from omi_squad.board import Board
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 JOBS = PLUGIN / "scripts" / "jobs"
-SETTING = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go", "verify": ["go test ./..."]}]}}
 IDENTITY = {"GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@localhost",
             "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@localhost"}
+VERIFY = '''import pathlib, sys
+plan = pathlib.Path(sys.argv[1])
+codes = plan.read_text().split() if plan.exists() else []
+code = int(codes.pop(0)) if codes else 0
+plan.write_text(" ".join(codes))
+print("verify ran, exit", code)
+sys.exit(code)
+'''
+OMI_CHECK = '''import os, sys
+print("omi-check: stub")
+sys.exit(int(os.environ.get("FAKE_OMI_CHECK_EXIT", "0")))
+'''
 
 
 def key_of(argv) -> str:
@@ -33,27 +44,41 @@ def result_json(session="s-1", ok=True, cost=0.055):
 
 
 class FakeSquad:
-    """Workspace + host repo + hub + board, with a two-task plan imported (OMI-1 feature, OMI-2, OMI-3)."""
+    """Workspace + host repo + hub + board with a plan imported (plan-two-tasks: OMI-1 feature, OMI-2, OMI-3)."""
 
-    def __init__(self, tmp: Path, setting=None, plan="plan-two-tasks.md"):
+    def __init__(self, tmp: Path, plan="plan-two-tasks.md", squad=None):
         self.tmp = Path(tmp)
-        self.root = make_root(self.tmp / "ws", setting or SETTING)
+        self.tmp.mkdir(parents=True, exist_ok=True)
+        (self.tmp / "verify.py").write_text(VERIFY, encoding="utf-8")
+        self.verify_plan = self.tmp / "verify-plan.txt"
+        stub = self.tmp / "omi-skills-stub" / "scripts"
+        stub.mkdir(parents=True)
+        (stub / "omi-check.py").write_text(OMI_CHECK, encoding="utf-8")
+        verify = f'"{Path(sys.executable).as_posix()}" "{(self.tmp / "verify.py").as_posix()}" ' \
+                 f'"{self.verify_plan.as_posix()}"'
+        setting = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go", "verify": [verify]}]}}
+        if squad:
+            setting["squad"] = squad
+        self.root = make_root(self.tmp / "ws", setting)
         self.host = make_repo(self.root / "sandbox" / "api", {"a.go": "package a\n", "shared.go": "package a\n"})
         (self.root / "docs" / "plans").mkdir(parents=True)
         shutil.copy(FIXTURES / plan, self.root / "docs" / "plans" / "p.md")
         self.board = Board(self.root, SCRIPT)
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.sq = config.load(self.root)
-        self.calls = []          # every exec_ argv, container paths
+        self.calls = []          # (slot, argv) of every exec_, container paths
+        self.ups, self.downs = [], []
         self.agent = self.agent_writes({"a.go": "package a // done\n"})
+        self.reviewer = self.reviewer_writes("No findings.")
         self._stack = ExitStack()
 
     # ---- context ----
     def __enter__(self):
         self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
-        self._stack.enter_context(mock.patch.object(docker, "exec_", self.exec_))
-        self._stack.enter_context(mock.patch.object(docker, "write_file", self.write_file))
-        self._stack.enter_context(mock.patch.object(docker, "ensure_daemon", lambda: None))
+        for name, value in (("exec_", self.exec_), ("write_file", self.write_file), ("ensure_daemon", lambda: None),
+                            ("up", lambda sq: self.ups.append(1) or []),
+                            ("down", lambda sq, keep_volumes=False: self.downs.append(keep_volumes))):
+            self._stack.enter_context(mock.patch.object(docker, name, value))
         hub.init(self.sq, self.board, "docs/plans/p.md")
         return self
 
@@ -64,13 +89,26 @@ class FakeSquad:
     def slot_dir(self, slot) -> Path:
         return self.tmp / "slots" / slot
 
+    def hub(self) -> Path:
+        return self.root / ".omi" / "squad" / "hub" / "sandbox--api.git"
+
     def host_path(self, slot, value: str) -> str:
         prefixes = {"/ws": self.slot_dir(slot), "/hub": self.root / ".omi" / "squad" / "hub",
-                    "/runs": self.root / ".omi" / "squad" / "runs", "/opt/omi/jobs": JOBS}
+                    "/runs": self.root / ".omi" / "squad" / "runs", "/opt/omi/jobs": JOBS,
+                    "/opt/omi/skills": self.tmp / "omi-skills-stub"}
         for prefix, target in prefixes.items():
-            if value == prefix or value.startswith(prefix + "/"):
-                return str(Path(target) / value[len(prefix) + 1:]) if value != prefix else str(target)
+            if value == prefix:
+                return str(target)
+            if value.startswith(prefix + "/"):
+                return str(Path(target) / value[len(prefix) + 1:])
         return value
+
+    def map_words(self, slot, value: str) -> str:
+        """A shell command string (verify) holds container paths and python3 as words: map each word."""
+        if " " not in value:
+            return self.host_path(slot, value)
+        words = [f'"{sys.executable}"' if w == "python3" else self.host_path(slot, w) for w in value.split(" ")]
+        return " ".join(words)
 
     # ---- fake docker ----
     def exec_(self, sq, slot, argv, *, workdir="/ws", timeout=None, check=True):
@@ -78,10 +116,10 @@ class FakeSquad:
         cwd = Path(self.host_path(slot, workdir))
         cwd.mkdir(parents=True, exist_ok=True)
         if argv[0] == "claude":
-            out, code = self.agent(slot, list(argv), cwd), 0
-            return subprocess.CompletedProcess(argv, code, out, "")
-        if argv[0] == "python3":
-            mapped = [sys.executable] + [self.host_path(slot, a) for a in argv[1:]]
+            agent = self.reviewer if "/opt/omi/reviewer" in argv else self.agent
+            return subprocess.CompletedProcess(argv, 0, agent(slot, list(argv), cwd), "")
+        if argv[0] in ("python3", "git"):
+            mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
             result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True)
             return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
         return subprocess.CompletedProcess(argv, 0, "", "")   # rm of transcripts and the like: recorded only
@@ -95,20 +133,42 @@ class FakeSquad:
         return self.root / ".omi" / "squad" / "runs" / key
 
     # ---- scripted agents ----
-    def agent_writes(self, files, status="DONE", rulings=(), question="", session="s-1", ok=True, commit=True):
+    def agent_writes(self, files, status="DONE", rulings=(), question="", session="s-1", ok=True, also=None):
+        """files: dict, or a function key -> dict. also: a function (key, cwd) run before committing."""
         def agent(slot, argv, cwd):
-            for name, text in files.items():
+            key = key_of(argv)
+            for name, text in (files(key) if callable(files) else files).items():
                 (cwd / name).write_text(text, encoding="utf-8")
-            if commit and files:
+            if also:
+                also(key, cwd)
+            if git(cwd, "status", "--porcelain"):
                 git(cwd, "add", "-A")
-                git(cwd, "commit", "-q", "-m", f"feat: {key_of(argv)}")
+                git(cwd, "commit", "-q", "-m", f"feat: {key}")
             report = [f"Status: {status}", "Rulings: " + ("\n".join(rulings) if rulings else "none")]
             if question:
                 report.append(f"Question: {question}")
             if status is not None:
-                (self.runs(key_of(argv)) / "report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
-            return result_json(session=session, ok=ok)
+                (self.runs(key) / "report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
+            return result_json(session=session if isinstance(session, str) else session(key), ok=ok)
         return agent
 
-    def harness_argvs(self):
-        return [argv for _, argv in self.calls if argv[0] == "claude"]
+    def reviewer_writes(self, *texts, session="r-1"):
+        """Successive reviews write successive texts (the last one repeats)."""
+        queue = list(texts)
+
+        def reviewer(slot, argv, cwd):
+            text = queue.pop(0) if len(queue) > 1 else queue[0]
+            (self.runs(key_of(argv)) / "review.md").write_text(text + "\n", encoding="utf-8")
+            return result_json(session=session)
+        return reviewer
+
+    def harness_argvs(self, role="engineer"):
+        return [argv for _, argv in self.calls if argv[0] == "claude" and f"/opt/omi/{role}" in argv]
+
+    def push_to_develop(self, files, message="feat: elsewhere"):
+        """Another change lands on hub develop (as if a task merged meanwhile)."""
+        scratch = self.tmp / f"scratch-{len(self.calls)}"
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.hub()), str(scratch)], check=True)
+        for name, text in files.items():
+            (scratch / name).write_text(text, encoding="utf-8")
+        git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")

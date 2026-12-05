@@ -9,7 +9,9 @@ import os
 import sys
 from pathlib import Path
 
-from . import config, docker, hub, runs
+import shutil
+
+from . import config, docker, hub, packet, pipeline, runs
 from .board import Board
 from .config import ConfigError, InfraError, SquadError
 
@@ -78,6 +80,57 @@ def _cmd_collect(args, root):
     return _outcome_out(args.key, outcome.kind, outcome.detail)
 
 
+def _stops_out(stops):
+    """One line per stop; exit 3 if any infrastructure stop, else 10 if main must decide, else 0."""
+    data = [{"key": s.key, "kind": s.kind, "detail": s.detail} for s in stops]
+    text = "\n".join(f"{s.key} {s.kind}" + (f": {s.detail}" if s.detail else "") for s in stops)
+    code = 3 if any(s.kind == "infra" for s in stops) else EXIT_NEEDS_MAIN if any(map(pipeline.needs_main, stops)) else 0
+    return data, text or "(nothing to run)", code
+
+
+def _cmd_run(args, root):
+    sq, board = config.load(root), Board(root)
+    if args.wave:
+        keys = [t["key"] for t in hub.next_tasks(sq, board)][:sq.max_parallel]
+    elif args.keys:
+        keys = args.keys
+    else:
+        raise SquadError("run needs item keys or --wave")
+    if args.profile and args.profile not in sq.profiles:
+        raise SquadError(f"unknown profile '{args.profile}'; known: {', '.join(sq.profiles)}")
+    if not keys:
+        return [], "(nothing ready)", 0
+    return _stops_out(pipeline.run(sq, board, keys, profile=args.profile, model=args.model, effort=args.effort))
+
+
+def _cmd_fix(args, root):
+    sq, board = config.load(root), Board(root)
+    source = Path(args.file)
+    source = source if source.is_absolute() or source.exists() else root / source
+    if not source.is_file():
+        raise SquadError(f"{args.file}: no such file")
+    folder = packet.runs_dir(root, args.key)
+    folder.mkdir(parents=True, exist_ok=True)
+    if source.resolve().parent != folder.resolve():
+        n = 1
+        while (folder / f"fix-{n}.md").exists():
+            n += 1
+        target = folder / f"fix-{n}.md"
+        shutil.copy2(source, target)
+        source = target
+    return _stops_out(pipeline.run(sq, board, [args.key], start="fix", message_file=f"/runs/{args.key}/{source.name}"))
+
+
+def _cmd_gate(args, root):
+    ok, text = pipeline.gate(config.load(root), Board(root), args.key)
+    return {"key": args.key, "ok": ok, "detail": text}, f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), \
+        0 if ok else EXIT_NEEDS_MAIN
+
+
+def _cmd_merge(args, root):
+    return _stops_out(pipeline.drain_queue(config.load(root), Board(root)))
+
+
 # ---- parser -----------------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -98,6 +151,14 @@ def build_parser() -> argparse.ArgumentParser:
         .add_argument("plan", help="plan path relative to the workspace, as imported into the board")
     command("next", _cmd_next, "list tasks ready to run, with the suggested profile")
     command("sync", _cmd_sync, "fast-forward the host repo's develop from the hub").add_argument("repo", nargs="?")
+    p = command("run", _cmd_run, "run tasks through dispatch, gate, review and merge until each stops (background)")
+    p.add_argument("keys", nargs="*")
+    p.add_argument("--wave", action="store_true", help="every ready task, up to maxParallel")
+    p.add_argument("--profile"); p.add_argument("--model"); p.add_argument("--effort")
+    p = command("fix", _cmd_fix, "resume the task's engineer with a message file, then gate, review, merge")
+    p.add_argument("key"); p.add_argument("file")
+    command("gate", _cmd_gate, "run the gate on a task branch (recovery, debugging)").add_argument("key")
+    command("merge", _cmd_merge, "merge every queued task (recovery)")
     command("collect", _cmd_collect, "record an item's finished agent runs and read its report (recovery)") \
         .add_argument("key")
     command("down", _cmd_down, "remove the slots and their volumes")

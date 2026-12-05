@@ -175,11 +175,12 @@ def up(sq: Squad) -> list[str]:
     return started
 
 
-def down(sq: Squad) -> None:
+def down(sq: Squad, keep_volumes: bool = False) -> None:
+    """Remove the slots; the session volumes too unless a task still waits on its session (blocked, findings)."""
     names = _containers(sq, all_=True)
     if names:
         run(["docker", "rm", "-f", *names])
-    volumes = _lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))
+    volumes = [] if keep_volumes else _lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))
     if volumes:
         run(["docker", "volume", "rm", *volumes])
     for lock in (squad_dir(sq) / "slots").glob("*.lock"):

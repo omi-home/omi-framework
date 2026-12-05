@@ -73,9 +73,11 @@ def _host_file(path: Path) -> str | None:
     return path.read_text(encoding="utf-8") if path.exists() else None
 
 
-def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str = "engineer") -> dict:
-    docker.write_file(sq, slot, "/ws/.claude/AGENTS.md",
-                      (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8"))
+def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str | None = "engineer") -> dict:
+    """Workspace files of the container (role file unless role is None, as for the gate), then the task branch."""
+    if role:
+        docker.write_file(sq, slot, "/ws/.claude/AGENTS.md",
+                          (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8"))
     for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),
                          (sq.root / ".omi" / "state" / "state.json", "/ws/.omi/state/state.json"),
                          (sq.root / ".omi" / "state" / "baseline.json", "/ws/.omi/state/baseline.json")):

@@ -160,6 +160,15 @@ class Docker(unittest.TestCase):
                 self.assertIn(f"label=omi.squad={h}", argv)
         self.assertFalse((slots / "eng-1.lock").exists())
 
+    def test_down_keeps_volumes_for_waiting_tasks(self):
+        # Catches: auto-down deleting the session a blocked task's `fix` must resume.
+        h = self.sq.label
+        fake = FakeDocker({("docker", "ps"): (0, f"omi-{h}-eng-1\n")})
+        with mock.patch.object(docker, "run", fake):
+            docker.down(self.sq, keep_volumes=True)
+        self.assertTrue(any(c[1] == "rm" for c in fake.calls))
+        self.assertFalse(any(c[1] == "volume" for c in fake.calls))
+
     def test_write_file_uses_stdin(self):
         fake = FakeDocker()
         with mock.patch.object(docker, "run", fake):
