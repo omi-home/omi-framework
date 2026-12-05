@@ -74,6 +74,11 @@ Conventional Commits, `CHANGELOG.md`, push `develop`, PR `develop → main`, mil
 **the user merges the PR on GitHub.** After that, `<omi-squad> release finish <repo>` tags `main`,
 syncs `develop` and closes the milestone. Never merge the PR yourself.
 
+A repo with `.claude-plugin/marketplace.json` releases per plugin: each plugin folder changed since its
+last `<name>-v*` tag gets its own version in `plugin.json`, its own `CHANGELOG.md`, milestone
+`<name> <ver>` and tag `<name>-v<ver>` (the plugin that kept plain `v*` tags keeps them); one commit and
+one PR for all of them.
+
 ## Watching and cleaning
 
 - `<omi-squad> status`: every task with stage, slot, attempts, tokens and cost; totals; Docker

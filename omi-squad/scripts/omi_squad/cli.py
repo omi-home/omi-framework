@@ -139,16 +139,25 @@ def _cmd_review_plan(args, root):
     return data, text if data else "no findings", code
 
 
+def _units(data: dict) -> str:
+    return ", ".join(f"{u['name']} {u['version']}" for u in data["units"])
+
+
 def _cmd_release(args, root):
     sq, board = config.load(root), Board(root)
     if args.first == "finish":
         if not args.repo:
             raise SquadError("release finish needs the repo path, e.g. sandbox/api")
         data = release.finish(sq, board, args.repo)
+        if "units" in data:
+            return data, f"{args.repo}: {_units(data)}: tagged on main, develop synced, milestones closed"
         return data, f"{args.repo} {data['version']}: tagged on main, develop synced, milestone closed"
     if args.repo:
         raise SquadError("usage: release <repo> | release finish <repo>")
     data = release.start(sq, board, args.first)
+    if "units" in data:
+        return data, (f"{args.first}: {_units(data)}: PR #{data['pr']} open; merge it on GitHub, then "
+                      f"'omi_squad.py release finish {args.first}'")
     return data, (f"{args.first} {data['version']}: PR #{data['pr']} open; merge it on GitHub, then "
                   f"'omi_squad.py release finish {args.first}'")
 

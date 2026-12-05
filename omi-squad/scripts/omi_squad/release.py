@@ -1,5 +1,8 @@
 """Release of one repo (spec 6.11): version from Conventional Commits, CHANGELOG, PR develop -> main.
 
+A repo with `.claude-plugin/marketplace.json` releases per plugin: each changed plugin folder gets its own
+version, CHANGELOG and tag `<name>-v<ver>` (the plugin that kept plain `v*` tags keeps them), in one PR.
+
 The user merges the PR on GitHub; `finish` then tags main, syncs develop, closes the milestone.
 Only this module runs `gh`, and only on the host. Runs only when no task is in flight.
 """
@@ -51,7 +54,7 @@ def changelog(version: str, subjects: list[str], date: str) -> str:
     for subject in subjects:
         m = TYPE.match(subject)
         kind, text = (m.group(1), m.group(4)) if m else ("other", subject)
-        if kind == "chore" and text.startswith("v") and m.group(2) == "(release)":
+        if kind == "chore" and m.group(2) == "(release)":
             continue   # earlier release commits
         groups["Features" if kind == "feat" else "Fixes" if kind == "fix" else "Other"].append(text)
     out = [f"## {version} ({date})", ""]
@@ -84,10 +87,89 @@ def full_suite(sq: Squad, repo: str) -> tuple[bool, str]:
     return ok, "\n".join(lines) or "(no verify commands)"
 
 
-def _commits(host: Path, since: str | None) -> tuple[list[str], list[str]]:
-    log = run_git(host, "log", "--format=%s%x1f%b%x1e", *([f"{since}..HEAD"] if since else []))
+def _commits(host: Path, since: str | None, folder: str | None = None) -> tuple[list[str], list[str]]:
+    log = run_git(host, "log", "--format=%s%x1f%b%x1e", *([f"{since}..HEAD"] if since else []),
+                  *(["--", folder] if folder else []))
     pairs = [entry.strip().split("\x1f", 1) for entry in log.split("\x1e") if entry.strip()]
     return [p[0] for p in pairs], [p[1] if len(p) > 1 else "" for p in pairs]
+
+
+def _last_tag(host: Path, pattern: str) -> str | None:
+    describe = subprocess.run(["git", "-C", str(host), "describe", "--tags", "--abbrev=0", "--match", pattern],
+                              capture_output=True, text=True)
+    return describe.stdout.strip() if describe.returncode == 0 else None
+
+
+def _plugins(host: Path) -> list[dict] | None:
+    """Plugin units of a marketplace repo, or None for a single-repo release.
+
+    Each unit: name, folder, last tag, tag prefix. The first unit (marketplace order) without a `<name>-v*`
+    tag keeps the repo's plain `v*` tags when there are any; the others start at `<name>-v*`.
+    """
+    market = host / ".claude-plugin" / "marketplace.json"
+    if not market.exists():
+        return None
+    units, plain = [], _last_tag(host, "v*")
+    for plugin in json.loads(market.read_text(encoding="utf-8")).get("plugins", []):
+        folder = str(plugin.get("source", "")).removeprefix("./").rstrip("/")
+        if not folder or not (host / folder / ".claude-plugin" / "plugin.json").is_file():
+            continue
+        name = plugin["name"]
+        last, prefix = _last_tag(host, f"{name}-v*"), f"{name}-v"
+        if last is None and plain:
+            last, prefix, plain = plain, "v", None
+        units.append({"name": name, "folder": folder, "last": last, "prefix": prefix})
+    return units
+
+
+def _prepend(path: Path, notes: str) -> None:
+    path.write_text(notes + "\n" + (path.read_text(encoding="utf-8") if path.exists() else ""),
+                    encoding="utf-8", newline="\n")
+
+
+def _set_version(path: Path, version: str) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["version"] = version
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dict:
+    host, base = sq.root / repo, sq.base_branch
+    changed = []
+    for unit in units:
+        subjects, bodies = _commits(host, unit["last"], unit["folder"])
+        if subjects:
+            changed.append((unit, subjects, bodies))
+    if not changed:
+        raise SquadError(f"{repo}: nothing to release")
+    ok, suite = full_suite(sq, repo)
+    if not ok:
+        raise SquadError(f"{repo}: full suite failed, nothing released: {'; '.join(suite.splitlines())}")
+    date, released, notes, paths = datetime.now(timezone.utc).strftime("%Y-%m-%d"), [], [], []
+    for unit, subjects, bodies in changed:
+        last = unit["last"][len(unit["prefix"]):] if unit["last"] else None
+        version = next_version(last, subjects, bodies).lstrip("v")
+        text = changelog(version, subjects, date)
+        folder = unit["folder"]
+        _prepend(host / folder / "CHANGELOG.md", text)
+        _set_version(host / folder / ".claude-plugin" / "plugin.json", version)
+        paths += [f"{folder}/CHANGELOG.md", f"{folder}/.claude-plugin/plugin.json"]
+        notes.append(f"# {unit['name']}\n\n{text}")
+        released.append({"name": unit["name"], "version": version, "tag": f"{unit['prefix']}{version}"})
+    names = [f"{u['name']} {u['version']}" for u in released]
+    run_git(host, "add", *paths)
+    run_git(host, "commit", "-q", "-m", f"chore(release): {', '.join(names)}")
+    run_git(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
+    run_git(host, "push", "-q", "origin", base)
+    url = run_gh(host, "pr", "create", "--base", "main", "--head", base, "--title", f"release {' + '.join(names)}",
+                 "--body", "\n".join(notes) + f"\n## Full suite\n\n{suite}\n")
+    pr = int(url.rstrip("/").rsplit("/", 1)[-1])
+    milestones = {m["name"] for m in board.call("milestone", "list")}
+    for name in names:
+        if name not in milestones:
+            board.call("milestone", "add", name)
+    _pending(sq, repo).write_text(json.dumps({"units": released, "pr": pr}), encoding="utf-8")
+    return {"units": released, "pr": pr}
 
 
 def start(sq: Squad, board: Board, repo: str) -> dict:
@@ -98,9 +180,10 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
     hub.sync(sq, repo)
     if run_git(host, "branch", "--show-current") != base:
         raise SquadError(f"{repo}: check out '{base}' first")
-    describe = subprocess.run(["git", "-C", str(host), "describe", "--tags", "--abbrev=0", "--match", "v*"],
-                              capture_output=True, text=True)
-    last = describe.stdout.strip() if describe.returncode == 0 else None
+    units = _plugins(host)
+    if units is not None:
+        return _start_plugins(sq, board, repo, units)
+    last = _last_tag(host, "v*")
     subjects, bodies = _commits(host, last)
     if not subjects:
         raise SquadError(f"{repo}: nothing to release")
@@ -109,14 +192,10 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
         raise SquadError(f"{repo}: full suite failed, nothing released: {'; '.join(suite.splitlines())}")
     version = next_version(last, subjects, bodies)
     notes = changelog(version, subjects, datetime.now(timezone.utc).strftime("%Y-%m-%d"))
-    log_file = host / "CHANGELOG.md"
-    log_file.write_text(notes + "\n" + (log_file.read_text(encoding="utf-8") if log_file.exists() else ""),
-                        encoding="utf-8", newline="\n")
+    _prepend(host / "CHANGELOG.md", notes)
     package = host / "package.json"
     if package.exists():
-        data = json.loads(package.read_text(encoding="utf-8"))
-        data["version"] = version.lstrip("v")
-        package.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        _set_version(package, version.lstrip("v"))
     run_git(host, "add", "CHANGELOG.md", *(["package.json"] if package.exists() else []))
     run_git(host, "commit", "-q", "-m", f"chore(release): {version}")
     run_git(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
@@ -137,21 +216,28 @@ def finish(sq: Squad, board: Board, repo: str) -> dict:
     if not pending.exists():
         raise SquadError(f"{repo}: no release in progress")
     data = json.loads(pending.read_text(encoding="utf-8"))
-    host, base, version = sq.root / repo, sq.base_branch, data["version"]
+    host, base = sq.root / repo, sq.base_branch
+    units = data.get("units")
+    tags = [u["tag"] for u in units] if units else [data["version"]]
+    milestones = [f"{u['name']} {u['version']}" for u in units] if units else [data["version"]]
     state = json.loads(run_gh(host, "pr", "view", str(data["pr"]), "--json", "state"))["state"]
     if state != "MERGED":
         raise SquadError(f"{repo}: release PR #{data['pr']} is not merged yet")
     run_git(host, "fetch", "-q", "origin")
-    if subprocess.run(["git", "-C", str(host), "rev-parse", "-q", "--verify", f"refs/tags/{version}"],
-                      capture_output=True).returncode != 0:   # a re-run after a stop below keeps the first tag
-        run_git(host, "tag", version, "origin/main")
-    run_git(host, "push", "-q", "origin", version)
+    for tag in tags:
+        if subprocess.run(["git", "-C", str(host), "rev-parse", "-q", "--verify", f"refs/tags/{tag}"],
+                          capture_output=True).returncode != 0:   # a re-run after a stop below keeps the first tag
+            run_git(host, "tag", tag, "origin/main")
+    run_git(host, "push", "-q", "origin", *tags)
     if run_git(host, "branch", "--show-current") != base:
-        raise SquadError(f"{repo}: tagged {version}; check out '{base}' and run finish again to sync it")
+        raise SquadError(f"{repo}: tagged {', '.join(tags)}; check out '{base}' and run finish again to sync it")
     if subprocess.run(["git", "-C", str(host), "merge", "-q", "--ff-only", "origin/main"]).returncode != 0:
         run_git(host, "merge", "-q", "--no-edit", "origin/main")
     run_git(host, "push", "-q", "origin", base)
     run_git(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
-    board.call("milestone", "close", version)
+    for milestone in milestones:
+        board.call("milestone", "close", milestone)
     pending.unlink()
-    return {"version": version, "tag": version}
+    if units:
+        return {"units": units}
+    return {"version": data["version"], "tag": data["version"]}
