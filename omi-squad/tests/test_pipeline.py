@@ -126,6 +126,24 @@ class LowRisk(PipelineBase):
             code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, seen), (10, [[]]), err)
 
+    def test_manual_gate_keeps_a_blocked_item_blocked(self):
+        # Catches: a manual gate on a blocked item clearing `blocked`, so main's open question is lost.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("gate", "blocked"))
+
+    def test_manual_gate_fail_with_nothing_active_stops_slots(self):
+        # Catches: `gate` leaving the slots it started running when no task is active.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        self.fake.verify_plan.write_text("1")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertEqual(self.fake.downs, [True])   # the blocked task waits: keep its session volumes
+
     def test_manual_gate_fail_still_reports(self):
         self._infra_at_gate()
         self.fake.verify_plan.write_text("1")

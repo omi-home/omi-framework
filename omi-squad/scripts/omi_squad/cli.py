@@ -162,6 +162,11 @@ def _cmd_gate(args, root):
     ok, text = pipeline.gate(sq, board, args.key)
     if ok and stuck:
         return _stops_out(pipeline.run(sq, board, [args.key], start="review"))
+    # Not continuing: put back the stage and status gate() changed (a blocked item stays blocked).
+    if item["stage"]:
+        board.move_stage(args.key, item["stage"])
+    if board.show(args.key)["status"] != item["status"]:
+        board.move_status(args.key, item["status"])
     synced = pipeline._finish(sq, board, [])   # like run/merge: sync and stop the slots when nothing is active
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]
     return ({"key": args.key, "ok": ok, "detail": text, "stops": [vars(s) for s in synced]},
