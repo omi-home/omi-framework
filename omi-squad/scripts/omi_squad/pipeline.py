@@ -18,8 +18,9 @@ from .config import InfraError, Squad, SquadError, repo_of
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 FINDING = re.compile(r"^[-*]?\s*`?\S+:L\d+(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
-# A re-review's "Previous findings" section restates old findings (often as fixed); only text above it is new.
-PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.M | re.I)
+# A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next heading.
+HEADING = re.compile(r"^\s*(?:#+|\*\*)")
+PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.I)
 KEEP = ("report.md", "review.md", "summary.md", "state.json")
 
 
@@ -133,9 +134,14 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
 
 
 def has_findings(text: str) -> bool:
-    """A finding line above the review's "Previous findings" heading, if it has one."""
-    previous = PREVIOUS.search(text)
-    return bool(FINDING.search(text[:previous.start()] if previous else text))
+    """A finding line outside the review's "Previous findings" section (its heading to the next heading)."""
+    kept, skipping = [], False
+    for line in text.splitlines():
+        if HEADING.match(line):
+            skipping = bool(PREVIOUS.match(line))
+        if not skipping:
+            kept.append(line)
+    return bool(FINDING.search("\n".join(kept)))
 
 
 def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None) -> Stop | None:

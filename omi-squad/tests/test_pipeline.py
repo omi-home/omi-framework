@@ -173,6 +173,15 @@ class HighRisk(PipelineBase):
         stops = pipeline.run(self.sq, self.board, ["OMI-3"])
         self.assertEqual(self.kinds(stops), [("OMI-3", "findings")])
 
+    def test_new_finding_after_previous_findings_section_stops(self):
+        # Catches: a Previous findings section placed first hiding the new findings under a later heading.
+        review = ("## Previous findings\n\nruns.py:L104-117: risk: fixed.\n\n"
+                  "## New findings\n\nshared.go:L1: bug: wrong value\n")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes(review)
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "findings")])
+
 
 class PlanReview(PipelineBase):
     def test_review_plan_diff_since_init(self):
