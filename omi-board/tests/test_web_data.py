@@ -54,13 +54,6 @@ class WebData(unittest.TestCase):
         with self.assertRaises(sqlite3.OperationalError):
             self.conn.execute("UPDATE items SET title='x'")
 
-    def test_feature_progress(self):
-        items = self.items()
-        self.assertEqual((items["OMI-1"]["children_done"], items["OMI-1"]["children_total"]), (1, 3))
-        for key in (self.t1, self.t2, self.t3):
-            self.assertIsNone(items[key]["children_done"])
-            self.assertIsNone(items[key]["children_total"])
-
     def test_stage_since_and_run(self):
         items = self.items()
         last = [h for h in run_cli_json(self.root, "history", self.t1) if h["field"] == "stage"][-1]

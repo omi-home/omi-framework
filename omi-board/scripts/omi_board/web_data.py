@@ -35,12 +35,6 @@ def _agent(runs, prefix):
 def _item_extra(conn, row, stage_events) -> dict:
     key, item_id = row["key"], row["id"]
     data = item_dict(conn, row)
-    if row["kind"] == "feature":
-        done, total = conn.execute(
-            "SELECT coalesce(sum(status='done'), 0), count(*) FROM items WHERE parent_item_id=?", (item_id,)).fetchone()
-        data.update(children_done=done, children_total=total)
-    else:
-        data.update(children_done=None, children_total=None)
     events = stage_events.get(item_id, [])
     trail, reworks = {}, {}
     for e in events:
