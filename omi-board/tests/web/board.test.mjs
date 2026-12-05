@@ -22,6 +22,8 @@ test("filterItems", () => {
     it("OMI-9", { milestone: "M2" })];
   assert.deepEqual(filterItems(items, { text: "omi-3" }).map((x) => x.key), ["OMI-1", "OMI-3"]);
   assert.deepEqual(filterItems(items, { milestone: "M1" }).map((x) => x.key), ["OMI-1", "OMI-3"]);
+  const deep = [it("E", { kind: "epic" }), it("F", { kind: "nfr", parent: "E" }), it("T", { parent: "F" }), it("X")];
+  assert.deepEqual(filterItems(deep, { text: "t" }).map((x) => x.key), ["E", "F", "T"]);
   assert.equal(filterItems(items, { milestone: null, repo: "", kind: null, text: "" }).length, 4);
 });
 

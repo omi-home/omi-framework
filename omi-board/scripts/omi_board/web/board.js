@@ -20,8 +20,13 @@ export function filterItems(items, { milestone = null, repo = null, kind = null,
     (!milestone || x.milestone === milestone) && (!repo || x.repo === repo) && (!kind || x.kind === kind) &&
     (!q || x.key.toLowerCase().includes(q) || (x.title || "").toLowerCase().includes(q));
   const matched = new Set(items.filter(ok).map((x) => x.key));
-  const parents = new Set(items.filter((x) => matched.has(x.key) && x.parent).map((x) => x.parent));
-  return items.filter((x) => matched.has(x.key) || (x.kind === "feature" && parents.has(x.key)));
+  const keep = new Set(matched);
+  const byKey = new Map(items.map((x) => [x.key, x]));
+  for (const x of items) {
+    if (!matched.has(x.key)) continue;
+    for (let p = x.parent; p && !keep.has(p) && byKey.has(p); p = byKey.get(p).parent) keep.add(p);
+  }
+  return items.filter((x) => keep.has(x.key));
 }
 
 export function columns(items) {

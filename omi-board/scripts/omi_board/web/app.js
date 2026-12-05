@@ -320,19 +320,10 @@ async function refreshPanel() {
 }
 
 // ---------- render with FLIP ----------
-// Hierarchy keeps the parents (epic, FR) of matched items, so a match stays in its place.
-function withAncestors(items) {
-  const byKey = new Map(snap.items.map((x) => [x.key, x])), keep = new Set(items.map((x) => x.key));
-  for (const x of items) {
-    for (let p = x.parent; p && !keep.has(p) && byKey.has(p); p = byKey.get(p).parent) keep.add(p);
-  }
-  return snap.items.filter((x) => keep.has(x.key));
-}
 function render() {
   if (!snap) return;
   const reduce = reduceMotion();
-  let items = filterItems(snap.items, state);
-  if (state.view === "hierarchy") items = withAncestors(items);
+  const items = filterItems(snap.items, state);
   const prevCards = [...document.querySelectorAll("#content .card[data-key]")];
   const before = new Map([...document.querySelectorAll("#content [data-key]")].map((el) => [el.dataset.key, el.getBoundingClientRect()]));
   const status = new Map(snap.items.map((x) => [x.key, x.status]));
