@@ -26,6 +26,7 @@ class Hub(unittest.TestCase):
         (self.root / "docs" / "plans").mkdir(parents=True)
         shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
+        self.board.call("doc", "approve", "docs/plans/p.md")
         self._daemon = mock.patch.object(docker, "ensure_daemon")
         self._daemon.start()
 
@@ -55,6 +56,23 @@ class Hub(unittest.TestCase):
         self.assertIsNone(self.board.show("OMI-1")["stage"])   # the feature item is not a task
         self.board.move_stage("OMI-2", "running")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], [])   # never resets a stage
+
+    def test_init_refuses_draft_plan(self):
+        (self.root / "docs" / "plans" / "q.md").write_text("# Q\n", encoding="utf-8")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/q.md")
+        self.assertEqual(str(ctx.exception), "plan not approved: omi_board.py doc approve docs/plans/q.md")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+
+    def test_init_refuses_changed_plan_until_approved_again(self):
+        plan = self.root / "docs" / "plans" / "p.md"
+        plan.write_text(plan.read_text(encoding="utf-8") + "\nEdited.\n", encoding="utf-8")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "plan changed since approval: omi_board.py doc diff docs/plans/p.md, "
+                                             "then doc approve docs/plans/p.md")
+        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
 
     def test_init_pushes_new_host_commits(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")

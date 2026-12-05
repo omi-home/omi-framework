@@ -40,6 +40,28 @@ class Board:
     def show(self, key: str) -> dict:
         return self.call("show", key)
 
+    def doc(self, path: str) -> dict | None:
+        """The board document of a workspace-relative spec/plan file or design folder; None when the board has none."""
+        try:
+            return self.call("doc", "show", path)
+        except SquadError as exc:
+            if str(exc).endswith(f"no document {path}"):
+                return None
+            raise
+
+    def doc_sync(self, paths: list[str]) -> dict:
+        # shortcut: `doc sync` takes no paths, so this snapshots all of docs/; only a changed sha256 adds a version.
+        return self.call("doc", "sync")
+
+    def require_approved(self, label: str, path: str) -> None:
+        """Sync, then refuse a document that is not approved or changed since its approval (label: plan, design)."""
+        self.doc_sync([path])
+        doc = self.doc(path)
+        if doc is None or doc["status"] != "approved":
+            raise SquadError(f"{label} not approved: omi_board.py doc approve {path}")
+        if doc["changed_since_approval"]:
+            raise SquadError(f"{label} changed since approval: omi_board.py doc diff {path}, then doc approve {path}")
+
     def tasks_of_plan(self, plan_rel: str) -> list[dict]:
         link = {"kind": "plan", "target": plan_rel}
         return [t for t in self.call("list", "--kind", "task") if link in t["links"]]

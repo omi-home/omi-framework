@@ -66,20 +66,37 @@ class Packet(unittest.TestCase):
     def test_design_not_approved_refused(self):
         item = self.board.show("OMI-3")
         with self.assertRaises(SquadError) as ctx:
-            packet.check_design(self.root, item)
+            packet.check_design(self.root, item, self.board)
         self.assertEqual(str(ctx.exception),
-                         "OMI-3: design docs/design/users is not approved (no 'approved' file)")
+                         "OMI-3: design not approved: omi_board.py doc approve docs/design/users")
         with self.assertRaises(SquadError):
             packet.build(self.root, self.board, "OMI-3", "task/OMI-3")
         self.assertFalse((self.runs("OMI-3") / "task.md").exists())
 
+    def test_design_approved_on_the_board(self):
+        self.board.call("doc", "approve", "docs/design/users")
+        packet.check_design(self.root, self.board.show("OMI-3"), self.board)
+        packet.build(self.root, self.board, "OMI-3", "task/OMI-3")
+        self.assertTrue((self.runs("OMI-3") / "context" / "design" / "users" / "list.html").exists())
+
+    def test_design_changed_since_approval_refused(self):
+        self.board.call("doc", "approve", "docs/design/users")
+        (self.root / "docs" / "design" / "users" / "list.html").write_text("<p>new</p>\n", encoding="utf-8")
+        with self.assertRaises(SquadError) as ctx:
+            packet.check_design(self.root, self.board.show("OMI-3"), self.board)
+        self.assertEqual(str(ctx.exception), "OMI-3: design changed since approval: omi_board.py doc diff "
+                                             "docs/design/users, then doc approve docs/design/users")
+
     def test_design_copied_when_approved(self):
-        packet.check_design(self.root, self.board.show("OMI-2"))
+        # orders holds a legacy 'approved' file: the board's first sync takes it as approved.
+        packet.check_design(self.root, self.board.show("OMI-2"), self.board)
         packet.build(self.root, self.board, "OMI-2", "task/OMI-2")
         design = self.runs("OMI-2") / "context" / "design"
         self.assertTrue((design / "design-system.md").exists())
         self.assertTrue((design / "orders" / "list.html").exists())
         self.assertTrue((design / "orders" / "notes.md").exists())
+        self.assertFalse((design / "orders" / "approved").exists())
+        self.assertEqual(self.board.doc("docs/design/orders")["approved_by"], "legacy")
         self.assertFalse((design / "users").exists())
 
     def test_also_fix_and_planned(self):

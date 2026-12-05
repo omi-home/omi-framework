@@ -28,9 +28,13 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 
 ## Running a plan
 
-1. The user approved the plan and you imported it with the `board` skill.
-2. `<omi-squad> init docs/plans/<plan>.md`: checks Docker and git, pushes `develop` to the hub,
-   marks the plan's tasks ready. Each repo needs a `develop` branch.
+1. The user approved the plan, you ran `omi_board.py doc approve docs/plans/<plan>.md`, and
+   imported it with the `board` skill. Designs are approved the same way:
+   `omi_board.py doc approve docs/design/<feature>`.
+2. `<omi-squad> init docs/plans/<plan>.md`: refuses a plan not approved on the board or changed
+   since its approval (`doc diff`, ask the user, `doc approve` again); checks Docker and git,
+   pushes `develop` to the hub, marks the plan's tasks ready. Each repo needs a `develop` branch.
+   A task whose design is not approved, or changed since, is refused at dispatch the same way.
 3. `<omi-squad> next`: ready tasks (dependencies done, files free) with the suggested profile
    (`engineer-deep` for `Risk: high`).
 4. `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the
