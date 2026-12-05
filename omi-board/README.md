@@ -41,6 +41,14 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 
 Exit codes: `0` success; `1` user error (unknown key, bad value, lock conflict, empty queue), one `omi-board: ...` line on stderr; `2` bad root (a git repo root) or bad `.omi/omi-setting.json`; `3` database busy (another process held the write lock over 5 s; nothing was written, retry).
 
+## Web view
+
+`python omi-board/scripts/omi_board.py [--root <workspace>] web [--port 8765] [--no-open]` serves a live page on `127.0.0.1` (default port 8765; if busy it tries the next, up to 8774) and opens it in the browser. It needs no network: no CDN, fonts or build step.
+
+It shows the squad strip (one workflow row per task in flight: Ready → Engineer → Gate → Review → Merge → Done, with agent, model · effort, clocks and rework loops; agents, merge queue, cost and progress beside it), then **Kanban** (default, key `1`: Todo, In progress, In review, Blocked; done tasks leave the board) or **Hierarchy** (key `2`: features with progress, their tasks, done included), an activity list, and a detail panel per item (click a row or card; `Esc` closes). Filters (milestone, repo, kind), search and the view are kept in the URL hash. The page updates itself over server-sent events.
+
+It is read-only: the board is opened with `mode=ro`, nothing is created or migrated, and any request other than GET answers 405. With no board yet, the command exits 1.
+
 ## JSON contract
 
 Command names, flags and the JSON they print with `--json` are a contract with `omi-squad`. A change to any of them bumps the omi-board version and keeps the old form working for one release. JSON is UTF-8 on stdout; errors never go to stdout.

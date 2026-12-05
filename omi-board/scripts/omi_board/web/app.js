@@ -1,0 +1,388 @@
+// omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
+import {
+  ACTIVE_STAGES, COLUMNS, agentRows, buildTree, columns, diffSnapshots, elapsed, filterItems, flowSteps,
+  money, pipelineItems, reworkSummary,
+} from "./board.js";
+
+const ICON = {
+  chev: '<svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
+  feature: '<svg class="i" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>',
+  task: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>',
+  bug: '<svg class="i" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 7V4M7 12H3m18 0h-4M5 6l3 3m11-3-3 3M5 19l3-3m11 3-3-3"/></svg>',
+  chore: '<svg class="i" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/></svg>',
+  search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>',
+  clock: '<svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  flag: '<svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>',
+  close: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  hier: '<svg class="i" viewBox="0 0 24 24"><path d="M4 5h8M8 12h12M8 19h12M4 5v14"/></svg>',
+  kanban: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>',
+};
+const STEP_ICON = {
+  ready: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg>',
+  running: '<svg class="i" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></svg>',
+  gate: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z"/></svg>',
+  review: '<svg class="i" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  merging: '<svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M6 8.5v7M8 7c5 0 7 2 7.5 3"/></svg>',
+  done: '<svg class="i" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg>',
+};
+const STATUS_LABEL = { todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done", blocked: "Blocked" };
+const STATUS_VAR = { todo: "todo", in_progress: "progress", in_review: "review", done: "done", blocked: "blocked" };
+const STAGE_STATUS = { ready: "todo", running: "in_progress", fixing: "in_progress", gate: "in_review", review: "in_review", merging: "in_review", done: "done" };
+const STEP_COLOR = { running: "var(--st-progress)", gate: "var(--accent)", review: "var(--st-review)", merging: "var(--st-done)" };
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const clock = (iso) => elapsed(iso, Date.now());
+const costOf = (x) => x.cost_usd || 0;
+
+let snap = null;
+let flash = new Set();
+const collapsed = new Set();
+let openKey = null;
+
+// ---------- state in location.hash ----------
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  return { view: p.get("view") === "hierarchy" ? "hierarchy" : "kanban", milestone: p.get("milestone") || null,
+    repo: p.get("repo") || null, kind: p.get("kind") || null, text: p.get("q") || "" };
+}
+function writeHash(s) {
+  const p = new URLSearchParams();
+  if (s.view !== "kanban") p.set("view", s.view);
+  for (const [k, v] of [["milestone", s.milestone], ["repo", s.repo], ["kind", s.kind], ["q", s.text]]) if (v) p.set(k, v);
+  const h = p.toString();
+  history.replaceState(null, "", h ? `#${h}` : location.pathname + location.search);
+}
+let state = readHash();
+function setState(patch) {
+  state = { ...state, ...patch };
+  writeHash(state);
+  render();
+}
+
+// ---------- fragments ----------
+const kindIcon = (k) => `<span class="kind ${k}" title="${esc(k)}">${ICON[k] || ICON.task}</span>`;
+function pill(x) {
+  const label = STATUS_LABEL[x.status] + (x.stage && x.stage !== "done" && x.stage !== "ready" ? " · " + x.stage : "");
+  return `<span class="pill s-${x.status} ${ACTIVE_STAGES.includes(x.stage) ? "active" : ""}"><span class="d"></span>${esc(label)}</span>`;
+}
+const live = (x) => ACTIVE_STAGES.includes(x.stage) || x.status === "blocked";
+const bar = (pct) => `<i data-w="${pct}" style="width:0"></i>`;
+
+function chrome() {
+  document.body.innerHTML = `
+  <header class="topbar">
+    <div class="brand"><div class="mark">o</div>omi-board <span class="project" id="project"></span></div>
+    <nav class="tabs" aria-label="View">
+      <a class="tab" data-view="kanban" href="#">${ICON.kanban}Kanban <kbd>1</kbd></a>
+      <a class="tab" data-view="hierarchy" href="#view=hierarchy">${ICON.hier}Hierarchy <kbd>2</kbd></a>
+    </nav>
+    <div class="filters">
+      <select class="filter" id="f-milestone" aria-label="Milestone"></select>
+      <select class="filter" id="f-repo" aria-label="Repo"></select>
+      <select class="filter" id="f-kind" aria-label="Kind"></select>
+      <label class="search">${ICON.search}<input id="q" placeholder="Search key or title" aria-label="Search"></label>
+      <div class="live off" id="live" title="Server-sent events"><span class="dot"></span><span id="liveTxt">Offline</span></div>
+    </div>
+  </header>
+  <section class="strip" id="strip" aria-label="Squad"></section>
+  <div class="main">
+    <main class="content" id="content"></main>
+    <aside class="rail" aria-label="Activity"><h2>Activity</h2><ul class="events" id="events"></ul></aside>
+  </div>
+  <div class="scrim" id="scrim"></div>
+  <aside class="panel" id="panel" aria-label="Item detail"></aside>`;
+  $("#q").value = state.text;
+}
+
+function fillFilters(items) {
+  const opts = (id, all, values, cur) => {
+    const el = $(id);
+    el.innerHTML = `<option value="">${all}</option>` +
+      values.map((v) => `<option ${v === cur ? "selected" : ""} value="${esc(v)}">${esc(v)}</option>`).join("");
+  };
+  const uniq = (f) => [...new Set(items.map(f).filter(Boolean))].sort();
+  opts("#f-milestone", "All milestones", snap.milestones.map((m) => m.name), state.milestone);
+  opts("#f-repo", "All repos", uniq((x) => x.repo), state.repo);
+  opts("#f-kind", "All kinds", uniq((x) => x.kind), state.kind);
+}
+
+// ---------- squad strip ----------
+function loopRow(item) {
+  const rw = reworkSummary(item);
+  if (!rw.total) return "";
+  const parts = rw.parts.map((p) => `${p.n}× ${p.why}`).join(" · ");
+  return `<div class="loop ${item.stage === "fixing" ? "now" : ""}" style="grid-column:3 / ${rw.farthest * 2 + 2}">
+    <span class="arrow">◀</span><span class="lbl">↺ rework ×${rw.total} <span class="faint">· ${esc(parts)}</span></span></div>`;
+}
+function flow(item) {
+  const steps = flowSteps(item, Date.now());
+  const rw = reworkSummary(item);
+  const blocked = item.status === "blocked";
+  const cur = steps.findIndex((s) => s.state === "now" || s.state === "fail");
+  let html = "";
+  steps.forEach((s, i) => {
+    if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked ? "now" : "done") : ""}"></span>`;
+    const sent = s.sentBack ? `<span class="rw" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
+    const runs = s.id === "running" && rw.total ? `<span class="rw runs" title="engineer runs">×${1 + rw.total}</span>` : "";
+    const cls = s.state === "todo" ? "" : s.state;
+    let label = esc(s.label), sub = esc(s.agent);
+    if (s.state === "done") sub = esc(s.duration);
+    else if (s.state === "now" || s.state === "fail") {
+      if (blocked) label += " · blocked";
+      sub = `<span class="agent">${esc(s.agent)}</span> <span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since)}</span>`;
+    }
+    const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : STEP_ICON[s.id];
+    html += `<div class="step ${cls}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
+      <span class="a">${sub}</span>${s.model ? `<span class="m ${s.model === "script" ? "script" : ""}">${esc(s.model)}</span>` : ""}</div>`;
+  });
+  const color = blocked ? "var(--st-blocked)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
+  return `<div class="flow" style="--c:${color}">${html}${loopRow(item)}</div>`;
+}
+function renderStrip() {
+  const items = snap.items, byKey = new Map(items.map((x) => [x.key, x]));
+  const tasks = items.filter((x) => x.kind !== "feature");
+  const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((c) => [c, tasks.filter((t) => t.status === c).length]));
+  const flight = pipelineItems(items);
+  const pipes = flight.map((x) => {
+    const parent = byKey.get(x.parent);
+    const n = reworkSummary(x).total;
+    return `<div class="pipe" data-key="${esc(x.key)}">
+      <div class="who"><div class="k">${kindIcon(x.kind)}<span class="mono">${esc(x.key)}</span>${x.risk === "high" ? '<span class="badge high">high</span>' : ""}${n ? `<span class="attempt">rework ${n}</span>` : ""}<span style="margin-left:auto">${money(costOf(x))}</span></div>
+        <div class="t">${esc(x.title)}</div>${parent ? `<div class="faint" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(parent.title)}</div>` : ""}</div>
+      ${flow(x)}</div>`;
+  }).join("");
+  const rows = agentRows(items);
+  const slots = [...new Set(["eng-1", "eng-2", "rev-1", "gate", ...rows.map((r) => r.agent)])];
+  const agents = slots.map((a) => {
+    const r = rows.find((x) => x.agent === a);
+    return `<div class="agent-row"><span class="chip-slot">${esc(a)}</span>
+      <span class="what">${r ? `<b class="mono" style="font-weight:500">${esc(r.key)}</b> <span class="faint">${esc(r.stage)}</span>` : '<span class="faint">idle</span>'}</span>
+      <span class="model">${r ? esc(r.model) : ""}</span></div>`;
+  }).join("");
+  const q = snap.queue.map((e) => e.key);
+  const t = snap.totals;
+  const order = ["todo", "in_progress", "in_review", "done", "blocked"];
+  $("#strip").innerHTML = `
+    <div class="pipes"><div class="ph">Squad · ${flight.length} in flight
+      <span class="legend"><span>● done</span><span style="color:var(--st-progress)">● working</span><span style="color:var(--st-blocked)">● blocked</span></span></div>
+      ${pipes || '<div class="empty" style="margin:12px">Squad is idle</div>'}</div>
+    <div class="side">
+    <div class="stat overall"><div class="head">Agents</div>${agents}</div>
+    <div class="stat"><div class="head">Merge queue · cost</div>
+      <div class="big">${q.length ? q.map(esc).join(", ") : "—"}</div>
+      <div class="sub">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</div></div>
+    <div class="stat overall"><div class="row"><span>Progress</span><span><b style="color:var(--text)">${counts.done}</b> / ${tasks.length} done</span></div>
+      <div class="segbar">${order.map((c) => `<span style="flex-grow:${counts[c]};background:var(--st-${STATUS_VAR[c]})" title="${STATUS_LABEL[c]}: ${counts[c]}"></span>`).join("")}</div>
+      <div class="row faint" style="font-size:12px">${order.map((c) => `${STATUS_LABEL[c]} ${counts[c]}`).join(" · ")}</div></div></div>`;
+}
+
+// ---------- events ----------
+function renderEvents(fresh) {
+  const color = (e) => e.field === "finding" ? "var(--st-progress)"
+    : `var(--st-${STATUS_VAR[STAGE_STATUS[e.new] || e.new] || "todo"})`;
+  $("#events").innerHTML = snap.events.map((e, i) => `
+    <li class="${i < fresh ? "fresh" : ""}" style="--c:${color(e)}"><span class="ic"></span>
+      <span><b>${esc(e.key)}</b> ${e.field === "finding" ? "finding " + esc(e.new) : `${esc(e.field === "stage" ? "" : e.field + ": ")}${esc(e.old || "–")} → <b style="font-family:var(--font);font-weight:600">${esc(e.new)}</b>`}<br><span class="faint" style="font-size:12px">${esc(e.actor)}</span></span>
+      <span class="when" data-ago="${esc(e.at)}">${clock(e.at)}</span></li>`).join("") || '<li class="faint">No activity yet</li>';
+}
+
+// ---------- views ----------
+function renderHierarchy(items) {
+  let rows = `<div class="hrow head"><span></span><span>Key</span><span>Title</span><span>Status</span><span>Risk</span><span>Slot</span><span>Milestone</span><span style="text-align:right">Cost</span></div>`;
+  const child = (c, nested) => `<div class="hrow item ${nested ? "child" : ""}" data-key="${esc(c.key)}">
+    <span></span><span class="mono muted">${esc(c.key)}</span>
+    <span class="title">${kindIcon(c.kind)}<span class="t">${esc(c.title)}</span></span>
+    <span>${pill(c)}</span>
+    <span>${c.risk === "high" ? '<span class="badge high">high</span>' : '<span class="faint">low</span>'}</span>
+    <span>${c.assignee && live(c) ? `<span class="chip-slot">${esc(c.assignee)}</span>` : ""}</span>
+    <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
+  for (const r of buildTree(items)) {
+    if (r.item.kind !== "feature") { rows += child(r.item, false); continue; }
+    const f = r.item, p = r.progress, pct = p.total ? (100 * p.done) / p.total : 0;
+    rows += `<div class="hrow feature item ${collapsed.has(f.key) ? "collapsed" : ""}" data-key="${esc(f.key)}">
+      <button class="chev" data-toggle="${esc(f.key)}" aria-label="Collapse">${ICON.chev}</button>
+      <span class="mono muted">${esc(f.key)}</span>
+      <span class="title">${kindIcon("feature")}<span class="t">${esc(f.title)}</span></span>
+      <span class="progress"><span class="bar">${bar(pct)}</span><span class="txt">${p.done}/${p.total}</span></span>
+      <span></span><span></span><span class="muted">${ICON.flag} ${esc(f.milestone || "")}</span>
+      <span class="num">${money(r.children.reduce((a, c) => a + costOf(c), 0))}</span></div>`;
+    if (!collapsed.has(f.key)) for (const c of r.children) rows += child(c, true);
+  }
+  $("#content").innerHTML = `<div class="htable">${rows}</div>`;
+}
+function renderKanban(items) {
+  const byKey = new Map(snap.items.map((x) => [x.key, x]));
+  const cols = columns(items);
+  const card = (c) => {
+    const active = ACTIVE_STAGES.includes(c.stage), parent = byKey.get(c.parent);
+    const color = { in_progress: "var(--st-progress)", in_review: "var(--st-review)" }[c.status] || "var(--accent)";
+    const showStage = (c.stage && c.stage !== "done" && c.stage !== "ready") || c.status === "blocked";
+    return `<article class="card ${active ? "active" : ""}" style="--c:${color}" data-key="${esc(c.key)}" tabindex="0">
+      <div class="top">${kindIcon(c.kind)}<span class="mono">${esc(c.key)}</span>${c.risk === "high" ? '<span class="badge high">high</span>' : ""}</div>
+      <div class="ttl">${esc(c.title)}</div>
+      ${parent ? `<div class="parent">${ICON.feature}${esc(parent.title)}</div>` : ""}
+      <div class="foot">${showStage ? pill(c) : ""}
+        ${c.assignee && live(c) ? `<span class="chip-slot">${esc(c.assignee)}</span>` : ""}
+        <span class="sp">${c.open_findings ? `<span class="finding" title="open findings">● ${c.open_findings}</span>` : ""}
+        ${live(c) && c.stage_since ? `<span data-since="${esc(c.stage_since)}">${ICON.clock} ${clock(c.stage_since)}</span>` : ""}
+        <span>${money(costOf(c))}</span></span></div></article>`;
+  };
+  $("#content").innerHTML = `<div class="board">${COLUMNS.map((col) => `
+    <section class="col ${col}" style="--c:var(--st-${STATUS_VAR[col]})">
+      <header><span class="d"></span>${STATUS_LABEL[col]}<span class="count">${cols[col].length}</span></header>
+      <div class="cards">${cols[col].length ? cols[col].map(card).join("") : '<div class="empty">Nothing here</div>'}</div></section>`).join("")}</div>`;
+}
+
+// ---------- detail ----------
+async function openPanel(key) {
+  openKey = key;
+  document.body.classList.add("open");
+  await refreshPanel();
+  $("#close")?.focus();
+}
+function closePanel() {
+  openKey = null;
+  document.body.classList.remove("open");
+}
+async function refreshPanel() {
+  if (!openKey) return;
+  const key = openKey;
+  let d;
+  try {
+    const r = await fetch(`/api/item/${encodeURIComponent(key)}`);
+    if (!r.ok) throw new Error(r.status);
+    d = await r.json();
+  } catch {
+    if (openKey === key) $("#panel").innerHTML = `<div class="scroll"><section>Could not load ${esc(key)}</section></div>`;
+    return;
+  }
+  if (openKey !== key) return;
+  const feat = d.kind === "feature";
+  const item = snap?.items.find((x) => x.key === key) || d;
+  const kv = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  $("#panel").innerHTML = `
+    <header><div class="k">${kindIcon(d.kind)}<span class="mono">${esc(d.key)}</span>${d.parent ? `<span class="faint">in ${esc(d.parent)}</span>` : ""}
+      <button class="close" id="close" aria-label="Close">${ICON.close}</button></div>
+      <h3>${esc(d.title)}</h3>
+      <div class="tags">${pill(d)}${d.risk === "high" ? '<span class="badge high">high risk</span>' : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
+    <div class="scroll">
+      <section><dl class="kv">${kv("Milestone", esc(d.milestone || "—"))}${kv("Repo", `<span class="mono">${esc(d.repo || "—")}</span>`)}
+        ${kv("In stage for", `<span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since) || "—"}</span>`)}${kv("Cost", money(d.totals?.cost_usd))}
+        ${feat ? kv("Progress", `${item.children_done ?? 0} / ${item.children_total ?? 0} tasks done`) : kv("Depends on", `<span class="mono">${d.depends_on?.length ? d.depends_on.map(esc).join(", ") : "—"}</span>`)}
+        ${d.links?.length ? kv("Links", d.links.map((l) => `<div class="mono" style="font-size:12px">${esc(l.kind)}: ${esc(l.target)}</div>`).join("")) : ""}</dl></section>
+      ${d.body ? `<section><h4>Description</h4><div class="muted" style="white-space:pre-wrap">${esc(d.body)}</div></section>` : ""}
+      ${feat ? "" : `${d.files?.length ? `<section><h4>Files</h4><ul class="files mono">${d.files.map((f) => `<li><span class="act">${esc(f.action)}</span>${esc(f.path)}</li>`).join("")}</ul></section>` : ""}
+      <section><h4>Agent runs</h4><ul class="runs">${(d.runs || []).map((r) => `<li><span class="chip-slot">${esc(r.slot || "—")}</span><span class="muted">${esc(r.model || "")}${r.effort ? " · " + esc(r.effort) : ""}</span><span>${esc(r.outcome || "")}</span><span>${money(r.cost_usd)}</span></li>`).join("") || '<li class="faint">No runs yet</li>'}</ul></section>
+      ${d.findings?.length ? `<section><h4>Findings</h4><ul class="files">${d.findings.map((f) => `<li><span class="badge" style="color:var(--st-progress)">${esc(f.severity)}</span> ${esc(f.file_path || "")} — ${esc(f.summary || f.title || "")}</li>`).join("")}</ul></section>` : ""}`}
+      <section><h4>History</h4><ul class="hist">${(d.history || []).slice().reverse().map((e) => `<li><span class="faint" data-ago="${esc(e.at)}">${clock(e.at)}</span><span>${esc(e.field)}: ${esc(e.old || "–")} → ${esc(e.new)} · ${esc(e.actor)}</span></li>`).join("") || '<li class="faint">—</li>'}</ul></section>
+    </div>`;
+}
+
+// ---------- render with FLIP ----------
+function render() {
+  if (!snap) return;
+  const reduce = reduceMotion();
+  const items = filterItems(snap.items, state);
+  const prevCards = [...document.querySelectorAll("#content .card[data-key]")];
+  const before = new Map([...document.querySelectorAll("#content [data-key]")].map((el) => [el.dataset.key, el.getBoundingClientRect()]));
+  const status = new Map(snap.items.map((x) => [x.key, x.status]));
+  const ghosts = state.view === "kanban" && !reduce
+    ? prevCards.filter((el) => status.get(el.dataset.key) === "done").map((el) => {
+      const r = el.getBoundingClientRect(), g = el.cloneNode(true);
+      g.classList.add("leaving");
+      Object.assign(g.style, { position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", margin: 0, zIndex: 5 });
+      return g;
+    }) : [];
+  $("#project").textContent = snap.project ? `/ ${snap.project}` : "";
+  for (const t of document.querySelectorAll(".tab")) (t.dataset.view === state.view ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current"));
+  fillFilters(snap.items);
+  (state.view === "kanban" ? renderKanban : renderHierarchy)(items);
+  renderStrip();
+  for (const el of document.querySelectorAll("#content [data-key]")) {
+    const old = before.get(el.dataset.key);
+    if (!reduce && old) {
+      const r = el.getBoundingClientRect(), dx = old.left - r.left, dy = old.top - r.top;
+      if (dx || dy) el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: "none" }], { duration: 520, easing: "cubic-bezier(.2,.7,.2,1)" });
+    }
+    if (flash.has(el.dataset.key)) el.classList.add("flash");
+  }
+  for (const g of ghosts) {
+    document.body.appendChild(g);
+    g.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(40px) scale(.96)" }], { duration: 700, easing: "ease-in", fill: "forwards" })
+      .finished.then(() => g.remove(), () => g.remove());
+  }
+  // progress bars grow from their previous width: set the width on the next frame so the transition runs
+  requestAnimationFrame(() => {
+    for (const i of document.querySelectorAll("i[data-w]")) i.style.width = i.dataset.w + "%";
+  });
+}
+
+// ---------- live data ----------
+function onBoard(next) {
+  const d = diffSnapshots(snap, next);
+  flash = new Set([...d.added, ...d.moved, ...d.changed]);
+  const known = snap ? new Set(snap.events.map((e) => `${e.key}|${e.at}|${e.field}|${e.new}`)) : null;
+  const fresh = known ? next.events.filter((e) => !known.has(`${e.key}|${e.at}|${e.field}|${e.new}`)).length : 0;
+  snap = next;
+  render();
+  renderEvents(fresh);
+  if (openKey) refreshPanel();
+}
+function connect() {
+  const es = new EventSource("/api/events");
+  const dot = (on) => {
+    $("#live").classList.toggle("off", !on);
+    $("#liveTxt").textContent = on ? "Live" : "Offline";
+  };
+  es.onopen = () => dot(true);
+  es.onerror = () => dot(false);   // the browser reconnects by itself
+  es.addEventListener("board", (e) => {
+    dot(true);
+    onBoard(JSON.parse(e.data));
+  });
+}
+
+function tickClocks() {
+  for (const el of document.querySelectorAll("[data-since]")) {
+    const t = clock(el.dataset.since);
+    if (el.lastChild) el.lastChild.textContent = el.children.length ? " " + t : t;
+  }
+  for (const el of document.querySelectorAll("[data-ago]")) el.textContent = clock(el.dataset.ago);
+}
+
+// ---------- start ----------
+chrome();
+$("#f-milestone").addEventListener("change", (e) => setState({ milestone: e.target.value || null }));
+$("#f-repo").addEventListener("change", (e) => setState({ repo: e.target.value || null }));
+$("#f-kind").addEventListener("change", (e) => setState({ kind: e.target.value || null }));
+$("#q").addEventListener("input", (e) => setState({ text: e.target.value }));
+window.addEventListener("hashchange", () => {
+  state = readHash();
+  $("#q").value = state.text;
+  render();
+});
+document.addEventListener("click", (e) => {
+  const tab = e.target.closest(".tab");
+  if (tab) { e.preventDefault(); return setState({ view: tab.dataset.view }); }
+  const t = e.target.closest("[data-toggle]");
+  if (t) {
+    e.stopPropagation();
+    const k = t.dataset.toggle;
+    collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k);
+    return render();
+  }
+  if (e.target.closest("#close") || e.target.id === "scrim") return closePanel();
+  const row = e.target.closest("[data-key]");
+  if (row && !e.target.closest("#panel")) openPanel(row.dataset.key);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === "Escape") closePanel();
+  else if (e.key === "1") setState({ view: "kanban" });
+  else if (e.key === "2") setState({ view: "hierarchy" });
+  else if (e.key === "Enter" && e.target.dataset?.key) openPanel(e.target.dataset.key);
+});
+setInterval(tickClocks, 1000);
+connect();

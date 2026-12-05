@@ -68,6 +68,20 @@ class Web(unittest.TestCase):
     def status_of(self, snap):
         return {i["key"]: i["status"] for i in snap["items"]}[self.key]
 
+    def test_static_assets_offline(self):
+        # Catches: a page that needs the network (CDN, font host) or references assets the server does not serve.
+        status, _, html = self.get("/")
+        self.assertEqual(status, 200)
+        self.assertIn("app.js", html)
+        self.assertIn("app.css", html)
+        for path in ("/app.js", "/app.css", "/board.js"):
+            self.assertEqual(self.get(path)[0], 200, path)
+        for f in web.WEB.rglob("*"):
+            if f.is_file():
+                text = f.read_text(encoding="utf-8")
+                self.assertNotIn("http://", text, f.name)
+                self.assertNotIn("https://", text, f.name)
+
     def test_board_route(self):
         # Catches: a snapshot route missing or served without the charset (mangled Vietnamese in the browser).
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/board", timeout=5) as resp:
