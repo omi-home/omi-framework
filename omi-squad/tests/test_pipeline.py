@@ -151,8 +151,13 @@ class HighRisk(PipelineBase):
         self.assertIn("git diff origin/develop...HEAD", request)
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        requests, write = [], self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: requests.append(
+            (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
         stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        # Catches: a still-open previous finding hidden in the Previous findings section, so it merges unseen.
+        self.assertIn("repeat each still-open one as a finding line outside it", requests[0])
         reviews = self.fake.harness_argvs("reviewer")
         self.assertEqual(len(reviews), 2)
         self.assertIn("--resume", reviews[1])

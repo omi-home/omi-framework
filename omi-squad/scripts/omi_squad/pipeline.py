@@ -122,7 +122,9 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
              "Gate logs (tests already ran; do not re-run them): "
              + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
     if again:
-        lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open.", ""]
+        lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
+                  "under a `## Previous findings` heading, and repeat each still-open one as a finding line "
+                  "outside it: only finding lines outside that section stop the run.", ""]
     lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
               "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
     request = _write(sq, key, "review-request.md", "\n".join(lines) + "\n")
