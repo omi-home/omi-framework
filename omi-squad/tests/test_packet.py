@@ -1,0 +1,107 @@
+"""Task packet: sections in order, context copies, design approval gate, findings to fix along the way."""
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import PLUGIN, make_root
+from omi_squad import packet
+from omi_squad.board import Board
+from omi_squad.config import SquadError
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
+HEADINGS = ["# OMI-2: Orders list", "## Task", "## Global Constraints", "## Also fix", "## Context", "## Report"]
+
+
+class Packet(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self._tmp.name) / "ws")
+        (self.root / "docs" / "plans").mkdir(parents=True)
+        (self.root / "docs" / "specs").mkdir(parents=True)
+        shutil.copy(FIXTURES / "plan-design.md", self.root / "docs" / "plans" / "shop.md")
+        (self.root / "docs" / "specs" / "shop.md").write_text("# Shop spec\n", encoding="utf-8")
+        shutil.copytree(FIXTURES / "design", self.root / "docs" / "design")
+        self.board = Board(self.root, SCRIPT)
+        self.board.call("import-plan", "docs/plans/shop.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def runs(self, key):
+        return self.root / ".omi" / "squad" / "runs" / key
+
+    def add_finding(self, file, severity="nit", text="tidy"):
+        return self.board.finding("add", "--repo", "sandbox/api", "--file", file, "--line", "3",
+                                  "--severity", severity, "--text", text)["keys"][0]
+
+    def test_plan_sections(self):
+        sections = packet.plan_sections((FIXTURES / "plan-design.md").read_text(encoding="utf-8"))
+        self.assertEqual(sections["Global Constraints"], "- Go 1.25; no new dependency.\n- Copy is English.")
+        self.assertEqual(sections["Review Focus"], "1. Empty list shows the empty state.")
+        self.assertEqual(packet.plan_sections("# x\n")["Global Constraints"], "")
+
+    def test_packet_sections_in_order(self):
+        # Catches: the engineer missing the constraints, the branch, or where to write the report.
+        self.add_finding("web/orders.go")
+        path = packet.build(self.root, self.board, "OMI-2", "task/OMI-2")
+        self.assertEqual(path, self.runs("OMI-2") / "task.md")
+        text = path.read_text(encoding="utf-8")
+        positions = [text.index(h + "\n") for h in HEADINGS]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("Branch: task/OMI-2 (already checked out in /ws/sandbox/api)", text)
+        self.assertIn(self.board.show("OMI-2")["body"], text)
+        self.assertIn("- Go 1.25; no new dependency.", text)
+        self.assertIn("/runs/OMI-2/report.md", text)
+        self.assertIn("Status: DONE | BLOCKED | NEEDS_DECISION", text)
+        self.assertIn("/runs/OMI-2/context/spec/shop.md", text)
+        self.assertTrue((self.runs("OMI-2") / "context" / "plan" / "shop.md").exists())
+        self.assertTrue((self.runs("OMI-2") / "context" / "spec" / "shop.md").exists())
+
+    def test_no_findings_no_also_fix(self):
+        text = packet.build(self.root, self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        self.assertNotIn("## Also fix", text)
+
+    def test_design_not_approved_refused(self):
+        item = self.board.show("OMI-3")
+        with self.assertRaises(SquadError) as ctx:
+            packet.check_design(self.root, item)
+        self.assertEqual(str(ctx.exception),
+                         "OMI-3: design docs/design/users is not approved (no 'approved' file)")
+        with self.assertRaises(SquadError):
+            packet.build(self.root, self.board, "OMI-3", "task/OMI-3")
+        self.assertFalse((self.runs("OMI-3") / "task.md").exists())
+
+    def test_design_copied_when_approved(self):
+        packet.check_design(self.root, self.board.show("OMI-2"))
+        packet.build(self.root, self.board, "OMI-2", "task/OMI-2")
+        design = self.runs("OMI-2") / "context" / "design"
+        self.assertTrue((design / "design-system.md").exists())
+        self.assertTrue((design / "orders" / "list.html").exists())
+        self.assertTrue((design / "orders" / "notes.md").exists())
+        self.assertFalse((design / "users").exists())
+
+    def test_also_fix_and_planned(self):
+        # Catches: findings on other files pulled in (scope creep) or not marked planned.
+        f1, f2 = self.add_finding("web/orders.go"), self.add_finding("web/routes.go", "risk", "unchecked error")
+        other = self.add_finding("web/users.go")
+        text = packet.build(self.root, self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        self.assertIn(f"{f2} sandbox/api/web/routes.go:L3 risk: unchecked error", text)
+        self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
+        self.assertNotIn(other, text)
+        self.assertIn('Ruling: skip F-n <reason>', text)
+        self.assertEqual(self.board.finding("show", f1)["status"], "planned")
+        self.assertEqual(self.board.finding("show", f2)["status"], "planned")
+        self.assertEqual(self.board.finding("show", other)["status"], "open")
+
+    def test_rebuild_keeps_findings(self):
+        f1 = self.add_finding("web/orders.go")
+        packet.build(self.root, self.board, "OMI-2", "task/OMI-2")
+        text = packet.build(self.root, self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
+        self.assertEqual(self.board.finding("show", f1)["fixed_by"], "OMI-2")
+
+
+if __name__ == "__main__":
+    unittest.main()
