@@ -117,6 +117,14 @@ class Release(unittest.TestCase):
         release.start(self.sq, self.board, "sandbox/api")
         self.assertEqual(json.loads((self.host / "package.json").read_text(encoding="utf-8"))["version"], "0.1.0")
 
+    def test_marketplace_without_plugin_folders_is_single_repo(self):
+        market = {"name": "m", "plugins": [{"name": "api", "source": "./"}]}
+        (self.host / ".claude-plugin").mkdir()
+        (self.host / ".claude-plugin" / "marketplace.json").write_text(json.dumps(market), encoding="utf-8")
+        (self.host / ".claude-plugin" / "plugin.json").write_text('{"name": "api"}', encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix: market")
+        self.assertEqual(release.start(self.sq, self.board, "sandbox/api"), {"version": "v0.1.0", "pr": 7})
+
     def test_finish_refuses_without_release(self):
         with self.assertRaises(SquadError) as ctx:
             release.finish(self.sq, self.board, "sandbox/api")
@@ -233,6 +241,24 @@ class PluginRelease(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             release.start(self.sq, self.board, "fw")
         self.assertEqual(str(ctx.exception), "fw: nothing to release")
+
+    def test_base_is_plugin_json_when_ahead_of_tag(self):
+        git(self.host, "tag", "-d", "b-v0.2.0"); git(self.host, "tag", "b-v0.1.2")
+        git(self.host, "tag", "c-v0.0.1")
+        (self.host / "b" / "w.py").write_text("w\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix(b): w")
+        self.assertEqual(release.start(self.sq, self.board, "fw")["units"],
+                         [{"name": "b", "version": "0.2.1", "tag": "b-v0.2.1"}])
+
+    def test_plain_tags_follow_the_version_not_the_order(self):
+        market = {"name": "m", "plugins": [{"name": n, "source": f"./{n}"} for n in ("c", "a", "b")]}
+        (self.host / ".claude-plugin" / "marketplace.json").write_text(json.dumps(market), encoding="utf-8")
+        (self.host / "a" / "z.py").write_text("z\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix(a): z")
+        self.assertEqual(release.start(self.sq, self.board, "fw")["units"],
+                         [{"name": "c", "version": "0.0.1", "tag": "c-v0.0.1"},
+                          {"name": "a", "version": "0.5.2", "tag": "v0.5.2"},
+                          {"name": "b", "version": "0.3.0", "tag": "b-v0.3.0"}])
 
     def test_cli(self):
         code, out, err = run_cli(self.root, "release", "fw")

@@ -100,25 +100,46 @@ def _last_tag(host: Path, pattern: str) -> str | None:
     return describe.stdout.strip() if describe.returncode == 0 else None
 
 
-def _plugins(host: Path) -> list[dict] | None:
-    """Plugin units of a marketplace repo, or None for a single-repo release.
+def _semver(text: str | None) -> tuple[int, int, int]:
+    try:
+        major, minor, patch = (int(part) for part in str(text or "0.0.0").lstrip("v").split("."))
+    except ValueError:
+        return (0, 0, 0)
+    return (major, minor, patch)
 
-    Each unit: name, folder, last tag, tag prefix. The first unit (marketplace order) without a `<name>-v*`
-    tag keeps the repo's plain `v*` tags when there are any; the others start at `<name>-v*`.
+
+def _plugins(host: Path) -> list[dict] | None:
+    """Plugin units of a marketplace repo, or None for a single-repo release (no marketplace, or no unit).
+
+    Each unit: name, folder, last tag, tag prefix, base version (the higher of the last tag's version and
+    plugin.json's). The plain `v*` tags belong to the untagged unit whose plugin.json version equals the
+    latest `v*` tag or is nearest ahead of it; no unit takes them when two are equally near.
     """
     market = host / ".claude-plugin" / "marketplace.json"
     if not market.exists():
         return None
-    units, plain = [], _last_tag(host, "v*")
+    units = []
     for plugin in json.loads(market.read_text(encoding="utf-8")).get("plugins", []):
         folder = str(plugin.get("source", "")).removeprefix("./").rstrip("/")
-        if not folder or not (host / folder / ".claude-plugin" / "plugin.json").is_file():
+        manifest = host / folder / ".claude-plugin" / "plugin.json"
+        if not folder or not manifest.is_file():
             continue
         name = plugin["name"]
-        last, prefix = _last_tag(host, f"{name}-v*"), f"{name}-v"
-        if last is None and plain:
-            last, prefix, plain = plain, "v", None
-        units.append({"name": name, "folder": folder, "last": last, "prefix": prefix})
+        current = _semver(json.loads(manifest.read_text(encoding="utf-8")).get("version"))
+        units.append({"name": name, "folder": folder, "last": _last_tag(host, f"{name}-v*"), "prefix": f"{name}-v",
+                      "current": current})
+    if not units:
+        return None
+    plain = _last_tag(host, "v*")
+    if plain:
+        candidates = sorted((u["current"], i) for i, u in enumerate(units)
+                            if u["last"] is None and u["current"] >= _semver(plain))
+        if candidates and (len(candidates) == 1 or candidates[0][0] != candidates[1][0]):
+            owner = units[candidates[0][1]]
+            owner["last"], owner["prefix"] = plain, "v"
+    for unit in units:
+        tagged = _semver(unit["last"][len(unit["prefix"]):]) if unit["last"] else (0, 0, 0)
+        unit["base"] = "v%d.%d.%d" % max(tagged, unit.pop("current"))
     return units
 
 
@@ -147,8 +168,7 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
         raise SquadError(f"{repo}: full suite failed, nothing released: {'; '.join(suite.splitlines())}")
     date, released, notes, paths = datetime.now(timezone.utc).strftime("%Y-%m-%d"), [], [], []
     for unit, subjects, bodies in changed:
-        last = unit["last"][len(unit["prefix"]):] if unit["last"] else None
-        version = next_version(last, subjects, bodies).lstrip("v")
+        version = next_version(unit["base"], subjects, bodies).lstrip("v")
         text = changelog(version, subjects, date)
         folder = unit["folder"]
         _prepend(host / folder / "CHANGELOG.md", text)
