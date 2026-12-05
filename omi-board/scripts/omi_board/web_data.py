@@ -71,7 +71,7 @@ def snapshot(conn) -> dict:
                "old": r["old_value"], "new": r["new_value"]}
               for r in conn.execute("SELECT e.*, i.key FROM item_events e JOIN items i ON i.id=e.item_id"
                                     " ORDER BY e.id DESC LIMIT ?", (EVENT_LIMIT,))]
-    today = conn.execute("SELECT coalesce(sum(cost_usd), 0) FROM agent_runs WHERE substr(created_at, 1, 10)=?",
+    today = conn.execute("SELECT coalesce(sum(cost_usd), 0) FROM agent_runs WHERE substr(CASE WHEN outcome='running' THEN created_at ELSE updated_at END, 1, 10)=?",
                          (now.strftime("%Y-%m-%d"),)).fetchone()[0]
     project = conn.execute("SELECT name FROM projects WHERE id=1").fetchone()
     return {
