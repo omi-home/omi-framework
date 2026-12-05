@@ -3,6 +3,7 @@
 Binds 127.0.0.1 only; GET only. Every request opens its own read-only connection (web_data.open_readonly).
 """
 import json
+import os
 import sqlite3
 import time
 import webbrowser
@@ -24,7 +25,9 @@ GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False   # on Windows SO_REUSEADDR would let us share a port another server holds
+    # On Windows SO_REUSEADDR lets a second server bind a port another one holds, which defeats the fallback;
+    # elsewhere it only allows binding a port still in TIME_WAIT, so a restart keeps 8765.
+    allow_reuse_address = os.name != "nt"
 
 
 class _Handler(BaseHTTPRequestHandler):
