@@ -159,6 +159,21 @@ class HighRisk(PipelineBase):
         self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["attempts"], 1)   # review fixes count
 
 
+    def test_previous_findings_are_not_new(self):
+        # Catches: a re-review that lists its old findings as fixed stopping as `findings` forever (OMI-17).
+        previous = "## Previous findings\n\n- `runs.py:L104-117: risk: fixed.`\n"
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
+
+    def test_new_finding_before_previous_findings_stops(self):
+        previous = "**Previous findings**\n\nruns.py:L104-117: risk: fixed.\n"
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: bug: wrong value\n\n" + previous)
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "findings")])
+
+
 class PlanReview(PipelineBase):
     def test_review_plan_diff_since_init(self):
         # Spec 6.7 step 7: one quick review of the whole plan's diff against develop at the start.
@@ -217,6 +232,14 @@ class Parallel(PipelineBase):
         self.assertEqual(code, 0, err + out)
         self.assertTrue((self.fake.runs("OMI-2") / "report.md").exists())
         self.assertIn("/runs/OMI-2/fix-1.md", " ".join(self.fake.harness_argvs()[-1]))
+
+
+    def test_cli_merge_brings_slots_up_first(self):
+        # Catches: `merge` failing after a run stopped the slots (OMI-17).
+        seen = []
+        with mock.patch.object(pipeline, "drain_queue", lambda sq, board: seen.append(len(self.fake.ups)) or []):
+            code, out, err = run_cli(self.sq.root, "merge")
+        self.assertEqual((code, seen), (0, [1]), err)
 
 
 class FindingLine(unittest.TestCase):

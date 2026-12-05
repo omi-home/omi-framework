@@ -18,6 +18,8 @@ from .config import InfraError, Squad, SquadError, repo_of
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 FINDING = re.compile(r"^[-*]?\s*`?\S+:L\d+(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
+# A re-review's "Previous findings" section restates old findings (often as fixed); only text above it is new.
+PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.M | re.I)
 KEEP = ("report.md", "review.md", "summary.md", "state.json")
 
 
@@ -130,6 +132,12 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     return stop
 
 
+def has_findings(text: str) -> bool:
+    """A finding line above the review's "Previous findings" heading, if it has one."""
+    previous = PREVIOUS.search(text)
+    return bool(FINDING.search(text[:previous.start()] if previous else text))
+
+
 def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None) -> Stop | None:
     """Run (or resume) the reviewer on a request file; a Stop when review.md has findings or is missing."""
     profile = sq.profiles["reviewer"]
@@ -144,7 +152,7 @@ def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str 
     written = packet.runs_dir(sq.root, key) / "review.md"
     if not written.exists():
         return Stop(key, "blocked", "reviewer wrote no review.md")
-    if FINDING.search(written.read_text(encoding="utf-8")):
+    if has_findings(written.read_text(encoding="utf-8")):
         return Stop(key, "findings", f"runs/{key}/review.md")
     return None
 
