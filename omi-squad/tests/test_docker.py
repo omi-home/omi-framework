@@ -1,0 +1,201 @@
+"""Docker runner: argv it sends (patched runner, no Docker needed), images, build context, cleanup by label."""
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from helpers import PLUGIN, make_root
+from omi_squad import config, docker
+from omi_squad.config import ConfigError, InfraError
+
+SKILLS = PLUGIN.parent / "omi-skills"
+
+
+class FakeDocker:
+    """Records argv; `answers` maps an argv prefix (tuple) to (returncode, stdout)."""
+
+    def __init__(self, answers=None):
+        self.calls, self.inputs, self.answers = [], [], answers or {}
+
+    def __call__(self, argv, *, input=None, check=True, timeout=None):
+        self.calls.append(list(argv))
+        self.inputs.append(input)
+        code, out = 0, ""
+        for prefix, answer in self.answers.items():
+            if tuple(argv[:len(prefix)]) == prefix:
+                code, out = answer
+                break
+        if code and check:
+            raise InfraError(f"docker {argv[1]} failed")
+        return subprocess.CompletedProcess(argv, code, out, "")
+
+    def named(self, verb):
+        return [c for c in self.calls if c[1:2] == [verb] or c[1:3] == verb.split()]
+
+
+class Docker(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.root = make_root(self.tmp / "ws", {"version": 1, "skills": {
+            "apps": [{"path": "sandbox/api", "stack": "go", "database": "postgres"}]}})
+        self.sq = config.load(self.root)
+        env = {"CLAUDE_CODE_OAUTH_TOKEN": "sekret", "OMI_SKILLS_DIR": str(SKILLS)}
+        self._env = mock.patch.dict(os.environ, env)
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_daemon_down_message(self):
+        fake = FakeDocker({("docker", "info"): (1, "")})
+        with mock.patch.object(docker, "run", fake):
+            with self.assertRaises(InfraError) as ctx:
+                docker.ensure_daemon()
+        self.assertEqual(str(ctx.exception), "Docker daemon không chạy: mở Docker Desktop rồi chạy lại")
+
+    def test_token_missing(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": ""}):
+            with self.assertRaises(InfraError) as ctx:
+                docker.ensure_token()
+        self.assertIn("claude setup-token", str(ctx.exception))
+
+    def test_token_by_name_only(self):
+        # Catches: the token value leaking into argv (visible in process lists and logs).
+        fake = FakeDocker({("docker", "image", "inspect"): (0, "[]"), ("docker", "ps"): (0, "")})
+        with mock.patch.object(docker, "run", fake):
+            started = docker.up(self.sq)
+        self.assertEqual(started, ["eng-1", "eng-2", "rev-1", "gate"])
+        runs = fake.named("run")
+        self.assertEqual(len(runs), 4)
+        for argv in runs:
+            self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", argv[argv.index("-e") + 1])
+            self.assertEqual(argv[argv.index("-e") + 1], "CLAUDE_CODE_OAUTH_TOKEN")
+            self.assertIn(f"omi.squad={self.sq.label}", argv)
+        self.assertFalse(any("sekret" in part for argv in fake.calls for part in argv))
+        mounts = {argv[argv.index("--name") + 1]: [argv[i + 1] for i, a in enumerate(argv) if a == "-v"] for argv in runs}
+        h = self.sq.label
+        self.assertIn(f"omi-{h}-eng-home:/home/node/.claude", mounts[f"omi-{h}-eng-2"])
+        self.assertIn(f"omi-{h}-rev-home:/home/node/.claude", mounts[f"omi-{h}-rev-1"])
+        self.assertFalse(any(m.endswith(":/home/node/.claude") for m in mounts[f"omi-{h}-gate"]))
+        self.assertTrue(any(m.endswith(":/hub") for m in mounts[f"omi-{h}-gate"]))
+
+    def test_up_skips_running_slots(self):
+        h = self.sq.label
+        fake = FakeDocker({("docker", "image", "inspect"): (0, "[]"),
+                           ("docker", "ps"): (0, f"omi-{h}-eng-1\nomi-{h}-gate\n")})
+        with mock.patch.object(docker, "run", fake):
+            self.assertEqual(docker.up(self.sq), ["eng-2", "rev-1"])
+
+    def test_stacks_and_image_name(self):
+        self.assertEqual(docker.stacks_of([{"stack": "go", "database": "postgres"}, {"stack": "nextjs"}]),
+                         ["go", "postgres"])
+        self.assertEqual(docker.stacks_of([{"stack": "react"}]), [])
+        name = docker.image_name(self.sq, "0.5.0", "0.1.0")
+        self.assertRegex(name, r"^omi-agent-go-postgres:[0-9a-f]{12}$")
+        self.assertNotEqual(name, docker.image_name(self.sq, "0.5.0", "0.1.1"))
+        self.assertNotEqual(name, docker.image_name(self.sq, "0.5.1", "0.1.0"))
+        with self.assertRaises(ConfigError) as ctx:
+            docker.stacks_of([{"stack": "go"}, {"stack": "rust"}])
+        self.assertIn("skills.apps[1].stack 'rust'", str(ctx.exception))
+
+    def test_dockerfile_ends_as_node(self):
+        text = docker.dockerfile(["go"])
+        first = next(line for line in text.splitlines() if line.strip() and not line.startswith("#"))
+        self.assertTrue(first.startswith("FROM "), first)
+        self.assertIn("/usr/local/go", text)
+        self.assertEqual(text.strip().splitlines()[-2:], ["USER node", "WORKDIR /ws"])
+
+    def test_build_context_role_skills(self):
+        jobs = self.tmp / "jobs"
+        jobs.mkdir()
+        (jobs / "gate_job.py").write_text("", encoding="utf-8")
+        dest = self.root / ".omi" / "squad" / "build"
+        with mock.patch.object(docker, "JOBS_DIR", jobs):
+            docker.build_context(self.sq, dest)
+        self.assertEqual(sorted(os.listdir(dest / "omi/engineer/skills")),
+                         ["backend", "commit", "database", "debug", "e2e", "execute", "lean", "ui-design"])
+        self.assertEqual(sorted(os.listdir(dest / "omi/reviewer/skills")), ["audit", "review"])
+        self.assertEqual(len(os.listdir(dest / "omi/skills/skills")), 15)
+        self.assertTrue((dest / "omi/engineer/hooks").is_dir())
+        self.assertTrue((dest / "omi/jobs/gate_job.py").exists())
+        self.assertTrue((dest / "Dockerfile").exists())
+        self.assertFalse(any("__pycache__" in str(p) or "/tests/" in p.as_posix() for p in dest.rglob("*")))
+
+    def test_up_rebuild_removes_old_images(self):
+        # Catches: an image rebuild leaving the old multi-GB image behind, or pruning outside our label.
+        h = self.sq.label
+        fake = FakeDocker({("docker", "image", "inspect"): (1, ""), ("docker", "ps"): (0, ""),
+                           ("docker", "image", "ls"): (0, "omi-agent-go-postgres:old111111111\n")})
+        jobs = self.tmp / "jobs"
+        jobs.mkdir()
+        with mock.patch.object(docker, "run", fake), mock.patch.object(docker, "JOBS_DIR", jobs):
+            docker.up(self.sq)
+        verbs = [c[1] if c[1] not in ("image", "builder", "volume") else " ".join(c[1:3]) for c in fake.calls]
+        build_at, rmi_at, prune_at = verbs.index("build"), verbs.index("rmi"), verbs.index("builder prune")
+        self.assertLess(build_at, rmi_at)
+        self.assertLess(rmi_at, prune_at)
+        self.assertEqual(fake.calls[rmi_at][2:], ["omi-agent-go-postgres:old111111111"])
+        self.assertIn(f"label=omi.squad={h}", fake.calls[prune_at])
+        self.assertIn(f"omi.squad={h}", fake.calls[build_at])
+        self.assertFalse(any(c[1:3] == ["system", "prune"] for c in fake.calls))
+
+    def test_down_label_only(self):
+        h = self.sq.label
+        slots = self.root / ".omi" / "squad" / "slots"
+        slots.mkdir(parents=True)
+        (slots / "eng-1.lock").write_text("OMI-1", encoding="utf-8")
+        fake = FakeDocker({("docker", "ps"): (0, f"omi-{h}-eng-1\nomi-{h}-gate\n"),
+                           ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\nomi-{h}-rev-home\n")})
+        with mock.patch.object(docker, "run", fake):
+            docker.down(self.sq)
+        for argv in fake.calls:
+            if argv[1] == "rm" or argv[1:3] == ["volume", "rm"]:
+                targets = [a for a in argv[2:] if not a.startswith("-") and a != "rm"]
+                self.assertTrue(targets and all(t.startswith(f"omi-{h}-") for t in targets), argv)
+            if argv[1] in ("ps",) or argv[1:3] == ["volume", "ls"]:
+                self.assertIn(f"label=omi.squad={h}", argv)
+        self.assertFalse((slots / "eng-1.lock").exists())
+
+    def test_write_file_uses_stdin(self):
+        fake = FakeDocker()
+        with mock.patch.object(docker, "run", fake):
+            docker.write_file(self.sq, "eng-1", "/ws/.claude/AGENTS.md", "role text")
+        self.assertEqual(fake.inputs[-1], "role text")
+        self.assertNotIn("role text", " ".join(fake.calls[-1]))
+        self.assertEqual(fake.calls[-1][:5], ["docker", "exec", "-i", "-u", "node"])
+
+    def test_exec_argv(self):
+        fake = FakeDocker()
+        with mock.patch.object(docker, "run", fake):
+            docker.exec_(self.sq, "gate", ["git", "status"], workdir="/ws/sandbox/api")
+        self.assertEqual(fake.calls[-1], ["docker", "exec", "-u", "node", "-w", "/ws/sandbox/api",
+                                          f"omi-{self.sq.label}-gate", "git", "status"])
+
+    def test_resources(self):
+        fake = FakeDocker({("docker", "ps"): (0, "a\nb\n"), ("docker", "volume", "ls"): (0, "v\n"),
+                           ("docker", "image", "ls"): (0, "id1\nid2\n"),
+                           ("docker", "image", "inspect"): (0, "100\n250\n")})
+        with mock.patch.object(docker, "run", fake):
+            self.assertEqual(docker.resources(self.sq), {"containers": 2, "volumes": 1, "image_bytes": 350})
+
+    def test_cli_up_down_clean(self):
+        # Catches: the Docker-down message lost or wrapped by the CLI, or a wrong exit code.
+        from helpers import run_cli
+        with mock.patch.object(docker, "run", FakeDocker({("docker", "info"): (1, "")})):
+            code, out, err = run_cli(self.root, "up")
+        self.assertEqual((code, err.strip()), (3, docker.DAEMON_DOWN))
+        fake = FakeDocker({("docker", "ps"): (0, f"omi-{self.sq.label}-gate\n"), ("docker", "volume", "ls"): (0, "")})
+        with mock.patch.object(docker, "run", fake):
+            code, out, err = run_cli(self.root, "clean", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"container omi-{self.sq.label}-gate", out)
+        with mock.patch.object(docker, "run", FakeDocker()):
+            self.assertEqual(run_cli(self.root, "down")[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
