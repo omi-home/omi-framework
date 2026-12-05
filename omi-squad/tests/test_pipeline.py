@@ -170,6 +170,10 @@ class PlanReview(PipelineBase):
         self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-1", "findings", "runs/OMI-1/review.md"))
         request = (self.fake.runs("OMI-1") / "review-request.md").read_text(encoding="utf-8")
         self.assertIn(f"git diff {start}..origin/develop", request)
+        # Catches: the reviewer judging scope blind because the plan lives outside the repo (first real run).
+        self.assertIn("/runs/OMI-1/plan.md", request)
+        self.assertEqual((self.fake.runs("OMI-1") / "plan.md").read_bytes(),
+                         (self.sq.root / "docs/plans/p.md").read_bytes())
         self.assertEqual(self.board.show("OMI-1")["stage"], None)   # the feature item gets no stage
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")
         self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
@@ -214,6 +218,13 @@ class Parallel(PipelineBase):
         self.assertTrue((self.fake.runs("OMI-2") / "report.md").exists())
         self.assertIn("/runs/OMI-2/fix-1.md", " ".join(self.fake.harness_argvs()[-1]))
 
+
+class FindingLine(unittest.TestCase):
+    def test_formats_reviewers_write(self):
+        # Catches: `L9-L22`, emoji or bulleted findings not stopping the run, so they merge unseen (first real run).
+        for line in ("a.go:L1: risk: x", "internal/o.go:L9-L22: nit: x", "- `a.go:L3-4: \U0001F535 nit: x`"):
+            self.assertTrue(pipeline.FINDING.search("prose\n" + line), line)
+        self.assertIsNone(pipeline.FINDING.search("No findings.\nVerdict: Ship."))
 
 if __name__ == "__main__":
     unittest.main()

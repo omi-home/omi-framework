@@ -17,7 +17,7 @@ from .config import InfraError, Squad, SquadError, repo_of
 
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
-FINDING = re.compile(r"^\S+:L\d+(?:-\d+)?: (?:bug|risk|nit|q): ", re.M)
+FINDING = re.compile(r"^[-*]?\s*`?\S+:L\d+(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
 KEEP = ("report.md", "review.md", "summary.md", "state.json")
 
 
@@ -161,9 +161,11 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
     folder = packet.runs_dir(sq.root, key)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "review.md").unlink(missing_ok=True)
+    shutil.copy2(sq.root / plan_rel, folder / "plan.md")   # the plan lives in the workspace, not in the repo
     request = _write(sq, key, "review-request.md", "\n".join([
         f"# Plan review: {plan_rel}", "",
         f"Repository: /ws/{repo}. Review the whole plan's change: `git diff {start}..origin/{sq.base_branch}`.",
+        f"The plan: /runs/{key}/plan.md.",
         "Every task already passed its gate (tests, scope, omi-check): look for what crosses tasks.", "",
         f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
         "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]) + "\n")
