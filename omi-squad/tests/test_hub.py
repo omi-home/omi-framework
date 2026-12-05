@@ -64,6 +64,11 @@ class Hub(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "plan not approved: omi_board.py doc approve docs/plans/q.md")
         self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
 
+    def test_init_refuses_plan_missing_on_board(self):
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/gone.md")
+        self.assertEqual(str(ctx.exception), "plan docs/plans/gone.md not found on the board")
+
     def test_init_refuses_changed_plan_until_approved_again(self):
         plan = self.root / "docs" / "plans" / "p.md"
         plan.write_text(plan.read_text(encoding="utf-8") + "\nEdited.\n", encoding="utf-8")
