@@ -60,7 +60,13 @@ export function pipelineItems(items) {
     .map(({ x }) => x);
 }
 
-const modelOf = (a) => (a ? `${a.model} · ${a.effort}` : "");
+export function modelLabel(model) {
+  const m = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d+)?$/.exec(model || "");
+  if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}`;
+  return /^[a-z]+$/.test(model || "") ? model[0].toUpperCase() + model.slice(1) : model || "";
+}
+
+export const modelOf = (a) => (a ? `${modelLabel(a.model)} · ${a.effort}` : "");
 
 export function agentRows(items) {
   const rows = [];

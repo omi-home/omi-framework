@@ -1,7 +1,7 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, buildTree, columns, diffSnapshots, elapsed, filterItems, flowSteps,
-  money, pipelineItems, reworkSummary,
+  modelLabel, money, pipelineItems, reworkSummary,
 } from "./board.js";
 
 const ICON = {
@@ -127,7 +127,7 @@ function flow(item) {
     const sent = s.sentBack ? `<span class="rw" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
     const runs = s.id === "running" && rw.total ? `<span class="rw runs" title="engineer runs">×${1 + rw.total}</span>` : "";
     const cls = s.state === "todo" ? "" : s.state;
-    let label = esc(s.label), sub = esc(s.agent);
+    let label = esc(s.label), sub = "";
     if (s.state === "done") sub = esc(s.duration);
     else if (s.state === "now" || s.state === "fail") {
       if (blocked) label += " · blocked";
@@ -135,7 +135,7 @@ function flow(item) {
     }
     const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : STEP_ICON[s.id];
     html += `<div class="step ${cls}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
-      <span class="a">${sub}</span>${s.model ? `<span class="m ${s.model === "script" ? "script" : ""}">${esc(s.model)}</span>` : ""}</div>`;
+      <span class="a">${sub}</span>${s.model && (s.state === "now" || s.state === "fail") ? `<span class="m ${s.model === "script" ? "script" : ""}">${esc(s.model)}</span>` : ""}</div>`;
   });
   const color = blocked ? "var(--st-blocked)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
   return `<div class="flow" style="--c:${color}">${html}${loopRow(item)}</div>`;
@@ -157,25 +157,19 @@ function renderStrip() {
   const slots = [...new Set(["eng-1", "eng-2", "rev-1", "gate", ...rows.map((r) => r.agent)])];
   const agents = slots.map((a) => {
     const r = rows.find((x) => x.agent === a);
-    return `<div class="agent-row"><span class="chip-slot">${esc(a)}</span>
-      <span class="what">${r ? `<b class="mono" style="font-weight:500">${esc(r.key)}</b> <span class="faint">${esc(r.stage)}</span>` : '<span class="faint">idle</span>'}</span>
-      <span class="model">${r ? esc(r.model) : ""}</span></div>`;
+    return r ? `<span class="chip"><span class="chip-slot">${esc(a)}</span> <b class="mono">${esc(r.key)}</b> <span class="faint">· ${esc(r.model)}</span></span>`
+      : `<span class="chip faint">${esc(a)} idle</span>`;
   }).join("");
   const q = snap.queue.map((e) => e.key);
   const t = snap.totals;
-  const order = ["todo", "in_progress", "in_review", "done", "blocked"];
+  const pct = tasks.length ? (100 * counts.done) / tasks.length : 0;
   $("#strip").innerHTML = `
-    <div class="pipes"><div class="ph">Squad · ${flight.length} in flight
-      <span class="legend"><span>● done</span><span style="color:var(--st-progress)">● working</span><span style="color:var(--st-blocked)">● blocked</span></span></div>
-      ${pipes || '<div class="empty" style="margin:12px">Squad is idle</div>'}</div>
-    <div class="side">
-    <div class="stat overall"><div class="head">Agents</div>${agents}</div>
-    <div class="stat"><div class="head">Merge queue · cost</div>
-      <div class="big">${q.length ? q.map(esc).join(", ") : "—"}</div>
-      <div class="sub">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</div></div>
-    <div class="stat overall"><div class="row"><span>Progress</span><span><b style="color:var(--text)">${counts.done}</b> / ${tasks.length} done</span></div>
-      <div class="segbar">${order.map((c) => `<span style="flex-grow:${counts[c]};background:var(--st-${STATUS_VAR[c]})" title="${STATUS_LABEL[c]}: ${counts[c]}"></span>`).join("")}</div>
-      <div class="row faint" style="font-size:12px">${order.map((c) => `${STATUS_LABEL[c]} ${counts[c]}`).join(" · ")}</div></div></div>`;
+    <div class="pipes"><div class="ph"><span>Squad · ${flight.length} in flight</span>
+      <span class="agents">${agents}</span>
+      <span class="faint">queue ${q.length ? q.map(esc).join(", ") : "—"}</span>
+      <span class="faint">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</span>
+      <span class="progress mini"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span></div>
+      ${pipes ? `<div class="pipelist">${pipes}</div>` : '<div class="idle">Squad is idle</div>'}</div>`;
 }
 
 // ---------- events ----------
@@ -283,7 +277,7 @@ async function refreshPanel() {
         ${d.links?.length ? kv("Links", d.links.map((l) => `<div class="mono" style="font-size:12px">${esc(l.kind)}: ${esc(l.target)}</div>`).join("")) : ""}</dl></section>
       ${d.body ? `<section><h4>Description</h4><div class="muted" style="white-space:pre-wrap">${esc(d.body)}</div></section>` : ""}
       ${feat ? "" : `${d.files?.length ? `<section><h4>Files</h4><ul class="files mono">${d.files.map((f) => `<li><span class="act">${esc(f.action)}</span>${esc(f.path)}</li>`).join("")}</ul></section>` : ""}
-      <section><h4>Agent runs</h4><ul class="runs">${(d.runs || []).map((r) => `<li><span class="chip-slot">${esc(r.slot || "—")}</span><span class="muted">${esc(r.model || "")}${r.effort ? " · " + esc(r.effort) : ""}</span><span>${esc(r.outcome || "")}</span><span>${money(r.cost_usd)}</span></li>`).join("") || '<li class="faint">No runs yet</li>'}</ul></section>
+      <section><h4>Agent runs</h4><ul class="runs">${(d.runs || []).map((r) => `<li><span class="chip-slot">${esc(r.slot || "—")}</span><span class="muted">${esc(modelLabel(r.model))}${r.effort ? " · " + esc(r.effort) : ""}</span><span>${esc(r.outcome || "")}</span><span>${money(r.cost_usd)}</span></li>`).join("") || '<li class="faint">No runs yet</li>'}</ul></section>
       ${d.findings?.length ? `<section><h4>Findings</h4><ul class="files">${d.findings.map((f) => `<li><span class="badge" style="color:var(--st-progress)">${esc(f.severity)}</span> ${esc(f.file_path || "")} — ${esc(f.summary || f.title || "")}</li>`).join("")}</ul></section>` : ""}`}
       <section><h4>History</h4><ul class="hist">${(d.history || []).slice().reverse().map((e) => `<li><span class="faint" data-ago="${esc(e.at)}">${clock(e.at)}</span><span>${esc(e.field)}: ${esc(e.old || "–")} → ${esc(e.new)} · ${esc(e.actor)}</span></li>`).join("") || '<li class="faint">—</li>'}</ul></section>
     </div>`;

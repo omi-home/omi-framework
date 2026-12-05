@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildTree, columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary,
+  buildTree, columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -43,7 +43,7 @@ test("agentRows", () => {
     it("A", { status: "in_review", stage: "review", agents: { engineer: null, review: { slot: "rev-1", model: "opus", effort: "high", outcome: "running" } } }),
     it("B", { stage: "ready" }), it("C", { status: "blocked", stage: "gate" }),
   ];
-  assert.deepEqual(agentRows(items), [{ agent: "rev-1", key: "A", stage: "review", model: "opus · high" }]);
+  assert.deepEqual(agentRows(items), [{ agent: "rev-1", key: "A", stage: "review", model: "Opus · high" }]);
 });
 
 test("diffSnapshots", () => {
@@ -75,7 +75,7 @@ test("flowSteps in review", () => {
   const s = flowSteps(item, Date.parse("2026-12-05T10:20:00Z"));
   assert.deepEqual(s.map((x) => x.state), ["done", "done", "done", "now", "todo", "todo"]);
   assert.equal(s[3].agent, "rev-1");
-  assert.equal(s[3].model, "opus · high");
+  assert.equal(s[3].model, "Opus · high");
   assert.equal(s[2].model, "script");
   assert.equal(s[2].sentBack, 1);
   assert.equal(s[1].duration, "10m");
@@ -96,4 +96,11 @@ test("reworkSummary", () => {
   assert.equal(r.farthest, 3);
   assert.deepEqual(r.parts.map((p) => p.stage), ["gate", "review"]);
   assert.equal(reworkSummary(it("B")).farthest, null);
+});
+
+test("modelLabel", () => {
+  assert.equal(modelLabel("claude-opus-5-5"), "Opus 5.5");
+  assert.equal(modelLabel("claude-haiku-5-5-20261001"), "Haiku 5.5");
+  assert.equal(modelLabel("opus"), "Opus");
+  assert.equal(modelLabel("gpt-4o"), "gpt-4o");
 });
