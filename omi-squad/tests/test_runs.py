@@ -186,6 +186,11 @@ class Runs(unittest.TestCase):
                          {"outcome": "running", "model": profile["model"], "effort": profile["effort"],
                           "slot": "eng-1"})
 
+    def test_run_ends_with_the_model_id(self):
+        self.dispatch()
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual(rows[0]["model"], "claude-sonnet-5-5")
+
     def test_run_finished_in_same_row(self):
         self.dispatch()
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})

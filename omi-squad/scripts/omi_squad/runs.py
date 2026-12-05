@@ -183,7 +183,7 @@ def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
     meta, parsed = data["meta"], claudecode.parse_result(data["stdout"])
     if run_file.name not in state["recorded"]:
         board.agent_run(key, run=meta.get("run_id"), slot=meta["slot"], profile=meta["profile"], harness=meta["harness"],
-                        model=meta["model"], effort=meta["effort"], session=parsed["session_id"],
+                        model=parsed["model"] or meta["model"], effort=meta["effort"], session=parsed["session_id"],
                         input_tokens=parsed["input_tokens"], output_tokens=parsed["output_tokens"],
                         cache_read_tokens=parsed["cache_read_tokens"],
                         cache_creation_tokens=parsed["cache_creation_tokens"], cost=parsed["cost_usd"],

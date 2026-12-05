@@ -1,4 +1,5 @@
 """Claude Code adapter: argv it builds, and how it reads (or survives) the harness's JSON output."""
+import json
 import unittest
 from pathlib import Path
 
@@ -13,7 +14,15 @@ class ClaudeCode(unittest.TestCase):
         result = claudecode.parse_result((FIXTURES / "claude-ok.json").read_text(encoding="utf-8"))
         self.assertEqual(result, {"session_id": "s-1", "ok": True, "input_tokens": 12, "output_tokens": 559,
                                   "cache_read_tokens": 77000, "cache_creation_tokens": 10400, "cost_usd": 0.055,
-                                  "duration_ms": 10000, "turns": 5, "error": None})
+                                  "duration_ms": 10000, "turns": 5, "model": "claude-sonnet-5-5",
+                                  "error": None})
+
+    def test_parse_model_is_the_costliest(self):
+        # Catches: a cheap helper model (haiku) recorded as the run's model.
+        data = {"session_id": "s", "modelUsage": {"claude-haiku-5-5": {"costUSD": 0.01},
+                                                  "claude-opus-5-5": {"costUSD": 0.5}}}
+        self.assertEqual(claudecode.parse_result(json.dumps(data))["model"], "claude-opus-5-5")
+        self.assertIsNone(claudecode.parse_result('{"session_id": "s"}')["model"])
 
     def test_parse_error_result(self):
         # Catches: a run that hit max turns counted as success.
