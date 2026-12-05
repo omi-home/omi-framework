@@ -58,6 +58,20 @@ Section `squad` of `<workspace>/.omi/omi-setting.json`; every key is optional:
 
 `run`, `fix` and `review-plan` print one line per stop: `merged`, `needs_decision`, `blocked`, `findings`, `max_attempts`, `infra`, `refused` or `sync`.
 
+## Verified
+
+Verified 2026-12-05 (dev folder, Claude Code 2.1.337 in the image, Docker Desktop 29.8.1 on Windows 11): a 3-task plan on a small Go repo (`sandbox/api`; two independent low-risk tasks, then one `Risk: high` task depending on both), run with `--root .` from the workspace.
+
+| Step | Wall time | Agent runs | Cost (API pricing; the subscription is charged against its quota) |
+|---|---|---|---|
+| `run --wave` 1: OMI-2, OMI-3 in parallel, image built in this run (~45 s, layers cached) | 1 m 44 s | 2 engineers, Sonnet medium, ~20 s each | $0.073 + $0.065 |
+| `run --wave` 2: OMI-4, high risk | 2 m 45 s | engineer-deep Opus high 111 s, reviewer Opus high 45 s | $0.483 + $0.269 |
+| `review-plan` | 49 s | reviewer Opus high 47 s | $0.278 |
+
+Total $1.17, 15.3k output tokens, about 1.0M cache-read tokens. Every task merged on the first attempt, and the host `develop` was fast-forwarded. After each wave `docker ps -a --filter label=omi.squad=<h>` was empty and no squad volume remained; only the image (1.9 GB) is kept. Claude Code woke main when each background run ended; no run lasted 30 min, so long waits are still untested.
+
+The first run found three bugs, all fixed with tests: with a relative `--root` the hub path was read against the repo, so the post-wave sync failed; the finding pattern missed `L9-L22` ranges (the reviewer's own style), so OMI-4 merged with two nits without stopping and `review-plan` printed "no findings" over three (omi-board's `finding add` had the same range bug); and `review-plan` did not give the reviewer the plan, which lives in the workspace, not in the repo.
+
 ## Develop
 
 ```bash
