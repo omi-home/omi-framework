@@ -27,6 +27,8 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   the plan owns and never touches status, stage, assignee or milestone. `missing` in the output
   lists tasks the board has but the plan no longer does: tell the user. Never renumber tasks in
   an imported plan (the import refuses it): items are matched by task number.
+- **The user wants to watch the board:** tell them to run `<omi-board> web` in their own terminal
+  (read-only live page in the browser; it serves until Ctrl+C).
 - **What is going on:** `<omi-board> list` (filters `--status`, `--stage`, `--kind`, `--assignee`,
   `--milestone`, `--label`, `--repo`), `<omi-board> show OMI-12`, `<omi-board> history OMI-12`.
 - **A bug or chore outside any plan:** `<omi-board> add bug "<title>" --body "<what, where>"

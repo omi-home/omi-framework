@@ -35,7 +35,7 @@ class Skill(unittest.TestCase):
         self.assertIn("Use when", front); self.assertIn("Not for:", front); self.assertIn("Từ khoá:", front)
         self.assertLessEqual(len(body.strip().splitlines()), 80)
         known = _commands(cli.build_parser())
-        for needed in ("import-plan", "finding add", "list", "show"):
+        for needed in ("import-plan", "finding add", "list", "show", "web"):
             self.assertIn(needed, known)
             self.assertIn(f"<omi-board> {needed}", body)
         for used in re.findall(r"<omi-board> ([a-z-]+(?: (?:add|list|show|match|plan|release|resolve|dismiss|close|next|requeue|done))?)", body):

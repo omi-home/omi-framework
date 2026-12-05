@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import agent_runs, coordination, findings, items, milestones, plan_import, store
+from . import agent_runs, coordination, findings, items, milestones, plan_import, store, web
 from .store import BoardError, RootError
 
 NONE_WORDS = ("none", "")
@@ -283,6 +283,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     command("backup", _cmd_backup, "copy board.db into .omi/board/backups/")
 
+    p = command("web", None, "serve a read-only live view of the board at 127.0.0.1 until Ctrl+C")
+    p.add_argument("--port", type=int, default=8765); p.add_argument("--no-open", action="store_true")
+
     p = command("add", _cmd_add, "add an item")
     p.add_argument("kind"); p.add_argument("title")
     p.add_argument("--body"); p.add_argument("--priority", default="p2"); p.add_argument("--risk")
@@ -381,6 +384,9 @@ def _run(args, root: Path):
 def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
+        if args.command == "web":   # like backup, it opens its own (read-only) connections
+            web.serve(Path(args.root), args.port, not args.no_open)
+            return 0
         data, text = _run(args, Path(args.root))
     except BoardError as exc:
         print(f"omi-board: {exc}", file=sys.stderr)
