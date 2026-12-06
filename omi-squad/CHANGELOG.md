@@ -1,3 +1,9 @@
+## 0.2.1 (2026-12-06)
+
+### Fixes
+
+- release stops the slots it started
+
 ## 0.2.0 (2026-12-06)
 
 ### Features

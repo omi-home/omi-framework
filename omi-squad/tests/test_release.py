@@ -59,10 +59,13 @@ class Release(unittest.TestCase):
         self.gh = mock.patch.object(release, "run_gh", side_effect=self.fake_gh)
         self.suite = mock.patch.object(release, "full_suite", return_value=(True, "go test ./...: ok"))
         self.gh_calls = []
-        self.gh.start(); self.suite.start()
+        self.up_before, self.downs = [], []
+        self.up = mock.patch.object(release.docker, "_containers", side_effect=lambda sq, all_: self.up_before)
+        self.down = mock.patch.object(release.docker, "down", side_effect=lambda sq, **kw: self.downs.append(kw))
+        self.gh.start(); self.suite.start(); self.up.start(); self.down.start()
 
     def tearDown(self):
-        self.gh.stop(); self.suite.stop()
+        self.gh.stop(); self.suite.stop(); self.up.stop(); self.down.stop()
         self._tmp.cleanup()
 
     def fake_gh(self, repo, *args):
@@ -108,6 +111,26 @@ class Release(unittest.TestCase):
         self.assertEqual(git(self.origin, "rev-parse", "develop"), git(self.origin, "rev-parse", "main"))
         self.assertEqual({m["name"]: m["state"] for m in self.board.call("milestone", "list")}["v0.1.0"], "closed")
         self.assertFalse((self.root / ".omi" / "squad" / "release-sandbox--api.json").exists())
+        self.assertEqual(len(self.downs), 3)   # start, the refused finish, the finish
+
+    def test_slots_stopped_when_suite_fails(self):
+        self.suite.stop()
+        with mock.patch.object(release, "full_suite", return_value=(False, "FAIL")):
+            with self.assertRaises(SquadError):
+                release.start(self.sq, self.board, "sandbox/api")
+        self.suite.start()
+        self.assertEqual(len(self.downs), 1)
+
+    def test_slots_stopped_on_error(self):
+        with mock.patch.object(release, "run_gh", side_effect=SquadError("boom")):
+            with self.assertRaises(SquadError):
+                release.start(self.sq, self.board, "sandbox/api")
+        self.assertEqual(len(self.downs), 1)
+
+    def test_slots_up_before_are_left_up(self):
+        self.up_before = ["omi-gate"]
+        release.start(self.sq, self.board, "sandbox/api")
+        self.assertEqual(self.downs, [])
 
     def test_package_json_bumped(self):
         (self.host / "package.json").write_text('{\n  "name": "api",\n  "version": "0.0.0"\n}\n', encoding="utf-8")
@@ -185,10 +208,12 @@ class PluginRelease(unittest.TestCase):
         self.gh_calls = []
         self.gh = mock.patch.object(release, "run_gh", side_effect=self.fake_gh)
         self.suite = mock.patch.object(release, "full_suite", return_value=(True, "suite: ok"))
-        self.gh.start(); self.suite.start()
+        self.up = mock.patch.object(release.docker, "_containers", return_value=[])
+        self.down = mock.patch.object(release.docker, "down")
+        self.gh.start(); self.suite.start(); self.up.start(); self.down.start()
 
     def tearDown(self):
-        self.gh.stop(); self.suite.stop()
+        self.gh.stop(); self.suite.stop(); self.up.stop(); self.down.stop()
         self._tmp.cleanup()
 
     def fake_gh(self, repo, *args):

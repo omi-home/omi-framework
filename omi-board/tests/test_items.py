@@ -116,6 +116,13 @@ class Items(unittest.TestCase):
         self.assertEqual(run_cli_json(self.root, "add", "chore", "C", "--body-file", str(path))["key"], "OMI-3")
         self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["body"], "## What\nx\n## Why\ny\n")
 
+    def test_body_file_may_start_with_a_bom(self):
+        path = self.root / "bom.md"
+        text = "## Observed\nboom\n## Expected\nfine\n## Repro\nrun it\n## Where\napi/x.go\n"
+        path.write_bytes(b"\xef\xbb\xbf" + text.encode("utf-8"))
+        key = run_cli_json(self.root, "add", "bug", "Bom", "--body-file", str(path))["key"]
+        self.assertTrue(run_cli_json(self.root, "show", key)["body"].startswith("## Observed"))
+
     def test_list_and_show_print_kind_tag(self):
         run_cli(self.root, "add", "bug", "Crash"); run_cli(self.root, "add", "feature", "Login")
         _, out, _ = run_cli(self.root, "list")

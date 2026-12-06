@@ -8,6 +8,7 @@ Only this module runs `gh`, and only on the host. Runs only when no task is in f
 """
 import json
 import re
+import functools
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -192,6 +193,20 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
     return {"units": released, "pr": pr}
 
 
+def _stops_slots(fn):
+    """Shut the slots down afterwards (as `run` does when idle), unless they were already up before."""
+    @functools.wraps(fn)
+    def wrapper(sq, *args, **kwargs):
+        was_up = bool(docker._containers(sq, all_=False))
+        try:
+            return fn(sq, *args, **kwargs)
+        finally:
+            if not was_up:
+                docker.down(sq)
+    return wrapper
+
+
+@_stops_slots
 def start(sq: Squad, board: Board, repo: str) -> dict:
     busy = [i["key"] for i in board.call("list") if i["stage"] in ACTIVE]
     if busy:
@@ -231,6 +246,7 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
     return {"version": version, "pr": pr}
 
 
+@_stops_slots
 def finish(sq: Squad, board: Board, repo: str) -> dict:
     pending = _pending(sq, repo)
     if not pending.exists():
