@@ -61,7 +61,7 @@ def _cmd_backup(args, conn, root):
 
 def _read_text(path: str) -> str:
     try:
-        return Path(path).read_text(encoding="utf-8")
+        return Path(path).read_text(encoding="utf-8-sig")
     except OSError as exc:
         raise BoardError(f"cannot read {path}: {exc.strerror}") from None
 
@@ -241,7 +241,7 @@ def _keys_out(keys):
 def _cmd_finding_add(args, conn, root):
     if args.source:
         try:
-            text = Path(args.source).read_text(encoding="utf-8")
+            text = Path(args.source).read_text(encoding="utf-8-sig")
         except OSError as exc:
             raise BoardError(f"cannot read {args.source}: {exc.strerror}") from None
         parsed = findings.parse_quick(text, args.file)
