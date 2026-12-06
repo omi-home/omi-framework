@@ -89,10 +89,15 @@ def _item_documents(conn, data) -> list[dict]:
         links += item_dict(conn, get_item(conn, data["parent"]))["links"]
     out, seen = [], set()
     for link in links:
-        if link["kind"] in ("spec", "plan", "design") and link["target"] not in seen:
-            seen.add(link["target"])
-            row = conn.execute("SELECT status FROM documents WHERE path=?", (link["target"].rstrip("/"),)).fetchone()
-            out.append({"kind": link["kind"], "path": link["target"], "status": row["status"] if row else None})
+        if link["kind"] not in ("spec", "plan", "design"):
+            continue
+        path = link["target"].rstrip("/")
+        if link["kind"] == "design":   # a design document is its folder docs/design/<feature>, as plan_import links it
+            path = "/".join(path.split("/")[:3])
+        if path not in seen:
+            seen.add(path)
+            row = conn.execute("SELECT status FROM documents WHERE path=?", (path,)).fetchone()
+            out.append({"kind": link["kind"], "path": path, "status": row["status"] if row else None})
     return out
 
 

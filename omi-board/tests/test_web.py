@@ -1,5 +1,7 @@
 """The read-only web server: routes, static files, SSE, port fallback and the `web` command."""
+import contextlib
 import http.client
+import io
 import json
 import socket
 import sqlite3
@@ -12,7 +14,7 @@ import urllib.request
 from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
-from omi_board import web
+from omi_board import schema, web
 
 
 class Web(unittest.TestCase):
@@ -240,6 +242,33 @@ class Web(unittest.TestCase):
             code, _, err = run_cli(self.root, "web", "--no-open", "--port", port)
             self.assertEqual(code, 1, port)
             self.assertTrue(err.startswith("omi-board: "), err)
+
+    def test_serve_migrates_an_older_board(self):
+        # Catches: `web` right after an upgrade answering 503 "no such table: documents" on an unmigrated board.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
+                run_cli(root, "add", "feature", "Old")
+            made = []
+
+            def capture(*args, **kwargs):
+                made.append(make_server(*args, **kwargs))
+                return made[0]
+            make_server = web.make_server
+            with mock.patch.object(web, "make_server", capture), contextlib.redirect_stdout(io.StringIO()):
+                thread = threading.Thread(target=web.serve, args=(root, 0, False), daemon=True)
+                thread.start()
+                for _ in range(100):
+                    if made:
+                        break
+                    time.sleep(0.05)
+                port = made[0].server_address[1]
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/board", timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                finally:
+                    made[0].shutdown()
+                    thread.join(5)
 
     def test_cli_no_board(self):
         # Catches: `web` creating a board or serving an empty page instead of the standard error.

@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import documents
+from . import documents, store
 from .store import BoardError
 from .web_data import item_detail, open_readonly, snapshot
 
@@ -187,6 +187,8 @@ def make_server(root: Path, port: int = 8765) -> ThreadingHTTPServer:
 
 
 def serve(root: Path, port: int, open_browser: bool) -> None:
+    open_readonly(root).close()          # no board: the standard error, never a new board
+    store.open_board(root).close()       # migrate once (a board from an older omi-board) before serving read-only
     server = make_server(root, port)
     url = f"http://{HOST}:{server.server_address[1]}/"
     print(f"omi-board web: {url}  (Ctrl+C to stop)", flush=True)

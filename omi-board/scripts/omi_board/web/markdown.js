@@ -1,13 +1,16 @@
 // Tiny markdown → HTML for the Docs tab. Everything is escaped first; only the tags built here are emitted.
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+// A relative first char ([A-Za-z0-9_-]) may still open a scheme (javascript:), so a colon before any / ? # is refused.
+const SAFE_URL = /^(https?:\/\/|[#\/.?]|[A-Za-z0-9_-][^:\/?#]*($|[\/?#]))/i;
+
 function inline(text) {
   const codes = [];
   // Code spans are lifted out first so their content is not formatted; placeholders use a control char.
   let s = esc(text).replace(/`([^`]+)`/g, (_, c) => `\u0001${codes.push(`<code>${c}</code>`) - 1}\u0001`);
   s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) =>
-    /^https?:\/\//i.test(url) || !/^[a-z][a-z0-9+.-]*:/i.test(url)   // http(s) or relative; never javascript: and the like
+    SAFE_URL.test(url) && !/[\x00-\x1f]/.test(url)   // http(s), anchor, query or relative; never javascript: and the like
       ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>` : m);
   return s.replace(/\u0001(\d+)\u0001/g, (_, i) => codes[i]);
 }

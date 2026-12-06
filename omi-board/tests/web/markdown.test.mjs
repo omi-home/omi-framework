@@ -27,6 +27,11 @@ test("code fence keeps content literal", () => {
 test("links allow only http(s), relative and anchors", () => {
   assert.match(render("[x](https://a.b/c)"), /<a href="https:\/\/a.b\/c"[^>]*>x<\/a>/);
   assert.doesNotMatch(render("[x](javascript:alert(1))"), /<a /);
+  assert.doesNotMatch(render("[x](\u0002javascript:alert(1))"), /href/);
+  assert.doesNotMatch(render("[x](java\tscript:alert(1))"), /href/);
+  for (const url of ["#top", "/a", "./b.md", "?q=1", "docs/a.md", "http://a.b"]) {
+    assert.match(render(`[x](${url})`), /<a href=/, url);
+  }
 });
 
 test("raw HTML is escaped", () => {

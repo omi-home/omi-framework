@@ -64,6 +64,16 @@ class WebData(unittest.TestCase):
         self.assertEqual([(d["path"], d["status"]) for d in docs], [("docs/specs/shop.md", "draft")])
         self.assertEqual(item_detail(self.conn, "OMI-1")["documents"], docs)
 
+    def test_design_link_resolves_to_its_feature_folder(self):
+        # Catches: a design link to a file inside docs/design/<feature> shown "not synced" though the folder is synced.
+        (self.root / "docs/design/f").mkdir(parents=True)
+        (self.root / "docs/design/f/screen.html").write_text("<p>a</p>", encoding="utf-8")
+        run_cli(self.root, "doc", "sync")
+        run_cli(self.root, "link", self.t1, "design", "docs/design/f/screen.html")
+        run_cli(self.root, "link", "OMI-1", "design", "docs/design/f/other.html")
+        docs = item_detail(self.conn, self.t1)["documents"]
+        self.assertEqual([(d["kind"], d["path"], d["status"]) for d in docs], [("design", "docs/design/f", "draft")])
+
     def test_readonly(self):
         with self.assertRaises(sqlite3.OperationalError):
             self.conn.execute("UPDATE items SET title='x'")
