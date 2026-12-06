@@ -37,6 +37,25 @@ class Documents(unittest.TestCase):
         self.assertEqual((doc["approved_number"], doc["changed_since_approval"], doc["missing"]), (None, False, False))
         self.assertEqual(documents.get_doc(self.conn, str(doc["id"]))["path"], SPEC)
 
+    def test_crlf_and_cr_stored_as_lf_with_same_sha(self):
+        # Catches: Windows text-mode CRLF changing content and sha256 of the same file.
+        for rel, lf in ((SPEC, b"# Shop\nbody\n"), ("docs/design/f/a.html", b"<p>hi</p>\n")):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            target = rel.rsplit("/", 1)[0] if "design" in rel else rel
+            path.write_bytes(lf.replace(b"\n", b"\r\n"))
+            crlf = documents.snapshot(self.root, target)
+            path.write_bytes(lf)
+            self.assertNotIn("\r", crlf[2])
+            self.assertEqual(crlf, documents.snapshot(self.root, target))
+        path = self.root / SPEC
+        path.write_bytes(b"# Shop\rbody\r")
+        self.assertEqual(documents.snapshot(self.root, SPEC)[2], "# Shop\nbody\n")
+        path.write_bytes(b"# Shop\r\nbody\r\n")
+        documents.sync(self.conn, self.root, [SPEC])
+        path.write_bytes(b"# Shop\nbody\n")
+        self.assertEqual(documents.sync(self.conn, self.root, [SPEC])["versioned"], [])
+
     def test_same_content_adds_no_version_and_edit_adds_v2(self):
         # Catches: storing an identical snapshot on every sync (board bloat).
         self.write(SPEC, "# Shop\n")

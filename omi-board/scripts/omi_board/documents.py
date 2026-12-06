@@ -41,6 +41,11 @@ def _title(text: str, fallback: str) -> str:
     return fallback
 
 
+def _lf(text: str) -> str:
+    """CRLF and lone CR to LF, so the sha256, content and diff match on Windows, Linux and git autocrlf."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _design_content(folder: Path) -> str:
     parts = []
     for path in sorted((p for p in folder.rglob("*") if p.is_file()), key=lambda p: p.relative_to(folder).as_posix()):
@@ -50,7 +55,7 @@ def _design_content(folder: Path) -> str:
         text = None
         if path.suffix.lower() in TEXT_SUFFIXES and path.stat().st_size <= MAX_FILE_BYTES:
             try:
-                text = path.read_bytes().decode("utf-8")
+                text = _lf(path.read_bytes().decode("utf-8"))
             except UnicodeDecodeError:
                 pass
         parts.append(f"--- {name} (not stored)" if text is None else f"--- {name}\n{text}")
@@ -65,7 +70,7 @@ def snapshot(root: Path, rel: str) -> tuple[str, str, str] | None:
         return (kind, path.name, _design_content(path)) if path.is_dir() else None
     if not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = _lf(path.read_bytes().decode("utf-8", errors="replace"))
     return kind, _title(text, path.stem), text
 
 
