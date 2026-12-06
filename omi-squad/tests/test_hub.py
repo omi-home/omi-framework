@@ -67,7 +67,8 @@ class Hub(unittest.TestCase):
     def test_init_refuses_plan_missing_on_board(self):
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/gone.md")
-        self.assertEqual(str(ctx.exception), "plan docs/plans/gone.md not found on the board")
+        self.assertEqual(str(ctx.exception), "plan docs/plans/gone.md not found on the board: plans must live in docs/plans/ "
+                         "and be imported with omi_board.py import-plan")
 
     def test_init_refuses_changed_plan_until_approved_again(self):
         plan = self.root / "docs" / "plans" / "p.md"
