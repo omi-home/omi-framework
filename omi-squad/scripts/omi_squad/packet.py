@@ -94,8 +94,7 @@ def _finding_line(f: dict) -> str:
 
 
 def build(root: Path, board: Board, key: str, branch: str) -> Path:
-    item = board.show(key)
-    check_design(root, item, board)
+    item = board.show(key)   # dispatch has already run check_design
     parent = board.show(item["parent"]) if item["parent"] else None
     runs = runs_dir(root, key)
     runs.mkdir(parents=True, exist_ok=True)

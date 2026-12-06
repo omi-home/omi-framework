@@ -58,7 +58,9 @@ class Board:
         self.doc_sync()
         doc = self.doc(path)
         if doc is None:
-            raise SquadError(f"{label} {path} not found on the board")
+            hint = (": plans must live in docs/plans/ and be imported with omi_board.py import-plan"
+                    if label == "plan" else "")
+            raise SquadError(f"{label} {path} not found on the board{hint}")
         if doc["status"] != "approved":
             raise SquadError(f"{label} not approved: omi_board.py doc approve {path}")
         if doc["changed_since_approval"]:

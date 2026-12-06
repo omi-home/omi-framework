@@ -2,6 +2,7 @@
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from helpers import PLUGIN, make_root
@@ -69,9 +70,12 @@ class Packet(unittest.TestCase):
             packet.check_design(self.root, item, self.board)
         self.assertEqual(str(ctx.exception),
                          "OMI-3: design not approved: omi_board.py doc approve docs/design/users")
-        with self.assertRaises(SquadError):
+
+    def test_build_does_not_repeat_the_design_check(self):
+        # Catches: doc sync + doc show run twice per dispatch (dispatch already checks).
+        with mock.patch.object(packet, "check_design") as check:
             packet.build(self.root, self.board, "OMI-3", "task/OMI-3")
-        self.assertFalse((self.runs("OMI-3") / "task.md").exists())
+        check.assert_not_called()
 
     def test_design_approved_on_the_board(self):
         self.board.call("doc", "approve", "docs/design/users")

@@ -109,6 +109,12 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.dispatch("OMI-2"), runs.Outcome("ok", ""))
         self.assertTrue((self.fake.runs("OMI-2") / "context" / "design" / "users" / "list.html").exists())
 
+    def test_dispatch_checks_design_once(self):
+        # Catches: a UI dispatch running the design check (doc sync + doc show) twice.
+        with mock.patch.object(runs.packet, "check_design") as check:
+            self.dispatch("OMI-2")
+        self.assertEqual(check.call_count, 1)
+
     def test_dispatch_lock_conflict_changes_nothing(self):
         self.board.lock("OMI-3")   # holds shared.go
         with self.assertRaises(SquadError) as ctx:
