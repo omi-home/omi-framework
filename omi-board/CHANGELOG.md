@@ -1,3 +1,9 @@
+## 0.3.1 (2026-12-06)
+
+### Fixes
+
+- body files may start with a UTF-8 BOM
+
 ## 0.3.0 (2026-12-06)
 
 ### Features
