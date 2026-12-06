@@ -24,6 +24,12 @@ class BoardClient(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_require_approved_names_where_plans_live(self):
+        with self.assertRaises(SquadError) as ctx:
+            self.board.require_approved("plan", "docs/plans/gone.md")
+        self.assertEqual(str(ctx.exception), "plan docs/plans/gone.md not found on the board: plans must live in "
+                                             "docs/plans/ and be imported with omi_board.py import-plan")
+
     def test_round_trip(self):
         self.assertEqual(self.board.call("add", "task", "T1")["key"], "OMI-1")
         self.assertEqual(self.board.show("OMI-1")["status"], "todo")

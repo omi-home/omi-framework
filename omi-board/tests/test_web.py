@@ -1,5 +1,7 @@
 """The read-only web server: routes, static files, SSE, port fallback and the `web` command."""
+import contextlib
 import http.client
+import io
 import json
 import socket
 import sqlite3
@@ -12,7 +14,7 @@ import urllib.request
 from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
-from omi_board import web
+from omi_board import schema, web
 
 
 class Web(unittest.TestCase):
@@ -74,7 +76,7 @@ class Web(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("app.js", html)
         self.assertIn("app.css", html)
-        for path in ("/app.js", "/app.css", "/board.js"):
+        for path in ("/app.js", "/app.css", "/board.js", "/markdown.js"):
             self.assertEqual(self.get(path)[0], 200, path)
         for f in web.WEB.rglob("*"):
             if f.is_file():
@@ -104,6 +106,31 @@ class Web(unittest.TestCase):
         status, _, body = self.get("/api/item/OMI-999")
         self.assertEqual(status, 404)
         self.assertIn("error", json.loads(body))
+
+    def test_doc_routes(self):
+        # Catches: doc content/diff routes missing, or an unknown path crashing instead of a JSON 404.
+        (self.root / "docs/specs").mkdir(parents=True)
+        spec = self.root / "docs/specs/shop.md"
+        spec.write_text("# Shop\none\n", encoding="utf-8")
+        run_cli(self.root, "doc", "sync")
+        run_cli(self.root, "doc", "approve", "docs/specs/shop.md")
+        spec.write_text("# Shop\ntwo\n", encoding="utf-8")
+        run_cli(self.root, "doc", "sync")
+        status, _, body = self.get("/api/doc?path=docs/specs/shop.md")
+        doc = json.loads(body)
+        self.assertEqual((status, doc["latest"], doc["content"]), (200, 2, "# Shop\ntwo\n"))
+        status, _, body = self.get("/api/doc?path=docs/specs/shop.md&version=1")
+        self.assertEqual((status, json.loads(body)["content"]), (200, "# Shop\none\n"))
+        self.assertEqual(self.get("/api/doc?path=docs/specs/shop.md&version=9")[0], 404)
+        self.assertEqual(self.get("/api/doc?path=docs/specs/shop.md&version=x")[0], 404)
+        status, _, body = self.get("/api/doc-diff?path=docs/specs/shop.md")
+        self.assertEqual(status, 200)
+        self.assertIn("-one", json.loads(body)["diff"])
+        self.assertIn("+two", json.loads(body)["diff"])
+        for path in ("/api/doc?path=docs/nope.md", "/api/doc", "/api/doc-diff?path=docs/nope.md"):
+            status, _, body = self.get(path)
+            self.assertEqual(status, 404, path)
+            self.assertIn("error", json.loads(body))
 
     def test_static_and_index(self):
         # Catches: index not served at / or a missing file answered with something other than 404.
@@ -215,6 +242,33 @@ class Web(unittest.TestCase):
             code, _, err = run_cli(self.root, "web", "--no-open", "--port", port)
             self.assertEqual(code, 1, port)
             self.assertTrue(err.startswith("omi-board: "), err)
+
+    def test_serve_migrates_an_older_board(self):
+        # Catches: `web` right after an upgrade answering 503 "no such table: documents" on an unmigrated board.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
+                run_cli(root, "add", "feature", "Old")
+            made = []
+
+            def capture(*args, **kwargs):
+                made.append(make_server(*args, **kwargs))
+                return made[0]
+            make_server = web.make_server
+            with mock.patch.object(web, "make_server", capture), contextlib.redirect_stdout(io.StringIO()):
+                thread = threading.Thread(target=web.serve, args=(root, 0, False), daemon=True)
+                thread.start()
+                for _ in range(100):
+                    if made:
+                        break
+                    time.sleep(0.05)
+                port = made[0].server_address[1]
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/board", timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                finally:
+                    made[0].shutdown()
+                    thread.join(5)
 
     def test_cli_no_board(self):
         # Catches: `web` creating a board or serving an empty page instead of the standard error.

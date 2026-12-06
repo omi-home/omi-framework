@@ -94,6 +94,27 @@ class Runs(unittest.TestCase):
         self.assertEqual(argv[argv.index("--effort") + 1], "low")
         self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"][0]["profile"], "engineer-deep")
 
+    def test_dispatch_checks_design_on_the_board(self):
+        # Catches: a task built from a design the user never approved.
+        design = self.sq.root / "docs" / "design" / "users"
+        design.mkdir(parents=True)
+        (design / "list.html").write_text("<p>users</p>\n", encoding="utf-8")
+        self.board.call("link", "OMI-2", "design", "docs/design/users/list.html")
+        with self.assertRaises(SquadError) as ctx:
+            self.dispatch("OMI-2")
+        self.assertEqual(str(ctx.exception), "OMI-2: design not approved: omi_board.py doc approve docs/design/users")
+        self.assertEqual(self.board.show("OMI-2")["stage"], "ready")
+        self.assertEqual(self.fake.harness_argvs(), [])
+        self.board.call("doc", "approve", "docs/design/users")
+        self.assertEqual(self.dispatch("OMI-2"), runs.Outcome("ok", ""))
+        self.assertTrue((self.fake.runs("OMI-2") / "context" / "design" / "users" / "list.html").exists())
+
+    def test_dispatch_checks_design_once(self):
+        # Catches: a UI dispatch running the design check (doc sync + doc show) twice.
+        with mock.patch.object(runs.packet, "check_design") as check:
+            self.dispatch("OMI-2")
+        self.assertEqual(check.call_count, 1)
+
     def test_dispatch_lock_conflict_changes_nothing(self):
         self.board.lock("OMI-3")   # holds shared.go
         with self.assertRaises(SquadError) as ctx:

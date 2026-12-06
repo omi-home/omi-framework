@@ -65,6 +65,7 @@ class FakeSquad:
         shutil.copy(FIXTURES / plan, self.root / "docs" / "plans" / "p.md")
         self.board = Board(self.root, SCRIPT)
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.board.call("doc", "approve", "docs/plans/p.md")
         self.sq = config.load(self.root)
         self.calls = []          # (slot, argv) of every exec_, container paths
         self.ups, self.downs = [], []

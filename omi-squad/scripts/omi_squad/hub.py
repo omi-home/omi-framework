@@ -38,6 +38,7 @@ def _push_base(sq: Squad, repo: str) -> None:
 
 
 def init(sq: Squad, board: Board, plan_rel: str) -> dict:
+    board.require_approved("plan", plan_rel)
     docker.ensure_daemon()
     names = repos(sq)
     for repo in names:

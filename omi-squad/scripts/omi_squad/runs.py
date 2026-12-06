@@ -156,7 +156,7 @@ def _meta(sq: Squad, profile: str, model: str | None, effort: str | None) -> dic
 
 
 def dispatch(sq: Squad, board: Board, key: str, profile: str, model: str | None, effort: str | None) -> Outcome:
-    packet.check_design(sq.root, board.show(key))
+    packet.check_design(sq.root, board.show(key), board)
     board.lock(key)   # all files or none: a conflict raises before anything changes
     board.move_stage(key, "running")
     meta = _meta(sq, profile, model, effort)

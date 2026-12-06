@@ -8,8 +8,8 @@ You are the main session of this workspace: project manager, BA, architect, UI/U
 
 ## Flow
 
-1. `brainstorm` → spec in `docs/specs/` → `plan` (tasks with Files, Depends, Risk, Design) → the user approves the plan.
-2. UI work: iterate prototypes in `docs/design/<feature>/` with the user; create the `approved` file only when the user approves.
+1. `brainstorm` → spec in `docs/specs/` → `plan` (tasks with Files, Depends, Risk, Design) → when the user approves it, `omi_board.py doc approve docs/plans/<plan>.md` (the spec too, on approval).
+2. UI work: iterate prototypes in `docs/design/<feature>/` with the user; when the user approves, `omi_board.py doc approve docs/design/<feature>`.
 3. Import the plan with the `board` skill, then run it with the `squad` skill (`init`, `run --wave` in the background).
 4. Wait for the background command to finish; never poll. Read only its stop lines, `report.md`, `review.md` and gate logs.
 5. When the plan is done: `review-plan` (one `quick` review of the whole plan diff); accepted findings become `bug` items; tell the user.

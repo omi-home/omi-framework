@@ -42,11 +42,13 @@ def _design_feature(path: str) -> PurePosixPath:
     return PurePosixPath(*parts[:3])
 
 
-def check_design(root: Path, item: dict) -> None:
-    for path in design_paths(item):
-        feature = _design_feature(path)
-        if not (Path(root) / feature / "approved").exists():
-            raise SquadError(f"{item['key']}: design {feature} is not approved (no 'approved' file)")
+def check_design(root: Path, item: dict, board: Board) -> None:
+    """Each design folder of the item must be approved on the board and unchanged since."""
+    for feature in dict.fromkeys(_design_feature(path).as_posix() for path in design_paths(item)):
+        try:
+            board.require_approved("design", feature)
+        except SquadError as exc:
+            raise SquadError(f"{item['key']}: {exc}") from None
 
 
 def _copy_context(root: Path, items: list[dict], context: Path) -> list[str]:
@@ -65,7 +67,7 @@ def _copy_context(root: Path, items: list[dict], context: Path) -> list[str]:
     designs = dict.fromkeys(_design_feature(p) for item in items for p in design_paths(item))
     for feature in designs:
         dest = context / "design" / feature.name
-        shutil.copytree(Path(root) / feature, dest, ignore=shutil.ignore_patterns("approved"))
+        shutil.copytree(Path(root) / feature, dest, ignore=shutil.ignore_patterns("approved"))   # legacy marker
         copied += sorted(p for p in dest.rglob("*") if p.is_file())
     system = Path(root) / "docs" / "design" / "design-system.md"
     if designs and system.exists():
@@ -92,8 +94,7 @@ def _finding_line(f: dict) -> str:
 
 
 def build(root: Path, board: Board, key: str, branch: str) -> Path:
-    item = board.show(key)
-    check_design(root, item)
+    item = board.show(key)   # dispatch has already run check_design
     parent = board.show(item["parent"]) if item["parent"] else None
     runs = runs_dir(root, key)
     runs.mkdir(parents=True, exist_ok=True)

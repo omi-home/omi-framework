@@ -55,6 +55,18 @@ class ImportPlan(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_import_syncs_plan_spec_and_design(self):
+        # Catches: import-plan linking documents it never snapshots, or adding a version on an unchanged re-import.
+        (self.root / "docs/specs").mkdir(parents=True)
+        (self.root / "docs/specs/shop.md").write_text("# Shop\n", encoding="utf-8")
+        (self.root / "docs/design/orders").mkdir(parents=True)
+        (self.root / "docs/design/orders/list.html").write_text("<p>x</p>", encoding="utf-8")
+        out = run_cli_json(self.root, "import-plan", str(self.plan))
+        self.assertEqual(out["documents"]["added"],
+                         ["docs/plans/shop.md", "docs/specs/shop.md", "docs/design/orders"])
+        again = run_cli_json(self.root, "import-plan", str(self.plan))
+        self.assertEqual(again["documents"], {"added": [], "versioned": [], "missing": []})
+
     def test_import_creates_items_with_files_deps_risk(self):
         out = run_cli_json(self.root, "import-plan", str(FIXTURE), "--repo", "sandbox/api")
         self.assertEqual(out["feature"], "OMI-1"); self.assertEqual(out["created"], ["OMI-1", "OMI-2", "OMI-3", "OMI-4"])
