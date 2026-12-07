@@ -1,7 +1,7 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import { render as markdown } from "./markdown.js";
 import {
-  ACTIVE_STAGES, COLUMNS, agentRows, columns, diffSnapshots, elapsed, filterItems, flowSteps,
+  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, filterItems, flowSteps,
   modelLabel, money, pipelineItems, reworkSummary,
 } from "./board.js";
 
@@ -47,7 +47,8 @@ const costOf = (x) => x.cost_usd || 0;
 
 let snap = null;
 let flash = new Set();
-const collapsed = new Set();
+const choice = new Map(); // key -> collapsed, set by the chevron; unset keys follow done state
+const shown = new Map(); // key -> collapsed as last rendered
 let openKey = null;
 let docOpen = false;
 const NO_EPIC = "~no-epic";
@@ -230,17 +231,19 @@ function renderHierarchy(items) {
     <span>${c.risk === "high" ? '<span class="badge high">high</span>' : '<span class="faint">low</span>'}</span>
     <span>${c.assignee && live(c) ? `<span class="chip-slot">${esc(c.assignee)}</span>` : ""}</span>
     <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
+  const fold = (k, done) => { const v = choice.has(k) ? choice.get(k) : done(); shown.set(k, v); return v; };
   const container = (f, depth) => {
     const under = leavesUnder(f.key, kids), n = under.filter((c) => c.status === "done").length;
     const pct = under.length ? (100 * n) / under.length : 0;
-    let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${collapsed.has(f.key) ? "collapsed" : ""}" data-key="${esc(f.key)}">
+    const folded = fold(f.key, () => containerDone(f, items));
+    let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${folded ? "collapsed" : ""}" data-key="${esc(f.key)}">
       <button class="chev" data-toggle="${esc(f.key)}" aria-label="Collapse">${ICON.chev}</button>
       <span class="mono muted">${esc(f.key)}</span>
       <span class="title">${kindIcon(f.kind)}<span class="t">${titled(f)}</span></span>
       <span class="progress"><span class="bar">${bar(pct)}</span><span class="txt">${n}/${under.length}</span></span>
       <span></span><span></span><span class="muted">${f.milestone ? `${ICON.flag} ${esc(f.milestone)}` : ""}</span>
       <span class="num">${money(under.reduce((a, c) => a + costOf(c), 0))}</span></div>`;
-    if (!collapsed.has(f.key)) for (const c of kids.get(f.key) || []) html += node(c, depth + 1);
+    if (!folded) for (const c of kids.get(f.key) || []) html += node(c, depth + 1);
     return html;
   };
   const node = (x, depth) => (isLeaf(x) ? leaf(x, depth) : container(x, depth));
@@ -248,7 +251,7 @@ function renderHierarchy(items) {
   for (const e of roots.filter((x) => x.kind === "epic")) rows += node(e, 0);
   const rest = roots.filter((x) => x.kind !== "epic");
   if (rest.length) {
-    const open = !collapsed.has(NO_EPIC);
+    const open = !fold(NO_EPIC, () => rest.every((x) => isLeaf(x) ? x.status === "done" : containerDone(x, items)));
     rows += `<div class="hrow group ${open ? "" : "collapsed"}"><button class="chev" data-toggle="${NO_EPIC}" aria-label="Collapse">${ICON.chev}</button>
       <span></span><span class="title"><span class="t">No epic</span></span><span class="faint">${rest.length} items</span></div>`;
     if (open) for (const x of rest) rows += node(x, 1);
@@ -485,7 +488,7 @@ document.addEventListener("click", (e) => {
   if (t) {
     e.stopPropagation();
     const k = t.dataset.toggle;
-    collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k);
+    choice.set(k, !shown.get(k));
     return render();
   }
   if (e.target.closest("#close") || e.target.id === "scrim") return closePanel();

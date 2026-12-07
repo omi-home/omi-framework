@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -94,4 +94,16 @@ test("modelLabel", () => {
   assert.equal(modelLabel("claude-haiku-5-5-20261001[1m]"), "Haiku 5.5");
   assert.equal(modelLabel("opus"), "Opus");
   assert.equal(modelLabel("gpt-4o"), "gpt-4o");
+});
+
+test("containerDone", () => {
+  const f = it("F", { kind: "feature" });
+  const t = (k, status, o = {}) => it(k, { parent: "F", status, ...o });
+  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "done")]), true);
+  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "todo")]), false);
+  assert.equal(containerDone({ ...f, status: "done" }, [{ ...f, status: "done" }]), true);
+  assert.equal(containerDone(f, [f]), false);
+  const e = it("E", { kind: "epic" }), fr = { ...f, parent: "E" };
+  assert.equal(containerDone(e, [e, fr, t("A", "done"), t("B", "todo")]), false);
+  assert.equal(containerDone(e, [e, fr, t("A", "done")]), true);
 });

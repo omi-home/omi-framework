@@ -29,6 +29,23 @@ export function filterItems(items, { milestone = null, repo = null, kind = null,
   return items.filter((x) => keep.has(x.key));
 }
 
+const LEAF_KINDS = ["task", "bug", "chore"];
+
+// A container is done when marked done, or when it has leaves under it (any depth) and all are done.
+export function containerDone(item, items) {
+  if (item.status === "done") return true;
+  const leaves = [];
+  const walk = (key) => {
+    for (const x of items) {
+      if (x.parent !== key) continue;
+      if (LEAF_KINDS.includes(x.kind)) leaves.push(x);
+      else walk(x.key);
+    }
+  };
+  walk(item.key);
+  return leaves.length > 0 && leaves.every((x) => x.status === "done");
+}
+
 export function columns(items) {
   const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
   for (const x of items) {
