@@ -375,6 +375,8 @@ class Levels(unittest.TestCase):
     setUp, tearDown, add_account, harness_env = Runs.setUp, Runs.tearDown, Runs.add_account, Runs.harness_env
 
     def profile(self, name, level, model="sonnet", account=None, role="engineer"):
+        if name == "engineer-low":   # the default low engineer: replaced by this one
+            self.board.call("squad-config", "profile", "remove", "engineer-low")
         self.board.call("squad-config", "profile", "add", name, "--role", role, "--model", model, "--effort", "low",
                         "--level", level, *(["--account", account] if account else []))
         self.sq = config.load(self.sq.root)
@@ -562,6 +564,7 @@ class UsageLimit(unittest.TestCase):
         # Catches: a limited pinned profile stopping quota while another profile of the level can run, or the
         # session resumed on a profile with another model (it must rerun from the pushed branch).
         self.add_account("B", "tok-B", "--kind", "subscription")
+        self.board.call("squad-config", "profile", "remove", "engineer-low")
         for name, model, account in (("low-b", "sonnet", "B"), ("low-a", "haiku", "A")):
             self.board.call("squad-config", "profile", "add", name, "--role", "engineer", "--model", model,
                             "--effort", "low", "--level", "low", "--account", account)

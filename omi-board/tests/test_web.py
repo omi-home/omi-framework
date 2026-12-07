@@ -417,12 +417,15 @@ class SettingsApi(unittest.TestCase):
         self.assertNotIn("spare", [p["name"] for p in data["profiles"]])
         status, data = self.write("DELETE", "/api/settings/profile/reviewer", None)
         self.assertEqual(status, 200, data)
+        status, data = self.write("DELETE", "/api/settings/profile/reviewer-low", None)
+        self.assertEqual(status, 200, data)
         status, data = self.write("DELETE", "/api/settings/profile/reviewer-medium", None)
         self.assertEqual(status, 400, data)
         self.assertIn("at least one reviewer", data["error"])
 
     def test_profile_level_and_position_routes(self):
         # Catches: the level or the order not settable from the page, or the position route open to CSRF.
+        self.write("DELETE", "/api/settings/profile/engineer-low", None)
         status, data = self.write("POST", "/api/settings/profile", {"name": "b", "role": "engineer",
                                                                      "model": "sonnet", "effort": "low",
                                                                      "level": "low"})
@@ -435,7 +438,7 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual(status, 403)
         status, data = self.write("PUT", "/api/settings/profile/a/position", {"position": 1})
         self.assertEqual(status, 200, data)
-        self.assertEqual([(p["name"], p["position"]) for p in data["profiles"] if p["level"] == "low"],
+        self.assertEqual([(p["name"], p["position"]) for p in data["profiles"] if p["level"] == "low" and p["role"] == "engineer"],
                          [("a", 1), ("b", 2)])
         status, data = self.write("PUT", "/api/settings/profile/a/position", {"position": True})
         self.assertEqual(status, 400, data)

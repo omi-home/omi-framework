@@ -84,6 +84,7 @@ class Hub(unittest.TestCase):
 
     def test_init_refuses_a_level_without_an_engineer(self):
         # Catches: a plan starting (develop pushed) when one of its tasks has no engineer profile of its level.
+        self.board.call("squad-config", "profile", "remove", "engineer-low")
         self.board.call("edit", "OMI-2", "--level", "low")
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
