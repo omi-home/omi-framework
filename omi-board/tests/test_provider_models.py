@@ -46,6 +46,14 @@ class Fetch(unittest.TestCase):
         self.assertEqual((url, headers["authorization"], timeout),
                          ("https://revidapi.com/v1/models", f"Bearer {KEY}", 15))
 
+    def test_openai_responses_lists_data_ids(self):
+        # Catches: openai-responses treated as an unknown protocol, or given another path or header.
+        http = FakeHttp({"data": [{"id": "gpt-r"}]})
+        names = provider_models.fetch(api("openai-responses", "https://api.openai.com/v1"), KEY, opener=http)
+        self.assertEqual(names, ["gpt-r"])
+        url, headers, _ = http.calls[0]
+        self.assertEqual((url, headers["authorization"]), ("https://api.openai.com/v1/models", f"Bearer {KEY}"))
+
     def test_anthropic_x_api_key_follows_pages(self):
         # Catches: an empty base not defaulting to api.anthropic.com, or only the first page read.
         http = FakeHttp({"data": [{"id": "claude-b"}], "has_more": True, "last_id": "claude-b"},
