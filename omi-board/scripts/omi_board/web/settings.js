@@ -50,6 +50,22 @@ export function pinState(profile, accounts) {
   if (!profile.account) return "none";
   return accounts.some((a) => a.name === profile.account && !a.enabled) ? "off" : "ok";
 }
+const LEVELS = [["high", "High", "var(--st-review)"], ["medium", "Medium", "var(--accent)"], ["low", "Low", "var(--st-done)"]];
+const ROLES = ["engineer", "reviewer"];
+// Groups in the order high, medium, low (always all three); inside, engineers then reviewers by position.
+export function groupProfiles(profiles) {
+  return LEVELS.map(([level]) => {
+    const ps = profiles.filter((p) => p.level === level)
+      .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.position - b.position);
+    return { level, profiles: ps, missing: ROLES.filter((r) => !ps.some((p) => p.role === r)) };
+  });
+}
+export function costLabel(profile, accounts) {
+  const a = accounts.find((x) => x.name === profile.account);
+  if (!a || a.kind === "subscription") return "subscription";
+  const { input, output } = a.prices || {};
+  return input == null || output == null ? "price unknown" : `$${input} / $${output} per M`;
+}
 export function pinOptions(accounts, harness, harnessProtocols = HARNESS_PROTOCOLS) {
   const protocols = new Set(harnessProtocols[harness] || []);
   return [{ value: "", label: "Any subscription (failover)" },
@@ -155,11 +171,23 @@ function historyText(h) {
   return `${h.entity} ${b(h.name)} ${esc(h.field)}${h.new != null && h.field !== "secret" ? ` → ${esc(h.new)}` : " changed"}`;
 }
 
-function profileRow(p, accounts) {
-  return `<tr class="${flashName === p.name ? "flash" : ""}"><td class="name">${esc(p.name)}<small>${esc(p.harness)}</small></td><td class="muted">${esc(p.role)}</td>
+function profileRow(p, same, accounts) {
+  const i = same.indexOf(p), n = esc(p.name);
+  return `<tr class="${flashName === p.name ? "flash" : ""}">
+    <td><span class="prio"><b>${i + 1}</b><button class="icon-btn" aria-label="Move ${n} up" data-pmv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-pmv="${n}" data-d="1" ${i === same.length - 1 ? "disabled" : ""}>${ICON.down}</button></span></td>
+    <td class="name">${n}<small>${esc(p.harness)}</small></td><td class="muted">${esc(p.role)}</td>
     <td class="mono">${esc(p.model)} · ${esc(p.effort)}</td>
     <td>${p.account ? `<span class="pin">${ICON.pin}${esc(p.account)}</span>${pinState(p, accounts) === "off" ? ` <span class="chip" style="--c:${TONE.warn}" title="this profile is skipped until ${esc(p.account)} is turned on">account off</span>` : ""}` : `<span class="pin none">${ICON.any}any subscription</span>`}</td>
-    <td class="act"><button class="icon-btn" aria-label="Edit ${esc(p.name)}" data-ep="${esc(p.name)}">${ICON.edit}</button></td></tr>`;
+    <td><span class="price">${esc(costLabel(p, accounts))}</span></td>
+    <td class="act"><button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button></td></tr>`;
+}
+function profileRows(data) {
+  return groupProfiles(data.profiles).map(({ level, profiles, missing }) => {
+    const [, label, c] = LEVELS.find((l) => l[0] === level);
+    const warn = missing.length ? `<span class="warn">no ${missing.join(" or ")}: ${missing.includes("engineer") ? `plans with ${level} tasks will not start` : `high-risk ${level} tasks cannot be reviewed`}</span>` : "";
+    return `<tr class="grp"><td colspan="7"><span class="lv" style="--c:${c}"></span>${label}${warn}</td></tr>`
+      + profiles.map((p) => profileRow(p, profiles.filter((x) => x.role === p.role), data.accounts)).join("");
+  }).join("");
 }
 
 function draw() {
@@ -175,10 +203,10 @@ function draw() {
       <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Account</th><th>Kind</th><th>Quota</th><th>Status</th><th style="text-align:right">Use</th></tr></thead>
       <tbody>${data.accounts.map((a) => accountRow(a, subs, now)).join("")}</tbody></table></div>
       <p class="note">${ICON.info}<span>API accounts are used only by a profile that pins them. Unpinned runs skip subscriptions above the quota threshold; when every subscription is resting the squad stops with <span class="mono">quota</span>. Quota comes from each agent run; ⟳ asks now. Turn an account off with its <b>Use</b> switch to keep the squad away from it; it stays off until you turn it on.</span></p></section>
-    <section class="box" aria-labelledby="h-prof"><header><h2 id="h-prof">Profiles</h2><span class="sub">what each agent runs on</span>
+    <section class="box" aria-labelledby="h-prof"><header><h2 id="h-prof">Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span>
       <div class="sp"><button class="btn primary" id="add-prof">${ICON.plus}Add profile</button></div></header>
-      <div class="tw"><table><thead><tr><th>Profile</th><th>Role</th><th>Model · effort</th><th>Account</th><th></th></tr></thead>
-      <tbody>${data.profiles.map((p) => profileRow(p, data.accounts)).join("")}</tbody></table></div></section>
+      <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Profile</th><th>Role</th><th>Model · effort</th><th>Account</th><th>Cost</th><th></th></tr></thead>
+      <tbody>${profileRows(data)}</tbody></table></div></section>
   </div>
   <aside class="col"><section class="box" aria-labelledby="h-hist"><header><h2 id="h-hist">History</h2><span class="sub">last 20</span></header>
     <ul class="hist">${data.history.slice(0, 20).map((h) => `<li><span class="when">${esc(ago(h.at, now))}</span><span class="who">${esc(h.actor)}</span><div class="what">${historyText(h)}</div></li>`).join("")}</ul></section></aside></div>`;
@@ -206,6 +234,7 @@ const DIALOGS = `
   <div class="field"><label for="p-name">Name</label><input id="p-name" autocomplete="off"></div>
   <div class="field"><label for="p-role">Role</label><select id="p-role"><option>engineer</option><option>reviewer</option></select></div>
   <div class="field"><label for="p-h">Harness</label><select id="p-h"><option>claudecode</option><option disabled>dsh (phase 2)</option><option disabled>codex (phase 3)</option></select></div>
+  <div class="field"><label for="p-lv">Level</label><select id="p-lv"><option>low</option><option selected>medium</option><option>high</option></select><span class="hint">tasks of this level may run on it</span></div>
   <div class="field"><label for="p-eff">Effort</label><select id="p-eff">${["low", "medium", "high", "xhigh", "max"].map((e) => `<option>${e}</option>`).join("")}</select></div>
   <div class="field full"><label for="p-acc">Account</label><select id="p-acc"></select><span class="hint">“Any subscription” fails over between subscriptions. Pinned: waits when that account rests.</span></div>
   <div class="field full"><label for="p-model">Model</label><select id="p-model"></select><span class="hint">models on the chosen account; unpinned: models every enabled subscription has</span></div>
@@ -309,7 +338,7 @@ function fillModels(selected) {
 function openProfile(p) {
   editingProf = p || null;
   $("#dlg-prof-t").textContent = p ? `Edit ${p.name}` : "Add profile";
-  $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-eff").value = p?.effort || "medium";
+  $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-eff").value = p?.effort || "medium"; $("#p-lv").value = p?.level || "medium";
   $("#p-h").value = p?.harness || "claudecode";
   const opts = pinOptions(data.accounts, $("#p-h").value);
   const left = data.accounts.filter((a) => !opts.some((o) => o.value === a.name));
@@ -319,7 +348,7 @@ function openProfile(p) {
   $("#p-err").textContent = ""; $("#p-del").hidden = !p; $("#dlg-prof").showModal(); $("#p-name").focus();
 }
 async function saveProfile() {
-  const v = { name: $("#p-name").value.trim(), role: $("#p-role").value, harness: $("#p-h").value, model: $("#p-model").value, effort: $("#p-eff").value, account: $("#p-acc").value || null };
+  const v = { name: $("#p-name").value.trim(), role: $("#p-role").value, harness: $("#p-h").value, model: $("#p-model").value, effort: $("#p-eff").value, level: $("#p-lv").value, account: $("#p-acc").value || null };
   if (!v.name || !v.model) { $("#p-err").textContent = "Name and model are required."; return; }
   try {
     if (editingProf) {
@@ -375,7 +404,12 @@ async function onClick(e) {
     } else if (b.id === "a-fetch") await fetchModels();
     else if (b.id === "a-del") await deleteAccount();
     else if (b.id === "p-del") await deleteProfile();
-    else if (b.dataset.mv) {
+    else if (b.dataset.pmv) {
+      const p = data.profiles.find((x) => x.name === b.dataset.pmv);
+      const same = groupProfiles(data.profiles).find((g) => g.level === p.level).profiles.filter((x) => x.role === p.role);
+      await write("PUT", `/api/settings/profile/${enc(p.name)}/position`, { position: same.indexOf(p) + 1 + Number(b.dataset.d) });
+      flashName = p.name; draw();
+    } else if (b.dataset.mv) {
       const a = acc(b.dataset.mv), subs = data.accounts.filter((x) => x.kind === "subscription");
       await write("PUT", `/api/settings/account/${enc(a.name)}/priority`, { priority: subs.indexOf(a) + 1 + Number(b.dataset.d) });
       flashName = a.name; draw();

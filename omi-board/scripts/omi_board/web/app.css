@@ -455,3 +455,7 @@ dialog .prices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0; background: var(--surface-3); border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 14px; font-size: 13px; transition: all var(--fast) var(--ease); pointer-events: none; z-index: 20; }
 .toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
 .toast.bad { border-color: var(--st-blocked); color: #ffb3ad; }
+tr.grp td { background: var(--surface-2); font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); padding: 6px 12px; }
+tr.grp .lv { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 6px; }
+tr.grp .warn { text-transform: none; letter-spacing: 0; color: var(--st-progress); margin-left: 10px; }
+.price { font: 12px var(--mono); color: var(--text-faint); }

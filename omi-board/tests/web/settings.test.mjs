@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS } from "../../scripts/omi_board/web/settings.js";
+import { groupProfiles, costLabel, accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -58,4 +58,30 @@ test("pinState", () => {
   assert.equal(pinState({ account: "on" }, accts), "ok");
   assert.equal(pinState({ account: "off" }, accts), "off");
   assert.equal(pinState({ account: null }, accts), "none");
+});
+
+const prof = (o = {}) => ({ name: "p", role: "engineer", level: "medium", position: 1, account: null, ...o });
+
+test("groupProfiles orders levels and reports missing roles", () => {
+  const g = groupProfiles([
+    prof({ name: "lo", level: "low" }),
+    prof({ name: "r", role: "reviewer", level: "high" }),
+    prof({ name: "b", position: 2 }), prof({ name: "a", position: 1 }),
+    prof({ name: "rv", role: "reviewer" }),
+  ]);
+  assert.deepEqual(g.map((x) => x.level), ["high", "medium", "low"]);
+  assert.deepEqual(g[0].missing, ["engineer"]);
+  assert.deepEqual(g[1].profiles.map((p) => p.name), ["a", "b", "rv"]);
+  assert.deepEqual(g[1].missing, []);
+  assert.deepEqual(g[2].missing, ["reviewer"]);
+});
+
+test("costLabel", () => {
+  const accounts = [acct({ name: "sub" }),
+    acct({ name: "ds", kind: "api", prices: { input: 0.27, output: 1.1 } }),
+    acct({ name: "nop", kind: "api", prices: {} })];
+  assert.equal(costLabel(prof(), accounts), "subscription");
+  assert.equal(costLabel(prof({ account: "sub" }), accounts), "subscription");
+  assert.equal(costLabel(prof({ account: "ds" }), accounts), "$0.27 / $1.1 per M");
+  assert.equal(costLabel(prof({ account: "nop" }), accounts), "price unknown");
 });
