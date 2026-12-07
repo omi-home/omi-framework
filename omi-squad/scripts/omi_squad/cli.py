@@ -46,11 +46,23 @@ def _cmd_down(args, root):
 
 
 def _cmd_clean(args, root):
-    sq = config.load(root)
-    removed = docker.clean(sq, args.all)
-    kept = workspace.status(sq, Board(root))["kept"]
-    text = "\n".join(removed + [f"kept {k['key']}: {k['reason']}" for k in kept]) or "nothing to remove"
-    return {"removed": removed, "kept": kept}, text
+    """A task waiting for main with a stored session keeps the session volumes; --all removes them anyway and
+    clears those sessions, so the task's next fix or review starts fresh instead of resuming a lost one."""
+    sq, board = config.load(root), Board(root)
+    holders = [i["key"] for i in board.call("list") if i["kind"] != "feature" and pipeline._waits_for_main(sq, i)
+               and any(runs.load_state(root, i["key"])[f"{r}_session"] for r in ("engineer", "reviewer"))]
+    if args.all:   # before the volumes go: a stopped clean never leaves a session id that points nowhere
+        for key in holders:
+            state = runs.load_state(root, key)
+            state["engineer_session"] = state["reviewer_session"] = None
+            runs.save_state(root, key, state)
+        notes = [f"{key}: sessions cleared; its next fix or review starts fresh" for key in holders]
+    else:
+        notes = [f"{key}: session volumes kept (it waits for main); clean --all removes them" for key in holders]
+    removed = docker.clean(sq, args.all, keep_volumes=bool(holders) and not args.all)
+    kept = workspace.status(sq, board)["kept"]
+    text = "\n".join(removed + notes + [f"kept {k['key']}: {k['reason']}" for k in kept]) or "nothing to remove"
+    return {"removed": removed, "waiting": holders, "sessions_cleared": bool(args.all and holders), "kept": kept}, text
 
 
 def _cmd_setup(args, root):

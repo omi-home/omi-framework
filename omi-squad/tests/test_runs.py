@@ -150,6 +150,67 @@ class Runs(unittest.TestCase):
         self.assertEqual(runs.collect(self.sq, self.board, "OMI-2").kind, "infra")
         self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
 
+    def harness_stderr(self, stderr):
+        """Every harness exec_ from now on also prints `stderr` (a function of argv, or text)."""
+        inner = docker.exec_
+
+        def exec_(sq, slot, argv, **kwargs):
+            result = inner(sq, slot, argv, **kwargs)
+            if argv[0] == "claude":
+                result.stderr = stderr(argv) if callable(stderr) else stderr
+            return result
+        patch = mock.patch.object(docker, "exec_", exec_)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_no_json_keeps_harness_stderr(self):
+        # Catches: a run that died before its JSON result stopping `infra` with no hint why.
+        self.fake.agent = lambda slot, argv, cwd: ""
+        self.harness_stderr("x" * 3000 + "Error: Invalid API key")
+        outcome = self.dispatch()
+        self.assertEqual(outcome.kind, "infra")
+        self.assertIn("Invalid API key", outcome.detail)
+        run_file = json.loads(next(self.fake.runs("OMI-2").glob("run-*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(len(run_file["stderr"]), 2000)
+        self.assertTrue(run_file["stderr"].endswith("Invalid API key"))
+        self.assertIn("Invalid API key", runs.collect(self.sq, self.board, "OMI-2").detail)
+
+    def test_resume_of_a_missing_session_starts_fresh(self):
+        # Catches: `fix` stopping infra forever when the session's volume is gone (clean, a new machine).
+        self.dispatch()
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("rename x\n", encoding="utf-8")
+        works = self.fake.agent_writes({"b.go": "package a\n"}, session="s-2")
+        self.fake.agent = lambda slot, argv, cwd: "" if "--resume" in argv else works(slot, argv, cwd)
+        self.harness_stderr(lambda argv: "No conversation found with session ID: s-1" if "--resume" in argv else "")
+        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        fresh = self.fake.harness_argvs()[-1]
+        self.assertNotIn("--resume", fresh)
+        self.assertIn("/runs/OMI-2/task.md", " ".join(fresh))
+        self.assertIn("/runs/OMI-2/fix-1.md", " ".join(fresh))
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-2")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([r["outcome"] for r in rows], ["ok", "error", "ok"])
+
+    def test_resume_falls_back_only_once(self):
+        self.dispatch()
+        self.fake.agent = lambda slot, argv, cwd: ""
+        self.harness_stderr("No conversation found with session ID: s-1")
+        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "infra")
+        self.assertEqual(len(self.fake.harness_argvs()), 3)   # dispatch, resume, one fresh run
+
+    def test_resume_without_session_starts_fresh(self):
+        # Catches: `fix` after `clean --all` cleared the session stopping infra instead of starting over.
+        self.dispatch()
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["engineer_session"] = None
+        runs.save_state(self.sq.root, "OMI-2", state)
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="s-2")
+        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        self.assertNotIn("--resume", self.fake.harness_argvs()[-1])
+
     def test_missing_report_blocks(self):
         # Review Focus 5
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status=None)

@@ -202,10 +202,13 @@ def resources(sq: Squad) -> dict:
             "image_bytes": sum(int(s) for s in sizes)}
 
 
-def clean(sq: Squad, all_: bool) -> list[str]:
+def clean(sq: Squad, all_: bool, keep_volumes: bool = False) -> list[str]:
+    """`keep_volumes` when a waiting task still needs its session (the caller says which)."""
     removed = [f"container {c}" for c in _containers(sq, all_=True)]
-    removed += [f"volume {v}" for v in _lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))]
-    down(sq)
+    if not keep_volumes:
+        removed += [f"volume {v}" for v in _lines(run(["docker", "volume", "ls", "-q", "--filter",
+                                                       f"label={_label(sq)}"]))]
+    down(sq, keep_volumes=keep_volumes)
     if all_:
         images = _lines(run(["docker", "image", "ls", "--filter", f"label={_label(sq)}",
                              "--format", "{{.Repository}}:{{.Tag}}"]))

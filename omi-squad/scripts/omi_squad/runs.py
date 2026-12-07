@@ -24,6 +24,8 @@ EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None
                "gated_sha": None, "reviewed_sha": None}
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")   # datetime.weekday() order
 REST_WITHOUT_RESET = timedelta(hours=1)   # a usage-limit text without a reset time
+STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
+SESSION_GONE = "No conversation found"   # Claude Code's stderr when --resume names a session it does not have
 
 
 @dataclass
@@ -177,10 +179,11 @@ def _numbered_file(runs: Path, prefix: str, suffix: str) -> Path:
 
 
 def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: list[str], meta: dict,
-              finish: bool) -> Outcome | None:
+              finish: bool, fresh: list[str] | None = None) -> Outcome | None:
     """Claim a slot, pick the profile's account, prepare the slot, run the harness with the account's secret in
     its env, push (engineer), keep the stdout; always frees the slot. A usage limit rests the account and reruns
-    the step on the next one in the same slot (at most once per account); none left → Outcome("quota")."""
+    the step on the next one in the same slot (at most once per account); none left → Outcome("quota").
+    `fresh`: the argv to run once instead when a resume's session is gone (SESSION_GONE in stderr)."""
     item = board.show(key)
     repo = item["repo"] or ""
     workdir = f"/ws/{repo}" if repo else "/ws"
@@ -219,6 +222,11 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
                 env = claudecode.env_for(account, board.secret(account["account"]))
                 result = docker.exec_(sq, slot, argv, workdir=workdir, check=False, env=env)
                 parsed = claudecode.parse_result(result.stdout)
+                if fresh and not parsed["session_id"] and SESSION_GONE in (result.stderr or ""):
+                    _finish_row(board, key, {**run, "slot": slot, "role": role}, parsed, "error")
+                    argv, fresh, resumed = fresh, None, False
+                    tried.pop()   # the account was not used up: the fresh run may pick it again
+                    continue
                 if not parsed["ok"] and _usage_limited(board, account["account"], parsed):
                     _record_usage_limit(board, key, {**run, "slot": slot, "role": role}, parsed,
                                         _numbered_file(runs, "limited", ".json"), result.stdout)
@@ -229,8 +237,10 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
                         argv = claudecode.resume_cmd(parsed["session_id"], f"/runs/{key}/{message.name}", role)
                         resumed = True
                     continue
-                _numbered_file(runs, "run", ".json").write_text(json.dumps({"meta": {**run, "slot": slot, "role": role},
-                                                                         "stdout": result.stdout}), encoding="utf-8")
+                record = {"meta": {**run, "slot": slot, "role": role}, "stdout": result.stdout}
+                if not parsed["session_id"]:   # no JSON result: the harness stderr is the only hint why
+                    record["stderr"] = (result.stderr or "")[-STDERR_KEPT:]
+                _numbered_file(runs, "run", ".json").write_text(json.dumps(record), encoding="utf-8")
                 if finish:
                     done = job(sq, slot, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                                "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
@@ -262,15 +272,16 @@ def dispatch(sq: Squad, board: Board, key: str, profile: str, model: str | None,
 
 
 def resume(sq: Squad, board: Board, key: str, message_file: str, role: str = "engineer") -> Outcome:
-    state = load_state(sq.root, key)
-    session = state[f"{role}_session"]
-    if not session:
-        return Outcome("infra", f"{key}: no {role} session to resume")
-    last = [r for r in board.call("agent-run", "list", key)["runs"] if r["session"] == session]
-    profile = last[-1]["profile"] if last and last[-1]["profile"] in sq.profiles else role
-    argv = claudecode.resume_cmd(session, message_file, role)
-    return agent_run(sq, board, key, kind="eng" if role == "engineer" else "rev", role=role, argv=argv,
-                     meta=_meta(sq, profile, None, None), finish=role == "engineer") or collect(sq, board, key)
+    """Resume the role's session with a message file; when the session is gone (none stored, or the harness
+    cannot find it) run once fresh on the task packet plus the message file."""
+    session = load_state(sq.root, key)[f"{role}_session"]
+    last = [r for r in board.call("agent-run", "list", key)["runs"] if session and r["session"] == session]
+    meta = _meta(sq, last[-1]["profile"] if last and last[-1]["profile"] in sq.profiles else role, None, None)
+    fresh = claudecode.build_cmd(f"/runs/{key}/task.md", role, meta["model"], meta["effort"])
+    fresh[2] += f" Then read {message_file} and act on it."
+    argv = claudecode.resume_cmd(session, message_file, role) if session else fresh
+    return agent_run(sq, board, key, kind="eng" if role == "engineer" else "rev", role=role, argv=argv, meta=meta,
+                     finish=role == "engineer", fresh=fresh if session else None) or collect(sq, board, key)
 
 
 def _finish_row(board: Board, key: str, meta: dict, parsed: dict, outcome: str) -> None:
@@ -293,6 +304,8 @@ def _record_usage_limit(board: Board, key: str, meta: dict, parsed: dict, path: 
 def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
     data = json.loads(run_file.read_text(encoding="utf-8"))
     meta, parsed = data["meta"], claudecode.parse_result(data["stdout"])
+    if data.get("stderr"):
+        parsed["error"] = f"{parsed['error']}; stderr: {data['stderr']}"
     if run_file.name not in state["recorded"]:
         _finish_row(board, key, meta, parsed, "ok" if parsed["ok"] else "error")
         if parsed["session_id"]:

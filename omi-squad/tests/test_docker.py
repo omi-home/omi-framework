@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, make_root
-from omi_squad import config, docker
+from omi_squad import config, docker, runs
 from omi_squad.config import ConfigError, InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
@@ -164,6 +164,16 @@ class Docker(unittest.TestCase):
         self.assertTrue(any(c[1] == "rm" for c in fake.calls))
         self.assertFalse(any(c[1] == "volume" for c in fake.calls))
 
+    def test_clean_can_keep_volumes(self):
+        # Catches: clean deleting the session volume a waiting task's `fix` must resume.
+        h = self.sq.label
+        fake = FakeDocker({("docker", "ps"): (0, f"omi-{h}-eng-1\n"),
+                           ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\n")})
+        with mock.patch.object(docker, "run", fake):
+            removed = docker.clean(self.sq, False, keep_volumes=True)
+        self.assertEqual(removed, [f"container omi-{h}-eng-1"])
+        self.assertFalse(any(c[1:3] == ["volume", "rm"] for c in fake.calls))
+
     def test_write_file_uses_stdin(self):
         fake = FakeDocker()
         with mock.patch.object(docker, "run", fake):
@@ -218,6 +228,59 @@ class Docker(unittest.TestCase):
         self.assertIn(f"container omi-{self.sq.label}-gate", out)
         with mock.patch.object(docker, "run", FakeDocker()):
             self.assertEqual(run_cli(self.root, "down")[0], 0)
+
+
+class CleanWaiting(unittest.TestCase):
+    """`clean` and a task that waits for main with a stored session (OMI-68)."""
+
+    def setUp(self):
+        from fake_squad import FakeSquad
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
+        self.board, self.sq = self.fake.board, self.fake.sq
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer", None, None)
+        self.board.move_status("OMI-2", "blocked")
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["reviewer_session"] = "r-1"
+        runs.save_state(self.sq.root, "OMI-2", state)
+        h = self.sq.label
+        self.docker = FakeDocker({("docker", "ps"): (0, f"omi-{h}-eng-1\n"),
+                                  ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\n")})
+
+    def tearDown(self):
+        self.fake.__exit__(None, None, None)
+        self._tmp.cleanup()
+
+    def clean(self, *flags):
+        from helpers import run_cli
+        with mock.patch.object(docker, "run", self.docker), mock.patch.object(docker, "down", DOWN):
+            return run_cli(self.sq.root, "clean", *flags)
+
+    def test_clean_keeps_volumes_of_a_waiting_task(self):
+        code, out, err = self.clean()
+        self.assertEqual(code, 0, err)
+        self.assertFalse(any(c[1:3] == ["volume", "rm"] for c in self.docker.calls))
+        self.assertIn("OMI-2", out)
+        self.assertIn("session volumes kept", out)
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
+
+    def test_clean_all_clears_the_sessions_and_says_so(self):
+        code, out, err = self.clean("--all")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(any(c[1:3] == ["volume", "rm"] for c in self.docker.calls))
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertEqual((state["engineer_session"], state["reviewer_session"]), (None, None))
+        self.assertIn("OMI-2", out)
+        self.assertIn("sessions cleared", out)
+
+    def test_clean_without_waiting_task_removes_volumes(self):
+        self.board.move_status("OMI-2", "todo")
+        code, out, err = self.clean()
+        self.assertEqual(code, 0, err)
+        self.assertTrue(any(c[1:3] == ["volume", "rm"] for c in self.docker.calls))
+
+
+DOWN = docker.down   # the real one: FakeSquad replaces it
 
 
 if __name__ == "__main__":
