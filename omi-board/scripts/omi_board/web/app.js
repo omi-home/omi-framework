@@ -4,6 +4,7 @@ import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, filterItems, findingCounts, findingRows, flowSteps,
   modelLabel, money, pipelineItems, reworkSummary,
 } from "./board.js";
+import { showSettings } from "./settings.js";
 
 const ICON = {
   epic: '<svg class="i" viewBox="0 0 24 24"><path d="m3 20 6.5-11 4 6.5 2.5-4 5 8.5z"/><path d="M9.5 9V3l4 2-4 2"/></svg>',
@@ -20,6 +21,7 @@ const ICON = {
   close: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   hier: '<svg class="i" viewBox="0 0 24 24"><path d="M4 5h8M8 12h12M8 19h12M4 5v14"/></svg>',
   doc: '<svg class="i" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
+  gear: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
   kanban: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>',
 };
 const STEP_ICON = {
@@ -56,7 +58,7 @@ const NO_EPIC = "~no-epic";
 // ---------- state in location.hash ----------
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  const view = ["hierarchy", "docs", "findings"].includes(p.get("view")) ? p.get("view") : "kanban";
+  const view = ["hierarchy", "docs", "findings", "settings"].includes(p.get("view")) ? p.get("view") : "kanban";
   return { view, doc: p.get("doc") || null, ver: p.get("ver") || null, diff: p.get("diff") === "1",
     dkind: p.get("dkind") || null, dstatus: p.get("dstatus") || null, frepo: p.get("frepo") || null, fsev: p.get("fsev") || null, milestone: p.get("milestone") || null,
     repo: p.get("repo") || null, kind: p.get("kind") || null, text: p.get("q") || "" };
@@ -101,6 +103,7 @@ function chrome() {
       <a class="tab" data-view="kanban" href="#">${ICON.kanban}Kanban <kbd>1</kbd></a>
       <a class="tab" data-view="hierarchy" href="#view=hierarchy">${ICON.hier}Hierarchy <kbd>2</kbd></a>
       <a class="tab" data-view="docs" href="#view=docs">${ICON.doc}Docs <kbd>3</kbd></a>
+      <a class="tab" data-view="settings" href="#view=settings">${ICON.gear}Settings <kbd>4</kbd></a>
       <a class="tab" data-view="findings" href="#view=findings">${ICON.flag}Findings <kbd>5</kbd> <span class="badge" id="findings-count"></span></a>
     </nav>
     <div class="filters">
@@ -417,7 +420,8 @@ async function refreshPanel() {
 function render() {
   if (!snap) return;
   const reduce = reduceMotion();
-  document.body.classList.toggle("v-docs", state.view === "docs" || state.view === "findings");
+  document.body.classList.toggle("v-docs", state.view === "docs" || state.view === "findings" || state.view === "settings");
+  document.body.classList.toggle("v-settings", state.view === "settings");
   const n = findingCounts(snap.findings || []).open;
   $("#findings-count").textContent = n || "";
   const items = filterItems(snap.items, state);
@@ -434,7 +438,7 @@ function render() {
   $("#project").textContent = snap.project ? `/ ${snap.project}` : "";
   for (const t of document.querySelectorAll(".tab")) (t.dataset.view === state.view ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current"));
   fillFilters(snap.items);
-  ({ kanban: renderKanban, hierarchy: renderHierarchy, docs: renderDocs, findings: renderFindings })[state.view](items);
+  ({ kanban: renderKanban, hierarchy: renderHierarchy, docs: renderDocs, findings: renderFindings, settings: () => showSettings($("#content"), false) })[state.view](items);
   if (state.view === "docs") { if (state.doc) refreshDoc(); else if (docOpen) closePanel(); }
   else if (docOpen) closePanel();
   renderStrip();
@@ -465,6 +469,7 @@ function onBoard(next) {
   const fresh = known ? next.events.filter((e) => !known.has(`${e.key}|${e.at}|${e.field}|${e.new}`)).length : 0;
   snap = next;
   render();
+  if (state.view === "settings") showSettings($("#content"), true);
   renderEvents(fresh);
   if (openKey) refreshPanel();
 }
@@ -533,6 +538,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "1") setState({ view: "kanban" });
   else if (e.key === "2") setState({ view: "hierarchy" });
   else if (e.key === "3") setState({ view: "docs" });
+  else if (e.key === "4") setState({ view: "settings" });
   else if (e.key === "5") setState({ view: "findings" });
   else if (e.key === "Enter" && e.target.dataset?.doc) setState({ doc: e.target.dataset.doc, ver: null, diff: false });
   else if (e.key === "Enter" && e.target.dataset?.key) openPanel(e.target.dataset.key);
