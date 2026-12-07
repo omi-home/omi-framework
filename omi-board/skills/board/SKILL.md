@@ -52,7 +52,19 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   `<omi-board> edit OMI-12 --milestone v0.2.0`; `<omi-board> milestone list` shows open/done counts.
 - **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label
   OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.
-- **Squad settings, accounts, profiles:** `<omi-board> squad-config show|set|account|profile|pick|import-setting`; a secret only by stdin (`--secret -`), never on the command line. `import-setting`: Run it only once omi-squad reads its config from the board.
+- **Squad settings:** see "Squad settings" below.
+
+## Squad settings
+
+Settings, accounts and profiles live on the board, not in files: `<omi-board> squad-config show` (or
+the web Settings tab) lists them; secrets are never shown.
+
+- `squad-config account probe <name>` refreshes a subscription's quota (one 1-token request).
+- When a subscription runs out, turn it off by hand: `squad-config account edit <name> --disable`,
+  and `--enable` when it is back.
+- A secret only by stdin: `--secret -` on `account add|edit`, never on the command line.
+- `squad-config account models <name> --fetch` prints the provider's model names (saves nothing).
+- `import-setting`: run it only once omi-squad reads its config from the board.
 
 ## Findings to fix later
 
