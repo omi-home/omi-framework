@@ -28,7 +28,9 @@ def _checkout(repo, branch: str) -> None:
 def scope(args) -> dict:
     git(args.repo, "fetch", "-q", "--prune", "origin")
     changed = lines(git(args.repo, "diff", "--name-only", f"origin/{args.base}...origin/{args.branch}"))
-    outside = [path for path in changed if path not in set(args.files or [])]
+    allowed = args.files or []
+    outside = [path for path in changed
+               if not any(path == a or (a.endswith("/") and path.startswith(a)) for a in allowed)]
     return {"ok": not outside, "outside": outside}
 
 

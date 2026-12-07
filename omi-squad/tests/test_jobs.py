@@ -25,6 +25,7 @@ def job(name, *args, env=None):
 
 def commit(repo, files, message):
     for name, text in files.items():
+        (Path(repo) / name).parent.mkdir(parents=True, exist_ok=True)
         (Path(repo) / name).write_text(text, encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", message)
@@ -113,6 +114,13 @@ class Jobs(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(data, {"ok": False, "outside": ["b.txt"]})
         _, ok = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt", "b.txt")
+        self.assertTrue(ok["ok"])
+
+    def test_scope_folder_entry(self):
+        self.task_commit("OMI-1", {"a/fixtures/x.jsonl": "1\n", "a/other.py": "2\n"})
+        _, data = self.gate("scope", "--branch", "task/OMI-1", "--files", "a/fixtures/")
+        self.assertEqual(data, {"ok": False, "outside": ["a/other.py"]})
+        _, ok = self.gate("scope", "--branch", "task/OMI-1", "--files", "a/fixtures/", "a/other.py")
         self.assertTrue(ok["ok"])
 
     def test_rebase_noop_and_linear(self):
