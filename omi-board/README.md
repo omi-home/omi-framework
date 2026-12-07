@@ -28,7 +28,7 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 | `add <kind> <title> [--body \| --body-file PATH] [--priority --risk --level --repo --parent]` | new item; kind `epic` (Epic), `feature` (FR), `nfr` (NFR), `change` (CR), `task`, `bug`, `chore`; priority `p0`–`p3` (default `p2`), risk `low\|high`, level `low\|medium\|high`. No body stores the kind's template; a body missing a required `## ` section is refused. An epic has no parent and holds only FR/NFR/CR |
 | `template <kind>` | print the kind's body template (`## ` sections; `(optional)` ones may be left out) |
 | `show <KEY>` / `list [--status --stage --kind --assignee --milestone --label --repo]` | read items; titles print with their type tag, `[FR] Login` (JSON keeps the bare title) |
-| `edit <KEY> [--title --body --priority --risk --estimate --repo --parent --milestone]` | change fields; `none` clears risk, repo, parent, milestone |
+| `edit <KEY> [--title --body --priority --risk --level --estimate --repo --parent --milestone]` | change fields; `none` clears risk, level, repo, parent, milestone |
 | `move <KEY> (--status S \| --stage S)` | a stage sets its status: `ready`→`todo`, `running`/`fixing`→`in_progress`, `gate`/`review`/`merging`→`in_review`, `done`→`done`; `blocked` keeps the stage |
 | `assign <KEY> <who>` / `history <KEY>` | assignee; field-by-field history |
 | `label <KEY> <label> [--remove]` / `link <KEY> <spec\|plan\|design\|branch\|pr> <target>` / `depend <KEY> <ON_KEY> [--remove]` | relations; dependency cycles are refused |
