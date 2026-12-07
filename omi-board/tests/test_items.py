@@ -33,6 +33,16 @@ class Items(unittest.TestCase):
         self.assertIn(("stage", None, "gate", "squad"), fields)
         self.assertIn(("status", "todo", "in_review", "squad"), fields)
 
+    def test_waiting_stage_keeps_status_and_records_history(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "merging")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--stage", "waiting", "--actor", "squad")[0], 0)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["stage"], item["status"]), ("waiting", "in_review"))
+        fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("stage", "merging", "waiting", "squad"), fields)
+        self.assertEqual([f for f in fields if f[0] == "status" and f[3] == "squad"], [])
+
     def test_blocked_keeps_stage(self):
         run_cli(self.root, "add", "task", "T")
         run_cli(self.root, "move", "OMI-1", "--stage", "running")

@@ -11,12 +11,13 @@ KINDS = ("epic", "feature", "nfr", "change", "task", "bug", "chore")
 KIND_TAG = {"epic": "Epic", "feature": "FR", "nfr": "NFR", "change": "CR", "task": "Task", "bug": "Bug", "chore": "Chore"}
 EPIC_CHILD_KINDS = ("feature", "nfr", "change")
 STATUSES = ("todo", "in_progress", "in_review", "done", "blocked")
-STAGES = ("ready", "running", "gate", "review", "merging", "done", "fixing")
+STAGES = ("ready", "running", "gate", "review", "merging", "done", "fixing", "waiting")
 PRIORITIES = ("p0", "p1", "p2", "p3")
 RISKS = ("low", "high")
 LEVELS = ("low", "medium", "high")
 STAGE_STATUS = {"ready": "todo", "running": "in_progress", "fixing": "in_progress", "gate": "in_review",
                 "review": "in_review", "merging": "in_review", "done": "done"}
+# `waiting` is not in STAGE_STATUS: moving there keeps the item's status.
 
 # CLI field name -> (column, allowed values or None for free text). parent/milestone hold keys/names, resolved below.
 _FIELDS = {
@@ -135,7 +136,8 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
     item = get_item(conn, key)
     if fields.get("stage") is not None and "status" not in fields:
         check_value("stage", fields["stage"], STAGES)
-        fields["status"] = STAGE_STATUS[fields["stage"]]
+        if fields["stage"] in STAGE_STATUS:
+            fields["status"] = STAGE_STATUS[fields["stage"]]
     changes, shown = {}, []
     for name, value in fields.items():
         if name not in _FIELDS:

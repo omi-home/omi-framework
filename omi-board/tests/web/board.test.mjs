@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -123,4 +123,14 @@ test("findingRows orders risk, nit, q, unknown last; oldest first; filters", () 
 test("findingCounts", () => {
   assert.deepEqual(findingCounts([fd("A"), fd("B", { status: "planned" }), fd("C")]), { open: 2, planned: 1 });
   assert.deepEqual(findingCounts([]), { open: 0, planned: 0 });
+});
+
+test("isWaiting and the waiting pill", () => {
+  assert.equal(isWaiting(it("A", { stage: "waiting", status: "in_review" })), true);
+  assert.equal(isWaiting(it("B", { stage: "merging" })), false);
+  assert.equal(isWaiting(it("C")), false);
+  const now = Date.parse("2026-12-07T10:30:00Z");
+  assert.equal(waitingLabel(it("A", { stage: "waiting", stage_since: "2026-12-07T10:00:00Z" }), now), "waiting for main · 30m");
+  assert.equal(waitingLabel(it("A", { stage: "waiting" }), now), "waiting for main");
+  assert.equal(agentRows([it("A", { stage: "waiting", status: "in_review" })]).length, 0);
 });

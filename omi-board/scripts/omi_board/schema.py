@@ -4,6 +4,40 @@ import sqlite3
 _NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
 _STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NULL DEFAULT {_NOW}"
 
+# items rebuilt with `waiting` in the stage CHECK (SQLite cannot widen a CHECK) and the level column last, as
+# ALTER TABLE ADD COLUMN placed it. Used by migration 4 and by _widen_stage for a dev board that applied a draft of it.
+_ITEMS_REBUILD = f"""
+CREATE TABLE items_new (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('epic','feature','nfr','change','task','bug','chore')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','in_progress','in_review','done','blocked')),
+    stage TEXT CHECK (stage IN ('ready','running','gate','review','merging','done','fixing','waiting')),
+    priority TEXT NOT NULL DEFAULT 'p2' CHECK (priority IN ('p0','p1','p2','p3')),
+    assignee TEXT,
+    risk TEXT CHECK (risk IN ('low','high')),
+    estimate TEXT,
+    repo_path TEXT,
+    parent_item_id INTEGER REFERENCES items(id),
+    milestone_id INTEGER REFERENCES milestones(id),
+    plan_path TEXT,
+    plan_task_number INTEGER,
+    {_STAMPS},
+    level TEXT CHECK (level IN ('low','medium','high')),
+    UNIQUE (project_id, number),
+    UNIQUE (plan_path, plan_task_number)
+);
+INSERT INTO items_new SELECT *{{fill}} FROM items;
+DROP TABLE items;
+ALTER TABLE items_new RENAME TO items;
+CREATE INDEX items_parent_item_id ON items(parent_item_id);
+CREATE INDEX items_milestone_id ON items(milestone_id);
+"""
+
 MIGRATIONS: list[str] = [
     f"""
 CREATE TABLE schema_version (
@@ -211,7 +245,7 @@ CREATE TABLE document_versions (
     # used (a name kept as history, not a foreign key: accounts may be deleted). Cross-field rules (base URL, priority,
     # pins, profile positions) live in squad_config. Each profile has a level and a position inside its role + level
     # (1 = tried first). Also each item's level (set by the plan; NULL falls back by risk) and the skills
-    # each run used (JSON object: skill name -> count).
+    # each run used (JSON object: skill name -> count). items is rebuilt to add level and the stage `waiting`.
     f"""
 CREATE TABLE squad_settings (
     id INTEGER PRIMARY KEY,
@@ -284,9 +318,8 @@ CREATE TABLE settings_events (
     {_STAMPS}
 );
 ALTER TABLE agent_runs ADD COLUMN account TEXT;
-ALTER TABLE items ADD COLUMN level TEXT CHECK (level IN ('low','medium','high'));
 ALTER TABLE agent_runs ADD COLUMN skills TEXT;
-""",
+""" + _ITEMS_REBUILD.format(fill=", NULL"),
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
@@ -327,14 +360,12 @@ def migrate(conn) -> list[int]:
 
     Foreign keys are off while a migration runs (a table rebuild drops a referenced table; the pragma is a no-op
     inside a transaction) and `PRAGMA foreign_key_check` must be empty before its COMMIT."""
-    if len(_applied(conn)) == len(MIGRATIONS):
-        _add_late_columns(conn)
-        return []
     fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
     conn.execute("PRAGMA foreign_keys=OFF")
     try:
-        done = _migrate(conn)
+        done = _migrate(conn) if len(_applied(conn)) < len(MIGRATIONS) else []
         _add_late_columns(conn)
+        _widen_stage(conn)
         return done
     finally:
         conn.execute(f"PRAGMA foreign_keys={'ON' if fk_on else 'OFF'}")
@@ -356,6 +387,27 @@ def _add_late_columns(conn) -> None:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
             if fill:
                 conn.execute(fill)
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _widen_stage(conn) -> None:
+    """A dev board that applied a draft of migration 4 has a stage CHECK without `waiting`: rebuild items."""
+    def old():
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='items'").fetchone()
+        return 4 in _applied(conn) and sql is not None and "'waiting'" not in sql[0]
+    if not old():
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if old():   # asked again under the lock
+            for stmt in _statements(_ITEMS_REBUILD.format(fill="")):
+                conn.execute(stmt)
+            broken = conn.execute("PRAGMA foreign_key_check").fetchone()
+            if broken:
+                raise sqlite3.IntegrityError(f"items rebuild breaks a foreign key: {tuple(broken)}")
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

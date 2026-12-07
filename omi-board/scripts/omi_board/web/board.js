@@ -63,6 +63,14 @@ export function pipelineItems(items) {
     .map(({ x }) => x);
 }
 
+export const isWaiting = (item) => item.stage === "waiting";
+
+// The text of the amber pill: an item stopped where main must act, with the time since it stopped.
+export function waitingLabel(item, nowMs) {
+  const t = elapsed(item.stage_since, nowMs);
+  return t ? `waiting for main · ${t}` : "waiting for main";
+}
+
 export function modelLabel(model) {
   const m = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d+)?(?:\[[^\]]*\])?$/.exec(model || "");
   if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}`;

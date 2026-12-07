@@ -130,6 +130,28 @@ class Store(unittest.TestCase):
                          {"projects", "document_versions", "documents"})
         conn.close()
 
+    def test_upgraded_board_accepts_stage_waiting(self):
+        # Catches: the stage CHECK of an upgraded or draft-4 board refusing `waiting`.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:3]):
+            run_cli(root, "add", "task", "T")
+        self.assertEqual(run_cli(root, "move", "OMI-1", "--stage", "waiting")[0], 0)
+        conn = open_board(root)
+        self.assertEqual(conn.execute("SELECT stage FROM items").fetchone()[0], "waiting")
+        conn.execute("UPDATE items SET stage = NULL")
+        # a board that applied a draft of migration 4 (stage CHECK without `waiting`)
+        conn.execute("PRAGMA foreign_keys=OFF")
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='items'").fetchone()[0]
+        conn.execute(re.sub(r'TABLE "?items"?', "TABLE items_new", sql, count=1).replace(",'waiting'", ""))
+        conn.execute("INSERT INTO items_new SELECT * FROM items")
+        conn.execute("DROP TABLE items")
+        conn.execute("ALTER TABLE items_new RENAME TO items")
+        conn.close()
+        conn = open_board(root)
+        self.assertIn("'waiting'", conn.execute("SELECT sql FROM sqlite_master WHERE name='items'").fetchone()[0])
+        conn.close()
+        self.assertEqual(run_cli(root, "move", "OMI-1", "--stage", "waiting")[0], 0)
+
     def test_migration_4_from_0_3_1_board(self):
         # Catches: the squad settings migration losing items, runs or documents of a board created by omi-board 0.3.1.
         root = make_root(self.tmp)

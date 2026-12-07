@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, filterItems, findingCounts, findingRows, flowSteps,
-  modelLabel, money, pipelineItems, reworkSummary,
+  isWaiting, modelLabel, money, pipelineItems, reworkSummary,
 } from "./board.js";
 import { showSettings } from "./settings.js";
 
@@ -88,7 +88,10 @@ function setState(patch) {
 const kindIcon = (k) => `<span class="kind ${k}" title="${esc(k)}">${ICON[k] || ICON.task}</span>`;
 const tag = (k) => `<span class="ktag ${esc(k)}">${esc(KIND_TAG[k] || k)}</span>`;
 const titled = (x) => `${tag(x.kind)}${esc(x.title)}`;
-function pill(x) {
+function pill(x, since = x.stage_since) {
+  if (isWaiting(x)) {
+    return `<span class="pill s-waiting"><span class="d"></span>waiting for main${since ? ` · <span data-since="${esc(since)}">${clock(since)}</span>` : ""}</span>`;
+  }
   const label = STATUS_LABEL[x.status] + (x.stage && x.stage !== "done" && x.stage !== "ready" ? " · " + x.stage : "");
   return `<span class="pill s-${x.status} ${ACTIVE_STAGES.includes(x.stage) ? "active" : ""}"><span class="d"></span>${esc(label)}</span>`;
 }
@@ -181,6 +184,7 @@ function renderStrip() {
         <div class="t">${titled(x)}</div>${parent ? `<div class="faint" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(parent.title)}</div>` : ""}</div>
       ${flow(x)}</div>`;
   }).join("");
+  const waiting = tasks.filter(isWaiting).map((x) => `<span class="chip"><b class="mono">${esc(x.key)}</b> ${pill(x)}</span>`).join("");
   const rows = agentRows(tasks);
   const slots = [...new Set(["eng-1", "eng-2", "rev-1", "gate", ...rows.map((r) => r.agent)])];
   const agents = slots.map((a) => {
@@ -197,6 +201,7 @@ function renderStrip() {
       <span class="faint">queue ${q.length ? q.map(esc).join(", ") : "—"}</span>
       <span class="faint">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</span>
       <span class="progress mini"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span></div>
+      ${waiting ? `<div class="waiting">${waiting}</div>` : ""}
       ${pipes ? `<div class="pipelist">${pipes}</div>` : '<div class="idle">Squad is idle</div>'}</div>`;
 }
 
@@ -401,7 +406,7 @@ async function refreshPanel() {
     <header><div class="k">${kindIcon(d.kind)}<span class="mono">${esc(d.key)}</span>${d.parent ? `<span class="faint">in ${esc(d.parent)}</span>` : ""}
       <button class="close" id="close" aria-label="Close">${ICON.close}</button></div>
       <h3>${titled(d)}</h3>
-      <div class="tags">${pill(d)}${d.risk === "high" ? '<span class="badge high">high risk</span>' : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
+      <div class="tags">${pill(d, item.stage_since)}${d.risk === "high" ? '<span class="badge high">high risk</span>' : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
     <div class="scroll">
       <section><dl class="kv">${kv("Milestone", esc(d.milestone || "—"))}${kv("Repo", `<span class="mono">${esc(d.repo || "—")}</span>`)}
         ${kv("In stage for", `<span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since) || "—"}</span>`)}${kv("Cost", money(d.totals?.cost_usd))}
