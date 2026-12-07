@@ -106,12 +106,27 @@ def _cmd_collect(args, root):
     return _outcome_out(args.key, outcome.kind, outcome.detail)
 
 
-def _stops_out(stops):
-    """One line per stop; exit 3 if any infrastructure stop, else 10 if main must decide, else 0."""
+def _stop_line(s):
+    return f"{s.key} {s.kind}" + (f": {s.detail}" if s.detail else "")
+
+
+def _print_stop(stop):
+    print(_stop_line(stop), flush=True)
+
+
+def _stops_out(stops, streamed=False):
+    """One line per stop (none when already streamed); exit 3 if any infrastructure stop, else 10 if main must
+    decide, else 0."""
     data = [{"key": s.key, "kind": s.kind, "detail": s.detail} for s in stops]
-    text = "\n".join(f"{s.key} {s.kind}" + (f": {s.detail}" if s.detail else "") for s in stops)
+    text = "" if streamed and stops else "\n".join(_stop_line(s) for s in stops)
     code = 3 if any(s.kind == "infra" for s in stops) else EXIT_NEEDS_MAIN if any(map(pipeline.needs_main, stops)) else 0
-    return data, text or "(nothing to run)", code
+    return data, text if text or stops else "(nothing to run)", code
+
+
+def _run_out(args, run, *a, **kw):
+    """Run pipelines; without --json each stop line is printed (and flushed) the moment its task stops."""
+    streamed = not args.json
+    return _stops_out(run(*a, on_stop=_print_stop if streamed else None, **kw), streamed)
 
 
 def _cmd_run(args, root):
@@ -126,7 +141,7 @@ def _cmd_run(args, root):
         raise SquadError(f"unknown profile '{args.profile}'; known: {', '.join(sq.profiles)}")
     if not keys:
         return [], "(nothing ready)", 0
-    return _stops_out(pipeline.run(sq, board, keys, profile=args.profile, model=args.model, effort=args.effort))
+    return _run_out(args, pipeline.run, sq, board, keys, profile=args.profile, model=args.model, effort=args.effort)
 
 
 def _cmd_fix(args, root):
@@ -144,7 +159,8 @@ def _cmd_fix(args, root):
         target = folder / f"fix-{n}.md"
         shutil.copy2(source, target)
         source = target
-    return _stops_out(pipeline.run(sq, board, [args.key], start="fix", message_file=f"/runs/{args.key}/{source.name}"))
+    return _run_out(args, pipeline.run, sq, board, [args.key], start="fix",
+                    message_file=f"/runs/{args.key}/{source.name}")
 
 
 def _cmd_review_plan(args, root):

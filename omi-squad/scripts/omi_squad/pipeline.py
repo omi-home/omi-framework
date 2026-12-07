@@ -410,11 +410,21 @@ def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
     return stop
 
 
-def run(sq: Squad, board: Board, keys: list[str], **opts) -> list[Stop]:
-    """One pipeline per key in parallel; returns when every one has stopped. Then sync and down if idle."""
+def run(sq: Squad, board: Board, keys: list[str], on_stop=None, **opts) -> list[Stop]:
+    """One pipeline per key in parallel; returns when every one has stopped. Then sync and down if idle.
+    `on_stop(stop)` is called from the task's thread the moment it stops, one call at a time."""
     docker.up(sq)
     stops: dict[str, Stop] = {}
-    threads = [threading.Thread(target=lambda k=k: stops.__setitem__(k, _safe(sq, board, k, opts))) for k in keys]
+    lock = threading.Lock()
+
+    def work(key):
+        stop = _safe(sq, board, key, opts)
+        with lock:
+            stops[key] = stop
+            if on_stop:
+                on_stop(stop)
+
+    threads = [threading.Thread(target=work, args=(k,)) for k in keys]
     for t in threads:
         t.start()
     for t in threads:
