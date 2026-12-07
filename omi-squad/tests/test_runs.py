@@ -1,14 +1,11 @@
 """dispatch, resume and collect against the fake Docker: real git jobs, scripted agent, real board."""
 import json
-import os
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_squad import SCRIPT, FakeSquad
+from fake_squad import FakeSquad, add_account
 from helpers import git
 from omi_squad import config, docker, runs
 from omi_squad.config import InfraError, SquadError
@@ -46,7 +43,6 @@ class Runs(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
         self.board, self.sq = self.fake.board, self.fake.sq
-        self.add_account("A", "tok-A", "--kind", "subscription")
         self.envs = []   # (argv, env) of every exec_
         fake_exec = docker.exec_
 
@@ -62,11 +58,7 @@ class Runs(unittest.TestCase):
         self._tmp.cleanup()
 
     def add_account(self, name, secret, *flags):
-        """`squad-config account add` with the secret on stdin, as a user would."""
-        result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.sq.root), "squad-config", "account",
-                                 "add", name, *flags, "--secret", "-", "--json"], input=secret, capture_output=True,
-                                text=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-        self.assertEqual(result.returncode, 0, result.stderr)
+        add_account(self.sq.root, name, secret, *flags)
 
     def harness_env(self):
         return [env for argv, env in self.envs if argv[0] == "claude"][-1]

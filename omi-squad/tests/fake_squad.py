@@ -37,6 +37,15 @@ def key_of(argv) -> str:
     return re.search(r"/runs/([^/\s]+)/", " ".join(argv)).group(1)
 
 
+def add_account(root, name, secret, *flags):
+    """`squad-config account add` with the secret on stdin, as a user would."""
+    result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), "squad-config", "account", "add", name,
+                             *flags, "--secret", "-", "--json"], input=secret, capture_output=True, text=True,
+                            encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    if result.returncode != 0:
+        raise AssertionError(result.stderr)
+
+
 def result_json(session="s-1", ok=True, cost=0.055):
     data = json.loads((FIXTURES / "claude-ok.json").read_text(encoding="utf-8"))
     data.update(session_id=session, total_cost_usd=cost, is_error=not ok, subtype="success" if ok else "error_during")
@@ -64,6 +73,7 @@ class FakeSquad:
         self.board = Board(self.root, SCRIPT)
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("doc", "approve", "docs/plans/p.md")
+        add_account(self.root, "A", "tok-A", "--kind", "subscription")   # every run picks an account
         for name, value in (squad or {}).items():   # squad settings live on the board: {"maxAttempts": 2}
             self.board.call("squad-config", "set", re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower(), value)
         self.sq = config.load(self.root)
@@ -112,7 +122,7 @@ class FakeSquad:
         return " ".join(words)
 
     # ---- fake docker ----
-    def exec_(self, sq, slot, argv, *, workdir="/ws", timeout=None, check=True):
+    def exec_(self, sq, slot, argv, *, workdir="/ws", timeout=None, check=True, env=None):
         self.calls.append((slot, list(argv)))
         cwd = Path(self.host_path(slot, workdir))
         cwd.mkdir(parents=True, exist_ok=True)

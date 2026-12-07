@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fake_squad import add_account
 from helpers import PLUGIN, git, make_repo, make_root, run_cli
 from omi_squad import config, docker, hub
 from omi_squad.board import Board
@@ -27,6 +28,7 @@ class Hub(unittest.TestCase):
         shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
         self.board.call("doc", "approve", "docs/plans/p.md")
+        add_account(self.root, "A", "tok-A", "--kind", "subscription")   # init picks an engineer account
         self._daemon = mock.patch.object(docker, "ensure_daemon")
         self._daemon.start()
 
