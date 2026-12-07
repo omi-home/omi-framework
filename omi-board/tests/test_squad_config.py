@@ -11,6 +11,7 @@ NOW = "2026-12-07T10:00:00Z"
 PAST = "2026-12-07T09:00:00Z"
 LATER = "2026-12-07T12:00:00Z"
 LATEST = "2026-12-07T15:00:00Z"
+LATER_STORED = "2026-12-07T12:00:00.000Z"   # the board stamp format
 SECRET = "sk-abc12345"
 
 
@@ -165,8 +166,22 @@ class SquadConfig(unittest.TestCase):
                           "effort": "medium", "kind": "subscription"})
         self.do(sc.rest_account, "A", LATEST, "limit", "t")
         self.do(sc.rest_account, "B", LATER, "limit", "t")
-        with self.assertRaisesRegex(BoardError, f"quota: every subscription resting until {LATER}"):
+        with self.assertRaisesRegex(BoardError, f"quota: every subscription resting until {LATER_STORED}"):
             sc.pick(self.conn, "engineer", NOW)
+
+    def test_rest_until_normalised(self):
+        # Catches: "+00:00" or fractional-second times compared as text against a "Z" now giving the wrong order.
+        self.sub("A"); self.sub("B")
+        self.do(sc.rest_account, "A", "2026-12-07T14:00:00+02:00", "limit", "t")   # 12:00 UTC
+        self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["resting_until"], LATER_STORED)
+        self.do(sc.rest_account, "A", "2026-12-07T10:00:00.500Z", "limit", "t")
+        self.assertEqual(sc.pick(self.conn, "engineer", "2026-12-07T10:00:00Z")["account"], "B")   # still resting
+        self.assertEqual(sc.pick(self.conn, "engineer", "2026-12-07T10:00:00.600+00:00")["account"], "A")
+        for bad in ("2026-12-07T12:00:00", "tomorrow"):
+            with self.assertRaisesRegex(BoardError, "time"):
+                self.do(sc.rest_account, "A", bad, "limit", "t")
+        self.do(sc.rest_account, "A", None, None, "t")   # clears
+        self.assertIsNone(sc.show(self.conn, NOW)["accounts"][0]["resting_until"])
 
     def test_pick_threshold(self):
         self.sub("A"); self.sub("B")
@@ -190,7 +205,7 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual((picked["account"], picked["protocol"], picked["auth_header"], picked["base_url"],
                           picked["fast_model"]), ("ds", "anthropic-messages", "bearer", "https://d", "deepseek-chat"))
         self.do(sc.rest_account, "ds", LATER, "limit", "t")
-        with self.assertRaisesRegex(BoardError, f"quota: ds resting until {LATER}"):
+        with self.assertRaisesRegex(BoardError, f"quota: ds resting until {LATER_STORED}"):
             sc.pick(self.conn, "cheap", NOW)
 
 

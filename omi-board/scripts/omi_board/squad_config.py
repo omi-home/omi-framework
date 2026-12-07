@@ -3,6 +3,8 @@ the account a run uses. Writers take `actor` and log one settings_events row per
 store.transaction(), so the change and its history commit together. A secret is never returned (only by
 `secret_of`) nor logged: its event is field `secret` with value NULL or "changed".
 """
+from datetime import datetime, timezone
+
 from . import secret_box
 from .store import BoardError, update_row
 
@@ -251,8 +253,21 @@ def move_account(conn, name: str, priority, actor: str) -> None:
     _log(conn, actor, "account", name, "priority", row["priority"], position)
 
 
+def utc_stamp(value: str) -> str:
+    """An ISO-8601 time with a timezone ("Z" or an offset) in the board stamp format (store.NOW_SQL,
+    `YYYY-MM-DDTHH:MM:SS.mmmZ`), so stored rest times and `now` compare correctly as text."""
+    try:
+        parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError as exc:
+        raise BoardError(f"time '{value}' is not ISO-8601 (e.g. 2026-12-07T12:00:00Z)") from exc
+    if parsed.tzinfo is None:
+        raise BoardError(f"time '{value}' needs a timezone (Z or +hh:mm)")
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{parsed.microsecond // 1000:03d}Z"
+
+
 def rest_account(conn, name: str, until: str | None, error: str | None, actor: str) -> None:
     row = _account(conn, name)
+    until = None if until is None else utc_stamp(until)
     update_row(conn, "accounts", row["id"], resting_until=until, last_error=error)
     _log(conn, actor, "account", name, "resting_until", row["resting_until"], until)
     _log(conn, actor, "account", name, "last_error", row["last_error"], error)
@@ -440,7 +455,7 @@ def show(conn, now: str) -> dict:
 
 
 def _resting(account, now: str) -> bool:
-    # ISO-8601 UTC strings in one format compare in time order.
+    # Both sides are utc_stamp strings (rest_account and pick normalise them), so text order is time order.
     return account["resting_until"] is not None and account["resting_until"] > now
 
 
@@ -451,6 +466,7 @@ def pick(conn, profile: str, now: str, threshold_usage: dict[str, float] | None 
     p = next((p for p in _profiles(conn) if p["name"] == profile), None)
     if p is None:
         raise BoardError(f"unknown profile '{profile}'")
+    now = utc_stamp(now)
     if p["account"] is not None:
         account = _account(conn, p["account"])
         if not account["enabled"]:
