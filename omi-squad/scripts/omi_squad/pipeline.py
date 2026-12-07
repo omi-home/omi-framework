@@ -156,11 +156,12 @@ def has_findings(text: str, previous: str = "") -> bool:
 def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None) -> Stop | None:
     """Run (or resume) the reviewer on a request file; a Stop when review.md has findings or is missing."""
     profile = sq.profiles["reviewer"]
-    argv = (claudecode.resume_cmd(session, request, "reviewer") if session
-            else claudecode.build_cmd(request, "reviewer", profile["model"], profile["effort"]))
+    fresh = claudecode.build_cmd(request, "reviewer", profile["model"], profile["effort"])
+    argv = claudecode.resume_cmd(session, request, "reviewer") if session else fresh
     outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", argv=argv,
                              meta={"profile": "reviewer", "harness": profile["harness"], "model": profile["model"],
-                                   "effort": profile["effort"]}, finish=False) or runs.collect(sq, board, key)
+                                   "effort": profile["effort"]}, finish=False,
+                             fresh=fresh if session else None) or runs.collect(sq, board, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
     written = packet.runs_dir(sq.root, key) / "review.md"

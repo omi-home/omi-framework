@@ -380,6 +380,30 @@ class HighRisk(PipelineBase):
         state = runs.load_state(self.sq.root, "OMI-3")
         self.assertEqual((state["reviewed_sha"], state["reviewer_session"]), (None, None))
 
+    def test_re_review_of_a_lost_session_starts_fresh(self):
+        # Catches: a re-review whose reviewer session is gone (volume removed) stopping infra once (F-15).
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "findings")])
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        write = self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: "" if "--resume" in argv else write(slot, argv, cwd)
+        fake_exec = docker.exec_
+
+        def exec_(sq, slot, argv, **kwargs):
+            done = fake_exec(sq, slot, argv, **kwargs)
+            if argv[0] == "claude" and "--resume" in argv and "/opt/omi/reviewer" in argv:
+                done.stderr = "No conversation found with session ID: r-1"
+            return done
+        with mock.patch.object(docker, "exec_", exec_):
+            stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        reviews = self.fake.harness_argvs("reviewer")
+        self.assertIn("--resume", reviews[1])
+        self.assertNotIn("--resume", reviews[2])
+        self.assertIn("/runs/OMI-3/review-request.md", " ".join(reviews[2]))
+
     def _previous(self, key="OMI-3"):
         """The earlier review whose findings a re-review restates (copied to review-previous.md)."""
         self.fake.runs(key).mkdir(parents=True, exist_ok=True)
