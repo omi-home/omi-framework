@@ -135,7 +135,7 @@ def reset_stamp(resets: str | None, now: datetime | None = None) -> str:
         hour = int(t.group(1)) % 12 + (12 if t.group(3).lower() == "pm" else 0) if t.group(3) else int(t.group(1))
         local = now.astimezone(zone)
         moment = local.replace(hour=hour, minute=int(t.group(2) or 0), second=0, microsecond=0)
-        day = re.search(r"\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b", resets, re.I)
+        day = re.search(r"\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b", resets.split("(")[0], re.I)   # not the zone
         if day:
             moment += timedelta(days=(WEEKDAYS.index(day.group(1).lower()) - local.weekday()) % 7)
         if moment <= local:

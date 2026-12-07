@@ -433,6 +433,13 @@ class UsageLimit(unittest.TestCase):
         self.assertEqual(runs.reset_stamp("Mon 12:00am", now), "2026-12-13T23:00:00Z")   # today's passed: next Monday
         self.assertEqual(runs.reset_stamp("Monday 6pm", now), "2026-12-07T17:00:00Z")    # today, still ahead
 
+    def test_reset_zone_name_is_not_a_weekday(self):
+        # Catches: "Monaco" or "Montreal" in the zone read as Monday, resting the account a week instead of a day.
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))   # Monday
+        self.assertEqual(runs.reset_stamp("3pm (Europe/Monaco)", now), "2026-12-08T14:00:00Z")   # passed: tomorrow
+        self.assertEqual(runs.reset_stamp("Mon 12:00am (America/Montreal)", now), "2026-12-14T05:00:00Z")
+
 
 if __name__ == "__main__":
     unittest.main()
