@@ -209,7 +209,8 @@ CREATE TABLE document_versions (
     # (secret_box), their protocol and model list, quota samples per subscription (and when the usage endpoint may
     # be asked again), profiles with an optional pinned account, their change history, and the account each run
     # used (a name kept as history, not a foreign key: accounts may be deleted). Cross-field rules (base URL, priority,
-    # pins) live in squad_config. Also each item's level (set by the plan; NULL falls back by risk) and the skills
+    # pins, profile positions) live in squad_config. Each profile has a level and a position inside its role + level
+    # (1 = tried first). Also each item's level (set by the plan; NULL falls back by risk) and the skills
     # each run used (JSON object: skill name -> count).
     f"""
 CREATE TABLE squad_settings (
@@ -267,6 +268,8 @@ CREATE TABLE profiles (
     model TEXT NOT NULL,
     effort TEXT NOT NULL CHECK (effort IN ('low','medium','high','xhigh','max')),
     account_id INTEGER REFERENCES accounts(id),
+    level TEXT NOT NULL CHECK (level IN ('low','medium','high')),
+    position INTEGER NOT NULL,
     {_STAMPS}
 );
 CREATE INDEX profiles_account_id ON profiles(account_id);
@@ -286,11 +289,18 @@ ALTER TABLE agent_runs ADD COLUMN skills TEXT;
 """,
 ]
 
-# Columns added to migration 4 while it is unreleased: (version, table, column, definition). A dev board that applied
-# an earlier draft of that migration gets them on open. Empty this list when the migration is released.
+# Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
+# board that applied an earlier draft of that migration gets them on open, in this order, each followed by its fill.
+# Empty this list when the migration is released.
 _LATE_COLUMNS = [
-    (4, "items", "level", "TEXT CHECK (level IN ('low','medium','high'))"),
-    (4, "agent_runs", "skills", "TEXT"),
+    (4, "items", "level", "TEXT CHECK (level IN ('low','medium','high'))", None),
+    (4, "agent_runs", "skills", "TEXT", None),
+    # The draft's profiles were run by name: engineer-deep and reviewer were the strong ones.
+    (4, "profiles", "level", "TEXT NOT NULL DEFAULT 'medium' CHECK (level IN ('low','medium','high'))",
+     "UPDATE profiles SET level = 'high' WHERE name IN ('engineer-deep', 'reviewer')"),
+    (4, "profiles", "position", "INTEGER NOT NULL DEFAULT 0",
+     "UPDATE profiles SET position = (SELECT count(*) FROM profiles q"
+     " WHERE q.role = profiles.role AND q.level = profiles.level AND q.id <= profiles.id)"),
 ]
 
 
@@ -330,9 +340,9 @@ def migrate(conn) -> list[int]:
         conn.execute(f"PRAGMA foreign_keys={'ON' if fk_on else 'OFF'}")
 
 
-def _missing_late_columns(conn) -> list[tuple[str, str, str]]:
+def _missing_late_columns(conn) -> list[tuple[str, str, str, str | None]]:
     applied = _applied(conn)
-    return [(table, column, definition) for version, table, column, definition in _LATE_COLUMNS
+    return [(table, column, definition, fill) for version, table, column, definition, fill in _LATE_COLUMNS
             if version in applied and column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}]
 
 
@@ -341,8 +351,11 @@ def _add_late_columns(conn) -> None:
         return
     conn.execute("BEGIN IMMEDIATE")
     try:
-        for table, column, definition in _missing_late_columns(conn):   # again under the lock: another process may
+        # Asked again under the lock: another process may have added them meanwhile.
+        for table, column, definition, fill in _missing_late_columns(conn):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            if fill:
+                conn.execute(fill)
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

@@ -415,9 +415,30 @@ class SettingsApi(unittest.TestCase):
         status, data = self.write("DELETE", "/api/settings/profile/spare", None)
         self.assertEqual(status, 200, data)
         self.assertNotIn("spare", [p["name"] for p in data["profiles"]])
-        status, data = self.write("DELETE", "/api/settings/profile/engineer-deep", None)
+        status, data = self.write("DELETE", "/api/settings/profile/reviewer", None)
+        self.assertEqual(status, 200, data)
+        status, data = self.write("DELETE", "/api/settings/profile/reviewer-medium", None)
         self.assertEqual(status, 400, data)
-        self.assertIn("required by omi-squad", data["error"])
+        self.assertIn("at least one reviewer", data["error"])
+
+    def test_profile_level_and_position_routes(self):
+        # Catches: the level or the order not settable from the page, or the position route open to CSRF.
+        status, data = self.write("POST", "/api/settings/profile", {"name": "b", "role": "engineer",
+                                                                     "model": "sonnet", "effort": "low",
+                                                                     "level": "low"})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("POST", "/api/settings/profile", {"name": "a", "role": "engineer",
+                                                                     "model": "sonnet", "effort": "low"})
+        status, data = self.write("PUT", "/api/settings/profile/a", {"level": "low"})
+        self.assertEqual(status, 200, data)
+        status, _ = self.write("PUT", "/api/settings/profile/a/position", {"position": 1}, **{"X-CSRF-Token": None})
+        self.assertEqual(status, 403)
+        status, data = self.write("PUT", "/api/settings/profile/a/position", {"position": 1})
+        self.assertEqual(status, 200, data)
+        self.assertEqual([(p["name"], p["position"]) for p in data["profiles"] if p["level"] == "low"],
+                         [("a", 1), ("b", 2)])
+        status, data = self.write("PUT", "/api/settings/profile/a/position", {"position": True})
+        self.assertEqual(status, 400, data)
 
     def test_items_stay_read_only(self):
         # Catches: a write method reaching an item route.

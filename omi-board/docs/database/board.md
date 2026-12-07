@@ -184,6 +184,8 @@ erDiagram
         text model
         text effort
         integer account_id FK
+        text level
+        integer position
     }
     settings_events {
         text actor
@@ -216,5 +218,5 @@ erDiagram
 - `accounts`: harness accounts omi-squad runs agents with (v4): unique name, kind `subscription|api`, `protocol` `anthropic-messages|openai-chat|openai-responses|google` (null for a subscription, required for api), `auth_header` `bearer|x-api-key` (api + anthropic-messages only), `base_url` (api only; required unless anthropic-messages + x-api-key, checked by `squad_config`), the secret sealed by `secret_box` (Windows DPAPI for the board's Windows user; plain UTF-8 elsewhere) and its `secret_hint` (`…` + last 4), the optional `fast_model` (one of its models), failover priority among subscriptions (null for api: an api account is used only by a profile that pins it), enabled, `resting_until` and `last_error` after a usage limit, `usage_retry_after` (when the quota probe may ask the usage endpoint again, from its 429 `Retry-After`), prices per million tokens (input, output, cache read, cache write).
 - `account_models`: the model names an account offers to profiles (v4), unique per account; deleted with the account.
 - `account_usage_samples`: observed quota of a subscription (v4): window `five_hour|seven_day`, utilization as a fraction 0-1, `resets_at`, status, `observed_at`; written by `quota` (parsed `rate_limit_event` lines or a probe), pruned after 8 days on insert; deleted with the account.
-- `profiles`: agent profiles (v4): unique name, role `engineer|reviewer`, harness, model, effort `low|medium|high|xhigh|max`, and the optional pinned account (`account_id`; null = failover over enabled subscriptions).
+- `profiles`: agent profiles (v4): unique name, role `engineer|reviewer`, harness, model, effort `low|medium|high|xhigh|max`, the optional pinned account (`account_id`; null = failover over enabled subscriptions), level `low|medium|high` (the tasks it runs) and `position` inside its role + level (1 = tried first; a new profile goes after the subscription-backed ones, or among the api-pinned ones by `price_input + price_output`, unknown last). A board that applied an earlier draft of v4 gets `level` from the name (`engineer-deep`, `reviewer` → `high`, others `medium`) and positions 1..n by id on open.
 - `settings_events`: history of every squad setting, account and profile change (actor, entity `setting|account|profile`, name, field, old → new); a secret is logged only as field `secret` with value `changed`, never the secret.

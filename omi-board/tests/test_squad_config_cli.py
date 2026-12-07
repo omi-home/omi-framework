@@ -188,6 +188,32 @@ class SquadConfigCli(unittest.TestCase):
         self.assertEqual((out["account"], out["model"], out["kind"]), ("x", "sonnet", "subscription"))
         self.assertNotIn(SECRET, json.dumps(out))
 
+    def test_pick_by_role_and_level(self):
+        # Catches: omi-squad unable to ask for a level's profile from the CLI, or a bad call accepted.
+        self.add_x()
+        out = run_cli_json(self.root, "squad-config", "pick", "--role", "reviewer", "--level", "medium")
+        self.assertEqual((out["profile"], out["level"], out["account"]), ("reviewer-medium", "medium", "x"))
+        code, _, err = run_cli(self.root, "squad-config", "pick", "--role", "engineer", "--level", "low")
+        self.assertEqual(code, 1)
+        self.assertIn("quota: no engineer profile of level low can run", err)
+        for args in ((), ("--role", "engineer"), ("engineer", "--role", "engineer", "--level", "low")):
+            code, _, err = run_cli(self.root, "squad-config", "pick", *args)
+            self.assertEqual(code, 1, args)
+            self.assertNotIn("quota:", err)
+
+    def test_profile_level_and_move(self):
+        # Catches: --level or `profile move` missing from the CLI.
+        run_cli_json(self.root, "squad-config", "profile", "add", "a", "--role", "engineer", "--model", "haiku",
+                     "--effort", "low", "--level", "low")
+        run_cli_json(self.root, "squad-config", "profile", "add", "b", "--role", "engineer", "--model", "haiku",
+                     "--effort", "low", "--level", "low")
+        out = run_cli_json(self.root, "squad-config", "profile", "move", "b", "1")
+        self.assertEqual([(p["name"], p["position"]) for p in out if p["level"] == "low"], [("b", 1), ("a", 2)])
+        edited = run_cli_json(self.root, "squad-config", "profile", "edit", "a", "--level", "high")
+        self.assertEqual((edited["level"], edited["position"]), ("high", 2))
+        code, out, _ = run_cli(self.root, "squad-config", "profile", "list")
+        self.assertIn("b  engineer  low #1", out)
+
     def test_agent_run_account_round_trips(self):
         run_cli(self.root, "add", "task", "A")
         run_cli_json(self.root, "agent-run", "start", "OMI-1", "--account", "default")
@@ -215,8 +241,9 @@ class ImportSetting(unittest.TestCase):
         self.assertNotIn(TOKEN, out)
         shown = run_cli_json(self.root, "squad-config", "show")
         self.assertEqual([(p["name"], p["role"], p["model"], p["effort"]) for p in shown["profiles"]],
-                         [("engineer", "engineer", "sonnet", "medium"), ("engineer-deep", "engineer", "opus", "medium"),
-                          ("reviewer", "reviewer", "opus", "medium")])
+                         [("engineer-deep", "engineer", "opus", "medium"), ("reviewer", "reviewer", "opus", "medium"),
+                          ("engineer", "engineer", "sonnet", "medium"),
+                          ("reviewer-medium", "reviewer", "sonnet", "medium")])
         self.assertEqual(shown["settings"]["base_branch"], "develop")
         [account] = shown["accounts"]
         self.assertEqual((account["name"], account["kind"], account["priority"], account["models"]),
@@ -239,6 +266,19 @@ class ImportSetting(unittest.TestCase):
         profiles = run_cli_json(self.root, "squad-config", "show")["profiles"]
         default = next(p for p in sc.DEFAULT_PROFILES if p["name"] == "engineer-deep")
         self.assertIn(default, profiles)
+
+    def test_import_setting_levels(self):
+        # Catches: imported profiles without the level omi-squad picks them by, or no medium reviewer.
+        setting = json.loads(WORKSPACE_SETTING)
+        setting["squad"]["profiles"]["mine"] = {"role": "engineer", "model": "haiku", "effort": "low"}
+        del setting["squad"]["profiles"]["reviewer"]
+        self.file.write_text(json.dumps(setting), encoding="utf-8")
+        code, _, err = self.import_()
+        self.assertEqual(code, 0, err)
+        shown = run_cli_json(self.root, "squad-config", "show")["profiles"]
+        self.assertEqual(sorted((p["name"], p["level"]) for p in shown),
+                         [("engineer", "medium"), ("engineer-deep", "high"), ("mine", "medium"),
+                          ("reviewer", "high"), ("reviewer-medium", "medium")])
 
     def test_import_without_token_leaves_account_without_secret(self):
         with mock.patch.dict(os.environ, {}, clear=True):

@@ -43,7 +43,7 @@ def _is_str_list(value) -> bool:
 
 # JSON type of every body field, checked before squad_config sees it: "false" or "x" (a list of chars) never slips in.
 _TYPES = {
-    **dict.fromkeys(("kind", "role", "model", "effort"), ("a string", lambda v: isinstance(v, str))),
+    **dict.fromkeys(("kind", "role", "model", "effort", "level"), ("a string", lambda v: isinstance(v, str))),
     **dict.fromkeys(("protocol", "auth_header", "base_url", "secret", "account", "harness", "fast"),
                     ("a string or null", lambda v: v is None or isinstance(v, str))),
     # A "/" would make the name unreachable by the /api/settings/<entity>/<name> routes.
@@ -54,7 +54,8 @@ _TYPES = {
     "add": ("a list of strings", _is_str_list),
     "remove": ("a list of strings", _is_str_list),
     "value": ("a string, whole number or true/false", lambda v: isinstance(v, (str, int))),   # bool is an int
-    "priority": ("a whole number", lambda v: isinstance(v, (str, int)) and not isinstance(v, bool)),
+    **dict.fromkeys(("priority", "position"),
+                    ("a whole number", lambda v: isinstance(v, (str, int)) and not isinstance(v, bool))),
 }
 
 
@@ -76,7 +77,7 @@ def _fields(body: dict, allowed: set, required: tuple = ()) -> dict:
 
 _ACCOUNT_ADD = {"protocol", "auth_header", "base_url", "secret", "prices"}
 _ACCOUNT_EDIT = {"secret", "base_url", "protocol", "auth_header", "enabled", "prices", "rename"}
-_PROFILE_EDIT = {"role", "harness", "model", "effort", "account", "rename"}
+_PROFILE_EDIT = {"role", "harness", "model", "effort", "account", "rename", "level"}
 
 
 def _models(conn, body, name):
@@ -113,9 +114,12 @@ _ROUTES = [
     ("PUT", r"/api/settings/account/([^/]+)/models", _models),
     ("POST", r"/api/settings/profile",
      lambda conn, body: squad_config.add_profile(
-         conn, actor=ACTOR, **_fields(body, {"harness", "account"}, ("name", "role", "model", "effort")))),
+         conn, actor=ACTOR, **_fields(body, {"harness", "account", "level"}, ("name", "role", "model", "effort")))),
     ("PUT", r"/api/settings/profile/([^/]+)",
      lambda conn, body, name: squad_config.edit_profile(conn, name, ACTOR, **_fields(body, _PROFILE_EDIT))),
+    ("PUT", r"/api/settings/profile/([^/]+)/position",
+     lambda conn, body, name: squad_config.move_profile(
+         conn, name, _fields(body, set(), ("position",))["position"], ACTOR)),
     ("DELETE", r"/api/settings/profile/([^/]+)",
      lambda conn, body, name: squad_config.remove_profile(conn, name, ACTOR)),
     ("POST", r"/api/settings/account/([^/]+)/probe", _probe),

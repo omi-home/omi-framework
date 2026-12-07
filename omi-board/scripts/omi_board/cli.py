@@ -363,7 +363,8 @@ def _account_line(a):
 
 
 def _profile_line(p):
-    return f"{p['name']}  {p['role']}  {p['harness']}  {p['model']}  {p['effort']}  account {p['account'] or '-'}"
+    return (f"{p['name']}  {p['role']}  {p['level']} #{p['position']}  {p['harness']}  {p['model']}  {p['effort']}  "
+            f"account {p['account'] or '-'}")
 
 
 def _account_out(a):
@@ -466,12 +467,12 @@ def _cmd_sc_account_models(args, conn, root):
 
 def _cmd_sc_profile_add(args, conn, root):
     p = sc.add_profile(conn, args.name, args.role, args.model, args.effort, args.actor, harness=args.harness,
-                       account=None if args.no_account else _nullable(args.account))
+                       account=None if args.no_account else _nullable(args.account), level=args.level)
     return p, _profile_line(p)
 
 
 def _cmd_sc_profile_edit(args, conn, root):
-    fields = {k: getattr(args, k) for k in ("role", "model", "effort", "harness", "account", "rename")
+    fields = {k: getattr(args, k) for k in ("role", "model", "effort", "harness", "account", "rename", "level")
               if getattr(args, k) is not None}
     if "account" in fields:
         fields["account"] = _nullable(fields["account"])   # `--account none` unpins, like --no-account
@@ -486,14 +487,25 @@ def _cmd_sc_profile_remove(args, conn, root):
     return {"name": args.name, "removed": True}, f"{args.name}: removed"
 
 
+def _cmd_sc_profile_move(args, conn, root):
+    sc.move_profile(conn, args.name, args.position, args.actor)
+    return _cmd_sc_profile_list(args, conn, root)
+
+
 def _cmd_sc_profile_list(args, conn, root):
     data = sc.show(conn, _now())["profiles"]
     return data, "\n".join(_profile_line(p) for p in data)
 
 
 def _cmd_sc_pick(args, conn, root):
+    """`pick <profile>` (a forced profile) or `pick --role R --level L` (the first profile of a level that can run)."""
+    by_level = args.role is not None or args.level is not None
+    if (args.profile is not None) == by_level or (by_level and (args.role is None or args.level is None)):
+        raise BoardError("pick takes a profile name, or --role and --level")
     now = _now()
-    data = sc.pick(conn, args.profile, now, threshold_usage=quota.threshold_usage(conn, now))
+    usage = quota.threshold_usage(conn, now)
+    data = (sc.pick(conn, args.profile, now, threshold_usage=usage) if args.profile is not None
+            else sc.pick_for(conn, args.role, args.level, now, threshold_usage=usage))
     return data, f"{data['profile']}: {data['account']} ({data['kind']}) {data['model']} {data['effort']}"
 
 
@@ -519,7 +531,9 @@ def _cmd_sc_import_setting(args, conn, root):
     if not isinstance(profiles, dict) or not all(isinstance(p, dict) for p in profiles.values()):
         raise BoardError(".omi/omi-setting.json: squad.profiles must map names to objects")
     current = sc.show(conn, _now())
-    if current["accounts"] or current["settings"] != sc.DEFAULTS or current["profiles"] != sc.DEFAULT_PROFILES:
+    by_name = lambda profiles: sorted(profiles, key=lambda p: p["name"])   # noqa: E731
+    if (current["accounts"] or current["settings"] != sc.DEFAULTS
+            or by_name(current["profiles"]) != by_name(sc.DEFAULT_PROFILES)):
         raise BoardError("the board already holds squad config: import-setting only fills an empty one;"
                          " edit it with squad-config instead")
     for file_key, key in _IMPORT_SETTINGS.items():
@@ -529,15 +543,11 @@ def _cmd_sc_import_setting(args, conn, root):
     for name, p in profiles.items():
         fields = {"role": p.get("role"), "model": p.get("model"), "effort": p.get("effort"),
                   "harness": p.get("harness") or "claudecode"}
-        if name in defaults:
+        if name in defaults:   # keeps its default level; a default the file leaves out stays as it is
             sc.edit_profile(conn, name, args.actor, **fields)
         else:
             sc.add_profile(conn, name, fields.pop("role"), fields.pop("model"), fields.pop("effort"), args.actor,
                            **fields)
-    if profiles:
-        for name in defaults:   # a required profile the file leaves out keeps its default
-            if name not in profiles and name not in sc.REQUIRED_PROFILES:
-                sc.remove_profile(conn, name, args.actor)
     # Models the file's profiles use join the defaults, so every imported (unpinned) profile stays valid.
     models = list(sc.SUBSCRIPTION_MODELS)
     models += [m for m in dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()) if m not in models]
@@ -743,6 +753,7 @@ def build_parser() -> argparse.ArgumentParser:
         for flag in ("role", "model", "effort"):
             pp.add_argument(f"--{flag}", required=not edit)
         pp.add_argument("--harness", default=None if edit else "claudecode")
+        pp.add_argument("--level", default=None if edit else "medium", help="low, medium or high")
         pin = pp.add_mutually_exclusive_group()
         pin.add_argument("--account", help="pin an account ('none' unpins)")
         pin.add_argument("--no-account", action="store_true")
@@ -752,10 +763,13 @@ def build_parser() -> argparse.ArgumentParser:
     profile_fields(p, edit=True)
     p.add_argument("--rename")
     leaf(psub, "remove", _cmd_sc_profile_remove, "remove a profile").add_argument("name")
+    p = leaf(psub, "move", _cmd_sc_profile_move, "set a profile's position inside its role + level (1 = tried first)")
+    p.add_argument("name"); p.add_argument("position")
     leaf(psub, "list", _cmd_sc_profile_list, "list profiles")
 
-    leaf(ssub, "pick", _cmd_sc_pick, "the account a run of a profile uses now ('quota:' error when none)"
-         ).add_argument("profile")
+    p = leaf(ssub, "pick", _cmd_sc_pick, "the profile and account a run uses now: by profile name, or the first"
+             " profile of --role and --level that can run ('quota:' error when none)")
+    p.add_argument("profile", nargs="?"); p.add_argument("--role"); p.add_argument("--level")
     leaf(ssub, "import-setting", _cmd_sc_import_setting,
          "move .omi/omi-setting.json `squad` onto an empty board (backup omi-setting.json.bak). "
          "Run it only once omi-squad reads its config from the board.")
