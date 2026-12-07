@@ -141,7 +141,8 @@ class SquadConfig(unittest.TestCase):
         # Catches: omi-squad finding no engineer / engineer-deep / reviewer profile by name, or one re-roled.
         self.do(sc.add_profile, "spare", "reviewer", "opus", "high", "t")
         for name, role in (("engineer", "reviewer"), ("engineer-deep", "reviewer"), ("reviewer", "engineer")):
-            message = f"profile '{name}' is required by omi-squad"
+            message = (f"^profile '{name}' is required by omi-squad: add it back with"
+                       f" 'squad-config profile add {name} \\.\\.\\.'$")
             with self.assertRaisesRegex(BoardError, message):
                 self.do(sc.remove_profile, name, "t")
             with self.assertRaisesRegex(BoardError, message):

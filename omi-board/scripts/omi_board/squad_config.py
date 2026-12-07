@@ -398,7 +398,8 @@ def _check_profiles(conn) -> None:
     default_roles = {p["name"]: p["role"] for p in DEFAULT_PROFILES}
     for name in REQUIRED_PROFILES:
         if roles.get(name) != default_roles[name]:
-            raise BoardError(f"profile '{name}' is required by omi-squad")
+            raise BoardError(f"profile '{name}' is required by omi-squad:"
+                             f" add it back with 'squad-config profile add {name} ...'")
 
 
 def add_profile(conn, name: str, role: str, model: str, effort: str, actor: str, harness: str = "claudecode",
