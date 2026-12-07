@@ -175,6 +175,16 @@ class Runs(unittest.TestCase):
         self.assertTrue(run_file["stderr"].endswith("Invalid API key"))
         self.assertIn("Invalid API key", runs.collect(self.sq, self.board, "OMI-2").detail)
 
+    def test_stderr_on_the_stop_line_is_one_line(self):
+        # Catches: a multi-line stderr breaking the one-line-per-stop output main reads.
+        self.fake.agent = lambda slot, argv, cwd: ""
+        self.harness_stderr("Error: boom\n  at x\n\n  at y\n")
+        outcome = self.dispatch()
+        self.assertIn("stderr: Error: boom at x at y", outcome.detail)
+        self.assertNotIn("\n", outcome.detail)
+        run_file = json.loads(next(self.fake.runs("OMI-2").glob("run-*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(run_file["stderr"], "Error: boom\n  at x\n\n  at y\n")
+
     def test_resume_of_a_missing_session_starts_fresh(self):
         # Catches: `fix` stopping infra forever when the session's volume is gone (clean, a new machine).
         self.dispatch()

@@ -305,7 +305,7 @@ def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
     data = json.loads(run_file.read_text(encoding="utf-8"))
     meta, parsed = data["meta"], claudecode.parse_result(data["stdout"])
     if data.get("stderr"):
-        parsed["error"] = f"{parsed['error']}; stderr: {data['stderr']}"
+        parsed["error"] = f"{parsed['error']}; stderr: {' '.join(data['stderr'].split())}"   # one stop line
     if run_file.name not in state["recorded"]:
         _finish_row(board, key, meta, parsed, "ok" if parsed["ok"] else "error")
         if parsed["session_id"]:
