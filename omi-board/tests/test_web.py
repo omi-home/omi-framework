@@ -439,12 +439,14 @@ class SettingsApi(unittest.TestCase):
         self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription", "secret": "tok-0000"})
         status, _ = self.write("POST", "/api/settings/account/sub/probe", {}, **{"X-CSRF-Token": None})
         self.assertEqual(status, 403)
-        with mock.patch.object(web.quota, "probe", return_value={}) as probe:
+        seen = []
+        fake = lambda conn, root, name, actor, now: seen.append((conn.in_transaction, root, name, actor)) or {}
+        with mock.patch.object(web.quota, "probe", side_effect=fake):
             status, data = self.write("POST", "/api/settings/account/sub/probe", {})
         self.assertEqual(status, 200, data)
         self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
-        self.assertEqual(probe.call_args.args[2:4], ("sub", "web"))
-        self.assertFalse(probe.call_args.args[0].in_transaction)   # minutes of network never hold the write lock
+        # Minutes of network must never hold the write lock: no transaction open while it runs.
+        self.assertEqual(seen, [(False, self.root, "sub", "web")])
         with mock.patch.object(web.quota, "probe", side_effect=web.BoardError("claude CLI not found on PATH")):
             status, data = self.write("POST", "/api/settings/account/sub/probe", {})
         self.assertEqual((status, data), (400, {"error": "claude CLI not found on PATH"}))
