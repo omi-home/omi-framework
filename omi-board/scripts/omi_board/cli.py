@@ -77,7 +77,8 @@ def _cmd_add(args, conn, root):
         raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; "
                          f"see `template {args.kind}` for the sections")
     key = items.add_item(conn, store.id_prefix(root), args.kind, args.title, body=body,
-                         priority=args.priority, risk=args.risk, level=args.level, repo=args.repo, parent=args.parent, actor=args.actor)
+                         priority=args.priority, risk=args.risk, level=args.level,
+                         repo=args.repo, parent=args.parent, actor=args.actor)
     return {"key": key}, key
 
 
