@@ -24,6 +24,8 @@ erDiagram
     document_versions |o--o{ documents : "approved as (approved_version_id)"
     documents |o--o{ documents : "superseded by (superseded_by_id)"
     accounts |o--o{ profiles : "pinned by (account_id)"
+    accounts ||--o{ account_models : offers
+    accounts ||--o{ account_usage_samples : "quota of"
 
     schema_version {
         integer version UK
@@ -144,11 +146,13 @@ erDiagram
     }
     accounts {
         text name UK
-        text harness
         text kind
+        text protocol
+        text auth_header
         text base_url
         blob secret
         text secret_hint
+        text fast_model
         integer priority
         integer enabled
         text resting_until
@@ -157,6 +161,18 @@ erDiagram
         real price_output
         real price_cache_read
         real price_cache_write
+    }
+    account_models {
+        integer account_id FK
+        text model
+    }
+    account_usage_samples {
+        integer account_id FK
+        text window
+        real utilization
+        text resets_at
+        text status
+        text observed_at
     }
     profiles {
         text name UK
@@ -193,7 +209,9 @@ erDiagram
 - `findings`: non-blocking review findings `F-<n>`: file and lines, severity `bug|risk|nit|q`, status `open|planned|fixed|dismissed`, the item they were found in and the item that fixes them.
 - `documents`: a spec (`docs/specs/*.md`), plan (`docs/plans/*.md`) or design folder (`docs/design/<feature>`) of the workspace, path unique per project (v3); the file stays the source, the board never writes it. Kind `spec|plan|design`, title, status `draft|approved|superseded`, the approved version and who/when, the document that supersedes it; "changed since approval" = the approved version's sha256 ≠ the latest one's, computed, not stored. Item ↔ document relations are `item_links` (`spec|plan|design`, target = path).
 - `document_versions`: a snapshot of a document's content, numbered 1, 2, … per document, append-only, a new one only when the sha256 differs from the latest (it may repeat an older one); a design snapshot is its files by name, each `--- <name>` then the text (`.md/.html/.css/.js/.txt` up to 512 KiB; other files only named, `(not stored)`).
-- `squad_settings`: omi-squad settings, one row per key `runner|base_branch|max_parallel|max_attempts` with a text value (v4); a missing row means the default kept in code.
-- `accounts`: harness accounts omi-squad runs agents with (v4): unique name, harness `claudecode`, kind `subscription|api` (an api account needs `base_url`), the secret sealed by `secret_box` (Windows DPAPI for the board's Windows user; plain UTF-8 elsewhere) and its `secret_hint` (`…` + last 4), failover priority among subscriptions, enabled, `resting_until` and `last_error` after a usage limit, prices per million tokens (input, output, cache read, cache write).
+- `squad_settings`: omi-squad settings, one row per key `runner|base_branch|max_parallel|max_attempts|quota_threshold` with a text value (v4); a missing row means the default kept in code.
+- `accounts`: harness accounts omi-squad runs agents with (v4): unique name, kind `subscription|api`, `protocol` `anthropic-messages|openai-chat|openai-responses|google` (null for a subscription, required for api), `auth_header` `bearer|x-api-key` (api + anthropic-messages only), `base_url` (api only; required unless anthropic-messages + x-api-key, checked by `squad_config`), the secret sealed by `secret_box` (Windows DPAPI for the board's Windows user; plain UTF-8 elsewhere) and its `secret_hint` (`…` + last 4), the optional `fast_model` (one of its models), failover priority among subscriptions (null for api: an api account is used only by a profile that pins it), enabled, `resting_until` and `last_error` after a usage limit, prices per million tokens (input, output, cache read, cache write).
+- `account_models`: the model names an account offers to profiles (v4), unique per account; deleted with the account.
+- `account_usage_samples`: observed quota of a subscription (v4): window `five_hour|seven_day`, utilization as a fraction 0-1, `resets_at`, status, `observed_at`; deleted with the account.
 - `profiles`: agent profiles (v4): unique name, role `engineer|reviewer`, harness, model, effort `low|medium|high|xhigh|max`, and the optional pinned account (`account_id`; null = failover over enabled subscriptions).
 - `settings_events`: history of every squad setting, account and profile change (actor, entity `setting|account|profile`, name, field, old → new); a secret is logged only as field `secret` with value `changed`, never the secret.

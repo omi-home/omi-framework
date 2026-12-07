@@ -1,5 +1,6 @@
 """Connection, transactions, row updates and backups for `<root>/.omi/board/board.db`."""
 import json
+import os
 import re
 import sqlite3
 import time
@@ -81,7 +82,20 @@ def open_board(root: Path) -> sqlite3.Connection:
     schema.migrate(conn)
     if not conn.execute("SELECT 1 FROM projects WHERE id=1").fetchone():
         conn.execute("INSERT OR IGNORE INTO projects(id, name) VALUES (1, ?)", (root.resolve().name,))
+    if os.name != "nt":
+        _make_private(board_dir(root))
     return conn
+
+
+def _make_private(folder: Path) -> None:
+    """Off Windows account secrets are plain text in board.db (secret_box), so its files are owner-only."""
+    for name in ("board.db", "board.db-wal", "board.db-shm"):
+        path = folder / name
+        try:
+            if path.stat().st_mode & 0o777 != 0o600:
+                path.chmod(0o600)
+        except FileNotFoundError:
+            pass
 
 
 @contextmanager

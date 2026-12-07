@@ -204,24 +204,28 @@ CREATE TABLE document_versions (
     {_STAMPS},
     UNIQUE (document_id, number)
 );
-""",    # 4: squad configuration on the board: settings (defaults live in code), accounts with a sealed secret
-    # (secret_box), profiles with an optional pinned account, their change history, and the account each run used
-    # (a name kept as history, not a foreign key: accounts may be deleted).
+""",
+    # 4: squad configuration on the board: settings (defaults live in code), accounts with a sealed secret
+    # (secret_box), their protocol and model list, quota samples per subscription, profiles with an optional pinned
+    # account, their change history, and the account each run used (a name kept as history, not a foreign key:
+    # accounts may be deleted). Cross-field rules (base URL, priority, pins) live in squad_config.
     f"""
 CREATE TABLE squad_settings (
     id INTEGER PRIMARY KEY,
-    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts')),
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold')),
     value TEXT NOT NULL,
     {_STAMPS}
 );
 CREATE TABLE accounts (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
-    harness TEXT NOT NULL CHECK (harness IN ('claudecode')),
     kind TEXT NOT NULL CHECK (kind IN ('subscription','api')),
+    protocol TEXT CHECK (protocol IN ('anthropic-messages','openai-chat','openai-responses','google')),
+    auth_header TEXT CHECK (auth_header IN ('bearer','x-api-key')),
     base_url TEXT,
     secret BLOB,
     secret_hint TEXT,
+    fast_model TEXT,
     priority INTEGER,
     enabled INTEGER NOT NULL DEFAULT 1,
     resting_until TEXT,
@@ -231,8 +235,27 @@ CREATE TABLE accounts (
     price_cache_read REAL,
     price_cache_write REAL,
     {_STAMPS},
-    CHECK (kind <> 'api' OR base_url IS NOT NULL)
+    CHECK ((kind = 'api') = (protocol IS NOT NULL)),
+    CHECK (auth_header IS NULL OR protocol = 'anthropic-messages')
 );
+CREATE TABLE account_models (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (account_id, model)
+);
+CREATE TABLE account_usage_samples (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    window TEXT NOT NULL CHECK (window IN ('five_hour','seven_day')),
+    utilization REAL NOT NULL,
+    resets_at TEXT,
+    status TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    {_STAMPS}
+);
+CREATE INDEX account_usage_samples_account_window ON account_usage_samples(account_id, window, observed_at);
 CREATE TABLE profiles (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,

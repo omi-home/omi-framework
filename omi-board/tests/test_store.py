@@ -1,6 +1,8 @@
 """omi_board.store and schema: conventions, migrations, root checks, backups."""
+import os
 import re
 import sqlite3
+import stat
 import tempfile
 import threading
 import unittest
@@ -150,15 +152,37 @@ class Store(unittest.TestCase):
         self.assertEqual(_rows(conn, columns), before)
         self.assertEqual([r[0] for r in conn.execute("SELECT account FROM agent_runs")], [None])
         new = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertLessEqual({"squad_settings", "accounts", "profiles", "settings_events"}, new)
+        self.assertLessEqual({"squad_settings", "accounts", "account_models", "account_usage_samples", "profiles",
+                              "settings_events"}, new)
         self.assertIn("account", [r["name"] for r in conn.execute("PRAGMA table_info(agent_runs)")])
         self.assertEqual({r["table"] for r in conn.execute("PRAGMA foreign_key_list(profiles)")}, {"accounts"})
+        for table in ("account_models", "account_usage_samples"):
+            fks = conn.execute(f"PRAGMA foreign_key_list({table})").fetchall()
+            self.assertEqual([(r["table"], r["on_delete"]) for r in fks], [("accounts", "CASCADE")], table)
+        self.assertNotIn("harness", [r["name"] for r in conn.execute("PRAGMA table_info(accounts)")])
         self.assertEqual(conn.execute("SELECT count(*) FROM squad_settings").fetchone()[0], 0)
-        with self.assertRaises(sqlite3.IntegrityError):    # an api account needs a base URL
-            conn.execute("INSERT INTO accounts(name, harness, kind) VALUES ('a', 'claudecode', 'api')")
+        conn.execute("INSERT INTO squad_settings(key, value) VALUES ('quota_threshold', '80')")
+        with self.assertRaises(sqlite3.IntegrityError):    # an api account needs a protocol
+            conn.execute("INSERT INTO accounts(name, kind) VALUES ('a', 'api')")
+        with self.assertRaises(sqlite3.IntegrityError):    # a subscription has none
+            conn.execute("INSERT INTO accounts(name, kind, protocol) VALUES ('s', 'subscription', 'google')")
+        conn.execute("INSERT INTO accounts(name, kind, protocol) VALUES ('a', 'api', 'openai-chat')")  # base URL: code
         with self.assertRaises(sqlite3.IntegrityError):
             conn.execute("INSERT INTO squad_settings(key, value) VALUES ('colour', 'x')")
         self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        conn.close()
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_open_board_makes_db_files_private(self):
+        # Catches: account secrets (plain text off Windows) readable by other users of the machine.
+        root = make_root(self.tmp)
+        open_board(root).close()
+        conn = open_board(root)
+        for name in ("board.db", "board.db-wal", "board.db-shm"):
+            path = root / ".omi/board" / name
+            if path.exists():
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, name)
+        self.assertTrue((root / ".omi/board/board.db").exists())
         conn.close()
 
     def test_refuses_repo_root_and_bad_prefix(self):
