@@ -453,5 +453,13 @@ class SettingsApi(unittest.TestCase):
         self.assertTrue(data["accounts"][0]["enabled"])
         self.assertEqual(data["settings"]["max_parallel"], 2)
 
+    def test_unexpected_error_is_500_json(self):
+        # Catches: an unforeseen exception dropping the connection or leaking a traceback (with a secret) in the body.
+        boom = RuntimeError("sk-abc12345 traceback detail")
+        with mock.patch.object(web.squad_config, "set_setting", side_effect=boom):
+            status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
+        self.assertEqual((status, data), (500, {"error": "internal error"}))
+        self.assertEqual(self.request("GET", "/api/settings")[1]["settings"]["max_parallel"], 2)
+
 if __name__ == "__main__":
     unittest.main()

@@ -245,6 +245,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(503, {"error": f"board busy: {exc}"})
         except GONE:
             pass
+        except Exception:   # never a traceback in the body: it could carry a secret from the request
+            self._json(500, {"error": "internal error"})
 
     def _query(self, name) -> str:
         return parse_qs(urlsplit(self.path).query).get(name, [""])[0]
