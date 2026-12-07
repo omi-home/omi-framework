@@ -34,10 +34,7 @@ def _open(request, timeout):
 
 
 def _get(url: str, headers: dict, opener) -> dict:
-    try:
-        request = urllib.request.Request(url, headers=headers)
-    except ValueError:   # no scheme: urllib's "unknown url type" would otherwise read as bad JSON
-        raise _fail("bad base_url") from None
+    request = urllib.request.Request(url, headers=headers)
     try:
         with opener(request, timeout=TIMEOUT) as response:
             if response.status != 200:

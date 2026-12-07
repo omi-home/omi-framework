@@ -100,9 +100,6 @@ class Fetch(unittest.TestCase):
         with self.assertRaisesRegex(BoardError, "base_url 'revidapi.com/v1' must start with http:// or https://"):
             provider_models.fetch(api("openai-chat", "revidapi.com/v1"), KEY, opener=http)
         self.assertEqual(http.calls, [])
-        with self.assertRaisesRegex(BoardError, "could not fetch models: bad base_url"):   # urllib refuses the URL
-            provider_models._get("revidapi.com/v1/models", {}, http)
-        self.assertEqual(http.calls, [])
 
     def test_errors_name_the_status_never_the_key(self):
         # Catches: an HTTP error, bad JSON or an odd shape escaping as a traceback, or the key in the message.
