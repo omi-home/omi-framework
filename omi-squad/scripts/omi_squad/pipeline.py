@@ -1,7 +1,7 @@
 """The run/fix pipeline: dispatch -> gate -> review (high risk) -> merge queue, with fix rounds, until a stop point.
 
 A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts go back to the engineer without
-waking main, until maxAttempts. Whichever process pops an item from the merge queue merges it and leaves the
+waking main, until max_attempts. Whichever process pops an item from the merge queue merges it and leaves the
 result in the item's state.json (`merge_result`) for the process that owns the item.
 """
 import re
