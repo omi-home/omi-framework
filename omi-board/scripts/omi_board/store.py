@@ -138,6 +138,8 @@ def backup(root: Path) -> Path:
     finally:
         dst.close()
         src.close()
+    if os.name != "nt":   # same rule as _make_private: it holds the same secrets
+        os.chmod(target, 0o600)
     existing = sorted((p for p in target_dir.iterdir() if _BACKUP.match(p.name)), key=_backup_order)
     for old in existing[:-KEEP_BACKUPS]:
         old.unlink()

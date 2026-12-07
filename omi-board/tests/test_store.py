@@ -202,6 +202,9 @@ class Store(unittest.TestCase):
         for _ in range(12):
             store.backup(root)     # names must differ: include microseconds when the second repeats
         self.assertEqual(len(list((root / ".omi/board/backups").glob("board-*.db"))), 10)
+        if os.name != "nt":   # a backup holds the same plain-text secrets as board.db
+            for path in (root / ".omi/board/backups").glob("board-*.db"):
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path.name)
 
     def test_backup_cli_json(self):
         root = make_root(self.tmp)
