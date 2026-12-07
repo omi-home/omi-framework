@@ -15,14 +15,39 @@ class ClaudeCode(unittest.TestCase):
         self.assertEqual(result, {"session_id": "s-1", "ok": True, "input_tokens": 12, "output_tokens": 559,
                                   "cache_read_tokens": 77000, "cache_creation_tokens": 10400, "cost_usd": 0.055,
                                   "duration_ms": 10000, "turns": 5, "model": "claude-sonnet-5-5",
-                                  "error": None})
+                                  "error": None, "rate_limit_events": [], "usage_limit_text": None})
+
+    def test_parse_stream_json(self):
+        # Catches: stream-json's event and message lines mistaken for the result, or the event line dropped.
+        lines = (FIXTURES / "claude-stream-ok.jsonl").read_text(encoding="utf-8").splitlines()
+        result = claudecode.parse_result("\n".join(lines))
+        old = claudecode.parse_result((FIXTURES / "claude-ok.json").read_text(encoding="utf-8"))
+        self.assertEqual({k: v for k, v in result.items() if k != "rate_limit_events"},
+                         {k: v for k, v in old.items() if k != "rate_limit_events"})
+        self.assertEqual(result["rate_limit_events"], [lines[1]])
+        self.assertIsNone(result["usage_limit_text"])
+
+    def test_parse_usage_limit_text(self):
+        # Catches: a usage limit without a rate_limit_event (or with only an allowed one) not seen as a limit.
+        result = claudecode.parse_result((FIXTURES / "claude-stream-limit.jsonl").read_text(encoding="utf-8"))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["usage_limit_text"], {"resets": "3:45pm"})
+        self.assertEqual(len(result["rate_limit_events"]), 1)
+        for text, resets in (("You've hit your weekly limit \u00b7 resets Dec 9, 3pm (Europe/Berlin)",
+                              "Dec 9, 3pm (Europe/Berlin)"),
+                             ("You\u2019ve hit your Opus limit", None), ("You've hit your limit \u00b7 resets 5am", "5am")):
+            with self.subTest(text=text):
+                line = json.dumps({"type": "result", "is_error": True, "session_id": "s", "result": text})
+                self.assertEqual(claudecode.parse_result(line)["usage_limit_text"], {"resets": resets})
+        ok = json.dumps({"type": "result", "is_error": False, "session_id": "s", "result": "nothing hit"})
+        self.assertIsNone(claudecode.parse_result(ok)["usage_limit_text"])
 
     def test_parse_model_is_the_costliest(self):
         # Catches: a cheap helper model (haiku) recorded as the run's model.
-        data = {"session_id": "s", "modelUsage": {"claude-haiku-5-5": {"costUSD": 0.01},
+        data = {"type": "result", "session_id": "s", "modelUsage": {"claude-haiku-5-5": {"costUSD": 0.01},
                                                   "claude-opus-5-5": {"costUSD": 0.5}}}
         self.assertEqual(claudecode.parse_result(json.dumps(data))["model"], "claude-opus-5-5")
-        self.assertIsNone(claudecode.parse_result('{"session_id": "s"}')["model"])
+        self.assertIsNone(claudecode.parse_result('{"type": "result", "session_id": "s"}')["model"])
 
     def test_parse_error_result(self):
         # Catches: a run that hit max turns counted as success.
@@ -50,7 +75,7 @@ class ClaudeCode(unittest.TestCase):
         argv = claudecode.build_cmd("/runs/OMI-1/task.md", "engineer", "sonnet", "medium")
         self.assertEqual(argv[:2], ["claude", "-p"])
         self.assertIn("/runs/OMI-1/task.md", argv[2])
-        self.assertEqual(argv[3:], ["--output-format", "json", "--model", "sonnet", "--effort", "medium",
+        self.assertEqual(argv[3:], ["--output-format", "stream-json", "--verbose", "--model", "sonnet", "--effort", "medium",
                                     "--dangerously-skip-permissions", "--plugin-dir", "/opt/omi/engineer"])
         self.assertNotIn(claudecode.TOKEN_ENV, " ".join(argv))
 
@@ -61,6 +86,8 @@ class ClaudeCode(unittest.TestCase):
         self.assertIn("--resume s-1", joined)
         self.assertIn("--plugin-dir /opt/omi/reviewer", joined)
         self.assertNotIn("--model", argv)
+        self.assertIn("--output-format stream-json --verbose", joined)
+        self.assertNotIn("--bare", joined)
 
     def test_env_for_subscription(self):
         self.assertEqual(claudecode.env_for({"kind": "subscription", "protocol": None}, "tok"),

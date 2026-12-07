@@ -1,0 +1,4 @@
+{"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-sonnet-5-5"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 0.2, "resetsAt": 4102444800, "status": "allowed"}, "seven_day": {"utilization": 0.7, "resetsAt": 4102444800, "status": "allowed"}}}, "session_id": "s-1"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}, "session_id": "s-1"}
+{"type": "result", "subtype": "success", "is_error": false, "duration_ms": 10000, "duration_api_ms": 9000, "num_turns": 5, "result": "Done. Report written.", "session_id": "s-1", "total_cost_usd": 0.055, "usage": {"input_tokens": 12, "cache_creation_input_tokens": 10400, "cache_read_input_tokens": 77000, "output_tokens": 559}, "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 12, "outputTokens": 559}}}

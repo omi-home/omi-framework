@@ -27,7 +27,7 @@ KEEP = ("report.md", "review.md", "summary.md", "state.json")
 @dataclass
 class Stop:
     key: str
-    kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync
+    kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync | quota
     detail: str
 
 
@@ -155,10 +155,9 @@ def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str 
     profile = sq.profiles["reviewer"]
     argv = (claudecode.resume_cmd(session, request, "reviewer") if session
             else claudecode.build_cmd(request, "reviewer", profile["model"], profile["effort"]))
-    runs.agent_run(sq, board, key, kind="rev", role="reviewer", argv=argv,
-                   meta={"profile": "reviewer", "harness": profile["harness"], "model": profile["model"],
-                         "effort": profile["effort"]}, finish=False)
-    outcome = runs.collect(sq, board, key)
+    outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", argv=argv,
+                             meta={"profile": "reviewer", "harness": profile["harness"], "model": profile["model"],
+                                   "effort": profile["effort"]}, finish=False) or runs.collect(sq, board, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
     written = packet.runs_dir(sq.root, key) / "review.md"
@@ -308,7 +307,12 @@ def fix_round(sq: Squad, board: Board, key: str, message_file: str, count: bool 
             board.finding("release", "--item", key)
             return Stop(key, "max_attempts", f"attempts {state['attempts'] - 1}/{sq.max_attempts}")
     board.move_stage(key, "fixing")
-    return _outcome_stop(key, runs.resume(sq, board, key, message_file))
+    stop = _outcome_stop(key, runs.resume(sq, board, key, message_file))
+    if count and stop and stop.kind == "quota":   # a usage limit is never an attempt
+        state = runs.load_state(sq.root, key)
+        state["attempts"] -= 1
+        runs.save_state(sq.root, key, state)
+    return stop
 
 
 def _stop(sq: Squad, key: str, stop: Stop) -> Stop:
@@ -352,12 +356,18 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
             return _stop(sq, key, stop)
 
 
+def _free(board: Board, key: str, stop: Stop) -> Stop:
+    """Release the locks and put the item back to ready/todo, so a later `run` picks it up again."""
+    board.unlock(key)
+    board.move_stage(key, "ready")
+    board.move_status(key, "todo")
+    return stop
+
+
 def _free_unstarted(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
     """A refused/infra stop before any engineer run started (no run file): release locks, back to ready/todo."""
     if not any(packet.runs_dir(sq.root, key).glob("run-*.json")):
-        board.unlock(key)
-        board.move_stage(key, "ready")
-        board.move_status(key, "todo")
+        _free(board, key, stop)
     return stop
 
 
@@ -370,6 +380,8 @@ def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
         return _free_unstarted(sq, board, key, Stop(key, "refused", str(exc)))
     if stop.kind in ("infra", "refused"):
         return _free_unstarted(sq, board, key, stop)
+    if stop.kind == "quota":   # every subscription resting: back to ready even mid-pipeline, `run` again later
+        return _free(board, key, stop)
     return stop
 
 

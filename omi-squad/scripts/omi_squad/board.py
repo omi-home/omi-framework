@@ -18,12 +18,13 @@ class Board:
         self.script = Path(script) if script else (
             locate_plugin("omi-board", self.root, "OMI_BOARD_DIR") / "scripts" / "omi_board.py")
 
-    def call(self, *args: str):
+    def call(self, *args: str, stdin: str | None = None):
         argv = [sys.executable, str(self.script), "--root", str(self.root), *map(str, args), "--json",
                 "--actor", "squad"]
         env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         for attempt in range(BUSY_RETRIES + 1):
-            result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=env)
+            result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=env,
+                                    input=stdin)
             if result.returncode != 3:
                 break
             if attempt < BUSY_RETRIES:
@@ -116,6 +117,11 @@ class Board:
             if message.startswith("quota:"):
                 raise SquadError(message) from None
             raise
+
+    def usage(self, account: str, event_line: str) -> dict:
+        """Forward a run's raw `rate_limit_event` lines (one or more); the board parses and records them and rests
+        the account on a hit limit: {"limited": bool, "resets_at": str | None}."""
+        return self.call("squad-config", "account", "usage", account, "--event", "-", stdin=event_line)
 
     def secret(self, account: str) -> str:
         """The account's secret, for the env of one docker exec only: never log, store or pass it in argv."""

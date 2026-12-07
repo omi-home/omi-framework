@@ -1,11 +1,18 @@
-"""Claude Code adapter: the argv for a headless run or a resume, and the parsed `--output-format json` result.
+"""Claude Code adapter: the argv for a headless run or a resume, and the parsed `--output-format stream-json` result.
 
-Everything that depends on Claude Code's flags or JSON shape lives here (spec 6.5, risk "flags change").
+Everything that depends on Claude Code's flags or JSON shape lives here (spec 6.5, risk "flags change"). The
+undocumented `rate_limit_event` lines are only collected here; omi-board's `quota.parse_event` reads them.
 """
 import json
+import re
 
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 HOME = "/home/node/.claude"
+OUTPUT = ["--output-format", "stream-json", "--verbose"]   # never --bare: it skips the OAuth token login
+RESUME_ACROSS_ACCOUNTS = False   # spike S2 (resume account A's session with account B's token) not verified yet
+# Documented Claude Code message; the reset time is a lower bound ("3:45pm", "Dec 9, 3pm (Europe/Berlin)").
+USAGE_LIMIT = re.compile(r"You['\u2019]ve hit your (?:[\w-]+ )?limit(?:\s*[\u00b7\u2219\u2022-]\s*resets\s+([^\n]+?))?\s*$",
+                         re.M)
 
 
 def _flags(role: str) -> list[str]:
@@ -14,13 +21,13 @@ def _flags(role: str) -> list[str]:
 
 def build_cmd(packet: str, role: str, model: str, effort: str) -> list[str]:
     prompt = f"Read {packet} and do the task it describes. Write the report file it names before you finish."
-    return ["claude", "-p", prompt, "--output-format", "json", "--model", model, "--effort", effort, *_flags(role)]
+    return ["claude", "-p", prompt, *OUTPUT, "--model", model, "--effort", effort, *_flags(role)]
 
 
 def resume_cmd(session_id: str, message_file: str, role: str) -> list[str]:
     prompt = (f"Read {message_file} and act on it. "
               "Update the report file named in the task packet before you finish.")
-    return ["claude", "-p", prompt, "--output-format", "json", "--resume", session_id, *_flags(role)]
+    return ["claude", "-p", prompt, *OUTPUT, "--resume", session_id, *_flags(role)]
 
 
 def env_for(account: dict, secret: str) -> dict[str, str]:
@@ -40,18 +47,25 @@ def env_for(account: dict, secret: str) -> dict[str, str]:
 def _empty(error: str) -> dict:
     return {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
             "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None, "turns": None, "model": None,
-            "error": error}
+            "error": error, "rate_limit_events": [], "usage_limit_text": None}
 
 
-def _last_object(stdout: str) -> dict | None:
-    """The result object is the last line; hooks or warnings may print lines before it."""
-    for line in reversed(stdout.strip().splitlines()):
+def _lines(stdout: str) -> list[tuple[str, dict]]:
+    """Each JSON object line with its text; hooks or warnings may print other lines."""
+    out = []
+    for line in stdout.strip().splitlines():
         try:
             data = json.loads(line)
         except ValueError:
             continue
-        return data if isinstance(data, dict) else None
-    return None
+        if isinstance(data, dict):
+            out.append((line, data))
+    return out
+
+
+def _usage_limit_text(result) -> dict | None:
+    m = USAGE_LIMIT.search(str(result or ""))
+    return {"resets": m.group(1)} if m else None
 
 
 def _main_model(data: dict) -> str | None:
@@ -63,9 +77,13 @@ def _main_model(data: dict) -> str | None:
 
 
 def parse_result(stdout: str) -> dict:
-    data = _last_object(stdout or "")
+    """The `result` line's fields, the raw `rate_limit_event` lines, and the usage-limit text of a failed run."""
+    lines = _lines(stdout or "")
+    events = [line for line, data in lines if data.get("type") == "rate_limit_event"]
+    data = next((d for _, d in reversed(lines) if d.get("type") == "result"), None)
     if data is None or "session_id" not in data:
-        return _empty(f"harness printed no JSON result: {(stdout or '').strip()[:200]!r}")
+        return {**_empty(f"harness printed no JSON result: {(stdout or '').strip()[:200]!r}"),
+                "rate_limit_events": events}
     usage = data.get("usage") or {}
     failed = bool(data.get("is_error")) or data.get("subtype") not in (None, "success")
     return {"session_id": data.get("session_id"), "ok": not failed,
@@ -74,7 +92,8 @@ def parse_result(stdout: str) -> dict:
             "cache_creation_tokens": usage.get("cache_creation_input_tokens"),
             "cost_usd": data.get("total_cost_usd"), "duration_ms": data.get("duration_ms"),
             "turns": data.get("num_turns"), "model": _main_model(data),
-            "error": f"{data.get('subtype')}: {str(data.get('result') or '')[:200]}" if failed else None}
+            "error": f"{data.get('subtype')}: {str(data.get('result') or '')[:200]}" if failed else None,
+            "rate_limit_events": events, "usage_limit_text": _usage_limit_text(data.get("result")) if failed else None}
 
 
 def transcript_glob(session_id: str) -> str:

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_squad import FakeSquad
+from fake_squad import FIXTURES, FakeSquad, add_account
 from helpers import git, run_cli
 from omi_squad import docker, hub, pipeline, runs
 from omi_squad.config import InfraError
@@ -239,6 +239,60 @@ class RefusedDispatch(PipelineBase):
         self.assertIsNone(runs.load_state(self.sq.root, "OMI-2")["engineer_session"])
         self.assertEqual(self.board.show("OMI-2")["stage"], "running")
         self.assertNotEqual(self.board.call("locks"), [])
+
+
+class Quota(PipelineBase):
+    """Every subscription at its usage limit: stop `quota`, the item back to ready, nothing counted."""
+
+    def setUp(self):
+        super().setUp()
+        add_account(self.sq.root, "B", "tok-B", "--kind", "subscription")
+        limited = (FIXTURES / "claude-stream-limit.jsonl").read_text(encoding="utf-8")
+        fake_exec, self.limited = docker.exec_, set()
+
+        def exec_(sq, slot, argv, *, env=None, **kwargs):
+            if argv[0] == "claude" and env and env["CLAUDE_CODE_OAUTH_TOKEN"] in self.limited:
+                return mock.Mock(stdout=limited)
+            return fake_exec(sq, slot, argv, **kwargs)
+        self._exec = mock.patch.object(docker, "exec_", exec_)
+        self._exec.start()
+
+    def tearDown(self):
+        self._exec.stop()
+        super().tearDown()
+
+    def test_every_subscription_limited_stops_quota(self):
+        self.limited = {"tok-A", "tok-B"}
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
+        self.assertRegex(stops[0].detail, r"^every subscription resting until \d{4}-")
+        self.assertTrue(pipeline.needs_main(stops[0]))
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
+        self.assertEqual(self.board.call("locks"), [])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+
+    def test_cli_line_names_the_reset(self):
+        self.limited = {"tok-A", "tok-B"}
+        code, out, _ = run_cli(self.sq.root, "run", "OMI-2")
+        self.assertEqual(code, 10)
+        self.assertRegex(out, r"(?m)^OMI-2 quota: every subscription resting until \S+$")
+
+    def test_quota_in_a_fix_round_is_not_counted(self):
+        # Catches: a usage limit spending one of max_attempts.
+        self.fake.verify_plan.write_text("1")   # the gate fails once: the fix round hits the limit
+        real = runs.resume
+
+        def resume(*args, **kwargs):
+            self.limited = {"tok-A", "tok-B"}
+            return real(*args, **kwargs)
+        with mock.patch.object(runs, "resume", resume):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
+        self.assertEqual(self.board.call("locks"), [])
 
 
 class Exhausted(PipelineBase):

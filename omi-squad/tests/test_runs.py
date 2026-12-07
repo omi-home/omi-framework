@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_squad import FakeSquad, add_account
+from fake_squad import FIXTURES, FakeSquad, add_account
 from helpers import git
 from omi_squad import config, docker, runs
 from omi_squad.config import InfraError, SquadError
@@ -255,9 +255,9 @@ class Runs(unittest.TestCase):
     def test_no_account_starts_nothing(self):
         # Catches: a run row or a slot left behind when no account is ready.
         self.board.call("squad-config", "account", "rest", "A", "--until", "2999-01-01T00:00:00Z", "--error", "limit")
-        with self.assertRaises(SquadError) as ctx:
-            self.dispatch()
-        self.assertTrue(str(ctx.exception).startswith("quota:"), ctx.exception)
+        outcome = self.dispatch()
+        self.assertEqual(outcome.kind, "quota")
+        self.assertTrue(outcome.detail.startswith("every subscription resting until 2999-01-01"), outcome.detail)
         self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"], [])
         self.assertEqual(self.fake.harness_argvs(), [])
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
@@ -295,6 +295,120 @@ class Runs(unittest.TestCase):
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([r["outcome"] for r in rows], ["error"])
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+
+
+
+LIMITED = (FIXTURES / "claude-stream-limit.jsonl").read_text(encoding="utf-8")
+EVENT = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": '
+         '{"utilization": %s, "resetsAt": 4102444800, "status": "%s"}}}}')
+
+
+class UsageLimit(unittest.TestCase):
+    """A usage limit on one subscription moves the step to the next one, without counting an attempt."""
+    setUp, tearDown, add_account = Runs.setUp, Runs.tearDown, Runs.add_account
+    harness_env, dispatch = Runs.harness_env, Runs.dispatch
+
+    def limited_on(self, *tokens, stdout=LIMITED, ok_event=EVENT % (0.3, "allowed")):
+        """The harness hits the usage limit under these tokens; under any other it works, printing ok_event."""
+        works = self.fake.agent
+
+        def agent(slot, argv, cwd):
+            if self.harness_env()["CLAUDE_CODE_OAUTH_TOKEN"] in tokens:
+                return stdout
+            return ok_event + "\n" + works(slot, argv, cwd)
+        self.fake.agent = agent
+
+    def spy(self):
+        self.board.call = mock.Mock(wraps=self.board.call)
+        return lambda *args: [c for c in self.board.call.call_args_list if c.args[:len(args)] == args]
+
+    def usage(self, name):
+        account = next(a for a in self.board.call("squad-config", "show")["accounts"] if a["name"] == name)
+        return account["usage"]["five_hour"], account["resting_until"]
+
+    def test_limit_text_fails_over_to_next_subscription(self):
+        # Catches: a usage limit stopping the wave (or counting an attempt) while another subscription has quota.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.limited_on("tok-A")
+        calls = self.spy()
+        self.assertEqual(self.dispatch().kind, "ok")
+        rests = calls("squad-config", "account", "rest")
+        self.assertEqual([c.args[3] for c in rests], ["A"])
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "usage_limit"), ("B", "ok")])
+        self.assertEqual(rows[0]["slot"], rows[1]["slot"])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
+        self.assertEqual(self.usage("A")[0]["utilization"], 0.99)   # A's event forwarded
+        self.assertEqual(self.usage("B")[0]["utilization"], 0.3)    # B's event forwarded
+        self.assertIsNotNone(self.usage("A")[1])
+        self.assertEqual([p.name for p in self.fake.runs("OMI-2").glob("run-*.json")], ["run-1.json"])
+        self.assertEqual(len(self.fake.harness_argvs()), 2)
+        self.assertEqual(self.fake.harness_argvs()[0], self.fake.harness_argvs()[1])   # rerun, not resume (S2)
+
+    def test_limited_event_rests_until_its_reset(self):
+        # Catches: a rejected rate_limit_event ignored because the result text did not match.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        event = EVENT % (1.0, "rejected")
+        self.limited_on("tok-A", stdout=event + '\n{"type": "result", "is_error": true, "session_id": "s-9", '
+                                              '"result": "limit"}')
+        calls = self.spy()
+        self.assertEqual(self.dispatch().kind, "ok")
+        self.assertEqual(calls("squad-config", "account", "rest"), [])   # the board rested A from the event
+        self.assertEqual(self.usage("A")[1], "2100-01-01T00:00:00.000Z")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "usage_limit"), ("B", "ok")])
+
+    def test_finished_run_with_limited_event_is_kept(self):
+        # Catches: a run that finished its work thrown away because its quota ran out at the end.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.limited_on("none", ok_event=EVENT % (1.0, "rejected"))
+        self.assertEqual(self.dispatch().kind, "ok")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "ok")])
+        self.assertEqual(self.usage("A")[1], "2100-01-01T00:00:00.000Z")
+
+    def test_every_subscription_limited_is_quota(self):
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.limited_on("tok-A", "tok-B")
+        outcome = self.dispatch()
+        self.assertEqual(outcome.kind, "quota")
+        self.assertTrue(outcome.detail.startswith("every subscription resting until "), outcome.detail)
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "usage_limit"), ("B", "usage_limit")])
+        self.assertEqual(list(self.fake.runs("OMI-2").glob("run-*.json")), [])
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+
+    def test_pinned_account_limited_is_quota_naming_it(self):
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.board.call("squad-config", "profile", "add", "engineer-a", "--role", "engineer", "--model", "sonnet",
+                        "--effort", "medium", "--account", "A")
+        self.sq = config.load(self.sq.root)
+        self.limited_on("tok-A")
+        outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer-a", None, None)
+        self.assertEqual(outcome.kind, "quota")
+        self.assertTrue(outcome.detail.startswith("A resting until "), outcome.detail)
+        self.assertEqual([r["account"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["A"])
+
+    def test_resume_across_accounts(self):
+        # With spike S2 confirmed, the next account resumes the limited session instead of starting over.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.limited_on("tok-A")
+        with mock.patch.object(runs.claudecode, "RESUME_ACROSS_ACCOUNTS", True):
+            self.assertEqual(self.dispatch().kind, "ok")
+        second = " ".join(self.fake.harness_argvs()[1])
+        self.assertIn("--resume s-9", second)
+        self.assertIn("/runs/OMI-2/usage-limit-1.md", second)
+
+    def test_reset_time_is_local_and_ahead(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))
+        self.assertEqual(runs.reset_stamp("3:45pm", now), "2026-12-08T14:45:00Z")   # 15:45 local passed: tomorrow
+        self.assertEqual(runs.reset_stamp("6pm", now), "2026-12-07T17:00:00Z")
+        self.assertEqual(runs.reset_stamp("17:30", now), "2026-12-07T16:30:00Z")
+        self.assertEqual(runs.reset_stamp("7pm (UTC)", now), "2026-12-07T19:00:00Z")
+        self.assertEqual(runs.reset_stamp(None, now), "2026-12-07T16:00:00Z")      # none: +1 h
+        self.assertEqual(runs.reset_stamp("soon", now), "2026-12-07T16:00:00Z")
 
 
 if __name__ == "__main__":
