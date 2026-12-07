@@ -46,7 +46,8 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual(sc.show(self.conn, NOW)["settings"]["max_parallel"], 3)
         self.assertEqual(sc.show(self.conn, NOW)["settings"]["quota_threshold"], 80)
         for key, value in (("runner", "local"), ("max_parallel", "0"), ("max_attempts", "1.5"),
-                           ("quota_threshold", "101"), ("quota_threshold", "0"), ("colour", "red")):
+                           ("quota_threshold", "101"), ("quota_threshold", "0"), ("colour", "red"),
+                           ("max_parallel", "²")):
             with self.assertRaises(BoardError, msg=(key, value)):
                 self.do(sc.set_setting, key, value, "t")
 
@@ -145,6 +146,8 @@ class SquadConfig(unittest.TestCase):
     def test_move_account_renumbers(self):
         for name in ("A", "B", "C"):
             self.sub(name)
+        with self.assertRaisesRegex(BoardError, "priority"):   # isdigit() but not int(): no ValueError
+            self.do(sc.move_account, "C", "²", "t")
         self.do(sc.move_account, "C", 1, "t")
         self.assertEqual([(a["name"], a["priority"]) for a in sc.show(self.conn, NOW)["accounts"]],
                          [("C", 1), ("A", 2), ("B", 3)])

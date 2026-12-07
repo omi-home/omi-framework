@@ -56,7 +56,7 @@ def set_setting(conn, key: str, value, actor: str) -> None:
         raise BoardError("base_branch cannot be empty")
     if key in _INT_SETTINGS:
         low, high = _INT_SETTINGS[key]
-        if not text.isdigit() or int(text) < low or (high is not None and int(text) > high):
+        if not text.isdecimal() or int(text) < low or (high is not None and int(text) > high):
             limits = f"{low}..{high}" if high is not None else f"≥ {low}"
             raise BoardError(f"{key} '{text}' must be a whole number {limits}")
         text = str(int(text))
@@ -242,7 +242,7 @@ def move_account(conn, name: str, priority, actor: str) -> None:
     row = _account(conn, name)
     if row["kind"] != "subscription":
         raise BoardError(f"account '{name}' is an api account: only subscriptions have a priority")
-    if isinstance(priority, bool) or not str(priority).strip().isdigit() or int(priority) < 1:
+    if isinstance(priority, bool) or not str(priority).strip().isdecimal() or int(priority) < 1:
         raise BoardError(f"priority '{priority}' must be a whole number ≥ 1")
     names = [n for n in _subscription_names(conn) if n != name]
     position = min(int(priority), len(names) + 1)
