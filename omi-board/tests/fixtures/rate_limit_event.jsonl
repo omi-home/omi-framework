@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","model":"claude-haiku-4-5-20251001","session_id":"s-1"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796648400,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.2,"resetsAt":1796648400,"status":"allowed"},"seven_day":{"utilization":0.7,"resetsAt":1797138000,"status":"allowed"}}}}
+{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s-1","total_cost_usd":0.0001}

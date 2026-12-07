@@ -206,9 +206,10 @@ CREATE TABLE document_versions (
 );
 """,
     # 4: squad configuration on the board: settings (defaults live in code), accounts with a sealed secret
-    # (secret_box), their protocol and model list, quota samples per subscription, profiles with an optional pinned
-    # account, their change history, and the account each run used (a name kept as history, not a foreign key:
-    # accounts may be deleted). Cross-field rules (base URL, priority, pins) live in squad_config.
+    # (secret_box), their protocol and model list, quota samples per subscription (and when the usage endpoint may
+    # be asked again), profiles with an optional pinned account, their change history, and the account each run
+    # used (a name kept as history, not a foreign key: accounts may be deleted). Cross-field rules (base URL, priority,
+    # pins) live in squad_config.
     f"""
 CREATE TABLE squad_settings (
     id INTEGER PRIMARY KEY,
@@ -230,6 +231,7 @@ CREATE TABLE accounts (
     enabled INTEGER NOT NULL DEFAULT 1,
     resting_until TEXT,
     last_error TEXT,
+    usage_retry_after TEXT,
     price_input REAL,
     price_output REAL,
     price_cache_read REAL,

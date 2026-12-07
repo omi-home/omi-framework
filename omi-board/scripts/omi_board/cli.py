@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, coordination, documents, findings, items, milestones, plan_import, store, web
+from . import agent_runs, coordination, documents, findings, items, milestones, plan_import, quota, store, web
 from . import squad_config as sc
 from .store import BoardError, RootError
 
@@ -430,6 +430,26 @@ def _cmd_sc_account_rest(args, conn, root):
     return a, _account_line(a)
 
 
+def _cmd_sc_account_usage(args, conn, root):
+    if args.event != "-":
+        raise BoardError("--event takes only '-' (read the stream-json lines from stdin)")
+    data = quota.record(conn, args.name, sys.stdin.read(), args.actor, _now())
+    return data, f"{args.name}: " + (f"limited until {data['resets_at']}" if data["limited"] else "not limited")
+
+
+def _usage_text(name, usage) -> str:
+    def window(w):
+        s = usage[w]
+        return f"{w} " + ("unknown" if s is None else f"{round(s['utilization'] * 100)}% resets {s['resets_at']}")
+    return f"{name}: {window('five_hour')}, {window('seven_day')}"
+
+
+def _cmd_sc_account_probe(args, conn, root):
+    """Runs outside the CLI transaction (see _run): the probe waits on the network and a subprocess."""
+    data = quota.probe(conn, root, args.name, args.actor, _now())
+    return data, f"{_usage_text(args.name, data['usage'])} (via {data['source']})"
+
+
 def _cmd_sc_account_models(args, conn, root):
     fast = sc.KEEP if args.fast is None and not args.no_fast else args.fast
     return _account_out(sc.set_models(conn, args.name, args.actor, add=args.add, remove=args.remove, fast=fast))
@@ -463,7 +483,8 @@ def _cmd_sc_profile_list(args, conn, root):
 
 
 def _cmd_sc_pick(args, conn, root):
-    data = sc.pick(conn, args.profile, _now())
+    now = _now()
+    data = sc.pick(conn, args.profile, now, threshold_usage=quota.threshold_usage(conn, now))
     return data, f"{data['profile']}: {data['account']} ({data['kind']}) {data['model']} {data['effort']}"
 
 
@@ -692,6 +713,10 @@ def build_parser() -> argparse.ArgumentParser:
     leaf(asub, "secret", _cmd_sc_account_secret, "print an account's secret").add_argument("name")
     p = leaf(asub, "rest", _cmd_sc_account_rest, "mark an account resting until a time ('none' clears)")
     p.add_argument("name"); p.add_argument("--until", required=True); p.add_argument("--error", required=True)
+    p = leaf(asub, "usage", _cmd_sc_account_usage, "record the rate_limit_event lines of a run (stdin)")
+    p.add_argument("name"); p.add_argument("--event", required=True, help="only '-': stream-json lines on stdin")
+    leaf(asub, "probe", _cmd_sc_account_probe,
+         "refresh a subscription's quota (usage endpoint, else a tiny haiku run)").add_argument("name")
     p = leaf(asub, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
     p.add_argument("name")
     p.add_argument("--add", action="append", default=[]); p.add_argument("--remove", action="append", default=[])
@@ -730,6 +755,8 @@ def _run(args, root: Path):
         return args.run(args, None, root)
     conn = store.open_board(root)
     try:
+        if args.run is _cmd_sc_account_probe:   # it commits its own writes, never holds the lock while waiting
+            return args.run(args, conn, root)
         with store.transaction(conn):
             return args.run(args, conn, root)
     finally:

@@ -434,6 +434,21 @@ class SettingsApi(unittest.TestCase):
                                                                        "bogus": 1})[0], 400)
 
 
+    def test_probe_route(self):
+        # Catches: the probe endpoint skipping the write checks, or answering anything but the new show.
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription", "secret": "tok-0000"})
+        status, _ = self.write("POST", "/api/settings/account/sub/probe", {}, **{"X-CSRF-Token": None})
+        self.assertEqual(status, 403)
+        with mock.patch.object(web.quota, "probe", return_value={}) as probe:
+            status, data = self.write("POST", "/api/settings/account/sub/probe", {})
+        self.assertEqual(status, 200, data)
+        self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
+        self.assertEqual(probe.call_args.args[2:4], ("sub", "web"))
+        self.assertFalse(probe.call_args.args[0].in_transaction)   # minutes of network never hold the write lock
+        with mock.patch.object(web.quota, "probe", side_effect=web.BoardError("claude CLI not found on PATH")):
+            status, data = self.write("POST", "/api/settings/account/sub/probe", {})
+        self.assertEqual((status, data), (400, {"error": "claude CLI not found on PATH"}))
+
     def test_wrong_field_types_are_400(self):
         # Catches: a JSON value of the wrong type reaching squad_config (a list of chars, "false" read as true).
         self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})

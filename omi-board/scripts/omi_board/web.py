@@ -18,7 +18,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import documents, squad_config, store
+from . import documents, quota, squad_config, store
 from .store import BoardError
 from .web_data import item_detail, open_readonly, snapshot
 
@@ -81,7 +81,13 @@ def _models(conn, body, name):
                             fast=body.get("fast", squad_config.KEEP))
 
 
-# (method, path regex, handler(conn, body, *groups)). Tasks 9 and 10 add one line each.
+def _probe(conn, body, name, root=None):
+    """Runs outside the request transaction (see _write): quota.probe waits on the network and a subprocess."""
+    _fields(body, set())
+    quota.probe(conn, root, name, ACTOR, _now())
+
+
+# (method, path regex, handler(conn, body, *groups)). Task 10 adds one line.
 _ROUTES = [
     ("PUT", r"/api/settings/setting/([^/]+)",
      lambda conn, body, key: squad_config.set_setting(conn, key, _fields(body, set(), ("value",))["value"], ACTOR)),
@@ -102,6 +108,7 @@ _ROUTES = [
      lambda conn, body, name: squad_config.edit_profile(conn, name, ACTOR, **_fields(body, _PROFILE_EDIT))),
     ("DELETE", r"/api/settings/profile/([^/]+)",
      lambda conn, body, name: squad_config.remove_profile(conn, name, ACTOR)),
+    ("POST", r"/api/settings/account/([^/]+)/probe", _probe),
 ]
 
 
@@ -235,8 +242,11 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             conn = store.open_board(self.server.root)
             try:
-                with store.transaction(conn):
-                    handler(conn, body, *groups)
+                if handler is _probe:   # commits its own writes; never holds the write lock while it waits
+                    handler(conn, body, *groups, root=self.server.root)
+                else:
+                    with store.transaction(conn):
+                        handler(conn, body, *groups)
                 self._json(200, squad_config.show(conn, _now()))
             finally:
                 conn.close()

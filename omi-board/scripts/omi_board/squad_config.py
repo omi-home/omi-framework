@@ -5,7 +5,7 @@ store.transaction(), so the change and its history commit together. A secret is 
 """
 from datetime import datetime, timezone
 
-from . import secret_box
+from . import quota, secret_box
 from .store import BoardError, update_row
 
 KEEP = object()   # "leave this field as it is" for optional keyword arguments where None means "clear"
@@ -446,12 +446,12 @@ def remove_profile(conn, name: str, actor: str) -> None:
 # --- read ------------------------------------------------------------------------------------------------------
 
 def show(conn, now: str) -> dict:
-    """The whole squad configuration, never a secret. `now` is for the usage view (Task 9)."""
+    """The whole squad configuration, never a secret; each account's `usage` is quota.current at `now`."""
     history = [{"at": r["created_at"], "actor": r["actor"], "entity": r["entity"], "name": r["name"],
                 "field": r["field"], "old": r["old_value"], "new": r["new_value"]}
                for r in conn.execute("SELECT * FROM settings_events ORDER BY id DESC LIMIT ?", (_HISTORY,))]
-    return {"settings": _settings(conn), "accounts": [_account_dict(conn, r) for r in _accounts(conn)],
-            "profiles": _profiles(conn), "history": history}
+    accounts = [{**_account_dict(conn, r), "usage": quota.current(conn, r["name"], now)} for r in _accounts(conn)]
+    return {"settings": _settings(conn), "accounts": accounts, "profiles": _profiles(conn), "history": history}
 
 
 def _resting(account, now: str) -> bool:
