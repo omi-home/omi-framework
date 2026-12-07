@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
+from omi_board import squad_config as sc
 
 SECRET = "sk-abc12345"
 TOKEN = "oauth-tok-98765"
@@ -227,6 +228,17 @@ class ImportSetting(unittest.TestCase):
         self.assertTrue(text.startswith('{\n  "version": 1,') and text.endswith("}\n") and "\r" not in text)
         self.assertEqual((self.root / ".omi/omi-setting.json.bak").read_bytes(), WORKSPACE_SETTING.encode())
         self.assertEqual(json.loads(self.import_("--json")[1]), {"imported": False})
+
+    def test_import_keeps_required_profile_left_out(self):
+        # Catches: an import whose file omits a profile omi-squad needs, refused, or that profile removed.
+        setting = json.loads(WORKSPACE_SETTING)
+        del setting["squad"]["profiles"]["engineer-deep"]
+        self.file.write_text(json.dumps(setting), encoding="utf-8")
+        code, _, err = self.import_()
+        self.assertEqual(code, 0, err)
+        profiles = run_cli_json(self.root, "squad-config", "show")["profiles"]
+        default = next(p for p in sc.DEFAULT_PROFILES if p["name"] == "engineer-deep")
+        self.assertIn(default, profiles)
 
     def test_import_without_token_leaves_account_without_secret(self):
         with mock.patch.dict(os.environ, {}, clear=True):

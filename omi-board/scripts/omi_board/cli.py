@@ -532,8 +532,8 @@ def _cmd_sc_import_setting(args, conn, root):
             sc.add_profile(conn, name, fields.pop("role"), fields.pop("model"), fields.pop("effort"), args.actor,
                            **fields)
     if profiles:
-        for name in defaults:
-            if name not in profiles:
+        for name in defaults:   # a required profile the file leaves out keeps its default
+            if name not in profiles and name not in sc.REQUIRED_PROFILES:
                 sc.remove_profile(conn, name, args.actor)
     # Models the file's profiles use join the defaults, so every imported (unpinned) profile stays valid.
     models = list(sc.SUBSCRIPTION_MODELS)
