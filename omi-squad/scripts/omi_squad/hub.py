@@ -52,6 +52,23 @@ def _check_levels(board: Board, tasks: list[dict]) -> None:
     if ("reviewer", "high") not in have:   # review-plan always runs at level high
         raise SquadError("the plan review needs a reviewer profile of level high: add one in Settings or "
                          "'squad-config profile add ... --level high'")
+    # the profiles exist; each (role, level) must also be able to run now (account enabled, secret present, quota)
+    needed = {}
+    for task in tasks:
+        if task["status"] != "done":
+            needed.setdefault(("engineer", task["effective_level"]), task["key"])
+            if task["risk"] == "high":
+                needed.setdefault(("reviewer", task["effective_level"]), task["key"])
+    for (role, level), key in needed.items():
+        _pick_or_refuse(board, role, level, f"cannot run Task {key}")
+    _pick_or_refuse(board, "reviewer", "high", "cannot run the plan review")
+
+
+def _pick_or_refuse(board: Board, role: str, level: str, prefix: str) -> None:
+    try:
+        board.pick_for(role, level)
+    except SquadError as exc:
+        raise SquadError(f"{prefix}: {str(exc).removeprefix('omi-board: ')}") from None
 
 
 def init(sq: Squad, board: Board, plan_rel: str) -> dict:

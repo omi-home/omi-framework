@@ -116,6 +116,15 @@ class Hub(unittest.TestCase):
                                              "Settings or 'squad-config profile add ... --level high'")
         self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
 
+    def test_init_refuses_a_profile_that_cannot_run(self):
+        # Catches: a plan starting (develop pushed) when its engineer profile's account is disabled.
+        self.board.call("squad-config", "account", "edit", "A", "--disable")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertTrue(str(ctx.exception).startswith("cannot run Task OMI-2: "), str(ctx.exception))
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertIsNone(self.board.show("OMI-2")["stage"])
+
     def test_init_pushes_new_host_commits(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")
         (self.host / "b.go").write_text("package a\n", encoding="utf-8")
