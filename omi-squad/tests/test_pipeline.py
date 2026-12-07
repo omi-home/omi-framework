@@ -4,9 +4,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_squad import FakeSquad, add_account
+from fake_squad import FakeSquad, add_account, result_json
 from test_harness import STREAM_LIMIT
-from fake_squad import result_json
 from helpers import git, run_cli
 from omi_squad import docker, hub, pipeline, runs
 from omi_squad.config import InfraError
