@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, coordination, documents, findings, items, milestones, plan_import, quota, store, web
+from . import agent_runs, coordination, documents, findings, items, milestones, plan_import, provider_models, quota, store, web
 from . import squad_config as sc
 from .store import BoardError, RootError
 
@@ -451,6 +451,12 @@ def _cmd_sc_account_probe(args, conn, root):
 
 
 def _cmd_sc_account_models(args, conn, root):
+    """With --fetch it runs outside the CLI transaction (see _run): the fetch waits on the network."""
+    if args.fetch:
+        if args.add or args.remove or args.fast is not None or args.no_fast:
+            raise BoardError("--fetch only lists the provider's models: save them with --add in a second call")
+        names = provider_models.for_account(conn, args.name)
+        return {"models": names}, "\n".join(names) or "(no models)"
     fast = sc.KEEP if args.fast is None and not args.no_fast else args.fast
     return _account_out(sc.set_models(conn, args.name, args.actor, add=args.add, remove=args.remove, fast=fast))
 
@@ -720,6 +726,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = leaf(asub, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
     p.add_argument("name")
     p.add_argument("--add", action="append", default=[]); p.add_argument("--remove", action="append", default=[])
+    p.add_argument("--fetch", action="store_true", help="print the provider's model names (saves nothing)")
     fast = p.add_mutually_exclusive_group()
     fast.add_argument("--fast"); fast.add_argument("--no-fast", action="store_true")
 
@@ -755,7 +762,7 @@ def _run(args, root: Path):
         return args.run(args, None, root)
     conn = store.open_board(root)
     try:
-        if args.run is _cmd_sc_account_probe:   # it commits its own writes, never holds the lock while waiting
+        if args.run is _cmd_sc_account_probe or getattr(args, "fetch", False):   # never hold the lock while waiting
             return args.run(args, conn, root)
         with store.transaction(conn):
             return args.run(args, conn, root)

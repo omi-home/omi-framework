@@ -20,7 +20,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import documents, quota, squad_config, store
+from . import documents, provider_models, quota, squad_config, store
 from .store import BoardError
 from .web_data import item_detail, open_readonly, snapshot
 
@@ -91,7 +91,13 @@ def _probe(conn, body, name, root=None):
     quota.probe(conn, root, name, ACTOR, _now())
 
 
-# (method, path regex, handler(conn, body, *groups)). Task 10 adds one line.
+def _fetch_models(conn, body, name):
+    """Runs outside the request transaction (see _write) and answers the names instead of the show: nothing is saved."""
+    _fields(body, set())
+    return {"models": provider_models.for_account(conn, name)}
+
+
+# (method, path regex, handler(conn, body, *groups)).
 _ROUTES = [
     ("PUT", r"/api/settings/setting/([^/]+)",
      lambda conn, body, key: squad_config.set_setting(conn, key, _fields(body, set(), ("value",))["value"], ACTOR)),
@@ -113,6 +119,7 @@ _ROUTES = [
     ("DELETE", r"/api/settings/profile/([^/]+)",
      lambda conn, body, name: squad_config.remove_profile(conn, name, ACTOR)),
     ("POST", r"/api/settings/account/([^/]+)/probe", _probe),
+    ("POST", r"/api/settings/account/([^/]+)/fetch-models", _fetch_models),
 ]
 
 
@@ -246,6 +253,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             conn = store.open_board(self.server.root)
             try:
+                if handler is _fetch_models:   # reads only; never holds the write lock while it waits
+                    self._json(200, handler(conn, body, *groups))
+                    return
                 if handler is _probe:   # commits its own writes; never holds the write lock while it waits
                     handler(conn, body, *groups, root=self.server.root)
                 else:

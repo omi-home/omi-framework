@@ -455,6 +455,27 @@ class SettingsApi(unittest.TestCase):
             status, data = self.write("POST", "/api/settings/account/sub/probe", {})
         self.assertEqual((status, data), (400, {"error": "probe request failed: offline"}))
 
+    def test_fetch_models_route(self):
+        # Catches: the fetch endpoint skipping the write checks, answering the show instead of the names, or eating errors.
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription", "secret": "tok-0000"})
+        status, _ = self.write("POST", "/api/settings/account/sub/fetch-models", {}, **{"X-CSRF-Token": None})
+        self.assertEqual(status, 403)
+        seen = []
+
+        def fake(account, secret):
+            seen.append((account["kind"], secret))
+            return ["claude-a", "claude-b"]
+        with mock.patch.object(web.provider_models, "fetch", side_effect=fake):
+            status, data = self.write("POST", "/api/settings/account/sub/fetch-models", {})
+        self.assertEqual((status, data), (200, {"models": ["claude-a", "claude-b"]}))
+        self.assertEqual(seen, [("subscription", "tok-0000")])
+        with mock.patch.object(web.provider_models, "fetch",
+                               side_effect=web.BoardError("could not fetch models: 401")):
+            status, data = self.write("POST", "/api/settings/account/sub/fetch-models", {})
+        self.assertEqual((status, data), (400, {"error": "could not fetch models: 401"}))
+        status, data = self.write("POST", "/api/settings/account/sub/fetch-models", {"add": ["x"]})
+        self.assertEqual(status, 400)
+
     def test_wrong_field_types_are_400(self):
         # Catches: a JSON value of the wrong type reaching squad_config (a list of chars, "false" read as true).
         self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})
