@@ -369,6 +369,19 @@ class UsageLimit(unittest.TestCase):
         self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "ok")])
         self.assertEqual(self.usage("A")[1], "2100-01-01T00:00:00.000Z")
 
+    def test_finished_run_survives_a_failed_usage_forward(self):
+        # Catches: a finished run losing its run file and its push because the board refused the event lines.
+        self.limited_on("none")
+        self.board.usage = mock.Mock(side_effect=SquadError("omi-board: usage refused"))
+        with mock.patch("sys.stderr") as err:
+            self.assertEqual(self.dispatch().kind, "ok")
+        self.board.usage.assert_called_once()
+        self.assertTrue((self.fake.runs("OMI-2") / "run-1.json").exists())
+        self.assertTrue((self.fake.runs("OMI-2") / "finish.json").exists())
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "ok")])
+        self.assertIn("usage refused", "".join(c.args[0] for c in err.write.call_args_list))
+
     def test_every_subscription_limited_is_quota(self):
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.limited_on("tok-A", "tok-B")

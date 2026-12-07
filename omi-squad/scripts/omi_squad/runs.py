@@ -6,6 +6,7 @@ Each harness stdout is kept as runs/<KEY>/run-<n>.json until the task merges, so
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -143,12 +144,23 @@ def reset_stamp(resets: str | None, now: datetime | None = None) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _forward_usage(board: Board, account: str, parsed: dict) -> dict | None:
+    """Send the run's rate_limit_event lines to the board (it records them and rests a limited account)."""
+    return board.usage(account, "\n".join(parsed["rate_limit_events"])) if parsed["rate_limit_events"] else None
+
+
+def _forward_usage_of_finished(board: Board, key: str, account: str, parsed: dict) -> None:
+    """For a finished run: a board error only costs the quota samples, never the run (logged, not raised)."""
+    try:
+        _forward_usage(board, account, parsed)
+    except (SquadError, InfraError) as exc:
+        print(f"omi-squad: {key}: usage events of {account} not recorded: {exc}", file=sys.stderr)
+
+
 def _usage_limited(board: Board, account: str, parsed: dict) -> bool:
-    """Forward the run's rate_limit_event lines; True when a failed run hit a usage limit (the board's answer, or
-    the usage-limit text, which rests the account here). A finished run is kept even when its quota ran out."""
-    answer = board.usage(account, "\n".join(parsed["rate_limit_events"])) if parsed["rate_limit_events"] else None
-    if parsed["ok"]:
-        return False
+    """For a failed run: forward its rate_limit_event lines; True when it hit a usage limit (the board's answer,
+    or the usage-limit text, which rests the account here)."""
+    answer = _forward_usage(board, account, parsed)
     if answer and answer["limited"]:
         return True   # the board already rested the account until the limited window resets
     text = parsed["usage_limit_text"]
@@ -208,7 +220,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
                 env = claudecode.env_for(account, board.secret(account["account"]))
                 result = docker.exec_(sq, slot, argv, workdir=workdir, check=False, env=env)
                 parsed = claudecode.parse_result(result.stdout)
-                if _usage_limited(board, account["account"], parsed):
+                if not parsed["ok"] and _usage_limited(board, account["account"], parsed):
                     _record_usage_limit(board, key, {**run, "slot": slot, "role": role}, parsed,
                                         _numbered_file(runs, "limited", ".json"), result.stdout)
                     if claudecode.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
@@ -224,10 +236,12 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
                     done = job(sq, slot, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                                "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
                     (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
-                return None
             except BaseException:
                 board.agent_run(key, run=run["run_id"], outcome="error")   # never leave the row "running"
                 raise
+            if parsed["ok"]:   # after the run file and the push: nothing here can lose the finished run
+                _forward_usage_of_finished(board, key, account["account"], parsed)
+            return None
     finally:
         slots.release(sq, slot)
 
