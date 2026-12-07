@@ -24,6 +24,8 @@ from . import documents, quota, squad_config, store
 from .store import BoardError
 from .web_data import item_detail, open_readonly, snapshot
 
+_PACKAGE = os.path.dirname(os.path.abspath(__file__)) + os.sep
+
 WEB = (Path(__file__).resolve().parent / "web")
 HOST = "127.0.0.1"
 PORT_TRIES = 10
@@ -259,7 +261,10 @@ class _Handler(BaseHTTPRequestHandler):
         except GONE:
             pass
         except Exception as exc:   # never a traceback in the body: it could carry a secret from the request
-            where = traceback.extract_tb(exc.__traceback__)[-1]
+            frames = traceback.extract_tb(exc.__traceback__)
+            # The board's own line that failed, not the stdlib frame (sqlite3, json, mock) that raised.
+            where = next((f for f in reversed(frames) if os.path.abspath(f.filename).startswith(_PACKAGE)),
+                         frames[-1])
             # The operator's trace: type and the failing line only; the message may hold a secret.
             print(f"omi-board web: {self.command} {path}: {type(exc).__name__} at {where.filename}:{where.lineno}",
                   file=sys.stderr, flush=True)

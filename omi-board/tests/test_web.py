@@ -489,9 +489,14 @@ class SettingsApi(unittest.TestCase):
 
     def test_code_bug_type_error_is_500(self):
         # Catches: a TypeError from a bug in squad_config reported as the client's "bad field type" (F-8).
-        with mock.patch.object(web.squad_config, "set_setting", side_effect=TypeError("bug")):
+        err = io.StringIO()
+        with mock.patch.object(web.squad_config, "set_setting", side_effect=TypeError("bug-secret")), \
+                contextlib.redirect_stderr(err):
             status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
         self.assertEqual((status, data), (500, {"error": "internal error"}))
+        # The logged line is the board's own (not the stdlib frame that raised), and never the message.
+        self.assertRegex(err.getvalue(), r"TypeError at \S*omi_board[/\\]web\.py:\d+")
+        self.assertNotIn("bug-secret", err.getvalue())
 
     def test_slash_in_name_refused(self):
         # Catches: an account or profile the API can never address again (its routes split names on "/").
