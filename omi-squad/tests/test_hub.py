@@ -82,6 +82,30 @@ class Hub(unittest.TestCase):
         self.board.call("doc", "approve", "docs/plans/p.md")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
 
+    def test_init_refuses_a_level_without_an_engineer(self):
+        # Catches: a plan starting (develop pushed) when one of its tasks has no engineer profile of its level.
+        self.board.call("edit", "OMI-2", "--level", "low")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "Task OMI-2 needs an engineer profile of level low: add one in Settings "
+                                             "or 'squad-config profile add ... --level low'")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertIsNone(self.board.show("OMI-2")["stage"])
+
+    def test_init_refuses_a_high_risk_level_without_a_reviewer(self):
+        # Catches: a high-risk medium task starting when no reviewer of level medium could ever review it.
+        self.assertEqual(self.board.show("OMI-3")["risk"], "high")
+        self.board.call("edit", "OMI-3", "--level", "medium")
+        self.board.call("squad-config", "profile", "remove", "reviewer-medium")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "Task OMI-3 needs a reviewer profile of level medium: add one in "
+                                             "Settings or 'squad-config profile add ... --level medium'")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.board.call("edit", "OMI-3", "--level", "high")   # a low-risk medium task needs no reviewer
+        self.board.call("edit", "OMI-2", "--level", "medium")
+        self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
+
     def test_init_pushes_new_host_commits(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")
         (self.host / "b.go").write_text("package a\n", encoding="utf-8")

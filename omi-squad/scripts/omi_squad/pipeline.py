@@ -153,15 +153,15 @@ def has_findings(text: str, previous: str = "") -> bool:
     return False
 
 
-def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None) -> Stop | None:
-    """Run (or resume) the reviewer on a request file; a Stop when review.md has findings or is missing."""
-    profile = sq.profiles["reviewer"]
-    fresh = claudecode.build_cmd(request, "reviewer", profile["model"], profile["effort"])
-    argv = claudecode.resume_cmd(session, request, "reviewer") if session else fresh
-    outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", argv=argv,
-                             meta={"profile": "reviewer", "harness": profile["harness"], "model": profile["model"],
-                                   "effort": profile["effort"]}, finish=False,
-                             fresh=fresh if session else None) or runs.collect(sq, board, key)
+def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None,
+                  level: str | None = None) -> Stop | None:
+    """Run (or resume) a reviewer of `level` (default the item's) on a request file; a Stop when review.md has
+    findings or is missing. A session the picked profile cannot go on with, or one that is gone, runs fresh."""
+    last = (runs.last_run(sq, key, "reviewer") or {}) if session else {}
+    outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", level=level, finish=False,
+                             fresh=lambda model, effort: claudecode.build_cmd(request, "reviewer", model, effort),
+                             session={"id": session, "message": request, "model": last.get("model")} if session
+                             else None) or runs.collect(sq, board, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
     written = packet.runs_dir(sq.root, key) / "review.md"
@@ -193,7 +193,7 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
         "Every task already passed its gate (tests, scope, omi-check): look for what crosses tasks.", "",
         f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
         "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]) + "\n")
-    return _run_reviewer(sq, board, key, request, None)
+    return _run_reviewer(sq, board, key, request, None, level="high")
 
 
 # ---- merge --------------------------------------------------------------------------------------------------
@@ -335,8 +335,6 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
         counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
         stop = fix_round(sq, board, key, message_file, count=counted)
     else:
-        item = board.show(key)
-        profile = profile or ("engineer-deep" if item["risk"] == "high" else "engineer")
         stop = _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort))
     if stop:
         return _stop(sq, key, stop)

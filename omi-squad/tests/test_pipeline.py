@@ -266,7 +266,8 @@ class Quota(PipelineBase):
         self.limited = {"tok-A", "tok-B"}
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
-        self.assertRegex(stops[0].detail, r"^every subscription resting until \d{4}-")
+        self.assertEqual(stops[0].detail,
+                         "no engineer profile of level medium can run; engineer: no subscription ready")
         self.assertTrue(pipeline.needs_main(stops[0]))
         item = self.board.show("OMI-2")
         self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
@@ -277,7 +278,7 @@ class Quota(PipelineBase):
         self.limited = {"tok-A", "tok-B"}
         code, out, _ = run_cli(self.sq.root, "run", "OMI-2")
         self.assertEqual(code, 10)
-        self.assertRegex(out, r"(?m)^OMI-2 quota: every subscription resting until \S+$")
+        self.assertRegex(out, r"(?m)^OMI-2 quota: no engineer profile of level medium can run; engineer: \S")
 
     def test_quota_in_a_fix_round_is_not_counted(self):
         # Catches: a usage limit spending one of max_attempts.
@@ -483,6 +484,43 @@ class PlanReview(PipelineBase):
         self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
         code, out, err = run_cli(self.sq.root, "review-plan", "docs/plans/p.md")
         self.assertEqual((code, out.strip()), (0, "no findings"), err)
+
+
+class Levels(PipelineBase):
+    def test_review_plan_asks_level_high(self):
+        # Catches: the whole plan's review run on a cheaper reviewer than level high.
+        pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.board.pick_for = mock.Mock(wraps=self.board.pick_for)
+        self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
+        self.assertEqual({c.args for c in self.board.pick_for.call_args_list}, {("reviewer", "high")})
+
+    def test_review_uses_a_reviewer_of_the_task_level(self):
+        # Catches: a medium high-risk task reviewed by the high reviewer (or by a profile named "reviewer").
+        self.board.call("edit", "OMI-3", "--level", "medium")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
+        rows = self.board.call("agent-run", "list", "OMI-3")["runs"]
+        self.assertEqual([r["profile"] for r in rows], ["engineer", "reviewer-medium"])
+        review = self.fake.harness_argvs("reviewer")[0]
+        self.assertEqual(review[review.index("--model") + 1], "sonnet")
+
+    def test_pipeline_names_no_profile(self):
+        # Catches: a profile name hard-coded in the pipeline (names are free: the level picks the profile).
+        text = (Path(pipeline.__file__)).read_text(encoding="utf-8")
+        named = [n for n in ('"engineer-deep"', 'profiles["reviewer"]', 'profiles["engineer"]', '"profile": "reviewer"')
+                 if n in text]
+        self.assertEqual(named, [])
+
+    def test_status_prints_skills_used(self):
+        # Catches: the skills a task's runs used missing from `status`.
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // x\n"},
+                                                 skills=["omi-skills:execute", "omi-skills:review",
+                                                         "omi-skills:review"])
+        pipeline.run(self.sq, self.board, ["OMI-2"])
+        code, out, err = run_cli(self.sq.root, "status")
+        self.assertEqual(code, 0, err)
+        line = next(x for x in out.splitlines() if x.startswith("OMI-2"))
+        self.assertRegex(line, r"in \d+ out \d+ .*skills execute×1 review×2")
 
 
 class Parallel(PipelineBase):

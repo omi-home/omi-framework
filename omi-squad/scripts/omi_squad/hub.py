@@ -37,15 +37,29 @@ def _push_base(sq: Squad, repo: str) -> None:
         raise SquadError(f"{repo}: hub {base} is ahead of the host; run 'omi_squad.py sync' first")
 
 
+def _check_levels(board: Board, tasks: list[dict]) -> None:
+    """Every task that will still run has an engineer profile of its level, and a reviewer one when high risk."""
+    have = {(p["role"], p["level"]) for p in board.profiles()}
+    for task in tasks:
+        if task["status"] == "done":
+            continue
+        level = task["effective_level"]
+        for role, article in (("engineer", "an"), ("reviewer", "a")):
+            if (role == "engineer" or task["risk"] == "high") and (role, level) not in have:
+                raise SquadError(f"Task {task['key']} needs {article} {role} profile of level {level}: add one in "
+                                 f"Settings or 'squad-config profile add ... --level {level}'")
+
+
 def init(sq: Squad, board: Board, plan_rel: str) -> dict:
     board.require_approved("plan", plan_rel)
+    tasks = board.tasks_of_plan(plan_rel)
+    _check_levels(board, tasks)   # before any push
     docker.ensure_daemon()
     names = repos(sq)
     for repo in names:
         _push_base(sq, repo)
     from . import runs   # runs imports hub: import here, not at module level
     ready = []
-    tasks = board.tasks_of_plan(plan_rel)
     if tasks and tasks[0]["parent"]:
         feature, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
         state = runs.load_state(sq.root, feature)

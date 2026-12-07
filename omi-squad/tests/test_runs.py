@@ -370,6 +370,79 @@ class Runs(unittest.TestCase):
 
 
 
+class Levels(unittest.TestCase):
+    """Without --profile a task runs on the first profile of its level that can run."""
+    setUp, tearDown, add_account, harness_env = Runs.setUp, Runs.tearDown, Runs.add_account, Runs.harness_env
+
+    def profile(self, name, level, model="sonnet", account=None, role="engineer"):
+        self.board.call("squad-config", "profile", "add", name, "--role", role, "--model", model, "--effort", "low",
+                        "--level", level, *(["--account", account] if account else []))
+        self.sq = config.load(self.sq.root)
+
+    def rows(self):
+        return [(r["profile"], r["account"]) for r in self.board.call("agent-run", "list", "OMI-2")["runs"]]
+
+    def model(self, argv):
+        return argv[argv.index("--model") + 1] if "--model" in argv else None
+
+    def test_low_task_runs_on_the_low_profile(self):
+        # Catches: a low task dispatched on the medium default profile, or the run not naming the profile it used.
+        self.profile("engineer-low", "low", model="haiku")
+        self.board.call("edit", "OMI-2", "--level", "low")
+        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        self.assertEqual(self.model(self.fake.harness_argvs()[0]), "haiku")
+        self.assertEqual(self.rows(), [("engineer-low", "A")])
+        meta = json.loads((self.fake.runs("OMI-2") / "run-1.json").read_text(encoding="utf-8"))["meta"]
+        self.assertEqual((meta["profile"], meta["level"]), ("engineer-low", "low"))
+
+    def test_profile_option_overrides_the_level(self):
+        # Catches: `run --profile P` ignored for a task whose level picks another profile.
+        self.profile("engineer-low", "low", model="haiku")
+        self.board.call("edit", "OMI-2", "--level", "low")
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", None, None)
+        self.assertEqual(self.model(self.fake.harness_argvs()[0]), "opus")
+        self.assertEqual(self.rows(), [("engineer-deep", "A")])
+
+    def test_no_profile_of_the_level_can_run_is_quota(self):
+        # Catches: a task moved to another level's profile when its own level has none that can run.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.profile("engineer-low", "low", model="haiku", account="B")
+        self.board.call("squad-config", "account", "edit", "B", "--disable")
+        self.board.call("edit", "OMI-2", "--level", "low")
+        outcome = runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+        self.assertEqual(outcome, runs.Outcome("quota", "no engineer profile of level low can run; "
+                                                        "engineer-low: account off"))
+        self.assertEqual(self.rows(), [])
+
+    def test_fix_round_repicks_in_the_level_when_its_profile_cannot_run(self):
+        # Catches: a fix round stopping quota while another profile of the task's level can run.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.profile("engineer-b", "medium", account="B")
+        self.board.call("squad-config", "profile", "move", "engineer-b", "1")
+        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        self.board.call("squad-config", "account", "edit", "B", "--disable")
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
+        self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "ok")
+        self.assertEqual(self.rows(), [("engineer-b", "B"), ("engineer", "A")])
+        self.assertIn("--resume", self.fake.harness_argvs()[-1])   # same model: the session goes on
+
+    def test_fix_round_stays_on_its_profile(self):
+        # Catches: a fix round moving to the first profile of the level while the task's own one can run.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.profile("engineer-b", "medium", account="B")
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-b", None, None)
+        runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.rows(), [("engineer-b", "B"), ("engineer-b", "B")])
+
+    def test_finish_carries_the_skills_used(self):
+        # Catches: the skills a run used never reaching its agent_runs row.
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // x\n"},
+                                                 skills=["omi-skills:execute", "omi-skills:debug"])
+        runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual(rows[0]["skills"], {"omi-skills:execute": 1, "omi-skills:debug": 1})
+
+
 LIMITED = STREAM_LIMIT
 EVENT = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": '
          '{"utilization": %s, "resetsAt": 4102444800, "status": "%s"}}}}')
@@ -484,6 +557,24 @@ class UsageLimit(unittest.TestCase):
         second = " ".join(self.fake.harness_argvs()[1])
         self.assertIn("--resume s-9", second)
         self.assertIn("/runs/OMI-2/usage-limit-1.md", second)
+
+    def test_limit_moves_to_the_next_profile_of_the_level(self):
+        # Catches: a limited pinned profile stopping quota while another profile of the level can run, or the
+        # session resumed on a profile with another model (it must rerun from the pushed branch).
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        for name, model, account in (("low-b", "sonnet", "B"), ("low-a", "haiku", "A")):
+            self.board.call("squad-config", "profile", "add", name, "--role", "engineer", "--model", model,
+                            "--effort", "low", "--level", "low", "--account", account)
+        self.board.call("edit", "OMI-2", "--level", "low")
+        self.limited_on("tok-B")
+        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["profile"], r["account"], r["outcome"]) for r in rows],
+                         [("low-b", "B", "usage_limit"), ("low-a", "A", "ok")])
+        second = self.fake.harness_argvs()[1]
+        self.assertNotIn("--resume", second)
+        self.assertEqual(second[second.index("--model") + 1], "haiku")
+        self.assertIn("/runs/OMI-2/task.md", " ".join(second))
 
     def test_reset_time_is_local_and_ahead(self):
         from datetime import datetime, timedelta, timezone

@@ -108,15 +108,31 @@ class Board:
         """Record a run as it starts (outcome running); agent_run(..., run=<id>) finishes it."""
         return self.call("agent-run", "start", key, *self._flags(fields))["run"]
 
-    def pick(self, profile: str) -> dict:
-        """The account a run of `profile` uses now; SquadError starting `quota:` when none is ready."""
+    def _pick(self, *args: str) -> dict:
         try:
-            return self.call("squad-config", "pick", profile)
+            return self.call("squad-config", "pick", *args)
         except SquadError as exc:
             message = str(exc).removeprefix("omi-board: ")
             if message.startswith("quota:"):
                 raise SquadError(message) from None
             raise
+
+    def pick(self, profile: str) -> dict:
+        """The account a run of `profile` (forced by name) uses now, with the profile's `level`; SquadError starting
+        `quota:` when none is ready."""
+        answer = self._pick(profile)
+        if "level" not in answer:
+            answer["level"] = next((p["level"] for p in self.profiles() if p["name"] == profile), None)
+        return answer
+
+    def pick_for(self, role: str, level: str) -> dict:
+        """The first profile of role + level that can run now, and its account; SquadError starting `quota:` when
+        none can (the task waits: its level never changes here)."""
+        return self._pick("--role", role, "--level", level)
+
+    def profiles(self) -> list[dict]:
+        """Every profile with its role, level and position."""
+        return self.call("squad-config", "profile", "list")
 
     def usage(self, account: str, event_line: str) -> dict:
         """Forward a run's raw `rate_limit_event` lines (one or more); the board parses and records them and rests

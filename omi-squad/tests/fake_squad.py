@@ -46,6 +46,12 @@ def add_account(root, name, secret, *flags):
         raise AssertionError(result.stderr)
 
 
+def skill_line(name: str) -> str:
+    """A stream-json assistant line calling the Skill tool."""
+    return json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": f"t-{name}", "name": "Skill", "input": {"skill": name}}]}})
+
+
 def result_json(session="s-1", ok=True, cost=0.055):
     data = json.loads((FIXTURES / "claude-ok.json").read_text(encoding="utf-8"))
     data.update(session_id=session, total_cost_usd=cost, is_error=not ok, subtype="success" if ok else "error_during")
@@ -144,8 +150,10 @@ class FakeSquad:
         return self.root / ".omi" / "squad" / "runs" / key
 
     # ---- scripted agents ----
-    def agent_writes(self, files, status="DONE", rulings=(), question="", session="s-1", ok=True, also=None):
-        """files: dict, or a function key -> dict. also: a function (key, cwd) run before committing."""
+    def agent_writes(self, files, status="DONE", rulings=(), question="", session="s-1", ok=True, also=None,
+                     skills=()):
+        """files: dict, or a function key -> dict. also: a function (key, cwd) run before committing.
+        skills: names of the skills the run calls (stream-json lines before the result)."""
         def agent(slot, argv, cwd):
             key = key_of(argv)
             for name, text in (files(key) if callable(files) else files).items():
@@ -160,7 +168,8 @@ class FakeSquad:
                 report.append(f"Question: {question}")
             if status is not None:
                 (self.runs(key) / "report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
-            return result_json(session=session if isinstance(session, str) else session(key), ok=ok)
+            return "".join(skill_line(s) + "\n" for s in skills) + result_json(
+                session=session if isinstance(session, str) else session(key), ok=ok)
         return agent
 
     def reviewer_writes(self, *texts, session="r-1"):

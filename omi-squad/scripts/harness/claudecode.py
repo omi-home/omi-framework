@@ -47,7 +47,7 @@ def env_for(account: dict, secret: str) -> dict[str, str]:
 def _empty(error: str) -> dict:
     return {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
             "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None, "turns": None, "model": None,
-            "error": error, "rate_limit_events": [], "usage_limit_text": None}
+            "error": error, "rate_limit_events": [], "usage_limit_text": None, "skills": {}}
 
 
 def _lines(stdout: str) -> list[tuple[str, dict]]:
@@ -76,14 +76,28 @@ def _main_model(data: dict) -> str | None:
     return max(usage, key=lambda m: (usage[m] or {}).get("costUSD") or 0)
 
 
+def _skills(lines: list[tuple[str, dict]]) -> dict[str, int]:
+    """Skill name -> calls, from the assistant lines' `Skill` tool_use blocks."""
+    counts: dict[str, int] = {}
+    for _, data in lines:
+        content = (data.get("message") or {}).get("content") if data.get("type") == "assistant" else None
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Skill":
+                name = (block.get("input") or {}).get("skill")
+                if isinstance(name, str) and name:
+                    counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
 def parse_result(stdout: str) -> dict:
-    """The `result` line's fields, the raw `rate_limit_event` lines, and the usage-limit text of a failed run."""
+    """The `result` line's fields, the raw `rate_limit_event` lines, the usage-limit text of a failed run, and the
+    skills the run called (`skills`: name -> count)."""
     lines = _lines(stdout or "")
     events = [line for line, data in lines if data.get("type") == "rate_limit_event"]
     data = next((d for _, d in reversed(lines) if d.get("type") == "result"), None)
     if data is None or "session_id" not in data:
         return {**_empty(f"harness printed no JSON result: {(stdout or '').strip()[:200]!r}"),
-                "rate_limit_events": events}
+                "rate_limit_events": events, "skills": _skills(lines)}
     usage = data.get("usage") or {}
     failed = bool(data.get("is_error")) or data.get("subtype") not in (None, "success")
     return {"session_id": data.get("session_id"), "ok": not failed,
@@ -93,7 +107,8 @@ def parse_result(stdout: str) -> dict:
             "cost_usd": data.get("total_cost_usd"), "duration_ms": data.get("duration_ms"),
             "turns": data.get("num_turns"), "model": _main_model(data),
             "error": f"{data.get('subtype')}: {str(data.get('result') or '')[:200]}" if failed else None,
-            "rate_limit_events": events, "usage_limit_text": _usage_limit_text(data.get("result")) if failed else None}
+            "rate_limit_events": events, "usage_limit_text": _usage_limit_text(data.get("result")) if failed else None,
+            "skills": _skills(lines)}
 
 
 def transcript_glob(session_id: str) -> str:

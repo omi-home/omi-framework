@@ -178,37 +178,78 @@ def _numbered_file(runs: Path, prefix: str, suffix: str) -> Path:
     return runs / f"{prefix}-{max(numbers, default=0) + 1}{suffix}"
 
 
-def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: list[str], meta: dict,
-              finish: bool, fresh: list[str] | None = None) -> Outcome | None:
-    """Claim a slot, pick the profile's account, prepare the slot, run the harness with the account's secret in
-    its env, push (engineer), keep the stdout; always frees the slot. A usage limit rests the account and reruns
-    the step on the next one in the same slot (at most once per account); none left → Outcome("quota").
-    `fresh`: the argv to run once instead when a resume's session is gone (SESSION_GONE in stderr)."""
+def _resumable(answer: dict, model: str, old_model: str | None) -> bool:
+    """A session goes on under a newly picked profile only on the same model, through an account that speaks the
+    Anthropic API (spike S2: resuming across subscriptions works); otherwise the step runs fresh."""
+    return ((old_model is None or old_model == model)
+            and (answer["kind"] == "subscription" or answer.get("protocol") == "anthropic-messages"))
+
+
+def last_run(sq: Squad, key: str, role: str) -> dict | None:
+    """The meta of the role's latest kept run file (profile, model, ...); None when there is none."""
+    files = sorted(packet.runs_dir(sq.root, key).glob("run-*.json"),
+                   key=lambda p: int(re.search(r"\d+", p.name).group()))
+    metas = [json.loads(f.read_text(encoding="utf-8"))["meta"] for f in files]
+    return next((m for m in reversed(metas) if m.get("role") == role), None)
+
+
+def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh, finish: bool,
+              level: str | None = None, profile: str | None = None, prefer: str | None = None,
+              model: str | None = None, effort: str | None = None, session: dict | None = None) -> Outcome | None:
+    """Claim a slot, pick a profile and its account, prepare the slot, run the harness with the account's secret in
+    its env, push (engineer), keep the stdout; always frees the slot.
+
+    Picking: `profile` forces one (`run --profile`); else `prefer` (the task's profile in a fix round) while it can
+    run; else the first profile of role + `level` (default the item's effective level) that can run. None → Outcome
+    ("quota"). `fresh(model, effort)` is the argv of a run from the start; `session` ({"id", "message", "model"})
+    is resumed instead when the picked profile can go on with it, and run fresh once when the harness no longer has
+    it (SESSION_GONE in stderr). A usage limit rests the account and moves the step to the next pick in the same
+    slot (at most once per account), resuming the limited session when the new profile can, else rerunning from the
+    pushed branch. `model`/`effort` override the profile's."""
     item = board.show(key)
     repo = item["repo"] or ""
+    level = level or item["effective_level"]
     workdir = f"/ws/{repo}" if repo else "/ws"
     runs = packet.runs_dir(sq.root, key)
+
+    def pick(first: bool) -> dict:
+        if profile:
+            return board.pick(profile)
+        if first and prefer:
+            try:
+                return board.pick(prefer)
+            except SquadError:   # off, resting, gone or renamed: the task's level decides
+                pass
+        return board.pick_for(role, level)
+
     slot = slots.claim(sq, board, kind, key)
-    tried, resumed = [], False
+    tried, answer, continued, n = [], None, False, 0
     try:
         while True:
+            if answer is None:
+                try:
+                    answer = pick(not tried)   # before the run row: no profile ready starts nothing
+                except SquadError as exc:
+                    if str(exc).startswith("quota:"):
+                        return Outcome("quota", str(exc).removeprefix("quota:").strip())
+                    raise
+                if answer["account"] in tried:
+                    return Outcome("quota", f"{answer['account']} hit its usage limit again in this step")
+                tried.append(answer["account"])
+            run_model, run_effort = model or answer["model"], effort or answer["effort"]
+            resuming = session is not None and _resumable(answer, run_model, session["model"])
+            argv = (claudecode.resume_cmd(session["id"], session["message"], role) if resuming
+                    else fresh(run_model, run_effort))
+            meta = {"profile": answer["profile"], "level": answer.get("level"), "harness": answer["harness"],
+                    "model": run_model, "effort": run_effort, "account": answer["account"]}
+            run = {**meta, "run_id": board.agent_run_start(
+                key, slot=slot, **{k: meta[k] for k in ("account", "profile", "harness", "model", "effort")})}
+            n += 1
             try:
-                account = board.pick(meta["profile"])   # before the run row: no account ready starts nothing
-            except SquadError as exc:
-                if str(exc).startswith("quota:"):
-                    return Outcome("quota", str(exc).removeprefix("quota:").strip())
-                raise
-            if account["account"] in tried:
-                return Outcome("quota", f"{account['account']} hit its usage limit again in this step")
-            tried.append(account["account"])
-            run = {**meta, "account": account["account"], "run_id": board.agent_run_start(
-                key, slot=slot, account=account["account"],
-                **{k: meta.get(k) for k in ("profile", "harness", "model", "effort")})}
-            try:
-                if kind == "eng" and len(tried) == 1:
+                if kind == "eng" and n == 1:
                     board.assign(key, slot)
-                if not resumed:
-                    if len(tried) > 1:   # start the rerun from the pushed branch, not the limited run's leftovers
+                if not (resuming and continued):   # a limited session goes on in the slot's workspace as it is
+                    if n > 1:   # start the rerun from the pushed branch, not the earlier run's leftovers
                         docker.exec_(sq, slot, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
                         docker.exec_(sq, slot, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
                     prepared = prepare_slot(sq, slot, repo, key, role)
@@ -219,23 +260,24 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
                     if role == "engineer":
                         (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
                         packet.build(sq.root, board, key, f"task/{key}")
-                env = claudecode.env_for(account, board.secret(account["account"]))
+                env = claudecode.env_for(answer, board.secret(answer["account"]))
                 result = docker.exec_(sq, slot, argv, workdir=workdir, check=False, env=env)
                 parsed = claudecode.parse_result(result.stdout)
-                if fresh and not parsed["session_id"] and SESSION_GONE in (result.stderr or ""):
+                if resuming and not parsed["session_id"] and SESSION_GONE in (result.stderr or ""):
                     _finish_row(board, key, {**run, "slot": slot, "role": role}, parsed, "error")
-                    argv, fresh, resumed = fresh, None, False
-                    tried.pop()   # the account was not used up: the fresh run may pick it again
+                    session, continued = None, False   # once fresh, on the same pick: its account was not used up
                     continue
-                if not parsed["ok"] and _usage_limited(board, account["account"], parsed):
+                if not parsed["ok"] and _usage_limited(board, answer["account"], parsed):
                     _record_usage_limit(board, key, {**run, "slot": slot, "role": role}, parsed,
                                         _numbered_file(runs, "limited", ".json"), result.stdout)
                     if claudecode.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
                         message = _numbered_file(runs, "usage-limit", ".md")
                         message.write_text("Your previous run stopped at a usage limit. Continue the task where "
                                            "you left off.\n", encoding="utf-8", newline="\n")
-                        argv = claudecode.resume_cmd(parsed["session_id"], f"/runs/{key}/{message.name}", role)
-                        resumed = True
+                        session = {"id": parsed["session_id"], "message": f"/runs/{key}/{message.name}",
+                                   "model": run_model}
+                        continued = True
+                    answer = None   # the limited account now rests: the next pick passes it by
                     continue
                 record = {"meta": {**run, "slot": slot, "role": role}, "stdout": result.stdout}
                 if not parsed["session_id"]:   # no JSON result: the harness stderr is the only hint why
@@ -249,39 +291,38 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
                 board.agent_run(key, run=run["run_id"], outcome="error")   # never leave the row "running"
                 raise
             if parsed["ok"]:   # after the run file and the push: nothing here can lose the finished run
-                _forward_usage_of_finished(board, key, account["account"], parsed)
+                _forward_usage_of_finished(board, key, answer["account"], parsed)
             return None
     finally:
         slots.release(sq, slot)
 
 
-def _meta(sq: Squad, profile: str, model: str | None, effort: str | None) -> dict:
-    p = sq.profiles[profile]
-    return {"profile": profile, "harness": p["harness"], "model": model or p["model"], "effort": effort or p["effort"],
-            "account": None}   # agent_run fills it with the account it picks
-
-
-def dispatch(sq: Squad, board: Board, key: str, profile: str, model: str | None, effort: str | None) -> Outcome:
+def dispatch(sq: Squad, board: Board, key: str, profile: str | None, model: str | None,
+             effort: str | None) -> Outcome:
+    """The task's first run: on `profile` when given (`run --profile`), else on a profile of the task's level."""
     packet.check_design(sq.root, board.show(key), board)
     board.lock(key)   # all files or none: a conflict raises before anything changes
     board.move_stage(key, "running")
-    meta = _meta(sq, profile, model, effort)
-    argv = claudecode.build_cmd(f"/runs/{key}/task.md", "engineer", meta["model"], meta["effort"])
-    return agent_run(sq, board, key, kind="eng", role="engineer", argv=argv, meta=meta, finish=True) or collect(
-        sq, board, key)
+    return agent_run(sq, board, key, kind="eng", role="engineer", profile=profile, model=model, effort=effort,
+                     fresh=lambda m, e: claudecode.build_cmd(f"/runs/{key}/task.md", "engineer", m, e),
+                     finish=True) or collect(sq, board, key)
 
 
 def resume(sq: Squad, board: Board, key: str, message_file: str, role: str = "engineer") -> Outcome:
-    """Resume the role's session with a message file; when the session is gone (none stored, or the harness
-    cannot find it) run once fresh on the task packet plus the message file."""
+    """Resume the role's session with a message file, on the role's last profile while it can run, else on a
+    profile of the task's level; when the session is gone (none stored, the harness cannot find it, or the new
+    profile cannot go on with it) run fresh on the task packet plus the message file."""
     session = load_state(sq.root, key)[f"{role}_session"]
-    last = [r for r in board.call("agent-run", "list", key)["runs"] if session and r["session"] == session]
-    meta = _meta(sq, last[-1]["profile"] if last and last[-1]["profile"] in sq.profiles else role, None, None)
-    fresh = claudecode.build_cmd(f"/runs/{key}/task.md", role, meta["model"], meta["effort"])
-    fresh[2] += f" Then read {message_file} and act on it."
-    argv = claudecode.resume_cmd(session, message_file, role) if session else fresh
-    return agent_run(sq, board, key, kind="eng" if role == "engineer" else "rev", role=role, argv=argv, meta=meta,
-                     finish=role == "engineer", fresh=fresh if session else None) or collect(sq, board, key)
+    last = last_run(sq, key, role) or {}
+
+    def fresh(model: str, effort: str) -> list[str]:
+        argv = claudecode.build_cmd(f"/runs/{key}/task.md", role, model, effort)
+        argv[2] += f" Then read {message_file} and act on it."
+        return argv
+    return agent_run(sq, board, key, kind="eng" if role == "engineer" else "rev", role=role, fresh=fresh,
+                     prefer=last.get("profile"), finish=role == "engineer",
+                     session={"id": session, "message": message_file, "model": last.get("model")} if session
+                     else None) or collect(sq, board, key)
 
 
 def _finish_row(board: Board, key: str, meta: dict, parsed: dict, outcome: str) -> None:
@@ -291,7 +332,7 @@ def _finish_row(board: Board, key: str, meta: dict, parsed: dict, outcome: str) 
                     input_tokens=parsed["input_tokens"], output_tokens=parsed["output_tokens"],
                     cache_read_tokens=parsed["cache_read_tokens"],
                     cache_creation_tokens=parsed["cache_creation_tokens"], cost=parsed["cost_usd"],
-                    duration_ms=parsed["duration_ms"], outcome=outcome)
+                    duration_ms=parsed["duration_ms"], outcome=outcome, skills=json.dumps(parsed["skills"]))
 
 
 def _record_usage_limit(board: Board, key: str, meta: dict, parsed: dict, path: Path, stdout: str) -> None:

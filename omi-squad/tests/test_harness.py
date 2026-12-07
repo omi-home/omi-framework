@@ -27,7 +27,7 @@ class ClaudeCode(unittest.TestCase):
         self.assertEqual(result, {"session_id": "s-1", "ok": True, "input_tokens": 12, "output_tokens": 559,
                                   "cache_read_tokens": 77000, "cache_creation_tokens": 10400, "cost_usd": 0.055,
                                   "duration_ms": 10000, "turns": 5, "model": "claude-sonnet-5-5",
-                                  "error": None, "rate_limit_events": [], "usage_limit_text": None})
+                                  "error": None, "rate_limit_events": [], "usage_limit_text": None, "skills": {}})
 
     def test_parse_stream_json(self):
         # Catches: stream-json's event and message lines mistaken for the result, or the event line dropped.
@@ -60,6 +60,18 @@ class ClaudeCode(unittest.TestCase):
                                                   "claude-opus-5-5": {"costUSD": 0.5}}}
         self.assertEqual(claudecode.parse_result(json.dumps(data))["model"], "claude-opus-5-5")
         self.assertIsNone(claudecode.parse_result('{"type": "result", "session_id": "s"}')["model"])
+
+    def test_parse_skills_used(self):
+        # Catches: the skills a run used lost, or a non-Skill tool_use (Read) counted as one.
+        skill = ('{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t%d", '
+                 '"name": "%s", "input": %s}]}, "session_id": "s-1"}')
+        lines = STREAM_OK.splitlines()
+        stream = "\n".join([lines[0], skill % (1, "Skill", '{"skill": "omi-skills:execute"}'),
+                            skill % (2, "Read", '{"file_path": "/runs/OMI-1/task.md"}'),
+                            skill % (3, "Skill", '{"skill": "omi-skills:debug", "args": "x"}'), *lines[1:]])
+        self.assertEqual(claudecode.parse_result(stream)["skills"], {"omi-skills:execute": 1, "omi-skills:debug": 1})
+        self.assertEqual(claudecode.parse_result(STREAM_OK)["skills"], {})
+        self.assertEqual(claudecode.parse_result("Killed")["skills"], {})
 
     def test_parse_error_result(self):
         # Catches: a run that hit max turns counted as success.
