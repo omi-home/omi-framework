@@ -20,6 +20,7 @@ DEFAULT_PROFILES = [
     {"name": "reviewer", "role": "reviewer", "harness": "claudecode", "model": "opus", "effort": "high",
      "account": None},
 ]
+REQUIRED_PROFILES = ("engineer", "engineer-deep", "reviewer")   # omi-squad runs them by name
 SUBSCRIPTION_MODELS = ("sonnet", "opus", "haiku")
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
 AUTH_HEADERS = ("bearer", "x-api-key")
@@ -136,8 +137,20 @@ def _check_prices(prices) -> dict:
     return prices
 
 
+def clean_secret(secret):
+    """A secret without a leading BOM or surrounding whitespace (a Windows pipe adds both); None when blank.
+    It goes in an HTTP header, so a character outside latin-1 is refused here, at write time."""
+    secret = _blank(secret.lstrip("\ufeff") if isinstance(secret, str) else secret)
+    if secret is not None:
+        try:
+            secret.encode("latin-1")
+        except UnicodeEncodeError:
+            raise BoardError("secret has a character that cannot go in an HTTP header") from None
+    return secret
+
+
 def _secret_fields(secret) -> dict:
-    secret = _blank(secret)
+    secret = clean_secret(secret)
     if secret is None:
         return {"secret": None, "secret_hint": None}
     return {"secret": secret_box.seal(secret), "secret_hint": secret_box.hint(secret)}
@@ -172,7 +185,7 @@ def add_account(conn, name: str, kind: str, actor: str, protocol=None, auth_head
     for model in _clean_models(SUBSCRIPTION_MODELS if models is None and kind == "subscription" else models or ()):
         conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (cur.lastrowid, model))
     _log(conn, actor, "account", name, "account", None, kind)
-    if _blank(secret) is not None:
+    if clean_secret(secret) is not None:
         _log(conn, actor, "account", name, "secret", None, "changed")
     if kind == "subscription" and priority is not None:
         move_account(conn, name, priority, actor)
@@ -223,6 +236,8 @@ def edit_account(conn, name: str, actor: str, **fields) -> dict:
             raise BoardError(f"account '{new_name}' already exists")
         changes["name"] = new_name
         _log(conn, actor, "account", name, "name", name, new_name)
+        # agent_runs.account holds the name, not the id: keep the run history with the account.
+        conn.execute("UPDATE agent_runs SET account=? WHERE account=?", (new_name, name))
     update_row(conn, "accounts", row["id"], **changes)
     _check_profiles(conn)
     return _account_dict(conn, _account(conn, new_name))
@@ -379,9 +394,11 @@ def _check_profiles(conn) -> None:
     profiles = _profiles(conn)
     for p in profiles:
         _check_profile(conn, p)
-    for role in ROLES:
-        if not any(p["role"] == role for p in profiles):
-            raise BoardError(f"the last {role} profile cannot be removed or re-roled")
+    roles = {p["name"]: p["role"] for p in profiles}
+    default_roles = {p["name"]: p["role"] for p in DEFAULT_PROFILES}
+    for name in REQUIRED_PROFILES:
+        if roles.get(name) != default_roles[name]:
+            raise BoardError(f"profile '{name}' is required by omi-squad")
 
 
 def add_profile(conn, name: str, role: str, model: str, effort: str, actor: str, harness: str = "claudecode",
@@ -470,7 +487,7 @@ def pick(conn, profile: str, now: str, threshold_usage: dict[str, float] | None 
     if p["account"] is not None:
         account = _account(conn, p["account"])
         if not account["enabled"]:
-            raise BoardError(f"account '{account['name']}' pinned by profile {profile} is disabled")
+            raise BoardError(f"quota: account '{account['name']}' pinned by profile {profile} is turned off")
         if account["secret"] is None:
             raise BoardError(f"account '{account['name']}' pinned by profile {profile} has no secret")
         if _resting(account, now):

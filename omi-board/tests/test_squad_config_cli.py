@@ -115,6 +115,21 @@ class SquadConfigCli(unittest.TestCase):
         self.assertIn("stdin was empty", err)
         self.assertEqual(run_cli(self.root, "squad-config", "account", "secret", "x")[1], SECRET + "\n")
 
+    def test_stdin_secret_cleaned(self):
+        # Catches: a BOM or CRLF from a Windows pipe kept in the secret, or a non-latin-1 one stored.
+        with_stdin("\ufeffsk-abc12345\r\n", run_cli_json, self.root, "squad-config", "account", "add", "x",
+                   "--kind", "subscription", "--secret", "-")
+        self.assertEqual(run_cli(self.root, "squad-config", "account", "secret", "x")[1], SECRET + "\n")
+        code, _, err = with_stdin("tok\u2028x", run_cli, self.root, "squad-config", "account", "edit", "x",
+                                  "--secret", "-")
+        self.assertEqual(code, 1)
+        self.assertIn("secret has a character that cannot go in an HTTP header", err)
+        code, _, err = with_stdin("\ufeff\n", run_cli, self.root, "squad-config", "account", "edit", "x",
+                                  "--secret", "-")
+        self.assertEqual(code, 1)
+        self.assertIn("stdin was empty", err)
+        self.assertEqual(run_cli(self.root, "squad-config", "account", "secret", "x")[1], SECRET + "\n")
+
     def test_profile_account_none_unpins(self):
         # Catches: `--account none` taken as an account named "none".
         self.add_x()

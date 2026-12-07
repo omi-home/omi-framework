@@ -345,8 +345,8 @@ def _stdin_secret(value):
         return None
     if value != "-":
         raise BoardError("--secret takes only '-' (read from stdin): a secret on the command line leaks")
-    secret = sys.stdin.read().strip()
-    if not secret:
+    secret = sc.clean_secret(sys.stdin.read())
+    if secret is None:
         raise BoardError("--secret -: stdin was empty")
     return secret
 

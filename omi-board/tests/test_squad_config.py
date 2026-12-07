@@ -5,6 +5,8 @@ import unittest
 
 from helpers import make_root
 from omi_board import squad_config as sc
+from omi_board.agent_runs import start_run
+from omi_board.items import add_item
 from omi_board.store import BoardError, open_board, transaction
 
 NOW = "2026-12-07T10:00:00Z"
@@ -135,14 +137,53 @@ class SquadConfig(unittest.TestCase):
         self.do(sc.remove_account, "A", "t")
         self.assertEqual(self.conn.execute("SELECT count(*) FROM account_models").fetchone()[0], 0)
 
-    def test_last_reviewer_kept(self):
-        with self.assertRaisesRegex(BoardError, "reviewer"):
-            self.do(sc.remove_profile, "reviewer", "t")
-        with self.assertRaisesRegex(BoardError, "reviewer"):
-            self.do(sc.edit_profile, "reviewer", "t", role="engineer")
-        self.do(sc.remove_profile, "engineer-deep", "t")
-        with self.assertRaisesRegex(BoardError, "engineer"):
-            self.do(sc.remove_profile, "engineer", "t")
+    def test_required_profiles_kept(self):
+        # Catches: omi-squad finding no engineer / engineer-deep / reviewer profile by name, or one re-roled.
+        self.do(sc.add_profile, "spare", "reviewer", "opus", "high", "t")
+        for name, role in (("engineer", "reviewer"), ("engineer-deep", "reviewer"), ("reviewer", "engineer")):
+            message = f"profile '{name}' is required by omi-squad"
+            with self.assertRaisesRegex(BoardError, message):
+                self.do(sc.remove_profile, name, "t")
+            with self.assertRaisesRegex(BoardError, message):
+                self.do(sc.edit_profile, name, "t", rename=name + "-x")
+            with self.assertRaisesRegex(BoardError, message):
+                self.do(sc.edit_profile, name, "t", role=role)
+        self.assertEqual([p["name"] for p in sc.show(self.conn, NOW)["profiles"]],
+                         list(sc.REQUIRED_PROFILES) + ["spare"])
+        self.do(sc.remove_profile, "spare", "t")
+        self.do(sc.edit_profile, "engineer", "t", effort="high")   # other fields stay editable
+
+    def test_account_rename_moves_run_history(self):
+        # Catches: runs of a renamed account left under a name no account has any more.
+        self.sub("A"); self.sub("C")
+        key = self.do(add_item, "OMI", "task", "t")
+        for account in ("A", "A", "C"):
+            self.do(start_run, key, account=account)
+        self.do(sc.edit_account, "A", "t", rename="B")
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT account FROM agent_runs ORDER BY id")],
+                         ["B", "B", "C"])
+
+    def test_secret_cleaned_and_header_safe(self):
+        # Catches: a BOM or CRLF from a Windows pipe stored in the secret, or a secret no HTTP header can carry.
+        self.do(sc.add_account, "A", "subscription", "t", secret="\ufefftok\r\n")
+        self.assertEqual(sc.secret_of(self.conn, "A"), "tok")
+        for write in (lambda: sc.add_account(self.conn, "B", "subscription", "t", secret="tok\u2028x"),
+                      lambda: sc.edit_account(self.conn, "A", "t", secret="tok\u2028x")):
+            with self.assertRaisesRegex(BoardError, "^secret has a character that cannot go in an HTTP header$"):
+                with transaction(self.conn):
+                    write()
+        self.assertEqual(sc.secret_of(self.conn, "A"), "tok")
+
+    def test_pinned_disabled_is_quota(self):
+        # Catches: a turned-off pinned account stopping omi-squad as an error instead of a quota stop.
+        self.sub("A")
+        self.do(sc.add_profile, "pinned", "engineer", "opus", "high", "t", account="A")
+        self.do(sc.edit_account, "A", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "^quota: account 'A' pinned by profile pinned is turned off$"):
+            sc.pick(self.conn, "pinned", NOW)
+        self.do(sc.edit_account, "A", "t", enabled=True, secret=None)
+        with self.assertRaisesRegex(BoardError, "^account 'A' pinned by profile pinned has no secret$"):
+            sc.pick(self.conn, "pinned", NOW)
 
     def test_move_account_renumbers(self):
         for name in ("A", "B", "C"):
