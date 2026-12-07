@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_squad import FIXTURES, FakeSquad, add_account
+from fake_squad import FakeSquad, add_account
+from test_harness import STREAM_LIMIT
 from helpers import git
 from omi_squad import config, docker, runs
 from omi_squad.config import InfraError, SquadError
@@ -298,7 +299,7 @@ class Runs(unittest.TestCase):
 
 
 
-LIMITED = (FIXTURES / "claude-stream-limit.jsonl").read_text(encoding="utf-8")
+LIMITED = STREAM_LIMIT
 EVENT = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": '
          '{"utilization": %s, "resetsAt": 4102444800, "status": "%s"}}}}')
 

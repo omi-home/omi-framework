@@ -7,6 +7,18 @@ import helpers  # noqa: F401  (puts scripts/ on sys.path)
 from harness import claudecode
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+# stream-json captures (shape observed 2026-12-07): init, rate_limit_event, ..., result.
+STREAM_OK = """\
+{"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-sonnet-5-5"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 0.2, "resetsAt": 4102444800, "status": "allowed"}, "seven_day": {"utilization": 0.7, "resetsAt": 4102444800, "status": "allowed"}}}, "session_id": "s-1"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}, "session_id": "s-1"}
+{"type": "result", "subtype": "success", "is_error": false, "duration_ms": 10000, "duration_api_ms": 9000, "num_turns": 5, "result": "Done. Report written.", "session_id": "s-1", "total_cost_usd": 0.055, "usage": {"input_tokens": 12, "cache_creation_input_tokens": 10400, "cache_read_input_tokens": 77000, "output_tokens": 559}, "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 12, "outputTokens": 559}}}
+"""
+STREAM_LIMIT = """\
+{"type": "system", "subtype": "init", "session_id": "s-9", "model": "claude-sonnet-5-5"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 0.99, "resetsAt": 4102444800, "status": "allowed_warning"}, "seven_day": {"utilization": 0.8, "resetsAt": 4102444800, "status": "allowed"}}}, "session_id": "s-9"}
+{"type": "result", "subtype": "success", "is_error": true, "duration_ms": 2000, "num_turns": 1, "result": "You've hit your session limit · resets 3:45pm", "session_id": "s-9", "total_cost_usd": 0.001, "usage": {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}
+"""
 
 
 class ClaudeCode(unittest.TestCase):
@@ -19,7 +31,7 @@ class ClaudeCode(unittest.TestCase):
 
     def test_parse_stream_json(self):
         # Catches: stream-json's event and message lines mistaken for the result, or the event line dropped.
-        lines = (FIXTURES / "claude-stream-ok.jsonl").read_text(encoding="utf-8").splitlines()
+        lines = STREAM_OK.splitlines()
         result = claudecode.parse_result("\n".join(lines))
         old = claudecode.parse_result((FIXTURES / "claude-ok.json").read_text(encoding="utf-8"))
         self.assertEqual({k: v for k, v in result.items() if k != "rate_limit_events"},
@@ -29,7 +41,7 @@ class ClaudeCode(unittest.TestCase):
 
     def test_parse_usage_limit_text(self):
         # Catches: a usage limit without a rate_limit_event (or with only an allowed one) not seen as a limit.
-        result = claudecode.parse_result((FIXTURES / "claude-stream-limit.jsonl").read_text(encoding="utf-8"))
+        result = claudecode.parse_result(STREAM_LIMIT)
         self.assertFalse(result["ok"])
         self.assertEqual(result["usage_limit_text"], {"resets": "3:45pm"})
         self.assertEqual(len(result["rate_limit_events"]), 1)

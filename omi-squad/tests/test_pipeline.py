@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_squad import FIXTURES, FakeSquad, add_account
+from fake_squad import FakeSquad, add_account
+from test_harness import STREAM_LIMIT
 from helpers import git, run_cli
 from omi_squad import docker, hub, pipeline, runs
 from omi_squad.config import InfraError
@@ -247,7 +248,7 @@ class Quota(PipelineBase):
     def setUp(self):
         super().setUp()
         add_account(self.sq.root, "B", "tok-B", "--kind", "subscription")
-        limited = (FIXTURES / "claude-stream-limit.jsonl").read_text(encoding="utf-8")
+        limited = STREAM_LIMIT
         fake_exec, self.limited = docker.exec_, set()
 
         def exec_(sq, slot, argv, *, env=None, **kwargs):
