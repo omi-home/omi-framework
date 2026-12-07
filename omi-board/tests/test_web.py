@@ -434,5 +434,24 @@ class SettingsApi(unittest.TestCase):
                                                                        "bogus": 1})[0], 400)
 
 
+    def test_wrong_field_types_are_400(self):
+        # Catches: a JSON value of the wrong type reaching squad_config (a list of chars, "false" read as true).
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})
+        cases = [("POST", "/api/settings/account", {"name": 5, "kind": "subscription"}),
+                 ("PUT", "/api/settings/account/sub/models", {"add": "x"}),
+                 ("PUT", "/api/settings/account/sub/models", {"remove": ["sonnet", 3]}),
+                 ("PUT", "/api/settings/account/sub", {"enabled": "false"}),
+                 ("PUT", "/api/settings/setting/max_parallel", {"value": None}),
+                 ("PUT", "/api/settings/setting/max_parallel", {"value": [3]})]
+        for method, path, body in cases:
+            status, data = self.write(method, path, body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("error", data)
+        status, data = self.request("GET", "/api/settings")
+        self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
+        self.assertEqual(data["accounts"][0]["models"], ["sonnet", "opus", "haiku"])
+        self.assertTrue(data["accounts"][0]["enabled"])
+        self.assertEqual(data["settings"]["max_parallel"], 2)
+
 if __name__ == "__main__":
     unittest.main()

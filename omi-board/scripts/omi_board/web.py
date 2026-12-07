@@ -33,14 +33,37 @@ MAX_BODY = 64 * 1024
 ACTOR = "web"
 
 
+def _is_str_list(value) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+# JSON type of every body field, checked before squad_config sees it: "false" or "x" (a list of chars) never slips in.
+_TYPES = {
+    **dict.fromkeys(("name", "kind", "role", "model", "effort"), ("a string", lambda v: isinstance(v, str))),
+    **dict.fromkeys(("protocol", "auth_header", "base_url", "secret", "rename", "account", "harness", "fast"),
+                    ("a string or null", lambda v: v is None or isinstance(v, str))),
+    "enabled": ("true or false", lambda v: isinstance(v, bool)),
+    "prices": ("an object or null", lambda v: v is None or isinstance(v, dict)),
+    "add": ("a list of strings", _is_str_list),
+    "remove": ("a list of strings", _is_str_list),
+    "value": ("a string, whole number or true/false", lambda v: isinstance(v, (str, int))),   # bool is an int
+    "priority": ("a whole number", lambda v: isinstance(v, (str, int)) and not isinstance(v, bool)),
+}
+
+
 def _fields(body: dict, allowed: set, required: tuple = ()) -> dict:
-    """The body's keys checked against a route's fields: a missing required or unknown key is a BoardError."""
+    """The body's keys checked against a route's fields and _TYPES: a missing, unknown or mistyped key is a
+    BoardError."""
     missing = [k for k in required if k not in body]
     if missing:
         raise BoardError(f"missing field {', '.join(missing)}")
     unknown = set(body) - allowed - set(required)
     if unknown:
         raise BoardError(f"unknown field {', '.join(sorted(unknown))}")
+    for key, value in body.items():
+        label, ok = _TYPES[key]
+        if not ok(value):
+            raise BoardError(f"field {key} must be {label}")
     return body
 
 
