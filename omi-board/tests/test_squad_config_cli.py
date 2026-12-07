@@ -186,6 +186,7 @@ class SquadConfigCli(unittest.TestCase):
         self.add_x()
         out = run_cli_json(self.root, "squad-config", "pick", "engineer")
         self.assertEqual((out["account"], out["model"], out["kind"]), ("x", "sonnet", "subscription"))
+        self.assertEqual(out["level"], "medium")
         self.assertNotIn(SECRET, json.dumps(out))
 
     def test_pick_by_role_and_level(self):
@@ -193,6 +194,11 @@ class SquadConfigCli(unittest.TestCase):
         self.add_x()
         out = run_cli_json(self.root, "squad-config", "pick", "--role", "reviewer", "--level", "medium")
         self.assertEqual((out["profile"], out["level"], out["account"]), ("reviewer-medium", "medium", "x"))
+        code, _, err = run_cli(self.root, "squad-config", "pick", "--role", "engineer", "--level", "high")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_cli_json(self.root, "squad-config", "pick", "--role", "engineer", "--level", "low")["level"],
+                         "low")
+        run_cli_json(self.root, "squad-config", "profile", "remove", "engineer-low")
         code, _, err = run_cli(self.root, "squad-config", "pick", "--role", "engineer", "--level", "low")
         self.assertEqual(code, 1)
         self.assertIn("quota: no engineer profile of level low can run", err)
@@ -208,7 +214,7 @@ class SquadConfigCli(unittest.TestCase):
         run_cli_json(self.root, "squad-config", "profile", "add", "b", "--role", "engineer", "--model", "haiku",
                      "--effort", "low", "--level", "low")
         out = run_cli_json(self.root, "squad-config", "profile", "move", "b", "1")
-        self.assertEqual([(p["name"], p["position"]) for p in out if p["level"] == "low"], [("b", 1), ("a", 2)])
+        self.assertEqual([(p["name"], p["position"]) for p in out if p["level"] == "low"], [("b", 1), ("engineer-low", 2), ("a", 3), ("reviewer-low", 1)])
         edited = run_cli_json(self.root, "squad-config", "profile", "edit", "a", "--level", "high")
         self.assertEqual((edited["level"], edited["position"]), ("high", 2))
         code, out, _ = run_cli(self.root, "squad-config", "profile", "list")
@@ -243,7 +249,8 @@ class ImportSetting(unittest.TestCase):
         self.assertEqual([(p["name"], p["role"], p["model"], p["effort"]) for p in shown["profiles"]],
                          [("engineer-deep", "engineer", "opus", "medium"), ("reviewer", "reviewer", "opus", "medium"),
                           ("engineer", "engineer", "sonnet", "medium"),
-                          ("reviewer-medium", "reviewer", "sonnet", "medium")])
+                          ("reviewer-medium", "reviewer", "sonnet", "medium"),
+                          ("engineer-low", "engineer", "sonnet", "low"), ("reviewer-low", "reviewer", "sonnet", "low")])
         self.assertEqual(shown["settings"]["base_branch"], "develop")
         [account] = shown["accounts"]
         self.assertEqual((account["name"], account["kind"], account["priority"], account["models"]),
@@ -277,8 +284,9 @@ class ImportSetting(unittest.TestCase):
         self.assertEqual(code, 0, err)
         shown = run_cli_json(self.root, "squad-config", "show")["profiles"]
         self.assertEqual(sorted((p["name"], p["level"]) for p in shown),
-                         [("engineer", "medium"), ("engineer-deep", "high"), ("mine", "medium"),
-                          ("reviewer", "high"), ("reviewer-medium", "medium")])
+                         [("engineer", "medium"), ("engineer-deep", "high"), ("engineer-low", "low"), ("mine", "medium"),
+                          ("reviewer", "high"), ("reviewer-low", "low"),
+                          ("reviewer-medium", "medium")])
 
     def test_import_without_token_leaves_account_without_secret(self):
         with mock.patch.dict(os.environ, {}, clear=True):

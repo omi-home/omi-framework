@@ -22,6 +22,10 @@ DEFAULT_PROFILES = [
      "account": None, "level": "high", "position": 1},
     {"name": "reviewer-medium", "role": "reviewer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
      "account": None, "level": "medium", "position": 1},
+    {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
+     "account": None, "level": "low", "position": 1},
+    {"name": "reviewer-low", "role": "reviewer", "harness": "claudecode", "model": "sonnet", "effort": "low",
+     "account": None, "level": "low", "position": 1},
 ]
 SUBSCRIPTION_MODELS = ("sonnet", "opus", "haiku")
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
@@ -554,7 +558,7 @@ def _answer(p: dict, account) -> dict:
     return {"profile": p["name"], "role": p["role"], "harness": p["harness"], "model": p["model"],
             "effort": p["effort"], "account": account["name"], "kind": account["kind"],
             "protocol": account["protocol"], "auth_header": account["auth_header"], "base_url": account["base_url"],
-            "fast_model": account["fast_model"]}
+            "fast_model": account["fast_model"], "level": p["level"]}
 
 
 def _ready_subscriptions(conn, now: str) -> list:
@@ -626,8 +630,8 @@ def pick_for(conn, role: str, level: str, now: str, threshold_usage: dict[str, f
     below = _below(conn, threshold_usage)
     for p, accounts in runnable:
         if ready := [a for a in accounts if below(a)]:
-            return {**_answer(p, ready[0]), "level": level}
+            return _answer(p, ready[0])
     if runnable:
         p, accounts = runnable[0]
-        return {**_answer(p, accounts[0]), "level": level}
+        return _answer(p, accounts[0])
     raise BoardError(f"quota: no {role} profile of level {level} can run" + "".join(why))

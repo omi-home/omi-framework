@@ -43,7 +43,15 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual([(p["name"], p["model"], p["effort"], p["level"], p["position"]) for p in shown["profiles"]],
                          [("engineer-deep", "opus", "high", "high", 1), ("reviewer", "opus", "high", "high", 1),
                           ("engineer", "sonnet", "medium", "medium", 1),
-                          ("reviewer-medium", "sonnet", "medium", "medium", 1)])
+                          ("reviewer-medium", "sonnet", "medium", "medium", 1),
+                          ("engineer-low", "sonnet", "low", "low", 1), ("reviewer-low", "sonnet", "low", "low", 1)])
+
+    def test_upgraded_board_without_profiles_gets_low_defaults(self):
+        # Catches: a board upgraded to the migration with no profile rows missing a low engineer or reviewer.
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM profiles").fetchone()[0], 0)
+        self.do(sc.add_profile, "p", "engineer", "haiku", "low", "t")
+        low = {(p["role"], p["name"]) for p in sc.show(self.conn, NOW)["profiles"] if p["level"] == "low"}
+        self.assertEqual(low, {("engineer", "engineer-low"), ("reviewer", "reviewer-low")})
 
     def test_settings_rules(self):
         self.do(sc.set_setting, "max_parallel", "3", "t")
@@ -111,7 +119,8 @@ class SquadConfig(unittest.TestCase):
             self.do(sc.add_profile, "p", "engineer", "opus", "high", "t", account="ds")
         self.do(sc.add_profile, "p", "engineer", "deepseek-chat", "high", "t", account="ds")
         names = [p["name"] for p in sc.show(self.conn, NOW)["profiles"]]
-        self.assertEqual(sorted(names), ["engineer", "engineer-deep", "p", "reviewer", "reviewer-medium"])
+        self.assertEqual(sorted(names), ["engineer", "engineer-deep", "engineer-low", "p", "reviewer", "reviewer-low",
+                                       "reviewer-medium"])
 
     def test_unpinned_model_on_every_subscription(self):
         self.sub("A")
@@ -144,6 +153,8 @@ class SquadConfig(unittest.TestCase):
         self.do(sc.edit_profile, "engineer", "t", rename="cheap")
         self.do(sc.remove_profile, "engineer-deep", "t")
         self.do(sc.remove_profile, "reviewer", "t")
+        self.do(sc.remove_profile, "engineer-low", "t")
+        self.do(sc.remove_profile, "reviewer-low", "t")
         with self.assertRaisesRegex(BoardError, "^omi-squad needs at least one reviewer profile$"):
             self.do(sc.remove_profile, "reviewer-medium", "t")
         with self.assertRaisesRegex(BoardError, "^omi-squad needs at least one engineer profile$"):
@@ -170,9 +181,9 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual([p["position"] for p in sc.show(self.conn, NOW)["profiles"] if p["level"] == "medium"
                           and p["role"] == "engineer"], [1, 2, 3, 4, 5])
         self.do(sc.add_profile, "lowp", "engineer", "m", "low", "t", account="dear", level="low")
-        self.assertEqual(self.group(level="low"), ["lowp"])
+        self.assertEqual(self.group(level="low"), ["engineer-low", "lowp"])
         self.do(sc.edit_profile, "p-dear", "t", level="low")   # joins low at its default place
-        self.assertEqual(self.group(level="low"), ["lowp", "p-dear"])
+        self.assertEqual(self.group(level="low"), ["engineer-low", "lowp", "p-dear"])
         self.assertEqual(self.group(), ["engineer", "sub2", "p-cheap", "p-unknown"])
         self.assertEqual([p["position"] for p in sc.show(self.conn, NOW)["profiles"] if p["level"] == "medium"
                           and p["role"] == "engineer"], [1, 2, 3, 4])
@@ -224,10 +235,11 @@ class SquadConfig(unittest.TestCase):
         with self.assertRaises(BoardError) as caught:
             sc.pick_for(self.conn, "engineer", "low", NOW)
         self.assertEqual(str(caught.exception),
-                         "quota: no engineer profile of level low can run; p-off: account off"
+                         "quota: no engineer profile of level low can run; engineer-low: no subscription ready"
+                         "; p-off: account off"
                          "; p-sub: no subscription ready; p-nosecret: no secret"
                          f"; p-rest: resting until {LATER_STORED}")
-        with self.assertRaisesRegex(BoardError, "^quota: no reviewer profile of level low can run$"):
+        with self.assertRaisesRegex(BoardError, "^quota: no reviewer profile of level low can run; reviewer-low: no subscription ready$"):
             sc.pick_for(self.conn, "reviewer", "low", NOW)
         with self.assertRaisesRegex(BoardError, "level"):
             sc.pick_for(self.conn, "engineer", "huge", NOW)

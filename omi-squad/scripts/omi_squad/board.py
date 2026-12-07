@@ -120,10 +120,7 @@ class Board:
     def pick(self, profile: str) -> dict:
         """The account a run of `profile` (forced by name) uses now, with the profile's `level`; SquadError starting
         `quota:` when none is ready."""
-        answer = self._pick(profile)
-        if "level" not in answer:
-            answer["level"] = next((p["level"] for p in self.profiles() if p["name"] == profile), None)
-        return answer
+        return self._pick(profile)
 
     def pick_for(self, role: str, level: str) -> dict:
         """The first profile of role + level that can run now, and its account; SquadError starting `quota:` when

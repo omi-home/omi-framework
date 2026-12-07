@@ -40,6 +40,12 @@ class BoardClient(unittest.TestCase):
         events = self.board.call("history", "OMI-1")
         self.assertTrue(events and all(e["actor"] == "squad" for e in events))
 
+    def test_pick_is_one_board_call_with_level(self):
+        # Catches: a second `squad-config profile list` call made only to fill the profile's level.
+        with mock.patch.object(self.board, "call", return_value={"profile": "engineer", "level": "medium"}) as call:
+            self.assertEqual(self.board.pick("engineer")["level"], "medium")
+        call.assert_called_once_with("squad-config", "pick", "engineer")
+
     def test_user_error_is_squad_error(self):
         # Catches: a board error swallowed, or turned into a traceback instead of one readable line.
         with self.assertRaises(SquadError) as ctx:
