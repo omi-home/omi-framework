@@ -14,7 +14,7 @@ SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 class Slots(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1, "squad": {"maxParallel": 2}})
+        self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1})
         self.sq = config.load(self.root)
         self.board = Board(self.root, SCRIPT)
 
