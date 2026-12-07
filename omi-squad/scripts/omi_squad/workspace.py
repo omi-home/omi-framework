@@ -61,8 +61,9 @@ def status(sq: Squad, board: Board) -> dict:
         sums["cost_usd"] = round(sums["cost_usd"] + (r["cost_usd"] or 0), 6)
         sums["input_tokens"] += r["input_tokens"] or 0
         sums["output_tokens"] += r["output_tokens"] or 0
+    states = {i["key"]: runs.load_state(sq.root, i["key"]) for i in tasks}
     items = [{"key": i["key"], "status": i["status"], "stage": i["stage"], "assignee": i["assignee"],
-              "attempts": runs.load_state(sq.root, i["key"])["attempts"],
+              "attempts": states[i["key"]]["attempts"], "last_stop": states[i["key"]].get("last_stop"),
               **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0})} for i in tasks]
     try:
         docker.ensure_daemon()
@@ -74,8 +75,14 @@ def status(sq: Squad, board: Board) -> dict:
     return {"items": items, "totals": agent["totals"], "docker": resources, "kept": kept}
 
 
+def _stage(item: dict) -> str:
+    if item["stage"] == "waiting":
+        return f"waiting ({item.get('last_stop') or '?'})"
+    return item["stage"] or "-"
+
+
 def status_text(data: dict) -> str:
-    lines = [f"{i['key']:<10} {i['status']:<12} {i['stage'] or '-':<8} {i['assignee'] or '-':<6} "
+    lines = [f"{i['key']:<10} {i['status']:<12} {_stage(i):<8} {i['assignee'] or '-':<6} "
              f"try {i['attempts']}  in {i['input_tokens']} out {i['output_tokens']}  ${i['cost_usd']}"
              for i in data["items"]] or ["(no task has started)"]
     t = data["totals"]

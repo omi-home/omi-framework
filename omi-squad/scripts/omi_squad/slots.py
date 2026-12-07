@@ -9,7 +9,7 @@ import time
 from .board import Board
 from .config import Squad
 
-ACTIVE_STAGES = ("running", "fixing", "review", "gate", "merging")
+ACTIVE_STAGES = ("running", "fixing", "review", "gate", "merging", "waiting")   # waiting: its session is kept
 POLL_SECONDS = 5
 
 

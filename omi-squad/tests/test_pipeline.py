@@ -317,7 +317,7 @@ class HighRisk(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error", "No findings.")
         stops = pipeline.run(self.sq, self.board, ["OMI-3"])
         self.assertEqual([(s.kind, s.detail) for s in stops], [("findings", "runs/OMI-3/review.md")])
-        self.assertEqual(self.board.show("OMI-3")["stage"], "review")
+        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
         self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
         request = (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")
         self.assertIn("git diff origin/develop...HEAD", request)
@@ -358,7 +358,8 @@ class HighRisk(PipelineBase):
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "infra")])
         state = runs.load_state(self.sq.root, "OMI-3")
         self.assertEqual((state["reviewed_sha"], state["reviewer_session"]), (None, None))
-        self.assertEqual(self.board.show("OMI-3")["stage"], "review")
+        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["stage_before_wait"], "review")
         requests, write = [], self.fake.reviewer_writes("No findings.")
         self.fake.reviewer = lambda slot, argv, cwd: requests.append(
             (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
@@ -403,7 +404,103 @@ class HighRisk(PipelineBase):
         reviews = self.fake.harness_argvs("reviewer")
         self.assertIn("--resume", reviews[1])
         self.assertNotIn("--resume", reviews[2])
-        self.assertIn("/runs/OMI-3/review-request.md", " ".join(reviews[2]))
+        self.assertIn("/runs/OMI-3/review-request-full.md", " ".join(reviews[2]))   # it never saw the old diff
+
+    def _findings_stop(self):
+        """OMI-3 stopped at review findings: it waits for main."""
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "findings")])
+
+    def test_findings_stop_moves_the_item_to_waiting(self):
+        # Catches: an item stopped at findings left at stage review, as if a reviewer still ran on it (OMI-83).
+        self._findings_stop()
+        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
+        state = runs.load_state(self.sq.root, "OMI-3")
+        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("review", "findings"))
+        self.assertTrue(pipeline._waits_for_main(self.sq, self.board.show("OMI-3")))
+        self.assertEqual(self.fake.downs, [True])   # its sessions are kept
+
+    def test_fix_of_a_waiting_item_goes_fixing_then_review(self):
+        self._findings_stop()
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.board.move_stage = mock.Mock(wraps=self.board.move_stage)
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        stages = [c.args[1] for c in self.board.move_stage.call_args_list]
+        self.assertEqual(stages[0], "fixing")
+        self.assertLess(stages.index("fixing"), stages.index("review"))
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+
+    def test_waiting_item_queued_and_merged_as_is(self):
+        # Catches: a waiting item merged by hand (`queue add` + `merge`) left out of done.
+        self._findings_stop()
+        self.board.queue("add", "OMI-3")
+        code, out, err = run_cli(self.sq.root, "merge")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+
+    def test_gate_on_a_findings_item_asks_for_no_empty_review(self):
+        # Catches: `gate` on an item stopped at findings re-reviewing reviewed_sha..HEAD with reviewed_sha == HEAD.
+        self._findings_stop()
+        reviewed = runs.load_state(self.sq.root, "OMI-3")["reviewed_sha"]
+        requests, write = [], self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: requests.append(
+            (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, "OMI-3 gate ok"), err)
+        self.assertFalse([r for r in requests if f"git diff {reviewed}..HEAD" in r])
+        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
+        self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
+
+    def test_review_of_an_unchanged_head_reviews_the_whole_diff(self):
+        # Catches: a re-review resumed on `git diff <sha>..HEAD` when nothing changed since that review.
+        self._findings_stop()
+        state = runs.load_state(self.sq.root, "OMI-3")
+        self.assertEqual(state["reviewed_sha"], state["gated_sha"])
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(pipeline.review(self.sq, self.board, "OMI-3"))
+        request = (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")
+        self.assertIn("git diff origin/develop...HEAD", request)
+        self.assertNotIn("--resume", self.fake.harness_argvs("reviewer")[-1])
+
+    def test_fresh_re_review_gets_the_full_diff_on_the_last_reviewer_profile(self):
+        # Catches: a re-review that cannot resume running fresh on the since-last-review diff only, on whichever
+        # reviewer profile comes first (OMI-77 risk 1).
+        self._findings_stop()
+        reviewer = runs.last_run(self.sq, "OMI-3", "reviewer")["profile"]
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        requests, write = {}, self.fake.reviewer_writes("No findings.")
+
+        def review(slot, argv, cwd):
+            if "--resume" in argv:
+                return ""
+            path = next(w for w in " ".join(argv).split() if w.startswith("/runs/OMI-3/review-request"))
+            requests["fresh"] = (self.fake.runs("OMI-3") / Path(path.rstrip(".,")).name).read_text(encoding="utf-8")
+            return write(slot, argv, cwd)
+        self.fake.reviewer = review
+        fake_exec = docker.exec_
+
+        def exec_(sq, slot, argv, **kwargs):
+            done = fake_exec(sq, slot, argv, **kwargs)
+            if argv[0] == "claude" and "--resume" in argv and "/opt/omi/reviewer" in argv:
+                done.stderr = "No conversation found with session ID: r-1"
+            return done
+        self.board.pick = mock.Mock(wraps=self.board.pick)
+        with mock.patch.object(docker, "exec_", exec_):
+            stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        self.assertIn("git diff origin/develop...HEAD", requests["fresh"])
+        self.assertIn(mock.call(reviewer), self.board.pick.call_args_list)
+
+    def test_status_shows_waiting_with_the_stop(self):
+        self._findings_stop()
+        code, out, err = run_cli(self.sq.root, "status")
+        self.assertEqual(code, 0, err)
+        self.assertIn("waiting (findings)", next(x for x in out.splitlines() if x.startswith("OMI-3")))
 
     def _previous(self, key="OMI-3"):
         """The earlier review whose findings a re-review restates (copied to review-previous.md)."""

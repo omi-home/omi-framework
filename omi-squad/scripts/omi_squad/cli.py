@@ -197,7 +197,10 @@ def _cmd_gate(args, root):
     """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, go on like `run`."""
     sq, board = config.load(root), Board(root)
     item = board.show(args.key)
-    stuck = item["stage"] in ("gate", "review") and item["status"] != "blocked"   # before gate() moves the stage
+    # Before gate() moves the stage. An item stopped at review findings is not stuck: its findings wait for main.
+    stage = pipeline.stage_before_wait(sq, item)
+    stuck = item["status"] != "blocked" and (
+        stage == "gate" or (stage == "review" and runs.load_state(root, args.key).get("last_stop") != "findings"))
     docker.up(sq)   # a finished run stopped the slots
 
     def restore():   # put back the stage and status gate() changed (a blocked item stays blocked)
