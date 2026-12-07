@@ -3,7 +3,7 @@ from .items import get_item
 from .store import BoardError, update_row
 
 COLUMNS = ("slot", "profile", "harness", "model", "effort", "harness_session", "input_tokens", "output_tokens",
-           "cache_read_tokens", "cache_creation_tokens", "cost_usd", "duration_ms", "outcome")
+           "cache_read_tokens", "cache_creation_tokens", "cost_usd", "duration_ms", "outcome", "account")
 TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
 
