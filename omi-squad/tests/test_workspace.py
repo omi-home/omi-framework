@@ -1,4 +1,4 @@
-"""setup (main role file, skill deny list, squad defaults) and status (items, costs, Docker, kept work)."""
+"""setup (main role file, skill deny list, no squad section) and status (items, costs, Docker, kept work)."""
 import json
 import os
 import tempfile
@@ -8,7 +8,7 @@ from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import PLUGIN, make_root, run_cli
-from omi_squad import config, docker, workspace
+from omi_squad import docker, workspace
 from omi_squad.config import InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
@@ -36,7 +36,7 @@ class Setup(unittest.TestCase):
         deny = self.settings()["permissions"]["deny"]
         self.assertEqual(sorted(deny), sorted(f"Skill({s})" for s in workspace.MAIN_DENY))
         setting = json.loads((self.root / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
-        self.assertEqual(setting["squad"], config.DEFAULTS)
+        self.assertNotIn("squad", setting)   # squad settings live on omi-board; a section would fail every command
         self.assertEqual(setting["skills"], {"apps": [], "mode": "block"})
 
     def test_setup_idempotent_and_never_overwrites(self):

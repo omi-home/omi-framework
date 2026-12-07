@@ -209,7 +209,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.set_defaults(run=run)
         return p
 
-    command("setup", _cmd_setup, "main's role file, main's skill deny list, squad defaults (never overwrites)")
+    command("setup", _cmd_setup, "main's role file and skill deny list (never overwrites)")
     command("status", _cmd_status, "tasks with stage, attempts, tokens and cost; Docker resources; kept work")
     command("up", _cmd_up, "build the image if needed and start the slots")
     command("init", _cmd_init, "check Docker and git, push develop to the hub, mark the plan's tasks ready") \

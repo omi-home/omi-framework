@@ -124,7 +124,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
     slot = slots.claim(sq, board, kind, key)
     try:
         meta = {**meta, "run_id": board.agent_run_start(
-            key, slot=slot, **{k: meta[k] for k in ("profile", "harness", "model", "effort")})}
+            key, slot=slot, **{k: meta.get(k) for k in ("profile", "harness", "model", "effort", "account")})}
         try:
             if kind == "eng":
                 board.assign(key, slot)
@@ -152,7 +152,8 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
 
 def _meta(sq: Squad, profile: str, model: str | None, effort: str | None) -> dict:
     p = sq.profiles[profile]
-    return {"profile": profile, "harness": p["harness"], "model": model or p["model"], "effort": effort or p["effort"]}
+    return {"profile": profile, "harness": p["harness"], "model": model or p["model"], "effort": effort or p["effort"],
+            "account": None}   # the account a run uses is picked in agent_run (Task 7)
 
 
 def dispatch(sq: Squad, board: Board, key: str, profile: str, model: str | None, effort: str | None) -> Outcome:
@@ -183,7 +184,8 @@ def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
     meta, parsed = data["meta"], claudecode.parse_result(data["stdout"])
     if run_file.name not in state["recorded"]:
         board.agent_run(key, run=meta.get("run_id"), slot=meta["slot"], profile=meta["profile"], harness=meta["harness"],
-                        model=parsed["model"] or meta["model"], effort=meta["effort"], session=parsed["session_id"],
+                        model=parsed["model"] or meta["model"], effort=meta["effort"], account=meta.get("account"),
+                        session=parsed["session_id"],
                         input_tokens=parsed["input_tokens"], output_tokens=parsed["output_tokens"],
                         cache_read_tokens=parsed["cache_read_tokens"],
                         cache_creation_tokens=parsed["cache_creation_tokens"], cost=parsed["cost_usd"],

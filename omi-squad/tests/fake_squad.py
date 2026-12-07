@@ -57,8 +57,6 @@ class FakeSquad:
         verify = f'"{Path(sys.executable).as_posix()}" "{(self.tmp / "verify.py").as_posix()}" ' \
                  f'"{self.verify_plan.as_posix()}"'
         setting = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go", "verify": [verify]}]}}
-        if squad:
-            setting["squad"] = squad
         self.root = make_root(self.tmp / "ws", setting)
         self.host = make_repo(self.root / "sandbox" / "api", {"a.go": "package a\n", "shared.go": "package a\n"})
         (self.root / "docs" / "plans").mkdir(parents=True)
@@ -66,6 +64,8 @@ class FakeSquad:
         self.board = Board(self.root, SCRIPT)
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("doc", "approve", "docs/plans/p.md")
+        for name, value in (squad or {}).items():   # squad settings live on the board: {"maxAttempts": 2}
+            self.board.call("squad-config", "set", re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower(), value)
         self.sq = config.load(self.root)
         self.calls = []          # (slot, argv) of every exec_, container paths
         self.ups, self.downs = [], []

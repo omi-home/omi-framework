@@ -1,14 +1,13 @@
-"""Main's workspace: `setup` (role file, skill deny list, squad defaults) and `status` (what runs, what it cost)."""
+"""Main's workspace: `setup` (role file, skill deny list) and `status` (what runs, what it cost)."""
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 from . import docker, runs
 from .board import Board
-from .config import DEFAULTS, PLUGIN_DIR, InfraError, Squad, locate_plugin
+from .config import PLUGIN_DIR, InfraError, Squad, locate_plugin
 from .hub import hub_path
 
 MAIN_DENY = ["omi-skills:execute", "omi-skills:lean", "omi-skills:debug", "omi-skills:backend",
@@ -26,14 +25,9 @@ def _omi_setup(root: Path):
     return module
 
 
-def _write_json(path: Path, data: dict) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def setup(root: Path) -> list[str]:
-    """Idempotent; never overwrites a role file or a squad section that exists. Returns what changed."""
+    """Idempotent; never overwrites a role file. Squad settings live on omi-board (`squad-config`), so it never adds
+    a `squad` section to omi-setting.json. Returns what changed."""
     root = Path(root)
     changed = []
     agents = root / ".claude" / "AGENTS.md"
@@ -49,13 +43,6 @@ def setup(root: Path) -> list[str]:
     if missing:
         _omi_setup(root).apply_isolation(root, missing)
         changed += [f"permissions.deny += Skill({s})" for s in missing]
-    path = root / ".omi" / "omi-setting.json"
-    setting = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"version": 1}
-    if "squad" not in setting:
-        setting["squad"] = DEFAULTS
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _write_json(path, setting)
-        changed.append(".omi/omi-setting.json: squad section added")
     return changed
 
 

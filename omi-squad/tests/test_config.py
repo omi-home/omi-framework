@@ -1,4 +1,4 @@
-"""Squad config: defaults, one-line errors, workspace label, repo of an app, locating sibling plugins."""
+"""Squad config: board settings and profiles, leftover squad section, workspace label, repo of an app, locating sibling plugins."""
 import json
 import os
 import tempfile
@@ -8,10 +8,10 @@ from unittest import mock
 
 from helpers import PLUGIN, make_repo, make_root
 from omi_squad import cli, config
+from omi_squad.board import Board
 from omi_squad.config import ConfigError, SquadError
 
 BASE = {"version": 1, "skills": {"apps": []}}
-PROFILE = {"harness": "claudecode", "role": "engineer", "model": "m", "effort": "low"}
 
 
 class Config(unittest.TestCase):
@@ -22,16 +22,53 @@ class Config(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def test_defaults_when_section_missing(self):
-        # Catches: a workspace without a squad section failing, or defaults drifting from spec 6.2.
+    def test_defaults_from_board(self):
+        # Catches: a fresh board not giving the squad its default settings and profiles.
         sq = config.load(make_root(self.tmp, BASE))
         self.assertEqual(sq.max_parallel, 2)
         self.assertEqual(sq.max_attempts, 2)
         self.assertEqual(sq.base_branch, "develop")
-        self.assertEqual(sq.profiles["engineer-deep"],
-                         {"harness": "claudecode", "role": "engineer", "model": "opus", "effort": "high"})
+        self.assertEqual(sq.profiles["engineer-deep"], {"harness": "claudecode", "role": "engineer", "model": "opus",
+                                                        "effort": "high", "account": None})
         self.assertEqual(sq.profiles["reviewer"]["role"], "reviewer")
         self.assertEqual(len(sq.label), 10)
+
+    def test_settings_and_profiles_from_board_show(self):
+        # Catches: squad still reading its settings from omi-setting.json instead of `squad-config show`.
+        payload = {"settings": {"runner": "docker", "base_branch": "main", "max_parallel": 3, "max_attempts": 4,
+                                "quota_threshold": 90},
+                   "accounts": [], "history": [],
+                   "profiles": [{"name": "deep", "role": "engineer", "harness": "claudecode", "model": "opus",
+                                 "effort": "max", "account": "team"}]}
+        root = make_root(self.tmp, {**BASE, "skills": {"apps": [{"path": "sandbox/api"}]}})
+        with mock.patch("omi_squad.board.Board.call", return_value=payload) as call:
+            sq = config.load(root)
+        call.assert_called_once_with("squad-config", "show")
+        self.assertEqual((sq.base_branch, sq.max_parallel, sq.max_attempts), ("main", 3, 4))
+        self.assertEqual(sq.profiles, {"deep": {"harness": "claudecode", "role": "engineer", "model": "opus",
+                                                "effort": "max", "account": "team"}})
+        self.assertEqual(sq.apps, [{"path": "sandbox/api"}])
+
+    def test_board_edits_reach_the_squad(self):
+        # Catches: a value set with omi_board.py squad-config not reaching config.load (real board CLI).
+        root = make_root(self.tmp, BASE)
+        board = Board(root)
+        board.call("squad-config", "set", "max_parallel", "3")
+        board.call("squad-config", "profile", "add", "quick", "--role", "engineer", "--model", "haiku",
+                   "--effort", "low")
+        sq = config.load(root)
+        self.assertEqual(sq.max_parallel, 3)
+        self.assertEqual(sq.profiles["quick"]["model"], "haiku")
+        self.assertIn("engineer", sq.profiles)
+
+    def test_leftover_squad_section_refused_before_board(self):
+        # Catches: a workspace not yet migrated silently running on board defaults instead of its own settings.
+        root = make_root(self.tmp, {**BASE, "squad": {"maxParallel": 3}})
+        with mock.patch("omi_squad.board.Board.call") as call, self.assertRaises(ConfigError) as ctx:
+            config.load(root)
+        call.assert_not_called()
+        self.assertEqual(str(ctx.exception), ".omi/omi-setting.json still has a squad section: "
+                                             "run omi_board.py squad-config import-setting")
 
     def test_root_is_absolute(self):
         # Catches: `--root .` leaving a relative hub path that `git -C <repo>` reads against the repo (first real run).
@@ -45,24 +82,16 @@ class Config(unittest.TestCase):
         self.assertTrue(sq.root.is_absolute())
         self.assertEqual(sq.root, root.resolve())
 
-    def test_bad_values_one_line(self):
-        # Catches: a bad config crashing with a traceback or a multi-line message that does not name the key.
-        cases = {
-            "runner": {"runner": "host"},
-            "maxParallel": {"maxParallel": 0},
-            "maxAttempts": {"maxAttempts": "2"},
-            "harness": {"profiles": {"x": {**PROFILE, "harness": "codex"}}},
-            "role": {"profiles": {"x": {**PROFILE, "role": "tester"}}},
-            "effort": {"profiles": {"x": {**PROFILE, "effort": "ultra"}}},
-            "maxParalel": {"maxParalel": 2},
-        }
-        for key, squad in cases.items():
-            with self.subTest(key=key):
-                root = make_root(self.tmp / key, {**BASE, "squad": squad})
-                with self.assertRaises(ConfigError) as ctx:
-                    config.load(root)
-                self.assertNotIn("\n", str(ctx.exception))
-                self.assertIn(key, str(ctx.exception))
+    def test_bad_values_refused_by_board_one_line(self):
+        # Catches: a bad setting reaching the squad, or a refusal that is a traceback or does not name the key.
+        root = make_root(self.tmp, BASE)
+        for args in (("set", "max_parallel", "0"), ("set", "runner", "host"),
+                     ("profile", "add", "x", "--role", "tester", "--model", "m", "--effort", "low"),
+                     ("profile", "add", "x", "--role", "engineer", "--model", "sonnet", "--effort", "ultra")):
+            with self.subTest(args=args), self.assertRaises(SquadError) as ctx:
+                Board(root).call("squad-config", *args)
+            self.assertNotIn("\n", str(ctx.exception))
+        self.assertEqual(config.load(root).max_parallel, 2)
 
     def test_unreadable_setting(self):
         root = make_root(self.tmp, "{not json")
