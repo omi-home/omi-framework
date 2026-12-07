@@ -39,9 +39,12 @@ def _is_str_list(value) -> bool:
 
 # JSON type of every body field, checked before squad_config sees it: "false" or "x" (a list of chars) never slips in.
 _TYPES = {
-    **dict.fromkeys(("name", "kind", "role", "model", "effort"), ("a string", lambda v: isinstance(v, str))),
-    **dict.fromkeys(("protocol", "auth_header", "base_url", "secret", "rename", "account", "harness", "fast"),
+    **dict.fromkeys(("kind", "role", "model", "effort"), ("a string", lambda v: isinstance(v, str))),
+    **dict.fromkeys(("protocol", "auth_header", "base_url", "secret", "account", "harness", "fast"),
                     ("a string or null", lambda v: v is None or isinstance(v, str))),
+    # A "/" would make the name unreachable by the /api/settings/<entity>/<name> routes.
+    "name": ("a string without '/'", lambda v: isinstance(v, str) and "/" not in v),
+    "rename": ("a string without '/' or null", lambda v: v is None or (isinstance(v, str) and "/" not in v)),
     "enabled": ("true or false", lambda v: isinstance(v, bool)),
     "prices": ("an object or null", lambda v: v is None or isinstance(v, dict)),
     "add": ("a list of strings", _is_str_list),

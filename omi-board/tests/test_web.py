@@ -461,5 +461,21 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual((status, data), (500, {"error": "internal error"}))
         self.assertEqual(self.request("GET", "/api/settings")[1]["settings"]["max_parallel"], 2)
 
+    def test_slash_in_name_refused(self):
+        # Catches: an account or profile the API can never address again (its routes split names on "/").
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})
+        cases = [("POST", "/api/settings/account", {"name": "a/b", "kind": "subscription"}),
+                 ("PUT", "/api/settings/account/sub", {"rename": "a/b"}),
+                 ("POST", "/api/settings/profile", {"name": "p/q", "role": "engineer", "model": "sonnet",
+                                                     "effort": "low"}),
+                 ("PUT", "/api/settings/profile/engineer", {"rename": "p/q"})]
+        for method, path, body in cases:
+            status, data = self.write(method, path, body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("/", data["error"])
+        status, data = self.request("GET", "/api/settings")
+        self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
+        self.assertNotIn("p/q", [p["name"] for p in data["profiles"]])
+
 if __name__ == "__main__":
     unittest.main()
