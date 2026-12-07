@@ -84,6 +84,16 @@ class Fetch(unittest.TestCase):
         self.assertEqual((url, headers["x-goog-api-key"]),
                          ("https://generativelanguage.googleapis.com/v1beta/models", KEY))
 
+    def test_base_url_without_scheme_refused(self):
+        # Catches: a base_url like "revidapi.com/v1" surfacing as "bad JSON" (urllib's ValueError) instead of naming it.
+        http = FakeHttp()
+        with self.assertRaisesRegex(BoardError, "base_url 'revidapi.com/v1' must start with http:// or https://"):
+            provider_models.fetch(api("openai-chat", "revidapi.com/v1"), KEY, opener=http)
+        self.assertEqual(http.calls, [])
+        with self.assertRaisesRegex(BoardError, "could not fetch models: bad base_url"):   # urllib refuses the URL
+            provider_models._get("revidapi.com/v1/models", {}, http)
+        self.assertEqual(http.calls, [])
+
     def test_errors_name_the_status_never_the_key(self):
         # Catches: an HTTP error, bad JSON or an odd shape escaping as a traceback, or the key in the message.
         unauthorized = urllib.error.HTTPError("https://x/models", 401, f"bad key {KEY}", {}, io.BytesIO(b""))

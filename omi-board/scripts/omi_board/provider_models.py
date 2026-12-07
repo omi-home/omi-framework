@@ -25,7 +25,11 @@ def _fail(reason) -> BoardError:
 
 def _get(url: str, headers: dict, opener) -> dict:
     try:
-        with opener(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as response:
+        request = urllib.request.Request(url, headers=headers)
+    except ValueError:   # no scheme: urllib's "unknown url type" would otherwise read as bad JSON
+        raise _fail("bad base_url") from None
+    try:
+        with opener(request, timeout=TIMEOUT) as response:
             if response.status != 200:
                 raise _fail(response.status)
             data = json.loads(response.read())
@@ -71,6 +75,8 @@ def fetch(account: dict, secret: str, opener=None) -> list[str]:
     opener = opener or urllib.request.urlopen
     base = (account.get("base_url") or "").rstrip("/")
     protocol = account.get("protocol")
+    if base and urllib.parse.urlsplit(base).scheme not in ("http", "https"):
+        raise BoardError(f"base_url '{base}' must start with http:// or https://")
     if account.get("kind") == "subscription":
         names = _anthropic(ANTHROPIC_BASE, {"Authorization": f"Bearer {secret}", "anthropic-beta": OAUTH_BETA},
                            opener)
