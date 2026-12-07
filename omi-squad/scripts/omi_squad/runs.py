@@ -22,6 +22,7 @@ STATUSES = ("DONE", "BLOCKED", "NEEDS_DECISION")
 TEMPLATES = PLUGIN_DIR / "templates"
 EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None, "base_sha": None,
                "gated_sha": None, "reviewed_sha": None}
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")   # datetime.weekday() order
 REST_WITHOUT_RESET = timedelta(hours=1)   # a usage-limit text without a reset time
 
 
@@ -116,8 +117,8 @@ def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str | None = "
 
 def reset_stamp(resets: str | None, now: datetime | None = None) -> str:
     """The UTC stamp of a usage-limit text's reset ("3:45pm", "17:30", "5pm (Europe/Berlin)"): the next such time
-    in the named zone or else local time; the date part of a weekly reset is ignored (the reset is a lower bound).
-    None or unreadable: one hour from now."""
+    in the named zone or else local time; with a weekday ("Mon 12:00am") the next such time on that weekday. A date
+    part is ignored (the reset is a lower bound). None or unreadable: one hour from now."""
     now = now or datetime.now().astimezone()
     zone = now.tzinfo
     m = re.search(r"\(([^)]+)\)", resets or "")
@@ -134,8 +135,11 @@ def reset_stamp(resets: str | None, now: datetime | None = None) -> str:
         hour = int(t.group(1)) % 12 + (12 if t.group(3).lower() == "pm" else 0) if t.group(3) else int(t.group(1))
         local = now.astimezone(zone)
         moment = local.replace(hour=hour, minute=int(t.group(2) or 0), second=0, microsecond=0)
+        day = re.search(r"\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b", resets, re.I)
+        if day:
+            moment += timedelta(days=(WEEKDAYS.index(day.group(1).lower()) - local.weekday()) % 7)
         if moment <= local:
-            moment += timedelta(days=1)
+            moment += timedelta(days=7 if day else 1)
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 

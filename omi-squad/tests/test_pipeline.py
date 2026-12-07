@@ -6,6 +6,7 @@ from unittest import mock
 
 from fake_squad import FakeSquad, add_account
 from test_harness import STREAM_LIMIT
+from fake_squad import result_json
 from helpers import git, run_cli
 from omi_squad import docker, hub, pipeline, runs
 from omi_squad.config import InfraError
@@ -344,6 +345,41 @@ class HighRisk(PipelineBase):
         self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
         self.assertIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
+
+    def _reviewer_infra(self, session="r-9"):
+        """A reviewer run that ends in an error result and writes no review.md (container or API trouble)."""
+        self.fake.reviewer = lambda slot, argv, cwd: result_json(session=session, ok=False)
+
+    def test_review_infra_stop_then_manual_gate_reviews_fresh(self):
+        # Catches: an infra stop in review saving reviewed_sha, so the next review resumes a dead session on an
+        # empty diff, and `gate` refusing to continue an item left at stage review (OMI-67).
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self._reviewer_infra()
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "infra")])
+        state = runs.load_state(self.sq.root, "OMI-3")
+        self.assertEqual((state["reviewed_sha"], state["reviewer_session"]), (None, None))
+        self.assertEqual(self.board.show("OMI-3")["stage"], "review")
+        requests, write = [], self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: requests.append(
+            (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertIn("git diff origin/develop...HEAD", requests[0])
+        self.assertNotIn("--resume", self.fake.harness_argvs("reviewer")[-1])
+
+    def test_re_review_infra_stop_starts_the_next_review_fresh(self):
+        # Catches: a failed re-review keeping the earlier reviewed_sha/session, so the next one diffs since it.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "findings")])
+        self.assertIsNotNone(runs.load_state(self.sq.root, "OMI-3")["reviewed_sha"])
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        self._reviewer_infra()
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "infra")])
+        state = runs.load_state(self.sq.root, "OMI-3")
+        self.assertEqual((state["reviewed_sha"], state["reviewer_session"]), (None, None))
 
     def _previous(self, key="OMI-3"):
         """The earlier review whose findings a re-review restates (copied to review-previous.md)."""

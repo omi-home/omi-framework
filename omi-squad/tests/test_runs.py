@@ -332,7 +332,8 @@ class UsageLimit(unittest.TestCase):
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.limited_on("tok-A")
         calls = self.spy()
-        self.assertEqual(self.dispatch().kind, "ok")
+        with mock.patch.object(runs.claudecode, "RESUME_ACROSS_ACCOUNTS", False):   # the rerun path
+            self.assertEqual(self.dispatch().kind, "ok")
         rests = calls("squad-config", "account", "rest")
         self.assertEqual([c.args[3] for c in rests], ["A"])
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
@@ -345,7 +346,7 @@ class UsageLimit(unittest.TestCase):
         self.assertIsNotNone(self.usage("A")[1])
         self.assertEqual([p.name for p in self.fake.runs("OMI-2").glob("run-*.json")], ["run-1.json"])
         self.assertEqual(len(self.fake.harness_argvs()), 2)
-        self.assertEqual(self.fake.harness_argvs()[0], self.fake.harness_argvs()[1])   # rerun, not resume (S2)
+        self.assertEqual(self.fake.harness_argvs()[0], self.fake.harness_argvs()[1])   # rerun, not resume (resume off)
 
     def test_limited_event_rests_until_its_reset(self):
         # Catches: a rejected rate_limit_event ignored because the result text did not match.
@@ -408,8 +409,7 @@ class UsageLimit(unittest.TestCase):
         # With spike S2 confirmed, the next account resumes the limited session instead of starting over.
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.limited_on("tok-A")
-        with mock.patch.object(runs.claudecode, "RESUME_ACROSS_ACCOUNTS", True):
-            self.assertEqual(self.dispatch().kind, "ok")
+        self.assertEqual(self.dispatch().kind, "ok")
         second = " ".join(self.fake.harness_argvs()[1])
         self.assertIn("--resume s-9", second)
         self.assertIn("/runs/OMI-2/usage-limit-1.md", second)
@@ -423,6 +423,15 @@ class UsageLimit(unittest.TestCase):
         self.assertEqual(runs.reset_stamp("7pm (UTC)", now), "2026-12-07T19:00:00Z")
         self.assertEqual(runs.reset_stamp(None, now), "2026-12-07T16:00:00Z")      # none: +1 h
         self.assertEqual(runs.reset_stamp("soon", now), "2026-12-07T16:00:00Z")
+
+    def test_reset_with_weekday_is_that_weekday(self):
+        # Catches: a weekly limit ("resets Mon 12:00am") resting the account only until the next midnight.
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))   # Monday
+        self.assertEqual(runs.reset_stamp("Thu 12:00am", now), "2026-12-09T23:00:00Z")   # Thursday 00:00 local
+        self.assertEqual(runs.reset_stamp("Wed 9am (UTC)", now), "2026-12-09T09:00:00Z")
+        self.assertEqual(runs.reset_stamp("Mon 12:00am", now), "2026-12-13T23:00:00Z")   # today's passed: next Monday
+        self.assertEqual(runs.reset_stamp("Monday 6pm", now), "2026-12-07T17:00:00Z")    # today, still ahead
 
 
 if __name__ == "__main__":

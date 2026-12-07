@@ -9,7 +9,7 @@ import re
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 HOME = "/home/node/.claude"
 OUTPUT = ["--output-format", "stream-json", "--verbose"]   # never --bare: it skips the OAuth token login
-RESUME_ACROSS_ACCOUNTS = False   # spike S2 (resume account A's session with account B's token) not verified yet
+RESUME_ACROSS_ACCOUNTS = True   # spike S2 verified 2026-12-07 (docs/specs/2026-12-07-squad-settings-on-board-design.md, Spike results)
 # Documented Claude Code message; the reset time is a lower bound ("3:45pm", "Dec 9, 3pm (Europe/Berlin)").
 USAGE_LIMIT = re.compile(r"You['\u2019]ve hit your (?:[\w-]+ )?limit(?:\s*[\u00b7\u2219\u2022-]\s*resets\s+([^\n]+?))?\s*$",
                          re.M)

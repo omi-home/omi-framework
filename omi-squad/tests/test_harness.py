@@ -123,6 +123,10 @@ class ClaudeCode(unittest.TestCase):
         with self.assertRaises(ValueError):
             claudecode.env_for({"kind": "api", "protocol": "openai-chat", "base_url": "https://x"}, "sk")
 
+    def test_resume_across_accounts_is_on(self):
+        # Catches: the next account rerunning a limited step from scratch although spike S2 showed resume works.
+        self.assertIs(claudecode.RESUME_ACROSS_ACCOUNTS, True)
+
     def test_transcript_glob(self):
         self.assertEqual(claudecode.transcript_glob("s-1"), "/home/node/.claude/projects/*/s-1.jsonl")
 

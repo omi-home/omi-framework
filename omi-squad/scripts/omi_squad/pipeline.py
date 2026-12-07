@@ -131,7 +131,10 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     request = _write(sq, key, "review-request.md", "\n".join(lines) + "\n")
     stop = _run_reviewer(sq, board, key, request, state["reviewer_session"] if again else None)
     state = runs.load_state(sq.root, key)
-    state["reviewed_sha"] = state["gated_sha"]
+    if (folder / "review.md").exists():
+        state["reviewed_sha"] = state["gated_sha"]
+    else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
+        state["reviewed_sha"] = state["reviewer_session"] = None
     runs.save_state(sq.root, key, state)
     return stop
 

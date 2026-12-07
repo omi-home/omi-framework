@@ -165,10 +165,10 @@ def _cmd_release(args, root):
 
 
 def _cmd_gate(args, root):
-    """Recovery: gate the branch; when it passes and the item was stuck at the gate, go on like `run`."""
+    """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, go on like `run`."""
     sq, board = config.load(root), Board(root)
     item = board.show(args.key)
-    stuck = item["stage"] == "gate" and item["status"] != "blocked"   # read before gate() moves the stage
+    stuck = item["stage"] in ("gate", "review") and item["status"] != "blocked"   # before gate() moves the stage
     docker.up(sq)   # a finished run stopped the slots
 
     def restore():   # put back the stage and status gate() changed (a blocked item stays blocked)
