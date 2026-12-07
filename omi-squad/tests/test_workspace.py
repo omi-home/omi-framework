@@ -90,6 +90,21 @@ class Status(unittest.TestCase):
         self.assertIsNone(data["docker"])
         self.assertEqual(data["kept"], [])
 
+    def test_status_adds_up_skills_per_item(self):
+        # Catches: skills summed outside status (a second agent-run list, spliced by line index: F-23).
+        board, sq = self.fake.board, self.fake.sq
+        board.agent_run("OMI-2", slot="eng-1", skills=json.dumps({"omi-skills:execute": 1}))
+        board.agent_run("OMI-2", slot="eng-1", skills=json.dumps({"omi-skills:execute": 2, "omi-skills:debug": 1}))
+        board.agent_run("OMI-3", slot="eng-2")
+        with mock.patch.object(docker, "ensure_daemon", side_effect=InfraError(docker.DAEMON_DOWN)):
+            data = workspace.status(sq, board)
+        items = {i["key"]: i for i in data["items"]}
+        self.assertEqual(items["OMI-2"]["skills"], {"omi-skills:execute": 3, "omi-skills:debug": 1})
+        self.assertEqual(items["OMI-3"]["skills"], {})
+        lines = workspace.status_text(data).splitlines()
+        self.assertRegex(next(x for x in lines if x.startswith("OMI-2")), r"skills execute×3 debug×1$")
+        self.assertNotIn("skills", next(x for x in lines if x.startswith("OMI-3")))
+
     def test_kept_blocked_branch(self):
         board, sq = self.fake.board, self.fake.sq
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status="BLOCKED", question="no db")

@@ -57,14 +57,17 @@ def status(sq: Squad, board: Board) -> dict:
     agent = board.call("agent-run", "list")
     per_item = {}
     for r in agent["runs"]:
-        sums = per_item.setdefault(r["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0})
+        sums = per_item.setdefault(r["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})
         sums["cost_usd"] = round(sums["cost_usd"] + (r["cost_usd"] or 0), 6)
         sums["input_tokens"] += r["input_tokens"] or 0
         sums["output_tokens"] += r["output_tokens"] or 0
+        for name, count in (r.get("skills") or {}).items():
+            sums["skills"][name] = sums["skills"].get(name, 0) + count
     states = {i["key"]: runs.load_state(sq.root, i["key"]) for i in tasks}
     items = [{"key": i["key"], "status": i["status"], "stage": i["stage"], "assignee": i["assignee"],
               "attempts": states[i["key"]]["attempts"], "last_stop": states[i["key"]].get("last_stop"),
-              **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0})} for i in tasks]
+              **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})}
+             for i in tasks]
     try:
         docker.ensure_daemon()
         resources = docker.resources(sq)
@@ -84,6 +87,8 @@ def _stage(item: dict) -> str:
 def status_text(data: dict) -> str:
     lines = [f"{i['key']:<10} {i['status']:<12} {_stage(i):<8} {i['assignee'] or '-':<6} "
              f"try {i['attempts']}  in {i['input_tokens']} out {i['output_tokens']}  ${i['cost_usd']}"
+             + ("  skills " + " ".join(f"{name.removeprefix('omi-skills:')}×{count}"
+                                       for name, count in i["skills"].items()) if i["skills"] else "")
              for i in data["items"]] or ["(no task has started)"]
     t = data["totals"]
     lines.append(f"total: {t['runs']} runs, in {t['input_tokens']}, out {t['output_tokens']}, "

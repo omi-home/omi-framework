@@ -70,27 +70,9 @@ def _cmd_setup(args, root):
     return {"changed": changed}, "\n".join(changed) or "already set up"
 
 
-def _skills_used(board) -> dict[str, dict[str, int]]:
-    """Per item: skill name -> calls over its runs."""
-    used: dict[str, dict[str, int]] = {}
-    for r in board.call("agent-run", "list")["runs"]:
-        for name, count in (r.get("skills") or {}).items():
-            per = used.setdefault(r["key"], {})
-            per[name] = per.get(name, 0) + count
-    return used
-
-
 def _cmd_status(args, root):
-    board = Board(root)
-    data = workspace.status(config.load(root), board)
-    used = _skills_used(board)
-    lines = workspace.status_text(data).split("\n")
-    for n, item in enumerate(data["items"]):   # status_text starts with one line per item, in this order
-        item["skills"] = used.get(item["key"], {})
-        if item["skills"]:
-            lines[n] += "  skills " + " ".join(f"{name.removeprefix('omi-skills:')}×{count}"
-                                               for name, count in item["skills"].items())
-    return data, "\n".join(lines)
+    data = workspace.status(config.load(root), Board(root))
+    return data, workspace.status_text(data)
 
 
 def _cmd_init(args, root):
