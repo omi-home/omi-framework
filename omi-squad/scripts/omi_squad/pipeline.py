@@ -333,7 +333,10 @@ def _stop(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
     """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was."""
     state = runs.load_state(sq.root, key)
     state["last_stop"] = stop.kind
-    stage = board.show(key)["stage"] if stop.kind in WAIT_FOR_MAIN else None
+    started = any(packet.runs_dir(sq.root, key).glob("run-*.json"))
+    # an infra stop before any run is freed back to ready by `_safe`: no park, no stale stage_before_wait
+    parks = stop.kind in WAIT_FOR_MAIN and (started or stop.kind != "infra")
+    stage = board.show(key)["stage"] if parks else None
     if stage and stage != "waiting":   # a stop of a still-waiting item (max_attempts in `fix`) keeps the first
         state["stage_before_wait"] = stage
     runs.save_state(sq.root, key, state)

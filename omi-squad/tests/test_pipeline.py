@@ -231,6 +231,14 @@ class RefusedDispatch(PipelineBase):
         self.assertEqual(self.board.call("locks"), [])
         self.assertIn("OMI-2", [t["key"] for t in hub.next_tasks(self.sq, self.board)])
 
+    def test_infra_before_any_run_does_not_park(self):
+        # Catches: F-25, a waiting hop and a stale stage_before_wait for an item that goes straight back to ready.
+        with mock.patch.object(runs, "dispatch", mock.Mock(return_value=runs.Outcome("infra", "slot gone"))):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "ready")
+        self.assertNotIn("stage_before_wait", runs.load_state(self.sq.root, "OMI-2"))
+
     def test_infra_after_engineer_ran_keeps_item(self):
         # Catches: started work freed for another run because the session id was not saved yet.
         with mock.patch.object(runs, "collect", mock.Mock(side_effect=InfraError("board gone"))):
