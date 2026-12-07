@@ -476,6 +476,12 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual((status, data), (500, {"error": "internal error"}))
         self.assertEqual(self.request("GET", "/api/settings")[1]["settings"]["max_parallel"], 2)
 
+    def test_code_bug_type_error_is_500(self):
+        # Catches: a TypeError from a bug in squad_config reported as the client's "bad field type" (F-8).
+        with mock.patch.object(web.squad_config, "set_setting", side_effect=TypeError("bug")):
+            status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
+        self.assertEqual((status, data), (500, {"error": "internal error"}))
+
     def test_slash_in_name_refused(self):
         # Catches: an account or profile the API can never address again (its routes split names on "/").
         self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})

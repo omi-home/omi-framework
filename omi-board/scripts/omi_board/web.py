@@ -252,8 +252,6 @@ class _Handler(BaseHTTPRequestHandler):
                 conn.close()
         except BoardError as exc:
             self._json(400, {"error": str(exc)})
-        except (TypeError, AttributeError) as exc:   # a field of the wrong JSON type (e.g. a number for a name)
-            self._json(400, {"error": f"bad field type: {exc}"})
         except sqlite3.OperationalError as exc:
             self._json(503, {"error": f"board busy: {exc}"})
         except GONE:
