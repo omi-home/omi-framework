@@ -52,7 +52,7 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   `<omi-board> edit OMI-12 --milestone v0.2.0`; `<omi-board> milestone list` shows open/done counts.
 - **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label
   OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.
-- **Squad settings, accounts, profiles:** `<omi-board> squad-config show|set|account|profile|pick|import-setting`; a secret only by stdin (`--secret -`), never on the command line.
+- **Squad settings, accounts, profiles:** `<omi-board> squad-config show|set|account|profile|pick|import-setting`; a secret only by stdin (`--secret -`), never on the command line. `import-setting`: Run it only once omi-squad reads its config from the board.
 
 ## Findings to fix later
 

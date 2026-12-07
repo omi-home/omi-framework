@@ -720,7 +720,8 @@ def build_parser() -> argparse.ArgumentParser:
     leaf(ssub, "pick", _cmd_sc_pick, "the account a run of a profile uses now ('quota:' error when none)"
          ).add_argument("profile")
     leaf(ssub, "import-setting", _cmd_sc_import_setting,
-         "move .omi/omi-setting.json `squad` onto an empty board (backup omi-setting.json.bak)")
+         "move .omi/omi-setting.json `squad` onto an empty board (backup omi-setting.json.bak). "
+         "Run it only once omi-squad reads its config from the board.")
     return parser
 
 
