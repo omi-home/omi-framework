@@ -473,9 +473,14 @@ class SettingsApi(unittest.TestCase):
     def test_unexpected_error_is_500_json(self):
         # Catches: an unforeseen exception dropping the connection or leaking a traceback (with a secret) in the body.
         boom = RuntimeError("sk-abc12345 traceback detail")
-        with mock.patch.object(web.squad_config, "set_setting", side_effect=boom):
+        err = io.StringIO()
+        with mock.patch.object(web.squad_config, "set_setting", side_effect=boom), mock.patch("sys.stderr", err):
             status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
         self.assertEqual((status, data), (500, {"error": "internal error"}))
+        # F-9: a trace for the operator (type and where), never the message (it may hold a secret).
+        self.assertIn("RuntimeError", err.getvalue())
+        self.assertRegex(err.getvalue(), r"\.py:\d+")
+        self.assertNotIn("sk-abc12345", err.getvalue())
         self.assertEqual(self.request("GET", "/api/settings")[1]["settings"]["max_parallel"], 2)
 
     def test_code_bug_type_error_is_500(self):

@@ -10,8 +10,10 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
+import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -256,7 +258,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(503, {"error": f"board busy: {exc}"})
         except GONE:
             pass
-        except Exception:   # never a traceback in the body: it could carry a secret from the request
+        except Exception as exc:   # never a traceback in the body: it could carry a secret from the request
+            where = traceback.extract_tb(exc.__traceback__)[-1]
+            # The operator's trace: type and the failing line only; the message may hold a secret.
+            print(f"omi-board web: {self.command} {path}: {type(exc).__name__} at {where.filename}:{where.lineno}",
+                  file=sys.stderr, flush=True)
             self._json(500, {"error": "internal error"})
 
     def _query(self, name) -> str:
