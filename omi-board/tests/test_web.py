@@ -278,10 +278,6 @@ class Web(unittest.TestCase):
         self.assertIn("omi-board: no board yet", err)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SettingsApi(unittest.TestCase):
     """The settings write API: CSRF token, Origin, content type, body size, route table."""
 
@@ -436,3 +432,7 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual(self.write("POST", "/api/settings/account", [1])[0], 400)
         self.assertEqual(self.write("POST", "/api/settings/account", {"name": "x", "kind": "subscription",
                                                                        "bogus": 1})[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()
