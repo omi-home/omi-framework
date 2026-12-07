@@ -409,9 +409,15 @@ class SettingsApi(unittest.TestCase):
         self.assertIn("c", self.accounts())
         status, data = self.write("PUT", "/api/settings/profile/engineer", {"effort": "high"})
         self.assertEqual(status, 200, data)
-        status, data = self.write("DELETE", "/api/settings/profile/engineer-deep", None)
+        status, data = self.write("POST", "/api/settings/profile", {"name": "spare", "role": "engineer",
+                                                                     "model": "sonnet", "effort": "low"})
         self.assertEqual(status, 200, data)
-        self.assertNotIn("engineer-deep", [p["name"] for p in data["profiles"]])
+        status, data = self.write("DELETE", "/api/settings/profile/spare", None)
+        self.assertEqual(status, 200, data)
+        self.assertNotIn("spare", [p["name"] for p in data["profiles"]])
+        status, data = self.write("DELETE", "/api/settings/profile/engineer-deep", None)
+        self.assertEqual(status, 400, data)
+        self.assertIn("required by omi-squad", data["error"])
 
     def test_items_stay_read_only(self):
         # Catches: a write method reaching an item route.
