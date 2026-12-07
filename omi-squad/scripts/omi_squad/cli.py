@@ -220,7 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     command("sync", _cmd_sync, "fast-forward the host repo's develop from the hub").add_argument("repo", nargs="?")
     p = command("run", _cmd_run, "run tasks through dispatch, gate, review and merge until each stops (background)")
     p.add_argument("keys", nargs="*")
-    p.add_argument("--wave", action="store_true", help="every ready task, up to maxParallel")
+    p.add_argument("--wave", action="store_true", help="every ready task, up to max_parallel")
     p.add_argument("--profile"); p.add_argument("--model"); p.add_argument("--effort")
     p = command("fix", _cmd_fix, "resume the task's engineer with a message file, then gate, review, merge")
     p.add_argument("key"); p.add_argument("file")
