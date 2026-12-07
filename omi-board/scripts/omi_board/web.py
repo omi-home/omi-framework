@@ -1,18 +1,24 @@
-"""Read-only web view of the board: static page, JSON snapshot, and SSE pushes when board.db changes.
+"""Web view of the board: static page, JSON snapshot, SSE pushes when board.db changes, and the settings write API.
 
-Binds 127.0.0.1 only; GET only. Every request opens its own read-only connection (web_data.open_readonly).
+Binds 127.0.0.1 only. GET everywhere, each request on its own read-only connection (web_data.open_readonly);
+writes only under /api/settings (_ROUTES), each guarded by Host, the per-server CSRF token, Origin, a JSON
+content type and a 64 KiB body cap, run in one store.transaction as actor `web`. Items stay read-only.
 """
+import hmac
 import json
 import os
+import re
+import secrets
 import sqlite3
 import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import documents, store
+from . import documents, squad_config, store
 from .store import BoardError
 from .web_data import item_detail, open_readonly, snapshot
 
@@ -23,6 +29,58 @@ POLL_SECONDS = 0.5
 PING_SECONDS = 15
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+MAX_BODY = 64 * 1024
+ACTOR = "web"
+
+
+def _fields(body: dict, allowed: set, required: tuple = ()) -> dict:
+    """The body's keys checked against a route's fields: a missing required or unknown key is a BoardError."""
+    missing = [k for k in required if k not in body]
+    if missing:
+        raise BoardError(f"missing field {', '.join(missing)}")
+    unknown = set(body) - allowed - set(required)
+    if unknown:
+        raise BoardError(f"unknown field {', '.join(sorted(unknown))}")
+    return body
+
+
+_ACCOUNT_ADD = {"protocol", "auth_header", "base_url", "secret", "prices"}
+_ACCOUNT_EDIT = {"secret", "base_url", "protocol", "auth_header", "enabled", "prices", "rename"}
+_PROFILE_EDIT = {"role", "harness", "model", "effort", "account", "rename"}
+
+
+def _models(conn, body, name):
+    body = _fields(body, {"add", "remove", "fast"})
+    squad_config.set_models(conn, name, ACTOR, add=body.get("add") or (), remove=body.get("remove") or (),
+                            fast=body.get("fast", squad_config.KEEP))
+
+
+# (method, path regex, handler(conn, body, *groups)). Tasks 9 and 10 add one line each.
+_ROUTES = [
+    ("PUT", r"/api/settings/setting/([^/]+)",
+     lambda conn, body, key: squad_config.set_setting(conn, key, _fields(body, set(), ("value",))["value"], ACTOR)),
+    ("POST", r"/api/settings/account",
+     lambda conn, body: squad_config.add_account(conn, actor=ACTOR, **_fields(body, _ACCOUNT_ADD, ("name", "kind")))),
+    ("PUT", r"/api/settings/account/([^/]+)",
+     lambda conn, body, name: squad_config.edit_account(conn, name, ACTOR, **_fields(body, _ACCOUNT_EDIT))),
+    ("DELETE", r"/api/settings/account/([^/]+)",
+     lambda conn, body, name: squad_config.remove_account(conn, name, ACTOR)),
+    ("PUT", r"/api/settings/account/([^/]+)/priority",
+     lambda conn, body, name: squad_config.move_account(
+         conn, name, _fields(body, set(), ("priority",))["priority"], ACTOR)),
+    ("PUT", r"/api/settings/account/([^/]+)/models", _models),
+    ("POST", r"/api/settings/profile",
+     lambda conn, body: squad_config.add_profile(
+         conn, actor=ACTOR, **_fields(body, {"harness", "account"}, ("name", "role", "model", "effort")))),
+    ("PUT", r"/api/settings/profile/([^/]+)",
+     lambda conn, body, name: squad_config.edit_profile(conn, name, ACTOR, **_fields(body, _PROFILE_EDIT))),
+    ("DELETE", r"/api/settings/profile/([^/]+)",
+     lambda conn, body, name: squad_config.remove_profile(conn, name, ACTOR)),
+]
+
+
+def _now() -> str:
+    return squad_config.utc_stamp(datetime.now(timezone.utc).isoformat())
 
 
 class _Server(ThreadingHTTPServer):
@@ -53,7 +111,7 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def __getattr__(self, name):
-        if name.startswith("do_"):   # any method but GET: the page never writes
+        if name.startswith("do_"):   # any other method: only GET, and the settings writes in _ROUTES
             return lambda: self._host_ok() and self._send(405, b"method not allowed", "text/plain; charset=utf-8")
         raise AttributeError(name)
 
@@ -93,12 +151,73 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/doc-diff":
                 ref = self._query("path")
                 self._json(200, {"diff": self._read(lambda conn: documents.diff(conn, ref))})
+            elif path == "/api/settings":
+                self._json(200, {**self._read(lambda conn: squad_config.show(conn, _now())), "csrf": self.server.csrf})
             elif path == "/api/events":
                 self._events()
             else:
                 self._static(path)
         except BoardError as exc:
             self._json(404, {"error": str(exc)})
+        except sqlite3.OperationalError as exc:
+            self._json(503, {"error": f"board busy: {exc}"})
+        except GONE:
+            pass
+
+    def do_POST(self):
+        self._write()
+
+    do_PUT = do_DELETE = do_POST
+
+    def _write(self):
+        """A settings write: 405 off _ROUTES, then 403/400/413 before anything is read or changed."""
+        if not self._host_ok():
+            return
+        path = unquote(urlsplit(self.path).path)
+        route = next(((handler, m.groups()) for method, pattern, handler in _ROUTES
+                      if method == self.command and (m := re.fullmatch(pattern, path))), None)
+        if route is None:
+            self._send(405, b"method not allowed", "text/plain; charset=utf-8")
+            return
+        port = self.server.server_address[1]
+        token = self.headers.get("X-CSRF-Token") or ""
+        if (not hmac.compare_digest(token.encode("utf-8"), self.server.csrf.encode("utf-8"))
+                or self.headers.get("Origin") not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
+            self._json(403, {"error": "forbidden"})
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            self._json(400, {"error": "Content-Type must be application/json"})
+            return
+        length = self.headers.get("Content-Length") or "0"
+        if not length.isdecimal():
+            self._json(400, {"error": "bad Content-Length"})
+            return
+        if int(length) > MAX_BODY:
+            self.close_connection = True   # the body stays unread
+            self._json(413, {"error": f"body over {MAX_BODY} bytes"})
+            return
+        try:
+            raw = self.rfile.read(int(length))
+            body = json.loads(raw) if raw.strip() else {}
+            if not isinstance(body, dict):
+                raise ValueError("not an object")
+        except ValueError:   # bad JSON or bad UTF-8
+            self._json(400, {"error": "body must be a JSON object"})
+            return
+        handler, groups = route
+        try:
+            conn = store.open_board(self.server.root)
+            try:
+                with store.transaction(conn):
+                    handler(conn, body, *groups)
+                self._json(200, squad_config.show(conn, _now()))
+            finally:
+                conn.close()
+        except BoardError as exc:
+            self._json(400, {"error": str(exc)})
+        except (TypeError, AttributeError) as exc:   # a field of the wrong JSON type (e.g. a number for a name)
+            self._json(400, {"error": f"bad field type: {exc}"})
         except sqlite3.OperationalError as exc:
             self._json(503, {"error": f"board busy: {exc}"})
         except GONE:
@@ -182,6 +301,7 @@ def make_server(root: Path, port: int = 8765) -> ThreadingHTTPServer:
         except OSError:
             continue
         server.root = Path(root)
+        server.csrf = secrets.token_urlsafe(32)
         return server
     raise BoardError(f"ports {port}-{port + PORT_TRIES - 1} are busy")
 

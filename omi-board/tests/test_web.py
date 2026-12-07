@@ -280,3 +280,159 @@ class Web(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SettingsApi(unittest.TestCase):
+    """The settings write API: CSRF token, Origin, content type, body size, route table."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+        self.server = web.make_server(self.root, 0)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.origin = f"http://127.0.0.1:{self.port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self._tmp.cleanup()
+
+    def request(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            data = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode("utf-8")
+            conn.request(method, path, body=data, headers=headers or {})
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8")
+            try:
+                return resp.status, json.loads(raw)
+            except ValueError:
+                return resp.status, raw
+        finally:
+            conn.close()
+
+    def csrf(self):
+        status, data = self.request("GET", "/api/settings")
+        self.assertEqual(status, 200)
+        return data["csrf"]
+
+    def write(self, method, path, body, **override):
+        headers = {"X-CSRF-Token": self.csrf(), "Origin": self.origin, "Content-Type": "application/json"}
+        headers.update(override)
+        return self.request(method, path, body, {k: v for k, v in headers.items() if v is not None})
+
+    def accounts(self):
+        conn = sqlite3.connect(self.root / ".omi/board/board.db")
+        try:
+            return [r[0] for r in conn.execute("SELECT name FROM accounts")]
+        finally:
+            conn.close()
+
+    def test_get_has_csrf_and_no_secret(self):
+        # Catches: a page that cannot write (no token) or a token that changes per request.
+        status, data = self.request("GET", "/api/settings")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(len(data["csrf"]), 32)
+        self.assertEqual(data["csrf"], self.csrf())
+        self.assertIn("settings", data)
+        self.assertNotIn("secret", json.dumps(data["accounts"]).replace("secret_hint", "").replace("has_secret", ""))
+
+    def test_add_account_with_secret(self):
+        # Catches: a secret echoed back in the response, or not sealed into the db.
+        status, data = self.write("POST", "/api/settings/account",
+                                  {"name": "sub", "kind": "subscription", "secret": "sk-abc12345"})
+        self.assertEqual(status, 200, data)
+        self.assertNotIn("sk-abc12345", json.dumps(data))
+        self.assertNotIn("csrf", data)
+        account = next(a for a in data["accounts"] if a["name"] == "sub")
+        self.assertTrue(account["has_secret"])
+        self.assertEqual(account["secret_hint"][-4:], "2345")
+        from omi_board import squad_config, store
+        conn = store.open_board(self.root)
+        try:
+            self.assertEqual(squad_config.secret_of(conn, "sub"), "sk-abc12345")
+            self.assertEqual(conn.execute("SELECT actor FROM settings_events LIMIT 1").fetchone()[0], "web")
+        finally:
+            conn.close()
+
+    def test_write_refused_without_token_or_origin(self):
+        # Catches: a cross-site page (CSRF) or a request without the server's token changing settings.
+        body = {"name": "sub", "kind": "subscription"}
+        cases = {"no token": {"X-CSRF-Token": None}, "wrong token": {"X-CSRF-Token": "nope"},
+                 "evil origin": {"Origin": "http://evil.example"}, "no origin": {"Origin": None},
+                 "foreign host": {"Host": "evil.example"}}
+        for label, override in cases.items():
+            status, _ = self.write("POST", "/api/settings/account", body, **override)
+            self.assertEqual(status, 403, label)
+        status, _ = self.write("POST", "/api/settings/account", body, **{"Content-Type": "text/plain"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.accounts(), [])
+        status, _ = self.write("POST", "/api/settings/account", body, Origin=f"http://localhost:{self.port}")
+        self.assertEqual(status, 200)
+
+    def test_delete_pinned_account_names_profile(self):
+        # Catches: a BoardError surfacing as 500 or a dropped connection instead of 400 with the rule.
+        status, data = self.write("POST", "/api/settings/account",
+                                  {"name": "ds", "kind": "api", "protocol": "anthropic-messages",
+                                   "auth_header": "x-api-key"})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("PUT", "/api/settings/account/ds/models", {"add": ["deepseek-chat"]})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("POST", "/api/settings/profile",
+                                  {"name": "cheap", "role": "engineer", "model": "deepseek-chat",
+                                   "effort": "low", "account": "ds"})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("DELETE", "/api/settings/account/ds", None)
+        self.assertEqual(status, 400)
+        self.assertIn("cheap", data["error"])
+        self.assertEqual(self.accounts(), ["ds"])
+
+    def test_models_fast_not_in_list(self):
+        # Catches: a fast model outside the account's list being stored.
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})
+        status, data = self.write("PUT", "/api/settings/account/sub/models", {"fast": "gpt-x"})
+        self.assertEqual(status, 400)
+        self.assertIn("error", data)
+        status, data = self.write("PUT", "/api/settings/account/sub/models", {"fast": "haiku"})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["accounts"][0]["fast_model"], "haiku")
+
+    def test_setting_priority_profile_routes(self):
+        # Catches: a listed route missing from the table.
+        status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
+        self.assertEqual((status, data["settings"]["max_parallel"]), (200, 3), data)
+        for name in ("a", "b"):
+            self.write("POST", "/api/settings/account", {"name": name, "kind": "subscription"})
+        status, data = self.write("PUT", "/api/settings/account/b/priority", {"priority": 1})
+        self.assertEqual([a["name"] for a in data["accounts"]][:2], ["b", "a"], data)
+        status, data = self.write("PUT", "/api/settings/account/b", {"rename": "c", "enabled": False})
+        self.assertEqual(status, 200, data)
+        self.assertIn("c", self.accounts())
+        status, data = self.write("PUT", "/api/settings/profile/engineer", {"effort": "high"})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("DELETE", "/api/settings/profile/engineer-deep", None)
+        self.assertEqual(status, 200, data)
+        self.assertNotIn("engineer-deep", [p["name"] for p in data["profiles"]])
+
+    def test_items_stay_read_only(self):
+        # Catches: a write method reaching an item route.
+        self.assertEqual(self.write("POST", "/api/item/OMI-1", {})[0], 405)
+        self.assertEqual(self.write("PATCH", "/api/settings/account", {})[0], 405)
+        self.assertEqual(self.write("POST", "/api/settings/nowhere", {})[0], 405)
+
+    def test_body_too_large(self):
+        # Catches: an unbounded body read (memory) on the write path.
+        status, _ = self.write("POST", "/api/settings/account",
+                               {"name": "sub", "kind": "subscription", "pad": "x" * 70 * 1024})
+        self.assertEqual(status, 413)
+        self.assertEqual(self.accounts(), [])
+
+    def test_bad_json_is_400(self):
+        # Catches: a malformed body raising inside the handler.
+        self.assertEqual(self.write("POST", "/api/settings/account", b"{nope")[0], 400)
+        self.assertEqual(self.write("POST", "/api/settings/account", [1])[0], 400)
+        self.assertEqual(self.write("POST", "/api/settings/account", {"name": "x", "kind": "subscription",
+                                                                       "bogus": 1})[0], 400)
