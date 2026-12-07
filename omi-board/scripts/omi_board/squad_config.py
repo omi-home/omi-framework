@@ -174,6 +174,7 @@ def add_account(conn, name: str, kind: str, actor: str, protocol=None, auth_head
     if conn.execute("SELECT 1 FROM accounts WHERE name=?", (name,)).fetchone():
         raise BoardError(f"account '{name}' already exists")
     protocol, auth_header, base_url = _blank(protocol), _blank(auth_header), _blank(base_url)
+    secret = clean_secret(secret)
     auth_header = _check_account(kind, protocol, auth_header, base_url, priority if kind == "api" else None)
     prices = _check_prices(prices)
     last = len(_subscription_names(conn)) if kind == "subscription" else None
@@ -185,7 +186,7 @@ def add_account(conn, name: str, kind: str, actor: str, protocol=None, auth_head
     for model in _clean_models(SUBSCRIPTION_MODELS if models is None and kind == "subscription" else models or ()):
         conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (cur.lastrowid, model))
     _log(conn, actor, "account", name, "account", None, kind)
-    if clean_secret(secret) is not None:
+    if secret is not None:
         _log(conn, actor, "account", name, "secret", None, "changed")
     if kind == "subscription" and priority is not None:
         move_account(conn, name, priority, actor)
