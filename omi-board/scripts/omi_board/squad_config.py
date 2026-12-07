@@ -30,8 +30,8 @@ _PRICES = ("input", "output", "cache_read", "cache_write")
 _HISTORY = 20
 
 
-def _log(conn, actor, entity, name, field, old, new) -> None:
-    if old == new:
+def _log(conn, actor, entity, name, field, old, new, always=False) -> None:
+    if old == new and not always:
         return
     conn.execute("INSERT INTO settings_events(actor, entity, name, field, old_value, new_value) VALUES (?,?,?,?,?,?)",
                  (actor, entity, name, field, None if old is None else str(old), None if new is None else str(new)))
@@ -209,7 +209,9 @@ def edit_account(conn, name: str, actor: str, **fields) -> dict:
             _log(conn, actor, "account", name, f"price_{key}", row[f"price_{key}"], value)
     if "secret" in fields:
         changes.update(_secret_fields(fields["secret"]))
-        _log(conn, actor, "account", name, "secret", None, None if changes["secret"] is None else "changed")
+        # A replaced secret logs "changed" -> "changed": the row is the history, the values never hold the secret.
+        _log(conn, actor, "account", name, "secret", "changed" if row["secret"] is not None else None,
+             None if changes["secret"] is None else "changed", always=changes["secret"] is not None)
     new_name = name
     if fields.get("rename") is not None and fields["rename"].strip() != name:
         new_name = fields["rename"].strip()

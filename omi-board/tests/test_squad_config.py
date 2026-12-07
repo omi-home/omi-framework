@@ -65,6 +65,16 @@ class SquadConfig(unittest.TestCase):
                       [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
         self.assertEqual(sc.secret_of(self.conn, "A"), "sk-xyz98765")
 
+    def test_secret_change_and_clear_logged(self):
+        # Catches: clearing or replacing a secret leaving no history row.
+        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET)
+        self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")
+        self.do(sc.edit_account, "A", "t", secret=None)
+        rows = [tuple(r) for r in self.conn.execute(
+            "SELECT old_value, new_value FROM settings_events WHERE field='secret' ORDER BY id")]
+        self.assertEqual(rows, [(None, "changed"), ("changed", "changed"), ("changed", None)])
+        self.assertFalse(sc.show(self.conn, NOW)["accounts"][0]["has_secret"])
+
     def test_api_account_rules(self):
         with self.assertRaisesRegex(BoardError, "base_url"):
             self.do(sc.add_account, "oa", "api", "t", protocol="openai-chat", secret=SECRET)
