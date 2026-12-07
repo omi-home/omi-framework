@@ -1,7 +1,7 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import { render as markdown } from "./markdown.js";
 import {
-  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, filterItems, flowSteps,
+  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, filterItems, findingCounts, findingRows, flowSteps,
   modelLabel, money, pipelineItems, reworkSummary,
 } from "./board.js";
 
@@ -56,15 +56,18 @@ const NO_EPIC = "~no-epic";
 // ---------- state in location.hash ----------
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  const view = ["hierarchy", "docs"].includes(p.get("view")) ? p.get("view") : "kanban";
+  const view = ["hierarchy", "docs", "findings"].includes(p.get("view")) ? p.get("view") : "kanban";
   return { view, doc: p.get("doc") || null, ver: p.get("ver") || null, diff: p.get("diff") === "1",
-    dkind: p.get("dkind") || null, dstatus: p.get("dstatus") || null, milestone: p.get("milestone") || null,
+    dkind: p.get("dkind") || null, dstatus: p.get("dstatus") || null, frepo: p.get("frepo") || null, fsev: p.get("fsev") || null, milestone: p.get("milestone") || null,
     repo: p.get("repo") || null, kind: p.get("kind") || null, text: p.get("q") || "" };
 }
 function writeHash(s) {
   const p = new URLSearchParams();
   if (s.view !== "kanban") p.set("view", s.view);
   for (const [k, v] of [["milestone", s.milestone], ["repo", s.repo], ["kind", s.kind], ["q", s.text]]) if (v) p.set(k, v);
+  if (s.view === "findings") {
+    for (const [k, v] of [["frepo", s.frepo], ["fsev", s.fsev]]) if (v) p.set(k, v);
+  }
   if (s.view === "docs") {
     for (const [k, v] of [["doc", s.doc], ["ver", s.ver], ["dkind", s.dkind], ["dstatus", s.dstatus]]) if (v) p.set(k, v);
     if (s.diff) p.set("diff", "1");
@@ -98,6 +101,7 @@ function chrome() {
       <a class="tab" data-view="kanban" href="#">${ICON.kanban}Kanban <kbd>1</kbd></a>
       <a class="tab" data-view="hierarchy" href="#view=hierarchy">${ICON.hier}Hierarchy <kbd>2</kbd></a>
       <a class="tab" data-view="docs" href="#view=docs">${ICON.doc}Docs <kbd>3</kbd></a>
+      <a class="tab" data-view="findings" href="#view=findings">${ICON.flag}Findings <kbd>5</kbd> <span class="badge" id="findings-count"></span></a>
     </nav>
     <div class="filters">
       <select class="filter" id="f-milestone" aria-label="Milestone"></select>
@@ -298,6 +302,26 @@ function renderDocs() {
     <div class="dtable"><div class="drow head"><span>Kind</span><span>Title</span><span>Status</span><span>Changed</span><span>Versions</span><span>Updated</span></div>
     ${rows || '<div class="empty">No documents. Run <span class="mono">doc sync</span>.</div>'}</div>`;
 }
+const SEVERITIES = ["risk", "nit", "q"];
+function renderFindings() {
+  const all = snap.findings || [];
+  const rows = findingRows(all, { repo: state.frepo, severity: state.fsev });
+  const sel = (id, all, values, cur) => `<select class="filter" id="${id}" aria-label="${all}"><option value="">${all}</option>${
+    values.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+  const repos = [...new Set(all.map((f) => f.repo).filter(Boolean))].sort();
+  const itemLink = (k) => (k ? `<span class="mono link" data-key="${esc(k)}" tabindex="0">${esc(k)}</span>` : '<span class="faint">—</span>');
+  const loc = (f) => `${f.repo ? f.repo + "/" : ""}${f.file}:L${f.line_start}${f.line_end ? "-" + f.line_end : ""}`;
+  const body = rows.map((f) => `<div class="hrow frow">
+    <span class="mono">${esc(f.key)}</span>
+    <span><span class="badge ${f.severity === "risk" ? "high" : ""}">${esc(f.severity)}</span></span>
+    <span>${esc(f.status)}</span>
+    <span class="mono loc">${esc(loc(f))}</span>
+    <span class="ftext">${esc(f.text)}</span>
+    <span>${itemLink(f.found_in)}</span><span>${itemLink(f.fixed_by)}</span></div>`).join("");
+  $("#content").innerHTML = `<div class="dtools">${sel("fnd-repo", "All repos", repos, state.frepo)}${sel("fnd-sev", "All severities", SEVERITIES, state.fsev)}</div>
+    <div class="htable"><div class="hrow frow head"><span>Key</span><span>Severity</span><span>Status</span><span>Location</span><span>Text</span><span>Found in</span><span>Planned in</span></div>
+    ${body || '<div class="empty">No unhandled findings</div>'}</div>`;
+}
 function diffHtml(text) {
   if (!text) return '<div class="faint">No differences.</div>';
   return `<pre class="diff">${text.split("\n").map((l) => {
@@ -393,7 +417,9 @@ async function refreshPanel() {
 function render() {
   if (!snap) return;
   const reduce = reduceMotion();
-  document.body.classList.toggle("v-docs", state.view === "docs");
+  document.body.classList.toggle("v-docs", state.view === "docs" || state.view === "findings");
+  const n = findingCounts(snap.findings || []).open;
+  $("#findings-count").textContent = n || "";
   const items = filterItems(snap.items, state);
   const prevCards = [...document.querySelectorAll("#content .card[data-key]")];
   const before = new Map([...document.querySelectorAll("#content [data-key]")].map((el) => [el.dataset.key, el.getBoundingClientRect()]));
@@ -408,7 +434,7 @@ function render() {
   $("#project").textContent = snap.project ? `/ ${snap.project}` : "";
   for (const t of document.querySelectorAll(".tab")) (t.dataset.view === state.view ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current"));
   fillFilters(snap.items);
-  ({ kanban: renderKanban, hierarchy: renderHierarchy, docs: renderDocs })[state.view](items);
+  ({ kanban: renderKanban, hierarchy: renderHierarchy, docs: renderDocs, findings: renderFindings })[state.view](items);
   if (state.view === "docs") { if (state.doc) refreshDoc(); else if (docOpen) closePanel(); }
   else if (docOpen) closePanel();
   renderStrip();
@@ -473,6 +499,8 @@ $("#q").addEventListener("input", (e) => setState({ text: e.target.value }));
 document.addEventListener("change", (e) => {
   if (e.target.id === "d-kind") setState({ dkind: e.target.value || null });
   else if (e.target.id === "d-status") setState({ dstatus: e.target.value || null });
+  else if (e.target.id === "fnd-repo") setState({ frepo: e.target.value || null });
+  else if (e.target.id === "fnd-sev") setState({ fsev: e.target.value || null });
   else if (e.target.id === "d-ver") setState({ ver: e.target.value || null });
   else if (e.target.id === "d-diff") setState({ diff: e.target.checked });
 });
@@ -505,6 +533,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "1") setState({ view: "kanban" });
   else if (e.key === "2") setState({ view: "hierarchy" });
   else if (e.key === "3") setState({ view: "docs" });
+  else if (e.key === "5") setState({ view: "findings" });
   else if (e.key === "Enter" && e.target.dataset?.doc) setState({ doc: e.target.dataset.doc, ver: null, diff: false });
   else if (e.key === "Enter" && e.target.dataset?.key) openPanel(e.target.dataset.key);
 });

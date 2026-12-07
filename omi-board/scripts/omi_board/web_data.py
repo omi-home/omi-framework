@@ -56,6 +56,13 @@ def _item_extra(conn, row, stage_events) -> dict:
     return data
 
 
+def _unhandled_findings(conn) -> list[dict]:
+    created = {r["key"]: r["created_at"] for r in conn.execute("SELECT key, created_at FROM findings")}
+    return [{k: f[k] for k in ("key", "status", "severity", "repo", "file", "line_start", "line_end", "text",
+                               "found_in", "fixed_by")} | {"created_at": created[f["key"]]}
+            for f in list_findings(conn) if f["status"] in ("open", "planned")]
+
+
 def snapshot(conn) -> dict:
     stage_events = {}
     for e in conn.execute("SELECT * FROM item_events WHERE field='stage' ORDER BY id"):
@@ -75,7 +82,7 @@ def snapshot(conn) -> dict:
         "items": [_item_extra(conn, r, stage_events) for r in list_items(conn)],
         "locks": coordination.locks(conn),
         "queue": coordination.queue_list(conn),
-        "findings": list_findings(conn, status="open"),
+        "findings": _unhandled_findings(conn),
         "documents": documents.list_docs(conn),
         "events": events,
         "totals": {**totals(conn, None), "today_cost_usd": round(today, 6)},

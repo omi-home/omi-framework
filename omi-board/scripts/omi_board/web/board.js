@@ -155,3 +155,17 @@ export function diffSnapshots(prev, next) {
   }
   return out;
 }
+
+const SEVERITY_ORDER = ["risk", "nit", "q"];
+
+// Unhandled findings: filtered by repo and severity, risk before nit before q (others last), then oldest first.
+export function findingRows(findings, { repo = null, severity = null } = {}) {
+  const rank = (f) => { const i = SEVERITY_ORDER.indexOf(f.severity); return i < 0 ? SEVERITY_ORDER.length : i; };
+  return findings
+    .filter((f) => (!repo || f.repo === repo) && (!severity || f.severity === severity))
+    .sort((a, b) => rank(a) - rank(b) || (a.created_at || "").localeCompare(b.created_at || ""));
+}
+
+export function findingCounts(findings) {
+  return { open: findings.filter((f) => f.status === "open").length, planned: findings.filter((f) => f.status === "planned").length };
+}

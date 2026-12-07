@@ -351,3 +351,11 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .diff .add { background: color-mix(in srgb, var(--st-done) 18%, transparent); color: var(--st-done); }
 .diff .del { background: color-mix(in srgb, var(--st-blocked) 18%, transparent); color: var(--st-blocked); }
 .diff .meta { color: var(--text-faint); }
+
+/* ---------- findings ---------- */
+.frow { grid-template-columns: 60px 70px 80px minmax(140px, 220px) minmax(240px, 1fr) 90px 90px; align-items: start; height: auto; padding-top: 9px; padding-bottom: 9px; font-size: 13px; }
+.frow.head { height: 34px; align-items: center; padding: 0 14px; }
+.frow .loc { overflow-wrap: anywhere; }
+.frow .ftext { white-space: normal; overflow-wrap: anywhere; }
+.tab .badge:empty { display: none; }
+.frow .link { color: var(--accent); cursor: pointer; }

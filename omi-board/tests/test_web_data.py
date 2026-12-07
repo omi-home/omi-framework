@@ -109,6 +109,24 @@ class WebData(unittest.TestCase):
         self.assertEqual(snap["events"][0]["new"], newest)
         self.assertEqual(set(snap["events"][0]), {"key", "at", "actor", "field", "old", "new"})
 
+    def test_snapshot_findings_are_unhandled_only(self):
+        for sev in ("risk", "q", "nit"):
+            run_cli(self.root, "finding", "add", "--item", self.t1, "--file", "b.py", "--line", "4",
+                    "--severity", sev, "--text", "t-" + sev)
+        run_cli(self.root, "finding", "plan", "F-2", "--item", self.t3)
+        run_cli(self.root, "finding", "plan", "F-3", "--item", self.t2)
+        run_cli(self.root, "finding", "resolve", "--item", self.t2)
+        run_cli(self.root, "finding", "dismiss", "F-4", "--reason", "no")
+        got = {f["key"]: f for f in snapshot(self.conn)["findings"]}
+        self.assertEqual(set(got), {"F-1", "F-2"})
+        self.assertEqual(got["F-1"]["status"], "open")
+        self.assertEqual(got["F-2"]["status"], "planned")
+        self.assertEqual(got["F-2"]["found_in"], self.t1)
+        self.assertEqual(got["F-2"]["fixed_by"], self.t3)
+        self.assertIsNone(got["F-1"]["fixed_by"])
+        self.assertEqual(set(got["F-1"]), {"key", "status", "severity", "repo", "file", "line_start", "line_end",
+                                           "text", "found_in", "fixed_by", "created_at"})
+
     def test_items_match_cli(self):
         cli = {i["key"]: i for i in run_cli_json(self.root, "list")}
         got = self.items()
