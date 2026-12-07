@@ -432,6 +432,10 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual(self.write("POST", "/api/settings/account", [1])[0], 400)
         self.assertEqual(self.write("POST", "/api/settings/account", {"name": "x", "kind": "subscription",
                                                                        "bogus": 1})[0], 400)
+        status, data = self.write("POST", "/api/settings/account", {"name": "x", "kind": "subscription"},
+                                  **{"Content-Length": "abc"})
+        self.assertEqual((status, data), (400, {"error": "bad Content-Length"}))
+        self.assertEqual(self.accounts(), [])
 
 
     def test_probe_route(self):
