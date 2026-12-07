@@ -13,8 +13,18 @@ if sys.platform == "win32":
     class _Blob(ctypes.Structure):
         _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
-    _crypt32 = ctypes.windll.crypt32
-    _kernel32 = ctypes.windll.kernel32
+    _PBlob = ctypes.POINTER(_Blob)
+    _crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    # Typed so 64-bit pointers are not truncated to a C int.
+    _crypt32.CryptProtectData.argtypes = [_PBlob, wintypes.LPCWSTR, _PBlob, ctypes.c_void_p, ctypes.c_void_p,
+                                          wintypes.DWORD, _PBlob]
+    _crypt32.CryptProtectData.restype = wintypes.BOOL
+    _crypt32.CryptUnprotectData.argtypes = [_PBlob, ctypes.POINTER(wintypes.LPWSTR), _PBlob, ctypes.c_void_p,
+                                            ctypes.c_void_p, wintypes.DWORD, _PBlob]
+    _crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    _kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    _kernel32.LocalFree.restype = ctypes.c_void_p
     _UI_FORBIDDEN = 0x1  # CRYPTPROTECT_UI_FORBIDDEN: never prompt
 
     def _in(data: bytes) -> _Blob:
@@ -31,7 +41,7 @@ if sys.platform == "win32":
         src, dst = _in(plain.encode("utf-8")), _Blob()
         if not _crypt32.CryptProtectData(ctypes.byref(src), _DESCRIPTION, None, None, None, _UI_FORBIDDEN,
                                          ctypes.byref(dst)):
-            raise BoardError(f"secret cannot be encrypted (Windows error {ctypes.GetLastError()})")
+            raise BoardError(f"secret cannot be encrypted (Windows error {ctypes.get_last_error()})")
         return _out(dst)
 
     def open_(blob: bytes) -> str:
