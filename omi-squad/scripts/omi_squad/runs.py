@@ -114,11 +114,6 @@ def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str | None = "
                "--hub", f"/hub/{hub_path(sq.root, repo).name}", "--branch", f"task/{key}", "--base", sq.base_branch)
 
 
-def _next_run_file(runs: Path) -> Path:
-    numbers = [int(m.group(1)) for p in runs.glob("run-*.json") if (m := re.fullmatch(r"run-(\d+)\.json", p.name))]
-    return runs / f"run-{max(numbers, default=0) + 1}.json"
-
-
 def reset_stamp(resets: str | None, now: datetime | None = None) -> str:
     """The UTC stamp of a usage-limit text's reset ("3:45pm", "17:30", "5pm (Europe/Berlin)"): the next such time
     in the named zone or else local time; the date part of a weekly reset is ignored (the reset is a lower bound).
@@ -230,8 +225,8 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
                         argv = claudecode.resume_cmd(parsed["session_id"], f"/runs/{key}/{message.name}", role)
                         resumed = True
                     continue
-                _next_run_file(runs).write_text(json.dumps({"meta": {**run, "slot": slot, "role": role},
-                                                            "stdout": result.stdout}), encoding="utf-8")
+                _numbered_file(runs, "run", ".json").write_text(json.dumps({"meta": {**run, "slot": slot, "role": role},
+                                                                         "stdout": result.stdout}), encoding="utf-8")
                 if finish:
                     done = job(sq, slot, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                                "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
