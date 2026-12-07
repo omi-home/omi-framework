@@ -23,6 +23,16 @@ def _fail(reason) -> BoardError:
     return BoardError(f"could not fetch models: {reason}")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A 3xx is an error, never followed: urllib would re-send the secret's header to wherever it points."""
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _open(request, timeout):
+    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
+
+
 def _get(url: str, headers: dict, opener) -> dict:
     try:
         request = urllib.request.Request(url, headers=headers)
@@ -71,8 +81,8 @@ def _anthropic(base: str, headers: dict, opener) -> list[str]:
 
 def fetch(account: dict, secret: str, opener=None) -> list[str]:
     """Sorted, unique model names of `account` (kind, protocol, auth_header, base_url) using `secret`.
-    `opener` defaults to urllib.request.urlopen, looked up per call so tests can patch the module."""
-    opener = opener or urllib.request.urlopen
+    `opener` defaults to `_open` (urllib, redirects refused), looked up per call so tests can patch it."""
+    opener = opener or _open
     base = (account.get("base_url") or "").rstrip("/")
     protocol = account.get("protocol")
     if base and urllib.parse.urlsplit(base).scheme not in ("http", "https"):

@@ -2,7 +2,9 @@
 import io
 import json
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import urllib.error
 from unittest import mock
 
@@ -109,6 +111,35 @@ class Fetch(unittest.TestCase):
             self.assertNotIn(KEY, str(caught.exception))
 
 
+class NoRedirect(unittest.TestCase):
+    def test_redirect_not_followed_with_the_secret(self):
+        # Catches: urllib's default opener re-sending the Authorization header to wherever a 3xx points.
+        seen = []
+
+        class Redirecting(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                self.send_response(302)
+                self.send_header("Location", "/stolen/models")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Redirecting)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}/v1"
+            with self.assertRaises(BoardError) as caught:
+                provider_models.fetch(api("openai-chat", base), KEY)   # the default opener
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(str(caught.exception), "could not fetch models: 302")
+        self.assertEqual(seen, [("/v1/models", f"Bearer {KEY}")])
+
+
 class FetchCli(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -123,12 +154,12 @@ class FetchCli(unittest.TestCase):
     def test_fetch_prints_names_and_saves_nothing(self):
         # Catches: --fetch saving the list, or the CLI holding the write lock while it waits on the network.
         http = FakeHttp({"data": [{"id": "gpt-b"}, {"id": "gpt-a"}]})
-        with mock.patch.object(provider_models.urllib.request, "urlopen", http):
+        with mock.patch.object(provider_models, "_open", http):
             code, out, _ = run_cli(self.root, "squad-config", "account", "models", "rv", "--fetch")
         self.assertEqual((code, out), (0, "gpt-a\ngpt-b\n"))
         self.assertEqual(http.calls[0][1]["authorization"], f"Bearer {KEY}")
         http = FakeHttp({"data": [{"id": "gpt-a"}]})
-        with mock.patch.object(provider_models.urllib.request, "urlopen", http):
+        with mock.patch.object(provider_models, "_open", http):
             data = run_cli_json(self.root, "squad-config", "account", "models", "rv", "--fetch")
         self.assertEqual(data, {"models": ["gpt-a"]})
         account = run_cli_json(self.root, "squad-config", "account", "list")[0]
