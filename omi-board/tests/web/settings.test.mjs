@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountStatus, usageBar, pinOptions, modelOptions, validateAccount, PRESETS } from "../../scripts/omi_board/web/settings.js";
+import { accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -51,4 +51,11 @@ test("PRESETS", () => {
   assert.equal(PRESETS.DeepSeek.url, "https://api.deepseek.com/anthropic");
   assert.equal(PRESETS.Anthropic.auth, "x-api-key");
   assert.equal(PRESETS.Custom, null);
+});
+
+test("pinState", () => {
+  const accts = [acct({ name: "on" }), acct({ name: "off", enabled: false })];
+  assert.equal(pinState({ account: "on" }, accts), "ok");
+  assert.equal(pinState({ account: "off" }, accts), "off");
+  assert.equal(pinState({ account: null }, accts), "none");
 });

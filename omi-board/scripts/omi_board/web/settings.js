@@ -45,6 +45,11 @@ export function usageBar(sample, nowMs) {
 
 const usable = (a, protocols) => protocols.has(a.kind === "subscription" ? "subscription" : a.protocol);
 
+// "none": unpinned; "off": pinned to a disabled account (the profile is skipped); "ok": pinned to a usable one.
+export function pinState(profile, accounts) {
+  if (!profile.account) return "none";
+  return accounts.some((a) => a.name === profile.account && !a.enabled) ? "off" : "ok";
+}
 export function pinOptions(accounts, harness, harnessProtocols = HARNESS_PROTOCOLS) {
   const protocols = new Set(harnessProtocols[harness] || []);
   return [{ value: "", label: "Any subscription (failover)" },
@@ -150,10 +155,10 @@ function historyText(h) {
   return `${h.entity} ${b(h.name)} ${esc(h.field)}${h.new != null && h.field !== "secret" ? ` → ${esc(h.new)}` : " changed"}`;
 }
 
-function profileRow(p) {
+function profileRow(p, accounts) {
   return `<tr class="${flashName === p.name ? "flash" : ""}"><td class="name">${esc(p.name)}<small>${esc(p.harness)}</small></td><td class="muted">${esc(p.role)}</td>
     <td class="mono">${esc(p.model)} · ${esc(p.effort)}</td>
-    <td>${p.account ? `<span class="pin">${ICON.pin}${esc(p.account)}</span>` : `<span class="pin none">${ICON.any}any subscription</span>`}</td>
+    <td>${p.account ? `<span class="pin">${ICON.pin}${esc(p.account)}</span>${pinState(p, accounts) === "off" ? ` <span class="chip" style="--c:${TONE.warn}" title="this profile is skipped until ${esc(p.account)} is turned on">account off</span>` : ""}` : `<span class="pin none">${ICON.any}any subscription</span>`}</td>
     <td class="act"><button class="icon-btn" aria-label="Edit ${esc(p.name)}" data-ep="${esc(p.name)}">${ICON.edit}</button></td></tr>`;
 }
 
@@ -173,7 +178,7 @@ function draw() {
     <section class="box" aria-labelledby="h-prof"><header><h2 id="h-prof">Profiles</h2><span class="sub">what each agent runs on</span>
       <div class="sp"><button class="btn primary" id="add-prof">${ICON.plus}Add profile</button></div></header>
       <div class="tw"><table><thead><tr><th>Profile</th><th>Role</th><th>Model · effort</th><th>Account</th><th></th></tr></thead>
-      <tbody>${data.profiles.map(profileRow).join("")}</tbody></table></div></section>
+      <tbody>${data.profiles.map((p) => profileRow(p, data.accounts)).join("")}</tbody></table></div></section>
   </div>
   <aside class="col"><section class="box" aria-labelledby="h-hist"><header><h2 id="h-hist">History</h2><span class="sub">last 20</span></header>
     <ul class="hist">${data.history.slice(0, 20).map((h) => `<li><span class="when">${esc(ago(h.at, now))}</span><span class="who">${esc(h.actor)}</span><div class="what">${historyText(h)}</div></li>`).join("")}</ul></section></aside></div>`;
