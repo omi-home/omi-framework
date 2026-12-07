@@ -106,6 +106,16 @@ class Hub(unittest.TestCase):
         self.board.call("edit", "OMI-2", "--level", "medium")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
 
+    def test_init_refuses_without_a_high_reviewer(self):
+        # Catches: a plan starting when its closing review-plan (always level high) could never run.
+        self.board.call("edit", "OMI-3", "--level", "medium")   # no task needs the high reviewer itself
+        self.board.call("squad-config", "profile", "remove", "reviewer")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "the plan review needs a reviewer profile of level high: add one in "
+                                             "Settings or 'squad-config profile add ... --level high'")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+
     def test_init_pushes_new_host_commits(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")
         (self.host / "b.go").write_text("package a\n", encoding="utf-8")
