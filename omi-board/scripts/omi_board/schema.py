@@ -204,6 +204,57 @@ CREATE TABLE document_versions (
     {_STAMPS},
     UNIQUE (document_id, number)
 );
+""",    # 4: squad configuration on the board: settings (defaults live in code), accounts with a sealed secret
+    # (secret_box), profiles with an optional pinned account, their change history, and the account each run used
+    # (a name kept as history, not a foreign key: accounts may be deleted).
+    f"""
+CREATE TABLE squad_settings (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+CREATE TABLE accounts (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    harness TEXT NOT NULL CHECK (harness IN ('claudecode')),
+    kind TEXT NOT NULL CHECK (kind IN ('subscription','api')),
+    base_url TEXT,
+    secret BLOB,
+    secret_hint TEXT,
+    priority INTEGER,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    resting_until TEXT,
+    last_error TEXT,
+    price_input REAL,
+    price_output REAL,
+    price_cache_read REAL,
+    price_cache_write REAL,
+    {_STAMPS},
+    CHECK (kind <> 'api' OR base_url IS NOT NULL)
+);
+CREATE TABLE profiles (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('engineer','reviewer')),
+    harness TEXT NOT NULL,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL CHECK (effort IN ('low','medium','high','xhigh','max')),
+    account_id INTEGER REFERENCES accounts(id),
+    {_STAMPS}
+);
+CREATE INDEX profiles_account_id ON profiles(account_id);
+CREATE TABLE settings_events (
+    id INTEGER PRIMARY KEY,
+    actor TEXT NOT NULL,
+    entity TEXT NOT NULL CHECK (entity IN ('setting','account','profile')),
+    name TEXT NOT NULL,
+    field TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT,
+    {_STAMPS}
+);
+ALTER TABLE agent_runs ADD COLUMN account TEXT;
 """,
 ]
 

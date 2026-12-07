@@ -11,6 +11,15 @@ from omi_board import schema, store
 from omi_board.store import open_board
 
 
+def _columns(conn, tables):
+    """Each table's current columns, so a later migration that adds a column does not break the before/after match."""
+    return {t: ", ".join(r[1] for r in conn.execute(f"PRAGMA table_info({t})")) for t in tables}
+
+
+def _rows(conn, columns):
+    return {t: [tuple(r) for r in conn.execute(f"SELECT {c} FROM {t} ORDER BY id")] for t, c in columns.items()}
+
+
 class Store(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -76,7 +85,8 @@ class Store(unittest.TestCase):
             self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1])
             tables = [r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
-            dump = lambda c: {t: [tuple(r) for r in c.execute(f"SELECT * FROM {t} ORDER BY id")] for t in tables}
+            columns = _columns(conn, tables)
+            dump = lambda c: _rows(c, columns)
             index_sql = lambda c: sorted(r[0] for r in c.execute(
                 "SELECT sql, tbl_name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL") if r[1] in tables)
             before, indexes = dump(conn), index_sql(conn)
@@ -105,16 +115,50 @@ class Store(unittest.TestCase):
             conn = open_board(root)
             tables = [r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
-            before = {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY id")] for t in tables}
+            columns = _columns(conn, tables)
+            before = _rows(conn, columns)
             conn.close()
         self.assertTrue(before["items"] and before["item_links"] and before["agent_runs"])
         conn = open_board(root)
         self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
                          list(range(1, len(schema.MIGRATIONS) + 1)))
-        self.assertEqual({t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY id")] for t in tables}, before)
+        self.assertEqual(_rows(conn, columns), before)
         self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual({r["table"] for r in conn.execute("PRAGMA foreign_key_list(documents)")},
                          {"projects", "document_versions", "documents"})
+        conn.close()
+
+    def test_migration_4_from_0_3_1_board(self):
+        # Catches: the squad settings migration losing items, runs or documents of a board created by omi-board 0.3.1.
+        root = make_root(self.tmp)
+        spec = root / "docs/specs/shop.md"
+        spec.parent.mkdir(parents=True)
+        spec.write_text("# Shop\n", encoding="utf-8")
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:3]):
+            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"))
+            run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
+            self.assertEqual(run_cli(root, "doc", "sync")[0], 0)
+            conn = open_board(root)
+            tables = [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
+            columns = _columns(conn, tables)
+            before = _rows(conn, columns)
+            conn.close()
+        self.assertTrue(before["items"] and before["agent_runs"] and before["documents"] and before["document_versions"])
+        conn = open_board(root)
+        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1, 2, 3, 4])
+        self.assertEqual(_rows(conn, columns), before)
+        self.assertEqual([r[0] for r in conn.execute("SELECT account FROM agent_runs")], [None])
+        new = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertLessEqual({"squad_settings", "accounts", "profiles", "settings_events"}, new)
+        self.assertIn("account", [r["name"] for r in conn.execute("PRAGMA table_info(agent_runs)")])
+        self.assertEqual({r["table"] for r in conn.execute("PRAGMA foreign_key_list(profiles)")}, {"accounts"})
+        self.assertEqual(conn.execute("SELECT count(*) FROM squad_settings").fetchone()[0], 0)
+        with self.assertRaises(sqlite3.IntegrityError):    # an api account needs a base URL
+            conn.execute("INSERT INTO accounts(name, harness, kind) VALUES ('a', 'claudecode', 'api')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO squad_settings(key, value) VALUES ('colour', 'x')")
+        self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
         conn.close()
 
     def test_refuses_repo_root_and_bad_prefix(self):
