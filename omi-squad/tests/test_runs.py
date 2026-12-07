@@ -1,13 +1,16 @@
 """dispatch, resume and collect against the fake Docker: real git jobs, scripted agent, real board."""
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_squad import FakeSquad
+from fake_squad import SCRIPT, FakeSquad
 from helpers import git
-from omi_squad import runs
+from omi_squad import config, docker, runs
 from omi_squad.config import InfraError, SquadError
 
 
@@ -43,10 +46,30 @@ class Runs(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
         self.board, self.sq = self.fake.board, self.fake.sq
+        self.add_account("A", "tok-A", "--kind", "subscription")
+        self.envs = []   # (argv, env) of every exec_
+        fake_exec = docker.exec_
+
+        def exec_(sq, slot, argv, *, env=None, **kwargs):
+            self.envs.append((list(argv), env))
+            return fake_exec(sq, slot, argv, **kwargs)
+        self._exec = mock.patch.object(docker, "exec_", exec_)
+        self._exec.start()
 
     def tearDown(self):
+        self._exec.stop()
         self.fake.__exit__(None, None, None)
         self._tmp.cleanup()
+
+    def add_account(self, name, secret, *flags):
+        """`squad-config account add` with the secret on stdin, as a user would."""
+        result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.sq.root), "squad-config", "account",
+                                 "add", name, *flags, "--secret", "-", "--json"], input=secret, capture_output=True,
+                                text=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def harness_env(self):
+        return [env for argv, env in self.envs if argv[0] == "claude"][-1]
 
     def dispatch(self, key="OMI-2"):
         return runs.dispatch(self.sq, self.board, key, "engineer", None, None)
@@ -206,6 +229,46 @@ class Runs(unittest.TestCase):
         self.assertEqual({k: seen[0][k] for k in ("outcome", "model", "effort", "slot")},
                          {"outcome": "running", "model": profile["model"], "effort": profile["effort"],
                           "slot": "eng-1"})
+
+    def test_run_records_account(self):
+        self.dispatch()
+        self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"][0]["account"], "A")
+        meta = json.loads((self.fake.runs("OMI-2") / "run-1.json").read_text(encoding="utf-8"))["meta"]
+        self.assertEqual(meta["account"], "A")
+        self.assertEqual(self.harness_env(), {"CLAUDE_CODE_OAUTH_TOKEN": "tok-A"})
+        self.assertNotIn("tok-A", json.dumps(meta))
+        self.assertTrue(all(env is None for argv, env in self.envs if argv[0] != "claude"))   # jobs get no secret
+
+    def test_resume_picks_again(self):
+        self.dispatch()
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.board.call("squad-config", "account", "rest", "A", "--until", "2999-01-01T00:00:00Z", "--error", "limit")
+        runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual([r["account"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["A", "B"])
+        self.assertEqual(self.harness_env(), {"CLAUDE_CODE_OAUTH_TOKEN": "tok-B"})
+
+    def test_pinned_api_account(self):
+        self.add_account("ds", "sk-ds", "--kind", "api", "--protocol", "anthropic-messages",
+                         "--base-url", "https://api.deepseek.com/anthropic")
+        self.board.call("squad-config", "account", "models", "ds", "--add", "deepseek-chat", "--fast", "deepseek-chat")
+        self.board.call("squad-config", "profile", "add", "engineer-ds", "--role", "engineer", "--model",
+                        "deepseek-chat", "--effort", "medium", "--account", "ds")
+        self.sq = config.load(self.sq.root)
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-ds", None, None)
+        env = self.harness_env()
+        self.assertEqual(env["ANTHROPIC_BASE_URL"], "https://api.deepseek.com/anthropic")
+        self.assertEqual((env["ANTHROPIC_AUTH_TOKEN"], env["CLAUDE_CODE_OAUTH_TOKEN"]), ("sk-ds", ""))
+        self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"][0]["account"], "ds")
+
+    def test_no_account_starts_nothing(self):
+        # Catches: a run row or a slot left behind when no account is ready.
+        self.board.call("squad-config", "account", "rest", "A", "--until", "2999-01-01T00:00:00Z", "--error", "limit")
+        with self.assertRaises(SquadError) as ctx:
+            self.dispatch()
+        self.assertTrue(str(ctx.exception).startswith("quota:"), ctx.exception)
+        self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"], [])
+        self.assertEqual(self.fake.harness_argvs(), [])
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
 
     def test_run_ends_with_the_model_id(self):
         self.dispatch()

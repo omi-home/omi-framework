@@ -62,6 +62,28 @@ class ClaudeCode(unittest.TestCase):
         self.assertIn("--plugin-dir /opt/omi/reviewer", joined)
         self.assertNotIn("--model", argv)
 
+    def test_env_for_subscription(self):
+        self.assertEqual(claudecode.env_for({"kind": "subscription", "protocol": None}, "tok"),
+                         {"CLAUDE_CODE_OAUTH_TOKEN": "tok"})
+
+    def test_env_for_api_bearer_with_fast_model(self):
+        account = {"kind": "api", "protocol": "anthropic-messages", "auth_header": "bearer",
+                   "base_url": "https://api.deepseek.com/anthropic", "fast_model": "deepseek-chat"}
+        self.assertEqual(claudecode.env_for(account, "sk-1"),
+                         {"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic", "ANTHROPIC_AUTH_TOKEN": "sk-1",
+                          "CLAUDE_CODE_OAUTH_TOKEN": "", "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-chat"})
+
+    def test_env_for_api_key_without_base_url(self):
+        # Catches: an empty ANTHROPIC_BASE_URL sent (claude would call "" instead of the default endpoint).
+        account = {"kind": "api", "protocol": "anthropic-messages", "auth_header": "x-api-key",
+                   "base_url": None, "fast_model": None}
+        self.assertEqual(claudecode.env_for(account, "sk-2"),
+                         {"ANTHROPIC_API_KEY": "sk-2", "CLAUDE_CODE_OAUTH_TOKEN": ""})
+
+    def test_env_for_other_protocol(self):
+        with self.assertRaises(ValueError):
+            claudecode.env_for({"kind": "api", "protocol": "openai-chat", "base_url": "https://x"}, "sk")
+
     def test_transcript_glob(self):
         self.assertEqual(claudecode.transcript_glob("s-1"), "/home/node/.claude/projects/*/s-1.jsonl")
 

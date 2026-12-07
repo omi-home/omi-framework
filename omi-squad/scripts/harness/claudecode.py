@@ -23,6 +23,20 @@ def resume_cmd(session_id: str, message_file: str, role: str) -> list[str]:
     return ["claude", "-p", prompt, "--output-format", "json", "--resume", session_id, *_flags(role)]
 
 
+def env_for(account: dict, secret: str) -> dict[str, str]:
+    """The env a run needs for the picked account (`squad-config pick`); the values never go into argv."""
+    if account["kind"] == "subscription":
+        return {TOKEN_ENV: secret}
+    if account.get("protocol") != "anthropic-messages":
+        raise ValueError(f"claudecode cannot use protocol {account.get('protocol')!r}")
+    env = {"ANTHROPIC_BASE_URL": account["base_url"]} if account.get("base_url") else {}
+    env["ANTHROPIC_API_KEY" if account.get("auth_header") == "x-api-key" else "ANTHROPIC_AUTH_TOKEN"] = secret
+    env[TOKEN_ENV] = ""   # an empty token: claude must not fall back to a subscription login
+    if account.get("fast_model"):
+        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = account["fast_model"]
+    return env
+
+
 def _empty(error: str) -> dict:
     return {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
             "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None, "turns": None, "model": None,

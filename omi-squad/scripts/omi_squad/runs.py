@@ -117,14 +117,17 @@ def _next_run_file(runs: Path) -> Path:
 
 def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: list[str], meta: dict,
               finish: bool) -> None:
-    """Claim a slot, prepare it, run the harness, push (engineer), keep the stdout; always frees the slot."""
+    """Claim a slot, pick the profile's account, prepare the slot, run the harness with the account's secret in
+    its env, push (engineer), keep the stdout; always frees the slot."""
     item = board.show(key)
     repo = item["repo"] or ""
     runs = packet.runs_dir(sq.root, key)
     slot = slots.claim(sq, board, kind, key)
     try:
-        meta = {**meta, "run_id": board.agent_run_start(
-            key, slot=slot, **{k: meta.get(k) for k in ("profile", "harness", "model", "effort", "account")})}
+        account = board.pick(meta["profile"])   # before the run row: no account ready starts nothing
+        meta = {**meta, "account": account["account"], "run_id": board.agent_run_start(
+            key, slot=slot, account=account["account"],
+            **{k: meta.get(k) for k in ("profile", "harness", "model", "effort")})}
         try:
             if kind == "eng":
                 board.assign(key, slot)
@@ -136,7 +139,8 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
             if role == "engineer":
                 (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
                 packet.build(sq.root, board, key, f"task/{key}")
-            result = docker.exec_(sq, slot, argv, workdir=f"/ws/{repo}" if repo else "/ws", check=False)
+            env = claudecode.env_for(account, board.secret(account["account"]))
+            result = docker.exec_(sq, slot, argv, workdir=f"/ws/{repo}" if repo else "/ws", check=False, env=env)
             _next_run_file(runs).write_text(json.dumps({"meta": {**meta, "slot": slot, "role": role},
                                                         "stdout": result.stdout}), encoding="utf-8")
             if finish:
@@ -153,7 +157,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, argv: 
 def _meta(sq: Squad, profile: str, model: str | None, effort: str | None) -> dict:
     p = sq.profiles[profile]
     return {"profile": profile, "harness": p["harness"], "model": model or p["model"], "effort": effort or p["effort"],
-            "account": None}   # the account a run uses is picked in agent_run (Task 7)
+            "account": None}   # agent_run fills it with the account it picks
 
 
 def dispatch(sq: Squad, board: Board, key: str, profile: str, model: str | None, effort: str | None) -> Outcome:

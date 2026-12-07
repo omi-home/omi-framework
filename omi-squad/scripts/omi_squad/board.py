@@ -107,5 +107,19 @@ class Board:
         """Record a run as it starts (outcome running); agent_run(..., run=<id>) finishes it."""
         return self.call("agent-run", "start", key, *self._flags(fields))["run"]
 
+    def pick(self, profile: str) -> dict:
+        """The account a run of `profile` uses now; SquadError starting `quota:` when none is ready."""
+        try:
+            return self.call("squad-config", "pick", profile)
+        except SquadError as exc:
+            message = str(exc).removeprefix("omi-board: ")
+            if message.startswith("quota:"):
+                raise SquadError(message) from None
+            raise
+
+    def secret(self, account: str) -> str:
+        """The account's secret, for the env of one docker exec only: never log, store or pass it in argv."""
+        return self.call("squad-config", "account", "secret", account)["secret"]
+
     def finding(self, action: str, *args: str):
         return self.call("finding", action, *args)

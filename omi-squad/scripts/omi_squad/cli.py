@@ -64,7 +64,9 @@ def _cmd_status(args, root):
 
 
 def _cmd_init(args, root):
-    data = hub.init(config.load(root), Board(root), Path(args.plan).as_posix())
+    board = Board(root)
+    board.secret(board.pick("engineer")["account"])   # fail before any push when no account can run a task
+    data = hub.init(config.load(root), board, Path(args.plan).as_posix())
     return data, f"repos {', '.join(data['repos'])}; ready {', '.join(data['ready']) or '-'}"
 
 

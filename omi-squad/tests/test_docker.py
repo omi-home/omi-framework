@@ -19,7 +19,7 @@ class FakeDocker:
     def __init__(self, answers=None):
         self.calls, self.inputs, self.answers = [], [], answers or {}
 
-    def __call__(self, argv, *, input=None, check=True, timeout=None):
+    def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
         self.calls.append(list(argv))
         self.inputs.append(input)
         code, out = 0, ""
@@ -57,25 +57,17 @@ class Docker(unittest.TestCase):
                 docker.ensure_daemon()
         self.assertEqual(str(ctx.exception), "Docker daemon không chạy: mở Docker Desktop rồi chạy lại")
 
-    def test_token_missing(self):
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": ""}):
-            with self.assertRaises(InfraError) as ctx:
-                docker.ensure_token()
-        self.assertIn("claude setup-token", str(ctx.exception))
-
-    def test_token_by_name_only(self):
-        # Catches: the token value leaking into argv (visible in process lists and logs).
+    def test_run_holds_no_secret(self):
+        # Catches: a token baked into the slot containers (visible in `docker inspect`).
         fake = FakeDocker({("docker", "image", "inspect"): (0, "[]"), ("docker", "ps"): (0, "")})
-        with mock.patch.object(docker, "run", fake):
-            started = docker.up(self.sq)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": ""}), mock.patch.object(docker, "run", fake):
+            started = docker.up(self.sq)   # no token in the env: up no longer needs one
         self.assertEqual(started, ["eng-1", "eng-2", "rev-1", "gate"])
         runs = fake.named("run")
         self.assertEqual(len(runs), 4)
         for argv in runs:
-            self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", argv[argv.index("-e") + 1])
-            self.assertEqual(argv[argv.index("-e") + 1], "CLAUDE_CODE_OAUTH_TOKEN")
+            self.assertNotIn("-e", argv)
             self.assertIn(f"omi.squad={self.sq.label}", argv)
-        self.assertFalse(any("sekret" in part for argv in fake.calls for part in argv))
         mounts = {argv[argv.index("--name") + 1]: [argv[i + 1] for i, a in enumerate(argv) if a == "-v"] for argv in runs}
         h = self.sq.label
         self.assertIn(f"omi-{h}-eng-home:/home/node/.claude", mounts[f"omi-{h}-eng-2"])
@@ -186,6 +178,25 @@ class Docker(unittest.TestCase):
             docker.exec_(self.sq, "gate", ["git", "status"], workdir="/ws/sandbox/api")
         self.assertEqual(fake.calls[-1], ["docker", "exec", "-u", "node", "-w", "/ws/sandbox/api",
                                           f"omi-{self.sq.label}-gate", "git", "status"])
+
+    def test_exec_env_by_name_only(self):
+        # Catches: the secret in argv (process lists, logs) instead of the docker client's env.
+        calls = []
+
+        def fake_subprocess(argv, **kwargs):
+            calls.append((argv, kwargs.get("env")))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with mock.patch.object(docker.subprocess, "run", fake_subprocess):
+            docker.exec_(self.sq, "eng-1", ["claude", "-p", "x"], env={"CLAUDE_CODE_OAUTH_TOKEN": "tok-123"})
+        argv, env = calls[-1]
+        self.assertEqual(argv[:4], ["docker", "exec", "-e", "CLAUDE_CODE_OAUTH_TOKEN"])
+        self.assertFalse(any("tok-123" in part for part in argv))
+        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "tok-123")
+        self.assertIn("PATH", env)   # the docker client still finds its config
+        with mock.patch.object(docker.subprocess, "run", fake_subprocess):
+            docker.exec_(self.sq, "eng-1", ["git", "status"])
+        self.assertIsNone(calls[-1][1])   # no env: inherit as before
 
     def test_resources(self):
         fake = FakeDocker({("docker", "ps"): (0, "a\nb\n"), ("docker", "volume", "ls"): (0, "v\n"),
