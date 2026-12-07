@@ -445,7 +445,7 @@ def _usage_text(name, usage) -> str:
 
 
 def _cmd_sc_account_probe(args, conn, root):
-    """Runs outside the CLI transaction (see _run): the probe waits on the network and a subprocess."""
+    """Runs outside the CLI transaction (see _run): the probe waits on the network."""
     data = quota.probe(conn, root, args.name, args.actor, _now())
     return data, f"{_usage_text(args.name, data['usage'])} (via {data['source']})"
 
@@ -716,7 +716,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = leaf(asub, "usage", _cmd_sc_account_usage, "record the rate_limit_event lines of a run (stdin)")
     p.add_argument("name"); p.add_argument("--event", required=True, help="only '-': stream-json lines on stdin")
     leaf(asub, "probe", _cmd_sc_account_probe,
-         "refresh a subscription's quota (usage endpoint, else a tiny haiku run)").add_argument("name")
+         "refresh a subscription's quota (usage endpoint, else a 1-token messages call)").add_argument("name")
     p = leaf(asub, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
     p.add_argument("name")
     p.add_argument("--add", action="append", default=[]); p.add_argument("--remove", action="append", default=[])

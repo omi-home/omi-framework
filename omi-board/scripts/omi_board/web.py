@@ -84,7 +84,7 @@ def _models(conn, body, name):
 
 
 def _probe(conn, body, name, root=None):
-    """Runs outside the request transaction (see _write): quota.probe waits on the network and a subprocess."""
+    """Runs outside the request transaction (see _write): quota.probe waits on the network."""
     _fields(body, set())
     quota.probe(conn, root, name, ACTOR, _now())
 

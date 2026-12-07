@@ -451,9 +451,9 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
         # Minutes of network must never hold the write lock: no transaction open while it runs.
         self.assertEqual(seen, [(False, self.root, "sub", "web")])
-        with mock.patch.object(web.quota, "probe", side_effect=web.BoardError("claude CLI not found on PATH")):
+        with mock.patch.object(web.quota, "probe", side_effect=web.BoardError("probe request failed: offline")):
             status, data = self.write("POST", "/api/settings/account/sub/probe", {})
-        self.assertEqual((status, data), (400, {"error": "claude CLI not found on PATH"}))
+        self.assertEqual((status, data), (400, {"error": "probe request failed: offline"}))
 
     def test_wrong_field_types_are_400(self):
         # Catches: a JSON value of the wrong type reaching squad_config (a list of chars, "false" read as true).
