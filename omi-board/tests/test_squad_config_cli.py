@@ -107,6 +107,25 @@ class SquadConfigCli(unittest.TestCase):
         self.assertNotIn("sk-abc", out + err)
         self.assertEqual(run_cli_json(self.root, "squad-config", "show")["accounts"], [])
 
+    def test_empty_stdin_secret_refused(self):
+        # Catches: an empty pipe silently clearing the stored secret.
+        self.add_x()
+        code, _, err = with_stdin("", run_cli, self.root, "squad-config", "account", "edit", "x", "--secret", "-")
+        self.assertEqual(code, 1)
+        self.assertIn("stdin was empty", err)
+        self.assertEqual(run_cli(self.root, "squad-config", "account", "secret", "x")[1], SECRET + "\n")
+
+    def test_profile_account_none_unpins(self):
+        # Catches: `--account none` taken as an account named "none".
+        self.add_x()
+        run_cli_json(self.root, "squad-config", "profile", "add", "p", "--role", "engineer", "--model", "sonnet",
+                     "--effort", "low", "--account", "none")
+        run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--account", "x")
+        out = run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--account", "none")
+        self.assertIsNone(out["account"])
+        run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--account", "x")
+        self.assertIsNone(run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--no-account")["account"])
+
     def test_account_models_add_and_fast(self):
         run_cli_json(self.root, "squad-config", "account", "add", "x", "--kind", "api", "--protocol",
                      "anthropic-messages", "--auth-header", "x-api-key")

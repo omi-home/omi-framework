@@ -345,7 +345,10 @@ def _stdin_secret(value):
         return None
     if value != "-":
         raise BoardError("--secret takes only '-' (read from stdin): a secret on the command line leaks")
-    return sys.stdin.read().strip()
+    secret = sys.stdin.read().strip()
+    if not secret:
+        raise BoardError("--secret -: stdin was empty")
+    return secret
 
 
 def _account_line(a):
@@ -434,13 +437,15 @@ def _cmd_sc_account_models(args, conn, root):
 
 def _cmd_sc_profile_add(args, conn, root):
     p = sc.add_profile(conn, args.name, args.role, args.model, args.effort, args.actor, harness=args.harness,
-                       account=None if args.no_account else args.account)
+                       account=None if args.no_account else _nullable(args.account))
     return p, _profile_line(p)
 
 
 def _cmd_sc_profile_edit(args, conn, root):
     fields = {k: getattr(args, k) for k in ("role", "model", "effort", "harness", "account", "rename")
               if getattr(args, k) is not None}
+    if "account" in fields:
+        fields["account"] = _nullable(fields["account"])   # `--account none` unpins, like --no-account
     if args.no_account:
         fields["account"] = None
     p = sc.edit_profile(conn, args.name, args.actor, **fields)
@@ -702,7 +707,8 @@ def build_parser() -> argparse.ArgumentParser:
             pp.add_argument(f"--{flag}", required=not edit)
         pp.add_argument("--harness", default=None if edit else "claudecode")
         pin = pp.add_mutually_exclusive_group()
-        pin.add_argument("--account"); pin.add_argument("--no-account", action="store_true")
+        pin.add_argument("--account", help="pin an account ('none' unpins)")
+        pin.add_argument("--no-account", action="store_true")
 
     profile_fields(leaf(psub, "add", _cmd_sc_profile_add, "add a profile"), edit=False)
     p = leaf(psub, "edit", _cmd_sc_profile_edit, "change a profile")
