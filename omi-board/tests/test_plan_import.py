@@ -107,6 +107,25 @@ class ImportPlan(unittest.TestCase):
         self.assertNotIn("design", [link["kind"] for link in t3["links"]])
         self.assertEqual(len(list((self.root / ".omi/board/backups").glob("*.db"))), 1)
 
+    def test_import_reads_level(self):
+        # Catches: the Level part of the header line ignored, or kept after the plan drops it.
+        text = self.plan.read_text(encoding="utf-8")
+        self.plan.write_text(text.replace("**Depends:** none · **Risk:** low\n",
+                                          "**Depends:** none · **Risk:** low · **Level:** high\n", 1), encoding="utf-8")
+        run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["level"], "high")
+        self.plan.write_text(text, encoding="utf-8")
+        run_cli(self.root, "import-plan", str(self.plan))
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-2")["level"])
+
+    def test_import_bad_level(self):
+        self.plan.write_text(self.plan.read_text(encoding="utf-8").replace(
+            "**Depends:** none · **Risk:** low\n", "**Depends:** none · **Risk:** low · **Level:** huge\n", 1),
+            encoding="utf-8")
+        code, _, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 1)
+        self.assertIn("Task 1: level 'huge' must be low, medium or high", err)
+
     def test_task_removed_from_plan_is_reported_missing(self):
         run_cli(self.root, "import-plan", str(self.plan))
         text = self.plan.read_text(encoding="utf-8")

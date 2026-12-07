@@ -1,6 +1,6 @@
 """Read an implementation plan (the omi-skills `plan` format) and import it as one feature item plus one task item
 per `### Task <n>:` section. Idempotent: an item is identified by (plan path, task number), and a re-import
-changes only what the plan owns (title, body, risk, repo, parent, files, plan dependencies, plan links, the
+changes only what the plan owns (title, body, risk, level, repo, parent, files, plan dependencies, plan links, the
 `ui` label, and the feature's kind), never status, stage or assignee. The optional header lines `**Type:**`
 (feature kind), `**Epic:**` (the feature's parent) and `**Milestone:**` (feature and tasks) are owned by the plan
 only when present: without them, parent and milestone stay as they are.
@@ -17,6 +17,7 @@ _HEADING = re.compile(r"^#{1,3} ")
 _FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test):\s*(.*)$")
 _DEPENDS = re.compile(r"\*\*Depends:\*\*\s*([^·]*)")
 _RISK = re.compile(r"\*\*Risk:\*\*\s*(\S+)")
+_LEVEL = re.compile(r"\*\*Level:\*\*\s*(\S+)")
 _DESIGN = re.compile(r"\*\*Design:\*\*\s*`([^`]+)`")
 _TASK_REF = re.compile(r"Task\s+(\d+)(?:\s*[–-]\s*(?:Task\s+)?(\d+))?")
 _LINE_SUFFIX = re.compile(r":[0-9][0-9,\-–]*$")
@@ -71,7 +72,7 @@ def _depends(text: str) -> list[int]:
 
 def _parse_task(number: int, title: str, lines: list[str]) -> dict:
     task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "depends": [],
-            "risk": None, "design": None}
+            "risk": None, "level": None, "design": None}
     seen, in_files, got_depends = set(), False, False
     for line, fenced in _unfenced(lines):
         if fenced:
@@ -96,6 +97,11 @@ def _parse_task(number: int, title: str, lines: list[str]) -> dict:
             if risk not in items.RISKS:
                 raise BoardError(f"Task {number}: risk '{risk}' must be low or high")
             task["risk"] = risk
+        if task["level"] is None and (m := _LEVEL.search(line)):
+            level = m.group(1).strip("*`.,").lower()
+            if level not in items.LEVELS:
+                raise BoardError(f"Task {number}: level '{level}' must be low, medium or high")
+            task["level"] = level
         if task["design"] is None and (m := _DESIGN.search(line)):
             task["design"] = m.group(1)
     return task
@@ -137,10 +143,11 @@ def _relative(root: Path, plan_path: Path) -> str:
 _KEEP = object()   # a field the plan does not set: left as it is
 
 
-def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, repo, parent, milestone, actor) -> tuple[str, bool, bool]:
+def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, level, repo, parent, milestone,
+            actor) -> tuple[str, bool, bool]:
     """(key, created, changed) for the item (plan_rel, number). parent/milestone may be _KEEP."""
     row = conn.execute("SELECT key, kind FROM items WHERE plan_path=? AND plan_task_number=?", (plan_rel, number)).fetchone()
-    fields = {"title": title, "body": body, "risk": risk}
+    fields = {"title": title, "body": body, "risk": risk, "level": level}
     if parent is not _KEEP:
         fields["parent"] = parent
     if milestone is not _KEEP:
@@ -148,7 +155,7 @@ def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, repo, paren
     if repo is not None:
         fields["repo"] = repo
     if row is None:
-        key = items.add_item(conn, prefix, kind, title, body=body, risk=risk, repo=repo,
+        key = items.add_item(conn, prefix, kind, title, body=body, risk=risk, level=level, repo=repo,
                              parent=fields.get("parent"), actor=actor)
         item_id = items.get_item(conn, key)["id"]
         update_row(conn, "items", item_id, plan_path=plan_rel, plan_task_number=number)
@@ -305,7 +312,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
 
     kind, epic, milestone = _header_values(conn, plan)
     feature, created, did = _upsert(conn, prefix, plan_rel, 0, kind, plan["title"] or plan_path.stem,
-                                    plan["goal"] or "", None, repo, epic, milestone, actor)
+                                    plan["goal"] or "", None, None, repo, epic, milestone, actor)
     base_links = {("plan", plan_rel)} | ({("spec", spec)} if spec else set())
     record(feature, created, did | _sync_links(conn, feature, base_links, actor))
     result["feature"] = feature
@@ -313,7 +320,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
     task_keys, wanted = {}, {}
     for task in plan["tasks"]:
         key, created, did = _upsert(conn, prefix, plan_rel, task["number"], "task", task["title"], task["body"],
-                                    task["risk"], repo, feature, milestone, actor)
+                                    task["risk"], task["level"], repo, feature, milestone, actor)
         did |= _sync_files(conn, key, task["files"], actor)
         did |= _sync_links(conn, key, base_links | ({("design", task["design"])} if task["design"] else set()), actor)
         did |= (items.add_label if task["design"] else items.remove_label)(conn, key, "ui", actor)

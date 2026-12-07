@@ -209,7 +209,8 @@ CREATE TABLE document_versions (
     # (secret_box), their protocol and model list, quota samples per subscription (and when the usage endpoint may
     # be asked again), profiles with an optional pinned account, their change history, and the account each run
     # used (a name kept as history, not a foreign key: accounts may be deleted). Cross-field rules (base URL, priority,
-    # pins) live in squad_config.
+    # pins) live in squad_config. Also each item's level (set by the plan; NULL falls back by risk) and the skills
+    # each run used (JSON object: skill name -> count).
     f"""
 CREATE TABLE squad_settings (
     id INTEGER PRIMARY KEY,
@@ -280,7 +281,16 @@ CREATE TABLE settings_events (
     {_STAMPS}
 );
 ALTER TABLE agent_runs ADD COLUMN account TEXT;
+ALTER TABLE items ADD COLUMN level TEXT CHECK (level IN ('low','medium','high'));
+ALTER TABLE agent_runs ADD COLUMN skills TEXT;
 """,
+]
+
+# Columns added to migration 4 while it is unreleased: (version, table, column, definition). A dev board that applied
+# an earlier draft of that migration gets them on open. Empty this list when the migration is released.
+_LATE_COLUMNS = [
+    (4, "items", "level", "TEXT CHECK (level IN ('low','medium','high'))"),
+    (4, "agent_runs", "skills", "TEXT"),
 ]
 
 
@@ -308,13 +318,35 @@ def migrate(conn) -> list[int]:
     Foreign keys are off while a migration runs (a table rebuild drops a referenced table; the pragma is a no-op
     inside a transaction) and `PRAGMA foreign_key_check` must be empty before its COMMIT."""
     if len(_applied(conn)) == len(MIGRATIONS):
+        _add_late_columns(conn)
         return []
     fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
     conn.execute("PRAGMA foreign_keys=OFF")
     try:
-        return _migrate(conn)
+        done = _migrate(conn)
+        _add_late_columns(conn)
+        return done
     finally:
         conn.execute(f"PRAGMA foreign_keys={'ON' if fk_on else 'OFF'}")
+
+
+def _missing_late_columns(conn) -> list[tuple[str, str, str]]:
+    applied = _applied(conn)
+    return [(table, column, definition) for version, table, column, definition in _LATE_COLUMNS
+            if version in applied and column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}]
+
+
+def _add_late_columns(conn) -> None:
+    if not _missing_late_columns(conn):
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for table, column, definition in _missing_late_columns(conn):   # again under the lock: another process may
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def _migrate(conn) -> list[int]:

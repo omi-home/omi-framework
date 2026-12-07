@@ -51,6 +51,7 @@ erDiagram
         text priority
         text assignee
         text risk
+        text level
         text estimate
         text repo_path
         integer parent_item_id FK
@@ -101,6 +102,7 @@ erDiagram
         integer duration_ms
         text outcome
         text account
+        text skills
     }
     item_events {
         integer item_id FK
@@ -198,14 +200,14 @@ erDiagram
 - `schema_version`: one row per applied migration version.
 - `projects`: the workspace's project; v1 creates row 1 named after the workspace folder.
 - `milestones`: name (unique per project), due date, `open|closed`.
-- `items`: work items, key `<prefix>-<n>` (numbers never reused); kind `epic|feature|nfr|change|task|bug|chore` (shown as Epic, FR, NFR, CR, Task, Bug, Chore; v2 widened it from `feature|task|bug|chore` by rebuilding the table), status `todo|in_progress|in_review|done|blocked`, stage `ready|running|gate|review|merging|done|fixing` or null, priority `p0..p3`, risk `low|high`; `(plan_path, plan_task_number)` identifies an imported plan task (0 = the plan's feature); `parent_item_id` of an epic is null and an epic's children are `feature|nfr|change` (checked by the CLI).
+- `items`: work items, key `<prefix>-<n>` (numbers never reused); kind `epic|feature|nfr|change|task|bug|chore` (shown as Epic, FR, NFR, CR, Task, Bug, Chore; v2 widened it from `feature|task|bug|chore` by rebuilding the table), status `todo|in_progress|in_review|done|blocked`, stage `ready|running|gate|review|merging|done|fixing` or null, priority `p0..p3`, risk `low|high`, level `low|medium|high` or null (v4; set by the plan's `**Level:**`; null runs at `high` when risk is `high`, else `medium`); `(plan_path, plan_task_number)` identifies an imported plan task (0 = the plan's feature); `parent_item_id` of an epic is null and an epic's children are `feature|nfr|change` (checked by the CLI).
 - `item_labels`: free labels per item.
 - `item_files`: the task's files from the plan (`create|modify|test`), POSIX paths relative to the repo; used for file locks and finding match.
 - `item_dependencies`: item depends on another item; no self-dependency, no cycles (checked by the CLI).
 - `item_links`: `spec|plan|design|branch|pr` targets.
 - `file_locks`: files held by an item, unique per `(repo_path, path)`; `repo_path` is `''` when the item has no repo.
 - `merge_queue`: one row per queued item, `queued|merging`; order = row id (requeue re-inserts at the end).
-- `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome, and (v4) the name of the account it used (`account`, kept as history, not a foreign key: accounts may be deleted).
+- `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome, and (v4) the name of the account it used (`account`, kept as history, not a foreign key: accounts may be deleted), and (v4) the skills it used (`skills`, a JSON object of skill name → count such as `{"omi-skills:execute": 1}`, null when unknown).
 - `item_events`: history of every item field change (actor, field, old → new).
 - `findings`: non-blocking review findings `F-<n>`: file and lines, severity `bug|risk|nit|q`, status `open|planned|fixed|dismissed`, the item they were found in and the item that fixes them.
 - `documents`: a spec (`docs/specs/*.md`), plan (`docs/plans/*.md`) or design folder (`docs/design/<feature>`) of the workspace, path unique per project (v3); the file stays the source, the board never writes it. Kind `spec|plan|design`, title, status `draft|approved|superseded`, the approved version and who/when, the document that supersedes it; "changed since approval" = the approved version's sha256 ≠ the latest one's, computed, not stored. Item ↔ document relations are `item_links` (`spec|plan|design`, target = path).

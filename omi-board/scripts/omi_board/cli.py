@@ -41,8 +41,9 @@ def _port(value):
 def _table(rows: list[dict]) -> str:
     if not rows:
         return "(no items)"
-    cols = ("key", "status", "stage", "kind", "title")
-    cells = [[str((items.tagged(r["kind"], r[c]) if c == "title" else r[c]) or "-") for c in cols] for r in rows]
+    cols = ("key", "status", "stage", "level", "kind", "title")
+    shown = {"title": lambda r: items.tagged(r["kind"], r["title"]), "level": lambda r: r["effective_level"]}
+    cells = [[str((shown[c](r) if c in shown else r[c]) or "-") for c in cols] for r in rows]
     widths = [max(len(c.upper()), *(len(row[i]) for row in cells)) for i, c in enumerate(cols)]
     lines = ["  ".join(c.upper().ljust(w) for c, w in zip(cols, widths)).rstrip()]
     lines += ["  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in cells]
@@ -76,7 +77,7 @@ def _cmd_add(args, conn, root):
         raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; "
                          f"see `template {args.kind}` for the sections")
     key = items.add_item(conn, store.id_prefix(root), args.kind, args.title, body=body,
-                         priority=args.priority, risk=args.risk, repo=args.repo, parent=args.parent, actor=args.actor)
+                         priority=args.priority, risk=args.risk, level=args.level, repo=args.repo, parent=args.parent, actor=args.actor)
     return {"key": key}, key
 
 
@@ -100,7 +101,7 @@ def _cmd_list(args, conn, root):
 def _cmd_edit(args, conn, root):
     fields = {name: getattr(args, name) for name in ("title", "body", "priority", "estimate")
               if getattr(args, name) is not None}
-    fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "repo", "parent", "milestone")
+    fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "level", "repo", "parent", "milestone")
                    if getattr(args, name) is not None})
     return _changed(args.key, items.set_fields(conn, args.key, args.actor, **fields))
 
@@ -210,8 +211,10 @@ def _cmd_agent_run(args, conn, root):
         if not args.key:
             raise BoardError(f"agent-run {args.action} needs an item key")
         fields = {column: getattr(args, column) for column in agent_runs.COLUMNS
-                  if column not in ("harness_session", "cost_usd") and getattr(args, column) is not None}
+                  if column not in ("harness_session", "cost_usd", "skills") and getattr(args, column) is not None}
         fields.update({c: v for c, v in (("harness_session", args.session), ("cost_usd", args.cost)) if v is not None})
+        if args.skills is not None:
+            fields["skills"] = agent_runs.skills_json(args.skills)
         if args.action == "start":
             run_id = agent_runs.start_run(conn, args.key, **fields)
             return {"key": args.key, "run": run_id}, f"{args.key}: run {run_id} started"
@@ -580,7 +583,8 @@ def build_parser() -> argparse.ArgumentParser:
     body = p.add_mutually_exclusive_group()
     body.add_argument("--body", help="must hold the kind's required `## ` sections; none given = the template")
     body.add_argument("--body-file", help="read the body from this file")
-    p.add_argument("--priority", default="p2"); p.add_argument("--risk"); p.add_argument("--repo"); p.add_argument("--parent")
+    p.add_argument("--priority", default="p2"); p.add_argument("--risk"); p.add_argument("--level")
+    p.add_argument("--repo"); p.add_argument("--parent")
 
     command("template", _cmd_template, "print the body template of a kind").add_argument("kind")
 
@@ -590,9 +594,9 @@ def build_parser() -> argparse.ArgumentParser:
     for flag in ("status", "stage", "kind", "assignee", "milestone", "label", "repo"):
         p.add_argument(f"--{flag}")
 
-    p = command("edit", _cmd_edit, "change item fields ('none' clears risk, repo, parent, milestone)")
+    p = command("edit", _cmd_edit, "change item fields ('none' clears risk, level, repo, parent, milestone)")
     p.add_argument("key")
-    for flag in ("title", "body", "priority", "risk", "estimate", "repo", "parent", "milestone"):
+    for flag in ("title", "body", "priority", "risk", "level", "estimate", "repo", "parent", "milestone"):
         p.add_argument(f"--{flag}")
 
     p = command("move", _cmd_move, "set status or stage (stage also sets its status)")
@@ -636,6 +640,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument(f"--{flag}", type=int)
     p.add_argument("--cost", type=float, help="USD")
     p.add_argument("--run", dest="run_id", type=int, help="add: update this run (from start) instead of inserting")
+    p.add_argument("--skills", help='JSON object of skill name -> count, e.g. \'{"omi-skills:execute": 1}\'')
 
     finding = sub.add_parser("finding", help="findings that do not block a merge")
     fsub = finding.add_subparsers(dest="finding_action", required=True)

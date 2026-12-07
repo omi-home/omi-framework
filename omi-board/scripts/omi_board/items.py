@@ -14,13 +14,14 @@ STATUSES = ("todo", "in_progress", "in_review", "done", "blocked")
 STAGES = ("ready", "running", "gate", "review", "merging", "done", "fixing")
 PRIORITIES = ("p0", "p1", "p2", "p3")
 RISKS = ("low", "high")
+LEVELS = ("low", "medium", "high")
 STAGE_STATUS = {"ready": "todo", "running": "in_progress", "fixing": "in_progress", "gate": "in_review",
                 "review": "in_review", "merging": "in_review", "done": "done"}
 
 # CLI field name -> (column, allowed values or None for free text). parent/milestone hold keys/names, resolved below.
 _FIELDS = {
     "title": ("title", None), "body": ("body", None), "priority": ("priority", PRIORITIES),
-    "risk": ("risk", RISKS), "estimate": ("estimate", None), "repo": ("repo_path", None),
+    "risk": ("risk", RISKS), "level": ("level", LEVELS), "estimate": ("estimate", None), "repo": ("repo_path", None),
     "assignee": ("assignee", None), "status": ("status", STATUSES), "stage": ("stage", STAGES),
     "parent": ("parent_item_id", None), "milestone": ("milestone_id", None),
 }
@@ -109,18 +110,22 @@ def _milestone_id(conn, name):
     return row[0]
 
 
-def add_item(conn, prefix: str, kind: str, title: str, *, body="", priority="p2", risk=None, repo=None,
+def add_item(conn, prefix: str, kind: str, title: str, *, body="", priority="p2", risk=None, level=None, repo=None,
              parent: str | None = None, actor="main") -> str:
     check_value("kind", kind, KINDS)
     check_value("priority", priority, PRIORITIES)
     check_value("risk", risk, RISKS)
+    check_value("level", level, LEVELS)
     parent_id = get_item(conn, parent)["id"] if parent else None
     check_parent(conn, kind, parent_id)
     number = conn.execute("SELECT coalesce(max(number), 0) + 1 FROM items WHERE project_id=1").fetchone()[0]
     key = f"{prefix}-{number}"
-    cur = conn.execute(
-        "INSERT INTO items(project_id, number, key, kind, title, body, priority, risk, repo_path, parent_item_id)"
-        " VALUES (1,?,?,?,?,?,?,?,?,?)", (number, key, kind, title, body, priority, risk, repo, parent_id))
+    columns = {"project_id": 1, "number": number, "key": key, "kind": kind, "title": title, "body": body,
+               "priority": priority, "risk": risk, "repo_path": repo, "parent_item_id": parent_id}
+    if level is not None:   # only when given, so boards on older migrations (upgrade tests) still take an add
+        columns["level"] = level
+    cur = conn.execute(f"INSERT INTO items({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                       tuple(columns.values()))
     log_event(conn, cur.lastrowid, actor, "created", None, title)
     return key
 
@@ -161,11 +166,17 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
     return shown
 
 
+def effective_level(level, risk) -> str:
+    """The level a task runs at: its own, else high for a high-risk task, else medium."""
+    return level or ("high" if risk == "high" else "medium")
+
+
 def item_dict(conn, row, full=False) -> dict:
     item_id = row["id"]
     data = {
         "key": row["key"], "kind": row["kind"], "title": row["title"], "status": row["status"],
         "stage": row["stage"], "priority": row["priority"], "assignee": row["assignee"], "risk": row["risk"],
+        "level": row["level"], "effective_level": effective_level(row["level"], row["risk"]),
         "estimate": row["estimate"], "repo": row["repo_path"], "parent": _key_of(conn, row["parent_item_id"]),
         "milestone": _milestone_name(conn, row["milestone_id"]),
         "labels": [r[0] for r in conn.execute("SELECT label FROM item_labels WHERE item_id=? ORDER BY label", (item_id,))],

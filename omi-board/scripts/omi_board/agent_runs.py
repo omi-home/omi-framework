@@ -1,10 +1,24 @@
-"""Agent runs: what each agent session cost, per item and in total."""
+"""Agent runs: what each agent session cost, per item and in total, and the skills it used."""
+import json
+
 from .items import get_item
 from .store import BoardError, update_row
 
 COLUMNS = ("slot", "profile", "harness", "model", "effort", "harness_session", "input_tokens", "output_tokens",
-           "cache_read_tokens", "cache_creation_tokens", "cost_usd", "duration_ms", "outcome", "account")
+           "cache_read_tokens", "cache_creation_tokens", "cost_usd", "duration_ms", "outcome", "account", "skills")
 TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+
+def skills_json(text: str) -> str:
+    """`--skills` as stored: a JSON object of skill name -> count (normalised), else BoardError."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        raise BoardError(f"--skills '{text}' is not JSON") from None
+    if not isinstance(value, dict) or not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0
+                                              for n in value.values()):
+        raise BoardError(f"--skills '{text}' must be a JSON object of skill name -> count")
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
 def add_run(conn, key: str, **fields) -> int:
@@ -42,7 +56,8 @@ def list_runs(conn, key: str | None) -> list[dict]:
     rows = conn.execute(f"SELECT r.*, i.key FROM agent_runs r JOIN items i ON i.id=r.item_id {where} ORDER BY r.id",
                         params)
     return [{"key": r["key"], "at": r["created_at"], "session": r["harness_session"],
-             **{c: r[c] for c in COLUMNS if c != "harness_session"}} for r in rows]
+             **{c: r[c] for c in COLUMNS if c != "harness_session"},
+             "skills": json.loads(r["skills"]) if r["skills"] else None} for r in rows]
 
 
 def totals(conn, key: str | None) -> dict:

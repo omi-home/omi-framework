@@ -134,6 +134,15 @@ class WebData(unittest.TestCase):
         for key, expected in cli.items():
             self.assertEqual({k: got[key][k] for k in expected}, expected)
 
+    def test_items_carry_level(self):
+        run_cli(self.root, "edit", self.t1, "--level", "low", "--risk", "high")
+        got = self.items()
+        self.assertEqual((got[self.t1]["level"], got[self.t1]["effective_level"]), ("low", "low"))
+        self.assertEqual((got[self.t2]["level"], got[self.t2]["effective_level"]), (None, "medium"))
+        detail = item_detail(self.conn, self.t1)
+        self.assertEqual(detail["effective_level"], "low")
+        self.assertIn("skills", detail["runs"][0])
+
     def test_item_detail(self):
         detail = item_detail(self.conn, self.t1)
         for field in ("body", "history", "runs", "totals", "findings"):
