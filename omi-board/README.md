@@ -29,7 +29,7 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 | `template <kind>` | print the kind's body template (`## ` sections; `(optional)` ones may be left out) |
 | `show <KEY>` / `list [--status --stage --kind --assignee --milestone --label --repo]` | read items; titles print with their type tag, `[FR] Login` (JSON keeps the bare title) |
 | `edit <KEY> [--title --body --priority --risk --level --estimate --repo --parent --milestone]` | change fields; `none` clears risk, level, repo, parent, milestone |
-| `move <KEY> (--status S \| --stage S)` | a stage sets its status: `ready`→`todo`, `running`/`fixing`→`in_progress`, `gate`/`review`/`merging`→`in_review`, `done`→`done`; `blocked` keeps the stage |
+| `move <KEY> (--status S \| --stage S)` | a stage sets its status: `ready`→`todo`, `running`/`fixing`→`in_progress`, `gate`/`review`/`merging`→`in_review`, `done`→`done`; `waiting` (stopped where main must act) keeps the item's status; `blocked` keeps the stage |
 | `assign <KEY> <who>` / `history <KEY>` | assignee; field-by-field history |
 | `label <KEY> <label> [--remove]` / `link <KEY> <spec\|plan\|design\|branch\|pr> <target>` / `depend <KEY> <ON_KEY> [--remove]` | relations; dependency cycles are refused |
 | `milestone add <name> [--due YYYY-MM-DD]` / `milestone list` / `milestone close <name>` | milestones with open/done counts |
@@ -50,7 +50,7 @@ Secrets go only by stdin (`--secret -`), never in argv; `account secret <name>` 
 | Command | Does |
 |---|---|
 | `squad-config show` / `set <key> <value>` | settings, accounts (secret hints only) and profiles / change one setting |
-| `squad-config pick <profile>` | the account a run of that profile uses now; a `quota:` error when none is usable |
+| `squad-config pick <profile>` / `pick --role R --level L` | the account a run of that profile (or of the first profile of that role + level that can run) uses now; a `quota:` error when none is usable |
 | `squad-config import-setting` | move `.omi/omi-setting.json` `squad` onto an empty board (backup `omi-setting.json.bak`). Run it only once omi-squad reads its config from the board |
 | `squad-config account add\|edit\|remove\|move\|list` | accounts (`--kind subscription\|api`); `edit --disable\|--enable` turns one off or on by hand, `--rename` renames it; `move <name> <n>` sets a subscription's priority |
 | `squad-config account secret <name>` | print the account's secret |
@@ -58,7 +58,7 @@ Secrets go only by stdin (`--secret -`), never in argv; `account secret <name>` 
 | `squad-config account usage <name> --event -` | record the `rate_limit_event` lines of a run (stream-json on stdin) |
 | `squad-config account probe <name>` | refresh a subscription's quota: the usage endpoint, else one 1-token messages request |
 | `squad-config account models <name> [--add --remove --fast --no-fast --fetch]` | an account's models and fast model; `--fetch` prints the provider's model names and saves nothing |
-| `squad-config profile add\|edit\|remove\|list` | agent profiles: role, harness, model, effort, pinned account (`--account none` unpins); `engineer`, `engineer-deep` and `reviewer` are required |
+| `squad-config profile add\|edit\|remove\|move <name> <n>\|list` | agent profiles: role, harness, model, effort, pinned account (`--account none` unpins; `--level low\|medium\|high`); `move <name> <n>` sets the position inside its role + level (1 = tried first). One profile per role is required; omi-squad picks by role + level |
 
 Exit codes: `0` success; `1` user error (unknown key, bad value, lock conflict, empty queue), one `omi-board: ...` line on stderr; `2` bad root (a git repo root) or bad `.omi/omi-setting.json`; `3` database busy (another process held the write lock over 5 s; nothing was written, retry).
 
