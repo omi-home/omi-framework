@@ -267,7 +267,7 @@ class RefusedDispatch(PipelineBase):
         with mock.patch.object(pipeline, "gate", broken), mock.patch.object(self.board, "move_stage", move_stage):
             stops = pipeline.run(self.sq, self.board, ["OMI-2", "OMI-3"])
         self.assertEqual([s.key for s in stops], ["OMI-2", "OMI-3"])
-        self.assertEqual(stops[0].kind, "infra")
+        self.assertIn("infra", [s.kind for s in stops])   # the other may be refused: the two race for one lock
 
     def test_infra_error_in_gate_after_a_run_parks_the_item(self):
         # Catches: an InfraError raised after a run started leaving the item at gate, outside `waiting` (OMI-88).
