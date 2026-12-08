@@ -139,7 +139,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .pipe .who .k { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-muted); }
 .pipe .who .t { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pipe .who .attempt { font-size: 11px; color: var(--st-progress); border: 1px solid color-mix(in srgb, var(--st-progress) 40%, transparent); border-radius: 4px; padding: 0 5px; }
-.flow { display: grid; grid-template-columns: repeat(5, 92px minmax(14px, 1fr)) 92px; align-items: start; row-gap: 2px; min-width: 0; }
+.flow { display: grid; grid-template-columns: repeat(5, 92px minmax(14px, 1fr)) 92px; align-items: start; row-gap: 2px; min-width: 0; padding-top: 14px; }
 .step { grid-row: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; }
 .step .n {
   width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
@@ -167,14 +167,14 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .link.done { background: var(--st-done); }
 .link.now { background: color-mix(in srgb, var(--c) 30%, var(--border-strong)); }
 .link.now::after { content: ""; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, var(--c), transparent); animation: flow 1.4s linear infinite; }
-/* rework: a dashed return path under the flow, from the step that sent work back to the engineer */
+/* rework: a dashed return arc above the flow, from the step that sent work back to the engineer */
 .rw { position: absolute; top: -9px; right: -14px; font: 600 10.5px var(--font); padding: 0 4px; border-radius: 99px;
   background: var(--surface); color: var(--st-progress); border: 1px solid color-mix(in srgb, var(--st-progress) 50%, transparent); }
 .rw.runs { color: var(--text-muted); border-color: var(--border-strong); right: auto; left: -14px; }
-.loop { grid-row: 2; position: relative; height: 16px; margin: 0 46px; border: 1.5px dashed color-mix(in srgb, var(--st-progress) 55%, transparent);
-  border-top: 0; border-radius: 0 0 10px 10px; }
-.loop .arrow { position: absolute; left: -6px; top: -9px; font-size: 9px; color: var(--st-progress); transform: rotate(90deg); }
-.loop .lbl { position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); white-space: nowrap; font-size: 11.5px;
+.loop { grid-row: 1; align-self: start; position: relative; height: 8px; margin: -12px 46px 0; border: 1.5px dashed color-mix(in srgb, var(--st-progress) 55%, transparent);
+  border-bottom: 0; border-radius: 10px 10px 0 0; }
+.loop .arrow { position: absolute; left: -5px; bottom: 0; font-size: 9px; line-height: 1; color: var(--st-progress); transform: rotate(-90deg); }
+.loop .lbl { position: absolute; left: 50%; top: 0; transform: translate(-50%, -50%); white-space: nowrap; font-size: 11px;
   color: var(--st-progress); background: var(--surface); padding: 0 8px; }
 .pipe:hover .loop .lbl { background: var(--surface-2); }
 .loop.now { border-color: var(--st-progress); animation: dash 1.2s linear infinite; }
