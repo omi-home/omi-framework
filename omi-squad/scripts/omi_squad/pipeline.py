@@ -281,16 +281,23 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
 
 
 def drain_queue(sq: Squad, board: Board) -> list[Stop]:
+    """Merge every queued key. No pipeline waits on a key main queued from `waiting`: whoever drains it, its
+    non-merged stop (conflict or failed re-gate included, under its own kind, so the next `fix` counts as an
+    attempt) parks it again. Every other key belongs to a `run` that reads its result from state.json.
+    Returns the stops of hand-queued keys and every `merged` one."""
     stops = []
     while (popped := board.queue("next")) is not None:
         key = popped["key"]
+        hand_queued = board.show(key)["stage"] == "waiting"
         try:
             stop = merge_one(sq, board, key)
         except (InfraError, SquadError) as exc:
             board.queue("done", key)   # never leave the queue blocked behind a broken item
             _set_result(sq, key, "infra", str(exc))
             stop = Stop(key, "infra", str(exc))
-        if stop:
+        if stop and stop.kind != "merged" and hand_queued:
+            stop = _stop(sq, board, key, stop)
+        if stop and (hand_queued or stop.kind == "merged"):
             stops.append(stop)
     return stops
 
@@ -455,18 +462,9 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
 
 
 def merge_queued(sq: Squad, board: Board) -> list[Stop]:
-    """The `merge` recovery: slots up (a finished run stopped them), drain the queue, then down if idle.
-    No pipeline waits on an item main queued from `waiting`: its stop (conflict or failed re-gate included, under
-    its own kind, so the next `fix` counts as an attempt) parks it again. Every other key belongs to a `run` that
-    handles its result itself."""
+    """The `merge` recovery: slots up (a finished run stopped them), drain the queue, then down if idle."""
     docker.up(sq)
-    hand_queued = {q["key"] for q in board.queue("list") if board.show(q["key"])["stage"] == "waiting"}
-    stops = []
-    for stop in drain_queue(sq, board):
-        if stop.key in hand_queued:
-            stop = _stop(sq, board, stop.key, stop)
-        stops.append(stop)
-    return _finish(sq, board, stops)
+    return _finish(sq, board, drain_queue(sq, board))
 
 
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:

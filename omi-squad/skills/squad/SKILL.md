@@ -48,10 +48,10 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 | `OMI-n findings: runs/OMI-n/review.md` | filter with `review-feedback` |
 | `OMI-n max_attempts: ...` | split the task or order it after another; re-plan with the user if needed |
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
+| `OMI-n conflict: ...` / `gate_fail: ...` | only from `merge` of an item you hand-queued: send the text to the engineer with `fix` (it counts as an attempt) |
 | `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it |
 
-Gate failures and rebase conflicts never reach you: the engineer gets them, up to
-`maxAttempts` rounds.
+Gate failures and rebase conflicts reach you only after a hand `queue add` + `merge`; in a run the engineer gets them.
 
 ## Sending work back
 

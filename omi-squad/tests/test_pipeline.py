@@ -511,14 +511,36 @@ class HighRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
         self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["attempts"], attempts + 1)
 
+    def _conflicting_merge_one(self):
+        """merge_one that stops every key at a rebase conflict, as the real one does (stage merging, queue done)."""
+        def merge_one(sq, board, key):
+            board.move_stage(key, "merging")
+            board.queue("done", key)
+            pipeline._set_result(sq, key, "conflict", "rebase conflicts")
+            return pipeline.Stop(key, "conflict", "rebase conflicts")
+        return merge_one
+
+    def test_live_run_parks_a_hand_queued_item_it_drains(self):
+        # Catches: a hand-queued waiting item drained by a live run's `_merge` left at stage merging, no stop recorded.
+        self._findings_stop()
+        self.board.queue("add", "OMI-3")
+        with mock.patch.object(pipeline, "merge_one", self._conflicting_merge_one()):
+            result = pipeline._merge(self.sq, self.board, "OMI-2")
+        self.assertEqual(result["kind"], "conflict")
+        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
+        state = runs.load_state(self.sq.root, "OMI-3")
+        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")   # its run sends it back to the engineer
+        self.assertNotIn("last_stop", runs.load_state(self.sq.root, "OMI-2"))
+
     def test_merge_leaves_a_key_not_queued_from_waiting_to_its_pipeline(self):
-        # Catches: `merge` parking a key a concurrent `run` queued, which that run sends back to its engineer.
+        # Catches: `merge` parking or printing a key a concurrent `run` queued, which that run sends back to its engineer.
         self.board.move_stage("OMI-2", "gate")
-        with mock.patch.object(pipeline, "drain_queue",
-                               lambda sq, board: [pipeline.Stop("OMI-2", "conflict", "rebase conflicts")]):
+        self.board.queue("add", "OMI-2")
+        with mock.patch.object(pipeline, "merge_one", self._conflicting_merge_one()):
             stops = pipeline.merge_queued(self.sq, self.board)
-        self.assertEqual(self.kinds(stops), [("OMI-2", "conflict")])
-        self.assertEqual(self.board.show("OMI-2")["stage"], "gate")
+        self.assertEqual(self.kinds(stops), [])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
         self.assertNotIn("last_stop", runs.load_state(self.sq.root, "OMI-2"))
 
     def test_gate_on_a_findings_item_asks_for_no_empty_review(self):
