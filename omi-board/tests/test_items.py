@@ -162,6 +162,12 @@ class Items(unittest.TestCase):
         self.assertEqual(got, [("low", "low"), (None, "high"), (None, "medium"), (None, "medium")])
         self.assertEqual(run_cli(self.root, "add", "task", "Bad", "--level", "huge")[0], 1)
 
+    def test_add_stores_level(self):
+        # Catches: add dropping --level from the fixed INSERT column list.
+        run_cli(self.root, "add", "task", "L", "--level", "low")
+        run_cli(self.root, "add", "task", "N")
+        self.assertEqual([i["level"] for i in run_cli_json(self.root, "list")], ["low", None])
+
     def test_edit_level(self):
         run_cli(self.root, "add", "task", "T")
         run_cli(self.root, "edit", "OMI-1", "--level", "low")
