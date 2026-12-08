@@ -105,6 +105,16 @@ class Status(unittest.TestCase):
         self.assertRegex(next(x for x in lines if x.startswith("OMI-2")), r"skills execute×3 debug×1$")
         self.assertNotIn("skills", next(x for x in lines if x.startswith("OMI-3")))
 
+    def test_status_text_aligns_waiting_rows(self):
+        # Catches: a waiting (needs_decision) stage pushing its row's assignee column right of the others (F-24).
+        row = dict(status="open", assignee="eng-1", attempts=1, input_tokens=1, output_tokens=1, cost_usd=0, skills={})
+        data = {"items": [dict(row, key="OMI-2", stage="waiting", last_stop="needs_decision"),
+                          dict(row, key="OMI-3", stage="running", last_stop=None)],
+                "totals": dict(runs=0, input_tokens=0, output_tokens=0, cache_read_tokens=0, cost_usd=0),
+                "docker": None, "kept": []}
+        lines = workspace.status_text(data).splitlines()
+        self.assertEqual(lines[0].index("eng-1"), lines[1].index("eng-1"))
+
     def test_kept_blocked_branch(self):
         board, sq = self.fake.board, self.fake.sq
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status="BLOCKED", question="no db")
