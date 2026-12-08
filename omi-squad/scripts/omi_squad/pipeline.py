@@ -407,7 +407,10 @@ def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
     except InfraError as exc:
         stop = Stop(key, "infra", str(exc))
         if any(packet.runs_dir(sq.root, key).glob("run-*.json")):   # started work waits for main, like an infra Stop
-            return _stop(sq, board, key, stop)
+            try:
+                return _stop(sq, board, key, stop)
+            except InfraError:   # the board itself is down or busy: report the stop, unparked
+                return stop
         return _free_unstarted(sq, board, key, stop)
     except SquadError as exc:
         return _free_unstarted(sq, board, key, Stop(key, "refused", str(exc)))

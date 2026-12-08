@@ -251,6 +251,24 @@ class RefusedDispatch(PipelineBase):
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["stage_before_wait"], "running")
         self.assertNotEqual(self.board.call("locks"), [])
 
+    def test_board_infra_error_while_parking_keeps_every_stop(self):
+        # Catches: a busy board (InfraError) during the park losing the other tasks' stops and the idle step.
+        def broken(sq, board, key):
+            board.move_stage(key, "gate")
+            raise InfraError("slot gone")
+
+        real = self.board.move_stage
+
+        def move_stage(key, stage):
+            if stage == "waiting":
+                raise InfraError("board busy")
+            return real(key, stage)
+
+        with mock.patch.object(pipeline, "gate", broken), mock.patch.object(self.board, "move_stage", move_stage):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2", "OMI-3"])
+        self.assertEqual([s.key for s in stops], ["OMI-2", "OMI-3"])
+        self.assertEqual(stops[0].kind, "infra")
+
     def test_infra_error_in_gate_after_a_run_parks_the_item(self):
         # Catches: an InfraError raised after a run started leaving the item at gate, outside `waiting` (OMI-88).
         self._infra_at_gate()
