@@ -41,12 +41,18 @@ def _item_extra(conn, row, stage_events) -> dict:
         trail[e["new_value"]] = e["created_at"]
         if e["new_value"] == "fixing":
             reworks[e["old_value"]] = reworks.get(e["old_value"], 0) + 1
+    entry = len(events) - 1   # the event that first entered this wait: skip waiting -> X -> waiting round trips
+    if data.get("stage") == "waiting":
+        while (entry >= 2 and events[entry - 1]["old_value"] == "waiting" and events[entry - 2]["new_value"] == "waiting"
+               and events[entry]["old_value"] == events[entry - 1]["new_value"]):
+            entry -= 2
+    first = events[entry] if events else None
     runs = list_runs(conn, key)
     t = totals(conn, key)
     last = runs[-1] if runs else None
     data.update(
-        stage_since=events[-1]["created_at"] if events else None,
-        stage_before=events[-1]["old_value"] if events and data.get("stage") == "waiting" else None,
+        stage_since=first["created_at"] if first else None,
+        stage_before=first["old_value"] if first and data.get("stage") == "waiting" else None,
         cost_usd=t["cost_usd"], runs=t["runs"],
         last_run={"slot": last["slot"], "outcome": last["outcome"], "model": last["model"], "at": last["at"]}
         if last else None,

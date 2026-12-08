@@ -96,6 +96,17 @@ class WebData(unittest.TestCase):
         self.assertEqual(items[self.t1]["stage_before"], "gate")
         self.assertIsNone(items[self.t3]["stage_before"])
 
+    def test_waiting_survives_gate_round_trip(self):
+        # Catches: waiting -> gate -> waiting restarting the timer and naming gate as the stop step.
+        run_cli(self.root, "move", self.t1, "--stage", "waiting")
+        for stage in ("gate", "waiting"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t1) if h["field"] == "stage"]
+        first = [h for h in stages if h["new"] == "waiting"][0]
+        t1 = self.items()[self.t1]
+        self.assertEqual(t1["stage_before"], "review")
+        self.assertEqual(t1["stage_since"], first["at"])
+
     def test_trail_reworks_agents(self):
         for stage in ("running", "gate", "fixing", "gate", "review", "fixing"):
             run_cli(self.root, "move", self.t1, "--stage", stage)
