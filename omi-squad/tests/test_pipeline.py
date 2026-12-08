@@ -157,9 +157,10 @@ class LowRisk(PipelineBase):
         self._infra_at_gate()
         self.board.move_status("OMI-2", "blocked")
         self.fake.verify_plan.write_text("1")
+        downs = len(self.fake.downs)   # the parked infra stop already took the slots down once
         code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual(code, 10, err)
-        self.assertEqual(self.fake.downs, [True])   # the blocked task waits: keep its session volumes
+        self.assertEqual(self.fake.downs[downs:], [True])   # the blocked task waits: keep its session volumes
 
     def test_manual_gate_fail_still_reports(self):
         self._infra_at_gate()

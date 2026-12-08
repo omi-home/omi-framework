@@ -213,7 +213,7 @@ def _cmd_gate(args, root):
         restore()
         raise
     if ok and stuck:
-        return _stops_out(pipeline.run(sq, board, [args.key], start="review"))
+        return _run_out(args, pipeline.run, sq, board, [args.key], start="review")
     restore()
     synced = pipeline._finish(sq, board, [])   # like run/merge: sync and stop the slots when nothing is active
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]

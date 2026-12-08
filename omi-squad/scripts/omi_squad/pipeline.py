@@ -229,7 +229,9 @@ def _cleanup(sq: Squad, board: Board, key: str, repo: str) -> None:
 
 
 def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
-    """Rebase on develop, re-gate unless nothing changed, fast-forward develop. Result also goes to state.json."""
+    """Rebase on develop, re-gate unless nothing changed, fast-forward develop. Result also goes to state.json.
+    A conflict or failed re-gate returns Stop `conflict`/`gate_fail`; a pipeline waiting on the item sends it
+    back to the engineer instead (`_merge` reads state.json)."""
     board.move_stage(key, "merging")
     item = board.show(key)
     repo = item["repo"] or ""
@@ -248,7 +250,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
                     f"Fetch, rebase task/{key} on origin/{sq.base_branch}, resolve the conflicts and commit.")
             board.queue("done", key)
             _set_result(sq, key, "conflict", text)
-            return None
+            return Stop(key, "conflict", text)
     finally:
         slots.release(sq, slot)
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
@@ -257,7 +259,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
         if not ok:
             board.queue("done", key)
             _set_result(sq, key, "gate_fail", text)
-            return None
+            return Stop(key, "gate_fail", text)
     slot = slots.claim(sq, board, "gate", key)
     try:
         done = runs.job(sq, slot, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
@@ -403,7 +405,10 @@ def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
     try:
         stop = pipeline(sq, board, key, **opts)
     except InfraError as exc:
-        return _free_unstarted(sq, board, key, Stop(key, "infra", str(exc)))
+        stop = Stop(key, "infra", str(exc))
+        if any(packet.runs_dir(sq.root, key).glob("run-*.json")):   # started work waits for main, like an infra Stop
+            return _stop(sq, board, key, stop)
+        return _free_unstarted(sq, board, key, stop)
     except SquadError as exc:
         return _free_unstarted(sq, board, key, Stop(key, "refused", str(exc)))
     if stop.kind in ("infra", "refused"):
@@ -445,9 +450,16 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
 
 
 def merge_queued(sq: Squad, board: Board) -> list[Stop]:
-    """The `merge` recovery: slots up (a finished run stopped them), drain the queue, then down if idle."""
+    """The `merge` recovery: slots up (a finished run stopped them), drain the queue, then down if idle.
+    No pipeline waits on a hand-queued item: a conflict or failed re-gate becomes `needs_decision` and, like any
+    stop where main must act, parks the item at `waiting`."""
     docker.up(sq)
-    return _finish(sq, board, drain_queue(sq, board))
+    stops = []
+    for stop in drain_queue(sq, board):
+        if stop.kind in ("conflict", "gate_fail"):
+            stop = Stop(stop.key, "needs_decision", stop.detail)
+        stops.append(_stop(sq, board, stop.key, stop) if stop.kind in WAIT_FOR_MAIN else stop)
+    return _finish(sq, board, stops)
 
 
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
