@@ -362,9 +362,9 @@ class SettingsApi(unittest.TestCase):
                  "evil origin": {"Origin": "http://evil.example"}, "no origin": {"Origin": None},
                  "foreign host": {"Host": "evil.example"}}
         for label, override in cases.items():
-            status, _ = self.write("POST", "/api/settings/account", body, **override)
+            status, _ = self.write("POST", "/api/settings/account", None, **override)  # no body: F-26
             self.assertEqual(status, 403, label)
-        status, _ = self.write("POST", "/api/settings/account", body, **{"Content-Type": "text/plain"})
+        status, _ = self.write("POST", "/api/settings/account", None, **{"Content-Type": "text/plain"})
         self.assertEqual(status, 400)
         self.assertEqual(self.accounts(), [])
         status, _ = self.write("POST", "/api/settings/account", body, Origin=f"http://localhost:{self.port}")
@@ -489,7 +489,7 @@ class SettingsApi(unittest.TestCase):
     def test_fetch_models_route(self):
         # Catches: the fetch endpoint skipping the write checks, answering the show instead of the names, or eating errors.
         self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription", "secret": "tok-0000"})
-        status, _ = self.write("POST", "/api/settings/account/sub/fetch-models", {}, **{"X-CSRF-Token": None})
+        status, _ = self.write("POST", "/api/settings/account/sub/fetch-models", None, **{"X-CSRF-Token": None})  # no body: F-26
         self.assertEqual(status, 403)
         seen = []
 
