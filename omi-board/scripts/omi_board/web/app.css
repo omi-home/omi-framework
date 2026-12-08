@@ -59,8 +59,8 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 
 /* ---------- shell: sidebar + rest ---------- */
-.shell { height: 100%; display: grid; grid-template-columns: var(--side-open) 1fr; transition: grid-template-columns 220ms var(--ease); }
-.shell.collapsed { grid-template-columns: var(--side-closed) 1fr; }
+.shell { height: 100%; display: grid; grid-template-columns: var(--side-open) minmax(0, 1fr); transition: grid-template-columns 220ms var(--ease); }
+.shell.collapsed { grid-template-columns: var(--side-closed) minmax(0, 1fr); }
 .right { display: grid; grid-template-rows: auto auto 1fr; min-width: 0; min-height: 0; }
 .side { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 10px; background: var(--surface); border-right: 1px solid var(--border); overflow: hidden; }
 .brand { display: flex; align-items: center; gap: 10px; height: 56px; margin: 0 -8px 8px; padding: 0 13px;
@@ -203,11 +203,11 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .segbar span { height: 100%; transition: flex-grow var(--mid) var(--ease); }
 
 /* ---------- main layout ---------- */
-.main { display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }
 .content { overflow: auto; padding: 16px 20px 40px; min-width: 0; }
 /* ---------- filter bar, pinned layout (Kanban, Hierarchy) ---------- */
 .content.pinned { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
-.content.pinned > .vbody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.content.pinned > .vbody { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .content.pinned .htable { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .content.pinned .hrow.head { flex: none; padding-right: 22px; }
 .hbody { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
@@ -329,7 +329,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .ktag.bug { color: var(--st-blocked); border-color: color-mix(in srgb, var(--st-blocked) 45%, transparent); }
 
 /* ---------- kanban ---------- */
-.board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; min-height: 100%; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; min-height: 100%; min-width: 0; overflow-x: auto; }
 .col { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; min-height: 240px; }
 .col header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 13px; }
 .col header .d { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--c); }
