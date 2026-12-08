@@ -39,7 +39,7 @@ class PipelineBase(unittest.TestCase):
 
         with mock.patch.object(pipeline, "gate", broken):
             self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, [key])), [(key, "infra")])
-        self.assertEqual(self.board.show(key)["stage"], "gate")
+        self.assertEqual(self.board.show(key)["stage"], "waiting")
 
 
 class LowRisk(PipelineBase):
@@ -134,7 +134,7 @@ class LowRisk(PipelineBase):
         code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
         item = self.board.show("OMI-2")
-        self.assertEqual((item["stage"], item["status"]), ("gate", "blocked"))
+        self.assertEqual((item["stage"], item["status"]), ("waiting", "blocked"))
 
     def test_manual_gate_infra_error_restores_the_item(self):
         # Catches: an InfraError in a manual gate leaving a blocked item moved off `blocked`.
@@ -150,7 +150,7 @@ class LowRisk(PipelineBase):
             code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual(code, 3, err)
         item = self.board.show("OMI-2")
-        self.assertEqual((item["stage"], item["status"]), ("gate", "blocked"))
+        self.assertEqual((item["stage"], item["status"]), ("waiting", "blocked"))
 
     def test_manual_gate_fail_with_nothing_active_stops_slots(self):
         # Catches: `gate` leaving the slots it started running when no task is active.
@@ -246,8 +246,16 @@ class RefusedDispatch(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
         self.assertTrue((self.fake.runs("OMI-2") / "run-1.json").exists())
         self.assertIsNone(runs.load_state(self.sq.root, "OMI-2")["engineer_session"])
-        self.assertEqual(self.board.show("OMI-2")["stage"], "running")
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["stage_before_wait"], "running")
         self.assertNotEqual(self.board.call("locks"), [])
+
+    def test_infra_error_in_gate_after_a_run_parks_the_item(self):
+        # Catches: an InfraError raised after a run started leaving the item at gate, outside `waiting` (OMI-88).
+        self._infra_at_gate()
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("gate", "infra"))
+        self.assertTrue(pipeline._waits_for_main(self.sq, self.board.show("OMI-2")))
 
 
 class Quota(PipelineBase):
@@ -449,6 +457,21 @@ class HighRisk(PipelineBase):
         code, out, err = run_cli(self.sq.root, "merge")
         self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
         self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+
+    def test_waiting_item_queued_whose_re_gate_fails_parks(self):
+        # Catches: a hand-queued item whose re-gate fails left at stage merging with no pipeline behind it.
+        self._findings_stop()
+        self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})   # develop moved: merge re-gates
+        self.fake.verify_plan.write_text("1")
+        self.board.queue("add", "OMI-3")
+        code, out, err = run_cli(self.sq.root, "merge")
+        self.assertEqual(code, 10, err)
+        self.assertTrue(out.strip().startswith("OMI-3 needs_decision: The gate failed"), out)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
+        state = runs.load_state(self.sq.root, "OMI-3")
+        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "needs_decision"))
+        self.assertEqual(self.board.queue("list"), [])
+        self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
 
     def test_gate_on_a_findings_item_asks_for_no_empty_review(self):
         # Catches: `gate` on an item stopped at findings re-reviewing reviewed_sha..HEAD with reviewed_sha == HEAD.
@@ -713,6 +736,17 @@ class Parallel(PipelineBase):
         self.assertTrue((self.fake.runs("OMI-2") / "report.md").exists())
         self.assertIn("/runs/OMI-2/fix-1.md", " ".join(self.fake.harness_argvs()[-1]))
 
+
+    def test_cli_gate_prints_stop_lines_as_they_happen(self):
+        # Catches: `gate` recovery holding its stop lines until the end, unlike `run` and `fix`.
+        from omi_squad import cli
+        self._infra_at_gate()
+        printed = []
+        real = cli._print_stop
+        with mock.patch.object(cli, "_print_stop", lambda stop: printed.append(stop.key) or real(stop)):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, printed), (0, ["OMI-2"]), err)
+        self.assertEqual(out.strip(), f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}")
 
     def test_cli_merge_brings_slots_up_first(self):
         # Catches: `merge` failing after a run stopped the slots (OMI-17).
