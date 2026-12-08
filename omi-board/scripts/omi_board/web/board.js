@@ -30,11 +30,6 @@ export function filterItems(items, { milestone = null, repo = null, kind = null,
   return items.filter((x) => keep.has(x.key));
 }
 
-export function exactKey(items, text) {
-  const q = (text || "").trim().toLowerCase();
-  return q ? items.find((x) => x.key.toLowerCase() === q)?.key ?? null : null;
-}
-
 const LEAF_KINDS = ["task", "bug", "chore"];
 
 // A container is done when marked done, or when it has leaves under it (any depth) and all are done.

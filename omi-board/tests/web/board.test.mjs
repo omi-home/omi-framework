@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -139,11 +139,4 @@ test("isWaiting and the waiting pill", () => {
   assert.equal(waitingLabel(it("A", { stage: "waiting", stage_since: "2026-12-07T10:00:00Z" }), now), "waiting for main · 30m");
   assert.equal(waitingLabel(it("A", { stage: "waiting" }), now), "waiting for main");
   assert.equal(agentRows([it("A", { stage: "waiting", status: "in_review" })]).length, 0);
-});
-
-test("exactKey", () => {
-  const items = [it("OMI-68"), it("OMI-7")];
-  assert.equal(exactKey(items, " omi-68 "), "OMI-68");
-  assert.equal(exactKey(items, "OMI-6"), null);
-  assert.equal(exactKey(items, ""), null);
 });
