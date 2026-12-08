@@ -19,22 +19,9 @@ Requires:
 
 ## Configuration
 
-Section `squad` of `<workspace>/.omi/omi-setting.json`; every key is optional:
+Squad settings (runner, base branch, max parallel, max attempts, quota threshold), accounts and profiles live on omi-board: edit them with `omi_board.py squad-config ...` (`show`, `set`, `account`, `profile`) or on the board page's Settings tab. A fresh board starts with `develop`, 2 parallel, 2 attempts and the profiles `engineer` (sonnet, medium), `engineer-deep` (opus, high) and `reviewer` (opus, high). `<workspace>/.omi/omi-setting.json` keeps only `skills.apps`.
 
-```json
-"squad": {
-  "runner": "docker",
-  "baseBranch": "develop",
-  "maxParallel": 2,
-  "maxAttempts": 2,
-  "harnesses": {"claudecode": {"auth": "subscription"}},
-  "profiles": {
-    "engineer":      {"harness": "claudecode", "role": "engineer", "model": "sonnet", "effort": "medium"},
-    "engineer-deep": {"harness": "claudecode", "role": "engineer", "model": "opus",   "effort": "high"},
-    "reviewer":      {"harness": "claudecode", "role": "reviewer", "model": "opus",   "effort": "high"}
-  }
-}
-```
+Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every command (exit 2) until you run `python omi-board/scripts/omi_board.py squad-config import-setting` once; it moves the section to the board and keeps `omi-setting.json.bak`.
 
 `omi_squad.py` finds omi-board and omi-skills in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` (plugin folders), the workspace's install in `~/.claude/plugins/installed_plugins.json`, then the sibling folder in this repo.
 
@@ -44,7 +31,7 @@ Section `squad` of `<workspace>/.omi/omi-setting.json`; every key is optional:
 
 | Command | Does |
 |---|---|
-| `setup` | once per workspace: `.claude/AGENTS.md` for main (if missing), main's skill deny list, `squad` defaults (if missing) |
+| `setup` | once per workspace: `.claude/AGENTS.md` for main (if missing), main's skill deny list |
 | `init <plan>` | check Docker and git, push each repo's `develop` to its hub (`.omi/squad/hub/<repo>.git`), mark the plan's tasks ready |
 | `next` | ready tasks whose dependencies are done and whose files are free, with the suggested profile |
 | `run <KEY>... \| --wave [--profile --model --effort]` | dispatch → gate → review (high risk) → merge queue for each task, in parallel, until each reaches a stop; then sync the host repos and stop the slots if nothing else runs |

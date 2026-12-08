@@ -208,9 +208,13 @@ def _stops_slots(fn):
 
 @_stops_slots
 def start(sq: Squad, board: Board, repo: str) -> dict:
-    busy = [i["key"] for i in board.call("list") if i["stage"] in ACTIVE]
+    items = board.call("list")
+    busy = [i["key"] for i in items if i["stage"] in ACTIVE]
     if busy:
         raise SquadError(f"tasks still in flight: {', '.join(busy)}; release when they stop")
+    waiting = [i["key"] for i in items if i["stage"] == "waiting"]
+    if waiting:
+        raise SquadError(f"tasks waiting for main: {', '.join(waiting)}; fix, merge or drop them, then release")
     host, base = sq.root / repo, sq.base_branch
     hub.sync(sq, repo)
     if run_git(host, "branch", "--show-current") != base:

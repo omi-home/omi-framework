@@ -38,8 +38,8 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 3. `<omi-squad> next`: ready tasks (dependencies done, files free) with the suggested profile
    (`engineer-deep` for `Risk: high`).
 4. `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the
-   background** (Bash `run_in_background`). Do not poll; you are notified when it ends. It runs
-   dispatch, gate, review (high risk only) and the merge queue, and ends only at a stop line:
+   background** (Bash `run_in_background`; dispatch, gate, review, merge). Each task prints its stop
+   line when it stops, before the command ends: watch the output, answer a question meanwhile:
 
 | Stop line | Do |
 |---|---|
@@ -47,10 +47,11 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 | `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design |
 | `OMI-n findings: runs/OMI-n/review.md` | filter with `review-feedback` |
 | `OMI-n max_attempts: ...` | split the task or order it after another; re-plan with the user if needed |
+| `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
+| `OMI-n conflict: ...` / `gate_fail: ...` | an item you hand-queued (drained by `merge` or a live `run`): send the text to the engineer with `fix` (it counts as an attempt) |
 | `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it |
 
-Gate failures and rebase conflicts never reach you: the engineer gets them, up to
-`maxAttempts` rounds.
+Gate failures and rebase conflicts reach you only for an item you hand-queued (`queue add`); in a run the engineer gets them. After a `queue add` while a run is live, check `status` for the item: that run drains it without printing its stop.
 
 ## Sending work back
 

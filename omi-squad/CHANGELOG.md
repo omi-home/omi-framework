@@ -1,3 +1,55 @@
+## 0.3.0 (2026-12-08)
+
+### Features
+
+- run each task on a profile of its level
+- record quota from stream-json, fail over on usage limits, quota stop
+- pick an account per run and pass its secret by docker exec
+- read squad settings and profiles from omi-board
+
+### Fixes
+
+- a run's merge clears a stale hand-queued flag
+- hand-queued flag survives a requeue after a lost ff race (F-1)
+- park hand-queued items whoever drains the queue
+- align status columns for waiting rows (F-24)
+- a failed hand-queued merge parks as conflict or gate_fail (F-3)
+- merge parks only keys main queued from waiting (F-2)
+- keep every stop when the board fails during a park (F-1)
+- park items on infra errors and failed merges
+- no waiting park for an infra stop before any run (F-25)
+- print each stop line when its task stops
+- status adds up skills per item in workspace.status (F-23)
+- mark items that wait for main, no empty re-review
+- low-level default profiles, level in pick answers
+- accept design folders, init checks profiles can run
+- init requires a high reviewer for the plan review
+- re-review of a lost reviewer session starts fresh (F-15)
+- keep the stderr on a stop line to one line
+- keep sessions waiting tasks need, show and recover failed resumes
+- gate scope accepts folder entries
+- never read a weekday from the reset text's zone name
+- resume across accounts, weekday resets, review recovery after infra
+- never lose a finished run to a failed usage forward
+- name the max_attempts setting in the pipeline docstring (F-12)
+- name the max_parallel setting in the --wave help (F-11)
+
+### Other
+
+- skip named-zone reset test without zone data
+- check status for a hand-queued item a live run drains (F-2)
+- conflict/gate_fail row covers a live run draining a hand-queued item (F-3)
+- gate streaming test sits with the manual gate tests (F-4)
+- park-failure test tolerates the lock race between its two tasks (F-1)
+- leftovers of OMI-95
+- fix web, runs and hub tests for the low default profiles
+- one fake_squad import in test_pipeline
+- state the spike S2 result inline
+- number run files with the shared helper
+- keep the stream-json captures inside test_harness
+- give the fake squad and hub tests a board account
+- drop the squad section from the slots fixture
+
 ## 0.2.1 (2026-12-06)
 
 ### Fixes

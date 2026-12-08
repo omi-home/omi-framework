@@ -1,4 +1,4 @@
-"""setup (main role file, skill deny list, squad defaults) and status (items, costs, Docker, kept work)."""
+"""setup (main role file, skill deny list, no squad section) and status (items, costs, Docker, kept work)."""
 import json
 import os
 import tempfile
@@ -8,7 +8,7 @@ from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import PLUGIN, make_root, run_cli
-from omi_squad import config, docker, workspace
+from omi_squad import docker, workspace
 from omi_squad.config import InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
@@ -36,7 +36,7 @@ class Setup(unittest.TestCase):
         deny = self.settings()["permissions"]["deny"]
         self.assertEqual(sorted(deny), sorted(f"Skill({s})" for s in workspace.MAIN_DENY))
         setting = json.loads((self.root / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
-        self.assertEqual(setting["squad"], config.DEFAULTS)
+        self.assertNotIn("squad", setting)   # squad settings live on omi-board; a section would fail every command
         self.assertEqual(setting["skills"], {"apps": [], "mode": "block"})
 
     def test_setup_idempotent_and_never_overwrites(self):
@@ -89,6 +89,31 @@ class Status(unittest.TestCase):
         self.assertEqual(data["totals"]["cost_usd"], 1.75)
         self.assertIsNone(data["docker"])
         self.assertEqual(data["kept"], [])
+
+    def test_status_adds_up_skills_per_item(self):
+        # Catches: skills summed outside status (a second agent-run list, spliced by line index: F-23).
+        board, sq = self.fake.board, self.fake.sq
+        board.agent_run("OMI-2", slot="eng-1", skills=json.dumps({"omi-skills:execute": 1}))
+        board.agent_run("OMI-2", slot="eng-1", skills=json.dumps({"omi-skills:execute": 2, "omi-skills:debug": 1}))
+        board.agent_run("OMI-3", slot="eng-2")
+        with mock.patch.object(docker, "ensure_daemon", side_effect=InfraError(docker.DAEMON_DOWN)):
+            data = workspace.status(sq, board)
+        items = {i["key"]: i for i in data["items"]}
+        self.assertEqual(items["OMI-2"]["skills"], {"omi-skills:execute": 3, "omi-skills:debug": 1})
+        self.assertEqual(items["OMI-3"]["skills"], {})
+        lines = workspace.status_text(data).splitlines()
+        self.assertRegex(next(x for x in lines if x.startswith("OMI-2")), r"skills execute×3 debug×1$")
+        self.assertNotIn("skills", next(x for x in lines if x.startswith("OMI-3")))
+
+    def test_status_text_aligns_waiting_rows(self):
+        # Catches: a waiting (needs_decision) stage pushing its row's assignee column right of the others (F-24).
+        row = dict(status="open", assignee="eng-1", attempts=1, input_tokens=1, output_tokens=1, cost_usd=0, skills={})
+        data = {"items": [dict(row, key="OMI-2", stage="waiting", last_stop="needs_decision"),
+                          dict(row, key="OMI-3", stage="running", last_stop=None)],
+                "totals": dict(runs=0, input_tokens=0, output_tokens=0, cache_read_tokens=0, cost_usd=0),
+                "docker": None, "kept": []}
+        lines = workspace.status_text(data).splitlines()
+        self.assertEqual(lines[0].index("eng-1"), lines[1].index("eng-1"))
 
     def test_kept_blocked_branch(self):
         board, sq = self.fake.board, self.fake.sq

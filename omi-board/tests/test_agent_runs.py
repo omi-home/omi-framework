@@ -59,6 +59,19 @@ class AgentRuns(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("is not a run of", err)
 
+    def test_finish_run_records_skills(self):
+        # Catches: skills stored as text the squad cannot read back, or a non-object accepted.
+        r = run_cli_json(self.root, "agent-run", "start", "OMI-1", "--slot", "eng-1")["run"]
+        self.assertIsNone(run_cli_json(self.root, "agent-run", "list", "OMI-1")["runs"][0]["skills"])
+        run_cli_json(self.root, "agent-run", "add", "OMI-1", "--run", str(r), "--outcome", "ok",
+                     "--skills", '{"omi-skills:execute": 2}')
+        self.assertEqual(run_cli_json(self.root, "agent-run", "list", "OMI-1")["runs"][0]["skills"],
+                         {"omi-skills:execute": 2})
+        for bad in ("[1]", "{not json", '{"x": "two"}'):
+            code, _, err = run_cli(self.root, "agent-run", "add", "OMI-1", "--run", str(r), "--skills", bad)
+            self.assertEqual(code, 1, bad)
+            self.assertIn("--skills", err)
+
 
 if __name__ == "__main__":
     unittest.main()

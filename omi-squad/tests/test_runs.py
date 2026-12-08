@@ -5,9 +5,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_squad import FakeSquad
+from fake_squad import FakeSquad, add_account
+from test_harness import STREAM_LIMIT
 from helpers import git
-from omi_squad import runs
+from omi_squad import config, docker, runs
 from omi_squad.config import InfraError, SquadError
 
 
@@ -43,10 +44,25 @@ class Runs(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
         self.board, self.sq = self.fake.board, self.fake.sq
+        self.envs = []   # (argv, env) of every exec_
+        fake_exec = docker.exec_
+
+        def exec_(sq, slot, argv, *, env=None, **kwargs):
+            self.envs.append((list(argv), env))
+            return fake_exec(sq, slot, argv, **kwargs)
+        self._exec = mock.patch.object(docker, "exec_", exec_)
+        self._exec.start()
 
     def tearDown(self):
+        self._exec.stop()
         self.fake.__exit__(None, None, None)
         self._tmp.cleanup()
+
+    def add_account(self, name, secret, *flags):
+        add_account(self.sq.root, name, secret, *flags)
+
+    def harness_env(self):
+        return [env for argv, env in self.envs if argv[0] == "claude"][-1]
 
     def dispatch(self, key="OMI-2"):
         return runs.dispatch(self.sq, self.board, key, "engineer", None, None)
@@ -134,6 +150,77 @@ class Runs(unittest.TestCase):
         self.assertEqual(runs.collect(self.sq, self.board, "OMI-2").kind, "infra")
         self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
 
+    def harness_stderr(self, stderr):
+        """Every harness exec_ from now on also prints `stderr` (a function of argv, or text)."""
+        inner = docker.exec_
+
+        def exec_(sq, slot, argv, **kwargs):
+            result = inner(sq, slot, argv, **kwargs)
+            if argv[0] == "claude":
+                result.stderr = stderr(argv) if callable(stderr) else stderr
+            return result
+        patch = mock.patch.object(docker, "exec_", exec_)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_no_json_keeps_harness_stderr(self):
+        # Catches: a run that died before its JSON result stopping `infra` with no hint why.
+        self.fake.agent = lambda slot, argv, cwd: ""
+        self.harness_stderr("x" * 3000 + "Error: Invalid API key")
+        outcome = self.dispatch()
+        self.assertEqual(outcome.kind, "infra")
+        self.assertIn("Invalid API key", outcome.detail)
+        run_file = json.loads(next(self.fake.runs("OMI-2").glob("run-*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(len(run_file["stderr"]), 2000)
+        self.assertTrue(run_file["stderr"].endswith("Invalid API key"))
+        self.assertIn("Invalid API key", runs.collect(self.sq, self.board, "OMI-2").detail)
+
+    def test_stderr_on_the_stop_line_is_one_line(self):
+        # Catches: a multi-line stderr breaking the one-line-per-stop output main reads.
+        self.fake.agent = lambda slot, argv, cwd: ""
+        self.harness_stderr("Error: boom\n  at x\n\n  at y\n")
+        outcome = self.dispatch()
+        self.assertIn("stderr: Error: boom at x at y", outcome.detail)
+        self.assertNotIn("\n", outcome.detail)
+        run_file = json.loads(next(self.fake.runs("OMI-2").glob("run-*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(run_file["stderr"], "Error: boom\n  at x\n\n  at y\n")
+
+    def test_resume_of_a_missing_session_starts_fresh(self):
+        # Catches: `fix` stopping infra forever when the session's volume is gone (clean, a new machine).
+        self.dispatch()
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("rename x\n", encoding="utf-8")
+        works = self.fake.agent_writes({"b.go": "package a\n"}, session="s-2")
+        self.fake.agent = lambda slot, argv, cwd: "" if "--resume" in argv else works(slot, argv, cwd)
+        self.harness_stderr(lambda argv: "No conversation found with session ID: s-1" if "--resume" in argv else "")
+        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        fresh = self.fake.harness_argvs()[-1]
+        self.assertNotIn("--resume", fresh)
+        self.assertIn("/runs/OMI-2/task.md", " ".join(fresh))
+        self.assertIn("/runs/OMI-2/fix-1.md", " ".join(fresh))
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-2")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([r["outcome"] for r in rows], ["ok", "error", "ok"])
+
+    def test_resume_falls_back_only_once(self):
+        self.dispatch()
+        self.fake.agent = lambda slot, argv, cwd: ""
+        self.harness_stderr("No conversation found with session ID: s-1")
+        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "infra")
+        self.assertEqual(len(self.fake.harness_argvs()), 3)   # dispatch, resume, one fresh run
+
+    def test_resume_without_session_starts_fresh(self):
+        # Catches: `fix` after `clean --all` cleared the session stopping infra instead of starting over.
+        self.dispatch()
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["engineer_session"] = None
+        runs.save_state(self.sq.root, "OMI-2", state)
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="s-2")
+        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        self.assertNotIn("--resume", self.fake.harness_argvs()[-1])
+
     def test_missing_report_blocks(self):
         # Review Focus 5
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status=None)
@@ -207,6 +294,46 @@ class Runs(unittest.TestCase):
                          {"outcome": "running", "model": profile["model"], "effort": profile["effort"],
                           "slot": "eng-1"})
 
+    def test_run_records_account(self):
+        self.dispatch()
+        self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"][0]["account"], "A")
+        meta = json.loads((self.fake.runs("OMI-2") / "run-1.json").read_text(encoding="utf-8"))["meta"]
+        self.assertEqual(meta["account"], "A")
+        self.assertEqual(self.harness_env(), {"CLAUDE_CODE_OAUTH_TOKEN": "tok-A"})
+        self.assertNotIn("tok-A", json.dumps(meta))
+        self.assertTrue(all(env is None for argv, env in self.envs if argv[0] != "claude"))   # jobs get no secret
+
+    def test_resume_picks_again(self):
+        self.dispatch()
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.board.call("squad-config", "account", "rest", "A", "--until", "2999-01-01T00:00:00Z", "--error", "limit")
+        runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual([r["account"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["A", "B"])
+        self.assertEqual(self.harness_env(), {"CLAUDE_CODE_OAUTH_TOKEN": "tok-B"})
+
+    def test_pinned_api_account(self):
+        self.add_account("ds", "sk-ds", "--kind", "api", "--protocol", "anthropic-messages",
+                         "--base-url", "https://api.deepseek.com/anthropic")
+        self.board.call("squad-config", "account", "models", "ds", "--add", "deepseek-chat", "--fast", "deepseek-chat")
+        self.board.call("squad-config", "profile", "add", "engineer-ds", "--role", "engineer", "--model",
+                        "deepseek-chat", "--effort", "medium", "--account", "ds")
+        self.sq = config.load(self.sq.root)
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-ds", None, None)
+        env = self.harness_env()
+        self.assertEqual(env["ANTHROPIC_BASE_URL"], "https://api.deepseek.com/anthropic")
+        self.assertEqual((env["ANTHROPIC_AUTH_TOKEN"], env["CLAUDE_CODE_OAUTH_TOKEN"]), ("sk-ds", ""))
+        self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"][0]["account"], "ds")
+
+    def test_no_account_starts_nothing(self):
+        # Catches: a run row or a slot left behind when no account is ready.
+        self.board.call("squad-config", "account", "rest", "A", "--until", "2999-01-01T00:00:00Z", "--error", "limit")
+        outcome = self.dispatch()
+        self.assertEqual(outcome.kind, "quota")
+        self.assertTrue(outcome.detail.startswith("every subscription resting until 2999-01-01"), outcome.detail)
+        self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"], [])
+        self.assertEqual(self.fake.harness_argvs(), [])
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+
     def test_run_ends_with_the_model_id(self):
         self.dispatch()
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
@@ -240,6 +367,248 @@ class Runs(unittest.TestCase):
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([r["outcome"] for r in rows], ["error"])
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+
+
+
+class Levels(unittest.TestCase):
+    """Without --profile a task runs on the first profile of its level that can run."""
+    setUp, tearDown, add_account, harness_env = Runs.setUp, Runs.tearDown, Runs.add_account, Runs.harness_env
+
+    def profile(self, name, level, model="sonnet", account=None, role="engineer"):
+        if name == "engineer-low":   # the default low engineer: replaced by this one
+            self.board.call("squad-config", "profile", "remove", "engineer-low")
+        self.board.call("squad-config", "profile", "add", name, "--role", role, "--model", model, "--effort", "low",
+                        "--level", level, *(["--account", account] if account else []))
+        self.sq = config.load(self.sq.root)
+
+    def rows(self):
+        return [(r["profile"], r["account"]) for r in self.board.call("agent-run", "list", "OMI-2")["runs"]]
+
+    def model(self, argv):
+        return argv[argv.index("--model") + 1] if "--model" in argv else None
+
+    def test_low_task_runs_on_the_low_profile(self):
+        # Catches: a low task dispatched on the medium default profile, or the run not naming the profile it used.
+        self.profile("engineer-low", "low", model="haiku")
+        self.board.call("edit", "OMI-2", "--level", "low")
+        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        self.assertEqual(self.model(self.fake.harness_argvs()[0]), "haiku")
+        self.assertEqual(self.rows(), [("engineer-low", "A")])
+        meta = json.loads((self.fake.runs("OMI-2") / "run-1.json").read_text(encoding="utf-8"))["meta"]
+        self.assertEqual((meta["profile"], meta["level"]), ("engineer-low", "low"))
+
+    def test_profile_option_overrides_the_level(self):
+        # Catches: `run --profile P` ignored for a task whose level picks another profile.
+        self.profile("engineer-low", "low", model="haiku")
+        self.board.call("edit", "OMI-2", "--level", "low")
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", None, None)
+        self.assertEqual(self.model(self.fake.harness_argvs()[0]), "opus")
+        self.assertEqual(self.rows(), [("engineer-deep", "A")])
+
+    def test_no_profile_of_the_level_can_run_is_quota(self):
+        # Catches: a task moved to another level's profile when its own level has none that can run.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.profile("engineer-low", "low", model="haiku", account="B")
+        self.board.call("squad-config", "account", "edit", "B", "--disable")
+        self.board.call("edit", "OMI-2", "--level", "low")
+        outcome = runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+        self.assertEqual(outcome, runs.Outcome("quota", "no engineer profile of level low can run; "
+                                                        "engineer-low: account off"))
+        self.assertEqual(self.rows(), [])
+
+    def test_fix_round_repicks_in_the_level_when_its_profile_cannot_run(self):
+        # Catches: a fix round stopping quota while another profile of the task's level can run.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.profile("engineer-b", "medium", account="B")
+        self.board.call("squad-config", "profile", "move", "engineer-b", "1")
+        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        self.board.call("squad-config", "account", "edit", "B", "--disable")
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
+        self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "ok")
+        self.assertEqual(self.rows(), [("engineer-b", "B"), ("engineer", "A")])
+        self.assertIn("--resume", self.fake.harness_argvs()[-1])   # same model: the session goes on
+
+    def test_fix_round_stays_on_its_profile(self):
+        # Catches: a fix round moving to the first profile of the level while the task's own one can run.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.profile("engineer-b", "medium", account="B")
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-b", None, None)
+        runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.rows(), [("engineer-b", "B"), ("engineer-b", "B")])
+
+    def test_finish_carries_the_skills_used(self):
+        # Catches: the skills a run used never reaching its agent_runs row.
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // x\n"},
+                                                 skills=["omi-skills:execute", "omi-skills:debug"])
+        runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual(rows[0]["skills"], {"omi-skills:execute": 1, "omi-skills:debug": 1})
+
+
+LIMITED = STREAM_LIMIT
+EVENT = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": '
+         '{"utilization": %s, "resetsAt": 4102444800, "status": "%s"}}}}')
+
+
+class UsageLimit(unittest.TestCase):
+    """A usage limit on one subscription moves the step to the next one, without counting an attempt."""
+    setUp, tearDown, add_account = Runs.setUp, Runs.tearDown, Runs.add_account
+    harness_env, dispatch = Runs.harness_env, Runs.dispatch
+
+    def limited_on(self, *tokens, stdout=LIMITED, ok_event=EVENT % (0.3, "allowed")):
+        """The harness hits the usage limit under these tokens; under any other it works, printing ok_event."""
+        works = self.fake.agent
+
+        def agent(slot, argv, cwd):
+            if self.harness_env()["CLAUDE_CODE_OAUTH_TOKEN"] in tokens:
+                return stdout
+            return ok_event + "\n" + works(slot, argv, cwd)
+        self.fake.agent = agent
+
+    def spy(self):
+        self.board.call = mock.Mock(wraps=self.board.call)
+        return lambda *args: [c for c in self.board.call.call_args_list if c.args[:len(args)] == args]
+
+    def usage(self, name):
+        account = next(a for a in self.board.call("squad-config", "show")["accounts"] if a["name"] == name)
+        return account["usage"]["five_hour"], account["resting_until"]
+
+    def test_limit_text_fails_over_to_next_subscription(self):
+        # Catches: a usage limit stopping the wave (or counting an attempt) while another subscription has quota.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.limited_on("tok-A")
+        calls = self.spy()
+        with mock.patch.object(runs.claudecode, "RESUME_ACROSS_ACCOUNTS", False):   # the rerun path
+            self.assertEqual(self.dispatch().kind, "ok")
+        rests = calls("squad-config", "account", "rest")
+        self.assertEqual([c.args[3] for c in rests], ["A"])
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "usage_limit"), ("B", "ok")])
+        self.assertEqual(rows[0]["slot"], rows[1]["slot"])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
+        self.assertEqual(self.usage("A")[0]["utilization"], 0.99)   # A's event forwarded
+        self.assertEqual(self.usage("B")[0]["utilization"], 0.3)    # B's event forwarded
+        self.assertIsNotNone(self.usage("A")[1])
+        self.assertEqual([p.name for p in self.fake.runs("OMI-2").glob("run-*.json")], ["run-1.json"])
+        self.assertEqual(len(self.fake.harness_argvs()), 2)
+        self.assertEqual(self.fake.harness_argvs()[0], self.fake.harness_argvs()[1])   # rerun, not resume (resume off)
+
+    def test_limited_event_rests_until_its_reset(self):
+        # Catches: a rejected rate_limit_event ignored because the result text did not match.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        event = EVENT % (1.0, "rejected")
+        self.limited_on("tok-A", stdout=event + '\n{"type": "result", "is_error": true, "session_id": "s-9", '
+                                              '"result": "limit"}')
+        calls = self.spy()
+        self.assertEqual(self.dispatch().kind, "ok")
+        self.assertEqual(calls("squad-config", "account", "rest"), [])   # the board rested A from the event
+        self.assertEqual(self.usage("A")[1], "2100-01-01T00:00:00.000Z")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "usage_limit"), ("B", "ok")])
+
+    def test_finished_run_with_limited_event_is_kept(self):
+        # Catches: a run that finished its work thrown away because its quota ran out at the end.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.limited_on("none", ok_event=EVENT % (1.0, "rejected"))
+        self.assertEqual(self.dispatch().kind, "ok")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "ok")])
+        self.assertEqual(self.usage("A")[1], "2100-01-01T00:00:00.000Z")
+
+    def test_finished_run_survives_a_failed_usage_forward(self):
+        # Catches: a finished run losing its run file and its push because the board refused the event lines.
+        self.limited_on("none")
+        self.board.usage = mock.Mock(side_effect=SquadError("omi-board: usage refused"))
+        with mock.patch("sys.stderr") as err:
+            self.assertEqual(self.dispatch().kind, "ok")
+        self.board.usage.assert_called_once()
+        self.assertTrue((self.fake.runs("OMI-2") / "run-1.json").exists())
+        self.assertTrue((self.fake.runs("OMI-2") / "finish.json").exists())
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "ok")])
+        self.assertIn("usage refused", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_every_subscription_limited_is_quota(self):
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.limited_on("tok-A", "tok-B")
+        outcome = self.dispatch()
+        self.assertEqual(outcome.kind, "quota")
+        self.assertTrue(outcome.detail.startswith("every subscription resting until "), outcome.detail)
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "usage_limit"), ("B", "usage_limit")])
+        self.assertEqual(list(self.fake.runs("OMI-2").glob("run-*.json")), [])
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+
+    def test_pinned_account_limited_is_quota_naming_it(self):
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.board.call("squad-config", "profile", "add", "engineer-a", "--role", "engineer", "--model", "sonnet",
+                        "--effort", "medium", "--account", "A")
+        self.sq = config.load(self.sq.root)
+        self.limited_on("tok-A")
+        outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer-a", None, None)
+        self.assertEqual(outcome.kind, "quota")
+        self.assertTrue(outcome.detail.startswith("A resting until "), outcome.detail)
+        self.assertEqual([r["account"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["A"])
+
+    def test_resume_across_accounts(self):
+        # With spike S2 confirmed, the next account resumes the limited session instead of starting over.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.limited_on("tok-A")
+        self.assertEqual(self.dispatch().kind, "ok")
+        second = " ".join(self.fake.harness_argvs()[1])
+        self.assertIn("--resume s-9", second)
+        self.assertIn("/runs/OMI-2/usage-limit-1.md", second)
+
+    def test_limit_moves_to_the_next_profile_of_the_level(self):
+        # Catches: a limited pinned profile stopping quota while another profile of the level can run, or the
+        # session resumed on a profile with another model (it must rerun from the pushed branch).
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.board.call("squad-config", "profile", "remove", "engineer-low")
+        for name, model, account in (("low-b", "sonnet", "B"), ("low-a", "haiku", "A")):
+            self.board.call("squad-config", "profile", "add", name, "--role", "engineer", "--model", model,
+                            "--effort", "low", "--level", "low", "--account", account)
+        self.board.call("edit", "OMI-2", "--level", "low")
+        self.limited_on("tok-B")
+        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["profile"], r["account"], r["outcome"]) for r in rows],
+                         [("low-b", "B", "usage_limit"), ("low-a", "A", "ok")])
+        second = self.fake.harness_argvs()[1]
+        self.assertNotIn("--resume", second)
+        self.assertEqual(second[second.index("--model") + 1], "haiku")
+        self.assertIn("/runs/OMI-2/task.md", " ".join(second))
+
+    def test_reset_time_is_local_and_ahead(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))
+        self.assertEqual(runs.reset_stamp("3:45pm", now), "2026-12-08T14:45:00Z")   # 15:45 local passed: tomorrow
+        self.assertEqual(runs.reset_stamp("6pm", now), "2026-12-07T17:00:00Z")
+        self.assertEqual(runs.reset_stamp("17:30", now), "2026-12-07T16:30:00Z")
+        self.assertEqual(runs.reset_stamp("7pm (UTC)", now), "2026-12-07T19:00:00Z")
+        self.assertEqual(runs.reset_stamp(None, now), "2026-12-07T16:00:00Z")      # none: +1 h
+        self.assertEqual(runs.reset_stamp("soon", now), "2026-12-07T16:00:00Z")
+
+    def test_reset_with_weekday_is_that_weekday(self):
+        # Catches: a weekly limit ("resets Mon 12:00am") resting the account only until the next midnight.
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))   # Monday
+        self.assertEqual(runs.reset_stamp("Thu 12:00am", now), "2026-12-09T23:00:00Z")   # Thursday 00:00 local
+        self.assertEqual(runs.reset_stamp("Wed 9am (UTC)", now), "2026-12-09T09:00:00Z")
+        self.assertEqual(runs.reset_stamp("Mon 12:00am", now), "2026-12-13T23:00:00Z")   # today's passed: next Monday
+        self.assertEqual(runs.reset_stamp("Monday 6pm", now), "2026-12-07T17:00:00Z")    # today, still ahead
+
+    def test_reset_zone_name_is_not_a_weekday(self):
+        # Catches: "Monaco" or "Montreal" in the zone read as Monday, resting the account a week instead of a day.
+        from datetime import datetime, timedelta, timezone
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo("America/Montreal")
+        except ZoneInfoNotFoundError:
+            self.skipTest("no zone data on this host (install tzdata); reset_stamp falls back to local time")
+        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))   # Monday
+        self.assertEqual(runs.reset_stamp("3pm (Europe/Monaco)", now), "2026-12-08T14:00:00Z")   # passed: tomorrow
+        self.assertEqual(runs.reset_stamp("Mon 12:00am (America/Montreal)", now), "2026-12-14T05:00:00Z")
 
 
 if __name__ == "__main__":

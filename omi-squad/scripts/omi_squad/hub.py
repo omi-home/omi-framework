@@ -37,15 +37,50 @@ def _push_base(sq: Squad, repo: str) -> None:
         raise SquadError(f"{repo}: hub {base} is ahead of the host; run 'omi_squad.py sync' first")
 
 
+def _check_levels(board: Board, tasks: list[dict]) -> None:
+    """Every task that will still run has an engineer profile of its level, and a reviewer one when high risk;
+    the plan review (review-plan) has a reviewer of level high."""
+    have = {(p["role"], p["level"]) for p in board.profiles()}
+    for task in tasks:
+        if task["status"] == "done":
+            continue
+        level = task["effective_level"]
+        for role, article in (("engineer", "an"), ("reviewer", "a")):
+            if (role == "engineer" or task["risk"] == "high") and (role, level) not in have:
+                raise SquadError(f"Task {task['key']} needs {article} {role} profile of level {level}: add one in "
+                                 f"Settings or 'squad-config profile add ... --level {level}'")
+    if ("reviewer", "high") not in have:   # review-plan always runs at level high
+        raise SquadError("the plan review needs a reviewer profile of level high: add one in Settings or "
+                         "'squad-config profile add ... --level high'")
+    # the profiles exist; each (role, level) must also be able to run now (account enabled, secret present, quota)
+    needed = {}
+    for task in tasks:
+        if task["status"] != "done":
+            needed.setdefault(("engineer", task["effective_level"]), task["key"])
+            if task["risk"] == "high":
+                needed.setdefault(("reviewer", task["effective_level"]), task["key"])
+    for (role, level), key in needed.items():
+        _pick_or_refuse(board, role, level, f"cannot run Task {key}")
+    _pick_or_refuse(board, "reviewer", "high", "cannot run the plan review")
+
+
+def _pick_or_refuse(board: Board, role: str, level: str, prefix: str) -> None:
+    try:
+        board.pick_for(role, level)
+    except SquadError as exc:
+        raise SquadError(f"{prefix}: {str(exc).removeprefix('omi-board: ')}") from None
+
+
 def init(sq: Squad, board: Board, plan_rel: str) -> dict:
     board.require_approved("plan", plan_rel)
+    tasks = board.tasks_of_plan(plan_rel)
+    _check_levels(board, tasks)   # before any push
     docker.ensure_daemon()
     names = repos(sq)
     for repo in names:
         _push_base(sq, repo)
     from . import runs   # runs imports hub: import here, not at module level
     ready = []
-    tasks = board.tasks_of_plan(plan_rel)
     if tasks and tasks[0]["parent"]:
         feature, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
         state = runs.load_state(sq.root, feature)

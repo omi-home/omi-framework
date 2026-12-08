@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fake_squad import add_account
 from helpers import PLUGIN, git, make_repo, make_root, run_cli
 from omi_squad import config, docker, hub
 from omi_squad.board import Board
@@ -27,6 +28,7 @@ class Hub(unittest.TestCase):
         shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
         self.board.call("doc", "approve", "docs/plans/p.md")
+        add_account(self.root, "A", "tok-A", "--kind", "subscription")   # init picks an engineer account
         self._daemon = mock.patch.object(docker, "ensure_daemon")
         self._daemon.start()
 
@@ -79,6 +81,50 @@ class Hub(unittest.TestCase):
                                              "then doc approve docs/plans/p.md")
         self.board.call("doc", "approve", "docs/plans/p.md")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
+
+    def test_init_refuses_a_level_without_an_engineer(self):
+        # Catches: a plan starting (develop pushed) when one of its tasks has no engineer profile of its level.
+        self.board.call("squad-config", "profile", "remove", "engineer-low")
+        self.board.call("edit", "OMI-2", "--level", "low")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "Task OMI-2 needs an engineer profile of level low: add one in Settings "
+                                             "or 'squad-config profile add ... --level low'")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertIsNone(self.board.show("OMI-2")["stage"])
+
+    def test_init_refuses_a_high_risk_level_without_a_reviewer(self):
+        # Catches: a high-risk medium task starting when no reviewer of level medium could ever review it.
+        self.assertEqual(self.board.show("OMI-3")["risk"], "high")
+        self.board.call("edit", "OMI-3", "--level", "medium")
+        self.board.call("squad-config", "profile", "remove", "reviewer-medium")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "Task OMI-3 needs a reviewer profile of level medium: add one in "
+                                             "Settings or 'squad-config profile add ... --level medium'")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.board.call("edit", "OMI-3", "--level", "high")   # a low-risk medium task needs no reviewer
+        self.board.call("edit", "OMI-2", "--level", "medium")
+        self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
+
+    def test_init_refuses_without_a_high_reviewer(self):
+        # Catches: a plan starting when its closing review-plan (always level high) could never run.
+        self.board.call("edit", "OMI-3", "--level", "medium")   # no task needs the high reviewer itself
+        self.board.call("squad-config", "profile", "remove", "reviewer")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "the plan review needs a reviewer profile of level high: add one in "
+                                             "Settings or 'squad-config profile add ... --level high'")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+
+    def test_init_refuses_a_profile_that_cannot_run(self):
+        # Catches: a plan starting (develop pushed) when its engineer profile's account is disabled.
+        self.board.call("squad-config", "account", "edit", "A", "--disable")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertTrue(str(ctx.exception).startswith("cannot run Task OMI-2: "), str(ctx.exception))
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertIsNone(self.board.show("OMI-2")["stage"])
 
     def test_init_pushes_new_host_commits(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")

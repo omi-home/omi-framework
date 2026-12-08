@@ -46,11 +46,23 @@ def _cmd_down(args, root):
 
 
 def _cmd_clean(args, root):
-    sq = config.load(root)
-    removed = docker.clean(sq, args.all)
-    kept = workspace.status(sq, Board(root))["kept"]
-    text = "\n".join(removed + [f"kept {k['key']}: {k['reason']}" for k in kept]) or "nothing to remove"
-    return {"removed": removed, "kept": kept}, text
+    """A task waiting for main with a stored session keeps the session volumes; --all removes them anyway and
+    clears those sessions, so the task's next fix or review starts fresh instead of resuming a lost one."""
+    sq, board = config.load(root), Board(root)
+    holders = [i["key"] for i in board.call("list") if i["kind"] != "feature" and pipeline._waits_for_main(sq, i)
+               and any(runs.load_state(root, i["key"])[f"{r}_session"] for r in ("engineer", "reviewer"))]
+    if args.all:   # before the volumes go: a stopped clean never leaves a session id that points nowhere
+        for key in holders:
+            state = runs.load_state(root, key)
+            state["engineer_session"] = state["reviewer_session"] = None
+            runs.save_state(root, key, state)
+        notes = [f"{key}: sessions cleared; its next fix or review starts fresh" for key in holders]
+    else:
+        notes = [f"{key}: session volumes kept (it waits for main); clean --all removes them" for key in holders]
+    removed = docker.clean(sq, args.all, keep_volumes=bool(holders) and not args.all)
+    kept = workspace.status(sq, board)["kept"]
+    text = "\n".join(removed + notes + [f"kept {k['key']}: {k['reason']}" for k in kept]) or "nothing to remove"
+    return {"removed": removed, "waiting": holders, "sessions_cleared": bool(args.all and holders), "kept": kept}, text
 
 
 def _cmd_setup(args, root):
@@ -64,7 +76,8 @@ def _cmd_status(args, root):
 
 
 def _cmd_init(args, root):
-    data = hub.init(config.load(root), Board(root), Path(args.plan).as_posix())
+    board = Board(root)
+    data = hub.init(config.load(root), board, Path(args.plan).as_posix())
     return data, f"repos {', '.join(data['repos'])}; ready {', '.join(data['ready']) or '-'}"
 
 
@@ -93,12 +106,27 @@ def _cmd_collect(args, root):
     return _outcome_out(args.key, outcome.kind, outcome.detail)
 
 
-def _stops_out(stops):
-    """One line per stop; exit 3 if any infrastructure stop, else 10 if main must decide, else 0."""
+def _stop_line(s):
+    return f"{s.key} {s.kind}" + (f": {s.detail}" if s.detail else "")
+
+
+def _print_stop(stop):
+    print(_stop_line(stop), flush=True)
+
+
+def _stops_out(stops, streamed=False):
+    """One line per stop (none when already streamed); exit 3 if any infrastructure stop, else 10 if main must
+    decide, else 0."""
     data = [{"key": s.key, "kind": s.kind, "detail": s.detail} for s in stops]
-    text = "\n".join(f"{s.key} {s.kind}" + (f": {s.detail}" if s.detail else "") for s in stops)
+    text = "" if streamed and stops else "\n".join(_stop_line(s) for s in stops)
     code = 3 if any(s.kind == "infra" for s in stops) else EXIT_NEEDS_MAIN if any(map(pipeline.needs_main, stops)) else 0
-    return data, text or "(nothing to run)", code
+    return data, text if text or stops else "(nothing to run)", code
+
+
+def _run_out(args, run, *a, **kw):
+    """Run pipelines; without --json each stop line is printed (and flushed) the moment its task stops."""
+    streamed = not args.json
+    return _stops_out(run(*a, on_stop=_print_stop if streamed else None, **kw), streamed)
 
 
 def _cmd_run(args, root):
@@ -113,7 +141,7 @@ def _cmd_run(args, root):
         raise SquadError(f"unknown profile '{args.profile}'; known: {', '.join(sq.profiles)}")
     if not keys:
         return [], "(nothing ready)", 0
-    return _stops_out(pipeline.run(sq, board, keys, profile=args.profile, model=args.model, effort=args.effort))
+    return _run_out(args, pipeline.run, sq, board, keys, profile=args.profile, model=args.model, effort=args.effort)
 
 
 def _cmd_fix(args, root):
@@ -131,7 +159,8 @@ def _cmd_fix(args, root):
         target = folder / f"fix-{n}.md"
         shutil.copy2(source, target)
         source = target
-    return _stops_out(pipeline.run(sq, board, [args.key], start="fix", message_file=f"/runs/{args.key}/{source.name}"))
+    return _run_out(args, pipeline.run, sq, board, [args.key], start="fix",
+                    message_file=f"/runs/{args.key}/{source.name}")
 
 
 def _cmd_review_plan(args, root):
@@ -163,10 +192,13 @@ def _cmd_release(args, root):
 
 
 def _cmd_gate(args, root):
-    """Recovery: gate the branch; when it passes and the item was stuck at the gate, go on like `run`."""
+    """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, go on like `run`."""
     sq, board = config.load(root), Board(root)
     item = board.show(args.key)
-    stuck = item["stage"] == "gate" and item["status"] != "blocked"   # read before gate() moves the stage
+    # Before gate() moves the stage. An item stopped at review findings is not stuck: its findings wait for main.
+    stage = pipeline.stage_before_wait(sq, item)
+    stuck = item["status"] != "blocked" and (
+        stage == "gate" or (stage == "review" and runs.load_state(root, args.key).get("last_stop") != "findings"))
     docker.up(sq)   # a finished run stopped the slots
 
     def restore():   # put back the stage and status gate() changed (a blocked item stays blocked)
@@ -181,7 +213,7 @@ def _cmd_gate(args, root):
         restore()
         raise
     if ok and stuck:
-        return _stops_out(pipeline.run(sq, board, [args.key], start="review"))
+        return _run_out(args, pipeline.run, sq, board, [args.key], start="review")
     restore()
     synced = pipeline._finish(sq, board, [])   # like run/merge: sync and stop the slots when nothing is active
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]
@@ -209,7 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.set_defaults(run=run)
         return p
 
-    command("setup", _cmd_setup, "main's role file, main's skill deny list, squad defaults (never overwrites)")
+    command("setup", _cmd_setup, "main's role file and skill deny list (never overwrites)")
     command("status", _cmd_status, "tasks with stage, attempts, tokens and cost; Docker resources; kept work")
     command("up", _cmd_up, "build the image if needed and start the slots")
     command("init", _cmd_init, "check Docker and git, push develop to the hub, mark the plan's tasks ready") \
@@ -218,7 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     command("sync", _cmd_sync, "fast-forward the host repo's develop from the hub").add_argument("repo", nargs="?")
     p = command("run", _cmd_run, "run tasks through dispatch, gate, review and merge until each stops (background)")
     p.add_argument("keys", nargs="*")
-    p.add_argument("--wave", action="store_true", help="every ready task, up to maxParallel")
+    p.add_argument("--wave", action="store_true", help="every ready task, up to max_parallel")
     p.add_argument("--profile"); p.add_argument("--model"); p.add_argument("--effort")
     p = command("fix", _cmd_fix, "resume the task's engineer with a message file, then gate, review, merge")
     p.add_argument("key"); p.add_argument("file")

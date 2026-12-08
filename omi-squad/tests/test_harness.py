@@ -7,6 +7,18 @@ import helpers  # noqa: F401  (puts scripts/ on sys.path)
 from harness import claudecode
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+# stream-json captures (shape observed 2026-12-07): init, rate_limit_event, ..., result.
+STREAM_OK = """\
+{"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-sonnet-5-5"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 0.2, "resetsAt": 4102444800, "status": "allowed"}, "seven_day": {"utilization": 0.7, "resetsAt": 4102444800, "status": "allowed"}}}, "session_id": "s-1"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}, "session_id": "s-1"}
+{"type": "result", "subtype": "success", "is_error": false, "duration_ms": 10000, "duration_api_ms": 9000, "num_turns": 5, "result": "Done. Report written.", "session_id": "s-1", "total_cost_usd": 0.055, "usage": {"input_tokens": 12, "cache_creation_input_tokens": 10400, "cache_read_input_tokens": 77000, "output_tokens": 559}, "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 12, "outputTokens": 559}}}
+"""
+STREAM_LIMIT = """\
+{"type": "system", "subtype": "init", "session_id": "s-9", "model": "claude-sonnet-5-5"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 0.99, "resetsAt": 4102444800, "status": "allowed_warning"}, "seven_day": {"utilization": 0.8, "resetsAt": 4102444800, "status": "allowed"}}}, "session_id": "s-9"}
+{"type": "result", "subtype": "success", "is_error": true, "duration_ms": 2000, "num_turns": 1, "result": "You've hit your session limit · resets 3:45pm", "session_id": "s-9", "total_cost_usd": 0.001, "usage": {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}
+"""
 
 
 class ClaudeCode(unittest.TestCase):
@@ -15,14 +27,51 @@ class ClaudeCode(unittest.TestCase):
         self.assertEqual(result, {"session_id": "s-1", "ok": True, "input_tokens": 12, "output_tokens": 559,
                                   "cache_read_tokens": 77000, "cache_creation_tokens": 10400, "cost_usd": 0.055,
                                   "duration_ms": 10000, "turns": 5, "model": "claude-sonnet-5-5",
-                                  "error": None})
+                                  "error": None, "rate_limit_events": [], "usage_limit_text": None, "skills": {}})
+
+    def test_parse_stream_json(self):
+        # Catches: stream-json's event and message lines mistaken for the result, or the event line dropped.
+        lines = STREAM_OK.splitlines()
+        result = claudecode.parse_result("\n".join(lines))
+        old = claudecode.parse_result((FIXTURES / "claude-ok.json").read_text(encoding="utf-8"))
+        self.assertEqual({k: v for k, v in result.items() if k != "rate_limit_events"},
+                         {k: v for k, v in old.items() if k != "rate_limit_events"})
+        self.assertEqual(result["rate_limit_events"], [lines[1]])
+        self.assertIsNone(result["usage_limit_text"])
+
+    def test_parse_usage_limit_text(self):
+        # Catches: a usage limit without a rate_limit_event (or with only an allowed one) not seen as a limit.
+        result = claudecode.parse_result(STREAM_LIMIT)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["usage_limit_text"], {"resets": "3:45pm"})
+        self.assertEqual(len(result["rate_limit_events"]), 1)
+        for text, resets in (("You've hit your weekly limit \u00b7 resets Dec 9, 3pm (Europe/Berlin)",
+                              "Dec 9, 3pm (Europe/Berlin)"),
+                             ("You\u2019ve hit your Opus limit", None), ("You've hit your limit \u00b7 resets 5am", "5am")):
+            with self.subTest(text=text):
+                line = json.dumps({"type": "result", "is_error": True, "session_id": "s", "result": text})
+                self.assertEqual(claudecode.parse_result(line)["usage_limit_text"], {"resets": resets})
+        ok = json.dumps({"type": "result", "is_error": False, "session_id": "s", "result": "nothing hit"})
+        self.assertIsNone(claudecode.parse_result(ok)["usage_limit_text"])
 
     def test_parse_model_is_the_costliest(self):
         # Catches: a cheap helper model (haiku) recorded as the run's model.
-        data = {"session_id": "s", "modelUsage": {"claude-haiku-5-5": {"costUSD": 0.01},
+        data = {"type": "result", "session_id": "s", "modelUsage": {"claude-haiku-5-5": {"costUSD": 0.01},
                                                   "claude-opus-5-5": {"costUSD": 0.5}}}
         self.assertEqual(claudecode.parse_result(json.dumps(data))["model"], "claude-opus-5-5")
-        self.assertIsNone(claudecode.parse_result('{"session_id": "s"}')["model"])
+        self.assertIsNone(claudecode.parse_result('{"type": "result", "session_id": "s"}')["model"])
+
+    def test_parse_skills_used(self):
+        # Catches: the skills a run used lost, or a non-Skill tool_use (Read) counted as one.
+        skill = ('{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t%d", '
+                 '"name": "%s", "input": %s}]}, "session_id": "s-1"}')
+        lines = STREAM_OK.splitlines()
+        stream = "\n".join([lines[0], skill % (1, "Skill", '{"skill": "omi-skills:execute"}'),
+                            skill % (2, "Read", '{"file_path": "/runs/OMI-1/task.md"}'),
+                            skill % (3, "Skill", '{"skill": "omi-skills:debug", "args": "x"}'), *lines[1:]])
+        self.assertEqual(claudecode.parse_result(stream)["skills"], {"omi-skills:execute": 1, "omi-skills:debug": 1})
+        self.assertEqual(claudecode.parse_result(STREAM_OK)["skills"], {})
+        self.assertEqual(claudecode.parse_result("Killed")["skills"], {})
 
     def test_parse_error_result(self):
         # Catches: a run that hit max turns counted as success.
@@ -50,7 +99,7 @@ class ClaudeCode(unittest.TestCase):
         argv = claudecode.build_cmd("/runs/OMI-1/task.md", "engineer", "sonnet", "medium")
         self.assertEqual(argv[:2], ["claude", "-p"])
         self.assertIn("/runs/OMI-1/task.md", argv[2])
-        self.assertEqual(argv[3:], ["--output-format", "json", "--model", "sonnet", "--effort", "medium",
+        self.assertEqual(argv[3:], ["--output-format", "stream-json", "--verbose", "--model", "sonnet", "--effort", "medium",
                                     "--dangerously-skip-permissions", "--plugin-dir", "/opt/omi/engineer"])
         self.assertNotIn(claudecode.TOKEN_ENV, " ".join(argv))
 
@@ -61,6 +110,34 @@ class ClaudeCode(unittest.TestCase):
         self.assertIn("--resume s-1", joined)
         self.assertIn("--plugin-dir /opt/omi/reviewer", joined)
         self.assertNotIn("--model", argv)
+        self.assertIn("--output-format stream-json --verbose", joined)
+        self.assertNotIn("--bare", joined)
+
+    def test_env_for_subscription(self):
+        self.assertEqual(claudecode.env_for({"kind": "subscription", "protocol": None}, "tok"),
+                         {"CLAUDE_CODE_OAUTH_TOKEN": "tok"})
+
+    def test_env_for_api_bearer_with_fast_model(self):
+        account = {"kind": "api", "protocol": "anthropic-messages", "auth_header": "bearer",
+                   "base_url": "https://api.deepseek.com/anthropic", "fast_model": "deepseek-chat"}
+        self.assertEqual(claudecode.env_for(account, "sk-1"),
+                         {"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic", "ANTHROPIC_AUTH_TOKEN": "sk-1",
+                          "CLAUDE_CODE_OAUTH_TOKEN": "", "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-chat"})
+
+    def test_env_for_api_key_without_base_url(self):
+        # Catches: an empty ANTHROPIC_BASE_URL sent (claude would call "" instead of the default endpoint).
+        account = {"kind": "api", "protocol": "anthropic-messages", "auth_header": "x-api-key",
+                   "base_url": None, "fast_model": None}
+        self.assertEqual(claudecode.env_for(account, "sk-2"),
+                         {"ANTHROPIC_API_KEY": "sk-2", "CLAUDE_CODE_OAUTH_TOKEN": ""})
+
+    def test_env_for_other_protocol(self):
+        with self.assertRaises(ValueError):
+            claudecode.env_for({"kind": "api", "protocol": "openai-chat", "base_url": "https://x"}, "sk")
+
+    def test_resume_across_accounts_is_on(self):
+        # Catches: the next account rerunning a limited step from scratch although spike S2 showed resume works.
+        self.assertIs(claudecode.RESUME_ACROSS_ACCOUNTS, True)
 
     def test_transcript_glob(self):
         self.assertEqual(claudecode.transcript_glob("s-1"), "/home/node/.claude/projects/*/s-1.jsonl")

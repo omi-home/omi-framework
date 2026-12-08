@@ -25,22 +25,40 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 
 | Command | Does |
 |---|---|
-| `add <kind> <title> [--body \| --body-file PATH] [--priority --risk --repo --parent]` | new item; kind `epic` (Epic), `feature` (FR), `nfr` (NFR), `change` (CR), `task`, `bug`, `chore`; priority `p0`–`p3` (default `p2`), risk `low\|high`. No body stores the kind's template; a body missing a required `## ` section is refused. An epic has no parent and holds only FR/NFR/CR |
+| `add <kind> <title> [--body \| --body-file PATH] [--priority --risk --level --repo --parent]` | new item; kind `epic` (Epic), `feature` (FR), `nfr` (NFR), `change` (CR), `task`, `bug`, `chore`; priority `p0`–`p3` (default `p2`), risk `low\|high`, level `low\|medium\|high`. No body stores the kind's template; a body missing a required `## ` section is refused. An epic has no parent and holds only FR/NFR/CR |
 | `template <kind>` | print the kind's body template (`## ` sections; `(optional)` ones may be left out) |
 | `show <KEY>` / `list [--status --stage --kind --assignee --milestone --label --repo]` | read items; titles print with their type tag, `[FR] Login` (JSON keeps the bare title) |
-| `edit <KEY> [--title --body --priority --risk --estimate --repo --parent --milestone]` | change fields; `none` clears risk, repo, parent, milestone |
-| `move <KEY> (--status S \| --stage S)` | a stage sets its status: `ready`→`todo`, `running`/`fixing`→`in_progress`, `gate`/`review`/`merging`→`in_review`, `done`→`done`; `blocked` keeps the stage |
+| `edit <KEY> [--title --body --priority --risk --level --estimate --repo --parent --milestone]` | change fields; `none` clears risk, level, repo, parent, milestone |
+| `move <KEY> (--status S \| --stage S)` | a stage sets its status: `ready`→`todo`, `running`/`fixing`→`in_progress`, `gate`/`review`/`merging`→`in_review`, `done`→`done`; `waiting` (stopped where main must act) keeps the item's status; `blocked` keeps the stage |
 | `assign <KEY> <who>` / `history <KEY>` | assignee; field-by-field history |
 | `label <KEY> <label> [--remove]` / `link <KEY> <spec\|plan\|design\|branch\|pr> <target>` / `depend <KEY> <ON_KEY> [--remove]` | relations; dependency cycles are refused |
 | `milestone add <name> [--due YYYY-MM-DD]` / `milestone list` / `milestone close <name>` | milestones with open/done counts |
 | `import-plan <plan.md> [--repo PATH]` | a plan becomes a feature (titled by its `# ` heading without ` Plan`) plus one task per `### Task <n>:`; optional header lines `**Type:** nfr\|change` (the feature's kind), `**Epic:** OMI-n` (its parent epic) and `**Milestone:** <name>` (on the feature and every task; must exist). Re-import updates only what the plan owns and refuses a renumbered plan; a relative path is read from `--root` |
 | `lock <KEY>` / `unlock <KEY>` / `locks` | lock all of an item's files or none; a conflict names file and holder |
 | `queue add\|next\|requeue\|done <KEY>` / `queue list` | merge queue, one item `merging` at a time |
-| `agent-run add <KEY> [--slot --profile --harness --model --effort --session --input-tokens --output-tokens --cache-read-tokens --cache-creation-tokens --cost --duration-ms --outcome]` / `agent-run list [<KEY>]` | cost of each agent run, with totals |
+| `agent-run add <KEY> [--slot --profile --skills '<json>' --harness --model --effort --session --input-tokens --output-tokens --cache-read-tokens --cache-creation-tokens --cost --duration-ms --outcome --account]` / `agent-run list [<KEY>]` | cost of each agent run, with totals |
+| `squad-config ...` | omi-squad settings, accounts and profiles; see [squad-config](#squad-config) |
 | `finding add\|list\|show\|match\|plan\|release\|resolve\|dismiss` | review findings that do not block a merge (see the `board` skill) |
 | `doc sync` / `doc list [--kind --status]` / `doc show <ref> [--version n]` / `doc diff <ref> [--from n --to m]` | specs, plans and designs of `docs/` snapshotted as versions (a new one only when the sha256 changes; the files are never written). `list` columns KIND STATUS CHANGED VERSIONS PATH TITLE; `CHANGED` is `yes` when edited since approval, `missing` when the file is gone. `<ref>` is a workspace-relative path or an id |
 | `doc approve <path> [--by user]` / `doc supersede <old> --by <new>` | approve the path's latest version (it is synced first); mark a document superseded. Unknown ref: exit 1 `omi-board: no document <ref>` |
 | `backup` | copy the board into `backups/` |
+
+### squad-config
+
+Secrets go only by stdin (`--secret -`), never in argv; `account secret <name>` prints one.
+
+| Command | Does |
+|---|---|
+| `squad-config show` / `set <key> <value>` | settings, accounts (secret hints only) and profiles / change one setting |
+| `squad-config pick <profile>` / `pick --role R --level L` | the account a run of that profile (or of the first profile of that role + level that can run) uses now; a `quota:` error when none is usable |
+| `squad-config import-setting` | move `.omi/omi-setting.json` `squad` onto an empty board (backup `omi-setting.json.bak`). Run it only once omi-squad reads its config from the board |
+| `squad-config account add\|edit\|remove\|move\|list` | accounts (`--kind subscription\|api`); `edit --disable\|--enable` turns one off or on by hand, `--rename` renames it; `move <name> <n>` sets a subscription's priority |
+| `squad-config account secret <name>` | print the account's secret |
+| `squad-config account rest <name> --until <time> --error <text>` | mark an account resting until a time (`none` clears) |
+| `squad-config account usage <name> --event -` | record the `rate_limit_event` lines of a run (stream-json on stdin) |
+| `squad-config account probe <name>` | refresh a subscription's quota: the usage endpoint, else one 1-token messages request |
+| `squad-config account models <name> [--add --remove --fast --no-fast --fetch]` | an account's models and fast model; `--fetch` prints the provider's model names and saves nothing |
+| `squad-config profile add\|edit\|remove\|move <name> <n>\|list` | agent profiles: role, harness, model, effort, pinned account (`--account none` unpins; `--level low\|medium\|high`); `move <name> <n>` sets the position inside its role + level (1 = tried first). One profile per role is required; omi-squad picks by role + level |
 
 Exit codes: `0` success; `1` user error (unknown key, bad value, lock conflict, empty queue), one `omi-board: ...` line on stderr; `2` bad root (a git repo root) or bad `.omi/omi-setting.json`; `3` database busy (another process held the write lock over 5 s; nothing was written, retry).
 

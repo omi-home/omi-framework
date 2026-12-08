@@ -3,7 +3,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from helpers import PLUGIN, make_root
 from omi_squad import packet
@@ -90,6 +90,12 @@ class Packet(unittest.TestCase):
             packet.check_design(self.root, self.board.show("OMI-3"), self.board)
         self.assertEqual(str(ctx.exception), "OMI-3: design changed since approval: omi_board.py doc diff "
                                              "docs/design/users, then doc approve docs/design/users")
+
+    def test_design_folder_and_screen_file_both_resolve(self):
+        self.assertEqual(packet._design_feature("docs/design/orders"), PurePosixPath("docs/design/orders"))
+        self.assertEqual(packet._design_feature("docs/design/orders/list.html"), PurePosixPath("docs/design/orders"))
+        with self.assertRaises(SquadError):
+            packet._design_feature("docs/design")
 
     def test_design_copied_when_approved(self):
         # orders holds a legacy 'approved' file: the board's first sync takes it as approved.

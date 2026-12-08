@@ -9,7 +9,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from harness.claudecode import TOKEN_ENV
 from .config import PLUGIN_DIR, ConfigError, InfraError, Squad, locate_plugin
 
 DOCKER_DIR = PLUGIN_DIR / "docker"
@@ -26,10 +25,11 @@ HOME_MOUNT = "/home/node/.claude"
 
 
 def run(argv: list[str], *, input: str | None = None, check: bool = True,
-        timeout: int | None = None) -> subprocess.CompletedProcess:
+        timeout: int | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """`env` (full process env) only when a docker call must carry values it names with `-e NAME`."""
     try:
         result = subprocess.run(argv, input=input, capture_output=True, text=True, encoding="utf-8",
-                                errors="replace", timeout=timeout)
+                                errors="replace", timeout=timeout, env=env)
     except FileNotFoundError:
         raise InfraError("docker not found: install Docker Desktop") from None
     except subprocess.TimeoutExpired:
@@ -51,12 +51,6 @@ def ensure_daemon() -> None:
         down = True
     if down:
         raise InfraError(DAEMON_DOWN)
-
-
-def ensure_token() -> None:
-    if not os.environ.get(TOKEN_ENV):
-        raise InfraError(f"{TOKEN_ENV} is not set: run 'claude setup-token', then 'setx {TOKEN_ENV} <token>' "
-                         "and open a new terminal")
 
 
 def stacks_of(apps: list[dict]) -> list[str]:
@@ -142,7 +136,6 @@ def _containers(sq: Squad, all_: bool) -> list[str]:
 def up(sq: Squad) -> list[str]:
     """Build the image if missing, then start every slot that is not running. Returns the slots started."""
     ensure_daemon()
-    ensure_token()
     image = image_name(sq, *versions(sq))
     if run(["docker", "image", "inspect", image], check=False).returncode != 0:
         context = build_context(sq, squad_dir(sq) / "build")
@@ -168,7 +161,7 @@ def up(sq: Squad) -> list[str]:
             continue
         run(["docker", "rm", "-f", name], check=False)   # a stopped leftover with the same name
         volume = _volume(sq, slot)
-        run(["docker", "run", "-d", "--name", name, "--label", _label(sq), "-e", TOKEN_ENV,
+        run(["docker", "run", "-d", "--name", name, "--label", _label(sq),
              "-v", f"{hub}:/hub", "-v", f"{runs}:/runs", *(["-v", f"{volume}:{HOME_MOUNT}"] if volume else []),
              image, "sleep", "infinity"])
         started.append(slot)
@@ -188,9 +181,12 @@ def down(sq: Squad, keep_volumes: bool = False) -> None:
 
 
 def exec_(sq: Squad, slot: str, argv: list[str], *, workdir: str = "/ws", timeout: int | None = None,
-          check: bool = True) -> subprocess.CompletedProcess:
-    return run(["docker", "exec", "-u", "node", "-w", workdir, container(sq, slot), *argv],
-               timeout=timeout, check=check)
+          check: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """`env` goes in by name only (`-e NAME`): the values ride in the docker client's env, never in argv, and
+    the container keeps nothing after the exec."""
+    names = [x for name in (env or {}) for x in ("-e", name)]
+    return run(["docker", "exec", *names, "-u", "node", "-w", workdir, container(sq, slot), *argv],
+               timeout=timeout, check=check, env={**os.environ, **env} if env else None)
 
 
 def write_file(sq: Squad, slot: str, path: str, text: str) -> None:
@@ -206,10 +202,13 @@ def resources(sq: Squad) -> dict:
             "image_bytes": sum(int(s) for s in sizes)}
 
 
-def clean(sq: Squad, all_: bool) -> list[str]:
+def clean(sq: Squad, all_: bool, keep_volumes: bool = False) -> list[str]:
+    """`keep_volumes` when a waiting task still needs its session (the caller says which)."""
     removed = [f"container {c}" for c in _containers(sq, all_=True)]
-    removed += [f"volume {v}" for v in _lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))]
-    down(sq)
+    if not keep_volumes:
+        removed += [f"volume {v}" for v in _lines(run(["docker", "volume", "ls", "-q", "--filter",
+                                                       f"label={_label(sq)}"]))]
+    down(sq, keep_volumes=keep_volumes)
     if all_:
         images = _lines(run(["docker", "image", "ls", "--filter", f"label={_label(sq)}",
                              "--format", "{{.Repository}}:{{.Tag}}"]))

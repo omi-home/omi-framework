@@ -14,7 +14,7 @@ SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 class Slots(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1, "squad": {"maxParallel": 2}})
+        self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1})
         self.sq = config.load(self.root)
         self.board = Board(self.root, SCRIPT)
 
@@ -54,6 +54,12 @@ class Slots(unittest.TestCase):
         holder = self.item("gate")
         self.assertEqual(slots.claim(self.sq, self.board, "gate", holder, wait=False), "gate")
         self.assertEqual(slots.claim(self.sq, self.board, "gate", self.item("gate"), wait=False), "")
+
+    def test_waiting_holder_keeps_its_slot(self):
+        # Catches: the slot of an item waiting for main taken over as stale (its session is kept).
+        holder = self.item("waiting")
+        self.assertEqual(slots.claim(self.sq, self.board, "rev", holder, wait=False), "rev-1")
+        self.assertEqual(slots.claim(self.sq, self.board, "rev", self.item("review"), wait=False), "")
 
     def test_release(self):
         key = self.item("running")

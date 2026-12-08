@@ -23,6 +23,9 @@ erDiagram
     documents ||--o{ document_versions : "versions of"
     document_versions |o--o{ documents : "approved as (approved_version_id)"
     documents |o--o{ documents : "superseded by (superseded_by_id)"
+    accounts |o--o{ profiles : "pinned by (account_id)"
+    accounts ||--o{ account_models : offers
+    accounts ||--o{ account_usage_samples : "quota of"
 
     schema_version {
         integer version UK
@@ -48,6 +51,7 @@ erDiagram
         text priority
         text assignee
         text risk
+        text level
         text estimate
         text repo_path
         integer parent_item_id FK
@@ -97,6 +101,8 @@ erDiagram
         real cost_usd
         integer duration_ms
         text outcome
+        text account
+        text skills
     }
     item_events {
         integer item_id FK
@@ -136,6 +142,59 @@ erDiagram
         text sha256
         text content
     }
+    squad_settings {
+        text key UK
+        text value
+    }
+    accounts {
+        text name UK
+        text kind
+        text protocol
+        text auth_header
+        text base_url
+        blob secret
+        text secret_hint
+        text fast_model
+        integer priority
+        integer enabled
+        text resting_until
+        text last_error
+        text usage_retry_after
+        real price_input
+        real price_output
+        real price_cache_read
+        real price_cache_write
+    }
+    account_models {
+        integer account_id FK
+        text model
+    }
+    account_usage_samples {
+        integer account_id FK
+        text window
+        real utilization
+        text resets_at
+        text status
+        text observed_at
+    }
+    profiles {
+        text name UK
+        text role
+        text harness
+        text model
+        text effort
+        integer account_id FK
+        text level
+        integer position
+    }
+    settings_events {
+        text actor
+        text entity
+        text name
+        text field
+        text old_value
+        text new_value
+    }
 ```
 
 ## Tables
@@ -143,15 +202,21 @@ erDiagram
 - `schema_version`: one row per applied migration version.
 - `projects`: the workspace's project; v1 creates row 1 named after the workspace folder.
 - `milestones`: name (unique per project), due date, `open|closed`.
-- `items`: work items, key `<prefix>-<n>` (numbers never reused); kind `epic|feature|nfr|change|task|bug|chore` (shown as Epic, FR, NFR, CR, Task, Bug, Chore; v2 widened it from `feature|task|bug|chore` by rebuilding the table), status `todo|in_progress|in_review|done|blocked`, stage `ready|running|gate|review|merging|done|fixing` or null, priority `p0..p3`, risk `low|high`; `(plan_path, plan_task_number)` identifies an imported plan task (0 = the plan's feature); `parent_item_id` of an epic is null and an epic's children are `feature|nfr|change` (checked by the CLI).
+- `items`: work items, key `<prefix>-<n>` (numbers never reused); kind `epic|feature|nfr|change|task|bug|chore` (shown as Epic, FR, NFR, CR, Task, Bug, Chore; v2 widened it from `feature|task|bug|chore` by rebuilding the table), status `todo|in_progress|in_review|done|blocked`, stage `ready|running|gate|review|merging|done|fixing|waiting` or null (`waiting` = stopped where main must act; the status is kept; v4 rebuilt `items` to widen the CHECK), priority `p0..p3`, risk `low|high`, level `low|medium|high` or null (v4; set by the plan's `**Level:**`; null runs at `high` when risk is `high`, else `medium`); `(plan_path, plan_task_number)` identifies an imported plan task (0 = the plan's feature); `parent_item_id` of an epic is null and an epic's children are `feature|nfr|change` (checked by the CLI).
 - `item_labels`: free labels per item.
 - `item_files`: the task's files from the plan (`create|modify|test`), POSIX paths relative to the repo; used for file locks and finding match.
 - `item_dependencies`: item depends on another item; no self-dependency, no cycles (checked by the CLI).
 - `item_links`: `spec|plan|design|branch|pr` targets.
 - `file_locks`: files held by an item, unique per `(repo_path, path)`; `repo_path` is `''` when the item has no repo.
 - `merge_queue`: one row per queued item, `queued|merging`; order = row id (requeue re-inserts at the end).
-- `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome.
+- `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome, and (v4) the name of the account it used (`account`, kept as history, not a foreign key: accounts may be deleted), and (v4) the skills it used (`skills`, a JSON object of skill name → count such as `{"omi-skills:execute": 1}`, null when unknown).
 - `item_events`: history of every item field change (actor, field, old → new).
 - `findings`: non-blocking review findings `F-<n>`: file and lines, severity `bug|risk|nit|q`, status `open|planned|fixed|dismissed`, the item they were found in and the item that fixes them.
 - `documents`: a spec (`docs/specs/*.md`), plan (`docs/plans/*.md`) or design folder (`docs/design/<feature>`) of the workspace, path unique per project (v3); the file stays the source, the board never writes it. Kind `spec|plan|design`, title, status `draft|approved|superseded`, the approved version and who/when, the document that supersedes it; "changed since approval" = the approved version's sha256 ≠ the latest one's, computed, not stored. Item ↔ document relations are `item_links` (`spec|plan|design`, target = path).
 - `document_versions`: a snapshot of a document's content, numbered 1, 2, … per document, append-only, a new one only when the sha256 differs from the latest (it may repeat an older one); a design snapshot is its files by name, each `--- <name>` then the text (`.md/.html/.css/.js/.txt` up to 512 KiB; other files only named, `(not stored)`).
+- `squad_settings`: omi-squad settings, one row per key `runner|base_branch|max_parallel|max_attempts|quota_threshold` with a text value (v4); a missing row means the default kept in code.
+- `accounts`: harness accounts omi-squad runs agents with (v4): unique name, kind `subscription|api`, `protocol` `anthropic-messages|openai-chat|openai-responses|google` (null for a subscription, required for api), `auth_header` `bearer|x-api-key` (api + anthropic-messages only), `base_url` (api only; required unless anthropic-messages + x-api-key, checked by `squad_config`), the secret sealed by `secret_box` (Windows DPAPI for the board's Windows user; plain UTF-8 elsewhere) and its `secret_hint` (`…` + last 4), the optional `fast_model` (one of its models), failover priority among subscriptions (null for api: an api account is used only by a profile that pins it), enabled, `resting_until` and `last_error` after a usage limit, `usage_retry_after` (when the quota probe may ask the usage endpoint again, from its 429 `Retry-After`), prices per million tokens (input, output, cache read, cache write).
+- `account_models`: the model names an account offers to profiles (v4), unique per account; deleted with the account.
+- `account_usage_samples`: observed quota of a subscription (v4): window `five_hour|seven_day`, utilization as a fraction 0-1, `resets_at`, status, `observed_at`; written by `quota` (parsed `rate_limit_event` lines or a probe), pruned after 8 days on insert; deleted with the account.
+- `profiles`: agent profiles (v4): unique name, role `engineer|reviewer`, harness, model, effort `low|medium|high|xhigh|max`, the optional pinned account (`account_id`; null = failover over enabled subscriptions), level `low|medium|high` (the tasks it runs) and `position` inside its role + level (1 = tried first; a new profile goes after the subscription-backed ones, or among the api-pinned ones by `price_input + price_output`, unknown last). A board that applied an earlier draft of v4 gets `level` from the name (`engineer-deep`, `reviewer` → `high`, others `medium`) and positions 1..n by id on open.
+- `settings_events`: history of every squad setting, account and profile change (actor, entity `setting|account|profile`, name, field, old → new); a secret is logged only as field `secret` with value `changed`, never the secret.

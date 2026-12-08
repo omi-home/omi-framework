@@ -33,6 +33,16 @@ class Items(unittest.TestCase):
         self.assertIn(("stage", None, "gate", "squad"), fields)
         self.assertIn(("status", "todo", "in_review", "squad"), fields)
 
+    def test_waiting_stage_keeps_status_and_records_history(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "merging")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--stage", "waiting", "--actor", "squad")[0], 0)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["stage"], item["status"]), ("waiting", "in_review"))
+        fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("stage", "merging", "waiting", "squad"), fields)
+        self.assertEqual([f for f in fields if f[0] == "status" and f[3] == "squad"], [])
+
     def test_blocked_keeps_stage(self):
         run_cli(self.root, "add", "task", "T")
         run_cli(self.root, "move", "OMI-1", "--stage", "running")
@@ -141,6 +151,43 @@ class Items(unittest.TestCase):
                                   capture_output=True, env=env)
             self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
             self.assertIn(title, proc.stdout.decode("utf-8"))
+
+    def test_effective_level(self):
+        # Catches: a task without a level left with none, or the fallback ignoring risk.
+        run_cli(self.root, "add", "task", "Set", "--level", "low", "--risk", "high")
+        run_cli(self.root, "add", "task", "Risky", "--risk", "high")
+        run_cli(self.root, "add", "task", "Plain", "--risk", "low")
+        run_cli(self.root, "add", "task", "Bare")
+        got = [(i["level"], i["effective_level"]) for i in run_cli_json(self.root, "list")]
+        self.assertEqual(got, [("low", "low"), (None, "high"), (None, "medium"), (None, "medium")])
+        self.assertEqual(run_cli(self.root, "add", "task", "Bad", "--level", "huge")[0], 1)
+
+    def test_add_stores_level(self):
+        # Catches: add dropping --level from the fixed INSERT column list.
+        run_cli(self.root, "add", "task", "L", "--level", "low")
+        run_cli(self.root, "add", "task", "N")
+        self.assertEqual([i["level"] for i in run_cli_json(self.root, "list")], ["low", None])
+
+    def test_edit_level(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "edit", "OMI-1", "--level", "low")
+        self.assertIn(("level", None, "low"),
+                      [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")])
+        self.assertEqual(run_cli(self.root, "edit", "OMI-1", "--level", "huge")[0], 1)
+        run_cli(self.root, "edit", "OMI-1", "--level", "none")
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-1")["level"])
+        self.assertIn("LEVEL", run_cli(self.root, "list")[1])
+        self.assertIn("effective_level: medium", run_cli(self.root, "show", "OMI-1")[1])
+
+    def test_dev_board_with_old_migration_4_gets_new_columns(self):
+        # Catches: a board that applied migration 4 before it gained items.level / agent_runs.skills failing to open.
+        run_cli(self.root, "add", "task", "T")
+        conn = sqlite3.connect(self.root / ".omi/board/board.db", isolation_level=None)
+        conn.execute("ALTER TABLE items DROP COLUMN level"); conn.execute("ALTER TABLE agent_runs DROP COLUMN skills")
+        conn.close()
+        run_cli(self.root, "edit", "OMI-1", "--level", "high")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["level"], "high")
+        self.assertEqual(run_cli(self.root, "edit", "OMI-1", "--level", "huge")[0], 1)
 
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".

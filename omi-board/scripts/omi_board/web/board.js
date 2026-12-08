@@ -7,7 +7,8 @@ export const STEPS = [["ready", "Ready"], ["running", "Engineer"], ["gate", "Gat
 const WHY = { gate: "gate failed", review: "review findings", merging: "merge conflict" };
 
 function stepIndex(item) {
-  const stage = item.stage === "fixing" ? "running" : item.stage;
+  const at = item.stage === "waiting" ? item.stage_before : item.stage;
+  const stage = at === "fixing" ? "running" : at;
   const i = STEPS.findIndex(([id]) => id === stage);
   if (i >= 0) return i;
   if (item.status === "done") return STEPS.length - 1;
@@ -29,6 +30,23 @@ export function filterItems(items, { milestone = null, repo = null, kind = null,
   return items.filter((x) => keep.has(x.key));
 }
 
+const LEAF_KINDS = ["task", "bug", "chore"];
+
+// A container is done when marked done, or when it has leaves under it (any depth) and all are done.
+export function containerDone(item, items) {
+  if (item.status === "done") return true;
+  const leaves = [];
+  const walk = (key) => {
+    for (const x of items) {
+      if (x.parent !== key) continue;
+      if (LEAF_KINDS.includes(x.kind)) leaves.push(x);
+      else walk(x.key);
+    }
+  };
+  walk(item.key);
+  return leaves.length > 0 && leaves.every((x) => x.status === "done");
+}
+
 export function columns(items) {
   const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
   for (const x of items) {
@@ -44,6 +62,14 @@ export function pipelineItems(items) {
     .sort((a, b) =>
       (b.x.status === "blocked") - (a.x.status === "blocked") || stepIndex(b.x) - stepIndex(a.x) || a.i - b.i)
     .map(({ x }) => x);
+}
+
+export const isWaiting = (item) => item.stage === "waiting";
+
+// The text of the amber pill: an item stopped where main must act, with the time since it stopped.
+export function waitingLabel(item, nowMs) {
+  const t = elapsed(item.stage_since, nowMs);
+  return t ? `waiting for main · ${t}` : "waiting for main";
 }
 
 export function modelLabel(model) {
@@ -137,4 +163,18 @@ export function diffSnapshots(prev, next) {
     else if (JSON.stringify(o) !== JSON.stringify(x)) out.changed.push(x.key);
   }
   return out;
+}
+
+const SEVERITY_ORDER = ["risk", "nit", "q"];
+
+// Unhandled findings: filtered by repo and severity, risk before nit before q (others last), then oldest first.
+export function findingRows(findings, { repo = null, severity = null } = {}) {
+  const rank = (f) => { const i = SEVERITY_ORDER.indexOf(f.severity); return i < 0 ? SEVERITY_ORDER.length : i; };
+  return findings
+    .filter((f) => (!repo || f.repo === repo) && (!severity || f.severity === severity))
+    .sort((a, b) => rank(a) - rank(b) || (a.created_at || "").localeCompare(b.created_at || ""));
+}
+
+export function findingCounts(findings) {
+  return { open: findings.filter((f) => f.status === "open").length, planned: findings.filter((f) => f.status === "planned").length };
 }

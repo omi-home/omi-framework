@@ -113,6 +113,15 @@ class Release(unittest.TestCase):
         self.assertFalse((self.root / ".omi" / "squad" / "release-sandbox--api.json").exists())
         self.assertEqual(len(self.downs), 3)   # start, the refused finish, the finish
 
+    def test_start_refused_while_an_item_waits_for_main(self):
+        # Catches: a release cut while an item stopped at findings still waits for main (it left stage review).
+        waiting = self.board.call("add", "task", "W", "--repo", "sandbox/api")["key"]
+        self.board.move_stage(waiting, "waiting")
+        with self.assertRaises(SquadError) as ctx:
+            release.start(self.sq, self.board, "sandbox/api")
+        self.assertIn(waiting, str(ctx.exception))
+        self.assertIn("wait", str(ctx.exception))
+
     def test_slots_stopped_when_suite_fails(self):
         self.suite.stop()
         with mock.patch.object(release, "full_suite", return_value=(False, "FAIL")):

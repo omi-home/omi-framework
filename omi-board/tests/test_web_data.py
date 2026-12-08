@@ -88,6 +88,35 @@ class WebData(unittest.TestCase):
         self.assertIsNone(items[self.t3]["last_run"])
         self.assertIsNone(items[self.t3]["stage_since"])
 
+    def test_stage_before_for_waiting(self):
+        # Catches: a waiting item losing the step it stopped at.
+        for stage in ("gate", "waiting"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        items = self.items()
+        self.assertEqual(items[self.t1]["stage_before"], "gate")
+        self.assertIsNone(items[self.t3]["stage_before"])
+
+    def test_waiting_survives_gate_round_trip(self):
+        # Catches: waiting -> gate -> waiting restarting the timer and naming gate as the stop step.
+        run_cli(self.root, "move", self.t1, "--stage", "waiting")
+        for stage in ("gate", "waiting"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t1) if h["field"] == "stage"]
+        first = [h for h in stages if h["new"] == "waiting"][0]
+        t1 = self.items()[self.t1]
+        self.assertEqual(t1["stage_before"], "review")
+        self.assertEqual(t1["stage_since"], first["at"])
+
+    def test_waiting_merging_round_trip_is_a_new_stop(self):
+        # Catches: a rebase conflict (waiting -> merging -> waiting) keeping the first stop.
+        for stage in ("waiting", "merging", "waiting"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t1) if h["field"] == "stage"]
+        second = [h for h in stages if h["new"] == "waiting"][1]
+        t1 = self.items()[self.t1]
+        self.assertEqual(t1["stage_before"], "merging")
+        self.assertEqual(t1["stage_since"], second["at"])
+
     def test_trail_reworks_agents(self):
         for stage in ("running", "gate", "fixing", "gate", "review", "fixing"):
             run_cli(self.root, "move", self.t1, "--stage", stage)
@@ -109,12 +138,39 @@ class WebData(unittest.TestCase):
         self.assertEqual(snap["events"][0]["new"], newest)
         self.assertEqual(set(snap["events"][0]), {"key", "at", "actor", "field", "old", "new"})
 
+    def test_snapshot_findings_are_unhandled_only(self):
+        for sev in ("risk", "q", "nit"):
+            run_cli(self.root, "finding", "add", "--item", self.t1, "--file", "b.py", "--line", "4",
+                    "--severity", sev, "--text", "t-" + sev)
+        run_cli(self.root, "finding", "plan", "F-2", "--item", self.t3)
+        run_cli(self.root, "finding", "plan", "F-3", "--item", self.t2)
+        run_cli(self.root, "finding", "resolve", "--item", self.t2)
+        run_cli(self.root, "finding", "dismiss", "F-4", "--reason", "no")
+        got = {f["key"]: f for f in snapshot(self.conn)["findings"]}
+        self.assertEqual(set(got), {"F-1", "F-2"})
+        self.assertEqual(got["F-1"]["status"], "open")
+        self.assertEqual(got["F-2"]["status"], "planned")
+        self.assertEqual(got["F-2"]["found_in"], self.t1)
+        self.assertEqual(got["F-2"]["fixed_by"], self.t3)
+        self.assertIsNone(got["F-1"]["fixed_by"])
+        self.assertEqual(set(got["F-1"]), {"key", "status", "severity", "repo", "file", "line_start", "line_end",
+                                           "text", "found_in", "fixed_by", "created_at"})
+
     def test_items_match_cli(self):
         cli = {i["key"]: i for i in run_cli_json(self.root, "list")}
         got = self.items()
         self.assertEqual(set(cli), set(got))
         for key, expected in cli.items():
             self.assertEqual({k: got[key][k] for k in expected}, expected)
+
+    def test_items_carry_level(self):
+        run_cli(self.root, "edit", self.t1, "--level", "low", "--risk", "high")
+        got = self.items()
+        self.assertEqual((got[self.t1]["level"], got[self.t1]["effective_level"]), ("low", "low"))
+        self.assertEqual((got[self.t2]["level"], got[self.t2]["effective_level"]), (None, "medium"))
+        detail = item_detail(self.conn, self.t1)
+        self.assertEqual(detail["effective_level"], "low")
+        self.assertIn("skills", detail["runs"][0])
 
     def test_item_detail(self):
         detail = item_detail(self.conn, self.t1)

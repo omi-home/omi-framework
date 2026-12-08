@@ -278,5 +278,292 @@ class Web(unittest.TestCase):
         self.assertIn("omi-board: no board yet", err)
 
 
+class SettingsApi(unittest.TestCase):
+    """The settings write API: CSRF token, Origin, content type, body size, route table."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+        self.server = web.make_server(self.root, 0)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.origin = f"http://127.0.0.1:{self.port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self._tmp.cleanup()
+
+    def request(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            data = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode("utf-8")
+            conn.request(method, path, body=data, headers=headers or {})
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8")
+            try:
+                return resp.status, json.loads(raw)
+            except ValueError:
+                return resp.status, raw
+        finally:
+            conn.close()
+
+    def csrf(self):
+        status, data = self.request("GET", "/api/settings")
+        self.assertEqual(status, 200)
+        return data["csrf"]
+
+    def write(self, method, path, body, **override):
+        headers = {"X-CSRF-Token": self.csrf(), "Origin": self.origin, "Content-Type": "application/json"}
+        headers.update(override)
+        return self.request(method, path, body, {k: v for k, v in headers.items() if v is not None})
+
+    def accounts(self):
+        conn = sqlite3.connect(self.root / ".omi/board/board.db")
+        try:
+            return [r[0] for r in conn.execute("SELECT name FROM accounts")]
+        finally:
+            conn.close()
+
+    def test_get_has_csrf_and_no_secret(self):
+        # Catches: a page that cannot write (no token) or a token that changes per request.
+        status, data = self.request("GET", "/api/settings")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(len(data["csrf"]), 32)
+        self.assertEqual(data["csrf"], self.csrf())
+        self.assertIn("settings", data)
+        self.assertNotIn("secret", json.dumps(data["accounts"]).replace("secret_hint", "").replace("has_secret", ""))
+
+    def test_add_account_with_secret(self):
+        # Catches: a secret echoed back in the response, or not sealed into the db.
+        status, data = self.write("POST", "/api/settings/account",
+                                  {"name": "sub", "kind": "subscription", "secret": "sk-abc12345"})
+        self.assertEqual(status, 200, data)
+        self.assertNotIn("sk-abc12345", json.dumps(data))
+        self.assertNotIn("csrf", data)
+        account = next(a for a in data["accounts"] if a["name"] == "sub")
+        self.assertTrue(account["has_secret"])
+        self.assertEqual(account["secret_hint"][-4:], "2345")
+        from omi_board import squad_config, store
+        conn = store.open_board(self.root)
+        try:
+            self.assertEqual(squad_config.secret_of(conn, "sub"), "sk-abc12345")
+            self.assertEqual(conn.execute("SELECT actor FROM settings_events LIMIT 1").fetchone()[0], "web")
+        finally:
+            conn.close()
+
+    def test_write_refused_without_token_or_origin(self):
+        # Catches: a cross-site page (CSRF) or a request without the server's token changing settings.
+        body = {"name": "sub", "kind": "subscription"}
+        cases = {"no token": {"X-CSRF-Token": None}, "wrong token": {"X-CSRF-Token": "nope"},
+                 "evil origin": {"Origin": "http://evil.example"}, "no origin": {"Origin": None},
+                 "foreign host": {"Host": "evil.example"}}
+        for label, override in cases.items():
+            status, _ = self.write("POST", "/api/settings/account", body, **override)
+            self.assertEqual(status, 403, label)
+        status, _ = self.write("POST", "/api/settings/account", body, **{"Content-Type": "text/plain"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.accounts(), [])
+        status, _ = self.write("POST", "/api/settings/account", body, Origin=f"http://localhost:{self.port}")
+        self.assertEqual(status, 200)
+
+    def test_delete_pinned_account_names_profile(self):
+        # Catches: a BoardError surfacing as 500 or a dropped connection instead of 400 with the rule.
+        status, data = self.write("POST", "/api/settings/account",
+                                  {"name": "ds", "kind": "api", "protocol": "anthropic-messages",
+                                   "auth_header": "x-api-key"})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("PUT", "/api/settings/account/ds/models", {"add": ["deepseek-chat"]})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("POST", "/api/settings/profile",
+                                  {"name": "cheap", "role": "engineer", "model": "deepseek-chat",
+                                   "effort": "low", "account": "ds"})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("DELETE", "/api/settings/account/ds", None)
+        self.assertEqual(status, 400)
+        self.assertIn("cheap", data["error"])
+        self.assertEqual(self.accounts(), ["ds"])
+
+    def test_models_fast_not_in_list(self):
+        # Catches: a fast model outside the account's list being stored.
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})
+        status, data = self.write("PUT", "/api/settings/account/sub/models", {"fast": "gpt-x"})
+        self.assertEqual(status, 400)
+        self.assertIn("error", data)
+        status, data = self.write("PUT", "/api/settings/account/sub/models", {"fast": "haiku"})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["accounts"][0]["fast_model"], "haiku")
+
+    def test_setting_priority_profile_routes(self):
+        # Catches: a listed route missing from the table.
+        status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
+        self.assertEqual((status, data["settings"]["max_parallel"]), (200, 3), data)
+        for name in ("a", "b"):
+            self.write("POST", "/api/settings/account", {"name": name, "kind": "subscription"})
+        status, data = self.write("PUT", "/api/settings/account/b/priority", {"priority": 1})
+        self.assertEqual([a["name"] for a in data["accounts"]][:2], ["b", "a"], data)
+        status, data = self.write("PUT", "/api/settings/account/b", {"rename": "c", "enabled": False})
+        self.assertEqual(status, 200, data)
+        self.assertIn("c", self.accounts())
+        status, data = self.write("PUT", "/api/settings/profile/engineer", {"effort": "high"})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("POST", "/api/settings/profile", {"name": "spare", "role": "engineer",
+                                                                     "model": "sonnet", "effort": "low"})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("DELETE", "/api/settings/profile/spare", None)
+        self.assertEqual(status, 200, data)
+        self.assertNotIn("spare", [p["name"] for p in data["profiles"]])
+        status, data = self.write("DELETE", "/api/settings/profile/reviewer", None)
+        self.assertEqual(status, 200, data)
+        status, data = self.write("DELETE", "/api/settings/profile/reviewer-low", None)
+        self.assertEqual(status, 200, data)
+        status, data = self.write("DELETE", "/api/settings/profile/reviewer-medium", None)
+        self.assertEqual(status, 400, data)
+        self.assertIn("at least one reviewer", data["error"])
+
+    def test_profile_level_and_position_routes(self):
+        # Catches: the level or the order not settable from the page, or the position route open to CSRF.
+        self.write("DELETE", "/api/settings/profile/engineer-low", None)
+        status, data = self.write("POST", "/api/settings/profile", {"name": "b", "role": "engineer",
+                                                                     "model": "sonnet", "effort": "low",
+                                                                     "level": "low"})
+        self.assertEqual(status, 200, data)
+        status, data = self.write("POST", "/api/settings/profile", {"name": "a", "role": "engineer",
+                                                                     "model": "sonnet", "effort": "low"})
+        status, data = self.write("PUT", "/api/settings/profile/a", {"level": "low"})
+        self.assertEqual(status, 200, data)
+        status, _ = self.write("PUT", "/api/settings/profile/a/position", {"position": 1}, **{"X-CSRF-Token": None})
+        self.assertEqual(status, 403)
+        status, data = self.write("PUT", "/api/settings/profile/a/position", {"position": 1})
+        self.assertEqual(status, 200, data)
+        self.assertEqual([(p["name"], p["position"]) for p in data["profiles"] if p["level"] == "low" and p["role"] == "engineer"],
+                         [("a", 1), ("b", 2)])
+        status, data = self.write("PUT", "/api/settings/profile/a/position", {"position": True})
+        self.assertEqual(status, 400, data)
+
+    def test_items_stay_read_only(self):
+        # Catches: a write method reaching an item route.
+        self.assertEqual(self.write("POST", "/api/item/OMI-1", {})[0], 405)
+        self.assertEqual(self.write("PATCH", "/api/settings/account", {})[0], 405)
+        self.assertEqual(self.write("POST", "/api/settings/nowhere", {})[0], 405)
+
+    def test_body_too_large(self):
+        # Catches: an unbounded body read (memory) on the write path.
+        status, _ = self.write("POST", "/api/settings/account",
+                               {"name": "sub", "kind": "subscription", "pad": "x" * 70 * 1024})
+        self.assertEqual(status, 413)
+        self.assertEqual(self.accounts(), [])
+
+    def test_bad_json_is_400(self):
+        # Catches: a malformed body raising inside the handler.
+        self.assertEqual(self.write("POST", "/api/settings/account", b"{nope")[0], 400)
+        self.assertEqual(self.write("POST", "/api/settings/account", [1])[0], 400)
+        self.assertEqual(self.write("POST", "/api/settings/account", {"name": "x", "kind": "subscription",
+                                                                       "bogus": 1})[0], 400)
+        status, data = self.write("POST", "/api/settings/account", {"name": "x", "kind": "subscription"},
+                                  **{"Content-Length": "abc"})
+        self.assertEqual((status, data), (400, {"error": "bad Content-Length"}))
+        self.assertEqual(self.accounts(), [])
+
+
+    def test_probe_route(self):
+        # Catches: the probe endpoint skipping the write checks, or answering anything but the new show.
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription", "secret": "tok-0000"})
+        status, _ = self.write("POST", "/api/settings/account/sub/probe", {}, **{"X-CSRF-Token": None})
+        self.assertEqual(status, 403)
+        seen = []
+        fake = lambda conn, root, name, actor, now: seen.append((conn.in_transaction, root, name, actor)) or {}
+        with mock.patch.object(web.quota, "probe", side_effect=fake):
+            status, data = self.write("POST", "/api/settings/account/sub/probe", {})
+        self.assertEqual(status, 200, data)
+        self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
+        # Minutes of network must never hold the write lock: no transaction open while it runs.
+        self.assertEqual(seen, [(False, self.root, "sub", "web")])
+        with mock.patch.object(web.quota, "probe", side_effect=web.BoardError("probe request failed: offline")):
+            status, data = self.write("POST", "/api/settings/account/sub/probe", {})
+        self.assertEqual((status, data), (400, {"error": "probe request failed: offline"}))
+
+    def test_fetch_models_route(self):
+        # Catches: the fetch endpoint skipping the write checks, answering the show instead of the names, or eating errors.
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription", "secret": "tok-0000"})
+        status, _ = self.write("POST", "/api/settings/account/sub/fetch-models", {}, **{"X-CSRF-Token": None})
+        self.assertEqual(status, 403)
+        seen = []
+
+        def fake(account, secret):
+            seen.append((account["kind"], secret))
+            return ["claude-a", "claude-b"]
+        with mock.patch.object(web.provider_models, "fetch", side_effect=fake):
+            status, data = self.write("POST", "/api/settings/account/sub/fetch-models", {})
+        self.assertEqual((status, data), (200, {"models": ["claude-a", "claude-b"]}))
+        self.assertEqual(seen, [("subscription", "tok-0000")])
+        with mock.patch.object(web.provider_models, "fetch",
+                               side_effect=web.BoardError("could not fetch models: 401")):
+            status, data = self.write("POST", "/api/settings/account/sub/fetch-models", {})
+        self.assertEqual((status, data), (400, {"error": "could not fetch models: 401"}))
+        status, data = self.write("POST", "/api/settings/account/sub/fetch-models", {"add": ["x"]})
+        self.assertEqual(status, 400)
+
+    def test_wrong_field_types_are_400(self):
+        # Catches: a JSON value of the wrong type reaching squad_config (a list of chars, "false" read as true).
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})
+        cases = [("POST", "/api/settings/account", {"name": 5, "kind": "subscription"}),
+                 ("PUT", "/api/settings/account/sub/models", {"add": "x"}),
+                 ("PUT", "/api/settings/account/sub/models", {"remove": ["sonnet", 3]}),
+                 ("PUT", "/api/settings/account/sub", {"enabled": "false"}),
+                 ("PUT", "/api/settings/setting/max_parallel", {"value": None}),
+                 ("PUT", "/api/settings/setting/max_parallel", {"value": [3]})]
+        for method, path, body in cases:
+            status, data = self.write(method, path, body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("error", data)
+        status, data = self.request("GET", "/api/settings")
+        self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
+        self.assertEqual(data["accounts"][0]["models"], ["sonnet", "opus", "haiku"])
+        self.assertTrue(data["accounts"][0]["enabled"])
+        self.assertEqual(data["settings"]["max_parallel"], 2)
+
+    def test_unexpected_error_is_500_json(self):
+        # Catches: an unforeseen exception dropping the connection or leaking a traceback (with a secret) in the body.
+        boom = RuntimeError("sk-abc12345 traceback detail")
+        err = io.StringIO()
+        with mock.patch.object(web.squad_config, "set_setting", side_effect=boom), mock.patch("sys.stderr", err):
+            status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
+        self.assertEqual((status, data), (500, {"error": "internal error"}))
+        # F-9: a trace for the operator (type and where), never the message (it may hold a secret).
+        self.assertIn("RuntimeError", err.getvalue())
+        self.assertRegex(err.getvalue(), r"\.py:\d+")
+        self.assertNotIn("sk-abc12345", err.getvalue())
+        self.assertEqual(self.request("GET", "/api/settings")[1]["settings"]["max_parallel"], 2)
+
+    def test_code_bug_type_error_is_500(self):
+        # Catches: a TypeError from a bug in squad_config reported as the client's "bad field type" (F-8).
+        err = io.StringIO()
+        with mock.patch.object(web.squad_config, "set_setting", side_effect=TypeError("bug-secret")), \
+                contextlib.redirect_stderr(err):
+            status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
+        self.assertEqual((status, data), (500, {"error": "internal error"}))
+        # The logged line is the board's own (not the stdlib frame that raised), and never the message.
+        self.assertRegex(err.getvalue(), r"TypeError at \S*omi_board[/\\]web\.py:\d+")
+        self.assertNotIn("bug-secret", err.getvalue())
+
+    def test_slash_in_name_refused(self):
+        # Catches: an account or profile the API can never address again (its routes split names on "/").
+        self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})
+        cases = [("POST", "/api/settings/account", {"name": "a/b", "kind": "subscription"}),
+                 ("PUT", "/api/settings/account/sub", {"rename": "a/b"}),
+                 ("POST", "/api/settings/profile", {"name": "p/q", "role": "engineer", "model": "sonnet",
+                                                     "effort": "low"}),
+                 ("PUT", "/api/settings/profile/engineer", {"rename": "p/q"})]
+        for method, path, body in cases:
+            status, data = self.write(method, path, body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("/", data["error"])
+        status, data = self.request("GET", "/api/settings")
+        self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
+        self.assertNotIn("p/q", [p["name"] for p in data["profiles"]])
+
 if __name__ == "__main__":
     unittest.main()

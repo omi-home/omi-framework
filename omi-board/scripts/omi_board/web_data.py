@@ -41,11 +41,18 @@ def _item_extra(conn, row, stage_events) -> dict:
         trail[e["new_value"]] = e["created_at"]
         if e["new_value"] == "fixing":
             reworks[e["old_value"]] = reworks.get(e["old_value"], 0) + 1
+    entry = len(events) - 1   # the event that first entered this wait: skip waiting -> gate -> waiting round trips
+    if data.get("stage") == "waiting":
+        while (entry >= 2 and events[entry - 1]["old_value"] == "waiting" and events[entry - 1]["new_value"] == "gate" and events[entry - 2]["new_value"] == "waiting"
+               and events[entry]["old_value"] == events[entry - 1]["new_value"]):
+            entry -= 2
+    first = events[entry] if events else None
     runs = list_runs(conn, key)
     t = totals(conn, key)
     last = runs[-1] if runs else None
     data.update(
-        stage_since=events[-1]["created_at"] if events else None,
+        stage_since=first["created_at"] if first else None,
+        stage_before=first["old_value"] if first and data.get("stage") == "waiting" else None,
         cost_usd=t["cost_usd"], runs=t["runs"],
         last_run={"slot": last["slot"], "outcome": last["outcome"], "model": last["model"], "at": last["at"]}
         if last else None,
@@ -54,6 +61,13 @@ def _item_extra(conn, row, stage_events) -> dict:
         trail=trail, reworks=reworks,
         agents={"engineer": _agent(runs, "eng-"), "review": _agent(runs, "rev-")})
     return data
+
+
+def _unhandled_findings(conn) -> list[dict]:
+    created = {r["key"]: r["created_at"] for r in conn.execute("SELECT key, created_at FROM findings")}
+    return [{k: f[k] for k in ("key", "status", "severity", "repo", "file", "line_start", "line_end", "text",
+                               "found_in", "fixed_by")} | {"created_at": created[f["key"]]}
+            for f in list_findings(conn) if f["status"] in ("open", "planned")]
 
 
 def snapshot(conn) -> dict:
@@ -75,7 +89,7 @@ def snapshot(conn) -> dict:
         "items": [_item_extra(conn, r, stage_events) for r in list_items(conn)],
         "locks": coordination.locks(conn),
         "queue": coordination.queue_list(conn),
-        "findings": list_findings(conn, status="open"),
+        "findings": _unhandled_findings(conn),
         "documents": documents.list_docs(conn),
         "events": events,
         "totals": {**totals(conn, None), "today_cost_usd": round(today, 6)},

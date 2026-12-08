@@ -1,14 +1,13 @@
-"""Main's workspace: `setup` (role file, skill deny list, squad defaults) and `status` (what runs, what it cost)."""
+"""Main's workspace: `setup` (role file, skill deny list) and `status` (what runs, what it cost)."""
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 from . import docker, runs
 from .board import Board
-from .config import DEFAULTS, PLUGIN_DIR, InfraError, Squad, locate_plugin
+from .config import PLUGIN_DIR, InfraError, Squad, locate_plugin
 from .hub import hub_path
 
 MAIN_DENY = ["omi-skills:execute", "omi-skills:lean", "omi-skills:debug", "omi-skills:backend",
@@ -26,14 +25,9 @@ def _omi_setup(root: Path):
     return module
 
 
-def _write_json(path: Path, data: dict) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def setup(root: Path) -> list[str]:
-    """Idempotent; never overwrites a role file or a squad section that exists. Returns what changed."""
+    """Idempotent; never overwrites a role file. Squad settings live on omi-board (`squad-config`), so it never adds
+    a `squad` section to omi-setting.json. Returns what changed."""
     root = Path(root)
     changed = []
     agents = root / ".claude" / "AGENTS.md"
@@ -49,13 +43,6 @@ def setup(root: Path) -> list[str]:
     if missing:
         _omi_setup(root).apply_isolation(root, missing)
         changed += [f"permissions.deny += Skill({s})" for s in missing]
-    path = root / ".omi" / "omi-setting.json"
-    setting = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"version": 1}
-    if "squad" not in setting:
-        setting["squad"] = DEFAULTS
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _write_json(path, setting)
-        changed.append(".omi/omi-setting.json: squad section added")
     return changed
 
 
@@ -70,13 +57,17 @@ def status(sq: Squad, board: Board) -> dict:
     agent = board.call("agent-run", "list")
     per_item = {}
     for r in agent["runs"]:
-        sums = per_item.setdefault(r["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0})
+        sums = per_item.setdefault(r["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})
         sums["cost_usd"] = round(sums["cost_usd"] + (r["cost_usd"] or 0), 6)
         sums["input_tokens"] += r["input_tokens"] or 0
         sums["output_tokens"] += r["output_tokens"] or 0
+        for name, count in (r.get("skills") or {}).items():
+            sums["skills"][name] = sums["skills"].get(name, 0) + count
+    states = {i["key"]: runs.load_state(sq.root, i["key"]) for i in tasks}
     items = [{"key": i["key"], "status": i["status"], "stage": i["stage"], "assignee": i["assignee"],
-              "attempts": runs.load_state(sq.root, i["key"])["attempts"],
-              **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0})} for i in tasks]
+              "attempts": states[i["key"]]["attempts"], "last_stop": states[i["key"]].get("last_stop"),
+              **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})}
+             for i in tasks]
     try:
         docker.ensure_daemon()
         resources = docker.resources(sq)
@@ -87,9 +78,18 @@ def status(sq: Squad, board: Board) -> dict:
     return {"items": items, "totals": agent["totals"], "docker": resources, "kept": kept}
 
 
+def _stage(item: dict) -> str:
+    if item["stage"] == "waiting":
+        return f"waiting ({item.get('last_stop') or '?'})"
+    return item["stage"] or "-"
+
+
 def status_text(data: dict) -> str:
-    lines = [f"{i['key']:<10} {i['status']:<12} {i['stage'] or '-':<8} {i['assignee'] or '-':<6} "
+    width = max([8] + [len(_stage(i)) for i in data["items"]])
+    lines = [f"{i['key']:<10} {i['status']:<12} {_stage(i):<{width}} {i['assignee'] or '-':<6} "
              f"try {i['attempts']}  in {i['input_tokens']} out {i['output_tokens']}  ${i['cost_usd']}"
+             + ("  skills " + " ".join(f"{name.removeprefix('omi-skills:')}×{count}"
+                                       for name, count in i["skills"].items()) if i["skills"] else "")
              for i in data["items"]] or ["(no task has started)"]
     t = data["totals"]
     lines.append(f"total: {t['runs']} runs, in {t['input_tokens']}, out {t['output_tokens']}, "

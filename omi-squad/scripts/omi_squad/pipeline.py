@@ -1,7 +1,7 @@
 """The run/fix pipeline: dispatch -> gate -> review (high risk) -> merge queue, with fix rounds, until a stop point.
 
 A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts go back to the engineer without
-waking main, until maxAttempts. Whichever process pops an item from the merge queue merges it and leaves the
+waking main, until max_attempts. Whichever process pops an item from the merge queue merges it and leaves the
 result in the item's state.json (`merge_result`) for the process that owns the item.
 """
 import re
@@ -17,6 +17,8 @@ from .config import InfraError, Squad, SquadError, repo_of
 
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
+# stops that park the item; conflict/gate_fail only come from a `merge` of an item main queued from `waiting`
+WAIT_FOR_MAIN = ("findings", "needs_decision", "blocked", "max_attempts", "infra", "conflict", "gate_fail")
 FINDING = re.compile(r"^[-*]?\s*`?(\S+):L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
 # A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
 HEADING = re.compile(r"^\s*#+\s")
@@ -27,7 +29,8 @@ KEEP = ("report.md", "review.md", "summary.md", "state.json")
 @dataclass
 class Stop:
     key: str
-    kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync
+    kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync | quota
+    #               | conflict | gate_fail
     detail: str
 
 
@@ -109,29 +112,38 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     state = runs.load_state(sq.root, key)
     folder = packet.runs_dir(sq.root, key)
     previous = folder / "review.md"
-    again = bool(state["reviewer_session"] and state["reviewed_sha"])
+    # Nothing committed since the last review (`gate` on an item stopped at findings): review the whole diff again.
+    again = bool(state["reviewer_session"] and state["reviewed_sha"] and state["reviewed_sha"] != state["gated_sha"])
     if previous.exists():
         shutil.copy2(previous, folder / "review-previous.md")
         previous.unlink()
-    diff = (f"git diff {state['reviewed_sha']}..HEAD" if again else f"git diff origin/{sq.base_branch}...HEAD")
     logs = sorted(p.name for p in folder.glob("gate-*.log"))
-    lines = [f"# Review request: {key} {item['title']}", "",
-             f"Repository: /ws/{item['repo']} (branch task/{key} checked out)",
-             f"Diff to review: `{diff}`" + (" (changes since your last review)" if again else ""),
-             f"Task packet: /runs/{key}/task.md",
-             "Gate logs (tests already ran; do not re-run them): "
-             + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
-    if again:
-        lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
-                  "in a `## Previous findings` section last in the file, and repeat each still-open one as a "
-                  "finding line outside it: inside that section, only lines restating a previous finding are "
-                  "ignored.", ""]
-    lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
-              "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
-    request = _write(sq, key, "review-request.md", "\n".join(lines) + "\n")
-    stop = _run_reviewer(sq, board, key, request, state["reviewer_session"] if again else None)
+
+    def text(since: bool) -> str:
+        diff = f"git diff {state['reviewed_sha']}..HEAD" if since else f"git diff origin/{sq.base_branch}...HEAD"
+        lines = [f"# Review request: {key} {item['title']}", "",
+                 f"Repository: /ws/{item['repo']} (branch task/{key} checked out)",
+                 f"Diff to review: `{diff}`" + (" (changes since your last review)" if since else ""),
+                 f"Task packet: /runs/{key}/task.md",
+                 "Gate logs (tests already ran; do not re-run them): "
+                 + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
+        if again:
+            lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
+                      "in a `## Previous findings` section last in the file, and repeat each still-open one as a "
+                      "finding line outside it: inside that section, only lines restating a previous finding are "
+                      "ignored.", ""]
+        lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
+                  "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
+        return "\n".join(lines) + "\n"
+    request = _write(sq, key, "review-request.md", text(again))
+    # A re-review that cannot resume its session runs fresh: that reviewer never saw the earlier diff.
+    full = _write(sq, key, "review-request-full.md", text(False)) if again else None
+    stop = _run_reviewer(sq, board, key, request, state["reviewer_session"] if again else None, full=full)
     state = runs.load_state(sq.root, key)
-    state["reviewed_sha"] = state["gated_sha"]
+    if (folder / "review.md").exists():
+        state["reviewed_sha"] = state["gated_sha"]
+    else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
+        state["reviewed_sha"] = state["reviewer_session"] = None
     runs.save_state(sq.root, key, state)
     return stop
 
@@ -150,15 +162,18 @@ def has_findings(text: str, previous: str = "") -> bool:
     return False
 
 
-def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None) -> Stop | None:
-    """Run (or resume) the reviewer on a request file; a Stop when review.md has findings or is missing."""
-    profile = sq.profiles["reviewer"]
-    argv = (claudecode.resume_cmd(session, request, "reviewer") if session
-            else claudecode.build_cmd(request, "reviewer", profile["model"], profile["effort"]))
-    runs.agent_run(sq, board, key, kind="rev", role="reviewer", argv=argv,
-                   meta={"profile": "reviewer", "harness": profile["harness"], "model": profile["model"],
-                         "effort": profile["effort"]}, finish=False)
-    outcome = runs.collect(sq, board, key)
+def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None,
+                  level: str | None = None, full: str | None = None) -> Stop | None:
+    """Run (or resume) a reviewer of `level` (default the item's) on a request file; a Stop when review.md has
+    findings or is missing. A session the picked profile cannot go on with, or one that is gone, runs fresh on
+    `full` (the whole diff's request) when given. A resumed review tries the last reviewer's profile first."""
+    last = (runs.last_run(sq, key, "reviewer") or {}) if session else {}
+    outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", level=level, finish=False,
+                             prefer=last.get("profile"),
+                             fresh=lambda model, effort: claudecode.build_cmd(full or request, "reviewer", model,
+                                                                              effort),
+                             session={"id": session, "message": request, "model": last.get("model")} if session
+                             else None) or runs.collect(sq, board, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
     written = packet.runs_dir(sq.root, key) / "review.md"
@@ -190,7 +205,7 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
         "Every task already passed its gate (tests, scope, omi-check): look for what crosses tasks.", "",
         f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
         "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]) + "\n")
-    return _run_reviewer(sq, board, key, request, None)
+    return _run_reviewer(sq, board, key, request, None, level="high")
 
 
 # ---- merge --------------------------------------------------------------------------------------------------
@@ -216,7 +231,9 @@ def _cleanup(sq: Squad, board: Board, key: str, repo: str) -> None:
 
 
 def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
-    """Rebase on develop, re-gate unless nothing changed, fast-forward develop. Result also goes to state.json."""
+    """Rebase on develop, re-gate unless nothing changed, fast-forward develop. Result also goes to state.json.
+    A conflict or failed re-gate returns Stop `conflict`/`gate_fail`; a pipeline waiting on the item sends it
+    back to the engineer instead (`_merge` reads state.json)."""
     board.move_stage(key, "merging")
     item = board.show(key)
     repo = item["repo"] or ""
@@ -235,7 +252,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
                     f"Fetch, rebase task/{key} on origin/{sq.base_branch}, resolve the conflicts and commit.")
             board.queue("done", key)
             _set_result(sq, key, "conflict", text)
-            return None
+            return Stop(key, "conflict", text)
     finally:
         slots.release(sq, slot)
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
@@ -244,7 +261,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
         if not ok:
             board.queue("done", key)
             _set_result(sq, key, "gate_fail", text)
-            return None
+            return Stop(key, "gate_fail", text)
     slot = slots.claim(sq, board, "gate", key)
     try:
         done = runs.job(sq, slot, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
@@ -264,24 +281,45 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
 
 
 def drain_queue(sq: Squad, board: Board) -> list[Stop]:
+    """Merge every queued key. No pipeline waits on a key main queued from `waiting`: whoever drains it, its
+    non-merged stop (conflict or failed re-gate included, under its own kind, so the next `fix` counts as an
+    attempt) parks it again. Every other key belongs to a `run` that reads its result from state.json.
+    Returns the stops of hand-queued keys and every `merged` one."""
     stops = []
     while (popped := board.queue("next")) is not None:
         key = popped["key"]
+        state = runs.load_state(sq.root, key)
+        # remembered in state.json: after a lost fast-forward race the requeued key comes back at `merging`
+        hand_queued = state.get("hand_queued") or board.show(key)["stage"] == "waiting"
+        if hand_queued and not state.get("hand_queued"):
+            state["hand_queued"] = True
+            runs.save_state(sq.root, key, state)
         try:
             stop = merge_one(sq, board, key)
         except (InfraError, SquadError) as exc:
             board.queue("done", key)   # never leave the queue blocked behind a broken item
             _set_result(sq, key, "infra", str(exc))
             stop = Stop(key, "infra", str(exc))
-        if stop:
+        if stop and stop.kind != "merged" and hand_queued:
+            stop = _stop(sq, board, key, stop)
+        elif stop and hand_queued:
+            _clear_hand_queued(sq, key)
+        if stop and (hand_queued or stop.kind == "merged"):
             stops.append(stop)
     return stops
+
+
+def _clear_hand_queued(sq: Squad, key: str) -> None:
+    state = runs.load_state(sq.root, key)
+    if state.pop("hand_queued", None) is not None:
+        runs.save_state(sq.root, key, state)
 
 
 def _merge(sq: Squad, board: Board, key: str) -> dict:
     """Queue the item, help drain the queue, and wait until the item's merge result appears."""
     state = runs.load_state(sq.root, key)
     state.pop("merge_result", None)
+    state.pop("hand_queued", None)   # a stale flag from a killed `merge`: this run owns the key
     runs.save_state(sq.root, key, state)
     board.queue("add", key)
     while True:
@@ -308,14 +346,36 @@ def fix_round(sq: Squad, board: Board, key: str, message_file: str, count: bool 
             board.finding("release", "--item", key)
             return Stop(key, "max_attempts", f"attempts {state['attempts'] - 1}/{sq.max_attempts}")
     board.move_stage(key, "fixing")
-    return _outcome_stop(key, runs.resume(sq, board, key, message_file))
+    stop = _outcome_stop(key, runs.resume(sq, board, key, message_file))
+    if count and stop and stop.kind == "quota":   # a usage limit is never an attempt
+        state = runs.load_state(sq.root, key)
+        state["attempts"] -= 1
+        runs.save_state(sq.root, key, state)
+    return stop
 
 
-def _stop(sq: Squad, key: str, stop: Stop) -> Stop:
+def _stop(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
+    """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was."""
     state = runs.load_state(sq.root, key)
     state["last_stop"] = stop.kind
+    state.pop("hand_queued", None)   # parked again: a later hand `queue add` sets it anew
+    started = any(packet.runs_dir(sq.root, key).glob("run-*.json"))
+    # an infra stop before any run is freed back to ready by `_safe`: no park, no stale stage_before_wait
+    parks = stop.kind in WAIT_FOR_MAIN and (started or stop.kind != "infra")
+    stage = board.show(key)["stage"] if parks else None
+    if stage and stage != "waiting":   # a stop of a still-waiting item (max_attempts in `fix`) keeps the first
+        state["stage_before_wait"] = stage
     runs.save_state(sq.root, key, state)
+    if stage and stage != "waiting":
+        board.move_stage(key, "waiting")
     return stop
+
+
+def stage_before_wait(sq: Squad, item: dict) -> str | None:
+    """The item's stage, or for a waiting item the stage it stopped at."""
+    if item["stage"] == "waiting":
+        return runs.load_state(sq.root, item["key"]).get("stage_before_wait")
+    return item["stage"]
 
 
 def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile: str | None = None,
@@ -327,11 +387,9 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
         counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
         stop = fix_round(sq, board, key, message_file, count=counted)
     else:
-        item = board.show(key)
-        profile = profile or ("engineer-deep" if item["risk"] == "high" else "engineer")
         stop = _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort))
     if stop:
-        return _stop(sq, key, stop)
+        return _stop(sq, board, key, stop)
     gated = start == "review"
     while True:
         ok, text = (True, "") if gated else gate(sq, board, key)
@@ -339,25 +397,31 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
         if not ok:
             stop = fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "gate-fail"), text))
             if stop:
-                return _stop(sq, key, stop)
+                return _stop(sq, board, key, stop)
             continue
         stop = review(sq, board, key)
         if stop:
-            return _stop(sq, key, stop)
+            return _stop(sq, board, key, stop)
         result = _merge(sq, board, key)
         if result["kind"] in ("merged", "infra"):
-            return _stop(sq, key, Stop(key, result["kind"], result["detail"]))
+            return _stop(sq, board, key, Stop(key, result["kind"], result["detail"]))
         stop = fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "conflict"), result["detail"]))
         if stop:
-            return _stop(sq, key, stop)
+            return _stop(sq, board, key, stop)
+
+
+def _free(board: Board, key: str, stop: Stop) -> Stop:
+    """Release the locks and put the item back to ready/todo, so a later `run` picks it up again."""
+    board.unlock(key)
+    board.move_stage(key, "ready")
+    board.move_status(key, "todo")
+    return stop
 
 
 def _free_unstarted(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
     """A refused/infra stop before any engineer run started (no run file): release locks, back to ready/todo."""
     if not any(packet.runs_dir(sq.root, key).glob("run-*.json")):
-        board.unlock(key)
-        board.move_stage(key, "ready")
-        board.move_status(key, "todo")
+        _free(board, key, stop)
     return stop
 
 
@@ -365,19 +429,37 @@ def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
     try:
         stop = pipeline(sq, board, key, **opts)
     except InfraError as exc:
-        return _free_unstarted(sq, board, key, Stop(key, "infra", str(exc)))
+        stop = Stop(key, "infra", str(exc))
+        if any(packet.runs_dir(sq.root, key).glob("run-*.json")):   # started work waits for main, like an infra Stop
+            try:
+                return _stop(sq, board, key, stop)
+            except InfraError:   # the board itself is down or busy: report the stop, unparked
+                return stop
+        return _free_unstarted(sq, board, key, stop)
     except SquadError as exc:
         return _free_unstarted(sq, board, key, Stop(key, "refused", str(exc)))
     if stop.kind in ("infra", "refused"):
         return _free_unstarted(sq, board, key, stop)
+    if stop.kind == "quota":   # every subscription resting: back to ready even mid-pipeline, `run` again later
+        return _free(board, key, stop)
     return stop
 
 
-def run(sq: Squad, board: Board, keys: list[str], **opts) -> list[Stop]:
-    """One pipeline per key in parallel; returns when every one has stopped. Then sync and down if idle."""
+def run(sq: Squad, board: Board, keys: list[str], on_stop=None, **opts) -> list[Stop]:
+    """One pipeline per key in parallel; returns when every one has stopped. Then sync and down if idle.
+    `on_stop(stop)` is called from the task's thread the moment it stops, one call at a time."""
     docker.up(sq)
     stops: dict[str, Stop] = {}
-    threads = [threading.Thread(target=lambda k=k: stops.__setitem__(k, _safe(sq, board, k, opts))) for k in keys]
+    lock = threading.Lock()
+
+    def work(key):
+        stop = _safe(sq, board, key, opts)
+        with lock:
+            stops[key] = stop
+            if on_stop:
+                on_stop(stop)
+
+    threads = [threading.Thread(target=work, args=(k,)) for k in keys]
     for t in threads:
         t.start()
     for t in threads:
@@ -415,7 +497,8 @@ def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
 
 
 def _waits_for_main(sq: Squad, item: dict) -> bool:
-    """Blocked, or stopped at review findings: not running, but its sessions must survive."""
-    if item["status"] == "blocked":
+    """Blocked, or parked at `waiting` (stage review + findings in state written before that stage): not running,
+    but its sessions must survive."""
+    if item["status"] == "blocked" or item["stage"] == "waiting":
         return True
     return item["stage"] == "review" and runs.load_state(sq.root, item["key"]).get("last_stop") == "findings"

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -79,6 +79,12 @@ test("flowSteps blocked and interrupted", () => {
   assert.equal(i[1].interrupted, true);
 });
 
+test("flowSteps waiting item fails at the step it stopped", () => {
+  const w = flowSteps(it("A", { status: "blocked", stage: "waiting", stage_before: "gate" }), 0);
+  assert.equal(w[2].state, "fail");
+  assert.equal(w[1].state, "done");
+});
+
 test("reworkSummary", () => {
   const r = reworkSummary(it("A", { reworks: { review: 1, gate: 1 } }));
   assert.equal(r.total, 2);
@@ -94,4 +100,43 @@ test("modelLabel", () => {
   assert.equal(modelLabel("claude-haiku-5-5-20261001[1m]"), "Haiku 5.5");
   assert.equal(modelLabel("opus"), "Opus");
   assert.equal(modelLabel("gpt-4o"), "gpt-4o");
+});
+
+test("containerDone", () => {
+  const f = it("F", { kind: "feature" });
+  const t = (k, status, o = {}) => it(k, { parent: "F", status, ...o });
+  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "done")]), true);
+  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "todo")]), false);
+  assert.equal(containerDone({ ...f, status: "done" }, [{ ...f, status: "done" }]), true);
+  assert.equal(containerDone(f, [f]), false);
+  const e = it("E", { kind: "epic" }), fr = { ...f, parent: "E" };
+  assert.equal(containerDone(e, [e, fr, t("A", "done"), t("B", "todo")]), false);
+  assert.equal(containerDone(e, [e, fr, t("A", "done")]), true);
+});
+
+const fd = (key, o = {}) => ({ key, status: "open", severity: "nit", repo: "r", file: "a.py", line_start: 1, line_end: null,
+  text: key, found_in: null, fixed_by: null, created_at: "2026-01-01T00:00:00Z", ...o });
+
+test("findingRows orders risk, nit, q, unknown last; oldest first; filters", () => {
+  const all = [fd("F-1", { severity: "q" }), fd("F-2", { severity: "nit", created_at: "2026-01-03T00:00:00Z" }),
+    fd("F-3", { severity: "risk", repo: "s" }), fd("F-4", { severity: "nit" }), fd("F-5", { severity: "zzz" }),
+    fd("F-6", { severity: "bug" })];
+  assert.deepEqual(findingRows(all).map((f) => f.key), ["F-3", "F-4", "F-2", "F-1", "F-5", "F-6"]);
+  assert.deepEqual(findingRows(all, { repo: "r" }).map((f) => f.key).slice(0, 2), ["F-4", "F-2"]);
+  assert.deepEqual(findingRows(all, { severity: "risk" }).map((f) => f.key), ["F-3"]);
+});
+
+test("findingCounts", () => {
+  assert.deepEqual(findingCounts([fd("A"), fd("B", { status: "planned" }), fd("C")]), { open: 2, planned: 1 });
+  assert.deepEqual(findingCounts([]), { open: 0, planned: 0 });
+});
+
+test("isWaiting and the waiting pill", () => {
+  assert.equal(isWaiting(it("A", { stage: "waiting", status: "in_review" })), true);
+  assert.equal(isWaiting(it("B", { stage: "merging" })), false);
+  assert.equal(isWaiting(it("C")), false);
+  const now = Date.parse("2026-12-07T10:30:00Z");
+  assert.equal(waitingLabel(it("A", { stage: "waiting", stage_since: "2026-12-07T10:00:00Z" }), now), "waiting for main · 30m");
+  assert.equal(waitingLabel(it("A", { stage: "waiting" }), now), "waiting for main");
+  assert.equal(agentRows([it("A", { stage: "waiting", status: "in_review" })]).length, 0);
 });

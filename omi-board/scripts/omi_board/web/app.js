@@ -1,9 +1,10 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import { render as markdown } from "./markdown.js";
 import {
-  ACTIVE_STAGES, COLUMNS, agentRows, columns, diffSnapshots, elapsed, filterItems, flowSteps,
-  modelLabel, money, pipelineItems, reworkSummary,
+  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, filterItems, findingCounts, findingRows, flowSteps,
+  isWaiting, modelLabel, money, pipelineItems, reworkSummary, waitingLabel,
 } from "./board.js";
+import { showSettings } from "./settings.js";
 
 const ICON = {
   epic: '<svg class="i" viewBox="0 0 24 24"><path d="m3 20 6.5-11 4 6.5 2.5-4 5 8.5z"/><path d="M9.5 9V3l4 2-4 2"/></svg>',
@@ -20,6 +21,7 @@ const ICON = {
   close: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   hier: '<svg class="i" viewBox="0 0 24 24"><path d="M4 5h8M8 12h12M8 19h12M4 5v14"/></svg>',
   doc: '<svg class="i" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
+  gear: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
   kanban: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>',
 };
 const STEP_ICON = {
@@ -47,7 +49,8 @@ const costOf = (x) => x.cost_usd || 0;
 
 let snap = null;
 let flash = new Set();
-const collapsed = new Set();
+const choice = new Map(); // key -> collapsed, set by the chevron; unset keys follow done state
+const shown = new Map(); // key -> collapsed as last rendered
 let openKey = null;
 let docOpen = false;
 const NO_EPIC = "~no-epic";
@@ -55,15 +58,18 @@ const NO_EPIC = "~no-epic";
 // ---------- state in location.hash ----------
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  const view = ["hierarchy", "docs"].includes(p.get("view")) ? p.get("view") : "kanban";
+  const view = ["hierarchy", "docs", "findings", "settings"].includes(p.get("view")) ? p.get("view") : "kanban";
   return { view, doc: p.get("doc") || null, ver: p.get("ver") || null, diff: p.get("diff") === "1",
-    dkind: p.get("dkind") || null, dstatus: p.get("dstatus") || null, milestone: p.get("milestone") || null,
+    dkind: p.get("dkind") || null, dstatus: p.get("dstatus") || null, frepo: p.get("frepo") || null, fsev: p.get("fsev") || null, milestone: p.get("milestone") || null,
     repo: p.get("repo") || null, kind: p.get("kind") || null, text: p.get("q") || "" };
 }
 function writeHash(s) {
   const p = new URLSearchParams();
   if (s.view !== "kanban") p.set("view", s.view);
   for (const [k, v] of [["milestone", s.milestone], ["repo", s.repo], ["kind", s.kind], ["q", s.text]]) if (v) p.set(k, v);
+  if (s.view === "findings") {
+    for (const [k, v] of [["frepo", s.frepo], ["fsev", s.fsev]]) if (v) p.set(k, v);
+  }
   if (s.view === "docs") {
     for (const [k, v] of [["doc", s.doc], ["ver", s.ver], ["dkind", s.dkind], ["dstatus", s.dstatus]]) if (v) p.set(k, v);
     if (s.diff) p.set("diff", "1");
@@ -82,7 +88,10 @@ function setState(patch) {
 const kindIcon = (k) => `<span class="kind ${k}" title="${esc(k)}">${ICON[k] || ICON.task}</span>`;
 const tag = (k) => `<span class="ktag ${esc(k)}">${esc(KIND_TAG[k] || k)}</span>`;
 const titled = (x) => `${tag(x.kind)}${esc(x.title)}`;
-function pill(x) {
+function pill(x, since = x.stage_since) {
+  if (isWaiting(x)) {
+    return `<span class="pill s-waiting"><span class="d"></span>${waitingLabel({ ...x, stage_since: null })}${since ? ` · <span data-since="${esc(since)}">${clock(since)}</span>` : ""}</span>`;
+  }
   const label = STATUS_LABEL[x.status] + (x.stage && x.stage !== "done" && x.stage !== "ready" ? " · " + x.stage : "");
   return `<span class="pill s-${x.status} ${ACTIVE_STAGES.includes(x.stage) ? "active" : ""}"><span class="d"></span>${esc(label)}</span>`;
 }
@@ -97,6 +106,8 @@ function chrome() {
       <a class="tab" data-view="kanban" href="#">${ICON.kanban}Kanban <kbd>1</kbd></a>
       <a class="tab" data-view="hierarchy" href="#view=hierarchy">${ICON.hier}Hierarchy <kbd>2</kbd></a>
       <a class="tab" data-view="docs" href="#view=docs">${ICON.doc}Docs <kbd>3</kbd></a>
+      <a class="tab" data-view="settings" href="#view=settings">${ICON.gear}Settings <kbd>4</kbd></a>
+      <a class="tab" data-view="findings" href="#view=findings">${ICON.flag}Findings <kbd>5</kbd> <span class="badge" id="findings-count"></span></a>
     </nav>
     <div class="filters">
       <select class="filter" id="f-milestone" aria-label="Milestone"></select>
@@ -173,6 +184,7 @@ function renderStrip() {
         <div class="t">${titled(x)}</div>${parent ? `<div class="faint" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(parent.title)}</div>` : ""}</div>
       ${flow(x)}</div>`;
   }).join("");
+  const waiting = tasks.filter(isWaiting).map((x) => `<span class="chip"><b class="mono">${esc(x.key)}</b> ${pill(x)}</span>`).join("");
   const rows = agentRows(tasks);
   const slots = [...new Set(["eng-1", "eng-2", "rev-1", "gate", ...rows.map((r) => r.agent)])];
   const agents = slots.map((a) => {
@@ -189,6 +201,7 @@ function renderStrip() {
       <span class="faint">queue ${q.length ? q.map(esc).join(", ") : "—"}</span>
       <span class="faint">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</span>
       <span class="progress mini"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span></div>
+      ${waiting ? `<div class="waiting">${waiting}</div>` : ""}
       ${pipes ? `<div class="pipelist">${pipes}</div>` : '<div class="idle">Squad is idle</div>'}</div>`;
 }
 
@@ -230,17 +243,19 @@ function renderHierarchy(items) {
     <span>${c.risk === "high" ? '<span class="badge high">high</span>' : '<span class="faint">low</span>'}</span>
     <span>${c.assignee && live(c) ? `<span class="chip-slot">${esc(c.assignee)}</span>` : ""}</span>
     <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
+  const fold = (k, done) => { const v = choice.has(k) ? choice.get(k) : done(); shown.set(k, v); return v; };
   const container = (f, depth) => {
     const under = leavesUnder(f.key, kids), n = under.filter((c) => c.status === "done").length;
     const pct = under.length ? (100 * n) / under.length : 0;
-    let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${collapsed.has(f.key) ? "collapsed" : ""}" data-key="${esc(f.key)}">
+    const folded = fold(f.key, () => containerDone(f, items));
+    let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${folded ? "collapsed" : ""}" data-key="${esc(f.key)}">
       <button class="chev" data-toggle="${esc(f.key)}" aria-label="Collapse">${ICON.chev}</button>
       <span class="mono muted">${esc(f.key)}</span>
       <span class="title">${kindIcon(f.kind)}<span class="t">${titled(f)}</span></span>
       <span class="progress"><span class="bar">${bar(pct)}</span><span class="txt">${n}/${under.length}</span></span>
       <span></span><span></span><span class="muted">${f.milestone ? `${ICON.flag} ${esc(f.milestone)}` : ""}</span>
       <span class="num">${money(under.reduce((a, c) => a + costOf(c), 0))}</span></div>`;
-    if (!collapsed.has(f.key)) for (const c of kids.get(f.key) || []) html += node(c, depth + 1);
+    if (!folded) for (const c of kids.get(f.key) || []) html += node(c, depth + 1);
     return html;
   };
   const node = (x, depth) => (isLeaf(x) ? leaf(x, depth) : container(x, depth));
@@ -248,7 +263,7 @@ function renderHierarchy(items) {
   for (const e of roots.filter((x) => x.kind === "epic")) rows += node(e, 0);
   const rest = roots.filter((x) => x.kind !== "epic");
   if (rest.length) {
-    const open = !collapsed.has(NO_EPIC);
+    const open = !fold(NO_EPIC, () => rest.every((x) => isLeaf(x) ? x.status === "done" : containerDone(x, items)));
     rows += `<div class="hrow group ${open ? "" : "collapsed"}"><button class="chev" data-toggle="${NO_EPIC}" aria-label="Collapse">${ICON.chev}</button>
       <span></span><span class="title"><span class="t">No epic</span></span><span class="faint">${rest.length} items</span></div>`;
     if (open) for (const x of rest) rows += node(x, 1);
@@ -294,6 +309,26 @@ function renderDocs() {
   $("#content").innerHTML = `<div class="dtools">${sel("d-kind", "All kinds", DOC_KIND, state.dkind)}${sel("d-status", "All statuses", DOC_STATUS, state.dstatus)}</div>
     <div class="dtable"><div class="drow head"><span>Kind</span><span>Title</span><span>Status</span><span>Changed</span><span>Versions</span><span>Updated</span></div>
     ${rows || '<div class="empty">No documents. Run <span class="mono">doc sync</span>.</div>'}</div>`;
+}
+const SEVERITIES = ["risk", "nit", "q"];
+function renderFindings() {
+  const all = snap.findings || [];
+  const rows = findingRows(all, { repo: state.frepo, severity: state.fsev });
+  const sel = (id, all, values, cur) => `<select class="filter" id="${id}" aria-label="${all}"><option value="">${all}</option>${
+    values.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+  const repos = [...new Set(all.map((f) => f.repo).filter(Boolean))].sort();
+  const itemLink = (k) => (k ? `<span class="mono link" data-key="${esc(k)}" tabindex="0">${esc(k)}</span>` : '<span class="faint">—</span>');
+  const loc = (f) => `${f.repo ? f.repo + "/" : ""}${f.file}:L${f.line_start}${f.line_end ? "-" + f.line_end : ""}`;
+  const body = rows.map((f) => `<div class="hrow frow">
+    <span class="mono">${esc(f.key)}</span>
+    <span><span class="badge ${f.severity === "risk" ? "high" : ""}">${esc(f.severity)}</span></span>
+    <span>${esc(f.status)}</span>
+    <span class="mono loc">${esc(loc(f))}</span>
+    <span class="ftext">${esc(f.text)}</span>
+    <span>${itemLink(f.found_in)}</span><span>${itemLink(f.fixed_by)}</span></div>`).join("");
+  $("#content").innerHTML = `<div class="dtools">${sel("fnd-repo", "All repos", repos, state.frepo)}${sel("fnd-sev", "All severities", SEVERITIES, state.fsev)}</div>
+    <div class="htable"><div class="hrow frow head"><span>Key</span><span>Severity</span><span>Status</span><span>Location</span><span>Text</span><span>Found in</span><span>Planned in</span></div>
+    ${body || '<div class="empty">No unhandled findings</div>'}</div>`;
 }
 function diffHtml(text) {
   if (!text) return '<div class="faint">No differences.</div>';
@@ -371,7 +406,7 @@ async function refreshPanel() {
     <header><div class="k">${kindIcon(d.kind)}<span class="mono">${esc(d.key)}</span>${d.parent ? `<span class="faint">in ${esc(d.parent)}</span>` : ""}
       <button class="close" id="close" aria-label="Close">${ICON.close}</button></div>
       <h3>${titled(d)}</h3>
-      <div class="tags">${pill(d)}${d.risk === "high" ? '<span class="badge high">high risk</span>' : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
+      <div class="tags">${pill(d, item.stage_since)}${d.risk === "high" ? '<span class="badge high">high risk</span>' : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
     <div class="scroll">
       <section><dl class="kv">${kv("Milestone", esc(d.milestone || "—"))}${kv("Repo", `<span class="mono">${esc(d.repo || "—")}</span>`)}
         ${kv("In stage for", `<span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since) || "—"}</span>`)}${kv("Cost", money(d.totals?.cost_usd))}
@@ -390,7 +425,10 @@ async function refreshPanel() {
 function render() {
   if (!snap) return;
   const reduce = reduceMotion();
-  document.body.classList.toggle("v-docs", state.view === "docs");
+  document.body.classList.toggle("v-docs", state.view === "docs" || state.view === "findings" || state.view === "settings");
+  document.body.classList.toggle("v-settings", state.view === "settings");
+  const n = findingCounts(snap.findings || []).open;
+  $("#findings-count").textContent = n || "";
   const items = filterItems(snap.items, state);
   const prevCards = [...document.querySelectorAll("#content .card[data-key]")];
   const before = new Map([...document.querySelectorAll("#content [data-key]")].map((el) => [el.dataset.key, el.getBoundingClientRect()]));
@@ -405,7 +443,7 @@ function render() {
   $("#project").textContent = snap.project ? `/ ${snap.project}` : "";
   for (const t of document.querySelectorAll(".tab")) (t.dataset.view === state.view ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current"));
   fillFilters(snap.items);
-  ({ kanban: renderKanban, hierarchy: renderHierarchy, docs: renderDocs })[state.view](items);
+  ({ kanban: renderKanban, hierarchy: renderHierarchy, docs: renderDocs, findings: renderFindings, settings: () => showSettings($("#content"), false) })[state.view](items);
   if (state.view === "docs") { if (state.doc) refreshDoc(); else if (docOpen) closePanel(); }
   else if (docOpen) closePanel();
   renderStrip();
@@ -436,6 +474,7 @@ function onBoard(next) {
   const fresh = known ? next.events.filter((e) => !known.has(`${e.key}|${e.at}|${e.field}|${e.new}`)).length : 0;
   snap = next;
   render();
+  if (state.view === "settings") showSettings($("#content"), true);
   renderEvents(fresh);
   if (openKey) refreshPanel();
 }
@@ -470,6 +509,8 @@ $("#q").addEventListener("input", (e) => setState({ text: e.target.value }));
 document.addEventListener("change", (e) => {
   if (e.target.id === "d-kind") setState({ dkind: e.target.value || null });
   else if (e.target.id === "d-status") setState({ dstatus: e.target.value || null });
+  else if (e.target.id === "fnd-repo") setState({ frepo: e.target.value || null });
+  else if (e.target.id === "fnd-sev") setState({ fsev: e.target.value || null });
   else if (e.target.id === "d-ver") setState({ ver: e.target.value || null });
   else if (e.target.id === "d-diff") setState({ diff: e.target.checked });
 });
@@ -485,7 +526,7 @@ document.addEventListener("click", (e) => {
   if (t) {
     e.stopPropagation();
     const k = t.dataset.toggle;
-    collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k);
+    choice.set(k, !shown.get(k));
     return render();
   }
   if (e.target.closest("#close") || e.target.id === "scrim") return closePanel();
@@ -502,6 +543,8 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "1") setState({ view: "kanban" });
   else if (e.key === "2") setState({ view: "hierarchy" });
   else if (e.key === "3") setState({ view: "docs" });
+  else if (e.key === "4") setState({ view: "settings" });
+  else if (e.key === "5") setState({ view: "findings" });
   else if (e.key === "Enter" && e.target.dataset?.doc) setState({ doc: e.target.dataset.doc, ver: null, diff: false });
   else if (e.key === "Enter" && e.target.dataset?.key) openPanel(e.target.dataset.key);
 });

@@ -35,9 +35,9 @@ def design_paths(item: dict) -> list[str]:
 
 
 def _design_feature(path: str) -> PurePosixPath:
-    """docs/design/<feature>/<screen>.html -> docs/design/<feature>."""
+    """docs/design/<feature> or docs/design/<feature>/<screen>.html -> docs/design/<feature>."""
     parts = PurePosixPath(path).parts
-    if len(parts) < 4 or parts[:2] != ("docs", "design"):
+    if len(parts) < 3 or parts[:2] != ("docs", "design"):
         raise SquadError(f"design path '{path}' is not under docs/design/<feature>/")
     return PurePosixPath(*parts[:3])
 

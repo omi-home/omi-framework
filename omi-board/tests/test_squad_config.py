@@ -1,0 +1,380 @@
+"""omi_board.squad_config: defaults, account and profile rules, secrets kept out of show/history, pick."""
+import json
+import tempfile
+import unittest
+
+from helpers import make_root
+from omi_board import squad_config as sc
+from omi_board.agent_runs import start_run
+from omi_board.items import add_item
+from omi_board.store import BoardError, open_board, transaction
+
+NOW = "2026-12-07T10:00:00Z"
+PAST = "2026-12-07T09:00:00Z"
+LATER = "2026-12-07T12:00:00Z"
+LATEST = "2026-12-07T15:00:00Z"
+LATER_STORED = "2026-12-07T12:00:00.000Z"   # the board stamp format
+SECRET = "sk-abc12345"
+
+
+class SquadConfig(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.conn = open_board(make_root(self._tmp.name))
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def do(self, fn, *args, **kwargs):
+        with transaction(self.conn):
+            return fn(self.conn, *args, **kwargs)
+
+    def sub(self, name, **kwargs):
+        return self.do(sc.add_account, name, "subscription", "t", secret=f"tok-{name}-0000", **kwargs)
+
+    def test_fresh_show_is_defaults(self):
+        shown = sc.show(self.conn, NOW)
+        self.assertEqual(shown["settings"], sc.DEFAULTS)
+        self.assertEqual(sorted(shown["profiles"], key=lambda p: p["name"]),
+                         sorted(sc.DEFAULT_PROFILES, key=lambda p: p["name"]))
+        self.assertEqual(shown["accounts"], [])
+        self.assertEqual(shown["history"], [])
+        self.assertEqual([(p["name"], p["model"], p["effort"], p["level"], p["position"]) for p in shown["profiles"]],
+                         [("engineer-deep", "opus", "high", "high", 1), ("reviewer", "opus", "high", "high", 1),
+                          ("engineer", "sonnet", "medium", "medium", 1),
+                          ("reviewer-medium", "sonnet", "medium", "medium", 1),
+                          ("engineer-low", "sonnet", "low", "low", 1), ("reviewer-low", "sonnet", "low", "low", 1)])
+
+    def test_upgraded_board_without_profiles_gets_low_defaults(self):
+        # Catches: a board upgraded to the migration with no profile rows missing a low engineer or reviewer.
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM profiles").fetchone()[0], 0)
+        self.do(sc.add_profile, "p", "engineer", "haiku", "low", "t")
+        low = {(p["role"], p["name"]) for p in sc.show(self.conn, NOW)["profiles"] if p["level"] == "low"}
+        self.assertEqual(low, {("engineer", "engineer-low"), ("reviewer", "reviewer-low")})
+
+    def test_settings_rules(self):
+        self.do(sc.set_setting, "max_parallel", "3", "t")
+        self.do(sc.set_setting, "quota_threshold", 80, "t")
+        self.assertEqual(sc.show(self.conn, NOW)["settings"]["max_parallel"], 3)
+        self.assertEqual(sc.show(self.conn, NOW)["settings"]["quota_threshold"], 80)
+        for key, value in (("runner", "local"), ("max_parallel", "0"), ("max_attempts", "1.5"),
+                           ("quota_threshold", "101"), ("quota_threshold", "0"), ("colour", "red"),
+                           ("max_parallel", "²")):
+            with self.assertRaises(BoardError, msg=(key, value)):
+                self.do(sc.set_setting, key, value, "t")
+
+    def test_secret_never_in_show_or_history(self):
+        account = self.do(sc.add_account, "A", "subscription", "t", secret=SECRET)
+        self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")
+        blob = json.dumps([account, sc.show(self.conn, NOW)])
+        events = json.dumps([tuple(r) for r in self.conn.execute("SELECT * FROM settings_events")])
+        for text in (blob, events):
+            self.assertNotIn(SECRET, text); self.assertNotIn("sk-xyz98765", text)
+        shown = sc.show(self.conn, NOW)["accounts"][0]
+        self.assertEqual((shown["secret_hint"], shown["has_secret"]), ("…8765", True))
+        self.assertEqual(shown["models"], list(sc.SUBSCRIPTION_MODELS))
+        self.assertEqual(shown["priority"], 1)
+        self.assertIn(("secret", None, "changed"),
+                      [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
+        self.assertEqual(sc.secret_of(self.conn, "A"), "sk-xyz98765")
+
+    def test_secret_change_and_clear_logged(self):
+        # Catches: clearing or replacing a secret leaving no history row.
+        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET)
+        self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")
+        self.do(sc.edit_account, "A", "t", secret=None)
+        rows = [tuple(r) for r in self.conn.execute(
+            "SELECT old_value, new_value FROM settings_events WHERE field='secret' ORDER BY id")]
+        self.assertEqual(rows, [(None, "changed"), ("changed", "changed"), ("changed", None)])
+        self.assertFalse(sc.show(self.conn, NOW)["accounts"][0]["has_secret"])
+
+    def test_api_account_rules(self):
+        with self.assertRaisesRegex(BoardError, "base_url"):
+            self.do(sc.add_account, "oa", "api", "t", protocol="openai-chat", secret=SECRET)
+        with self.assertRaisesRegex(BoardError, "protocol"):
+            self.do(sc.add_account, "np", "api", "t", base_url="https://x", secret=SECRET)
+        with self.assertRaisesRegex(BoardError, "auth_header"):
+            self.do(sc.add_account, "ah", "api", "t", protocol="openai-chat", auth_header="x-api-key",
+                    base_url="https://x")
+        with self.assertRaisesRegex(BoardError, "priority"):
+            self.do(sc.add_account, "pr", "api", "t", protocol="google", base_url="https://x", priority=1)
+        with self.assertRaisesRegex(BoardError, "subscription"):
+            self.do(sc.add_account, "sb", "subscription", "t", base_url="https://x")
+        anthropic = self.do(sc.add_account, "anth", "api", "t", protocol="anthropic-messages",
+                            auth_header="x-api-key", secret=SECRET)
+        self.assertEqual((anthropic["base_url"], anthropic["priority"], anthropic["models"]), (None, None, []))
+        deepseek = self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages",
+                           base_url="https://api.deepseek.com/anthropic")
+        self.assertEqual(deepseek["auth_header"], "bearer")
+
+    def test_profile_pin_rules(self):
+        self.do(sc.add_account, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
+                models=["gpt-x"])
+        with self.assertRaisesRegex(BoardError, "openai-chat"):
+            self.do(sc.add_profile, "p", "engineer", "gpt-x", "high", "t", account="oa")
+        self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d",
+                secret=SECRET, models=["deepseek-chat"])
+        with self.assertRaisesRegex(BoardError, "opus"):
+            self.do(sc.add_profile, "p", "engineer", "opus", "high", "t", account="ds")
+        self.do(sc.add_profile, "p", "engineer", "deepseek-chat", "high", "t", account="ds")
+        names = [p["name"] for p in sc.show(self.conn, NOW)["profiles"]]
+        self.assertEqual(sorted(names), ["engineer", "engineer-deep", "engineer-low", "p", "reviewer", "reviewer-low",
+                                       "reviewer-medium"])
+
+    def test_unpinned_model_on_every_subscription(self):
+        self.sub("A")
+        with self.assertRaisesRegex(BoardError, "A"):
+            self.do(sc.add_profile, "x", "engineer", "claude-opus-5-5", "high", "t")
+        with self.assertRaisesRegex(BoardError, "engineer"):
+            self.do(sc.set_models, "A", "t", remove=["sonnet"])
+
+    def test_set_models_fast(self):
+        self.sub("A")
+        with self.assertRaisesRegex(BoardError, "x"):
+            self.do(sc.set_models, "A", "t", fast="x")
+        self.do(sc.set_models, "A", "t", add=["claude-haiku-4-5"], fast="claude-haiku-4-5")
+        self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["fast_model"], "claude-haiku-4-5")
+        self.do(sc.set_models, "A", "t", remove=["claude-haiku-4-5"])
+        shown = sc.show(self.conn, NOW)["accounts"][0]
+        self.assertEqual((shown["fast_model"], shown["models"]), (None, list(sc.SUBSCRIPTION_MODELS)))
+
+    def test_remove_pinned_account_refused(self):
+        self.sub("A")
+        self.do(sc.add_profile, "pinned", "engineer", "opus", "high", "t", account="A")
+        with self.assertRaisesRegex(BoardError, "pinned"):
+            self.do(sc.remove_account, "A", "t")
+        self.do(sc.edit_profile, "pinned", "t", account=None)
+        self.do(sc.remove_account, "A", "t")
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM account_models").fetchone()[0], 0)
+
+    def test_required_names_free(self):
+        # Catches: profile names still locked, or omi-squad left without any engineer or reviewer profile.
+        self.do(sc.edit_profile, "engineer", "t", rename="cheap")
+        self.do(sc.remove_profile, "engineer-deep", "t")
+        self.do(sc.remove_profile, "reviewer", "t")
+        self.do(sc.remove_profile, "engineer-low", "t")
+        self.do(sc.remove_profile, "reviewer-low", "t")
+        with self.assertRaisesRegex(BoardError, "^omi-squad needs at least one reviewer profile$"):
+            self.do(sc.remove_profile, "reviewer-medium", "t")
+        with self.assertRaisesRegex(BoardError, "^omi-squad needs at least one engineer profile$"):
+            self.do(sc.edit_profile, "cheap", "t", role="reviewer")
+        self.assertEqual(sorted(p["name"] for p in sc.show(self.conn, NOW)["profiles"]), ["cheap", "reviewer-medium"])
+
+    def api(self, name, price_in=None, price_out=None, model="m"):
+        prices = {k: v for k, v in (("input", price_in), ("output", price_out)) if v is not None}
+        return self.do(sc.add_account, name, "api", "t", protocol="anthropic-messages", base_url="https://x",
+                       secret=SECRET, prices=prices, models=[model])
+
+    def group(self, role="engineer", level="medium"):
+        return [p["name"] for p in sc.show(self.conn, NOW)["profiles"] if (p["role"], p["level"]) == (role, level)]
+
+    def test_default_position_api_by_price(self):
+        # Catches: a new profile placed by insertion order, so an expensive API account is tried before a cheaper
+        # one or before the subscription.
+        self.api("dear", 1, 2); self.api("cheap", 0.27, 1.1); self.api("unknown")
+        self.do(sc.add_profile, "p-unknown", "engineer", "m", "low", "t", account="unknown")
+        self.do(sc.add_profile, "p-dear", "engineer", "m", "low", "t", account="dear")
+        self.do(sc.add_profile, "p-cheap", "engineer", "m", "low", "t", account="cheap")
+        self.do(sc.add_profile, "sub2", "engineer", "sonnet", "low", "t")
+        self.assertEqual(self.group(), ["engineer", "sub2", "p-cheap", "p-dear", "p-unknown"])
+        self.assertEqual([p["position"] for p in sc.show(self.conn, NOW)["profiles"] if p["level"] == "medium"
+                          and p["role"] == "engineer"], [1, 2, 3, 4, 5])
+        self.do(sc.add_profile, "lowp", "engineer", "m", "low", "t", account="dear", level="low")
+        self.assertEqual(self.group(level="low"), ["engineer-low", "lowp"])
+        self.do(sc.edit_profile, "p-dear", "t", level="low")   # joins low at its default place
+        self.assertEqual(self.group(level="low"), ["engineer-low", "lowp", "p-dear"])
+        self.assertEqual(self.group(), ["engineer", "sub2", "p-cheap", "p-unknown"])
+        self.assertEqual([p["position"] for p in sc.show(self.conn, NOW)["profiles"] if p["level"] == "medium"
+                          and p["role"] == "engineer"], [1, 2, 3, 4])
+
+    def test_move_profile(self):
+        # Catches: a move that leaves two profiles on one position or is not in the history.
+        for name in ("b", "c"):
+            self.do(sc.add_profile, name, "engineer", "sonnet", "low", "t")
+        self.assertEqual(self.group(), ["engineer", "b", "c"])
+        self.do(sc.move_profile, "c", 1, "t")
+        self.assertEqual(self.group(), ["c", "engineer", "b"])
+        self.assertEqual([p["position"] for p in sc.show(self.conn, NOW)["profiles"] if p["level"] == "medium"
+                          and p["role"] == "engineer"], [1, 2, 3])
+        self.assertIn(("c", "position", "3", "1"), [(h["name"], h["field"], h["old"], h["new"])
+                                                     for h in sc.show(self.conn, NOW)["history"]])
+        self.do(sc.move_profile, "c", 9, "t")
+        self.assertEqual(self.group(), ["engineer", "b", "c"])
+        for bad in (0, "x", True):
+            with self.assertRaisesRegex(BoardError, "position"):
+                self.do(sc.move_profile, "c", bad, "t")
+
+    def test_profile_level_checked(self):
+        with self.assertRaisesRegex(BoardError, "level 'huge' must be low, medium or high"):
+            self.do(sc.add_profile, "x", "engineer", "sonnet", "low", "t", level="huge")
+
+    def test_pick_for_walks_positions(self):
+        # Catches: a pinned profile whose account is off stopping the level instead of the next profile running.
+        self.sub("A"); self.sub("off")
+        self.do(sc.add_profile, "first", "engineer", "opus", "high", "t", account="off")
+        self.do(sc.move_profile, "first", 1, "t")
+        self.do(sc.edit_account, "off", "t", enabled=False)
+        picked = sc.pick_for(self.conn, "engineer", "medium", NOW)
+        self.assertEqual((picked["profile"], picked["account"], picked["level"], picked["model"]),
+                         ("engineer", "A", "medium", "sonnet"))
+        reviewer = sc.pick_for(self.conn, "reviewer", "high", NOW)
+        self.assertEqual((reviewer["profile"], reviewer["level"]), ("reviewer", "high"))
+
+    def test_pick_for_none_is_quota(self):
+        # Catches: no profile of the level running without a quota stop that says why for each profile.
+        self.sub("A"); self.sub("off"); self.api("nosecret"); self.api("rest")
+        self.do(sc.edit_account, "nosecret", "t", secret=None)
+        self.do(sc.add_profile, "p-off", "engineer", "opus", "low", "t", account="off", level="low")
+        self.do(sc.add_profile, "p-nosecret", "engineer", "m", "low", "t", account="nosecret", level="low")
+        self.do(sc.add_profile, "p-rest", "engineer", "m", "low", "t", account="rest", level="low")
+        self.do(sc.add_profile, "p-sub", "engineer", "sonnet", "low", "t", level="low")
+        self.do(sc.edit_account, "off", "t", enabled=False)
+        self.do(sc.rest_account, "rest", LATER, "limit", "t")
+        self.do(sc.rest_account, "A", LATER, "limit", "t")
+        with self.assertRaises(BoardError) as caught:
+            sc.pick_for(self.conn, "engineer", "low", NOW)
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level low can run; engineer-low: no subscription ready"
+                         "; p-off: account off"
+                         "; p-sub: no subscription ready; p-nosecret: no secret"
+                         f"; p-rest: resting until {LATER_STORED}")
+        with self.assertRaisesRegex(BoardError, "^quota: no reviewer profile of level low can run; reviewer-low: no subscription ready$"):
+            sc.pick_for(self.conn, "reviewer", "low", NOW)
+        with self.assertRaisesRegex(BoardError, "level"):
+            sc.pick_for(self.conn, "engineer", "huge", NOW)
+
+    def test_pick_for_threshold(self):
+        # Catches: a pinned subscription over the threshold used while another profile of the level is below it.
+        self.sub("A"); self.sub("B")
+        self.do(sc.add_profile, "pinned", "engineer", "sonnet", "low", "t", account="A")
+        self.do(sc.move_profile, "pinned", 1, "t")
+        picked = sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.95})
+        self.assertEqual((picked["profile"], picked["account"]), ("engineer", "B"))
+        picked = sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.95, "B": 0.97})
+        self.assertEqual((picked["profile"], picked["account"]), ("pinned", "A"))   # none below: first that can run
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.5})["profile"], "pinned")
+
+    def test_old_draft_board_gets_levels(self):
+        # Catches: a dev board that applied an earlier draft of migration 4 failing to open, or its profiles
+        # left without a level or position.
+        from unittest import mock
+        from omi_board import schema
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        root = make_root(tmp.name)
+        draft = schema.MIGRATIONS[3].replace("    level TEXT NOT NULL CHECK (level IN ('low','medium','high')),\n", "")
+        draft = draft.replace("    position INTEGER NOT NULL,\n", "")
+        self.assertNotEqual(draft, schema.MIGRATIONS[3])
+        with mock.patch.object(schema, "MIGRATIONS", [*schema.MIGRATIONS[:3], draft]), \
+                mock.patch.object(schema, "_LATE_COLUMNS", []):
+            conn = open_board(root)
+            for name, role in (("engineer", "engineer"), ("engineer-deep", "engineer"), ("reviewer", "reviewer"),
+                               ("mine", "engineer")):
+                conn.execute("INSERT INTO profiles(name, role, harness, model, effort) VALUES (?,?,?,?,?)",
+                             (name, role, "claudecode", "sonnet", "low"))
+            conn.close()
+        conn = open_board(root)
+        self.addCleanup(conn.close)
+        self.assertEqual([(p["name"], p["level"], p["position"]) for p in sc.show(conn, NOW)["profiles"]],
+                         [("engineer-deep", "high", 1), ("reviewer", "high", 1), ("engineer", "medium", 1),
+                          ("mine", "medium", 2)])
+
+    def test_account_rename_moves_run_history(self):
+        # Catches: runs of a renamed account left under a name no account has any more.
+        self.sub("A"); self.sub("C")
+        key = self.do(add_item, "OMI", "task", "t")
+        for account in ("A", "A", "C"):
+            self.do(start_run, key, account=account)
+        self.do(sc.edit_account, "A", "t", rename="B")
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT account FROM agent_runs ORDER BY id")],
+                         ["B", "B", "C"])
+
+    def test_secret_cleaned_and_header_safe(self):
+        # Catches: a BOM or CRLF from a Windows pipe stored in the secret, or a secret no HTTP header can carry.
+        self.do(sc.add_account, "A", "subscription", "t", secret="\ufefftok\r\n")
+        self.assertEqual(sc.secret_of(self.conn, "A"), "tok")
+        for write in (lambda: sc.add_account(self.conn, "B", "subscription", "t", secret="tok\u2028x"),
+                      lambda: sc.edit_account(self.conn, "A", "t", secret="tok\u2028x")):
+            with self.assertRaisesRegex(BoardError, "^secret has a character that cannot go in an HTTP header$"):
+                with transaction(self.conn):
+                    write()
+        self.assertEqual(sc.secret_of(self.conn, "A"), "tok")
+
+    def test_pinned_disabled_is_quota(self):
+        # Catches: a turned-off pinned account stopping omi-squad as an error instead of a quota stop.
+        self.sub("A")
+        self.do(sc.add_profile, "pinned", "engineer", "opus", "high", "t", account="A")
+        self.do(sc.edit_account, "A", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "^quota: account 'A' pinned by profile pinned is turned off$"):
+            sc.pick(self.conn, "pinned", NOW)
+        self.do(sc.edit_account, "A", "t", enabled=True, secret=None)
+        with self.assertRaisesRegex(BoardError, "^account 'A' pinned by profile pinned has no secret$"):
+            sc.pick(self.conn, "pinned", NOW)
+
+    def test_move_account_renumbers(self):
+        for name in ("A", "B", "C"):
+            self.sub(name)
+        with self.assertRaisesRegex(BoardError, "priority"):   # isdigit() but not int(): no ValueError
+            self.do(sc.move_account, "C", "²", "t")
+        self.do(sc.move_account, "C", 1, "t")
+        self.assertEqual([(a["name"], a["priority"]) for a in sc.show(self.conn, NOW)["accounts"]],
+                         [("C", 1), ("A", 2), ("B", 3)])
+
+    def test_pick_order_and_resting(self):
+        self.sub("A"); self.sub("B")
+        self.assertEqual(sc.pick(self.conn, "engineer", NOW)["account"], "A")
+        self.do(sc.rest_account, "A", LATER, "limit", "t")
+        self.assertEqual(sc.pick(self.conn, "engineer", NOW)["account"], "B")
+        self.do(sc.rest_account, "A", PAST, "limit", "t")
+        picked = sc.pick(self.conn, "engineer", NOW)
+        self.assertEqual(picked["account"], "A")
+        self.assertEqual({k: picked[k] for k in ("profile", "role", "harness", "model", "effort", "kind")},
+                         {"profile": "engineer", "role": "engineer", "harness": "claudecode", "model": "sonnet",
+                          "effort": "medium", "kind": "subscription"})
+        self.do(sc.rest_account, "A", LATEST, "limit", "t")
+        self.do(sc.rest_account, "B", LATER, "limit", "t")
+        with self.assertRaisesRegex(BoardError, f"quota: every subscription resting until {LATER_STORED}"):
+            sc.pick(self.conn, "engineer", NOW)
+
+    def test_rest_until_normalised(self):
+        # Catches: "+00:00" or fractional-second times compared as text against a "Z" now giving the wrong order.
+        self.sub("A"); self.sub("B")
+        self.do(sc.rest_account, "A", "2026-12-07T14:00:00+02:00", "limit", "t")   # 12:00 UTC
+        self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["resting_until"], LATER_STORED)
+        self.do(sc.rest_account, "A", "2026-12-07T10:00:00.500Z", "limit", "t")
+        self.assertEqual(sc.pick(self.conn, "engineer", "2026-12-07T10:00:00Z")["account"], "B")   # still resting
+        self.assertEqual(sc.pick(self.conn, "engineer", "2026-12-07T10:00:00.600+00:00")["account"], "A")
+        for bad in ("2026-12-07T12:00:00", "tomorrow"):
+            with self.assertRaisesRegex(BoardError, "time"):
+                self.do(sc.rest_account, "A", bad, "limit", "t")
+        self.do(sc.rest_account, "A", None, None, "t")   # clears
+        self.assertIsNone(sc.show(self.conn, NOW)["accounts"][0]["resting_until"])
+
+    def test_pick_threshold(self):
+        self.sub("A"); self.sub("B")
+        self.assertEqual(sc.pick(self.conn, "engineer", NOW, {"A": 0.95})["account"], "B")
+        self.assertEqual(sc.pick(self.conn, "engineer", NOW, {"A": 0.95, "B": 0.97})["account"], "A")
+        self.do(sc.set_setting, "quota_threshold", 100, "t")
+        self.assertEqual(sc.pick(self.conn, "engineer", NOW, {"A": 1.0})["account"], "A")
+
+    def test_pick_without_accounts_is_quota(self):
+        with self.assertRaisesRegex(BoardError, "^quota:"):
+            sc.pick(self.conn, "engineer", NOW)
+
+    def test_pinned_api_only_by_its_profile(self):
+        self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d",
+                secret=SECRET, models=["deepseek-chat"], )
+        self.do(sc.set_models, "ds", "t", fast="deepseek-chat")
+        self.do(sc.add_profile, "cheap", "engineer", "deepseek-chat", "high", "t", account="ds")
+        with self.assertRaisesRegex(BoardError, "^quota:"):
+            sc.pick(self.conn, "engineer", NOW)
+        picked = sc.pick(self.conn, "cheap", NOW)
+        self.assertEqual((picked["account"], picked["protocol"], picked["auth_header"], picked["base_url"],
+                          picked["fast_model"]), ("ds", "anthropic-messages", "bearer", "https://d", "deepseek-chat"))
+        self.do(sc.rest_account, "ds", LATER, "limit", "t")
+        with self.assertRaisesRegex(BoardError, f"quota: ds resting until {LATER_STORED}"):
+            sc.pick(self.conn, "cheap", NOW)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,9 +8,11 @@ import os
 import re
 import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, coordination, documents, findings, items, milestones, plan_import, store, web
+from . import agent_runs, coordination, documents, findings, items, milestones, plan_import, provider_models, quota, store, web
+from . import squad_config as sc
 from .store import BoardError, RootError
 
 NONE_WORDS = ("none", "")
@@ -39,8 +41,9 @@ def _port(value):
 def _table(rows: list[dict]) -> str:
     if not rows:
         return "(no items)"
-    cols = ("key", "status", "stage", "kind", "title")
-    cells = [[str((items.tagged(r["kind"], r[c]) if c == "title" else r[c]) or "-") for c in cols] for r in rows]
+    cols = ("key", "status", "stage", "level", "kind", "title")
+    shown = {"title": lambda r: items.tagged(r["kind"], r["title"]), "level": lambda r: r["effective_level"]}
+    cells = [[str((shown[c](r) if c in shown else r[c]) or "-") for c in cols] for r in rows]
     widths = [max(len(c.upper()), *(len(row[i]) for row in cells)) for i, c in enumerate(cols)]
     lines = ["  ".join(c.upper().ljust(w) for c, w in zip(cols, widths)).rstrip()]
     lines += ["  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in cells]
@@ -74,7 +77,8 @@ def _cmd_add(args, conn, root):
         raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; "
                          f"see `template {args.kind}` for the sections")
     key = items.add_item(conn, store.id_prefix(root), args.kind, args.title, body=body,
-                         priority=args.priority, risk=args.risk, repo=args.repo, parent=args.parent, actor=args.actor)
+                         priority=args.priority, risk=args.risk, level=args.level,
+                         repo=args.repo, parent=args.parent, actor=args.actor)
     return {"key": key}, key
 
 
@@ -98,7 +102,7 @@ def _cmd_list(args, conn, root):
 def _cmd_edit(args, conn, root):
     fields = {name: getattr(args, name) for name in ("title", "body", "priority", "estimate")
               if getattr(args, name) is not None}
-    fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "repo", "parent", "milestone")
+    fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "level", "repo", "parent", "milestone")
                    if getattr(args, name) is not None})
     return _changed(args.key, items.set_fields(conn, args.key, args.actor, **fields))
 
@@ -208,8 +212,10 @@ def _cmd_agent_run(args, conn, root):
         if not args.key:
             raise BoardError(f"agent-run {args.action} needs an item key")
         fields = {column: getattr(args, column) for column in agent_runs.COLUMNS
-                  if column not in ("harness_session", "cost_usd") and getattr(args, column) is not None}
+                  if column not in ("harness_session", "cost_usd", "skills") and getattr(args, column) is not None}
         fields.update({c: v for c, v in (("harness_session", args.session), ("cost_usd", args.cost)) if v is not None})
+        if args.skills is not None:
+            fields["skills"] = agent_runs.skills_json(args.skills)
         if args.action == "start":
             run_id = agent_runs.start_run(conn, args.key, **fields)
             return {"key": args.key, "run": run_id}, f"{args.key}: run {run_id} started"
@@ -330,6 +336,238 @@ def _cmd_doc_supersede(args, conn, root):
     return data, f"{data['path']}: superseded by {data['superseded_by']}"
 
 
+# ---- squad-config ---------------------------------------------------------------------------------------------
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _stdin_secret(value):
+    """`--secret -` reads the secret from stdin; any other value would leak it through argv, so it is refused
+    without echoing it."""
+    if value is None:
+        return None
+    if value != "-":
+        raise BoardError("--secret takes only '-' (read from stdin): a secret on the command line leaks")
+    secret = sc.clean_secret(sys.stdin.read())
+    if secret is None:
+        raise BoardError("--secret -: stdin was empty")
+    return secret
+
+
+def _account_line(a):
+    where = f"priority {a['priority']}" if a["kind"] == "subscription" else f"{a['protocol']} {a['base_url'] or '-'}"
+    state = ("enabled" if a["enabled"] else "disabled") + (f", resting until {a['resting_until']}"
+                                                           if a["resting_until"] else "")
+    return (f"{a['name']}  {a['kind']}  {where}  secret {a['secret_hint'] or '-'}  {state}  "
+            f"models {', '.join(a['models']) or '-'}" + (f" (fast {a['fast_model']})" if a["fast_model"] else ""))
+
+
+def _profile_line(p):
+    return (f"{p['name']}  {p['role']}  {p['level']} #{p['position']}  {p['harness']}  {p['model']}  {p['effort']}  "
+            f"account {p['account'] or '-'}")
+
+
+def _account_out(a):
+    return a, _account_line(a)
+
+
+def _prices(args) -> dict:
+    return {key: getattr(args, f"price_{key}") for key in ("input", "output", "cache_read", "cache_write")
+            if getattr(args, f"price_{key}") is not None}
+
+
+def _cmd_sc_show(args, conn, root):
+    data = sc.show(conn, _now())
+    lines = [f"{k}: {v}" for k, v in data["settings"].items()]
+    lines += ["accounts:", *(f"  {_account_line(a)}" for a in data["accounts"])]
+    lines += ["profiles:", *(f"  {_profile_line(p)}" for p in data["profiles"])]
+    return data, "\n".join(lines)
+
+
+def _cmd_sc_set(args, conn, root):
+    sc.set_setting(conn, args.key, args.value, args.actor)
+    value = sc.show(conn, _now())["settings"][args.key]
+    return {"key": args.key, "value": value}, f"{args.key}: {value}"
+
+
+def _cmd_sc_account_add(args, conn, root):
+    return _account_out(sc.add_account(conn, args.name, args.kind, args.actor, protocol=args.protocol,
+                                       auth_header=args.auth_header, base_url=args.base_url,
+                                       secret=_stdin_secret(args.secret), prices=_prices(args)))
+
+
+def _cmd_sc_account_edit(args, conn, root):
+    fields = {k: getattr(args, k) for k in ("protocol", "auth_header", "base_url", "rename")
+              if getattr(args, k) is not None}
+    if args.secret is not None:
+        fields["secret"] = _stdin_secret(args.secret)
+    if args.enabled is not None:
+        fields["enabled"] = args.enabled
+    if prices := _prices(args):
+        fields["prices"] = prices
+    return _account_out(sc.edit_account(conn, args.name, args.actor, **fields))
+
+
+def _cmd_sc_account_remove(args, conn, root):
+    sc.remove_account(conn, args.name, args.actor)
+    return {"name": args.name, "removed": True}, f"{args.name}: removed"
+
+
+def _cmd_sc_account_move(args, conn, root):
+    sc.move_account(conn, args.name, args.priority, args.actor)
+    return _cmd_sc_account_list(args, conn, root)
+
+
+def _cmd_sc_account_list(args, conn, root):
+    data = sc.show(conn, _now())["accounts"]
+    return data, "\n".join(_account_line(a) for a in data) or "(no accounts)"
+
+
+def _cmd_sc_account_secret(args, conn, root):
+    secret = sc.secret_of(conn, args.name)
+    return {"secret": secret}, secret
+
+
+def _cmd_sc_account_rest(args, conn, root):
+    sc.rest_account(conn, args.name, _nullable(args.until), _nullable(args.error), args.actor)
+    a = next(a for a in sc.show(conn, _now())["accounts"] if a["name"] == args.name)
+    return a, _account_line(a)
+
+
+def _cmd_sc_account_usage(args, conn, root):
+    if args.event != "-":
+        raise BoardError("--event takes only '-' (read the stream-json lines from stdin)")
+    data = quota.record(conn, args.name, sys.stdin.read(), args.actor, _now())
+    return data, f"{args.name}: " + (f"limited until {data['resets_at']}" if data["limited"] else "not limited")
+
+
+def _usage_text(name, usage) -> str:
+    def window(w):
+        s = usage[w]
+        return f"{w} " + ("unknown" if s is None else f"{round(s['utilization'] * 100)}% resets {s['resets_at']}")
+    return f"{name}: {window('five_hour')}, {window('seven_day')}"
+
+
+def _cmd_sc_account_probe(args, conn, root):
+    """Runs outside the CLI transaction (see _run): the probe waits on the network."""
+    data = quota.probe(conn, root, args.name, args.actor, _now())
+    return data, f"{_usage_text(args.name, data['usage'])} (via {data['source']})"
+
+
+def _cmd_sc_account_models(args, conn, root):
+    """With --fetch it runs outside the CLI transaction (see _run): the fetch waits on the network."""
+    if args.fetch:
+        if args.add or args.remove or args.fast is not None or args.no_fast:
+            raise BoardError("--fetch only lists the provider's models: save them with --add in a second call")
+        names = provider_models.for_account(conn, args.name)
+        return {"models": names}, "\n".join(names) or "(no models)"
+    fast = sc.KEEP if args.fast is None and not args.no_fast else args.fast
+    return _account_out(sc.set_models(conn, args.name, args.actor, add=args.add, remove=args.remove, fast=fast))
+
+
+def _cmd_sc_profile_add(args, conn, root):
+    p = sc.add_profile(conn, args.name, args.role, args.model, args.effort, args.actor, harness=args.harness,
+                       account=None if args.no_account else _nullable(args.account), level=args.level)
+    return p, _profile_line(p)
+
+
+def _cmd_sc_profile_edit(args, conn, root):
+    fields = {k: getattr(args, k) for k in ("role", "model", "effort", "harness", "account", "rename", "level")
+              if getattr(args, k) is not None}
+    if "account" in fields:
+        fields["account"] = _nullable(fields["account"])   # `--account none` unpins, like --no-account
+    if args.no_account:
+        fields["account"] = None
+    p = sc.edit_profile(conn, args.name, args.actor, **fields)
+    return p, _profile_line(p)
+
+
+def _cmd_sc_profile_remove(args, conn, root):
+    sc.remove_profile(conn, args.name, args.actor)
+    return {"name": args.name, "removed": True}, f"{args.name}: removed"
+
+
+def _cmd_sc_profile_move(args, conn, root):
+    sc.move_profile(conn, args.name, args.position, args.actor)
+    return _cmd_sc_profile_list(args, conn, root)
+
+
+def _cmd_sc_profile_list(args, conn, root):
+    data = sc.show(conn, _now())["profiles"]
+    return data, "\n".join(_profile_line(p) for p in data)
+
+
+def _cmd_sc_pick(args, conn, root):
+    """`pick <profile>` (a forced profile) or `pick --role R --level L` (the first profile of a level that can run)."""
+    by_level = args.role is not None or args.level is not None
+    if (args.profile is not None) == by_level or (by_level and (args.role is None or args.level is None)):
+        raise BoardError("pick takes a profile name, or --role and --level")
+    now = _now()
+    usage = quota.threshold_usage(conn, now)
+    data = (sc.pick(conn, args.profile, now, threshold_usage=usage) if args.profile is not None
+            else sc.pick_for(conn, args.role, args.level, now, threshold_usage=usage))
+    return data, f"{data['profile']}: {data['account']} ({data['kind']}) {data['model']} {data['effort']}"
+
+
+_IMPORT_SETTINGS = {"runner": "runner", "baseBranch": "base_branch", "maxParallel": "max_parallel",
+                    "maxAttempts": "max_attempts"}
+
+
+def _cmd_sc_import_setting(args, conn, root):
+    """One-time move of omi-setting.json `squad` onto the board. The file is rewritten last, inside the board
+    transaction, so a failed write rolls the board back too."""
+    path = Path(root) / ".omi" / "omi-setting.json"
+    if not path.is_file():
+        return {"imported": False}, "no .omi/omi-setting.json: nothing to import"
+    raw = path.read_bytes()
+    try:
+        setting = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise BoardError(f".omi/omi-setting.json: {exc}") from None
+    if not isinstance(setting, dict) or "squad" not in setting:
+        return {"imported": False}, "no squad section in .omi/omi-setting.json: nothing to import"
+    squad = setting["squad"]
+    profiles = squad.get("profiles") or {} if isinstance(squad, dict) else None
+    if not isinstance(profiles, dict) or not all(isinstance(p, dict) for p in profiles.values()):
+        raise BoardError(".omi/omi-setting.json: squad.profiles must map names to objects")
+    current = sc.show(conn, _now())
+    by_name = lambda profiles: sorted(profiles, key=lambda p: p["name"])   # noqa: E731
+    if (current["accounts"] or current["settings"] != sc.DEFAULTS
+            or by_name(current["profiles"]) != by_name(sc.DEFAULT_PROFILES)):
+        raise BoardError("the board already holds squad config: import-setting only fills an empty one;"
+                         " edit it with squad-config instead")
+    for file_key, key in _IMPORT_SETTINGS.items():
+        if file_key in squad:
+            sc.set_setting(conn, key, squad[file_key], args.actor)
+    defaults = [p["name"] for p in sc.DEFAULT_PROFILES]
+    for name, p in profiles.items():
+        fields = {"role": p.get("role"), "model": p.get("model"), "effort": p.get("effort"),
+                  "harness": p.get("harness") or "claudecode"}
+        if name in defaults:   # keeps its default level; a default the file leaves out stays as it is
+            sc.edit_profile(conn, name, args.actor, **fields)
+        else:
+            sc.add_profile(conn, name, fields.pop("role"), fields.pop("model"), fields.pop("effort"), args.actor,
+                           **fields)
+    # Models the file's profiles use join the defaults, so every imported (unpinned) profile stays valid.
+    models = list(sc.SUBSCRIPTION_MODELS)
+    models += [m for m in dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()) if m not in models]
+    account = sc.add_account(conn, "default", "subscription", args.actor,
+                             secret=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), models=models)
+    rest = {k: v for k, v in setting.items() if k != "squad"}
+    try:
+        path.with_name(path.name + ".bak").write_bytes(raw)
+        path.write_bytes((json.dumps(rest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    except OSError as exc:
+        raise BoardError(f"cannot write {path}: {exc.strerror}") from None
+    data = {"imported": True, "settings": sc.show(conn, _now())["settings"],
+            "profiles": [p["name"] for p in sc.show(conn, _now())["profiles"]],
+            "account": account["name"], "has_secret": account["has_secret"]}
+    text = (f"imported squad settings and profiles {', '.join(data['profiles'])}; account default "
+            f"({'with' if account['has_secret'] else 'without'} a secret); backup omi-setting.json.bak")
+    return data, text
+
+
 # ---- parser -----------------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -356,7 +594,8 @@ def build_parser() -> argparse.ArgumentParser:
     body = p.add_mutually_exclusive_group()
     body.add_argument("--body", help="must hold the kind's required `## ` sections; none given = the template")
     body.add_argument("--body-file", help="read the body from this file")
-    p.add_argument("--priority", default="p2"); p.add_argument("--risk"); p.add_argument("--repo"); p.add_argument("--parent")
+    p.add_argument("--priority", default="p2"); p.add_argument("--risk"); p.add_argument("--level")
+    p.add_argument("--repo"); p.add_argument("--parent")
 
     command("template", _cmd_template, "print the body template of a kind").add_argument("kind")
 
@@ -366,9 +605,9 @@ def build_parser() -> argparse.ArgumentParser:
     for flag in ("status", "stage", "kind", "assignee", "milestone", "label", "repo"):
         p.add_argument(f"--{flag}")
 
-    p = command("edit", _cmd_edit, "change item fields ('none' clears risk, repo, parent, milestone)")
+    p = command("edit", _cmd_edit, "change item fields ('none' clears risk, level, repo, parent, milestone)")
     p.add_argument("key")
-    for flag in ("title", "body", "priority", "risk", "estimate", "repo", "parent", "milestone"):
+    for flag in ("title", "body", "priority", "risk", "level", "estimate", "repo", "parent", "milestone"):
         p.add_argument(f"--{flag}")
 
     p = command("move", _cmd_move, "set status or stage (stage also sets its status)")
@@ -406,12 +645,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("agent-run", _cmd_agent_run, "agent-run start|add <KEY> [--run <id>] [--slot ... --outcome], list [<KEY>]")
     p.add_argument("action", choices=("start", "add", "list")); p.add_argument("key", nargs="?")
-    for flag in ("slot", "profile", "harness", "model", "effort", "session", "outcome"):
+    for flag in ("slot", "profile", "harness", "model", "effort", "session", "outcome", "account"):
         p.add_argument(f"--{flag}")
     for flag in ("input-tokens", "output-tokens", "cache-read-tokens", "cache-creation-tokens", "duration-ms"):
         p.add_argument(f"--{flag}", type=int)
     p.add_argument("--cost", type=float, help="USD")
     p.add_argument("--run", dest="run_id", type=int, help="add: update this run (from start) instead of inserting")
+    p.add_argument("--skills", help='JSON object of skill name -> count, e.g. \'{"omi-skills:execute": 1}\'')
 
     finding = sub.add_parser("finding", help="findings that do not block a merge")
     fsub = finding.add_subparsers(dest="finding_action", required=True)
@@ -456,6 +696,84 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path"); p.add_argument("--by", default="user")
     p = doc_command("supersede", _cmd_doc_supersede, "mark OLD superseded by another document")
     p.add_argument("old"); p.add_argument("--by", required=True)
+
+    squad = sub.add_parser("squad-config", help="omi-squad settings, accounts and profiles (secrets by stdin)")
+    ssub = squad.add_subparsers(dest="squad_action", required=True)
+
+    def leaf(subparsers, name, run, help_text):
+        sp = subparsers.add_parser(name, parents=[common], help=help_text)
+        sp.set_defaults(run=run)
+        return sp
+
+    leaf(ssub, "show", _cmd_sc_show, "settings, accounts (secret hints only) and profiles")
+    p = leaf(ssub, "set", _cmd_sc_set, f"set one of {', '.join(sc.DEFAULTS)}")
+    p.add_argument("key"); p.add_argument("value")
+
+    account = ssub.add_parser("account", help="subscription and api accounts")
+    asub = account.add_subparsers(dest="account_action", required=True)
+
+    def account_fields(ap, edit):
+        ap.add_argument("name")
+        if not edit:
+            ap.add_argument("--kind", required=True, choices=sc.KINDS)
+        ap.add_argument("--protocol"); ap.add_argument("--auth-header"); ap.add_argument("--base-url")
+        ap.add_argument("--secret", help="only '-': read the secret from stdin")
+        for price in ("input", "output", "cache-read", "cache-write"):
+            ap.add_argument(f"--price-{price}", type=float, help="USD per million tokens")
+
+    account_fields(leaf(asub, "add", _cmd_sc_account_add, "add an account"), edit=False)
+    p = leaf(asub, "edit", _cmd_sc_account_edit, "change an account")
+    account_fields(p, edit=True)
+    p.add_argument("--rename")
+    state = p.add_mutually_exclusive_group()
+    state.add_argument("--enable", dest="enabled", action="store_const", const=True)
+    state.add_argument("--disable", dest="enabled", action="store_const", const=False)
+    leaf(asub, "remove", _cmd_sc_account_remove, "remove an account").add_argument("name")
+    p = leaf(asub, "move", _cmd_sc_account_move, "set a subscription's priority (1 = tried first)")
+    p.add_argument("name"); p.add_argument("priority")
+    leaf(asub, "list", _cmd_sc_account_list, "list accounts")
+    leaf(asub, "secret", _cmd_sc_account_secret, "print an account's secret").add_argument("name")
+    p = leaf(asub, "rest", _cmd_sc_account_rest, "mark an account resting until a time ('none' clears)")
+    p.add_argument("name"); p.add_argument("--until", required=True); p.add_argument("--error", required=True)
+    p = leaf(asub, "usage", _cmd_sc_account_usage, "record the rate_limit_event lines of a run (stdin)")
+    p.add_argument("name"); p.add_argument("--event", required=True, help="only '-': stream-json lines on stdin")
+    leaf(asub, "probe", _cmd_sc_account_probe,
+         "refresh a subscription's quota (usage endpoint, else a 1-token messages call)").add_argument("name")
+    p = leaf(asub, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
+    p.add_argument("name")
+    p.add_argument("--add", action="append", default=[]); p.add_argument("--remove", action="append", default=[])
+    p.add_argument("--fetch", action="store_true", help="print the provider's model names (saves nothing)")
+    fast = p.add_mutually_exclusive_group()
+    fast.add_argument("--fast"); fast.add_argument("--no-fast", action="store_true")
+
+    profile = ssub.add_parser("profile", help="agent profiles: role, harness, model, effort, pinned account")
+    psub = profile.add_subparsers(dest="profile_action", required=True)
+
+    def profile_fields(pp, edit):
+        pp.add_argument("name")
+        for flag in ("role", "model", "effort"):
+            pp.add_argument(f"--{flag}", required=not edit)
+        pp.add_argument("--harness", default=None if edit else "claudecode")
+        pp.add_argument("--level", default=None if edit else "medium", help="low, medium or high")
+        pin = pp.add_mutually_exclusive_group()
+        pin.add_argument("--account", help="pin an account ('none' unpins)")
+        pin.add_argument("--no-account", action="store_true")
+
+    profile_fields(leaf(psub, "add", _cmd_sc_profile_add, "add a profile"), edit=False)
+    p = leaf(psub, "edit", _cmd_sc_profile_edit, "change a profile")
+    profile_fields(p, edit=True)
+    p.add_argument("--rename")
+    leaf(psub, "remove", _cmd_sc_profile_remove, "remove a profile").add_argument("name")
+    p = leaf(psub, "move", _cmd_sc_profile_move, "set a profile's position inside its role + level (1 = tried first)")
+    p.add_argument("name"); p.add_argument("position")
+    leaf(psub, "list", _cmd_sc_profile_list, "list profiles")
+
+    p = leaf(ssub, "pick", _cmd_sc_pick, "the profile and account a run uses now: by profile name, or the first"
+             " profile of --role and --level that can run ('quota:' error when none)")
+    p.add_argument("profile", nargs="?"); p.add_argument("--role"); p.add_argument("--level")
+    leaf(ssub, "import-setting", _cmd_sc_import_setting,
+         "move .omi/omi-setting.json `squad` onto an empty board (backup omi-setting.json.bak). "
+         "Run it only once omi-squad reads its config from the board.")
     return parser
 
 
@@ -464,6 +782,8 @@ def _run(args, root: Path):
         return args.run(args, None, root)
     conn = store.open_board(root)
     try:
+        if args.run is _cmd_sc_account_probe or getattr(args, "fetch", False):   # never hold the lock while waiting
+            return args.run(args, conn, root)
         with store.transaction(conn):
             return args.run(args, conn, root)
     finally:
