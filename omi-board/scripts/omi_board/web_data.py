@@ -59,7 +59,7 @@ def _item_extra(conn, row, stage_events) -> dict:
         open_findings=conn.execute("SELECT count(*) FROM findings WHERE found_in_item_id=? AND status='open'",
                                    (item_id,)).fetchone()[0],
         trail=trail, reworks=reworks,
-        agents={"engineer": _agent(runs, "eng-"), "review": _agent(runs, "rev-")})
+        agents={"engineer": _agent(runs, "eng"), "review": _agent(runs, "rev")})
     return data
 
 

@@ -15,6 +15,7 @@ from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
 from omi_board import schema, web
+from omi_board.web_data import open_readonly, snapshot
 
 
 class Web(unittest.TestCase):
@@ -564,6 +565,34 @@ class SettingsApi(unittest.TestCase):
         status, data = self.request("GET", "/api/settings")
         self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
         self.assertNotIn("p/q", [p["name"] for p in data["profiles"]])
+
+
+class AgentSlots(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+        self.key = run_cli_json(self.root, "add", "task", "Sửa lỗi đơn hàng", "--parent", "OMI-1")["key"]
+        self.other = run_cli_json(self.root, "add", "task", "Trang chủ", "--parent", "OMI-1")["key"]
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def agents(self, key):
+        conn = open_readonly(self.root)
+        try:
+            return {i["key"]: i for i in snapshot(conn)["items"]}[key]["agents"]
+        finally:
+            conn.close()
+
+    def test_agents_match_role_and_old_slot(self):
+        # Catches: the board ignoring engineer runs recorded under the role name instead of the old seat number.
+        run_cli(self.root, "agent-run", "add", self.key, "--slot", "eng-1", "--outcome", "pass")
+        run_cli(self.root, "agent-run", "add", self.key, "--slot", "engineer", "--outcome", "pass")
+        self.assertEqual(self.agents(self.key)["engineer"]["slot"], "engineer")
+        run_cli(self.root, "agent-run", "add", self.other, "--slot", "reviewer", "--outcome", "pass")
+        self.assertEqual(self.agents(self.other)["review"]["slot"], "reviewer")
+
 
 if __name__ == "__main__":
     unittest.main()
