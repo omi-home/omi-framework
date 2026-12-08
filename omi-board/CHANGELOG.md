@@ -1,3 +1,66 @@
+## 0.4.0 (2026-12-08)
+
+### Features
+
+- settings profiles grouped by level
+- profile levels and pick by role and level
+- task levels from plans
+- show profiles pinned to an account that is off
+- settings view for squad, accounts, quota and profiles
+- fetch model names from the provider
+- subscription quota samples, threshold pick and probe
+- findings tab on the board page
+- collapse finished containers in the hierarchy view
+- settings write API with CSRF and Origin checks
+- squad-config CLI and import from omi-setting.json
+- squad config rules, protocols, account models and pick
+- squad settings, accounts and profiles tables; DPAPI secret box
+
+### Fixes
+
+- only a gate round trip keeps the first waiting stop
+- waiting keeps its first stop step and time
+- waiting items show the step they stopped at
+- low-level default profiles, level in pick answers
+- README  agent-run add row lists --skills (F-20)
+- README  edit row lists --level (F-19)
+- README  add row lists --level (F-18)
+- waiting stage for items that wait for main
+- wrap the long add_item call in cli.py (F-22)
+- say how to restore a missing required profile
+- import-setting keeps a required profile the file leaves out
+- drop the unreachable bad-base_url catch in provider_models (F-13)
+- required profiles, rename keeps run history, pinned-off quota, clean secrets
+- never follow a redirect with the provider secret (F-2)
+- name a base_url without http(s) scheme instead of bad JSON (F-1)
+- log the board's own failing line on a web 500
+- probe via one messages call, rest on any limited window
+- test a non-numeric Content-Length on settings writes (F-10)
+- log an unexpected web write failure's type and line to stderr (F-9)
+- answer 500 for a TypeError from squad_config, not 400 (F-8)
+- refuse '/' in account and profile names on settings writes
+- answer an unexpected settings write error with a 500 JSON body
+- check JSON field types on settings writes
+- refuse an empty stdin secret; accept --account none on profiles
+- normalise rest times to UTC board stamps so pick compares them correctly
+- reject non-decimal digits like ² in squad numbers as a board error
+- make board backups owner-only off Windows
+- log clearing or replacing an account secret in settings history
+- type the DPAPI ctypes calls so 64-bit pointers are not truncated
+
+### Other
+
+- add stores item level (F-21)
+- fix web, runs and hub tests for the low default profiles
+- README for profile levels, waiting stage and pick by level
+- squad settings, quota probe and model fetch
+- clean an added account's secret once
+- delete a spare profile in the settings route test
+- cover openai-responses model fetch (F-3)
+- check the probe route's transaction state while it runs
+- keep the unittest main block at the end of test_web
+- run import-setting only once omi-squad reads the board
+
 ## 0.3.1 (2026-12-06)
 
 ### Fixes
