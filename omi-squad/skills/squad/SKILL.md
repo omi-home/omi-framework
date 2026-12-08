@@ -51,7 +51,7 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 | `OMI-n conflict: ...` / `gate_fail: ...` | an item you hand-queued (drained by `merge` or a live `run`): send the text to the engineer with `fix` (it counts as an attempt) |
 | `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it |
 
-Gate failures and rebase conflicts reach you only after a hand `queue add` + `merge`; in a run the engineer gets them.
+Gate failures and rebase conflicts reach you only for an item you hand-queued (`queue add`); in a run the engineer gets them. After a `queue add` while a run is live, check `status` for the item: that run drains it without printing its stop.
 
 ## Sending work back
 
