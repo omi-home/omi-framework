@@ -1,7 +1,7 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import { render as markdown } from "./markdown.js";
 import {
-  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, filterItems, findingCounts, findingRows, flowSteps,
+  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps,
   isWaiting, modelLabel, money, pipelineItems, reworkSummary, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
@@ -41,11 +41,6 @@ const STATUS_VAR = { todo: "todo", in_progress: "progress", in_review: "review",
 const STAGE_STATUS = { ready: "todo", running: "in_progress", fixing: "in_progress", gate: "in_review", review: "in_review", merging: "in_review", done: "done" };
 const STEP_COLOR = { running: "var(--st-progress)", gate: "var(--accent)", review: "var(--st-review)", merging: "var(--st-done)" };
 
-// shortcut: belongs in board.js (task Interfaces) but that file is outside this task's Files list.
-const exactKey = (items, text) => {
-  const q = (text || "").trim().toLowerCase();
-  return q ? items.find((x) => x.key.toLowerCase() === q)?.key ?? null : null;
-};
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
