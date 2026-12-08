@@ -7,8 +7,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const pair = (o) => (Array.isArray(o) ? o : [o, o]);
 const CHEV = '<svg class="i chev-s" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
 const clone = (f) => JSON.parse(JSON.stringify(f));
-// Saved data comes from localStorage: keep only well-formed entries, and fill missing fields on apply.
-const valid = (x) => !!x && typeof x.name === "string";
+// Saved data comes from localStorage: fill missing fields on apply (loadSaved drops malformed entries).
 function normalize(view, f) {
   const out = emptyFilter(view);
   for (const k of Object.keys(out)) {
@@ -16,7 +15,6 @@ function normalize(view, f) {
   }
   return out;
 }
-const savedList = (storage, view) => loadSaved(storage, view).filter(valid);
 
 function dropdown(view, state, options, field) {
   const sel = state.filter[field], n = sel.length;
@@ -29,7 +27,7 @@ function dropdown(view, state, options, field) {
 }
 
 function savedDropdown(view, state, storage) {
-  const list = savedList(storage, view), current = state.current, dirty = isDirty(list, current, state.filter), on = isActive(state.filter);
+  const list = loadSaved(storage, view), current = state.current, dirty = isDirty(list, current, state.filter), on = isActive(state.filter);
   return `<div class="dd ${state.open === "saved" ? "open" : ""}">
     <button type="button" class="ctl" data-open="saved" aria-expanded="${state.open === "saved"}"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>${current ? esc(current) + (dirty ? " •" : "") : "Saved filters"}${CHEV}</button>
     <div class="pop right">
@@ -84,7 +82,7 @@ export function onFilterEvent(e, view, state, storage) {
     }
     const ap = t.closest("[data-apply]");
     if (ap) {
-      const s = savedList(storage, view).find((x) => x.name === ap.dataset.apply);
+      const s = loadSaved(storage, view).find((x) => x.name === ap.dataset.apply);
       if (!s) return false;
       state.current = s.name; state.filter = normalize(view, s.filter); state.open = null;
       return true;

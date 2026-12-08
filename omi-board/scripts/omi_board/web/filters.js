@@ -14,7 +14,7 @@ export function isActive(filter) {
 export function loadSaved(storage, view) {
   try {
     const v = JSON.parse(storage.getItem(FILTER_VIEWS[view].store));
-    return Array.isArray(v) ? v : [];
+    return Array.isArray(v) ? v.filter((x) => x && typeof x.name === "string") : [];
   } catch {
     return [];
   }

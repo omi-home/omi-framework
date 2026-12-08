@@ -400,7 +400,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
-@media (max-width: 1280px) {
+@media (max-width: 1099px) {
   .main { grid-template-columns: 1fr; }
   .rail { display: none; }
 }
@@ -448,8 +448,6 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .frow .link { color: var(--accent); cursor: pointer; }
 
 /* ---------- Settings tab ---------- */
-.v-settings .rail { display: none; }
-.v-settings .main { grid-template-columns: 1fr; }
 .set-wrap { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 20px; align-items: start; }
 @media (max-width: 1240px) { .set-wrap { grid-template-columns: minmax(0, 1fr); } }
 .set-wrap .col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }

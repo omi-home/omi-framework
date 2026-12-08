@@ -23,3 +23,9 @@ test("emptyFilter and isActive", () => {
   assert.equal(isActive(emptyFilter("hierarchy")), false);
   assert.equal(isActive({ ...emptyFilter("hierarchy"), hideDone: true }), true);
 });
+test("loadSaved drops malformed entries and save still works", () => {
+  const s = mem({ "omi-board.kfilters": '[null, {"x":1}, {"name":"Ok","filter":{}}]' });
+  assert.deepEqual(loadSaved(s, "kanban").map((x) => x.name), ["Ok"]);
+  saveFilter(s, "kanban", "New", emptyFilter("kanban"));
+  assert.deepEqual(loadSaved(s, "kanban").map((x) => x.name), ["Ok", "New"]);
+});

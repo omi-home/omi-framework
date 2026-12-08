@@ -1,13 +1,5 @@
 // omi-board right rail, top half: quota per account. quotaCard is pure (tested under node); showQuota is the DOM part.
-import { accountStatus, usageBar } from "./settings.js";
-
-const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--st-todo)" };
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-
-function ago(iso, nowMs) {
-  const m = Math.max(0, Math.round((nowMs - Date.parse(iso)) / 60e3));
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
-}
+import { TONE, accountStatus, ago, esc, usageBar } from "./settings.js";
 
 export function quotaCard(a, nowMs) {
   const name = a.name, state = accountStatus(a, nowMs);
@@ -20,29 +12,37 @@ export function quotaCard(a, nowMs) {
   return { name, state, bars, note: `seen ${ago(u.observed_at, nowMs)} · squad ${cost}` };
 }
 
-function cardHtml(c, subscription) {
+function cardHtml(c, subscription, probing, error) {
   const bars = (c.bars || []).map((b) => `<div class="bar" title="resets ${esc(b.resetLabel)}"><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b></div>`).join("");
-  const probe = subscription ? `<button class="icon-btn" aria-label="Refresh quota of ${esc(c.name)}" data-probe="${esc(c.name)}">⟳</button>` : "";
+  const probe = subscription ? `<button class="icon-btn" aria-label="Refresh quota of ${esc(c.name)}" data-probe="${esc(c.name)}"${probing ? " disabled" : ""}>⟳</button>` : "";
   return `<li class="qcard"><div class="qhead"><b>${esc(c.name)}</b><span class="chip" style="--c:${TONE[c.state.tone]}">${esc(c.state.label)}</span>${probe}</div>
-    ${bars ? `<div class="bars">${bars}</div>` : ""}<div class="used">${esc(c.note)}</div></li>`;
+    ${bars ? `<div class="bars">${bars}</div>` : ""}<div class="used">${esc(c.note)}</div>${error ? `<div class="error" style="color:var(--st-blocked)">${esc(error)}</div>` : ""}</li>`;
 }
 
+let seq = 0;
+const probing = new Set(), errors = new Map();
+
 export async function showQuota(el) {
+  const mine = ++seq;
   try {
     const res = await fetch("/api/settings");
     if (!res.ok) throw new Error(String(res.status));
     const data = await res.json(), now = Date.now();
-    el.innerHTML = data.accounts.map((a) => cardHtml(quotaCard(a, now), a.kind === "subscription")).join("") || `<li class="faint qmsg">No accounts.</li>`;
+    if (mine !== seq) return; // a newer fetch owns the rail
+    el.innerHTML = data.accounts.map((a) => cardHtml(quotaCard(a, now), a.kind === "subscription", probing.has(a.name), errors.get(a.name))).join("") || `<li class="faint qmsg">No accounts.</li>`;
     el.onclick = async (e) => {
-      const b = e.target.closest("[data-probe]"); if (!b) return;
-      b.disabled = true;
+      const b = e.target.closest("[data-probe]"); if (!b || b.disabled) return;
+      const name = b.dataset.probe;
+      probing.add(name); errors.delete(name); b.disabled = true;
       try {
-        await fetch(`/api/settings/account/${encodeURIComponent(b.dataset.probe)}/probe`, {
+        const r = await fetch(`/api/settings/account/${encodeURIComponent(name)}/probe`, {
           method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": data.csrf }, body: "{}" });
-      } catch { /* the refetch below shows the real state */ }
+        if (!r.ok) errors.set(name, (await r.json().catch(() => ({}))).error || `Probe failed (${r.status})`);
+      } catch { errors.set(name, "Probe failed"); }
+      probing.delete(name);
       showQuota(el);
     };
   } catch {
-    el.innerHTML = `<li class="faint qmsg">Could not load quota</li>`;
+    if (mine === seq) el.innerHTML = `<li class="faint qmsg">Could not load quota</li>`;
   }
 }

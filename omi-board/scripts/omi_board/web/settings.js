@@ -90,7 +90,7 @@ export function validateAccount(f) {
 }
 
 // ---------- DOM part ----------
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const I = (d, extra = "") => `<svg class="i" viewBox="0 0 24 24" ${extra}><path d="${d}"/></svg>`;
 const ICON = {
   up: I("m6 15 6-6 6 6"), down: I("m6 9 6 6 6-6"), edit: I("M4 20h4L19 9l-4-4L4 16z"),
@@ -98,7 +98,7 @@ const ICON = {
   any: I("M4 8h15l-3.5-3.5M20 16H5l3.5 3.5", 'style="width:13px;height:13px"'),
   plus: I("M12 5v14M5 12h14"), info: I("M12 8h.01M11 12h1v4h1M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"),
 };
-const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--st-todo)" };
+export const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--st-todo)" };
 const KEYS = [["base_branch", "Base branch", "text", ""], ["max_parallel", "Max parallel", "number", "engineer slots"],
   ["max_attempts", "Max attempts", "number", "usage limits never count"],
   ["quota_threshold", "Quota threshold %", "number", "skip a subscription above it; 100 = off"]];
@@ -107,7 +107,7 @@ let data = null, csrf = "", host = null, flashName = null, editing = null, editi
 let mlist = [], mfast = null;
 const $ = (s) => document.querySelector(s);
 
-function ago(iso, nowMs) {
+export function ago(iso, nowMs) {
   const m = Math.max(0, Math.round((nowMs - Date.parse(iso)) / 60e3));
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 }
