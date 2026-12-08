@@ -170,6 +170,17 @@ class LowRisk(PipelineBase):
         self.assertTrue(out.startswith("OMI-2 gate FAIL"), out)
         self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
 
+    def test_cli_gate_prints_stop_lines_as_they_happen(self):
+        # Catches: `gate` recovery holding its stop lines until the end, unlike `run` and `fix`.
+        from omi_squad import cli
+        self._infra_at_gate()
+        printed = []
+        real = cli._print_stop
+        with mock.patch.object(cli, "_print_stop", lambda stop: printed.append(stop.key) or real(stop)):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, printed), (0, ["OMI-2"]), err)
+        self.assertEqual(out.strip(), f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}")
+
     def test_needs_decision_stops(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
@@ -772,18 +783,6 @@ class Parallel(PipelineBase):
         self.assertEqual(code, 0, err + out)
         self.assertTrue((self.fake.runs("OMI-2") / "report.md").exists())
         self.assertIn("/runs/OMI-2/fix-1.md", " ".join(self.fake.harness_argvs()[-1]))
-
-
-    def test_cli_gate_prints_stop_lines_as_they_happen(self):
-        # Catches: `gate` recovery holding its stop lines until the end, unlike `run` and `fix`.
-        from omi_squad import cli
-        self._infra_at_gate()
-        printed = []
-        real = cli._print_stop
-        with mock.patch.object(cli, "_print_stop", lambda stop: printed.append(stop.key) or real(stop)):
-            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
-        self.assertEqual((code, printed), (0, ["OMI-2"]), err)
-        self.assertEqual(out.strip(), f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}")
 
     def test_cli_merge_brings_slots_up_first(self):
         # Catches: `merge` failing after a run stopped the slots (OMI-17).
