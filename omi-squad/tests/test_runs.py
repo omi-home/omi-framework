@@ -601,6 +601,11 @@ class UsageLimit(unittest.TestCase):
     def test_reset_zone_name_is_not_a_weekday(self):
         # Catches: "Monaco" or "Montreal" in the zone read as Monday, resting the account a week instead of a day.
         from datetime import datetime, timedelta, timezone
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo("America/Montreal")
+        except ZoneInfoNotFoundError:
+            self.skipTest("no zone data on this host (install tzdata); reset_stamp falls back to local time")
         now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))   # Monday
         self.assertEqual(runs.reset_stamp("3pm (Europe/Monaco)", now), "2026-12-08T14:00:00Z")   # passed: tomorrow
         self.assertEqual(runs.reset_stamp("Mon 12:00am (America/Montreal)", now), "2026-12-14T05:00:00Z")
