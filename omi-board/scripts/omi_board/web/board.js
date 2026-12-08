@@ -7,7 +7,8 @@ export const STEPS = [["ready", "Ready"], ["running", "Engineer"], ["gate", "Gat
 const WHY = { gate: "gate failed", review: "review findings", merging: "merge conflict" };
 
 function stepIndex(item) {
-  const stage = item.stage === "fixing" ? "running" : item.stage;
+  const at = item.stage === "waiting" ? item.stage_before : item.stage;
+  const stage = at === "fixing" ? "running" : at;
   const i = STEPS.findIndex(([id]) => id === stage);
   if (i >= 0) return i;
   if (item.status === "done") return STEPS.length - 1;

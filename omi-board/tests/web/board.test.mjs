@@ -79,6 +79,12 @@ test("flowSteps blocked and interrupted", () => {
   assert.equal(i[1].interrupted, true);
 });
 
+test("flowSteps waiting item fails at the step it stopped", () => {
+  const w = flowSteps(it("A", { status: "blocked", stage: "waiting", stage_before: "gate" }), 0);
+  assert.equal(w[2].state, "fail");
+  assert.equal(w[1].state, "done");
+});
+
 test("reworkSummary", () => {
   const r = reworkSummary(it("A", { reworks: { review: 1, gate: 1 } }));
   assert.equal(r.total, 2);

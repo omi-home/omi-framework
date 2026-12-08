@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, filterItems, findingCounts, findingRows, flowSteps,
-  isWaiting, modelLabel, money, pipelineItems, reworkSummary,
+  isWaiting, modelLabel, money, pipelineItems, reworkSummary, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
 
@@ -90,7 +90,7 @@ const tag = (k) => `<span class="ktag ${esc(k)}">${esc(KIND_TAG[k] || k)}</span>
 const titled = (x) => `${tag(x.kind)}${esc(x.title)}`;
 function pill(x, since = x.stage_since) {
   if (isWaiting(x)) {
-    return `<span class="pill s-waiting"><span class="d"></span>waiting for main${since ? ` · <span data-since="${esc(since)}">${clock(since)}</span>` : ""}</span>`;
+    return `<span class="pill s-waiting"><span class="d"></span>${waitingLabel({ ...x, stage_since: null })}${since ? ` · <span data-since="${esc(since)}">${clock(since)}</span>` : ""}</span>`;
   }
   const label = STATUS_LABEL[x.status] + (x.stage && x.stage !== "done" && x.stage !== "ready" ? " · " + x.stage : "");
   return `<span class="pill s-${x.status} ${ACTIVE_STAGES.includes(x.stage) ? "active" : ""}"><span class="d"></span>${esc(label)}</span>`;

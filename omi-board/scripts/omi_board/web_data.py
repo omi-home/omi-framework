@@ -46,6 +46,7 @@ def _item_extra(conn, row, stage_events) -> dict:
     last = runs[-1] if runs else None
     data.update(
         stage_since=events[-1]["created_at"] if events else None,
+        stage_before=events[-1]["old_value"] if events and data.get("stage") == "waiting" else None,
         cost_usd=t["cost_usd"], runs=t["runs"],
         last_run={"slot": last["slot"], "outcome": last["outcome"], "model": last["model"], "at": last["at"]}
         if last else None,

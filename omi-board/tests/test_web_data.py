@@ -88,6 +88,14 @@ class WebData(unittest.TestCase):
         self.assertIsNone(items[self.t3]["last_run"])
         self.assertIsNone(items[self.t3]["stage_since"])
 
+    def test_stage_before_for_waiting(self):
+        # Catches: a waiting item losing the step it stopped at.
+        for stage in ("gate", "waiting"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        items = self.items()
+        self.assertEqual(items[self.t1]["stage_before"], "gate")
+        self.assertIsNone(items[self.t3]["stage_before"])
+
     def test_trail_reworks_agents(self):
         for stage in ("running", "gate", "fixing", "gate", "review", "fixing"):
             run_cli(self.root, "move", self.t1, "--stage", stage)

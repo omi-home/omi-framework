@@ -19,7 +19,8 @@ def make_root(tmp, setting=None):
     if setting is not None:
         target = root / ".omi/omi-setting.json"
         target.parent.mkdir(exist_ok=True)
-        target.write_text(setting if isinstance(setting, str) else json.dumps(setting), encoding="utf-8")
+        with open(target, "w", encoding="utf-8", newline="") as f:
+            f.write(setting if isinstance(setting, str) else json.dumps(setting))
     return root
 
 
