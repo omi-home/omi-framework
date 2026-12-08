@@ -248,7 +248,7 @@ def remove_group(sq: Squad, owner: str) -> None:
 
 def on_home(sq: Squad, home: str, argv: list[str]) -> None:
     """Run `argv` on a session volume with no container up (e.g. delete a merged task's transcripts)."""
-    run(["docker", "run", "--rm", "-u", "node", "-v", f"{_home_volume(sq, home)}:{HOME_MOUNT}",
+    run(["docker", "run", "--rm", "-u", "node", "-v", f"{_create_home(sq, home)}:{HOME_MOUNT}",
          image_name(sq, *versions(sq)), *argv])
 
 

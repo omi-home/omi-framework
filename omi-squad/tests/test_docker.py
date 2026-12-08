@@ -343,7 +343,9 @@ class TaskContainers(unittest.TestCase):
         fake = FakeDocker()
         with mock.patch.object(docker, "run", fake):
             docker.on_home(self.sq, "rev", ["sh", "-c", "rm -f x"])
-        self.assertEqual(fake.calls, [["docker", "run", "--rm", "-u", "node", "-v",
+        h = self.sq.label
+        self.assertEqual(fake.calls, [["docker", "volume", "create", "--label", f"omi.squad={h}", f"omi-{h}-rev-home"],
+                                      ["docker", "run", "--rm", "-u", "node", "-v",
                                        f"omi-{self.sq.label}-rev-home:/home/node/.claude",
                                        self.image, "sh", "-c", "rm -f x"]])
 
