@@ -5,6 +5,7 @@ import {
   isWaiting, modelLabel, money, pipelineItems, reworkSummary, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
+import { showQuota } from "./quota.js";
 import { FILTER_VIEWS, emptyFilter } from "./filters.js";
 import { filterBarHtml, onFilterEvent } from "./filter_bar.js";
 
@@ -124,7 +125,10 @@ function chrome() {
   <section class="strip" id="strip" aria-label="Squad"></section>
   <div class="main">
     <main class="content" id="content"></main>
-    <aside class="rail" aria-label="Activity"><h2>Activity</h2><ul class="events" id="events"></ul></aside>
+    <aside class="rail" aria-label="Quota and activity">
+      <section class="half"><h2>Quota · accounts</h2><ul class="qbody" id="quota"></ul></section>
+      <section class="half"><h2>Activity</h2><div class="rbody"><ul class="events" id="events"></ul></div></section>
+    </aside>
   </div>
   </div>
   </div>
@@ -511,6 +515,7 @@ function onBoard(next) {
   render();
   if (state.view === "settings") showSettings($("#content"), true);
   renderEvents(fresh);
+  showQuota($("#quota"));
   if (openKey) refreshPanel();
 }
 function connect() {

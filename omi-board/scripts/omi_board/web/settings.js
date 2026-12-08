@@ -131,22 +131,6 @@ async function write(method, path, body) {   // answers the new show; the page k
 const acc = (n) => data.accounts.find((a) => a.name === n);
 const enc = encodeURIComponent;
 
-function barHtml(label, sample, now) {
-  const b = usageBar(sample, now);
-  if (!b) return `<div class="bar"><span>${label}</span><span class="t"></span><b>—</b></div>`;
-  return `<div class="bar" title="resets ${esc(b.resetLabel)}"><span>${label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b></div>`;
-}
-const probeBtn = (a, extra = "") => `<button class="icon-btn" style="display:inline-grid;${extra}" aria-label="Refresh quota of ${esc(a.name)}" data-probe="${esc(a.name)}">⟳</button>`;
-function quotaHtml(a, now) {
-  if (a.kind !== "subscription") return `<span class="faint" style="font-size:12px">per token</span>`;
-  const u = a.usage || {};
-  if (!u.observed_at) return `<span class="faint" style="font-size:12px">unknown</span> ${probeBtn(a)}`;
-  const cost = (w) => (u.squad?.[w] ? `$${u.squad[w].cost.toFixed(2)}` : "—");
-  const tok = (w) => (u.squad?.[w] ? `${u.squad[w].tokens} tok` : "—");
-  return `<div class="bars">${barHtml("5h", u.five_hour, now)}${barHtml("7d", u.seven_day, now)}
-    <div class="used" title="squad 5h ${tok("five_hour")} · ${cost("five_hour")} · 7d ${tok("seven_day")} · ${cost("seven_day")}">seen ${esc(ago(u.observed_at, now))} · squad ${cost("five_hour")} ${probeBtn(a, "width:20px;height:20px;vertical-align:middle")}</div></div>`;
-}
-
 function accountRow(a, subs, now) {
   const st = accountStatus(a, now), i = subs.indexOf(a), n = esc(a.name);
   const order = a.kind === "subscription"
@@ -157,7 +141,6 @@ function accountRow(a, subs, now) {
     <td>${order}</td>
     <td class="name">${n}<small>${a.base_url ? esc(a.base_url.replace(/^https?:\/\//, "")) : a.kind === "api" ? "api.anthropic.com" : "claude.ai login"}</small><small>key ${a.has_secret ? esc(a.secret_hint || "set") : "missing"} · ${a.models.length} models</small></td>
     <td><span class="kind ${a.kind === "api" ? "api" : ""}">${a.kind === "api" ? SHORT[a.protocol] : "subscription"}</span>${dshOnly ? `<div class="used" title="usable from phase 2 (dsh)">dsh only</div>` : ""}</td>
-    <td>${quotaHtml(a, now)}</td>
     <td><span class="chip" style="--c:${TONE[st.tone]}" ${a.last_error && st.tone === "warn" ? `title="${esc(a.last_error)}"` : ""}>${esc(st.label)}</span></td>
     <td class="act"><span class="act-in"><label class="sw" title="${a.enabled ? "On: the squad may use it" : "Off: the squad never uses it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-en="${n}" ${a.enabled ? "checked" : ""}><span class="k"></span></label><button class="icon-btn" aria-label="Edit ${n}" data-ea="${n}">${ICON.edit}</button></span></td></tr>`;
 }
@@ -200,9 +183,9 @@ function draw() {
       ${KEYS.map(([k, l, t, h]) => `<div class="field"><label for="s-${k}">${l}</label><input id="s-${k}" data-setting="${k}" type="${t}" ${t === "number" ? 'min="1"' : ""} value="${esc(s[k])}">${h ? `<span class="hint">${h}</span>` : ""}</div>`).join("")}</div></section>
     <section class="box" aria-labelledby="h-acc"><header><h2 id="h-acc">Accounts</h2><span class="sub">subscriptions fail over top to bottom</span>
       <div class="sp"><button class="btn primary" id="add-acc">${ICON.plus}Add account</button></div></header>
-      <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Account</th><th>Kind</th><th>Quota</th><th>Status</th><th style="text-align:right">Use</th></tr></thead>
+      <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Account</th><th>Kind</th><th>Status</th><th style="text-align:right">Use</th></tr></thead>
       <tbody>${data.accounts.map((a) => accountRow(a, subs, now)).join("")}</tbody></table></div>
-      <p class="note">${ICON.info}<span>API accounts are used only by a profile that pins them. Unpinned runs skip subscriptions above the quota threshold; when every subscription is resting the squad stops with <span class="mono">quota</span>. Quota comes from each agent run; ⟳ asks now. Turn an account off with its <b>Use</b> switch to keep the squad away from it; it stays off until you turn it on.</span></p></section>
+      <p class="note">${ICON.info}<span>API accounts are used only by a profile that pins them. Unpinned runs skip subscriptions above the quota threshold; when every subscription is resting the squad stops with <span class="mono">quota</span>. Quota per account is shown in the right rail; ⟳ there asks now. Turn an account off with its <b>Use</b> switch to keep the squad away from it; it stays off until you turn it on.</span></p></section>
     <section class="box" aria-labelledby="h-prof"><header><h2 id="h-prof">Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span>
       <div class="sp"><button class="btn primary" id="add-prof">${ICON.plus}Add profile</button></div></header>
       <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Profile</th><th>Role</th><th>Model · effort</th><th>Account</th><th>Cost</th><th></th></tr></thead>
@@ -413,10 +396,6 @@ async function onClick(e) {
       const a = acc(b.dataset.mv), subs = data.accounts.filter((x) => x.kind === "subscription");
       await write("PUT", `/api/settings/account/${enc(a.name)}/priority`, { priority: subs.indexOf(a) + 1 + Number(b.dataset.d) });
       flashName = a.name; draw();
-    } else if (b.dataset.probe) {
-      toast("Asking the provider…");
-      await write("POST", `/api/settings/account/${enc(b.dataset.probe)}/probe`);
-      flashName = b.dataset.probe; draw(); toast("Quota refreshed");
     }
   } catch (err) { toast(err.message, true); }
 }

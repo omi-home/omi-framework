@@ -250,8 +250,18 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .fchip button:hover { color: var(--text); }
 .fbar .count { font-size: 12.5px; color: var(--text-faint); }
 
-.rail { border-left: 1px solid var(--border); background: var(--surface); overflow: auto; overflow-x: hidden; min-height: 0; }
-.rail h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin: 0; padding: 14px 16px 8px; position: sticky; top: 0; background: var(--surface); }
+.rail { border-left: 1px solid var(--border); background: var(--surface); display: grid; grid-template-rows: 1fr 1fr; min-height: 0; overflow: hidden; }
+.rail .half { display: flex; flex-direction: column; min-height: 0; }
+.rail .half + .half { border-top: 1px solid var(--border); }
+.rbody, .qbody { flex: 1; min-height: 0; overflow: auto; overflow-x: hidden; }
+.qbody { list-style: none; margin: 0; padding: 0 8px 12px; }
+.qcard { padding: 8px; display: grid; gap: 6px; }
+.qcard + .qcard { border-top: 1px solid var(--border); }
+.qhead { display: flex; align-items: center; gap: 8px; }
+.qhead b { font: 500 13px var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-right: auto; }
+.qcard .bars { width: auto; }
+.qmsg { padding: 8px; font-size: 12.5px; }
+.rail h2 { flex: none; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin: 0; padding: 14px 16px 8px; position: sticky; top: 0; background: var(--surface); }
 
 /* ---------- pills, badges ---------- */
 .pill {
