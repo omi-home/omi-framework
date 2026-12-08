@@ -17,7 +17,8 @@ from .config import InfraError, Squad, SquadError, repo_of
 
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
-WAIT_FOR_MAIN = ("findings", "needs_decision", "blocked", "max_attempts", "infra")   # stops that park the item
+# stops that park the item; conflict/gate_fail only come from a `merge` of an item main queued from `waiting`
+WAIT_FOR_MAIN = ("findings", "needs_decision", "blocked", "max_attempts", "infra", "conflict", "gate_fail")
 FINDING = re.compile(r"^[-*]?\s*`?(\S+):L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
 # A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
 HEADING = re.compile(r"^\s*#+\s")
@@ -29,6 +30,7 @@ KEEP = ("report.md", "review.md", "summary.md", "state.json")
 class Stop:
     key: str
     kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync | quota
+    #               | conflict | gate_fail
     detail: str
 
 
@@ -454,15 +456,14 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
 
 def merge_queued(sq: Squad, board: Board) -> list[Stop]:
     """The `merge` recovery: slots up (a finished run stopped them), drain the queue, then down if idle.
-    No pipeline waits on an item main queued from `waiting`: its conflict or failed re-gate becomes
-    `needs_decision` and parks it again. Every other key belongs to a `run` that handles its result itself."""
+    No pipeline waits on an item main queued from `waiting`: its stop (conflict or failed re-gate included, under
+    its own kind, so the next `fix` counts as an attempt) parks it again. Every other key belongs to a `run` that
+    handles its result itself."""
     docker.up(sq)
     hand_queued = {q["key"] for q in board.queue("list") if board.show(q["key"])["stage"] == "waiting"}
     stops = []
     for stop in drain_queue(sq, board):
         if stop.key in hand_queued:
-            if stop.kind in ("conflict", "gate_fail"):
-                stop = Stop(stop.key, "needs_decision", stop.detail)
             stop = _stop(sq, board, stop.key, stop)
         stops.append(stop)
     return _finish(sq, board, stops)

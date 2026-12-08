@@ -485,12 +485,20 @@ class HighRisk(PipelineBase):
         self.board.queue("add", "OMI-3")
         code, out, err = run_cli(self.sq.root, "merge")
         self.assertEqual(code, 10, err)
-        self.assertTrue(out.strip().startswith("OMI-3 needs_decision: The gate failed"), out)
+        self.assertTrue(out.strip().startswith("OMI-3 gate_fail: The gate failed"), out)
         self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
         state = runs.load_state(self.sq.root, "OMI-3")
-        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "needs_decision"))
+        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "gate_fail"))
         self.assertEqual(self.board.queue("list"), [])
         self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
+        # Its fix is a failed round, like a gate failure inside a pipeline: it counts toward max_attempts.
+        attempts = state["attempts"]
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("fix the test\n", encoding="utf-8")
+        self.fake.verify_plan.write_text("0")
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["attempts"], attempts + 1)
 
     def test_merge_leaves_a_key_not_queued_from_waiting_to_its_pipeline(self):
         # Catches: `merge` parking a key a concurrent `run` queued, which that run sends back to its engineer.
