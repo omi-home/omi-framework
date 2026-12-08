@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -21,10 +21,18 @@ test("filterItems", () => {
   const items = [it("OMI-1", { kind: "feature" }), it("OMI-3", { parent: "OMI-1" }), it("OMI-4", { parent: "OMI-1", milestone: "M2" }),
     it("OMI-9", { milestone: "M2" })];
   assert.deepEqual(filterItems(items, { text: "omi-3" }).map((x) => x.key), ["OMI-1", "OMI-3"]);
-  assert.deepEqual(filterItems(items, { milestone: "M1" }).map((x) => x.key), ["OMI-1", "OMI-3"]);
   const deep = [it("E", { kind: "epic" }), it("F", { kind: "nfr", parent: "E" }), it("T", { parent: "F" }), it("X")];
   assert.deepEqual(filterItems(deep, { text: "t" }).map((x) => x.key), ["E", "F", "T"]);
-  assert.equal(filterItems(items, { milestone: null, repo: "", kind: null, text: "" }).length, 4);
+});
+
+test("filterItems with a view filter", () => {
+  const items = [it("F", { kind: "feature" }), it("A", { parent: "F", risk: "high", priority: "p0" }),
+    it("B", { parent: "F", risk: "low", status: "done" }), it("C", { milestone: "M2", risk: "high" })];
+  const f = (o) => ({ milestone: [], kind: [], status: [], priority: [], risk: [], hideDone: false, ...o });
+  assert.deepEqual(filterItems(items, { filter: f({ risk: ["high"] }) }).map((x) => x.key), ["F", "A", "C"]);
+  assert.deepEqual(filterItems(items, { filter: f({ milestone: ["M1"], hideDone: true }) }).map((x) => x.key), ["F", "A"]);
+  assert.deepEqual(filterItems(items, { filter: f({ milestone: ["gone"] }) }), []);
+  assert.equal(filterItems(items, { repo: "", text: "", filter: null }).length, 4);
 });
 
 test("agentRows", () => {
@@ -139,4 +147,11 @@ test("isWaiting and the waiting pill", () => {
   assert.equal(waitingLabel(it("A", { stage: "waiting", stage_since: "2026-12-07T10:00:00Z" }), now), "waiting for main · 30m");
   assert.equal(waitingLabel(it("A", { stage: "waiting" }), now), "waiting for main");
   assert.equal(agentRows([it("A", { stage: "waiting", status: "in_review" })]).length, 0);
+});
+
+test("exactKey", () => {
+  const items = [it("OMI-68"), it("OMI-7")];
+  assert.equal(exactKey(items, " omi-68 "), "OMI-68");
+  assert.equal(exactKey(items, "OMI-6"), null);
+  assert.equal(exactKey(items, ""), null);
 });

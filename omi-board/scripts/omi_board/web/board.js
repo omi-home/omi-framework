@@ -15,10 +15,18 @@ function stepIndex(item) {
   return item.status === "blocked" ? 1 : 0;
 }
 
-export function filterItems(items, { milestone = null, repo = null, kind = null, text = "" } = {}) {
+const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
+
+function inFilter(x, filter) {
+  if (!filter) return true;
+  if (filter.hideDone && x.status === "done") return false;
+  return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(x[k]));
+}
+
+export function filterItems(items, { repo = null, text = "", filter = null } = {}) {
   const q = (text || "").toLowerCase();
   const ok = (x) =>
-    (!milestone || x.milestone === milestone) && (!repo || x.repo === repo) && (!kind || x.kind === kind) &&
+    (!repo || x.repo === repo) && inFilter(x, filter) &&
     (!q || x.key.toLowerCase().includes(q) || (x.title || "").toLowerCase().includes(q));
   const matched = new Set(items.filter(ok).map((x) => x.key));
   const keep = new Set(matched);
@@ -28,6 +36,11 @@ export function filterItems(items, { milestone = null, repo = null, kind = null,
     for (let p = x.parent; p && !keep.has(p) && byKey.has(p); p = byKey.get(p).parent) keep.add(p);
   }
   return items.filter((x) => keep.has(x.key));
+}
+
+export function exactKey(items, text) {
+  const q = (text || "").trim().toLowerCase();
+  return q ? items.find((x) => x.key.toLowerCase() === q)?.key ?? null : null;
 }
 
 const LEAF_KINDS = ["task", "bug", "chore"];
