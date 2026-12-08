@@ -557,6 +557,21 @@ class HighRisk(PipelineBase):
         self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
         self.assertFalse(state.get("hand_queued"))
 
+    def test_run_merge_ignores_a_stale_hand_queued_flag(self):
+        # Catches: a `hand_queued` flag left by a killed `merge` making a run's own key look hand-queued, so its
+        # conflict parks it at waiting instead of going back to its engineer.
+        self.board.move_stage("OMI-2", "gate")
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["hand_queued"] = True
+        runs.save_state(self.sq.root, "OMI-2", state)
+        with mock.patch.object(pipeline, "merge_one", self._conflicting_merge_one()):
+            result = pipeline._merge(self.sq, self.board, "OMI-2")
+        self.assertEqual(result["kind"], "conflict")   # the run's fix round reads this and resumes the engineer
+        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertNotIn("last_stop", state)
+        self.assertNotIn("hand_queued", state)
+
     def test_merge_leaves_a_key_not_queued_from_waiting_to_its_pipeline(self):
         # Catches: `merge` parking or printing a key a concurrent `run` queued, which that run sends back to its engineer.
         self.board.move_stage("OMI-2", "gate")

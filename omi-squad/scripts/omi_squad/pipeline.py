@@ -319,6 +319,7 @@ def _merge(sq: Squad, board: Board, key: str) -> dict:
     """Queue the item, help drain the queue, and wait until the item's merge result appears."""
     state = runs.load_state(sq.root, key)
     state.pop("merge_result", None)
+    state.pop("hand_queued", None)   # a stale flag from a killed `merge`: this run owns the key
     runs.save_state(sq.root, key, state)
     board.queue("add", key)
     while True:
