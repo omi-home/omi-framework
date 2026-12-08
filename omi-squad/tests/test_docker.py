@@ -230,6 +230,156 @@ class Docker(unittest.TestCase):
             self.assertEqual(run_cli(self.root, "down")[0], 0)
 
 
+class TaskContainers(unittest.TestCase):
+    """Per-task groups: names, ensure, stop, remove_group, on_home, clean with keep_tasks (no Docker needed)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1, "skills": {
+            "apps": [{"path": "sandbox/api", "stack": "go"}]}})
+        self.sq = config.load(self.root)
+        self._env = mock.patch.dict(os.environ, {"OMI_SKILLS_DIR": str(SKILLS)})
+        self._env.start()
+        self.image = docker.image_name(self.sq, *docker.versions(self.sq))
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_names(self):
+        self.assertEqual(docker.slug("My Work_2"), "my-work-2")
+        self.assertEqual(docker.slug("--A..b--"), "a-b")
+        self.assertEqual(docker.display_name("engineer-deep", "claude-opus-5-5", "high"),
+                         "engineer-deep-opus-5-5-high")
+        self.assertEqual(docker.display_name("engineer-alt", "kimi-k2", "medium"), "engineer-alt-kimi-k2-medium")
+        self.assertEqual(docker.workspace_name(self.sq), "ws")
+        self.assertEqual(docker.group(self.sq, "OMI-104"), "omi-104-ws")
+        self.assertEqual(docker.group(self.sq, "release"), "release-ws")
+
+    def test_ensure_creates_with_labels_and_work_volume(self):
+        fake = FakeDocker({("docker", "ps"): (0, "")})
+        with mock.patch.object(docker, "run", fake):
+            name = docker.ensure(self.sq, "OMI-104", "engineer-sonnet-5-5-medium", home="eng", work=True)
+        self.assertEqual(name, "omi-104-ws-engineer-sonnet-5-5-medium")
+        argv = fake.named("run")[0]
+        self.assertEqual(argv[:5], ["docker", "run", "-d", "--name", name])
+        for label in ("com.docker.compose.project=omi-104-ws", "com.docker.compose.service=engineer-sonnet-5-5-medium",
+                      "omi.task=OMI-104", f"omi.squad={self.sq.label}"):
+            self.assertIn(label, argv)
+        self.assertIn("omi-104-ws-work:/ws", argv)
+        self.assertIn(f"omi-{self.sq.label}-eng-home:/home/node/.claude", argv)
+        self.assertEqual(argv[-3:], [self.image, "sleep", "infinity"])
+        self.assertNotIn("-e", argv)
+        volumes = {c[-1]: c for c in fake.named("volume create")}
+        self.assertEqual(set(volumes), {"omi-104-ws-work", f"omi-{self.sq.label}-eng-home"})
+        for c in volumes.values():
+            self.assertIn(f"omi.squad={self.sq.label}", c)
+            self.assertIn("omi.task=OMI-104", c)
+            self.assertFalse(any(a.startswith("com.docker.compose") for a in c))
+
+    def test_ensure_gate_mounts_no_home_or_work(self):
+        fake = FakeDocker({("docker", "ps"): (0, "")})
+        with mock.patch.object(docker, "run", fake):
+            name = docker.ensure(self.sq, "OMI-7", "gate", home=None, work=False)
+        self.assertEqual(name, "omi-7-ws-gate")
+        argv = fake.named("run")[0]
+        mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
+        self.assertEqual([m.split(":")[-1] for m in mounts], ["/hub", "/runs"])
+        self.assertEqual(fake.named("volume create"), [])
+
+    def test_ensure_reuses_running_and_starts_stopped(self):
+        name = "omi-104-ws-engineer-sonnet-5-5-medium"
+        running = FakeDocker({("docker", "ps", "-a"): (0, f"{name}\n"), ("docker", "ps"): (0, f"{name}\n")})
+        with mock.patch.object(docker, "run", running):
+            self.assertEqual(docker.ensure(self.sq, "OMI-104", "engineer-sonnet-5-5-medium",
+                                           home="eng", work=True), name)
+        self.assertEqual((running.named("run"), running.named("start")), ([], []))
+        stopped = FakeDocker({("docker", "ps", "-a"): (0, f"{name}\n"), ("docker", "ps"): (0, "")})
+        with mock.patch.object(docker, "run", stopped):
+            docker.ensure(self.sq, "OMI-104", "engineer-sonnet-5-5-medium", home="eng", work=True)
+        self.assertEqual(stopped.named("run"), [])
+        self.assertEqual(stopped.named("start"), [["docker", "start", name]])
+        for c in running.calls + stopped.calls:
+            if c[1] == "ps":
+                self.assertIn(f"label=omi.squad={self.sq.label}", c)
+
+    def test_stop_and_stop_all(self):
+        fake = FakeDocker({("docker", "ps"): (1, "")})
+        with mock.patch.object(docker, "run", fake):
+            docker.stop(self.sq, "omi-7-ws-gate")   # a failed stop does not raise
+        self.assertEqual(fake.calls, [["docker", "stop", "omi-7-ws-gate"]])
+        fake = FakeDocker({("docker", "ps"): (0, "omi-7-ws-gate\nomi-8-ws-gate\n")})
+        with mock.patch.object(docker, "run", fake):
+            docker.stop_all(self.sq)
+        ps = fake.named("ps")[0]
+        self.assertNotIn("-a", ps)
+        self.assertIn(f"label=omi.squad={self.sq.label}", ps)
+        self.assertEqual(fake.named("stop"), [["docker", "stop", "omi-7-ws-gate", "omi-8-ws-gate"]])
+        empty = FakeDocker({("docker", "ps"): (0, "")})
+        with mock.patch.object(docker, "run", empty):
+            docker.stop_all(self.sq)
+        self.assertEqual(empty.named("stop"), [])
+
+    def test_remove_group_only_that_task(self):
+        fake = FakeDocker({("docker", "ps"): (0, "omi-104-ws-gate\nomi-104-ws-engineer-x\n")})
+        with mock.patch.object(docker, "run", fake):
+            docker.remove_group(self.sq, "OMI-104")
+        ps = fake.named("ps")[0]
+        self.assertIn("-a", ps)
+        self.assertIn(f"label=omi.squad={self.sq.label}", ps)
+        self.assertIn("label=omi.task=OMI-104", ps)
+        self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-104-ws-gate", "omi-104-ws-engineer-x"]])
+        self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", "omi-104-ws-work"]])
+
+    def test_remove_group_without_containers(self):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "volume", "rm"): (1, "")})
+        with mock.patch.object(docker, "run", fake):
+            docker.remove_group(self.sq, "OMI-104")   # no work volume: not an error
+        self.assertEqual(fake.named("rm"), [])
+
+    def test_on_home(self):
+        fake = FakeDocker()
+        with mock.patch.object(docker, "run", fake):
+            docker.on_home(self.sq, "rev", ["sh", "-c", "rm -f x"])
+        self.assertEqual(fake.calls, [["docker", "run", "--rm", "-u", "node", "-v",
+                                       f"omi-{self.sq.label}-rev-home:/home/node/.claude",
+                                       self.image, "sh", "-c", "rm -f x"]])
+
+    def test_exec_by_container_name(self):
+        fake = FakeDocker()
+        with mock.patch.object(docker, "run", fake):
+            docker.exec_(self.sq, "omi-7-ws-gate", ["git", "status"])
+            docker.write_file(self.sq, "omi-7-ws-gate", "/ws/x", "t")
+        self.assertEqual(fake.calls[0][6], "omi-7-ws-gate")
+        self.assertEqual(fake.calls[1][5], "omi-7-ws-gate")
+        self.assertEqual(docker.slot_container(self.sq, "eng-1"), f"omi-{self.sq.label}-eng-1")
+
+    def _clean(self, all_, keep_tasks):
+        h = self.sq.label
+        fake = FakeDocker({("docker", "ps"): (0, "omi-104-ws-gate\nomi-105-ws-gate\n"),
+                           ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\nomi-{h}-rev-home\n"
+                                                           "omi-104-ws-work\nomi-105-ws-work\n"),
+                           ("docker", "image", "ls"): (0, "")})
+        with mock.patch.object(docker, "run", fake):
+            removed = docker.clean(self.sq, all_, keep_tasks)
+        return fake, removed
+
+    def test_clean_keeps_work_volume_of_waiting_task(self):
+        h = self.sq.label
+        fake, removed = self._clean(False, {"OMI-104"})
+        self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-104-ws-gate", "omi-105-ws-gate"]])
+        self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", "omi-105-ws-work"]])
+        self.assertEqual(removed, ["container omi-104-ws-gate", "container omi-105-ws-gate", "volume omi-105-ws-work"])
+        fake, removed = self._clean(True, {"OMI-104"})
+        self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", f"omi-{h}-eng-home", f"omi-{h}-rev-home",
+                                                    "omi-104-ws-work", "omi-105-ws-work"]])
+        fake, _ = self._clean(False, set())   # nothing waits: the sessions go too
+        self.assertEqual(len(fake.named("volume rm")[0]), 7)
+        for c in fake.calls:
+            if c[1] == "ps" or c[1:3] == ["volume", "ls"]:
+                self.assertIn(f"label=omi.squad={h}", c)
+
+
 class CleanWaiting(unittest.TestCase):
     """`clean` and a task that waits for main with a stored session (OMI-68)."""
 
