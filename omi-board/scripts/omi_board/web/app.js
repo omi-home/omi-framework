@@ -1,7 +1,7 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import { render as markdown } from "./markdown.js";
 import {
-  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, filterItems, findingCounts, findingRows, flowSteps,
+  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps,
   isWaiting, modelLabel, money, pipelineItems, reworkSummary, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
@@ -60,13 +60,13 @@ function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
   const view = ["hierarchy", "docs", "findings", "settings"].includes(p.get("view")) ? p.get("view") : "kanban";
   return { view, doc: p.get("doc") || null, ver: p.get("ver") || null, diff: p.get("diff") === "1",
-    dkind: p.get("dkind") || null, dstatus: p.get("dstatus") || null, frepo: p.get("frepo") || null, fsev: p.get("fsev") || null, milestone: p.get("milestone") || null,
-    repo: p.get("repo") || null, kind: p.get("kind") || null, text: p.get("q") || "" };
+    dkind: p.get("dkind") || null, dstatus: p.get("dstatus") || null, frepo: p.get("frepo") || null, fsev: p.get("fsev") || null,
+    repo: p.get("repo") || null, text: p.get("q") || "" };
 }
 function writeHash(s) {
   const p = new URLSearchParams();
   if (s.view !== "kanban") p.set("view", s.view);
-  for (const [k, v] of [["milestone", s.milestone], ["repo", s.repo], ["kind", s.kind], ["q", s.text]]) if (v) p.set(k, v);
+  for (const [k, v] of [["repo", s.repo], ["q", s.text]]) if (v) p.set(k, v);
   if (s.view === "findings") {
     for (const [k, v] of [["frepo", s.frepo], ["fsev", s.fsev]]) if (v) p.set(k, v);
   }
@@ -100,31 +100,38 @@ const bar = (pct) => `<i data-w="${pct}" style="width:0"></i>`;
 
 function chrome() {
   document.body.innerHTML = `
+  <div class="shell" id="shell">
+  <nav class="side" aria-label="View">
+    <button class="brand" id="toggle" aria-label="Toggle sidebar" aria-expanded="true"><span class="mark">o</span><span class="name"><b>omi-board</b><span id="project"></span></span></button>
+    <a class="tab" data-view="kanban" href="#" title="Kanban (1)">${ICON.kanban}<span class="lbl">Kanban</span><kbd>1</kbd></a>
+    <a class="tab" data-view="hierarchy" href="#view=hierarchy" title="Hierarchy (2)">${ICON.hier}<span class="lbl">Hierarchy</span><kbd>2</kbd></a>
+    <a class="tab" data-view="docs" href="#view=docs" title="Docs (3)">${ICON.doc}<span class="lbl">Docs</span><kbd>3</kbd></a>
+    <a class="tab" data-view="findings" href="#view=findings" title="Findings (5)">${ICON.flag}<span class="lbl"><span class="lt"><span class="txt">Findings</span><span class="badge" id="findings-count"></span></span></span><kbd>5</kbd></a>
+    <a class="tab" data-view="settings" href="#view=settings" title="Settings (4)">${ICON.gear}<span class="lbl">Settings</span><kbd>4</kbd></a>
+    <div class="live off" id="live" title="Server-sent events"><span class="dot"></span><span class="lbl" id="liveTxt">Offline</span></div>
+  </nav>
+  <div class="right">
   <header class="topbar">
-    <div class="brand"><div class="mark">o</div>omi-board <span class="project" id="project"></span></div>
-    <nav class="tabs" aria-label="View">
-      <a class="tab" data-view="kanban" href="#">${ICON.kanban}Kanban <kbd>1</kbd></a>
-      <a class="tab" data-view="hierarchy" href="#view=hierarchy">${ICON.hier}Hierarchy <kbd>2</kbd></a>
-      <a class="tab" data-view="docs" href="#view=docs">${ICON.doc}Docs <kbd>3</kbd></a>
-      <a class="tab" data-view="settings" href="#view=settings">${ICON.gear}Settings <kbd>4</kbd></a>
-      <a class="tab" data-view="findings" href="#view=findings">${ICON.flag}Findings <kbd>5</kbd> <span class="badge" id="findings-count"></span></a>
-    </nav>
-    <div class="filters">
-      <select class="filter" id="f-milestone" aria-label="Milestone"></select>
-      <select class="filter" id="f-repo" aria-label="Repo"></select>
-      <select class="filter" id="f-kind" aria-label="Kind"></select>
-      <label class="search">${ICON.search}<input id="q" placeholder="Search key or title" aria-label="Search"></label>
-      <div class="live off" id="live" title="Server-sent events"><span class="dot"></span><span id="liveTxt">Offline</span></div>
-    </div>
+    <select class="filter repo" id="f-repo" aria-label="Repo"></select>
+    <label class="search">${ICON.search}<input id="q" placeholder="Search key or title" aria-label="Search"><kbd>/</kbd></label>
+    <span></span>
   </header>
   <section class="strip" id="strip" aria-label="Squad"></section>
   <div class="main">
     <main class="content" id="content"></main>
     <aside class="rail" aria-label="Activity"><h2>Activity</h2><ul class="events" id="events"></ul></aside>
   </div>
+  </div>
+  </div>
   <div class="scrim" id="scrim"></div>
   <aside class="panel" id="panel" aria-label="Item detail"></aside>`;
   $("#q").value = state.text;
+  setCollapsed(localStorage.getItem("omi-board.sidebar") === "collapsed");
+}
+function setCollapsed(c) {
+  $("#shell").classList.toggle("collapsed", c);
+  $("#toggle").setAttribute("aria-expanded", String(!c));
+  localStorage.setItem("omi-board.sidebar", c ? "collapsed" : "open");
 }
 
 function fillFilters(items) {
@@ -134,9 +141,7 @@ function fillFilters(items) {
       values.map((v) => `<option ${v === cur ? "selected" : ""} value="${esc(v)}">${esc(label(v))}</option>`).join("");
   };
   const uniq = (f) => [...new Set(items.map(f).filter(Boolean))].sort();
-  opts("#f-milestone", "All milestones", snap.milestones.map((m) => m.name), state.milestone);
   opts("#f-repo", "All repos", uniq((x) => x.repo), state.repo);
-  opts("#f-kind", "All kinds", Object.keys(KIND_TAG), state.kind, (k) => KIND_TAG[k]);
 }
 
 // ---------- squad strip ----------
@@ -502,10 +507,12 @@ function tickClocks() {
 
 // ---------- start ----------
 chrome();
-$("#f-milestone").addEventListener("change", (e) => setState({ milestone: e.target.value || null }));
 $("#f-repo").addEventListener("change", (e) => setState({ repo: e.target.value || null }));
-$("#f-kind").addEventListener("change", (e) => setState({ kind: e.target.value || null }));
 $("#q").addEventListener("input", (e) => setState({ text: e.target.value }));
+$("#q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { const k = exactKey(snap?.items || [], e.target.value); if (k) openPanel(k); }
+  else if (e.key === "Escape") e.target.blur();
+});
 document.addEventListener("change", (e) => {
   if (e.target.id === "d-kind") setState({ dkind: e.target.value || null });
   else if (e.target.id === "d-status") setState({ dstatus: e.target.value || null });
@@ -520,6 +527,7 @@ window.addEventListener("hashchange", () => {
   render();
 });
 document.addEventListener("click", (e) => {
+  if (e.target.closest("#toggle")) return setCollapsed(!$("#shell").classList.contains("collapsed"));
   const tab = e.target.closest(".tab");
   if (tab) { e.preventDefault(); return setState({ view: tab.dataset.view }); }
   const t = e.target.closest("[data-toggle]");
@@ -540,6 +548,8 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   if (e.key === "Escape") closePanel();
+  else if (e.key === "[") setCollapsed(!$("#shell").classList.contains("collapsed"));
+  else if (e.key === "/") { e.preventDefault(); $("#q").focus(); }
   else if (e.key === "1") setState({ view: "kanban" });
   else if (e.key === "2") setState({ view: "hierarchy" });
   else if (e.key === "3") setState({ view: "docs" });
