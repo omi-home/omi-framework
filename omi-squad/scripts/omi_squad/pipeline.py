@@ -454,14 +454,17 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
 
 def merge_queued(sq: Squad, board: Board) -> list[Stop]:
     """The `merge` recovery: slots up (a finished run stopped them), drain the queue, then down if idle.
-    No pipeline waits on a hand-queued item: a conflict or failed re-gate becomes `needs_decision` and, like any
-    stop where main must act, parks the item at `waiting`."""
+    No pipeline waits on an item main queued from `waiting`: its conflict or failed re-gate becomes
+    `needs_decision` and parks it again. Every other key belongs to a `run` that handles its result itself."""
     docker.up(sq)
+    hand_queued = {q["key"] for q in board.queue("list") if board.show(q["key"])["stage"] == "waiting"}
     stops = []
     for stop in drain_queue(sq, board):
-        if stop.kind in ("conflict", "gate_fail"):
-            stop = Stop(stop.key, "needs_decision", stop.detail)
-        stops.append(_stop(sq, board, stop.key, stop) if stop.kind in WAIT_FOR_MAIN else stop)
+        if stop.key in hand_queued:
+            if stop.kind in ("conflict", "gate_fail"):
+                stop = Stop(stop.key, "needs_decision", stop.detail)
+            stop = _stop(sq, board, stop.key, stop)
+        stops.append(stop)
     return _finish(sq, board, stops)
 
 

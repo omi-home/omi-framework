@@ -492,6 +492,16 @@ class HighRisk(PipelineBase):
         self.assertEqual(self.board.queue("list"), [])
         self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
 
+    def test_merge_leaves_a_key_not_queued_from_waiting_to_its_pipeline(self):
+        # Catches: `merge` parking a key a concurrent `run` queued, which that run sends back to its engineer.
+        self.board.move_stage("OMI-2", "gate")
+        with mock.patch.object(pipeline, "drain_queue",
+                               lambda sq, board: [pipeline.Stop("OMI-2", "conflict", "rebase conflicts")]):
+            stops = pipeline.merge_queued(self.sq, self.board)
+        self.assertEqual(self.kinds(stops), [("OMI-2", "conflict")])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "gate")
+        self.assertNotIn("last_stop", runs.load_state(self.sq.root, "OMI-2"))
+
     def test_gate_on_a_findings_item_asks_for_no_empty_review(self):
         # Catches: `gate` on an item stopped at findings re-reviewing reviewed_sha..HEAD with reviewed_sha == HEAD.
         self._findings_stop()
