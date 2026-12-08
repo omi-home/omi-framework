@@ -5,6 +5,8 @@ import {
   isWaiting, modelLabel, money, pipelineItems, reworkSummary, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
+import { FILTER_VIEWS, emptyFilter } from "./filters.js";
+import { filterBarHtml, onFilterEvent } from "./filter_bar.js";
 
 const ICON = {
   epic: '<svg class="i" viewBox="0 0 24 24"><path d="m3 20 6.5-11 4 6.5 2.5-4 5 8.5z"/><path d="M9.5 9V3l4 2-4 2"/></svg>',
@@ -78,7 +80,10 @@ function writeHash(s) {
   history.replaceState(null, "", h ? `#${h}` : location.pathname + location.search);
 }
 let state = readHash();
+// Filter bar state per view: kept in memory, not in the hash.
+const fstate = Object.fromEntries(Object.keys(FILTER_VIEWS).map((v) => [v, { filter: emptyFilter(v), current: null, open: null }]));
 function setState(patch) {
+  if (patch.view) for (const v in fstate) fstate[v].open = null;
   state = { ...state, ...patch };
   writeHash(state);
   render();
@@ -230,6 +235,27 @@ function renderEvents(fresh) {
 }
 
 // ---------- views ----------
+function filterOptions(view) {
+  const kinds = view === "hierarchy" ? Object.keys(KIND_TAG) : ["task", "bug", "chore"];
+  return {
+    milestone: (snap.milestones || []).map((m) => m.name),
+    kind: kinds.map((k) => [k, KIND_TAG[k]]),
+    status: ["todo", "in_progress", "in_review", "blocked", "done"].map((s) => [s, STATUS_LABEL[s]]),
+    priority: ["p0", "p1", "p2", "p3"], risk: ["high", "low"],
+    storage: localStorage,
+  };
+}
+// Bar fixed on top, view body below. While the saved-filter name is being typed the bar is left alone (only its count
+// is updated) so the text and focus survive a re-render.
+function paint(view, body, shown, total) {
+  const c = $("#content"), bar = $("#fbar");
+  if (document.activeElement?.id === "savename" && bar?.dataset.view === view && $("#vbody")) {
+    $(".count", bar).textContent = `${shown} / ${total} items`;
+    $("#vbody").innerHTML = body;
+    return;
+  }
+  c.innerHTML = `<div id="fbar" data-view="${view}">${filterBarHtml(view, fstate[view], filterOptions(view), shown, total)}</div><div class="vbody" id="vbody">${body}</div>`;
+}
 // Leaves (tasks, bugs, chores) under a container, at any depth: a container's progress and cost.
 function leavesUnder(key, kids) {
   const out = [];
@@ -238,7 +264,8 @@ function leavesUnder(key, kids) {
 }
 // Epics first, each with its FR/NFR/CR items and their tasks; everything without an epic under "No epic".
 function renderHierarchy(items) {
-  let rows = `<div class="hrow head"><span></span><span>Key</span><span>Title</span><span>Status</span><span>Risk</span><span>Slot</span><span>Milestone</span><span style="text-align:right">Cost</span></div>`;
+  const head = `<div class="hrow head"><span></span><span>Key</span><span>Title</span><span>Status</span><span>Risk</span><span>Slot</span><span>Milestone</span><span style="text-align:right">Cost</span></div>`;
+  let rows = "";
   const keys = new Set(items.map((x) => x.key)), kids = new Map();
   for (const x of items) if (x.parent && keys.has(x.parent)) kids.set(x.parent, [...(kids.get(x.parent) || []), x]);
   const leaf = (c, depth) => `<div class="hrow item ${depth ? `child d${depth}` : ""}" data-key="${esc(c.key)}">
@@ -273,7 +300,7 @@ function renderHierarchy(items) {
       <span></span><span class="title"><span class="t">No epic</span></span><span class="faint">${rest.length} items</span></div>`;
     if (open) for (const x of rest) rows += node(x, 1);
   }
-  $("#content").innerHTML = `<div class="htable">${rows}</div>`;
+  paint("hierarchy", `<div class="htable">${head}<div class="hbody">${rows || '<div class="empty">No items match the filters.</div>'}</div></div>`, items.length, snap.items.length);
 }
 function renderKanban(items) {
   const byKey = new Map(snap.items.map((x) => [x.key, x]));
@@ -292,10 +319,12 @@ function renderKanban(items) {
         ${live(c) && c.stage_since ? `<span data-since="${esc(c.stage_since)}">${ICON.clock} ${clock(c.stage_since)}</span>` : ""}
         <span>${money(costOf(c))}</span></span></div></article>`;
   };
-  $("#content").innerHTML = `<div class="board">${COLUMNS.map((col) => `
+  const shownN = COLUMNS.reduce((a, c) => a + cols[c].length, 0);
+  const totalN = snap.items.filter((x) => isLeaf(x) && x.status !== "done").length;
+  paint("kanban", `<div class="board">${COLUMNS.map((col) => `
     <section class="col ${col}" style="--c:var(--st-${STATUS_VAR[col]})">
       <header><span class="d"></span>${STATUS_LABEL[col]}<span class="count">${cols[col].length}</span></header>
-      <div class="cards">${cols[col].length ? cols[col].map(card).join("") : '<div class="empty">Nothing here</div>'}</div></section>`).join("")}</div>`;
+      <div class="cards">${cols[col].length ? cols[col].map(card).join("") : '<div class="empty">Nothing here</div>'}</div></section>`).join("")}</div>`, shownN, totalN);
 }
 
 // ---------- docs ----------
@@ -434,7 +463,8 @@ function render() {
   document.body.classList.toggle("v-settings", state.view === "settings");
   const n = findingCounts(snap.findings || []).open;
   $("#findings-count").textContent = n || "";
-  const items = filterItems(snap.items, state);
+  $("#content").classList.toggle("pinned", state.view in FILTER_VIEWS);
+  const items = filterItems(snap.items, { repo: state.repo, text: state.text, filter: fstate[state.view]?.filter ?? null });
   const prevCards = [...document.querySelectorAll("#content .card[data-key]")];
   const before = new Map([...document.querySelectorAll("#content [data-key]")].map((el) => [el.dataset.key, el.getBoundingClientRect()]));
   const status = new Map(snap.items.map((x) => [x.key, x.status]));
@@ -513,7 +543,16 @@ $("#q").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { const k = exactKey(snap?.items || [], e.target.value); if (k) openPanel(k); }
   else if (e.key === "Escape") e.target.blur();
 });
+// Filter bar events (clicks, checkboxes, Esc, save form) for the current view.
+function filterEvent(e) {
+  const v = state.view;
+  if (!(v in FILTER_VIEWS)) return;
+  if (e.type === "submit" || (e.type === "keydown" && e.key === "Escape")) document.activeElement?.id === "savename" && document.activeElement.blur();
+  if (onFilterEvent(e, v, fstate[v], localStorage)) render();
+}
+document.addEventListener("submit", filterEvent);
 document.addEventListener("change", (e) => {
+  filterEvent(e);
   if (e.target.id === "d-kind") setState({ dkind: e.target.value || null });
   else if (e.target.id === "d-status") setState({ dstatus: e.target.value || null });
   else if (e.target.id === "fnd-repo") setState({ frepo: e.target.value || null });
@@ -527,6 +566,7 @@ window.addEventListener("hashchange", () => {
   render();
 });
 document.addEventListener("click", (e) => {
+  filterEvent(e);
   if (e.target.closest("#toggle")) return setCollapsed(!$("#shell").classList.contains("collapsed"));
   const tab = e.target.closest(".tab");
   if (tab) { e.preventDefault(); return setState({ view: tab.dataset.view }); }
@@ -546,6 +586,7 @@ document.addEventListener("click", (e) => {
   if (row && !e.target.closest("#panel")) openPanel(row.dataset.key);
 });
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") filterEvent(e);
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   if (e.key === "Escape") closePanel();
   else if (e.key === "[") setCollapsed(!$("#shell").classList.contains("collapsed"));

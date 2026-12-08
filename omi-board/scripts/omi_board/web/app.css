@@ -205,6 +205,51 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 /* ---------- main layout ---------- */
 .main { display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
 .content { overflow: auto; padding: 16px 20px 40px; min-width: 0; }
+/* ---------- filter bar, pinned layout (Kanban, Hierarchy) ---------- */
+.content.pinned { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
+.content.pinned > .vbody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.content.pinned .htable { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.content.pinned .hrow.head { flex: none; padding-right: 22px; }
+.hbody { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.hbody .hrow:first-child { border-top: 0; }
+.content.pinned .board { flex: 1; min-height: 0; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
+.content.pinned .col { min-height: 0; }
+.content.pinned .col header { flex: none; }
+.content.pinned .cards { overflow: auto; min-height: 0; }
+.fbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.fbar .sp { flex: 1; }
+.dd { position: relative; }
+.ctl { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); cursor: pointer; transition: border-color var(--fast); }
+.ctl:hover { border-color: var(--border-strong); }
+.ctl .chev-s { width: 14px; height: 14px; }
+.dd > .ctl.on { border-color: var(--accent); background: var(--accent-soft); }
+.dd > .ctl .n { font-size: 11px; font-weight: 600; background: var(--accent); color: #fff; border-radius: 99px; padding: 0 6px; }
+.pop { position: absolute; z-index: 10; top: 36px; left: 0; min-width: 200px; padding: 6px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--surface-2); box-shadow: 0 12px 32px rgba(0,0,0,.45); display: none; }
+.pop.right { left: auto; right: 0; min-width: 260px; }
+.dd.open .pop { display: block; }
+.opt { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap; }
+.opt:hover { background: var(--surface-3); }
+.opt input { accent-color: var(--accent); margin: 0; }
+.opt .x { margin-left: auto; color: var(--text-faint); border: 0; background: none; cursor: pointer; padding: 0 2px; }
+.opt .x:hover { color: var(--st-blocked); }
+.opt.cur { color: var(--accent); }
+.pop hr { border: 0; border-top: 1px solid var(--border); margin: 6px 0; }
+.pop .hint { padding: 4px 8px; font-size: 12px; color: var(--text-faint); }
+.saveform { display: flex; gap: 6px; padding: 4px; }
+.saveform input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); }
+.saveform .btn { height: 30px; padding: 0 12px; border-radius: 6px; border: 0; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+.saveform .btn:disabled, .saveform input:disabled { opacity: .45; cursor: not-allowed; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); cursor: pointer; user-select: none; }
+.toggle input { accent-color: var(--accent); }
+.clear { border: 0; background: none; color: var(--text-faint); cursor: pointer; font-size: 13px; }
+.clear:hover { color: var(--text); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 12px; }
+.fchip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 4px 1px 8px; border-radius: 99px; border: 1px solid var(--border); background: none; color: var(--text-muted); }
+.fchip b { color: var(--text); font-weight: 500; }
+.fchip button { border: 0; background: none; color: var(--text-faint); cursor: pointer; padding: 0 3px; }
+.fchip button:hover { color: var(--text); }
+.fbar .count { font-size: 12.5px; color: var(--text-faint); }
+
 .rail { border-left: 1px solid var(--border); background: var(--surface); overflow: auto; overflow-x: hidden; min-height: 0; }
 .rail h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin: 0; padding: 14px 16px 8px; position: sticky; top: 0; background: var(--surface); }
 
