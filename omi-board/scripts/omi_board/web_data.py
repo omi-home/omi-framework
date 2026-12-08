@@ -41,9 +41,9 @@ def _item_extra(conn, row, stage_events) -> dict:
         trail[e["new_value"]] = e["created_at"]
         if e["new_value"] == "fixing":
             reworks[e["old_value"]] = reworks.get(e["old_value"], 0) + 1
-    entry = len(events) - 1   # the event that first entered this wait: skip waiting -> X -> waiting round trips
+    entry = len(events) - 1   # the event that first entered this wait: skip waiting -> gate -> waiting round trips
     if data.get("stage") == "waiting":
-        while (entry >= 2 and events[entry - 1]["old_value"] == "waiting" and events[entry - 2]["new_value"] == "waiting"
+        while (entry >= 2 and events[entry - 1]["old_value"] == "waiting" and events[entry - 1]["new_value"] == "gate" and events[entry - 2]["new_value"] == "waiting"
                and events[entry]["old_value"] == events[entry - 1]["new_value"]):
             entry -= 2
     first = events[entry] if events else None

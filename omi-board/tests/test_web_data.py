@@ -107,6 +107,16 @@ class WebData(unittest.TestCase):
         self.assertEqual(t1["stage_before"], "review")
         self.assertEqual(t1["stage_since"], first["at"])
 
+    def test_waiting_merging_round_trip_is_a_new_stop(self):
+        # Catches: a rebase conflict (waiting -> merging -> waiting) keeping the first stop.
+        for stage in ("waiting", "merging", "waiting"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t1) if h["field"] == "stage"]
+        second = [h for h in stages if h["new"] == "waiting"][1]
+        t1 = self.items()[self.t1]
+        self.assertEqual(t1["stage_before"], "merging")
+        self.assertEqual(t1["stage_since"], second["at"])
+
     def test_trail_reworks_agents(self):
         for stage in ("running", "gate", "fixing", "gate", "review", "fixing"):
             run_cli(self.root, "move", self.t1, "--stage", stage)
