@@ -288,7 +288,12 @@ def drain_queue(sq: Squad, board: Board) -> list[Stop]:
     stops = []
     while (popped := board.queue("next")) is not None:
         key = popped["key"]
-        hand_queued = board.show(key)["stage"] == "waiting"
+        state = runs.load_state(sq.root, key)
+        # remembered in state.json: after a lost fast-forward race the requeued key comes back at `merging`
+        hand_queued = state.get("hand_queued") or board.show(key)["stage"] == "waiting"
+        if hand_queued and not state.get("hand_queued"):
+            state["hand_queued"] = True
+            runs.save_state(sq.root, key, state)
         try:
             stop = merge_one(sq, board, key)
         except (InfraError, SquadError) as exc:
@@ -297,9 +302,17 @@ def drain_queue(sq: Squad, board: Board) -> list[Stop]:
             stop = Stop(key, "infra", str(exc))
         if stop and stop.kind != "merged" and hand_queued:
             stop = _stop(sq, board, key, stop)
+        elif stop and hand_queued:
+            _clear_hand_queued(sq, key)
         if stop and (hand_queued or stop.kind == "merged"):
             stops.append(stop)
     return stops
+
+
+def _clear_hand_queued(sq: Squad, key: str) -> None:
+    state = runs.load_state(sq.root, key)
+    if state.pop("hand_queued", None) is not None:
+        runs.save_state(sq.root, key, state)
 
 
 def _merge(sq: Squad, board: Board, key: str) -> dict:
@@ -344,6 +357,7 @@ def _stop(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
     """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was."""
     state = runs.load_state(sq.root, key)
     state["last_stop"] = stop.kind
+    state.pop("hand_queued", None)   # parked again: a later hand `queue add` sets it anew
     started = any(packet.runs_dir(sq.root, key).glob("run-*.json"))
     # an infra stop before any run is freed back to ready by `_safe`: no park, no stale stage_before_wait
     parks = stop.kind in WAIT_FOR_MAIN and (started or stop.kind != "infra")
