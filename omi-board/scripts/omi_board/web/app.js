@@ -344,9 +344,9 @@ function renderDocs() {
     <span>${docPill(d)}</span>
     <span>${d.changed_since_approval ? '<span class="badge high">changed</span>' : ""}${d.missing ? '<span class="badge high">missing</span>' : ""}</span>
     <span class="num">${d.latest}</span><span class="muted" data-ago="${esc(d.updated_at)}">${clock(d.updated_at)}</span></div>`).join("");
-  $("#content").innerHTML = `<div class="dtools">${sel("d-kind", "All kinds", DOC_KIND, state.dkind)}${sel("d-status", "All statuses", DOC_STATUS, state.dstatus)}</div>
+  $("#content").innerHTML = `<div class="vbody"><div class="dtools">${sel("d-kind", "All kinds", DOC_KIND, state.dkind)}${sel("d-status", "All statuses", DOC_STATUS, state.dstatus)}</div>
     <div class="dtable"><div class="drow head"><span>Kind</span><span>Title</span><span>Status</span><span>Changed</span><span>Versions</span><span>Updated</span></div>
-    ${rows || '<div class="empty">No documents. Run <span class="mono">doc sync</span>.</div>'}</div>`;
+    <div class="dbody">${rows || '<div class="empty">No documents. Run <span class="mono">doc sync</span>.</div>'}</div></div></div>`;
 }
 const SEVERITIES = ["risk", "nit", "q"];
 function renderFindings() {
@@ -364,9 +364,9 @@ function renderFindings() {
     <span class="mono loc">${esc(loc(f))}</span>
     <span class="ftext">${esc(f.text)}</span>
     <span>${itemLink(f.found_in)}</span><span>${itemLink(f.fixed_by)}</span></div>`).join("");
-  $("#content").innerHTML = `<div class="dtools">${sel("fnd-repo", "All repos", repos, state.frepo)}${sel("fnd-sev", "All severities", SEVERITIES, state.fsev)}</div>
+  $("#content").innerHTML = `<div class="vbody"><div class="dtools">${sel("fnd-repo", "All repos", repos, state.frepo)}${sel("fnd-sev", "All severities", SEVERITIES, state.fsev)}</div>
     <div class="htable"><div class="hrow frow head"><span>Key</span><span>Severity</span><span>Status</span><span>Location</span><span>Text</span><span>Found in</span><span>Planned in</span></div>
-    ${body || '<div class="empty">No unhandled findings</div>'}</div>`;
+    <div class="hbody">${body || '<div class="empty">No unhandled findings</div>'}</div></div></div>`;
 }
 function diffHtml(text) {
   if (!text) return '<div class="faint">No differences.</div>';
@@ -467,7 +467,7 @@ function render() {
   document.body.classList.toggle("v-settings", state.view === "settings");
   const n = findingCounts(snap.findings || []).open;
   $("#findings-count").textContent = n || "";
-  $("#content").classList.toggle("pinned", state.view in FILTER_VIEWS);
+  $("#content").classList.toggle("pinned", state.view in FILTER_VIEWS || state.view === "docs" || state.view === "findings");
   const items = filterItems(snap.items, { repo: state.repo, text: state.text, filter: fstate[state.view]?.filter ?? null });
   const prevCards = [...document.querySelectorAll("#content .card[data-key]")];
   const before = new Map([...document.querySelectorAll("#content [data-key]")].map((el) => [el.dataset.key, el.getBoundingClientRect()]));

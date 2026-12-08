@@ -212,6 +212,12 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .content.pinned .hrow.head { flex: none; padding-right: 22px; }
 .hbody { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 .hbody .hrow:first-child { border-top: 0; }
+/* Docs and Findings: filters and table header fixed, only the rows scroll */
+.content.pinned .dtools { flex: none; }
+.content.pinned .dtable { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.content.pinned .drow.head, .content.pinned .frow.head { flex: none; padding-right: 22px; }
+.dbody { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.dbody .drow:first-child { border-top: 0; }
 .content.pinned .board { flex: 1; min-height: 0; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
 .content.pinned .col { min-height: 0; }
 .content.pinned .col header { flex: none; }
