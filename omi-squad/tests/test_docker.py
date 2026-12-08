@@ -266,12 +266,12 @@ class TaskContainers(unittest.TestCase):
         for label in ("com.docker.compose.project=omi-104-ws", "com.docker.compose.service=engineer-sonnet-5-5-medium",
                       "omi.task=OMI-104", f"omi.squad={self.sq.label}"):
             self.assertIn(label, argv)
-        self.assertIn("omi-104-ws-work:/ws", argv)
+        self.assertIn(f"omi-{self.sq.label}-omi-104-work:/ws", argv)
         self.assertIn(f"omi-{self.sq.label}-eng-home:/home/node/.claude", argv)
         self.assertEqual(argv[-3:], [self.image, "sleep", "infinity"])
         self.assertNotIn("-e", argv)
         volumes = {c[-1]: c for c in fake.named("volume create")}
-        self.assertEqual(set(volumes), {"omi-104-ws-work", f"omi-{self.sq.label}-eng-home"})
+        self.assertEqual(set(volumes), {f"omi-{self.sq.label}-omi-104-work", f"omi-{self.sq.label}-eng-home"})
         for c in volumes.values():
             self.assertIn(f"omi.squad={self.sq.label}", c)
             self.assertIn("omi.task=OMI-104", c)
@@ -329,7 +329,7 @@ class TaskContainers(unittest.TestCase):
         self.assertIn(f"label=omi.squad={self.sq.label}", ps)
         self.assertIn("label=omi.task=OMI-104", ps)
         self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-104-ws-gate", "omi-104-ws-engineer-x"]])
-        self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", "omi-104-ws-work"]])
+        self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", f"omi-{self.sq.label}-omi-104-work"]])
 
     def test_remove_group_without_containers(self):
         fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "volume", "rm"): (1, "")})
@@ -358,7 +358,7 @@ class TaskContainers(unittest.TestCase):
         h = self.sq.label
         fake = FakeDocker({("docker", "ps"): (0, "omi-104-ws-gate\nomi-105-ws-gate\n"),
                            ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\nomi-{h}-rev-home\n"
-                                                           "omi-104-ws-work\nomi-105-ws-work\n"),
+                                                           f"omi-{h}-omi-104-work\nomi-{h}-omi-105-work\n"),
                            ("docker", "image", "ls"): (0, "")})
         with mock.patch.object(docker, "run", fake):
             removed = docker.clean(self.sq, all_, keep_tasks)
@@ -368,11 +368,11 @@ class TaskContainers(unittest.TestCase):
         h = self.sq.label
         fake, removed = self._clean(False, {"OMI-104"})
         self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-104-ws-gate", "omi-105-ws-gate"]])
-        self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", "omi-105-ws-work"]])
-        self.assertEqual(removed, ["container omi-104-ws-gate", "container omi-105-ws-gate", "volume omi-105-ws-work"])
+        self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", f"omi-{h}-omi-105-work"]])
+        self.assertEqual(removed, ["container omi-104-ws-gate", "container omi-105-ws-gate", f"volume omi-{h}-omi-105-work"])
         fake, removed = self._clean(True, {"OMI-104"})
         self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", f"omi-{h}-eng-home", f"omi-{h}-rev-home",
-                                                    "omi-104-ws-work", "omi-105-ws-work"]])
+                                                    f"omi-{h}-omi-104-work", f"omi-{h}-omi-105-work"]])
         fake, _ = self._clean(False, set())   # nothing waits: the sessions go too
         self.assertEqual(len(fake.named("volume rm")[0]), 7)
         for c in fake.calls:

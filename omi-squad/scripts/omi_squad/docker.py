@@ -145,7 +145,8 @@ def _home_volume(sq: Squad, home: str) -> str:
 
 
 def _work_volume(sq: Squad, owner: str) -> str:
-    return f"{group(sq, owner)}-work"
+    """By workspace label, not group: two workspaces with the same folder name never share one."""
+    return f"omi-{sq.label}-{slug(owner)}-work"
 
 
 def _label(sq: Squad) -> str:
