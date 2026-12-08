@@ -1,3 +1,21 @@
+## 0.5.0 (2026-12-08)
+
+### Features
+
+- quota rail; settings drops quota column
+- filter bar with saved filters on kanban and hierarchy
+- view filter model and saved filters
+- exactKey in board.js
+- left sidebar and slim top bar
+
+### Fixes
+
+- end-of-plan review fixes
+- rework path arches above the steps
+- kanban scrolls horizontally
+- pin filters and table header on docs and findings
+- keep exactKey in app.js, board.js is outside the task files
+
 ## 0.4.0 (2026-12-08)
 
 ### Features
