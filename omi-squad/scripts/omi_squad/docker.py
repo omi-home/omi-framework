@@ -291,7 +291,7 @@ def exec_(sq: Squad, name: str, argv: list[str], *, workdir: str = "/ws", timeou
           check: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """`env` goes in by name only (`-e NAME`): the values ride in the docker client's env, never in argv, and
     the container keeps nothing after the exec."""
-    names = [x for name in (env or {}) for x in ("-e", name)]
+    names = [x for key in (env or {}) for x in ("-e", key)]
     return run(["docker", "exec", *names, "-u", "node", "-w", workdir, _target(sq, name), *argv],
                timeout=timeout, check=check, env={**os.environ, **env} if env else None)
 
