@@ -272,10 +272,12 @@ class TaskContainers(unittest.TestCase):
         self.assertNotIn("-e", argv)
         volumes = {c[-1]: c for c in fake.named("volume create")}
         self.assertEqual(set(volumes), {f"omi-{self.sq.label}-omi-104-work", f"omi-{self.sq.label}-eng-home"})
-        for c in volumes.values():
-            self.assertIn(f"omi.squad={self.sq.label}", c)
-            self.assertIn("omi.task=OMI-104", c)
-            self.assertFalse(any(a.startswith("com.docker.compose") for a in c))
+        h = self.sq.label
+        self.assertEqual(volumes[f"omi-{h}-eng-home"],   # shared by every task: no task label
+                         ["docker", "volume", "create", "--label", f"omi.squad={h}", f"omi-{h}-eng-home"])
+        self.assertEqual(volumes[f"omi-{h}-omi-104-work"],
+                         ["docker", "volume", "create", "--label", f"omi.squad={h}", "--label", "omi.task=OMI-104",
+                          f"omi-{h}-omi-104-work"])
 
     def test_ensure_gate_mounts_no_home_or_work(self):
         fake = FakeDocker({("docker", "ps"): (0, "")})

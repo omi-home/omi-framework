@@ -144,6 +144,13 @@ def _home_volume(sq: Squad, home: str) -> str:
     return f"omi-{sq.label}-{home}-home"
 
 
+def _create_home(sq: Squad, home: str) -> str:
+    """Session volumes are shared by every task of the workspace, so they carry no task label."""
+    volume = _home_volume(sq, home)
+    run(["docker", "volume", "create", "--label", _label(sq), volume])
+    return volume
+
+
 def _work_volume(sq: Squad, owner: str) -> str:
     """By workspace label, not group: two workspaces with the same folder name never share one."""
     return f"omi-{sq.label}-{slug(owner)}-work"
@@ -207,11 +214,11 @@ def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool)
         return name
     volumes = []
     if home:
-        volumes.append((_home_volume(sq, home), HOME_MOUNT))
+        volumes.append((_create_home(sq, home), HOME_MOUNT))
     if work:
-        volumes.append((_work_volume(sq, owner), "/ws"))
-    for volume, _ in volumes:
+        volume = _work_volume(sq, owner)
         run(["docker", "volume", "create", "--label", _label(sq), "--label", f"omi.task={owner}", volume])
+        volumes.append((volume, "/ws"))
     labels = [_label(sq), f"omi.task={owner}", f"com.docker.compose.project={grp}",
               f"com.docker.compose.service={display}"]
     run(["docker", "run", "-d", "--name", name, *[x for label in labels for x in ("--label", label)],
