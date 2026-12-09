@@ -1,3 +1,36 @@
+## 0.6.0 (2026-12-09)
+
+### Features
+
+- account pick select in Settings
+- harness and account on their own coloured lines in the workflow
+- migration 5 lets squad_settings store account_pick
+- account_pick setting and _order (blocked: squad_settings CHECK lacks the key)
+- show harness and account under model in the workflow
+- settings history moves to a rail tab
+
+### Fixes
+
+- account pick prefers subscriptions, spreads running runs; squad records the run before the container
+- import-plan fills or refuses a missing repo and refuses unknown Files bullets
+- drop unused item panel history rules (F-31)
+- narrow-screen settings history, item panel history style, via wraps
+- hide done keeps real progress; docs top bar; filter dirty check
+- squad strip shows one chip per running task
+- export stepColumns from board.js and restore its test
+- keep stepColumns inside app.js; board.js is outside the task files
+- rework arc no longer shifts the pipeline steps; gate shows script once
+- send no body in refused settings-write tests (F-26)
+- agents by role, not seat number
+
+### Other
+
+- import-plan calls pass --repo now that a missing repo is refused
+- test_coordination and test_store changes (outside the task's Files list)
+- import-plan calls pass --repo now that a missing repo is refused
+- port fallback test is parallel-safe
+- note the pick race and reserved now in _order
+
 ## 0.5.0 (2026-12-08)
 
 ### Features
