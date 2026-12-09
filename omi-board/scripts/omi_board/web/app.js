@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps,
-  isWaiting, modelLabel, money, pipelineItems, reworkSummary, waitingLabel,
+  isWaiting, modelLabel, money, pipelineItems, reworkSummary, stepColumns, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -154,21 +154,23 @@ function fillFilters(items) {
 }
 
 // ---------- squad strip ----------
-function loopRow(item) {
+function loopRow(item, cols) {
   const rw = reworkSummary(item);
   if (!rw.total) return "";
   const parts = rw.parts.map((p) => `${p.n}× ${p.why}`).join(" · ");
-  return `<div class="loop ${item.stage === "fixing" ? "now" : ""}" style="grid-column:3 / ${rw.farthest * 2 + 2}">
+  // from the Engineer step (index 1) to the farthest step that sent work back
+  return `<div class="loop ${item.stage === "fixing" ? "now" : ""}" style="grid-column:${cols.steps[1]} / ${cols.steps[rw.farthest] + 1}">
     <span class="arrow">◀</span><span class="lbl">↺ rework ×${rw.total} <span class="faint">· ${esc(parts)}</span></span></div>`;
 }
 function flow(item) {
   const steps = flowSteps(item, Date.now());
+  const cols = stepColumns(steps.length);
   const rw = reworkSummary(item);
   const blocked = item.status === "blocked";
   const cur = steps.findIndex((s) => s.state === "now" || s.state === "fail");
   let html = "";
   steps.forEach((s, i) => {
-    if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked ? "now" : "done") : ""}"></span>`;
+    if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked ? "now" : "done") : ""}" style="grid-column:${cols.links[i - 1]}"></span>`;
     const sent = s.sentBack ? `<span class="rw" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
     const runs = s.id === "running" && rw.total ? `<span class="rw runs" title="engineer runs">×${1 + rw.total}</span>` : "";
     const cls = s.state === "todo" ? "" : s.state;
@@ -179,11 +181,11 @@ function flow(item) {
       sub = `<span class="agent">${esc(s.agent)}</span> <span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since)}</span>`;
     }
     const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : STEP_ICON[s.id];
-    html += `<div class="step ${cls}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
-      <span class="a">${sub}</span>${s.model && (s.state === "now" || s.state === "fail") ? `<span class="m ${s.model === "script" ? "script" : ""}">${esc(s.model)}</span>` : ""}</div>`;
+    html += `<div class="step ${cls}" style="grid-column:${cols.steps[i]}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
+      <span class="a">${sub}</span>${s.model && s.model !== "script" && (s.state === "now" || s.state === "fail") ? `<span class="m">${esc(s.model)}</span>` : ""}</div>`;
   });
   const color = blocked ? "var(--st-blocked)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
-  return `<div class="flow" style="--c:${color}">${html}${loopRow(item)}</div>`;
+  return `<div class="flow" style="--c:${color}">${html}${loopRow(item, cols)}</div>`;
 }
 function renderStrip() {
   const items = snap.items, byKey = new Map(items.map((x) => [x.key, x]));
