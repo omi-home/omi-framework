@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 
 from harness import claudecode
-from . import docker, hub, packet, runs, slots
+from . import docker, hub, packet, release, runs, slots
 from .board import Board
 from .config import InfraError, Squad, SquadError, covers, repo_of, verify_entries
 
@@ -30,7 +30,7 @@ KEEP = ("report.md", "review.md", "summary.md", "state.json")
 class Stop:
     key: str
     kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync | quota
-    #               | conflict | gate_fail
+    #               | conflict | gate_fail | suite_fail
     detail: str
 
 
@@ -207,6 +207,9 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
     start = runs.load_state(sq.root, key)["base_sha"]
     if not start:
         raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
+    ok, suite = release.full_suite(sq, repo)   # the gates ran only the commands their tasks touched
+    if not ok:
+        return Stop(key, "suite_fail", f"{key}: full suite fails on develop:\n{suite}")
     folder = packet.runs_dir(sq.root, key)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "review.md").unlink(missing_ok=True)
@@ -215,7 +218,7 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
         f"# Plan review: {plan_rel}", "",
         f"Repository: /ws/{repo}. Review the whole plan's change: `git diff {start}..origin/{sq.base_branch}`.",
         f"The plan: /runs/{key}/plan.md.",
-        "Every task already passed its gate (tests, scope, omi-check): look for what crosses tasks.", "",
+        f"Every task passed its gate and the full suite passes on {sq.base_branch}: look for what crosses tasks.", "",
         f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
         "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]) + "\n")
     try:

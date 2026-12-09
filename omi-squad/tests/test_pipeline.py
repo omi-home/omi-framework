@@ -8,7 +8,7 @@ from unittest import mock
 from fake_squad import FakeSquad, add_account, result_json
 from test_harness import STREAM_LIMIT
 from helpers import git, run_cli
-from omi_squad import docker, hub, pipeline, runs
+from omi_squad import docker, hub, pipeline, release, runs
 from omi_squad.config import InfraError
 
 HUB_LOG = ("log", "--format=%s", "develop")
@@ -722,6 +722,24 @@ class PlanReview(PipelineBase):
         self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
         code, out, err = run_cli(self.sq.root, "review-plan", "docs/plans/p.md")
         self.assertEqual((code, out.strip()), (0, "no findings"), err)
+
+    def test_review_plan_stops_on_failing_full_suite(self):
+        # Catches: the whole plan's review spending tokens on a develop whose full suite is already red.
+        pipeline.run(self.sq, self.board, ["OMI-2"])
+        with mock.patch.object(release, "full_suite", return_value=(False, "test-squad: FAIL exit 1")):
+            stop = pipeline.review_plan(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind), ("OMI-1", "suite_fail"))
+        self.assertIn("test-squad: FAIL exit 1", stop.detail)
+        self.assertEqual(self.fake.harness_argvs("reviewer"), [])
+        self.assertEqual(self.board.show("OMI-1")["stage"], None)
+
+    def test_review_plan_runs_reviewer_after_passing_suite(self):
+        pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        with mock.patch.object(release, "full_suite", return_value=(True, "test-squad: ok")) as suite:
+            self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
+        suite.assert_called_once()
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
 
 
 class Levels(PipelineBase):
