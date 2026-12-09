@@ -79,6 +79,13 @@ class Docker(unittest.TestCase):
         self.assertIn("/usr/local/go", text)
         self.assertEqual(text.strip().splitlines()[-2:], ["USER node", "WORKDIR /ws"])
 
+    def test_base_image_has_pytest_xdist(self):
+        # Catches: a gate that cannot run the parallel Python verify command.
+        for stacks in ([], ["go"]):
+            text = docker.dockerfile(stacks)
+            self.assertIn("pytest-xdist>=3.2", text)
+            self.assertLess(text.index("pytest-xdist"), text.rindex("USER node"))   # last USER: the header comment says it too
+
     def test_build_context_role_skills(self):
         jobs = self.tmp / "jobs"
         jobs.mkdir()
