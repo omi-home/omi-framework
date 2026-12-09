@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips,
-  isWaiting, modelLabel, money, pipelineItems, reworkSummary, stepColumns, waitingLabel,
+  isWaiting, modelLabel, money, pipelineItems, railPanel, reworkSummary, stepColumns, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -81,6 +81,7 @@ function writeHash(s) {
   history.replaceState(null, "", h ? `#${h}` : location.pathname + location.search);
 }
 let state = readHash();
+let railTab = "history", lastView = null;
 // Filter bar state per view: kept in memory, not in the hash.
 const fstate = Object.fromEntries(Object.keys(FILTER_VIEWS).map((v) => [v, { filter: emptyFilter(v), current: null, open: null }]));
 function setState(patch) {
@@ -127,7 +128,11 @@ function chrome() {
     <main class="content" id="content"></main>
     <aside class="rail" aria-label="Quota and activity">
       <section class="half"><h2>Quota · accounts</h2><ul class="qbody" id="quota"><li class="faint qmsg">Loading quota…</li></ul></section>
-      <section class="half"><h2>Activity</h2><div class="rbody"><ul class="events" id="events"></ul></div></section>
+      <section class="half">
+        <div class="rtabs" role="tablist" aria-label="Rail"><button role="tab" id="rt-history" aria-controls="rail-hist" data-rtab="history">Settings history</button><button role="tab" id="rt-activity" aria-controls="rail-act" data-rtab="activity">Activity</button><span class="sub">last 20</span></div>
+        <h2 class="rh">Activity</h2>
+        <div class="rbody" id="rail-act"><ul class="events" id="events"></ul></div>
+        <div class="rbody" id="rail-hist" role="tabpanel" aria-labelledby="rt-history"></div></section>
     </aside>
   </div>
   </div>
@@ -465,6 +470,15 @@ function render() {
   const reduce = reduceMotion();
   document.body.classList.toggle("v-docs", state.view === "docs" || state.view === "findings" || state.view === "settings");
   document.body.classList.toggle("v-settings", state.view === "settings");
+  if (state.view === "settings" && lastView !== "settings") railTab = "history";
+  lastView = state.view;
+  const panel = railPanel(state.view, railTab);
+  $("#rail-hist").hidden = panel !== "history";
+  $("#rail-act").hidden = panel !== "activity";
+  for (const b of document.querySelectorAll("[data-rtab]")) b.setAttribute("aria-selected", String(b.dataset.rtab === panel));
+  $("#rail-hist").setAttribute("aria-labelledby", `rt-${panel}`);
+  $("#rail-act").setAttribute("role", state.view === "settings" ? "tabpanel" : "presentation");
+  $("#rail-act").setAttribute("aria-labelledby", "rt-activity");
   const n = findingCounts(snap.findings || []).open;
   $("#findings-count").textContent = n || "";
   $("#content").classList.toggle("pinned", state.view in FILTER_VIEWS || state.view === "docs" || state.view === "findings");
@@ -573,6 +587,8 @@ window.addEventListener("hashchange", () => {
 document.addEventListener("click", (e) => {
   filterEvent(e);
   if (e.target.closest("#toggle")) return setCollapsed(!$("#shell").classList.contains("collapsed"));
+  const rt = e.target.closest("[data-rtab]");
+  if (rt) { railTab = rt.dataset.rtab; return render(); }
   const tab = e.target.closest(".tab");
   if (tab) { e.preventDefault(); return setState({ view: tab.dataset.view }); }
   const t = e.target.closest("[data-toggle]");

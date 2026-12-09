@@ -173,6 +173,15 @@ function profileRows(data) {
   }).join("");
 }
 
+export function historyList(history, nowMs) {
+  const rows = history.slice(0, 20).map((h) => `<li><span class="who">${esc(h.actor)}</span><span class="when">${esc(ago(h.at, nowMs))}</span><div class="what">${historyText(h)}</div></li>`).join("");
+  return `<ul class="hist">${rows || '<li class="faint">No changes yet</li>'}</ul>`;
+}
+function paintHistory() {
+  const el = $("#rail-hist");
+  if (el && data) el.innerHTML = historyList(data.history, Date.now());
+}
+
 function draw() {
   if (!host || !data) return;
   const now = Date.now(), s = data.settings, subs = data.accounts.filter((a) => a.kind === "subscription");
@@ -191,8 +200,8 @@ function draw() {
       <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Profile</th><th>Role</th><th>Model · effort</th><th>Account</th><th>Cost</th><th></th></tr></thead>
       <tbody>${profileRows(data)}</tbody></table></div></section>
   </div>
-  <aside class="col"><section class="box" aria-labelledby="h-hist"><header><h2 id="h-hist">History</h2><span class="sub">last 20</span></header>
-    <ul class="hist">${data.history.slice(0, 20).map((h) => `<li><span class="when">${esc(ago(h.at, now))}</span><span class="who">${esc(h.actor)}</span><div class="what">${historyText(h)}</div></li>`).join("")}</ul></section></aside></div>`;
+</div>`;
+  paintHistory();
   flashName = null;
 }
 

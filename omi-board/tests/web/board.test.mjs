@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -180,4 +180,10 @@ test("filterItems hideDone hides a container whose leaves are all done", () => {
   const keys = filterItems(items, { filter: { hideDone: true } }).map((x) => x.key);
   assert.deepEqual(keys, ["E", "F2", "D"]);
   assert.equal(containerDone(items[4], items), false);
+});
+
+test("railPanel", () => {
+  assert.equal(railPanel("kanban", "history"), "activity");
+  assert.equal(railPanel("settings", "history"), "history");
+  assert.equal(railPanel("settings", "activity"), "activity");
 });
