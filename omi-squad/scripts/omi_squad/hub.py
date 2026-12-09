@@ -71,9 +71,17 @@ def _pick_or_refuse(board: Board, role: str, level: str, prefix: str) -> None:
         raise SquadError(f"{prefix}: {str(exc).removeprefix('omi-board: ')}") from None
 
 
+def _check_repos(tasks: list[dict], plan_rel: str) -> None:
+    """Every task names its repo: an item imported by an older board may have none, and init needs it for the hub."""
+    for task in tasks:
+        if not task["repo"]:
+            raise SquadError(f"init: {task['key']} has no repo; run import-plan {plan_rel} --repo <repo>")
+
+
 def init(sq: Squad, board: Board, plan_rel: str) -> dict:
     board.require_approved("plan", plan_rel)
     tasks = board.tasks_of_plan(plan_rel)
+    _check_repos(tasks, plan_rel)   # before any push
     _check_levels(board, tasks)   # before any push
     docker.ensure_daemon()
     names = repos(sq)
