@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel, viaOf, stepDetail,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel, viaOf, stepDetail, harnessChip,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -9,11 +9,17 @@ const it = (key, o = {}) => ({
   milestone: "M1", repo: "r", title: key, trail: {}, reworks: {}, agents: { engineer: null, review: null }, ...o,
 });
 
+test("harnessChip", () => {
+  assert.deepEqual(harnessChip("claudecode"), { mono: "CC", color: "#d97757" });
+  assert.deepEqual(harnessChip("dsh"), { mono: "DS", color: "var(--text-muted)" });
+});
+
 test("stepDetail", () => {
-  const s = { state: "now", model: "Opus 5.5 · high", via: "claudecode · minibox.ttin" };
-  assert.deepEqual(stepDetail(s), { model: "Opus 5.5 · high", via: "claudecode · minibox.ttin" });
-  assert.deepEqual(stepDetail({ ...s, state: "done" }), { model: "", via: "" });
-  assert.deepEqual(stepDetail({ state: "fail", model: "script", via: "" }), { model: "", via: "" });
+  const s = { state: "now", model: "Opus 5.5 · high", harness: "claudecode", account: "minibox.ttin" };
+  assert.deepEqual(stepDetail(s), { model: "Opus 5.5 · high", harness: "claudecode", account: "minibox.ttin" });
+  assert.deepEqual(stepDetail({ ...s, state: "done" }), { model: "", harness: "", account: "" });
+  assert.deepEqual(stepDetail({ state: "fail", model: "script", harness: "", account: "" }), { model: "", harness: "", account: "" });
+  assert.deepEqual(stepDetail({ ...s, account: null }), { model: "Opus 5.5 · high", harness: "claudecode", account: "" });
 });
 
 test("stepColumns", () => {
@@ -84,8 +90,9 @@ test("flowSteps in review", () => {
   assert.deepEqual(s.map((x) => x.state), ["done", "done", "done", "now", "todo", "todo"]);
   assert.equal(s[3].agent, "reviewer");
   assert.equal(s[3].model, "Opus · high");
-  assert.equal(s[3].via, "claudecode · minibox.ttin");
-  assert.equal(s[2].via, "");
+  assert.equal(s[3].harness, "claudecode");
+  assert.equal(s[3].account, "minibox.ttin");
+  assert.equal(s[2].harness, "");
   assert.equal(s[2].model, "script");
   assert.equal(s[2].sentBack, 1);
   assert.equal(s[1].duration, "10m");

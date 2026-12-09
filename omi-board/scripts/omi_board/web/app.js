@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips,
-  isWaiting, modelLabel, money, pipelineItems, railPanel, reworkSummary, stepColumns, stepDetail, waitingLabel,
+  isWaiting, modelLabel, money, pipelineItems, railPanel, reworkSummary, stepColumns, stepDetail, harnessChip, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -180,6 +180,7 @@ function flow(item) {
     const runs = s.id === "running" && rw.total ? `<span class="rw runs" title="engineer runs">×${1 + rw.total}</span>` : "";
     const cls = s.state === "todo" ? "" : s.state;
     const d = stepDetail(s);
+    const chip = harnessChip(d.harness);
     let label = esc(s.label), sub = "";
     if (s.state === "done") sub = esc(s.duration);
     else if (s.state === "now" || s.state === "fail") {
@@ -188,7 +189,7 @@ function flow(item) {
     }
     const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : STEP_ICON[s.id];
     html += `<div class="step ${cls}" style="grid-column:${cols.steps[i]}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
-      <span class="a">${sub}</span>${d.model ? `<span class="m">${esc(d.model)}</span>` : ""}${d.via ? `<span class="v" title="${esc(d.via)}">${esc(d.via)}</span>` : ""}</div>`;
+      <span class="a">${sub}</span>${d.model ? `<span class="m">${esc(d.model)}</span>` : ""}${d.harness ? `<span class="hn" style="--hc:${chip.color}" title="${esc(d.harness)}"><b>${esc(chip.mono)}</b>${esc(d.harness)}</span>` : ""}${d.account ? `<span class="ac" title="${esc(d.account)}">${esc(d.account)}</span>` : ""}</div>`;
   });
   const color = blocked ? "var(--st-blocked)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
   return `<div class="flow" style="--c:${color}">${html}${loopRow(item, cols)}</div>`;

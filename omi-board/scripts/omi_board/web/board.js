@@ -95,6 +95,15 @@ export function modelLabel(model) {
 export const modelOf = (a) => (a ? `${modelLabel(a.model)} · ${a.effort}` : "");
 export const viaOf = (a) => (a ? [a.harness, a.account].filter(Boolean).join(" · ") : "");
 
+export const HARNESS_CHIPS = {
+  claudecode: { mono: "CC", color: "#d97757" },
+  codex: { mono: "CX", color: "#10a37f" },
+  "gemini-cli": { mono: "GM", color: "#4c8dff" },
+};
+export function harnessChip(name) {
+  return HARNESS_CHIPS[name] || { mono: name.slice(0, 2).toUpperCase(), color: "var(--text-muted)" };
+}
+
 export function agentRows(items) {
   const rows = [];
   for (const x of pipelineItems(items)) {
@@ -148,7 +157,7 @@ export function flowSteps(item, nowMs) {
   };
   return STEPS.map(([id, label], i) => {
     const step = {
-      id, label, agent: "", model: "", via: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
+      id, label, agent: "", model: "", harness: "", account: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
       state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : "now",
     };
     if (id === "running" && item.stage === "fixing") step.label = "Fixing";
@@ -156,7 +165,8 @@ export function flowSteps(item, nowMs) {
     if (a) {
       step.agent = a.slot;
       step.model = modelOf(a);
-      step.via = viaOf(a);
+      step.harness = a.harness || "";
+      step.account = a.account || "";
       if (a.outcome === "running" && !active) step.interrupted = true;
     } else if (id === "gate" || id === "merging") {
       step.agent = "script";
@@ -167,10 +177,14 @@ export function flowSteps(item, nowMs) {
   });
 }
 
-// The model and account shown under a step: only while it runs or has failed, and never the script's "model".
+// The model, harness and account shown under a step: only while it runs or has failed, and never the script's "model".
 export function stepDetail(step) {
-  if (step.state !== "now" && step.state !== "fail") return { model: "", via: "" };
-  return { model: step.model && step.model !== "script" ? step.model : "", via: step.via || "" };
+  if (step.state !== "now" && step.state !== "fail") return { model: "", harness: "", account: "" };
+  return {
+    model: step.model && step.model !== "script" ? step.model : "",
+    harness: step.harness || "",
+    account: step.account || "",
+  };
 }
 
 export function reworkSummary(item) {
