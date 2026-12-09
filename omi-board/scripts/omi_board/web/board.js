@@ -93,6 +93,7 @@ export function modelLabel(model) {
 }
 
 export const modelOf = (a) => (a ? `${modelLabel(a.model)} · ${a.effort}` : "");
+export const viaOf = (a) => (a ? [a.harness, a.account].filter(Boolean).join(" · ") : "");
 
 export function agentRows(items) {
   const rows = [];
@@ -147,7 +148,7 @@ export function flowSteps(item, nowMs) {
   };
   return STEPS.map(([id, label], i) => {
     const step = {
-      id, label, agent: "", model: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
+      id, label, agent: "", model: "", via: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
       state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : "now",
     };
     if (id === "running" && item.stage === "fixing") step.label = "Fixing";
@@ -155,6 +156,7 @@ export function flowSteps(item, nowMs) {
     if (a) {
       step.agent = a.slot;
       step.model = modelOf(a);
+      step.via = viaOf(a);
       if (a.outcome === "running" && !active) step.interrupted = true;
     } else if (id === "gate" || id === "merging") {
       step.agent = "script";

@@ -187,7 +187,7 @@ function flow(item) {
     }
     const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : STEP_ICON[s.id];
     html += `<div class="step ${cls}" style="grid-column:${cols.steps[i]}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
-      <span class="a">${sub}</span>${s.model && s.model !== "script" && (s.state === "now" || s.state === "fail") ? `<span class="m">${esc(s.model)}</span>` : ""}</div>`;
+      <span class="a">${sub}</span>${s.model && s.model !== "script" && (s.state === "now" || s.state === "fail") ? `<span class="m">${esc(s.model)}</span>` : ""}${s.via && s.model !== "script" && (s.state === "now" || s.state === "fail") ? `<span class="v">${esc(s.via)}</span>` : ""}</div>`;
   });
   const color = blocked ? "var(--st-blocked)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
   return `<div class="flow" style="--c:${color}">${html}${loopRow(item, cols)}</div>`;

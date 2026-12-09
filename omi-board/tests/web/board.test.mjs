@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel, viaOf,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -70,18 +70,26 @@ test("flowSteps in review", () => {
     trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z" },
     agents: {
       engineer: { slot: "engineer", model: "sonnet", effort: "medium", outcome: "ok" },
-      review: { slot: "reviewer", model: "opus", effort: "high", outcome: "running" },
+      review: { slot: "reviewer", model: "opus", effort: "high", outcome: "running", harness: "claudecode", account: "minibox.ttin" },
     },
   });
   const s = flowSteps(item, Date.parse("2026-12-05T10:20:00Z"));
   assert.deepEqual(s.map((x) => x.state), ["done", "done", "done", "now", "todo", "todo"]);
   assert.equal(s[3].agent, "reviewer");
   assert.equal(s[3].model, "Opus · high");
+  assert.equal(s[3].via, "claudecode · minibox.ttin");
+  assert.equal(s[2].via, "");
   assert.equal(s[2].model, "script");
   assert.equal(s[2].sentBack, 1);
   assert.equal(s[1].duration, "10m");
   assert.equal(s[1].agent, "engineer");
   assert.equal(s[3].interrupted, undefined);
+});
+
+test("viaOf", () => {
+  assert.equal(viaOf(null), "");
+  assert.equal(viaOf({ harness: "claudecode", account: null }), "claudecode");
+  assert.equal(viaOf({ harness: null, account: null }), "");
 });
 
 test("flowSteps blocked and interrupted", () => {

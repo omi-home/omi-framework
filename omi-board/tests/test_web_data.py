@@ -120,13 +120,16 @@ class WebData(unittest.TestCase):
     def test_trail_reworks_agents(self):
         for stage in ("running", "gate", "fixing", "gate", "review", "fixing"):
             run_cli(self.root, "move", self.t1, "--stage", stage)
-        run_cli(self.root, "agent-run", "start", self.t1, "--slot", "eng-1", "--model", "opus", "--effort", "high")
+        run_cli(self.root, "agent-run", "start", self.t1, "--slot", "eng-1", "--model", "opus", "--effort", "high",
+                "--harness", "claudecode", "--account", "minibox.ttin")
         t1 = self.items()[self.t1]
         gates = [h["at"] for h in run_cli_json(self.root, "history", self.t1)
                  if h["field"] == "stage" and h["new"] == "gate"]
         self.assertEqual(t1["reworks"], {"gate": 1, "review": 1})
         self.assertEqual(t1["trail"]["gate"], gates[1])
         self.assertEqual(t1["agents"]["engineer"]["model"], "opus")
+        self.assertEqual(t1["agents"]["engineer"]["harness"], "claudecode")
+        self.assertEqual(t1["agents"]["engineer"]["account"], "minibox.ttin")
         self.assertEqual(t1["agents"]["engineer"]["outcome"], "running")
         self.assertIsNone(t1["agents"]["review"])
 
