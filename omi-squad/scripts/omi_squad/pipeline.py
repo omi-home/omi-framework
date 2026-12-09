@@ -65,15 +65,16 @@ def _verify_commands(sq: Squad, repo: str) -> list[tuple[str, str]]:
 # ---- gate ---------------------------------------------------------------------------------------------------
 
 def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str]:
-    """Scope, each app's verify, omi-check, in the gate slot. Returns (ok, text for the engineer when not ok)."""
+    """Scope, each app's verify, omi-check, in the task's gate container. Returns (ok, text for the engineer when
+    not ok)."""
     board.move_stage(key, "gate")
     item = board.show(key)
     repo = item["repo"] or ""
     runs_dir = packet.runs_dir(sq.root, key)
     slot = slots.claim(sq, board, "gate", key)
-    name = docker.slot_container(sq, slot)
     results = []
     try:
+        name = docker.ensure(sq, key, "gate", home=None, work=False)
         prepared = runs.prepare_slot(sq, name, repo, key, role=None)
         scope = runs.job(sq, name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                          "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
@@ -98,6 +99,7 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str]:
         runs.save_state(sq.root, key, state)
         return True, ""
     finally:
+        _stop_gate(sq, key)
         slots.release(sq, slot)
         with (runs_dir / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
             f.write("\n## Gate\n\n" + "\n".join(results) + "\n")
@@ -206,7 +208,10 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
         "Every task already passed its gate (tests, scope, omi-check): look for what crosses tasks.", "",
         f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
         "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]) + "\n")
-    return _run_reviewer(sq, board, key, request, None, level="high")
+    try:
+        return _run_reviewer(sq, board, key, request, None, level="high")
+    finally:
+        docker.remove_group(sq, key)   # the plan's own group: nothing waits on it
 
 
 # ---- merge --------------------------------------------------------------------------------------------------
@@ -217,15 +222,17 @@ def _set_result(sq: Squad, key: str, kind: str, detail: str) -> None:
     runs.save_state(sq.root, key, state)
 
 
-def _cleanup(sq: Squad, board: Board, key: str, repo: str) -> None:
-    """After a merge: gate clone back to develop, sessions' transcripts and the run's temporary files removed."""
-    runs.job(sq, docker.slot_container(sq, "gate"), "slot_job", "reset", "--repo", f"/ws/{repo}",
-             "--base", sq.base_branch, "--delete", f"task/{key}")
+def _stop_gate(sq: Squad, key: str) -> None:
+    docker.stop(sq, f"{docker.group(sq, key)}-gate")
+
+
+def _cleanup(sq: Squad, board: Board, key: str) -> None:
+    """After a merge: sessions' transcripts, the task's containers and work volume, the run's temporary files."""
     state = runs.load_state(sq.root, key)
-    for role, slot in (("engineer", "eng-1"), ("reviewer", "rev-1")):
+    for role, home in (("engineer", "eng"), ("reviewer", "rev")):
         if state[f"{role}_session"]:
-            docker.exec_(sq, slot, ["sh", "-c", f"rm -f {claudecode.transcript_glob(state[f'{role}_session'])}"],
-                         check=False)
+            docker.on_home(sq, home, ["sh", "-c", f"rm -f {claudecode.transcript_glob(state[f'{role}_session'])}"])
+    docker.remove_group(sq, key)
     for path in packet.runs_dir(sq.root, key).iterdir():
         if path.name not in KEEP:
             shutil.rmtree(path) if path.is_dir() else path.unlink()
@@ -240,8 +247,8 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     repo = item["repo"] or ""
     state = runs.load_state(sq.root, key)
     slot = slots.claim(sq, board, "gate", key)
-    name = docker.slot_container(sq, slot)
     try:
+        name = docker.ensure(sq, key, "gate", home=None, work=False)
         runs.prepare_slot(sq, name, repo, key, role=None)
         rebased = runs.job(sq, name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch)
@@ -256,6 +263,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
             _set_result(sq, key, "conflict", text)
             return Stop(key, "conflict", text)
     finally:
+        _stop_gate(sq, key)
         slots.release(sq, slot)
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
         ok, text = gate(sq, board, key)
@@ -265,8 +273,8 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
             _set_result(sq, key, "gate_fail", text)
             return Stop(key, "gate_fail", text)
     slot = slots.claim(sq, board, "gate", key)
-    name = docker.slot_container(sq, slot)
     try:
+        name = docker.ensure(sq, key, "gate", home=None, work=False)
         done = runs.job(sq, name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                         "--base", sq.base_branch)
         if not done["ok"]:
@@ -276,9 +284,10 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
         board.unlock(key)
         board.finding("resolve", "--item", key)
         board.move_stage(key, "done")
-        _cleanup(sq, board, key, repo)
     finally:
+        _stop_gate(sq, key)
         slots.release(sq, slot)
+    _cleanup(sq, board, key)
     _set_result(sq, key, "merged", done["develop_sha"])
     return Stop(key, "merged", done["develop_sha"])
 
@@ -449,9 +458,9 @@ def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
 
 
 def run(sq: Squad, board: Board, keys: list[str], on_stop=None, **opts) -> list[Stop]:
-    """One pipeline per key in parallel; returns when every one has stopped. Then sync and down if idle.
+    """One pipeline per key in parallel; returns when every one has stopped. Then sync and stop if idle.
     `on_stop(stop)` is called from the task's thread the moment it stops, one call at a time."""
-    docker.up(sq)
+    docker.ensure_image(sq)
     stops: dict[str, Stop] = {}
     lock = threading.Lock()
 
@@ -471,7 +480,7 @@ def run(sq: Squad, board: Board, keys: list[str], on_stop=None, **opts) -> list[
 
 
 def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
-    docker.up(sq)
+    docker.ensure_image(sq)
     try:
         stop = review_plan(sq, board, plan_rel)
     except InfraError as exc:
@@ -480,13 +489,14 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
 
 
 def merge_queued(sq: Squad, board: Board) -> list[Stop]:
-    """The `merge` recovery: slots up (a finished run stopped them), drain the queue, then down if idle."""
-    docker.up(sq)
+    """The `merge` recovery: image ready, drain the queue, then stop the containers if idle."""
+    docker.ensure_image(sq)
     return _finish(sq, board, drain_queue(sq, board))
 
 
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
-    """When nothing runs any more: sync every host repo, then down (keeping sessions a waiting task needs)."""
+    """When nothing runs any more: sync every host repo, then stop every container (groups and volumes stay: a
+    waiting task resumes in them, a merged one already removed its own)."""
     tasks = [i for i in board.call("list") if i["kind"] != "feature"]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
     if not any(i["stage"] in ACTIVE and i not in waiting for i in tasks):
@@ -495,7 +505,7 @@ def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
                 hub.sync(sq, repo)
             except SquadError as exc:
                 result.append(Stop(repo, "sync", str(exc)))
-        docker.down(sq, keep_volumes=bool(waiting))   # a waiting task still needs its session
+        docker.stop_all(sq)
     return result
 
 

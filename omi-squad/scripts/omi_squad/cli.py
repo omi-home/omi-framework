@@ -36,13 +36,15 @@ def check_root(root: Path) -> None:
 # ---- handlers ---------------------------------------------------------------------------------------------
 
 def _cmd_up(args, root):
-    started = docker.up(config.load(root))
-    return {"started": started}, f"started {', '.join(started)}" if started else "all slots already running"
+    """Containers start with their step; `up` only makes sure the image is built."""
+    image = docker.ensure_image(config.load(root))
+    return {"image": image}, f"image {image} ready"
 
 
 def _cmd_down(args, root):
-    docker.down(config.load(root))
-    return {"down": True}, "slots and volumes removed"
+    """Stop every container of the workspace; groups and volumes stay (`clean` removes them)."""
+    docker.stop_all(config.load(root))
+    return {"down": True}, "containers stopped"
 
 
 def _cmd_clean(args, root):
@@ -59,7 +61,7 @@ def _cmd_clean(args, root):
         notes = [f"{key}: sessions cleared; its next fix or review starts fresh" for key in holders]
     else:
         notes = [f"{key}: session volumes kept (it waits for main); clean --all removes them" for key in holders]
-    removed = docker.clean(sq, args.all, keep_volumes=bool(holders) and not args.all)
+    removed = docker.clean(sq, args.all, keep_tasks=set(holders))
     kept = workspace.status(sq, board)["kept"]
     text = "\n".join(removed + notes + [f"kept {k['key']}: {k['reason']}" for k in kept]) or "nothing to remove"
     return {"removed": removed, "waiting": holders, "sessions_cleared": bool(args.all and holders), "kept": kept}, text
@@ -199,7 +201,7 @@ def _cmd_gate(args, root):
     stage = pipeline.stage_before_wait(sq, item)
     stuck = item["status"] != "blocked" and (
         stage == "gate" or (stage == "review" and runs.load_state(root, args.key).get("last_stop") != "findings"))
-    docker.up(sq)   # a finished run stopped the slots
+    docker.ensure_image(sq)
 
     def restore():   # put back the stage and status gate() changed (a blocked item stays blocked)
         if item["stage"]:
@@ -243,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     command("setup", _cmd_setup, "main's role file and skill deny list (never overwrites)")
     command("status", _cmd_status, "tasks with stage, attempts, tokens and cost; Docker resources; kept work")
-    command("up", _cmd_up, "build the image if needed and start the slots")
+    command("up", _cmd_up, "build the image if needed (containers start with their step)")
     command("init", _cmd_init, "check Docker and git, push develop to the hub, mark the plan's tasks ready") \
         .add_argument("plan", help="plan path relative to the workspace, as imported into the board")
     command("next", _cmd_next, "list tasks ready to run, with the suggested profile")
@@ -263,7 +265,7 @@ def build_parser() -> argparse.ArgumentParser:
     command("merge", _cmd_merge, "merge every queued task (recovery)")
     command("collect", _cmd_collect, "record an item's finished agent runs and read its report (recovery)") \
         .add_argument("key")
-    command("down", _cmd_down, "remove the slots and their volumes")
+    command("down", _cmd_down, "stop every container of the workspace (clean removes them)")
     command("clean", _cmd_clean, "remove everything the squad left in Docker (--all: images and build cache too)") \
         .add_argument("--all", action="store_true")
     return parser

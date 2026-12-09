@@ -1,5 +1,6 @@
 """A fake Docker for pipeline tests: container paths map to temp folders, jobs and git run for real on the host,
-`claude` runs a scripted engineer or reviewer. Patches omi_squad.docker (exec_, write_file, up, down, daemon, run)."""
+`claude` runs a scripted engineer or reviewer. Patches omi_squad.docker (exec_, write_file, ensure_image, daemon,
+run) and counts stop_all calls (the real one runs on the fake host)."""
 import json
 import os
 import re
@@ -63,17 +64,20 @@ class FakeHost:
     volume at /ws (they share one folder, as the volume does)."""
 
     def __init__(self):
-        self.calls, self.running, self.stopped, self.work = [], set(), set(), {}
+        self.calls, self.running, self.stopped, self.work, self.labels = [], set(), set(), {}, {}
 
     def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
         self.calls.append(list(argv))
         verb, rest, out = argv[1], argv[2:], ""
         if verb == "ps":
-            out = "\n".join(sorted(self.running | (self.stopped if "-a" in rest else set())))
+            wanted = {rest[i + 1].removeprefix("label=") for i, a in enumerate(rest) if a == "--filter"}
+            names = self.running | (self.stopped if "-a" in rest else set())
+            out = "\n".join(sorted(n for n in names if not wanted - self.labels.get(n, wanted)))
         elif verb == "run" and "--name" in rest:
             name = rest[rest.index("--name") + 1]
             self.running.add(name)
             self.work.update({name: a.split(":")[0] for a in rest if a.endswith(":/ws")})
+            self.labels[name] = {rest[i + 1] for i, a in enumerate(rest) if a == "--label"}
         elif verb == "start":
             self.stopped.difference_update(rest)
             self.running.update(rest)
@@ -115,7 +119,7 @@ class FakeSquad:
             self.board.call("squad-config", "set", re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower(), value)
         self.sq = config.load(self.root)
         self.calls = []          # (slot, argv) of every exec_, container paths
-        self.ups, self.downs = [], []
+        self.ups, self.stop_alls = [], []
         self.docker = FakeHost()
         self.agent = self.agent_writes({"a.go": "package a // done\n"})
         self.reviewer = self.reviewer_writes("No findings.")
@@ -126,8 +130,8 @@ class FakeSquad:
         self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
         for name, value in (("exec_", self.exec_), ("write_file", self.write_file), ("ensure_daemon", lambda: None),
                             ("run", self.docker), ("image_name", lambda sq, *versions: "omi-agent-fake:0"),
-                            ("up", lambda sq: self.ups.append(1) or []),
-                            ("down", lambda sq, keep_volumes=False: self.downs.append(keep_volumes))):
+                            ("ensure_image", lambda sq: self.ups.append(1) or "omi-agent-fake:0"),
+                            ("stop_all", lambda sq, real=docker.stop_all: self.stop_alls.append(1) or real(sq))):
             self._stack.enter_context(mock.patch.object(docker, name, value))
         hub.init(self.sq, self.board, "docs/plans/p.md")
         return self

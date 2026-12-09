@@ -57,31 +57,6 @@ class Docker(unittest.TestCase):
                 docker.ensure_daemon()
         self.assertEqual(str(ctx.exception), "Docker daemon không chạy: mở Docker Desktop rồi chạy lại")
 
-    def test_run_holds_no_secret(self):
-        # Catches: a token baked into the slot containers (visible in `docker inspect`).
-        fake = FakeDocker({("docker", "image", "inspect"): (0, "[]"), ("docker", "ps"): (0, "")})
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": ""}), mock.patch.object(docker, "run", fake):
-            started = docker.up(self.sq)   # no token in the env: up no longer needs one
-        self.assertEqual(started, ["eng-1", "eng-2", "rev-1", "gate"])
-        runs = fake.named("run")
-        self.assertEqual(len(runs), 4)
-        for argv in runs:
-            self.assertNotIn("-e", argv)
-            self.assertIn(f"omi.squad={self.sq.label}", argv)
-        mounts = {argv[argv.index("--name") + 1]: [argv[i + 1] for i, a in enumerate(argv) if a == "-v"] for argv in runs}
-        h = self.sq.label
-        self.assertIn(f"omi-{h}-eng-home:/home/node/.claude", mounts[f"omi-{h}-eng-2"])
-        self.assertIn(f"omi-{h}-rev-home:/home/node/.claude", mounts[f"omi-{h}-rev-1"])
-        self.assertFalse(any(m.endswith(":/home/node/.claude") for m in mounts[f"omi-{h}-gate"]))
-        self.assertTrue(any(m.endswith(":/hub") for m in mounts[f"omi-{h}-gate"]))
-
-    def test_up_skips_running_slots(self):
-        h = self.sq.label
-        fake = FakeDocker({("docker", "image", "inspect"): (0, "[]"),
-                           ("docker", "ps"): (0, f"omi-{h}-eng-1\nomi-{h}-gate\n")})
-        with mock.patch.object(docker, "run", fake):
-            self.assertEqual(docker.up(self.sq), ["eng-2", "rev-1"])
-
     def test_plugin_stack_has_no_layer(self):
         self.assertEqual(docker.stacks_of([{"path": "fw", "stack": "plugin"}]), [])
 
@@ -120,15 +95,16 @@ class Docker(unittest.TestCase):
         self.assertTrue((dest / "Dockerfile").exists())
         self.assertFalse(any("__pycache__" in str(p) or "/tests/" in p.as_posix() for p in dest.rglob("*")))
 
-    def test_up_rebuild_removes_old_images(self):
+    def test_rebuild_removes_old_images_and_containers(self):
         # Catches: an image rebuild leaving the old multi-GB image behind, or pruning outside our label.
         h = self.sq.label
-        fake = FakeDocker({("docker", "image", "inspect"): (1, ""), ("docker", "ps"): (0, ""),
+        fake = FakeDocker({("docker", "image", "inspect"): (1, ""), ("docker", "ps"): (0, f"omi-{h}-gate\n"),
                            ("docker", "image", "ls"): (0, "omi-agent-go-postgres:old111111111\n")})
         jobs = self.tmp / "jobs"
         jobs.mkdir()
         with mock.patch.object(docker, "run", fake), mock.patch.object(docker, "JOBS_DIR", jobs):
-            docker.up(self.sq)
+            docker.ensure_image(self.sq)   # the old slot containers carry the label: they go (migration)
+        self.assertIn(["docker", "rm", "-f", f"omi-{h}-gate"], fake.calls)
         verbs = [c[1] if c[1] not in ("image", "builder", "volume") else " ".join(c[1:3]) for c in fake.calls]
         build_at, rmi_at, prune_at = verbs.index("build"), verbs.index("rmi"), verbs.index("builder prune")
         self.assertLess(build_at, rmi_at)
@@ -138,46 +114,10 @@ class Docker(unittest.TestCase):
         self.assertIn(f"omi.squad={h}", fake.calls[build_at])
         self.assertFalse(any(c[1:3] == ["system", "prune"] for c in fake.calls))
 
-    def test_down_label_only(self):
-        h = self.sq.label
-        slots = self.root / ".omi" / "squad" / "slots"
-        slots.mkdir(parents=True)
-        (slots / "eng-1.lock").write_text("OMI-1", encoding="utf-8")
-        fake = FakeDocker({("docker", "ps"): (0, f"omi-{h}-eng-1\nomi-{h}-gate\n"),
-                           ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\nomi-{h}-rev-home\n")})
-        with mock.patch.object(docker, "run", fake):
-            docker.down(self.sq)
-        for argv in fake.calls:
-            if argv[1] == "rm" or argv[1:3] == ["volume", "rm"]:
-                targets = [a for a in argv[2:] if not a.startswith("-") and a != "rm"]
-                self.assertTrue(targets and all(t.startswith(f"omi-{h}-") for t in targets), argv)
-            if argv[1] in ("ps",) or argv[1:3] == ["volume", "ls"]:
-                self.assertIn(f"label=omi.squad={h}", argv)
-        self.assertFalse((slots / "eng-1.lock").exists())
-
-    def test_down_keeps_volumes_for_waiting_tasks(self):
-        # Catches: auto-down deleting the session a blocked task's `fix` must resume.
-        h = self.sq.label
-        fake = FakeDocker({("docker", "ps"): (0, f"omi-{h}-eng-1\n")})
-        with mock.patch.object(docker, "run", fake):
-            docker.down(self.sq, keep_volumes=True)
-        self.assertTrue(any(c[1] == "rm" for c in fake.calls))
-        self.assertFalse(any(c[1] == "volume" for c in fake.calls))
-
-    def test_clean_can_keep_volumes(self):
-        # Catches: clean deleting the session volume a waiting task's `fix` must resume.
-        h = self.sq.label
-        fake = FakeDocker({("docker", "ps"): (0, f"omi-{h}-eng-1\n"),
-                           ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\n")})
-        with mock.patch.object(docker, "run", fake):
-            removed = docker.clean(self.sq, False, keep_volumes=True)
-        self.assertEqual(removed, [f"container omi-{h}-eng-1"])
-        self.assertFalse(any(c[1:3] == ["volume", "rm"] for c in fake.calls))
-
     def test_write_file_uses_stdin(self):
         fake = FakeDocker()
         with mock.patch.object(docker, "run", fake):
-            docker.write_file(self.sq, "eng-1", "/ws/.claude/AGENTS.md", "role text")
+            docker.write_file(self.sq, "omi-7-ws-engineer-x", "/ws/.claude/AGENTS.md", "role text")
         self.assertEqual(fake.inputs[-1], "role text")
         self.assertNotIn("role text", " ".join(fake.calls[-1]))
         self.assertEqual(fake.calls[-1][:5], ["docker", "exec", "-i", "-u", "node"])
@@ -185,9 +125,9 @@ class Docker(unittest.TestCase):
     def test_exec_argv(self):
         fake = FakeDocker()
         with mock.patch.object(docker, "run", fake):
-            docker.exec_(self.sq, "gate", ["git", "status"], workdir="/ws/sandbox/api")
+            docker.exec_(self.sq, "omi-7-ws-gate", ["git", "status"], workdir="/ws/sandbox/api")
         self.assertEqual(fake.calls[-1], ["docker", "exec", "-u", "node", "-w", "/ws/sandbox/api",
-                                          f"omi-{self.sq.label}-gate", "git", "status"])
+                                          "omi-7-ws-gate", "git", "status"])
 
     def test_exec_env_by_name_only(self):
         # Catches: the secret in argv (process lists, logs) instead of the docker client's env.
@@ -198,14 +138,14 @@ class Docker(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         with mock.patch.object(docker.subprocess, "run", fake_subprocess):
-            docker.exec_(self.sq, "eng-1", ["claude", "-p", "x"], env={"CLAUDE_CODE_OAUTH_TOKEN": "tok-123"})
+            docker.exec_(self.sq, "omi-7-ws-engineer-x", ["claude", "-p", "x"], env={"CLAUDE_CODE_OAUTH_TOKEN": "tok-123"})
         argv, env = calls[-1]
         self.assertEqual(argv[:4], ["docker", "exec", "-e", "CLAUDE_CODE_OAUTH_TOKEN"])
         self.assertFalse(any("tok-123" in part for part in argv))
         self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "tok-123")
         self.assertIn("PATH", env)   # the docker client still finds its config
         with mock.patch.object(docker.subprocess, "run", fake_subprocess):
-            docker.exec_(self.sq, "eng-1", ["git", "status"])
+            docker.exec_(self.sq, "omi-7-ws-engineer-x", ["git", "status"])
         self.assertIsNone(calls[-1][1])   # no env: inherit as before
 
     def test_resources(self):
@@ -221,14 +161,16 @@ class Docker(unittest.TestCase):
         with mock.patch.object(docker, "run", FakeDocker({("docker", "info"): (1, "")})):
             code, out, err = run_cli(self.root, "up")
         self.assertEqual((code, err.strip()), (3, docker.DAEMON_DOWN))
-        fake = FakeDocker({("docker", "ps"): (0, f"omi-{self.sq.label}-gate\n"), ("docker", "volume", "ls"): (0, "")})
+        fake = FakeDocker({("docker", "ps"): (0, "omi-7-ws-gate\n"), ("docker", "volume", "ls"): (0, "")})
         with mock.patch.object(docker, "run", fake):
             code, out, err = run_cli(self.root, "clean", "--json")
         self.assertEqual(code, 0, err)
-        self.assertIn(f"container omi-{self.sq.label}-gate", out)
-        with mock.patch.object(docker, "run", FakeDocker()):
+        self.assertIn("container omi-7-ws-gate", out)
+        fake = FakeDocker({("docker", "ps"): (0, "omi-7-ws-gate\n")})
+        with mock.patch.object(docker, "run", fake):
             self.assertEqual(run_cli(self.root, "down")[0], 0)
-
+        self.assertEqual(fake.named("stop"), [["docker", "stop", "omi-7-ws-gate"]])   # stops, removes nothing
+        self.assertEqual(fake.named("rm") + fake.named("volume rm"), [])
 
 class TaskContainers(unittest.TestCase):
     """Per-task groups: names, ensure, stop, remove_group, on_home, clean with keep_tasks (no Docker needed)."""
@@ -356,7 +298,6 @@ class TaskContainers(unittest.TestCase):
             docker.write_file(self.sq, "omi-7-ws-gate", "/ws/x", "t")
         self.assertEqual(fake.calls[0][6], "omi-7-ws-gate")
         self.assertEqual(fake.calls[1][5], "omi-7-ws-gate")
-        self.assertEqual(docker.slot_container(self.sq, "eng-1"), f"omi-{self.sq.label}-eng-1")
 
     def _clean(self, all_, keep_tasks):
         h = self.sq.label
@@ -398,8 +339,9 @@ class CleanWaiting(unittest.TestCase):
         state["reviewer_session"] = "r-1"
         runs.save_state(self.sq.root, "OMI-2", state)
         h = self.sq.label
-        self.docker = FakeDocker({("docker", "ps"): (0, f"omi-{h}-eng-1\n"),
-                                  ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\n")})
+        self.docker = FakeDocker({("docker", "ps"): (0, "omi-2-ws-engineer-x\n"),
+                                  ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\nomi-{h}-omi-2-work\n"
+                                                                  f"omi-{h}-omi-3-work\n")})
 
     def tearDown(self):
         self.fake.__exit__(None, None, None)
@@ -407,13 +349,14 @@ class CleanWaiting(unittest.TestCase):
 
     def clean(self, *flags):
         from helpers import run_cli
-        with mock.patch.object(docker, "run", self.docker), mock.patch.object(docker, "down", DOWN):
+        with mock.patch.object(docker, "run", self.docker), mock.patch.object(docker, "stop_all", STOP_ALL):
             return run_cli(self.sq.root, "clean", *flags)
 
     def test_clean_keeps_volumes_of_a_waiting_task(self):
         code, out, err = self.clean()
         self.assertEqual(code, 0, err)
-        self.assertFalse(any(c[1:3] == ["volume", "rm"] for c in self.docker.calls))
+        h = self.sq.label
+        self.assertEqual(self.docker.named("volume rm"), [["docker", "volume", "rm", f"omi-{h}-omi-3-work"]])
         self.assertIn("OMI-2", out)
         self.assertIn("session volumes kept", out)
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
@@ -421,7 +364,9 @@ class CleanWaiting(unittest.TestCase):
     def test_clean_all_clears_the_sessions_and_says_so(self):
         code, out, err = self.clean("--all")
         self.assertEqual(code, 0, err)
-        self.assertTrue(any(c[1:3] == ["volume", "rm"] for c in self.docker.calls))
+        h = self.sq.label
+        self.assertEqual(self.docker.named("volume rm"), [["docker", "volume", "rm", f"omi-{h}-eng-home",
+                                                           f"omi-{h}-omi-2-work", f"omi-{h}-omi-3-work"]])
         state = runs.load_state(self.sq.root, "OMI-2")
         self.assertEqual((state["engineer_session"], state["reviewer_session"]), (None, None))
         self.assertIn("OMI-2", out)
@@ -431,10 +376,21 @@ class CleanWaiting(unittest.TestCase):
         self.board.move_status("OMI-2", "todo")
         code, out, err = self.clean()
         self.assertEqual(code, 0, err)
-        self.assertTrue(any(c[1:3] == ["volume", "rm"] for c in self.docker.calls))
+        self.assertEqual(len(self.docker.named("volume rm")[0]), 6)   # home and both work volumes
+
+    def test_cli_clean_keeps_waiting_task_work_volume(self):
+        # Catches: `clean` deleting the uncommitted work of a task that waits for main.
+        code, out, err = self.clean("--json")
+        self.assertEqual(code, 0, err)
+        h = self.sq.label
+        self.assertEqual(self.docker.named("rm"), [["docker", "rm", "-f", "omi-2-ws-engineer-x"]])
+        removed = [c for c in self.docker.named("volume rm") for c in c[3:]]
+        self.assertNotIn(f"omi-{h}-omi-2-work", removed)
+        self.assertNotIn(f"omi-{h}-eng-home", removed)
+        self.assertIn(f"omi-{h}-omi-3-work", removed)
 
 
-DOWN = docker.down   # the real one: FakeSquad replaces it
+STOP_ALL = docker.stop_all   # the real one: FakeSquad wraps it
 
 
 if __name__ == "__main__":

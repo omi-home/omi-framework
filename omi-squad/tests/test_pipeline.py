@@ -55,9 +55,9 @@ class LowRisk(PipelineBase):
         runs_dir = self.fake.runs("OMI-2")
         self.assertEqual(sorted(p.name for p in runs_dir.iterdir()), ["report.md", "state.json", "summary.md"])
         self.assertIn("verify ran", (runs_dir / "summary.md").read_text(encoding="utf-8"))
-        self.assertEqual(self.fake.downs, [False])        # queue empty, nobody waiting: volumes go too
+        self.assertEqual(self.fake.stop_alls, [1])        # idle: every container stopped
         self.assertEqual(git(self.fake.host, "rev-parse", "develop"), git(self.fake.hub(), "rev-parse", "develop"))
-        transcript_rm = [argv for _, argv in self.fake.calls if argv[0] == "sh" and "s-1.jsonl" in " ".join(argv)]
+        transcript_rm = [argv for argv in self.fake.docker.named("run") if "s-1.jsonl" in " ".join(argv)]
         self.assertTrue(transcript_rm)
         self.assertEqual(self.fake.harness_argvs("reviewer"), [])   # low risk: no reviewer
 
@@ -157,10 +157,10 @@ class LowRisk(PipelineBase):
         self._infra_at_gate()
         self.board.move_status("OMI-2", "blocked")
         self.fake.verify_plan.write_text("1")
-        downs = len(self.fake.downs)   # the parked infra stop already took the slots down once
+        stops = len(self.fake.stop_alls)   # the parked infra stop already stopped them once
         code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual(code, 10, err)
-        self.assertEqual(self.fake.downs[downs:], [True])   # the blocked task waits: keep its session volumes
+        self.assertEqual(self.fake.stop_alls[stops:], [1])   # idle again: stopped, the group kept
 
     def test_manual_gate_fail_still_reports(self):
         self._infra_at_gate()
@@ -187,7 +187,7 @@ class LowRisk(PipelineBase):
         self.assertEqual([(s.kind, s.detail) for s in stops], [("needs_decision", "which table?")])
         self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
-        self.assertEqual(self.fake.downs, [True])          # someone waits for main: keep the session volumes
+        self.assertEqual(self.fake.stop_alls, [1])          # idle: stopped (the waiting task keeps its group)
 
     def test_fix_after_decision_does_not_count(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
@@ -465,7 +465,7 @@ class HighRisk(PipelineBase):
         state = runs.load_state(self.sq.root, "OMI-3")
         self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("review", "findings"))
         self.assertTrue(pipeline._waits_for_main(self.sq, self.board.show("OMI-3")))
-        self.assertEqual(self.fake.downs, [True])   # its sessions are kept
+        self.assertEqual(self.fake.stop_alls, [1])   # stopped, its group and sessions kept
 
     def test_fix_of_a_waiting_item_goes_fixing_then_review(self):
         self._findings_stop()
@@ -774,7 +774,7 @@ class Parallel(PipelineBase):
         self.assertIn("feat: OMI-2", log)
         self.assertIn("feat: OMI-3", log)
         self.assertEqual(git(self.fake.hub(), "log", "--merges", "--oneline", "develop"), "")
-        self.assertEqual(self.fake.downs, [False])
+        self.assertEqual(self.fake.stop_alls, [1])
 
     def _early_stop_agent(self, first_stopped):
         """OMI-2 stops (blocked) at once; OMI-3 only ends after OMI-2's stop line came out."""
@@ -830,7 +830,7 @@ class Parallel(PipelineBase):
         self.fake.agent = self.fake.agent_writes({"b.go": "x\n"}, status="BLOCKED", question="no db")
         code, out, err = run_cli(self.sq.root, "run", "--wave")
         self.assertEqual((code, out.strip()), (10, "OMI-3 blocked: no db"), err)
-        with mock.patch.object(docker, "up", side_effect=InfraError(docker.DAEMON_DOWN)):
+        with mock.patch.object(docker, "ensure_image", side_effect=InfraError(docker.DAEMON_DOWN)):
             code, out, err = run_cli(self.sq.root, "run", "OMI-3")
         self.assertEqual((code, err.strip()), (3, docker.DAEMON_DOWN))
 
@@ -852,7 +852,49 @@ class Parallel(PipelineBase):
             code, out, err = run_cli(self.sq.root, "merge")
         self.assertEqual((code, seen), (0, [1]), err)
         # Catches: `merge` leaving the slots running when no task is active any more.
-        self.assertEqual(self.fake.downs, [False])
+        self.assertEqual(self.fake.stop_alls, [1])
+
+
+class TaskGroups(PipelineBase):
+    """One Docker group per task: gate in its own container, the group removed on merge, kept on a stop."""
+
+    def test_merge_removes_task_group(self):
+        # Catches: a merge leaving the task's containers or work volume behind, removing another task's group,
+        # or leaving the session transcript on the shared home volume.
+        other = docker.ensure(self.sq, "OMI-3", "gate", home=None, work=False)   # a waiting task's group
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        rms = self.fake.docker.named("rm")
+        self.assertEqual(len(rms), 1)
+        self.assertTrue(rms[0][3:] and all(n.startswith("omi-2-ws-") for n in rms[0][3:]), rms)
+        self.assertIn(other, self.fake.docker.stopped)
+        listed = [c for c in self.fake.docker.named("ps") if "label=omi.task=OMI-2" in c]
+        self.assertTrue(listed and all(f"label=omi.squad={self.sq.label}" in c for c in listed))
+        self.assertIn(["docker", "volume", "rm", docker._work_volume(self.sq, "OMI-2")], self.fake.docker.calls)
+        on_home = [c for c in self.fake.docker.named("run") if "--rm" in c]
+        self.assertTrue(any(f"omi-{self.sq.label}-eng-home:/home/node/.claude" in c and "s-1.jsonl" in " ".join(c)
+                            for c in on_home), on_home)
+        self.assertLess(self.fake.docker.calls.index(on_home[0]), self.fake.docker.calls.index(rms[0]))
+
+    def test_blocked_task_keeps_group(self):
+        # Catches: a stopped task losing its containers or its uncommitted work when the run ends.
+        self.fake.agent = self.fake.agent_writes({}, status="BLOCKED", question="no db")
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "blocked")])
+        self.assertEqual(self.fake.docker.named("rm"), [])
+        self.assertFalse(any(c[1:3] == ["volume", "rm"] for c in self.fake.docker.calls))
+        self.assertEqual(self.fake.stop_alls, [1])
+        self.assertEqual(self.fake.docker.running, set())
+        self.assertTrue(any(n.startswith("omi-2-ws-engineer") for n in self.fake.docker.stopped))
+
+    def test_gate_runs_in_task_gate_container(self):
+        # Catches: the gate still exec'ing in a shared slot container, or left running after the step.
+        stopped = []
+        real = docker.stop
+        with mock.patch.object(docker, "stop", lambda sq, name: stopped.append(name) or real(sq, name)):
+            self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        gate = [name for name, argv in self.fake.calls if "/opt/omi/jobs/gate_job.py" in argv]
+        self.assertTrue(gate)
+        self.assertEqual(set(gate), {"omi-2-ws-gate"})
+        self.assertIn("omi-2-ws-gate", stopped)
 
 
 class FindingLine(unittest.TestCase):

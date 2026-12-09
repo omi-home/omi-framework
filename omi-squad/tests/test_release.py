@@ -59,13 +59,13 @@ class Release(unittest.TestCase):
         self.gh = mock.patch.object(release, "run_gh", side_effect=self.fake_gh)
         self.suite = mock.patch.object(release, "full_suite", return_value=(True, "go test ./...: ok"))
         self.gh_calls = []
-        self.up_before, self.downs = [], []
-        self.up = mock.patch.object(release.docker, "_containers", side_effect=lambda sq, all_: self.up_before)
-        self.down = mock.patch.object(release.docker, "down", side_effect=lambda sq, **kw: self.downs.append(kw))
-        self.gh.start(); self.suite.start(); self.up.start(); self.down.start()
+        self.removed = []
+        self.remove = mock.patch.object(release.docker, "remove_group",
+                                        side_effect=lambda sq, owner: self.removed.append(owner))
+        self.gh.start(); self.suite.start(); self.remove.start()
 
     def tearDown(self):
-        self.gh.stop(); self.suite.stop(); self.up.stop(); self.down.stop()
+        self.gh.stop(); self.suite.stop(); self.remove.stop()
         self._tmp.cleanup()
 
     def fake_gh(self, repo, *args):
@@ -111,7 +111,7 @@ class Release(unittest.TestCase):
         self.assertEqual(git(self.origin, "rev-parse", "develop"), git(self.origin, "rev-parse", "main"))
         self.assertEqual({m["name"]: m["state"] for m in self.board.call("milestone", "list")}["v0.1.0"], "closed")
         self.assertFalse((self.root / ".omi" / "squad" / "release-sandbox--api.json").exists())
-        self.assertEqual(len(self.downs), 3)   # start, the refused finish, the finish
+        self.assertEqual(self.removed, ["release"] * 3)   # start, the refused finish, the finish
 
     def test_start_refused_while_an_item_waits_for_main(self):
         # Catches: a release cut while an item stopped at findings still waits for main (it left stage review).
@@ -128,18 +128,13 @@ class Release(unittest.TestCase):
             with self.assertRaises(SquadError):
                 release.start(self.sq, self.board, "sandbox/api")
         self.suite.start()
-        self.assertEqual(len(self.downs), 1)
+        self.assertEqual(self.removed, ["release"])
 
     def test_slots_stopped_on_error(self):
         with mock.patch.object(release, "run_gh", side_effect=SquadError("boom")):
             with self.assertRaises(SquadError):
                 release.start(self.sq, self.board, "sandbox/api")
-        self.assertEqual(len(self.downs), 1)
-
-    def test_slots_up_before_are_left_up(self):
-        self.up_before = ["omi-gate"]
-        release.start(self.sq, self.board, "sandbox/api")
-        self.assertEqual(self.downs, [])
+        self.assertEqual(self.removed, ["release"])
 
     def test_package_json_bumped(self):
         (self.host / "package.json").write_text('{\n  "name": "api",\n  "version": "0.0.0"\n}\n', encoding="utf-8")
@@ -217,12 +212,11 @@ class PluginRelease(unittest.TestCase):
         self.gh_calls = []
         self.gh = mock.patch.object(release, "run_gh", side_effect=self.fake_gh)
         self.suite = mock.patch.object(release, "full_suite", return_value=(True, "suite: ok"))
-        self.up = mock.patch.object(release.docker, "_containers", return_value=[])
-        self.down = mock.patch.object(release.docker, "down")
-        self.gh.start(); self.suite.start(); self.up.start(); self.down.start()
+        self.remove = mock.patch.object(release.docker, "remove_group")
+        self.gh.start(); self.suite.start(); self.remove.start()
 
     def tearDown(self):
-        self.gh.stop(); self.suite.stop(); self.up.stop(); self.down.stop()
+        self.gh.stop(); self.suite.stop(); self.remove.stop()
         self._tmp.cleanup()
 
     def fake_gh(self, repo, *args):
@@ -306,6 +300,32 @@ class PluginRelease(unittest.TestCase):
         code, out, err = run_cli(self.root, "release", "finish", "fw")
         self.assertEqual((code, out.strip()), (0, "fw: b 0.3.0, c 0.0.1: tagged on main, develop synced, "
                                                   "milestones closed"), err)
+
+
+class ReleaseGroup(unittest.TestCase):
+    """The release suite runs in the `release` group's gate container, removed when the release step ends."""
+
+    def setUp(self):
+        from fake_squad import FakeSquad
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
+
+    def tearDown(self):
+        self.fake.__exit__(None, None, None)
+        self._tmp.cleanup()
+
+    def test_full_suite_uses_release_group_and_removes_it(self):
+        # Catches: the suite exec'ing in a task's or slot container, or the release container left behind.
+        self.fake.verify_plan.write_text("1")   # the suite fails: start stops before any push
+        with self.assertRaises(SquadError) as ctx:
+            release.start(self.fake.sq, self.fake.board, "sandbox/api")
+        self.assertIn("full suite failed", str(ctx.exception))
+        names = {name for name, _ in self.fake.calls}
+        self.assertEqual(names, {"release-ws-gate"})
+        rms = self.fake.docker.named("rm")
+        self.assertEqual(rms, [["docker", "rm", "-f", "release-ws-gate"]])
+        self.assertTrue(any("label=omi.task=release" in c for c in self.fake.docker.named("ps")))
+        self.assertEqual(self.fake.docker.running, set())
 
 
 if __name__ == "__main__":

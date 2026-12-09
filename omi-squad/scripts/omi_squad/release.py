@@ -70,18 +70,19 @@ def _pending(sq: Squad, repo: str) -> Path:
 
 
 def full_suite(sq: Squad, repo: str) -> tuple[bool, str]:
-    """Every app's verify on hub develop, in the gate slot."""
-    docker.up(sq)
+    """Every app's verify on hub develop, in the `release` group's gate container (`start` removes the group)."""
+    docker.ensure_image(sq)
+    name = docker.ensure(sq, "release", "gate", home=None, work=False)
     for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),):
-        docker.write_file(sq, "gate", target, host.read_text(encoding="utf-8"))
-    runs.job(sq, "gate", "slot_job", "prepare", "--repo", f"/ws/{repo}", "--hub",
+        docker.write_file(sq, name, target, host.read_text(encoding="utf-8"))
+    runs.job(sq, name, "slot_job", "prepare", "--repo", f"/ws/{repo}", "--hub",
              f"/hub/{hub.hub_path(sq.root, repo).name}", "--branch", sq.base_branch, "--base", sq.base_branch)
     lines, ok = [], True
     for app in sq.apps:
         if repo_of(sq.root, app["path"]) != repo:
             continue
         for cmd in app.get("verify", []):
-            done = runs.job(sq, "gate", "gate_job", "verify", "--cwd", f"/ws/{app['path']}",
+            done = runs.job(sq, name, "gate_job", "verify", "--cwd", f"/ws/{app['path']}",
                             "--log", f"/runs/release-{repo.replace('/', '--')}.log", "--", cmd)
             ok &= done["ok"]
             lines.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}")
@@ -193,20 +194,18 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
     return {"units": released, "pr": pr}
 
 
-def _stops_slots(fn):
-    """Shut the slots down afterwards (as `run` does when idle), unless they were already up before."""
+def _removes_release_group(fn):
+    """Remove the `release` group afterwards: it belongs to no task, so nothing waits on it."""
     @functools.wraps(fn)
     def wrapper(sq, *args, **kwargs):
-        was_up = bool(docker._containers(sq, all_=False))
         try:
             return fn(sq, *args, **kwargs)
         finally:
-            if not was_up:
-                docker.down(sq)
+            docker.remove_group(sq, "release")
     return wrapper
 
 
-@_stops_slots
+@_removes_release_group
 def start(sq: Squad, board: Board, repo: str) -> dict:
     items = board.call("list")
     busy = [i["key"] for i in items if i["stage"] in ACTIVE]
@@ -250,7 +249,7 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
     return {"version": version, "pr": pr}
 
 
-@_stops_slots
+@_removes_release_group
 def finish(sq: Squad, board: Board, repo: str) -> dict:
     pending = _pending(sq, repo)
     if not pending.exists():
