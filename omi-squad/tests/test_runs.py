@@ -455,6 +455,25 @@ class Levels(unittest.TestCase):
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual(rows[0]["skills"], {"omi-skills:execute": 1, "omi-skills:debug": 1})
 
+    def test_run_row_exists_before_the_container(self):
+        # Catches: the account looking idle (no running row) while its container starts, so a parallel pick reuses it.
+        seen = []
+        real = docker.ensure
+
+        def ensure(*args, **kwargs):
+            seen.append([r["outcome"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]])
+            return real(*args, **kwargs)
+        with mock.patch.object(docker, "ensure", ensure):
+            runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+        self.assertEqual(seen[0], ["running"])
+
+    def test_failed_container_start_closes_the_row(self):
+        # Catches: a failed docker.ensure leaving the run row "running" for good.
+        with mock.patch.object(docker, "ensure", side_effect=InfraError("docker run: boom")):
+            with self.assertRaises(InfraError):
+                runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+        self.assertEqual([r["outcome"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["error"])
+
 
 LIMITED = STREAM_LIMIT
 EVENT = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": '

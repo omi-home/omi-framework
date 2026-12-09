@@ -579,30 +579,29 @@ def _below(conn, threshold_usage):
 
 
 def _order(conn, candidates: list, threshold_usage: dict | None, now: str) -> list:
-    """Candidates (profile, account) in today's order → pick order: below quota_threshold first, then the
-    account_pick mode key (least_used: usage, then running runs; round_robin: oldest last run), then today's order.
-    `now` is reserved for time-based modes; no mode reads it yet."""
-    # shortcut: two picks that start close together (before either run row is written) can get the same account
-    # under least_used/round_robin. Upgrade: a pick-time reservation written in the same transaction, when parallel
-    # picks collide in practice.
+    """Candidates (profile, account) in today's order → pick order: below quota_threshold first, then (every mode
+    except priority) subscriptions before API accounts, then the account_pick mode key (least_used: running runs,
+    then usage; round_robin: oldest last run), then today's order. `now` is reserved for time-based modes."""
+    # shortcut: two picks that start close together can still get the same account under least_used/round_robin
+    # until the first one's run row is written (now right after the pick). Upgrade: a pick-time reservation.
     mode = _settings(conn)["account_pick"]
     below, usage = _below(conn, threshold_usage), threshold_usage or {}
     if mode == "priority":
-        mode_key = lambda a: ()
-    elif mode == "least_used":
+        return sorted(candidates, key=lambda c: not below(c[1]))
+    if mode == "least_used":
         running = {r[0]: r[1] for r in conn.execute(
             "SELECT account, COUNT(*) FROM agent_runs WHERE outcome='running' GROUP BY account")}
-        mode_key = lambda a: (usage.get(a["name"]) or 0.0, running.get(a["name"], 0))
+        mode_key = lambda a: (running.get(a["name"], 0), usage.get(a["name"]) or 0.0)
     else:
         last = {r[0]: r[1] for r in conn.execute("SELECT account, MAX(created_at) FROM agent_runs GROUP BY account")}
         mode_key = lambda a: (last.get(a["name"]) or "",)
-    return sorted(candidates, key=lambda c: (not below(c[1]), *mode_key(c[1])))   # sorted is stable: today's order last
+    return sorted(candidates, key=lambda c: (not below(c[1]), c[1]["kind"] != "subscription", *mode_key(c[1])))
 
 
 def pick(conn, profile: str, now: str, threshold_usage: dict[str, float] | None = None) -> dict:
     """The account a run of `profile` uses now. Pinned → that account. Unpinned → the first ready enabled
-    subscription with a secret by priority, skipping those at or above quota_threshold while one is below
-    (unknown usage counts as below). Nothing ready → BoardError("quota: ...")."""
+    subscription with a secret, ordered by account_pick (_order), skipping those at or above quota_threshold while
+    one is below (unknown usage counts as below). Nothing ready → BoardError("quota: ...")."""
     p = next((p for p in _profiles(conn) if p["name"] == profile), None)
     if p is None:
         raise BoardError(f"unknown profile '{profile}'")
@@ -630,7 +629,8 @@ def pick(conn, profile: str, now: str, threshold_usage: dict[str, float] | None 
 
 def pick_for(conn, role: str, level: str, now: str, threshold_usage: dict[str, float] | None = None) -> dict:
     """The profile and account a `role` run of a `level` task uses now: the profiles of role + level by position,
-    the first that can run on an account below quota_threshold; when none is below, the first that can run at all.
+    the first that can run on an account below quota_threshold; when none is below, the first that can run at all;
+    accounts ordered by account_pick (_order).
     None → BoardError("quota: no <role> profile of level <level> can run; <name>: <why>; ...")."""
     if role not in ROLES:
         raise BoardError(f"role '{role}' must be engineer or reviewer")

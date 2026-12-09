@@ -240,23 +240,23 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                     return Outcome("quota", f"{answer['account']} hit its usage limit again in this step")
                 tried.append(answer["account"])
             run_model, run_effort = model or answer["model"], effort or answer["effort"]
-            picked = docker.ensure(sq, key, docker.display_name(answer["profile"], run_model, run_effort),
-                                   home=kind, work=kind == "eng")
-            if picked != name:
-                if name:
-                    docker.stop(sq, name)   # the limited profile's container stays in the group, stopped
-                    if kind != "eng":
-                        continued = False   # no shared work volume: the new container's workspace is prepared
-                name = picked
-            resuming = session is not None and _resumable(answer, run_model, session["model"])
-            argv = (claudecode.resume_cmd(session["id"], session["message"], role) if resuming
-                    else fresh(run_model, run_effort))
             meta = {"profile": answer["profile"], "level": answer.get("level"), "harness": answer["harness"],
                     "model": run_model, "effort": run_effort, "account": answer["account"]}
             run = {**meta, "run_id": board.agent_run_start(
                 key, slot=role, **{k: meta[k] for k in ("account", "profile", "harness", "model", "effort")})}
             n += 1
             try:
+                picked = docker.ensure(sq, key, docker.display_name(answer["profile"], run_model, run_effort),
+                                       home=kind, work=kind == "eng")
+                if picked != name:
+                    if name:
+                        docker.stop(sq, name)   # the limited profile's container stays in the group, stopped
+                        if kind != "eng":
+                            continued = False   # no shared work volume: the new container's workspace is prepared
+                    name = picked
+                resuming = session is not None and _resumable(answer, run_model, session["model"])
+                argv = (claudecode.resume_cmd(session["id"], session["message"], role) if resuming
+                        else fresh(run_model, run_effort))
                 if kind == "eng" and n == 1:
                     board.assign(key, role)
                 if not (resuming and continued):   # a limited session goes on in the workspace as it is

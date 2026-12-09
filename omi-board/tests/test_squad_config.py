@@ -292,6 +292,32 @@ class SquadConfig(unittest.TestCase):
         self._run("A", "2026-12-07T03:00:00Z")
         self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {})["account"], "B")
 
+    def _sub_and_api(self):
+        self.key = self.do(add_item, "OMI", "task", "t")
+        self.sub("A")
+        self.do(sc.add_account, "API", "api", "t", protocol="anthropic-messages", auth_header="x-api-key", secret="sk-api-0000", models=["sonnet"])
+        self.do(sc.add_profile, "papi", "engineer", "sonnet", "medium", "t", account="API")
+        self.do(sc.move_profile, "papi", 1, "t")   # the API profile first: only the mode can put A before it
+
+    def test_modes_prefer_subscriptions_over_api(self):
+        # Catches: least_used/round_robin picking an idle API account while a subscription is ready.
+        self._sub_and_api()
+        for mode in ("least_used", "round_robin"):
+            self.do(sc.set_setting, "account_pick", mode, "t")
+            self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.10})["account"], "A")
+            self._run("A", "2026-12-07T03:00:00Z")
+            self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.10})["account"], "A")
+        self.do(sc.set_setting, "account_pick", "priority", "t")
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.10})["account"], "API")
+
+    def test_least_used_counts_running_before_usage(self):
+        # Catches: usage deciding before the number of runs in flight.
+        self.sub("A"); self.sub("B")
+        self.key = self.do(add_item, "OMI", "task", "t")
+        self.do(sc.set_setting, "account_pick", "least_used", "t")
+        self._run("A", PAST, "running")
+        self.assertEqual(sc.pick(self.conn, "engineer", NOW, {"A": 0.30, "B": 0.31})["account"], "B")
+
     def test_pick_unpinned_follows_mode(self):
         # Catches: a forced unpinned profile ignoring the mode.
         self.sub("A"); self.sub("B")
