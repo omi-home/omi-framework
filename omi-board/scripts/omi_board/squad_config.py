@@ -580,7 +580,11 @@ def _below(conn, threshold_usage):
 
 def _order(conn, candidates: list, threshold_usage: dict | None, now: str) -> list:
     """Candidates (profile, account) in today's order → pick order: below quota_threshold first, then the
-    account_pick mode key (least_used: usage, then running runs; round_robin: oldest last run), then today's order."""
+    account_pick mode key (least_used: usage, then running runs; round_robin: oldest last run), then today's order.
+    `now` is reserved for time-based modes; no mode reads it yet."""
+    # shortcut: two picks that start close together (before either run row is written) can get the same account
+    # under least_used/round_robin. Upgrade: a pick-time reservation written in the same transaction, when parallel
+    # picks collide in practice.
     mode = _settings(conn)["account_pick"]
     below, usage = _below(conn, threshold_usage), threshold_usage or {}
     if mode == "priority":
