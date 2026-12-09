@@ -102,7 +102,7 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
         if task["risk"] is None and (m := _RISK.search(line)):
             risk = m.group(1).strip("*`.,").lower()
             if risk not in items.RISKS:
-                raise BoardError(f"Task {number}: risk '{risk}' must be low or high")
+                raise BoardError(f"Task {number}: risk '{risk}' must be low, medium or high")
             task["risk"] = risk
         if task["level"] is None and (m := _LEVEL.search(line)):
             level = m.group(1).strip("*`.,").lower()

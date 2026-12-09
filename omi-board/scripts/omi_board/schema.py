@@ -332,6 +332,8 @@ INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id
 DROP TABLE squad_settings;
 ALTER TABLE squad_settings_new RENAME TO squad_settings;
 """,
+    # 6: risk accepts medium (items rebuilt: SQLite cannot widen a CHECK); every row keeps its id and risk.
+    _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").format(fill=""),
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
@@ -375,10 +377,10 @@ def migrate(conn) -> list[int]:
     fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
     conn.execute("PRAGMA foreign_keys=OFF")
     try:
-        done = _migrate(conn) if len(_applied(conn)) < len(MIGRATIONS) else []
+        # A board on a draft of migration 4 is completed first: a later items rebuild copies with `SELECT *`.
         _add_late_columns(conn)
         _widen_stage(conn)
-        return done
+        return _migrate(conn) if len(_applied(conn)) < len(MIGRATIONS) else []
     finally:
         conn.execute(f"PRAGMA foreign_keys={'ON' if fk_on else 'OFF'}")
 

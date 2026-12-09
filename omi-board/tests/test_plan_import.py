@@ -136,6 +136,20 @@ class ImportPlan(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Task 1: level 'huge' must be low, medium or high", err)
 
+    def test_import_reads_risk_medium(self):
+        # Catches: the parser refusing medium, the value the plan skill now writes for shared-code changes.
+        self.plan.write_text(self.plan.read_text(encoding="utf-8").replace(
+            "**Depends:** none · **Risk:** low\n", "**Depends:** none · **Risk:** medium\n", 1), encoding="utf-8")
+        self.assertEqual(run_cli(self.root, "import-plan", str(self.plan))[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["risk"], "medium")
+
+    def test_import_bad_risk(self):
+        self.plan.write_text(self.plan.read_text(encoding="utf-8").replace(
+            "**Depends:** none · **Risk:** low\n", "**Depends:** none · **Risk:** extreme\n", 1), encoding="utf-8")
+        code, _, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 1)
+        self.assertIn("Task 1: risk 'extreme' must be low, medium or high", err)
+
     def test_task_removed_from_plan_is_reported_missing(self):
         run_cli(self.root, "import-plan", str(self.plan))
         text = self.plan.read_text(encoding="utf-8")

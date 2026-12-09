@@ -160,13 +160,67 @@ class Store(unittest.TestCase):
             conn.execute("INSERT INTO squad_settings(key, value) VALUES ('max_parallel', '3'), ('runner', 'docker')")
             before = [tuple(r) for r in conn.execute("SELECT id, key, value, created_at, updated_at FROM squad_settings")]
             conn.close()
+        # Closed here, not by addCleanup: cleanups run after tearDown, and Windows cannot remove an open board.db.
         conn = open_board(root)
-        self.addCleanup(conn.close)
-        self.assertEqual([tuple(r) for r in conn.execute(
-            "SELECT id, key, value, created_at, updated_at FROM squad_settings ORDER BY id")], before)
-        conn.execute("INSERT INTO squad_settings(key, value) VALUES ('account_pick', 'round_robin')")
-        self.assertEqual(conn.execute("SELECT value FROM squad_settings WHERE key='account_pick'").fetchone()[0],
-                         "round_robin")
+        try:
+            self.assertEqual([tuple(r) for r in conn.execute(
+                "SELECT id, key, value, created_at, updated_at FROM squad_settings ORDER BY id")], before)
+            conn.execute("INSERT INTO squad_settings(key, value) VALUES ('account_pick', 'round_robin')")
+            self.assertEqual(conn.execute("SELECT value FROM squad_settings WHERE key='account_pick'").fetchone()[0],
+                             "round_robin")
+        finally:
+            conn.close()
+
+    def test_risk_medium_migration_keeps_rows_and_takes_medium(self):
+        # Catches: the risk CHECK of an existing board refusing medium, or the items rebuild losing rows, their risk,
+        # their links to other tables, or the items indexes.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:5]):
+            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
+            run_cli(root, "edit", "OMI-2", "--level", "low")
+            run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
+            conn = open_board(root)
+            try:
+                tables = [r[0] for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version')"
+                    " AND name NOT LIKE 'sqlite_%'")]
+                columns = _columns(conn, tables)
+                before = _rows(conn, columns)
+                indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+            finally:
+                conn.close()
+        risks = [r[columns["items"].split(", ").index("risk")] for r in before["items"]]
+        self.assertLessEqual({"low", "high"}, set(risks))
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            self.assertEqual(_rows(conn, columns), before)
+            self.assertEqual({r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}, indexes)
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            conn.execute("UPDATE items SET risk='medium' WHERE key='OMI-2'")
+            self.assertEqual(conn.execute("SELECT risk FROM items WHERE key='OMI-2'").fetchone()[0], "medium")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE items SET risk='extreme' WHERE key='OMI-2'")
+        finally:
+            conn.close()
+
+    def test_draft_migration_4_board_gets_late_columns_before_items_rebuild(self):
+        # Catches: migration 6 copying items with `SELECT *` from a board that applied a draft of migration 4
+        # (no items.level yet), so the board no longer opens.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:4]):
+            run_cli(root, "add", "task", "T", "--risk", "high")
+        conn = sqlite3.connect(root / ".omi/board/board.db", isolation_level=None)
+        conn.execute("ALTER TABLE items DROP COLUMN level")
+        conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT key, risk, level FROM items").fetchall()], [("OMI-1", "high", None)])
+            self.assertIn("'medium','high'", conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='items'").fetchone()[0])
+        finally:
+            conn.close()
 
     def test_migration_4_from_0_3_1_board(self):
         # Catches: the squad settings migration losing items, runs or documents of a board created by omi-board 0.3.1.

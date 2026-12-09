@@ -13,7 +13,7 @@ EPIC_CHILD_KINDS = ("feature", "nfr", "change")
 STATUSES = ("todo", "in_progress", "in_review", "done", "blocked")
 STAGES = ("ready", "running", "gate", "review", "merging", "done", "fixing", "waiting")
 PRIORITIES = ("p0", "p1", "p2", "p3")
-RISKS = ("low", "high")
+RISKS = ("low", "medium", "high")
 LEVELS = ("low", "medium", "high")
 STAGE_STATUS = {"ready": "todo", "running": "in_progress", "fixing": "in_progress", "gate": "in_review",
                 "review": "in_review", "merging": "in_review", "done": "done"}
@@ -169,8 +169,8 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
 
 
 def effective_level(level, risk) -> str:
-    """The level a task runs at: its own, else high for a high-risk task, else medium."""
-    return level or ("high" if risk == "high" else "medium")
+    """The level a task runs at: its own, else its risk's (low, medium, high), else low."""
+    return level or risk or "low"
 
 
 def item_dict(conn, row, full=False) -> dict:
