@@ -167,6 +167,12 @@ export function flowSteps(item, nowMs) {
   });
 }
 
+// The model and account shown under a step: only while it runs or has failed, and never the script's "model".
+export function stepDetail(step) {
+  if (step.state !== "now" && step.state !== "fail") return { model: "", via: "" };
+  return { model: step.model && step.model !== "script" ? step.model : "", via: step.via || "" };
+}
+
 export function reworkSummary(item) {
   const parts = [];
   let total = 0;

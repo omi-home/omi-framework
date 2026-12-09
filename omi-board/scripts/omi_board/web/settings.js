@@ -199,6 +199,7 @@ function draw() {
       <div class="sp"><button class="btn primary" id="add-prof">${ICON.plus}Add profile</button></div></header>
       <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Profile</th><th>Role</th><th>Model · effort</th><th>Account</th><th>Cost</th><th></th></tr></thead>
       <tbody>${profileRows(data)}</tbody></table></div></section>
+    <section class="box set-hist-narrow"><header><h2>History</h2><span class="sub">last 20</span></header>${historyList(data.history, now)}</section>
   </div>
 </div>`;
   paintHistory();

@@ -150,7 +150,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .step .l { font-size: 12px; color: var(--text-faint); font-weight: 500; }
 .step .a { font: 11px var(--mono); color: var(--text-faint); min-height: 16px; white-space: nowrap; }
 .step .m { font-size: 10.5px; color: var(--text-faint); white-space: nowrap; letter-spacing: .01em; }
-.step .v { font-size: 10.5px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.step .v { font-size: 10.5px; color: var(--text-faint); max-width: 100%; overflow-wrap: anywhere; line-height: 1.25; }
 .step.now .m { color: var(--c); font-weight: 600; }
 .step.done .m { color: var(--text-muted); }
 .agent-row { display: grid; grid-template-columns: 48px 1fr auto; gap: 8px; align-items: center; font-size: 12.5px; padding: 2px 0; }
@@ -398,6 +398,13 @@ body.v-settings .rail h2.rh { display: none; }
 .files .act { display: inline-block; width: 52px; color: var(--text-faint); font-size: 12px; }
 .runs li { display: grid; grid-template-columns: 60px 1fr auto auto; gap: 10px; font-variant-numeric: tabular-nums; }
 .hist li { display: grid; grid-template-columns: 74px 1fr; gap: 10px; color: var(--text-muted); }
+.panel .hist { list-style: none; margin: 0; padding: 6px 0; max-height: 520px; overflow: auto; }
+.panel .hist li { padding: 8px 16px; font-size: 12.5px; border-bottom: 1px solid var(--border); }
+.panel .hist li:last-child { border-bottom: 0; }
+.panel .hist .when { font: 11.5px var(--mono); color: var(--text-faint); }
+.panel .hist .who { font: 11.5px var(--mono); color: var(--accent); margin-left: 6px; }
+.panel .hist .what { margin-top: 2px; color: var(--text-muted); }
+.panel .hist .what b { color: var(--text); font-weight: 500; }
 
 /* ---------- motion ---------- */
 .flash { animation: flash 1.6s var(--ease); }
@@ -410,9 +417,11 @@ body.v-settings .rail h2.rh { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.set-hist-narrow { display: none; }
 @media (max-width: 1099px) {
   .main { grid-template-columns: 1fr; }
   .rail { display: none; }
+  .set-hist-narrow { display: block; }
 }
 
 .card.leaving { pointer-events: none; }
@@ -510,13 +519,13 @@ body.v-settings .rail h2.rh { display: none; }
 .pin.none { color: var(--text-faint); }
 .note { margin: 0; padding: 10px 16px; font-size: 12.5px; color: var(--text-muted); border-top: 1px solid var(--border); display: grid; grid-template-columns: 16px 1fr; gap: 8px; align-items: start; }
 .note svg { margin-top: 2px; color: var(--accent); }
-.rail .hist { list-style: none; margin: 0; padding: 0; }
-.rail .hist li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px; font-size: 13px; border-bottom: 0; }
-.rail .hist li + li { border-top: 1px solid var(--border); }
-.rail .hist .who { font: 12px var(--mono); color: var(--text-faint); }
-.rail .hist .when { font-size: 12px; color: var(--text-faint); text-align: right; }
-.rail .hist .what { grid-column: 1 / -1; margin-top: 0; color: var(--text-muted); }
-.rail .hist .what b { color: var(--text); font-weight: 500; }
+.rail .hist, .set-hist-narrow .hist { list-style: none; margin: 0; padding: 0; }
+.rail .hist li, .set-hist-narrow .hist li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px; font-size: 13px; border-bottom: 0; }
+.rail .hist li + li, .set-hist-narrow .hist li + li { border-top: 1px solid var(--border); }
+.rail .hist .who, .set-hist-narrow .hist .who { font: 12px var(--mono); color: var(--text-faint); }
+.rail .hist .when, .set-hist-narrow .hist .when { font-size: 12px; color: var(--text-faint); text-align: right; }
+.rail .hist .what, .set-hist-narrow .hist .what { grid-column: 1 / -1; margin-top: 0; color: var(--text-muted); }
+.rail .hist .what b, .set-hist-narrow .hist .what b { color: var(--text); font-weight: 500; }
 .bars { display: flex; flex-direction: column; gap: 3px; width: 200px; }
 .bar { display: grid; grid-template-columns: 22px 1fr 34px; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-faint); }
 .bar .t { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }

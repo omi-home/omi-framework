@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips,
-  isWaiting, modelLabel, money, pipelineItems, railPanel, reworkSummary, stepColumns, waitingLabel,
+  isWaiting, modelLabel, money, pipelineItems, railPanel, reworkSummary, stepColumns, stepDetail, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -131,7 +131,7 @@ function chrome() {
       <section class="half">
         <div class="rtabs" role="tablist" aria-label="Rail"><button role="tab" id="rt-history" aria-controls="rail-hist" data-rtab="history">Settings history</button><button role="tab" id="rt-activity" aria-controls="rail-act" data-rtab="activity">Activity</button><span class="sub">last 20</span></div>
         <h2 class="rh">Activity</h2>
-        <div class="rbody" id="rail-act"><ul class="events" id="events"></ul></div>
+        <div class="rbody" id="rail-act" role="tabpanel" aria-labelledby="rt-activity"><ul class="events" id="events"></ul></div>
         <div class="rbody" id="rail-hist" role="tabpanel" aria-labelledby="rt-history"></div></section>
     </aside>
   </div>
@@ -179,6 +179,7 @@ function flow(item) {
     const sent = s.sentBack ? `<span class="rw" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
     const runs = s.id === "running" && rw.total ? `<span class="rw runs" title="engineer runs">×${1 + rw.total}</span>` : "";
     const cls = s.state === "todo" ? "" : s.state;
+    const d = stepDetail(s);
     let label = esc(s.label), sub = "";
     if (s.state === "done") sub = esc(s.duration);
     else if (s.state === "now" || s.state === "fail") {
@@ -187,7 +188,7 @@ function flow(item) {
     }
     const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : STEP_ICON[s.id];
     html += `<div class="step ${cls}" style="grid-column:${cols.steps[i]}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
-      <span class="a">${sub}</span>${s.model && s.model !== "script" && (s.state === "now" || s.state === "fail") ? `<span class="m">${esc(s.model)}</span>` : ""}${s.via && s.model !== "script" && (s.state === "now" || s.state === "fail") ? `<span class="v">${esc(s.via)}</span>` : ""}</div>`;
+      <span class="a">${sub}</span>${d.model ? `<span class="m">${esc(d.model)}</span>` : ""}${d.via ? `<span class="v" title="${esc(d.via)}">${esc(d.via)}</span>` : ""}</div>`;
   });
   const color = blocked ? "var(--st-blocked)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
   return `<div class="flow" style="--c:${color}">${html}${loopRow(item, cols)}</div>`;
@@ -476,9 +477,14 @@ function render() {
   $("#rail-hist").hidden = panel !== "history";
   $("#rail-act").hidden = panel !== "activity";
   for (const b of document.querySelectorAll("[data-rtab]")) b.setAttribute("aria-selected", String(b.dataset.rtab === panel));
-  $("#rail-hist").setAttribute("aria-labelledby", `rt-${panel}`);
-  $("#rail-act").setAttribute("role", state.view === "settings" ? "tabpanel" : "presentation");
-  $("#rail-act").setAttribute("aria-labelledby", "rt-activity");
+  const act = $("#rail-act");
+  if (state.view === "settings") {
+    act.setAttribute("role", "tabpanel");
+    act.setAttribute("aria-labelledby", "rt-activity");
+  } else {
+    act.removeAttribute("role");
+    act.removeAttribute("aria-labelledby");
+  }
   const n = findingCounts(snap.findings || []).open;
   $("#findings-count").textContent = n || "";
   $("#content").classList.toggle("pinned", state.view in FILTER_VIEWS || state.view === "docs" || state.view === "findings");

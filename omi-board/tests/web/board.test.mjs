@@ -1,12 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel, viaOf,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel, viaOf, stepDetail,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
   key, kind: "task", parent: null, status: "todo", stage: null, assignee: null, stage_since: null,
   milestone: "M1", repo: "r", title: key, trail: {}, reworks: {}, agents: { engineer: null, review: null }, ...o,
+});
+
+test("stepDetail", () => {
+  const s = { state: "now", model: "Opus 5.5 · high", via: "claudecode · minibox.ttin" };
+  assert.deepEqual(stepDetail(s), { model: "Opus 5.5 · high", via: "claudecode · minibox.ttin" });
+  assert.deepEqual(stepDetail({ ...s, state: "done" }), { model: "", via: "" });
+  assert.deepEqual(stepDetail({ state: "fail", model: "script", via: "" }), { model: "", via: "" });
 });
 
 test("stepColumns", () => {
