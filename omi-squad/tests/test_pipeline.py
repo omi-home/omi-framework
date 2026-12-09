@@ -875,6 +875,15 @@ class TaskGroups(PipelineBase):
                             for c in on_home), on_home)
         self.assertLess(self.fake.docker.calls.index(on_home[0]), self.fake.docker.calls.index(rms[0]))
 
+    def test_cleanup_docker_failure_still_merged(self):
+        # Catches: a Docker hiccup after develop was fast-forwarded reporting the merged key as infra, or parking it.
+        with mock.patch.object(docker, "remove_group", side_effect=InfraError("docker rm: daemon busy")):
+            self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["merge_result"]["kind"], "merged")
+        self.assertIn("daemon busy", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
     def test_blocked_task_keeps_group(self):
         # Catches: a stopped task losing its containers or its uncommitted work when the run ends.
         self.fake.agent = self.fake.agent_writes({}, status="BLOCKED", question="no db")

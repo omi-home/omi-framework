@@ -287,7 +287,11 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     finally:
         _stop_gate(sq, key)
         slots.release(sq, slot)
-    _cleanup(sq, board, key)
+    try:
+        _cleanup(sq, board, key)
+    except InfraError as exc:   # the merge has landed: a cleanup failure must not turn it into a stop
+        with (packet.runs_dir(sq.root, key) / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f"\n## Cleanup\n\nfailed after the merge (clean removes what is left): {exc}\n")
     _set_result(sq, key, "merged", done["develop_sha"])
     return Stop(key, "merged", done["develop_sha"])
 
