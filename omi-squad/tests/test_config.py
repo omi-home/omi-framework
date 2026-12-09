@@ -9,9 +9,23 @@ from unittest import mock
 from helpers import PLUGIN, make_repo, make_root
 from omi_squad import cli, config
 from omi_squad.board import Board
-from omi_squad.config import ConfigError, SquadError
+from omi_squad.config import ConfigError, SquadError, covers, verify_entries
 
 BASE = {"version": 1, "skills": {"apps": []}}
+
+
+class VerifyEntries(unittest.TestCase):
+    def test_verify_entries(self):
+        app = {"path": "fw", "verify": ["a", {"run": "b", "paths": ["./omi-squad/", "x.py"]}, {"run": "c"}]}
+        self.assertEqual(verify_entries(app), [("a", []), ("b", ["omi-squad", "x.py"]), ("c", [])])
+
+    def test_covers(self):
+        self.assertTrue(covers("fw", "fw", ["omi-squad"], ["omi-squad/tests/t.py"]))
+        self.assertFalse(covers("fw", "fw", ["omi-squad"], ["omi-squad-old/t.py", "omi-board/x.js"]))
+        self.assertTrue(covers("fw", "fw", ["x.py"], ["x.py"]))
+        self.assertTrue(covers("fw", "fw", [], ["anything"]))
+        self.assertTrue(covers("ws/repo/api", "ws/repo", ["orders"], ["api/orders/h.go"]))
+        self.assertFalse(covers("ws/repo/api", "ws/repo", ["orders"], ["web/orders/h.ts"]))
 
 
 class Config(unittest.TestCase):

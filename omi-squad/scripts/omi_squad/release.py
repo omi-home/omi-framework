@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import docker, hub, runs
 from .board import Board
-from .config import InfraError, Squad, SquadError, repo_of
+from .config import InfraError, Squad, SquadError, repo_of, verify_entries
 
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 TYPE = re.compile(r"^(\w+)(\([^)]*\))?(!)?:\s*(.*)$")
@@ -81,7 +81,7 @@ def full_suite(sq: Squad, repo: str) -> tuple[bool, str]:
     for app in sq.apps:
         if repo_of(sq.root, app["path"]) != repo:
             continue
-        for cmd in app.get("verify", []):
+        for cmd, _ in verify_entries(app):
             done = runs.job(sq, name, "gate_job", "verify", "--cwd", f"/ws/{app['path']}",
                             "--log", f"/runs/release-{repo.replace('/', '--')}.log", "--", cmd)
             ok &= done["ok"]

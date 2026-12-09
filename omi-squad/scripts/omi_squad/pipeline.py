@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from harness import claudecode
 from . import docker, hub, packet, runs, slots
 from .board import Board
-from .config import InfraError, Squad, SquadError, repo_of
+from .config import InfraError, Squad, SquadError, covers, repo_of, verify_entries
 
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
@@ -56,10 +56,19 @@ def _numbered(sq: Squad, key: str, prefix: str) -> str:
     return f"{prefix}-{n}.md"
 
 
-def _verify_commands(sq: Squad, repo: str) -> list[tuple[str, str]]:
-    """(app path, command) for every app inside the repo."""
-    return [(app["path"], cmd) for app in sq.apps if repo_of(sq.root, app["path"]) == repo
-            for cmd in app.get("verify", [])]
+def _verify_commands(sq: Squad, repo: str, files: list[str] | None = None) -> tuple[list[tuple[str, str]], list[str]]:
+    """(selected (app path, command) pairs, skipped commands) for every app inside the repo; `files` (the task's)
+    keeps only the commands covering one of them, None keeps all."""
+    selected, skipped = [], []
+    for app in sq.apps:
+        if repo_of(sq.root, app["path"]) != repo:
+            continue
+        for cmd, paths in verify_entries(app):
+            if files is None or covers(app["path"], repo, paths, files):
+                selected.append((app["path"], cmd))
+            else:
+                skipped.append(cmd)
+    return selected, skipped
 
 
 # ---- gate ---------------------------------------------------------------------------------------------------
@@ -85,8 +94,9 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str]:
             results.append("scope: FAIL " + ", ".join(scope["outside"]))
             return False, text
         results.append("scope: ok")
-        checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd)
-                  for i, (app, cmd) in enumerate(_verify_commands(sq, repo), start=1)]
+        selected, skipped = _verify_commands(sq, repo, [f["path"] for f in item["files"]])
+        results.extend(f"skipped: {cmd}" for cmd in skipped)
+        checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]
         checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/skills/scripts/omi-check.py --root /ws"))
         for log, cwd, cmd in checks:
             done = runs.job(sq, name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)

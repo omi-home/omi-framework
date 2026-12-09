@@ -327,6 +327,15 @@ class ReleaseGroup(unittest.TestCase):
         self.assertTrue(any("label=omi.task=release" in c for c in self.fake.docker.named("ps")))
         self.assertEqual(self.fake.docker.running, set())
 
+    def test_full_suite_runs_object_entries_by_command(self):
+        # Catches: a dict entry passed to gate_job verify instead of its command.
+        import dataclasses
+        app = dict(self.fake.sq.apps[0], verify=[{"run": "echo one", "paths": ["a.go"]}, {"run": "echo two", "paths": ["web"]}, "echo three"])
+        sq = dataclasses.replace(self.fake.sq, apps=[app])
+        ok, text = release.full_suite(sq, "sandbox/api")
+        self.assertTrue(ok)
+        self.assertEqual(text.splitlines(), ["echo one: ok", "echo two: ok", "echo three: ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
