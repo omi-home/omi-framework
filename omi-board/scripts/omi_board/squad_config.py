@@ -11,7 +11,9 @@ from .store import BoardError, update_row
 
 KEEP = object()   # "leave this field as it is" for optional keyword arguments where None means "clear"
 
-DEFAULTS = {"runner": "docker", "base_branch": "develop", "max_parallel": 2, "max_attempts": 2, "quota_threshold": 90}
+DEFAULTS = {"runner": "docker", "base_branch": "develop", "max_parallel": 2, "max_attempts": 2, "quota_threshold": 90,
+            "account_pick": "priority"}
+PICK_MODES = ("priority", "least_used", "round_robin")
 _INT_SETTINGS = {"max_parallel": (1, None), "max_attempts": (1, None), "quota_threshold": (1, 100)}
 DEFAULT_PROFILES = [
     {"name": "engineer", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
@@ -63,6 +65,8 @@ def set_setting(conn, key: str, value, actor: str) -> None:
         raise BoardError(f"runner '{text}' must be docker")
     if key == "base_branch" and not text:
         raise BoardError("base_branch cannot be empty")
+    if key == "account_pick" and text not in PICK_MODES:
+        raise BoardError(f"account_pick '{text}' must be one of {', '.join(PICK_MODES)}")
     if key in _INT_SETTINGS:
         low, high = _INT_SETTINGS[key]
         if not text.isdecimal() or int(text) < low or (high is not None and int(text) > high):
@@ -574,6 +578,23 @@ def _below(conn, threshold_usage):
                       or usage[a["name"]] < threshold / 100)
 
 
+def _order(conn, candidates: list, threshold_usage: dict | None, now: str) -> list:
+    """Candidates (profile, account) in today's order → pick order: below quota_threshold first, then the
+    account_pick mode key (least_used: usage, then running runs; round_robin: oldest last run), then today's order."""
+    mode = _settings(conn)["account_pick"]
+    below, usage = _below(conn, threshold_usage), threshold_usage or {}
+    if mode == "priority":
+        mode_key = lambda a: ()
+    elif mode == "least_used":
+        running = {r[0]: r[1] for r in conn.execute(
+            "SELECT account, COUNT(*) FROM agent_runs WHERE outcome='running' GROUP BY account")}
+        mode_key = lambda a: (usage.get(a["name"]) or 0.0, running.get(a["name"], 0))
+    else:
+        last = {r[0]: r[1] for r in conn.execute("SELECT account, MAX(created_at) FROM agent_runs GROUP BY account")}
+        mode_key = lambda a: (last.get(a["name"]) or "",)
+    return sorted(candidates, key=lambda c: (not below(c[1]), *mode_key(c[1])))   # sorted is stable: today's order last
+
+
 def pick(conn, profile: str, now: str, threshold_usage: dict[str, float] | None = None) -> dict:
     """The account a run of `profile` uses now. Pinned → that account. Unpinned → the first ready enabled
     subscription with a secret by priority, skipping those at or above quota_threshold while one is below
@@ -599,8 +620,7 @@ def pick(conn, profile: str, now: str, threshold_usage: dict[str, float] | None 
         if not ready:
             earliest = min(a["resting_until"] for a in candidates)
             raise BoardError(f"quota: every subscription resting until {earliest}")
-        below = list(filter(_below(conn, threshold_usage), ready))
-        account = (below or ready)[0]
+        account = _order(conn, [(p, a) for a in ready], threshold_usage, now)[0][1]
     return _answer(p, account)
 
 
@@ -627,11 +647,6 @@ def pick_for(conn, role: str, level: str, now: str, threshold_usage: dict[str, f
             runnable.append((p, accounts))
         else:
             why.append(f"; {p['name']}: {reason}")
-    below = _below(conn, threshold_usage)
-    for p, accounts in runnable:
-        if ready := [a for a in accounts if below(a)]:
-            return _answer(p, ready[0])
-    if runnable:
-        p, accounts = runnable[0]
-        return _answer(p, accounts[0])
+    if candidates := _order(conn, [(p, a) for p, accounts in runnable for a in accounts], threshold_usage, now):
+        return _answer(*candidates[0])
     raise BoardError(f"quota: no {role} profile of level {level} can run" + "".join(why))
