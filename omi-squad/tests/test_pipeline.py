@@ -311,6 +311,7 @@ class Quota(PipelineBase):
 
     def test_every_subscription_limited_stops_quota(self):
         self.limited = {"tok-A", "tok-B"}
+        self.board.call("edit", "OMI-2", "--level", "medium")
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
         self.assertEqual(stops[0].detail,
@@ -323,6 +324,7 @@ class Quota(PipelineBase):
 
     def test_cli_line_names_the_reset(self):
         self.limited = {"tok-A", "tok-B"}
+        self.board.call("edit", "OMI-2", "--level", "medium")
         code, out, _ = run_cli(self.sq.root, "run", "OMI-2")
         self.assertEqual(code, 10)
         self.assertRegex(out, r"(?m)^OMI-2 quota: no engineer profile of level medium can run; engineer: \S")

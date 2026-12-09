@@ -432,6 +432,7 @@ class Levels(unittest.TestCase):
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.profile("engineer-b", "medium", account="B")
         self.board.call("squad-config", "profile", "move", "engineer-b", "1")
+        self.board.call("edit", "OMI-2", "--level", "medium")
         self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
         self.board.call("squad-config", "account", "edit", "B", "--disable")
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
@@ -650,6 +651,7 @@ class UsageLimit(unittest.TestCase):
         # Catches: a reviewer resuming its limited session in another profile's container with an empty /ws
         # (reviewer containers share no work volume).
         self.add_account("B", "tok-B", "--kind", "subscription")
+        self.board.call("edit", "OMI-2", "--level", "medium")
         self.dispatch()
         self.board.call("squad-config", "profile", "remove", "reviewer-medium")
         for name, account in (("reviewer-a", "A"), ("reviewer-b", "B")):
