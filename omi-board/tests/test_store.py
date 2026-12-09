@@ -75,7 +75,7 @@ class Store(unittest.TestCase):
         plan = PLUGIN / "tests/fixtures/plan.md"
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:1]):
             run_cli(root, "milestone", "add", "M1")
-            run_cli_json(root, "import-plan", str(plan))                       # OMI-1..4: files, links, deps
+            run_cli_json(root, "import-plan", str(plan), "--repo", "sandbox/api")                       # OMI-1..4: files, links, deps
             run_cli(root, "add", "bug", "B", "--parent", "OMI-1")               # OMI-5
             run_cli(root, "edit", "OMI-2", "--milestone", "M1"); run_cli(root, "label", "OMI-2", "api")
             run_cli(root, "move", "OMI-3", "--stage", "running"); run_cli(root, "lock", "OMI-3")
@@ -111,7 +111,7 @@ class Store(unittest.TestCase):
         # Catches: the documents migration losing items, links or runs of a board created by omi-board 0.2.0.
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
-            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"))
+            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
             run_cli(root, "add", "epic", "E")
             run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
             conn = open_board(root)
@@ -175,7 +175,7 @@ class Store(unittest.TestCase):
         spec.parent.mkdir(parents=True)
         spec.write_text("# Shop\n", encoding="utf-8")
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:3]):
-            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"))
+            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
             run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
             self.assertEqual(run_cli(root, "doc", "sync")[0], 0)
             conn = open_board(root)
