@@ -238,10 +238,6 @@ class ImportPlan(unittest.TestCase):
         self.assertEqual(run_cli(self.root, "import-plan", str(self.root / "nope.md"))[0], 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RepoAndFilesGuards(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -299,14 +295,28 @@ class RepoAndFilesGuards(unittest.TestCase):
     def test_indented_continuation_is_allowed(self):
         text = "### Task 1: A\n\n**Files:**\n- Create: `a.py`\n  more words\n- Test: `t.py`\n"
         self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("create", "a.py"), ("test", "t.py")])
+        # Catches: a bold line right after a Files block (no blank line) refused as an unknown bullet.
+        task = parse_plan(text + "**Depends:** none\n")["tasks"][0]
+        self.assertEqual((task["files"], task["depends"]), ([("create", "a.py"), ("test", "t.py")], []))
 
-    def test_every_plan_of_this_workspace_parses(self):
-        plans = Path(__file__).resolve().parents[3] / "docs/plans"
-        if not plans.is_dir():
-            self.skipTest("no docs/plans in this workspace")
-        for plan in sorted(plans.glob("*.md")):
-            with self.subTest(plan=plan.name):
+    def test_every_fixture_plan_and_the_plan_template_parses(self):
+        # The gate runs this suite, so it reads the fixtures and the task template of the omi-skills plan skill
+        # (from its first `### Task` line to the end of its ```` fenced block), not a workspace's docs/plans.
+        texts = {path.name: path.read_text(encoding="utf-8") for path in sorted(FIXTURES.glob("*plan*.md"))}
+        lines = (Path(__file__).resolve().parents[2] / "omi-skills/skills/plan/SKILL.md").read_text(
+            encoding="utf-8").splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("### Task "))
+        end = next(i for i in range(start, len(lines)) if lines[i].strip() == "````")
+        # `N` is the template's placeholder; 1 makes its heading a task heading the parser reads.
+        texts["omi-skills plan template"] = "\n".join(lines[start:end]).replace("### Task N:", "### Task 1:", 1)
+        self.assertEqual(len(texts), 3)
+        for name, text in texts.items():
+            with self.subTest(plan=name):
                 try:
-                    parse_plan(plan.read_text(encoding="utf-8"), plan.name)
+                    self.assertTrue(parse_plan(text, name)["tasks"])
                 except BoardError as exc:
                     self.fail(str(exc))
+
+
+if __name__ == "__main__":
+    unittest.main()
