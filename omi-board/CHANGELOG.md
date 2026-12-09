@@ -14,7 +14,6 @@
 - rework path arches above the steps
 - kanban scrolls horizontally
 - pin filters and table header on docs and findings
-- keep exactKey in app.js, board.js is outside the task files
 
 ## 0.4.0 (2026-12-08)
 

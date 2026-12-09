@@ -407,7 +407,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .card.leaving { pointer-events: none; }
 
 /* ---------- Docs tab ---------- */
-.v-docs .filters .filter, .v-docs .filters .search { display: none; }
+.v-docs .topbar .repo, .v-docs .topbar .search { visibility: hidden; }
 .dtools { display: flex; gap: 8px; margin-bottom: 10px; }
 .dtable { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .drow { display: grid; grid-template-columns: 70px minmax(0, 1fr) 110px 150px 80px 90px; gap: 10px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 13px; }

@@ -29,3 +29,10 @@ test("loadSaved drops malformed entries and save still works", () => {
   saveFilter(s, "kanban", "New", emptyFilter("kanban"));
   assert.deepEqual(loadSaved(s, "kanban").map((x) => x.name), ["Ok", "New"]);
 });
+
+test("isDirty ignores array order", () => {
+  const s = mem();
+  saveFilter(s, "kanban", "R", { ...emptyFilter("kanban"), risk: ["high", "low"] });
+  assert.equal(isDirty(loadSaved(s, "kanban"), "R", { ...emptyFilter("kanban"), risk: ["low", "high"] }), false);
+  assert.equal(isDirty(loadSaved(s, "kanban"), "R", { ...emptyFilter("kanban"), risk: ["low"] }), true);
+});

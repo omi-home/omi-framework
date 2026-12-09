@@ -17,8 +17,9 @@ function stepIndex(item) {
 
 const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
 
-function inFilter(x, filter) {
+function inFilter(x, filter, items) {
   if (!filter) return true;
+  if (filter.hideDone && !LEAF_KINDS.includes(x.kind) && containerDone(x, items)) return false;
   if (filter.hideDone && x.status === "done") return false;
   return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(x[k]));
 }
@@ -26,7 +27,7 @@ function inFilter(x, filter) {
 export function filterItems(items, { repo = null, text = "", filter = null } = {}) {
   const q = (text || "").toLowerCase();
   const ok = (x) =>
-    (!repo || x.repo === repo) && inFilter(x, filter) &&
+    (!repo || x.repo === repo) && inFilter(x, filter, items) &&
     (!q || x.key.toLowerCase().includes(q) || (x.title || "").toLowerCase().includes(q));
   const matched = new Set(items.filter(ok).map((x) => x.key));
   const keep = new Set(matched);

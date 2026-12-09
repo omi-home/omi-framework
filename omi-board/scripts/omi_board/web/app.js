@@ -126,7 +126,7 @@ function chrome() {
   <div class="main">
     <main class="content" id="content"></main>
     <aside class="rail" aria-label="Quota and activity">
-      <section class="half"><h2>Quota · accounts</h2><ul class="qbody" id="quota"></ul></section>
+      <section class="half"><h2>Quota · accounts</h2><ul class="qbody" id="quota"><li class="faint qmsg">Loading quota…</li></ul></section>
       <section class="half"><h2>Activity</h2><div class="rbody"><ul class="events" id="events"></ul></div></section>
     </aside>
   </div>
@@ -269,8 +269,9 @@ function leavesUnder(key, kids) {
 function renderHierarchy(items) {
   const head = `<div class="hrow head"><span></span><span>Key</span><span>Title</span><span>Status</span><span>Risk</span><span>Slot</span><span>Milestone</span><span style="text-align:right">Cost</span></div>`;
   let rows = "";
-  const keys = new Set(items.map((x) => x.key)), kids = new Map();
+  const keys = new Set(items.map((x) => x.key)), kids = new Map(), allKids = new Map();
   for (const x of items) if (x.parent && keys.has(x.parent)) kids.set(x.parent, [...(kids.get(x.parent) || []), x]);
+  for (const x of snap.items) if (x.parent) allKids.set(x.parent, [...(allKids.get(x.parent) || []), x]);
   const leaf = (c, depth) => `<div class="hrow item ${depth ? `child d${depth}` : ""}" data-key="${esc(c.key)}">
     <span></span><span class="mono muted">${esc(c.key)}</span>
     <span class="title">${kindIcon(c.kind)}<span class="t">${titled(c)}</span></span>
@@ -280,9 +281,9 @@ function renderHierarchy(items) {
     <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
   const fold = (k, done) => { const v = choice.has(k) ? choice.get(k) : done(); shown.set(k, v); return v; };
   const container = (f, depth) => {
-    const under = leavesUnder(f.key, kids), n = under.filter((c) => c.status === "done").length;
+    const under = leavesUnder(f.key, allKids), n = under.filter((c) => c.status === "done").length;
     const pct = under.length ? (100 * n) / under.length : 0;
-    const folded = fold(f.key, () => containerDone(f, items));
+    const folded = fold(f.key, () => containerDone(f, snap.items));
     let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${folded ? "collapsed" : ""}" data-key="${esc(f.key)}">
       <button class="chev" data-toggle="${esc(f.key)}" aria-label="Collapse">${ICON.chev}</button>
       <span class="mono muted">${esc(f.key)}</span>
@@ -298,7 +299,7 @@ function renderHierarchy(items) {
   for (const e of roots.filter((x) => x.kind === "epic")) rows += node(e, 0);
   const rest = roots.filter((x) => x.kind !== "epic");
   if (rest.length) {
-    const open = !fold(NO_EPIC, () => rest.every((x) => isLeaf(x) ? x.status === "done" : containerDone(x, items)));
+    const open = !fold(NO_EPIC, () => rest.every((x) => isLeaf(x) ? x.status === "done" : containerDone(x, snap.items)));
     rows += `<div class="hrow group ${open ? "" : "collapsed"}"><button class="chev" data-toggle="${NO_EPIC}" aria-label="Collapse">${ICON.chev}</button>
       <span></span><span class="title"><span class="t">No epic</span></span><span class="faint">${rest.length} items</span></div>`;
     if (open) for (const x of rest) rows += node(x, 1);

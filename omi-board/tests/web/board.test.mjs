@@ -173,3 +173,11 @@ test("stripChips: one chip per row, in row order; one idle chip when empty", () 
   assert.equal(chips.some((c) => c.agent === "eng-1" || c.agent === "rev-1"), false);
   assert.deepEqual(stripChips([]), [{ agent: null, row: null }]);
 });
+
+test("filterItems hideDone hides a container whose leaves are all done", () => {
+  const items = [it("E", { kind: "epic" }), it("F1", { kind: "feature", parent: "E" }), it("A", { parent: "F1", status: "done" }), it("B", { parent: "F1", status: "done" }),
+    it("F2", { kind: "feature", parent: "E" }), it("C", { parent: "F2", status: "done" }), it("D", { parent: "F2" })];
+  const keys = filterItems(items, { filter: { hideDone: true } }).map((x) => x.key);
+  assert.deepEqual(keys, ["E", "F2", "D"]);
+  assert.equal(containerDone(items[4], items), false);
+});
