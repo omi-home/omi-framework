@@ -5,7 +5,9 @@ changes only what the plan owns (title, body, risk, level, repo, parent, files, 
 (feature kind), `**Epic:**` (the feature's parent) and `**Milestone:**` (feature and tasks) are owned by the plan
 only when present: without them, parent and milestone stay as they are.
 """
+import json
 import re
+import subprocess
 from pathlib import Path
 
 from . import documents, items
@@ -70,7 +72,7 @@ def _depends(text: str) -> list[int]:
     return sorted(found)
 
 
-def _parse_task(number: int, title: str, lines: list[str]) -> dict:
+def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "plan") -> dict:
     task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "depends": [],
             "risk": None, "level": None, "design": None}
     seen, in_files, got_depends = set(), False, False
@@ -83,6 +85,11 @@ def _parse_task(number: int, title: str, lines: list[str]) -> dict:
             in_files = True
             continue
         bullet = _FILES_BULLET.match(stripped)
+        if in_files and not bullet and stripped[:1] in ("-", "*") and not line[:1].isspace():
+            raise BoardError(f"{plan_name}: Task {number}: Files line not understood: '{stripped}'"
+                             " (use - Create:, - Modify: or - Test:)")
+        if in_files and line[:1].isspace() and not bullet:
+            continue   # an indented continuation of a bullet
         if in_files and bullet:
             for path in _paths(bullet.group(2)):
                 if path not in seen:
@@ -107,13 +114,13 @@ def _parse_task(number: int, title: str, lines: list[str]) -> dict:
     return task
 
 
-def parse_plan(text: str) -> dict:
+def parse_plan(text: str, name: str = "plan") -> dict:
     plan = {"title": None, "tasks": [], **{field: None for field in _HEADER.values()}}
     current = None   # (number, title, lines) of the task being read
     for line, fenced in _unfenced(text.lstrip("\ufeff").splitlines()):
         if not fenced and _HEADING.match(line):
             if current:
-                plan["tasks"].append(_parse_task(*current))
+                plan["tasks"].append(_parse_task(*current, name))
                 current = None
             if m := _TASK.match(line):
                 current = (int(m.group(1)), m.group(2), [])
@@ -127,7 +134,7 @@ def parse_plan(text: str) -> dict:
             if not fenced and line.startswith(label) and plan[field] is None:
                 plan[field] = line[len(label):].strip()
     if current:
-        plan["tasks"].append(_parse_task(*current))
+        plan["tasks"].append(_parse_task(*current, name))
     return plan
 
 
@@ -144,15 +151,16 @@ _KEEP = object()   # a field the plan does not set: left as it is
 
 
 def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, level, repo, parent, milestone,
-            actor) -> tuple[str, bool, bool]:
+            actor, fill_repo=False) -> tuple[str, bool, bool]:
     """(key, created, changed) for the item (plan_rel, number). parent/milestone may be _KEEP."""
-    row = conn.execute("SELECT key, kind FROM items WHERE plan_path=? AND plan_task_number=?", (plan_rel, number)).fetchone()
+    row = conn.execute("SELECT key, kind, repo_path AS repo FROM items WHERE plan_path=? AND plan_task_number=?",
+                       (plan_rel, number)).fetchone()
     fields = {"title": title, "body": body, "risk": risk, "level": level}
     if parent is not _KEEP:
         fields["parent"] = parent
     if milestone is not _KEEP:
         fields["milestone"] = milestone
-    if repo is not None:
+    if repo is not None and not (fill_repo and row and row["repo"]):   # fill_repo: keep a repo the item has
         fields["repo"] = repo
     if row is None:
         key = items.add_item(conn, prefix, kind, title, body=body, risk=risk, level=level, repo=repo,
@@ -279,13 +287,46 @@ def _document_paths(root: Path, plan_rel: str, spec: str | None, tasks: list[dic
     return out
 
 
+def workspace_repos(root: Path) -> list[str]:
+    """Git repos (POSIX path relative to root) of the `skills.apps[].path` entries of .omi/omi-setting.json, once each."""
+    try:
+        setting = json.loads((root / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
+        apps = setting["skills"]["apps"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    repos, base = [], root.resolve()
+    for app in apps if isinstance(apps, list) else []:
+        if not isinstance(app, dict) or not isinstance(app.get("path"), str):
+            continue
+        done = subprocess.run(["git", "-C", str(base / app["path"]), "rev-parse", "--show-toplevel"],
+                              capture_output=True, text=True)
+        top = Path(done.stdout.strip()).resolve() if done.returncode == 0 else None
+        if top and base in top.parents and top.relative_to(base).as_posix() not in repos:
+            repos.append(top.relative_to(base).as_posix())
+    return repos
+
+
+def _choose_repo(conn, root: Path, plan_rel: str, repo: str | None) -> tuple[str | None, bool]:
+    """(repo, inferred). An explicit repo wins; else the feature's own; else the workspace's only repo."""
+    if repo is not None:
+        return repo, False
+    row = conn.execute("SELECT repo_path AS repo FROM items WHERE plan_path=? AND plan_task_number=0", (plan_rel,)).fetchone()
+    if row and row["repo"]:
+        return row["repo"], True
+    repos = workspace_repos(root)
+    if len(repos) == 1:
+        return repos[0], True
+    raise BoardError(f"import-plan: no repo for {plan_rel}; pass --repo (one of: {', '.join(repos)})")
+
+
 def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: str) -> dict:
     root, plan_path = Path(root), Path(plan_path)
     try:
         text = plan_path.read_text(encoding="utf-8")
     except OSError as exc:
         raise BoardError(f"cannot read plan {plan_path}: {exc.strerror}") from None
-    plan = parse_plan(text)
+    plan_rel = _relative(root, plan_path)
+    plan = parse_plan(text, plan_rel)
     if not plan["tasks"]:
         raise BoardError(f"{plan_path}: no '### Task <n>: <title>' sections")
     numbers = [t["number"] for t in plan["tasks"]]
@@ -296,8 +337,9 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
             if on not in numbers or on == task["number"]:
                 raise BoardError(f"Task {task['number']} depends on Task {on}, which the plan does not have")
 
-    prefix, plan_rel = id_prefix(root), _relative(root, plan_path)
+    prefix = id_prefix(root)
     _refuse_renumbering(conn, plan_rel, plan["tasks"])
+    repo, inferred = _choose_repo(conn, root, plan_rel, repo)
     spec = None
     if plan["spec"]:
         m = _BACKTICK.search(plan["spec"])
@@ -320,7 +362,8 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
     task_keys, wanted = {}, {}
     for task in plan["tasks"]:
         key, created, did = _upsert(conn, prefix, plan_rel, task["number"], "task", task["title"], task["body"],
-                                    task["risk"], task["level"], repo, feature, milestone, actor)
+                                    task["risk"], task["level"], repo, feature, milestone, actor,
+                                    fill_repo=inferred)
         did |= _sync_files(conn, key, task["files"], actor)
         did |= _sync_links(conn, key, base_links | ({("design", task["design"])} if task["design"] else set()), actor)
         did |= (items.add_label if task["design"] else items.remove_label)(conn, key, "ui", actor)

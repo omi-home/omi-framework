@@ -1,11 +1,13 @@
 """omi_board.plan_import: parse a plan, import it as a feature + tasks, re-import without losing board state."""
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from helpers import make_root, run_cli, run_cli_json
 from omi_board.plan_import import parse_plan
+from omi_board.store import BoardError, open_board
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 FIXTURE = FIXTURES / "plan.md"
@@ -44,10 +46,18 @@ class ParsePlan(unittest.TestCase):
         self.assertNotIn(".omi/omi-setting.json", paths)
 
 
+def workspace(tmp, *repos):
+    """A workspace root whose `skills.apps` are the given folders, each a git repo."""
+    for repo in repos:
+        (Path(tmp) / repo).mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(Path(tmp) / repo)], check=True)
+    return make_root(tmp, {"skills": {"apps": [{"path": repo} for repo in repos]}})
+
+
 class ImportPlan(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = make_root(self._tmp.name)
+        self.root = workspace(self._tmp.name, "sandbox/api")
         self.plan = self.root / "docs/plans/shop.md"
         self.plan.parent.mkdir(parents=True)
         shutil.copy(FIXTURE, self.plan)
@@ -216,3 +226,73 @@ class ImportPlan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepoAndFilesGuards(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def _plan(self, root, text=None):
+        plan = root / "docs/plans/shop.md"
+        plan.parent.mkdir(parents=True, exist_ok=True)
+        plan.write_text(text if text is not None else FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+        return plan
+
+    def test_single_app_repo_is_used(self):
+        root = workspace(self._tmp.name, "apps/web")
+        run_cli_json(root, "import-plan", str(self._plan(root)))
+        self.assertEqual({run_cli_json(root, "show", k)["repo"] for k in ("OMI-1", "OMI-2", "OMI-4")}, {"apps/web"})
+
+    def test_two_app_repos_refuse_and_write_nothing(self):
+        root = workspace(self._tmp.name, "a", "b")
+        code, _, err = run_cli(root, "import-plan", str(self._plan(root)))
+        self.assertEqual(code, 1)
+        self.assertIn("import-plan: no repo for docs/plans/shop.md; pass --repo (one of: a, b)", err)
+        self.assertEqual(run_cli_json(root, "list"), [])
+
+    def test_no_app_repo_refuses(self):
+        root = make_root(self._tmp.name)
+        code, _, err = run_cli(root, "import-plan", str(self._plan(root)))
+        self.assertEqual(code, 1)
+        self.assertIn("no repo for docs/plans/shop.md; pass --repo (one of: )", err)
+
+    def test_explicit_repo_wins(self):
+        root = workspace(self._tmp.name, "a", "b")
+        run_cli_json(root, "import-plan", str(self._plan(root)), "--repo", "b")
+        self.assertEqual(run_cli_json(root, "show", "OMI-2")["repo"], "b")
+
+    def test_reimport_fills_task_without_repo(self):
+        root = workspace(self._tmp.name, "a", "b")
+        plan = self._plan(root)
+        run_cli_json(root, "import-plan", str(plan), "--repo", "r")
+        conn = open_board(root)
+        conn.execute("UPDATE items SET repo_path=NULL WHERE key='OMI-3'")
+        conn.commit()
+        conn.close()
+        run_cli_json(root, "import-plan", str(plan))
+        self.assertEqual([run_cli_json(root, "show", k)["repo"] for k in ("OMI-1", "OMI-2", "OMI-3")], ["r", "r", "r"])
+
+    def test_unknown_files_bullet_refuses_and_writes_nothing(self):
+        root = workspace(self._tmp.name, "a")
+        text = FIXTURE.read_text(encoding="utf-8").replace("- Modify: `b.py`", "- Modify (note): `b.py`", 1)
+        code, _, err = run_cli(root, "import-plan", str(self._plan(root, text)))
+        self.assertEqual(code, 1)
+        self.assertIn("docs/plans/shop.md: Task 1: Files line not understood: '- Modify (note): `b.py`'"
+                      " (use - Create:, - Modify: or - Test:)", err)
+        self.assertEqual(run_cli_json(root, "list"), [])
+
+    def test_indented_continuation_is_allowed(self):
+        text = "### Task 1: A\n\n**Files:**\n- Create: `a.py`\n  more words\n- Test: `t.py`\n"
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("create", "a.py"), ("test", "t.py")])
+
+    def test_every_plan_of_this_workspace_parses(self):
+        plans = Path(__file__).resolve().parents[3] / "docs/plans"
+        if not plans.is_dir():
+            self.skipTest("no docs/plans in this workspace")
+        for plan in sorted(plans.glob("*.md")):
+            with self.subTest(plan=plan.name):
+                try:
+                    parse_plan(plan.read_text(encoding="utf-8"), plan.name)
+                except BoardError as exc:
+                    self.fail(str(exc))
