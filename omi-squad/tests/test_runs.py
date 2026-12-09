@@ -628,6 +628,30 @@ class UsageLimit(unittest.TestCase):
         self.assertEqual(len(self.fake.docker.named("run")), 1)
         self.assertEqual(self.fake.docker.running, set())
 
+    def test_reviewer_switch_prepares_the_new_container_before_resuming(self):
+        # Catches: a reviewer resuming its limited session in another profile's container with an empty /ws
+        # (reviewer containers share no work volume).
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.dispatch()
+        self.board.call("squad-config", "profile", "remove", "reviewer-medium")
+        for name, account in (("reviewer-a", "A"), ("reviewer-b", "B")):
+            self.board.call("squad-config", "profile", "add", name, "--role", "reviewer", "--model", "sonnet",
+                            "--effort", "medium", "--level", "medium", "--account", account)
+        reviews = self.fake.reviewer
+        self.fake.reviewer = lambda slot, argv, cwd: (
+            LIMITED if self.harness_env()["CLAUDE_CODE_OAUTH_TOKEN"] == "tok-A" else reviews(slot, argv, cwd))
+        start = len(self.fake.calls)
+        with mock.patch.object(runs.claudecode, "RESUME_ACROSS_ACCOUNTS", True):
+            outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/review-request.md", role="reviewer")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        second = "omi-2-ws-reviewer-b-sonnet-medium"
+        calls = [argv for slot, argv in self.fake.calls[start:] if slot == second]
+        harness = [i for i, argv in enumerate(calls) if argv[0] == "claude"]
+        prepare = [i for i, argv in enumerate(calls) if argv[1:3] == ["/opt/omi/jobs/slot_job.py", "prepare"]]
+        self.assertEqual(len(harness), 1)
+        self.assertIn("--resume", calls[harness[0]])   # the limited session goes on
+        self.assertTrue(prepare and prepare[0] < harness[0], calls)
+
     def test_reset_time_is_local_and_ahead(self):
         from datetime import datetime, timedelta, timezone
         now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))
