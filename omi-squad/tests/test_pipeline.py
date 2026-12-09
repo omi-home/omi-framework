@@ -763,8 +763,9 @@ class Levels(PipelineBase):
         self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
         self.assertEqual({c.args for c in self.board.pick_for.call_args_list}, {("reviewer", "high")})
 
-    def test_review_uses_a_reviewer_of_the_task_level(self):
-        # Catches: a medium high-risk task reviewed by the high reviewer (or by a profile named "reviewer").
+    def test_review_uses_a_reviewer_of_the_task_risk(self):
+        # Catches: a medium-risk task reviewed by the high reviewer (or by a profile named "reviewer").
+        self.board.call("edit", "OMI-3", "--risk", "medium")
         self.board.call("edit", "OMI-3", "--level", "medium")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "merged")])
@@ -772,6 +773,26 @@ class Levels(PipelineBase):
         self.assertEqual([r["profile"] for r in rows], ["engineer", "reviewer-medium"])
         review = self.fake.harness_argvs("reviewer")[0]
         self.assertEqual(review[review.index("--model") + 1], "sonnet")
+
+    def test_medium_risk_is_reviewed_at_medium(self):
+        # Catches: a medium-risk task (Level low) skipping review, or reviewed at the wrong level.
+        self.board.call("edit", "OMI-2", "--risk", "medium", "--level", "low")
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([r["profile"] for r in rows], ["engineer-low", "reviewer-medium"])
+
+    def test_low_risk_skips_review(self):
+        # Catches: a low-risk task being reviewed.
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertEqual(self.fake.harness_argvs("reviewer"), [])
+
+    def test_high_risk_is_reviewed_at_high_whatever_its_level(self):
+        # Catches: the reviewer level following Level instead of risk.
+        self.board.call("edit", "OMI-3", "--level", "medium")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        pipeline.run(self.sq, self.board, ["OMI-3"])
+        rows = self.board.call("agent-run", "list", "OMI-3")["runs"]
+        self.assertEqual([r["profile"] for r in rows], ["engineer", "reviewer"])
 
     def test_pipeline_names_no_profile(self):
         # Catches: a profile name hard-coded in the pipeline (names are free: the level picks the profile).

@@ -102,23 +102,41 @@ class Hub(unittest.TestCase):
         self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
         self.assertIsNone(self.board.show("OMI-2")["stage"])
 
-    def test_init_refuses_a_high_risk_level_without_a_reviewer(self):
-        # Catches: a high-risk medium task starting when no reviewer of level medium could ever review it.
+    def test_init_refuses_a_high_risk_without_a_high_reviewer(self):
+        # Catches: a high-risk task (Level medium) starting when no reviewer of level high could review it.
         self.assertEqual(self.board.show("OMI-3")["risk"], "high")
         self.board.call("edit", "OMI-3", "--level", "medium")
+        self.board.call("squad-config", "profile", "remove", "reviewer")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "Task OMI-3 needs a reviewer profile of level high: add one in "
+                                             "Settings or 'squad-config profile add ... --level high'")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+
+    def test_init_refuses_a_medium_risk_without_a_medium_reviewer(self):
+        # Catches: a medium-risk task starting when no reviewer of level medium could ever review it.
+        self.board.call("edit", "OMI-2", "--risk", "medium", "--level", "low")
         self.board.call("squad-config", "profile", "remove", "reviewer-medium")
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
-        self.assertEqual(str(ctx.exception), "Task OMI-3 needs a reviewer profile of level medium: add one in "
+        self.assertEqual(str(ctx.exception), "Task OMI-2 needs a reviewer profile of level medium: add one in "
                                              "Settings or 'squad-config profile add ... --level medium'")
         self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
-        self.board.call("edit", "OMI-3", "--level", "high")   # a low-risk medium task needs no reviewer
-        self.board.call("edit", "OMI-2", "--level", "medium")
+
+    def test_level_stays_explicit_and_low_risk_defaults_to_low(self):
+        # Catches: risk overriding an explicit Level, or a low-risk task with no Level not running at low.
+        self.assertEqual(self.board.show("OMI-2")["effective_level"], "low")
+        self.board.call("edit", "OMI-2", "--risk", "medium", "--level", "high")
+        self.assertEqual(self.board.show("OMI-2")["effective_level"], "high")
+
+    def test_init_low_risk_needs_no_reviewer_of_its_level(self):
+        # Catches: a low-risk task demanding a reviewer profile.
+        self.board.call("squad-config", "profile", "remove", "reviewer-medium")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
 
     def test_init_refuses_without_a_high_reviewer(self):
         # Catches: a plan starting when its closing review-plan (always level high) could never run.
-        self.board.call("edit", "OMI-3", "--level", "medium")   # no task needs the high reviewer itself
+        self.board.call("edit", "OMI-3", "--risk", "medium")   # no task needs the high reviewer itself
         self.board.call("squad-config", "profile", "remove", "reviewer")
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
