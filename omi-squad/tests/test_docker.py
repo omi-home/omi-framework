@@ -212,6 +212,7 @@ class TaskContainers(unittest.TestCase):
         self.assertIn(f"omi-{self.sq.label}-eng-home:/home/node/.claude", argv)
         self.assertEqual(argv[-3:], [self.image, "sleep", "infinity"])
         self.assertNotIn("-e", argv)
+        self.assertIn("--init", argv)   # sleep as PID 1 ignores SIGTERM: every `docker stop` would wait 10 s
         volumes = {c[-1]: c for c in fake.named("volume create")}
         self.assertEqual(set(volumes), {f"omi-{self.sq.label}-omi-104-work", f"omi-{self.sq.label}-eng-home"})
         h = self.sq.label

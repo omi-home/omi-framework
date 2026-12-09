@@ -195,7 +195,7 @@ def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool)
         volumes.append((volume, "/ws"))
     labels = [_label(sq), f"omi.task={owner}", f"com.docker.compose.project={grp}",
               f"com.docker.compose.service={display}"]
-    run(["docker", "run", "-d", "--name", name, *[x for label in labels for x in ("--label", label)],
+    run(["docker", "run", "-d", "--name", name, "--init", *[x for label in labels for x in ("--label", label)],
          *_mounts(sq), *[x for volume, mount in volumes for x in ("-v", f"{volume}:{mount}")],
          image_name(sq, *versions(sq)), "sleep", "infinity"])
     return name
