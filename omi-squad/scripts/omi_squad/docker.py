@@ -176,11 +176,16 @@ def _mounts(sq: Squad) -> list[str]:
     return ["-v", f"{hub}:/hub", "-v", f"{runs}:/runs"]
 
 
+def container_name(sq: Squad, owner: str, display: str) -> str:
+    """Name of the owner's container `display`; the workspace label keeps same-named folders apart."""
+    return f"{group(sq, owner)}-{display}-{sq.label[:6]}"
+
+
 def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool) -> str:
     """The container `display` of the owner's group, running: reused, restarted, or created. Returns its name.
     `home` ("eng", "rev" or None) mounts that session volume; `work` mounts the owner's work volume at /ws."""
     grp = group(sq, owner)
-    name = f"{grp}-{display}-{sq.label[:6]}"
+    name = container_name(sq, owner, display)
     if name in _containers(sq, all_=False):
         return name
     if name in _containers(sq, all_=True):

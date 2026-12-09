@@ -223,7 +223,7 @@ def _set_result(sq: Squad, key: str, kind: str, detail: str) -> None:
 
 
 def _stop_gate(sq: Squad, key: str) -> None:
-    docker.stop(sq, f"{docker.group(sq, key)}-gate")
+    docker.stop(sq, docker.container_name(sq, key, "gate"))
 
 
 def _cleanup(sq: Squad, board: Board, key: str) -> None:

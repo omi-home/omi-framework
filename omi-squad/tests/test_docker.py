@@ -198,6 +198,12 @@ class TaskContainers(unittest.TestCase):
         self.assertEqual(docker.group(self.sq, "OMI-104"), "omi-104-ws")
         self.assertEqual(docker.group(self.sq, "release"), "release-ws")
 
+    def test_container_name_is_what_ensure_creates(self):
+        # Catches: callers (stop, rm) building a name by hand that drifts from the one `ensure` creates.
+        with mock.patch.object(docker, "run", FakeDocker({("docker", "ps"): (0, "")})):
+            name = docker.ensure(self.sq, "OMI-104", "gate", home=None, work=False)
+        self.assertEqual(name, docker.container_name(self.sq, "OMI-104", "gate"))
+
     def test_container_names_carry_workspace_label(self):
         # Catches: two workspaces whose folders share a name clashing on `docker run --name`.
         tmp = tempfile.TemporaryDirectory()
