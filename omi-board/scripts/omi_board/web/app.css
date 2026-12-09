@@ -489,7 +489,7 @@ body.v-settings .rail h2.rh { display: none; }
 .icon-btn { border: 1px solid transparent; background: none; border-radius: 5px; width: 26px; height: 26px; display: grid; place-items: center; cursor: pointer; color: var(--text-muted); }
 .icon-btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); border-color: var(--border); }
 .icon-btn:disabled { opacity: .3; cursor: default; }
-.grid4 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; padding: 16px; }
+.grid4 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; padding: 16px; }
 @media (max-width: 900px) { .grid4 { grid-template-columns: 1fr 1fr; } }
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field label, .mhead label { font-size: 12px; color: var(--text-muted); }

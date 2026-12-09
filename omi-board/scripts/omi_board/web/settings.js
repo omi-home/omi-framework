@@ -90,6 +90,7 @@ export function validateAccount(f) {
 }
 
 // ---------- DOM part ----------
+const pickMode = (s) => { const m = PICK_MODES.find((x) => x[0] === s.account_pick) || PICK_MODES[0]; return { value: m[0], hint: m[2] }; };
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const I = (d, extra = "") => `<svg class="i" viewBox="0 0 24 24" ${extra}><path d="${d}"/></svg>`;
 const ICON = {
@@ -102,6 +103,9 @@ export const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "va
 const KEYS = [["base_branch", "Base branch", "text", ""], ["max_parallel", "Max parallel", "number", "engineer slots"],
   ["max_attempts", "Max attempts", "number", "usage limits never count"],
   ["quota_threshold", "Quota threshold %", "number", "skip a subscription above it; 100 = off"]];
+
+// Mirrors squad_config.PICK_MODES: how the squad orders subscriptions and accounts for a run.
+export const PICK_MODES = [["priority", "Priority", "first by order"], ["least_used", "Least used", "lowest quota use"], ["round_robin", "Round robin", "take turns"]];
 
 let data = null, csrf = "", host = null, flashName = null, editing = null, editingProf = null, kind = "subscription";
 let mlist = [], mfast = null;
@@ -189,7 +193,8 @@ function draw() {
   <div class="col">
     <section class="box" aria-labelledby="h-squad"><header><h2 id="h-squad">Squad</h2><span class="sub">applies from the next agent run</span></header>
       <div class="grid4"><div class="field"><label for="s-runner">Runner</label><select id="s-runner" disabled><option>${esc(s.runner)}</option></select><span class="hint">only docker for now</span></div>
-      ${KEYS.map(([k, l, t, h]) => `<div class="field"><label for="s-${k}">${l}</label><input id="s-${k}" data-setting="${k}" type="${t}" ${t === "number" ? 'min="1"' : ""} value="${esc(s[k])}">${h ? `<span class="hint">${h}</span>` : ""}</div>`).join("")}</div></section>
+      ${KEYS.map(([k, l, t, h]) => `<div class="field"><label for="s-${k}">${l}</label><input id="s-${k}" data-setting="${k}" type="${t}" ${t === "number" ? 'min="1"' : ""} value="${esc(s[k])}">${h ? `<span class="hint">${h}</span>` : ""}</div>`).join("")}
+      <div class="field"><label for="s-account_pick">Account pick</label><select id="s-account_pick" data-setting="account_pick">${PICK_MODES.map((m) => `<option value="${m[0]}" ${m[0] === pickMode(s).value ? "selected" : ""}>${m[1]}</option>`).join("")}</select><span class="hint" id="s-account_pick-hint">${pickMode(s).hint}</span></div></div></section>
     <section class="box" aria-labelledby="h-acc"><header><h2 id="h-acc">Accounts</h2><span class="sub">subscriptions fail over top to bottom</span>
       <div class="sp"><button class="btn primary" id="add-acc">${ICON.plus}Add account</button></div></header>
       <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Account</th><th>Kind</th><th>Status</th><th style="text-align:right">Use</th></tr></thead>
@@ -363,6 +368,7 @@ async function onChange(e) {
     if (t.dataset?.setting) {
       const num = t.type === "number";
       if (num && !(Number(t.value) >= 1)) t.value = 1;
+      if (t.id === "s-account_pick") $("#s-account_pick-hint").textContent = PICK_MODES.find((m) => m[0] === t.value)?.[2] ?? "";
       await write("PUT", `/api/settings/setting/${enc(t.dataset.setting)}`, { value: num ? Number(t.value) : t.value });
       toast("Saved");
     } else if (t.dataset?.en) {
