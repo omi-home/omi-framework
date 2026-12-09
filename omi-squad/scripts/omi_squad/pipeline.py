@@ -71,10 +71,11 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str]:
     repo = item["repo"] or ""
     runs_dir = packet.runs_dir(sq.root, key)
     slot = slots.claim(sq, board, "gate", key)
+    name = docker.slot_container(sq, slot)
     results = []
     try:
-        prepared = runs.prepare_slot(sq, slot, repo, key, role=None)
-        scope = runs.job(sq, slot, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+        prepared = runs.prepare_slot(sq, name, repo, key, role=None)
+        scope = runs.job(sq, name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                          "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
         if not scope["ok"]:
             text = ("The gate refused the change: these files are outside the task's Files list:\n"
@@ -87,7 +88,7 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str]:
                   for i, (app, cmd) in enumerate(_verify_commands(sq, repo), start=1)]
         checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/skills/scripts/omi-check.py --root /ws"))
         for log, cwd, cmd in checks:
-            done = runs.job(sq, slot, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
+            done = runs.job(sq, name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
             results.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}\n{done['tail']}")
             if not done["ok"]:
                 return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
@@ -218,8 +219,8 @@ def _set_result(sq: Squad, key: str, kind: str, detail: str) -> None:
 
 def _cleanup(sq: Squad, board: Board, key: str, repo: str) -> None:
     """After a merge: gate clone back to develop, sessions' transcripts and the run's temporary files removed."""
-    runs.job(sq, "gate", "slot_job", "reset", "--repo", f"/ws/{repo}", "--base", sq.base_branch,
-             "--delete", f"task/{key}")
+    runs.job(sq, docker.slot_container(sq, "gate"), "slot_job", "reset", "--repo", f"/ws/{repo}",
+             "--base", sq.base_branch, "--delete", f"task/{key}")
     state = runs.load_state(sq.root, key)
     for role, slot in (("engineer", "eng-1"), ("reviewer", "rev-1")):
         if state[f"{role}_session"]:
@@ -239,12 +240,13 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     repo = item["repo"] or ""
     state = runs.load_state(sq.root, key)
     slot = slots.claim(sq, board, "gate", key)
+    name = docker.slot_container(sq, slot)
     try:
-        runs.prepare_slot(sq, slot, repo, key, role=None)
-        rebased = runs.job(sq, slot, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+        runs.prepare_slot(sq, name, repo, key, role=None)
+        rebased = runs.job(sq, name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch)
         if not rebased["ok"]:
-            log = docker.exec_(sq, slot, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
+            log = docker.exec_(sq, name, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
                                workdir=f"/ws/{repo}", check=False).stdout.strip()
             text = ("Rebasing your branch on the latest develop conflicts in:\n"
                     + "\n".join(f"- {p}" for p in rebased["conflicts"])
@@ -263,8 +265,9 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
             _set_result(sq, key, "gate_fail", text)
             return Stop(key, "gate_fail", text)
     slot = slots.claim(sq, board, "gate", key)
+    name = docker.slot_container(sq, slot)
     try:
-        done = runs.job(sq, slot, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+        done = runs.job(sq, name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                         "--base", sq.base_branch)
         if not done["ok"]:
             board.queue("requeue", key)   # develop moved since the rebase: try again from the end of the queue

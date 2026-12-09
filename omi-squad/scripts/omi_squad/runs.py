@@ -1,4 +1,4 @@
-"""One agent run of a task: prepare a slot, run the harness, push the branch, then collect the result.
+"""One agent run of a task: prepare its container, run the harness, push the branch, then collect the result.
 
 Squad-private state per item lives in runs/<KEY>/state.json; every board change goes through the CLI.
 Each harness stdout is kept as runs/<KEY>/run-<n>.json until the task merges, so `collect` can replay it.
@@ -36,7 +36,8 @@ class Outcome:
 
 def load_state(root: Path, key: str) -> dict:
     path = packet.runs_dir(root, key) / "state.json"
-    return {**EMPTY_STATE, "recorded": [], **(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})}
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return {**EMPTY_STATE, "recorded": [], "containers": {}, **saved}
 
 
 def save_state(root: Path, key: str, state: dict) -> None:
@@ -64,15 +65,15 @@ def read_report(path: Path) -> dict:
     return report
 
 
-def job(sq: Squad, slot: str, name: str, *args: str) -> dict:
-    """Run /opt/omi/jobs/<name>.py in a slot; its JSON, or InfraError with the job's error."""
-    result = docker.exec_(sq, slot, ["python3", f"/opt/omi/jobs/{name}.py", *args], check=False)
+def job(sq: Squad, name: str, job_name: str, *args: str) -> dict:
+    """Run /opt/omi/jobs/<job_name>.py in container `name`; its JSON, or InfraError with the job's error."""
+    result = docker.exec_(sq, name, ["python3", f"/opt/omi/jobs/{job_name}.py", *args], check=False)
     try:
         data = json.loads(result.stdout)
     except ValueError:
         data = {"error": (result.stderr.strip().splitlines() or ["no output"])[-1]}
     if result.returncode != 0:
-        raise InfraError(f"{name} {args[0]} in {slot}: {data.get('error')}")
+        raise InfraError(f"{job_name} {args[0]} in {name}: {data.get('error')}")
     return data
 
 
@@ -100,10 +101,10 @@ def _setting_for_repo(text: str, root: Path, repo: str) -> str:
     return json.dumps({**setting, "skills": {**skills, "apps": kept}}, indent=2) + "\n"
 
 
-def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str | None = "engineer") -> dict:
+def prepare_slot(sq: Squad, name: str, repo: str, key: str, role: str | None = "engineer") -> dict:
     """Workspace files of the container (role file unless role is None, as for the gate), then the task branch."""
     if role:
-        docker.write_file(sq, slot, "/ws/.claude/AGENTS.md",
+        docker.write_file(sq, name, "/ws/.claude/AGENTS.md",
                           (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8"))
     for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),
                          (sq.root / ".omi" / "state" / "state.json", "/ws/.omi/state/state.json"),
@@ -112,8 +113,8 @@ def prepare_slot(sq: Squad, slot: str, repo: str, key: str, role: str | None = "
         if text is not None:
             if host.name == "omi-setting.json":
                 text = _setting_for_repo(text, sq.root, repo)
-            docker.write_file(sq, slot, target, text)
-    return job(sq, slot, "slot_job", "prepare", "--repo", f"/ws/{repo}",
+            docker.write_file(sq, name, target, text)
+    return job(sq, name, "slot_job", "prepare", "--repo", f"/ws/{repo}",
                "--hub", f"/hub/{hub_path(sq.root, repo).name}", "--branch", f"task/{key}", "--base", sq.base_branch)
 
 
@@ -196,16 +197,18 @@ def last_run(sq: Squad, key: str, role: str) -> dict | None:
 def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh, finish: bool,
               level: str | None = None, profile: str | None = None, prefer: str | None = None,
               model: str | None = None, effort: str | None = None, session: dict | None = None) -> Outcome | None:
-    """Claim a slot, pick a profile and its account, prepare the slot, run the harness with the account's secret in
-    its env, push (engineer), keep the stdout; always frees the slot.
+    """Claim a slot, pick a profile and its account, run in the pick's container of the task (created or started,
+    stopped after), prepare it, run the harness with the account's secret in its env, push (engineer), keep the
+    stdout; always frees the slot.
 
     Picking: `profile` forces one (`run --profile`); else `prefer` (the task's profile in a fix round) while it can
     run; else the first profile of role + `level` (default the item's effective level) that can run. None → Outcome
     ("quota"). `fresh(model, effort)` is the argv of a run from the start; `session` ({"id", "message", "model"})
     is resumed instead when the picked profile can go on with it, and run fresh once when the harness no longer has
     it (SESSION_GONE in stderr). A usage limit rests the account and moves the step to the next pick in the same
-    slot (at most once per account), resuming the limited session when the new profile can, else rerunning from the
-    pushed branch. `model`/`effort` override the profile's."""
+    step (at most once per account), in the new pick's container (the engineer's share the task's work volume),
+    resuming the limited session when the new profile can, else rerunning from the pushed branch. `model`/`effort`
+    override the profile's."""
     item = board.show(key)
     repo = item["repo"] or ""
     level = level or item["effective_level"]
@@ -223,7 +226,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
         return board.pick_for(role, level)
 
     slot = slots.claim(sq, board, kind, key)
-    tried, answer, continued, n = [], None, False, 0
+    tried, answer, continued, n, name = [], None, False, 0, None
     try:
         while True:
             if answer is None:
@@ -237,22 +240,33 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                     return Outcome("quota", f"{answer['account']} hit its usage limit again in this step")
                 tried.append(answer["account"])
             run_model, run_effort = model or answer["model"], effort or answer["effort"]
+            picked = docker.ensure(sq, key, docker.display_name(answer["profile"], run_model, run_effort),
+                                   home=kind, work=kind == "eng")
+            if picked != name:
+                if name:
+                    docker.stop(sq, name)   # the limited profile's container stays in the group, stopped
+                    if kind != "eng":
+                        continued = False   # no shared work volume: the new container's workspace is prepared
+                name = picked
+                state = load_state(sq.root, key)
+                state["containers"][role] = name
+                save_state(sq.root, key, state)
             resuming = session is not None and _resumable(answer, run_model, session["model"])
             argv = (claudecode.resume_cmd(session["id"], session["message"], role) if resuming
                     else fresh(run_model, run_effort))
             meta = {"profile": answer["profile"], "level": answer.get("level"), "harness": answer["harness"],
                     "model": run_model, "effort": run_effort, "account": answer["account"]}
             run = {**meta, "run_id": board.agent_run_start(
-                key, slot=slot, **{k: meta[k] for k in ("account", "profile", "harness", "model", "effort")})}
+                key, slot=role, **{k: meta[k] for k in ("account", "profile", "harness", "model", "effort")})}
             n += 1
             try:
                 if kind == "eng" and n == 1:
-                    board.assign(key, slot)
-                if not (resuming and continued):   # a limited session goes on in the slot's workspace as it is
+                    board.assign(key, role)
+                if not (resuming and continued):   # a limited session goes on in the workspace as it is
                     if n > 1:   # start the rerun from the pushed branch, not the earlier run's leftovers
-                        docker.exec_(sq, slot, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
-                        docker.exec_(sq, slot, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
-                    prepared = prepare_slot(sq, slot, repo, key, role)
+                        docker.exec_(sq, name, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
+                        docker.exec_(sq, name, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
+                    prepared = prepare_slot(sq, name, repo, key, role)
                     state = load_state(sq.root, key)
                     if state["base_sha"] is None:
                         state["base_sha"] = prepared["base_sha"]
@@ -261,14 +275,14 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                         (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
                         packet.build(sq.root, board, key, f"task/{key}")
                 env = claudecode.env_for(answer, board.secret(answer["account"]))
-                result = docker.exec_(sq, slot, argv, workdir=workdir, check=False, env=env)
+                result = docker.exec_(sq, name, argv, workdir=workdir, check=False, env=env)
                 parsed = claudecode.parse_result(result.stdout)
                 if resuming and not parsed["session_id"] and SESSION_GONE in (result.stderr or ""):
-                    _finish_row(board, key, {**run, "slot": slot, "role": role}, parsed, "error")
+                    _finish_row(board, key, {**run, "slot": role, "role": role}, parsed, "error")
                     session, continued = None, False   # once fresh, on the same pick: its account was not used up
                     continue
                 if not parsed["ok"] and _usage_limited(board, answer["account"], parsed):
-                    _record_usage_limit(board, key, {**run, "slot": slot, "role": role}, parsed,
+                    _record_usage_limit(board, key, {**run, "slot": role, "role": role}, parsed,
                                         _numbered_file(runs, "limited", ".json"), result.stdout)
                     if claudecode.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
                         message = _numbered_file(runs, "usage-limit", ".md")
@@ -279,12 +293,12 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                         continued = True
                     answer = None   # the limited account now rests: the next pick passes it by
                     continue
-                record = {"meta": {**run, "slot": slot, "role": role}, "stdout": result.stdout}
+                record = {"meta": {**run, "slot": role, "role": role}, "stdout": result.stdout}
                 if not parsed["session_id"]:   # no JSON result: the harness stderr is the only hint why
                     record["stderr"] = (result.stderr or "")[-STDERR_KEPT:]
                 _numbered_file(runs, "run", ".json").write_text(json.dumps(record), encoding="utf-8")
                 if finish:
-                    done = job(sq, slot, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                    done = job(sq, name, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                                "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
                     (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
             except BaseException:
@@ -294,6 +308,8 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                 _forward_usage_of_finished(board, key, answer["account"], parsed)
             return None
     finally:
+        if name:
+            docker.stop(sq, name)
         slots.release(sq, slot)
 
 
