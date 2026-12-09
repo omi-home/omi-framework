@@ -203,7 +203,7 @@ function renderStrip() {
     const parent = byKey.get(x.parent);
     const n = reworkSummary(x).total;
     return `<div class="pipe" data-key="${esc(x.key)}">
-      <div class="who"><div class="k">${kindIcon(x.kind)}<span class="mono">${esc(x.key)}</span>${x.risk === "high" ? '<span class="badge high">high</span>' : ""}${n ? `<span class="attempt">rework ${n}</span>` : ""}<span style="margin-left:auto">${money(costOf(x))}</span></div>
+      <div class="who"><div class="k">${kindIcon(x.kind)}<span class="mono">${esc(x.key)}</span>${x.risk === "high" || x.risk === "medium" ? `<span class="badge ${x.risk}">${x.risk}</span>` : ""}${n ? `<span class="attempt">rework ${n}</span>` : ""}<span style="margin-left:auto">${money(costOf(x))}</span></div>
         <div class="t">${titled(x)}</div>${parent ? `<div class="faint" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(parent.title)}</div>` : ""}</div>
       ${flow(x)}</div>`;
   }).join("");
@@ -251,7 +251,7 @@ function filterOptions(view) {
     milestone: (snap.milestones || []).map((m) => m.name),
     kind: kinds.map((k) => [k, KIND_TAG[k]]),
     status: ["todo", "in_progress", "in_review", "blocked", "done"].map((s) => [s, STATUS_LABEL[s]]),
-    priority: ["p0", "p1", "p2", "p3"], risk: ["high", "low"],
+    priority: ["p0", "p1", "p2", "p3"], risk: ["high", "medium", "low"],
     storage: localStorage,
   };
 }
@@ -283,7 +283,7 @@ function renderHierarchy(items) {
     <span></span><span class="mono muted">${esc(c.key)}</span>
     <span class="title">${kindIcon(c.kind)}<span class="t">${titled(c)}</span></span>
     <span>${pill(c)}</span>
-    <span>${c.risk === "high" ? '<span class="badge high">high</span>' : '<span class="faint">low</span>'}</span>
+    <span>${c.risk === "high" || c.risk === "medium" ? `<span class="badge ${c.risk}">${c.risk}</span>` : '<span class="faint">low</span>'}</span>
     <span>${c.assignee && live(c) ? `<span class="chip-slot">${esc(c.assignee)}</span>` : ""}</span>
     <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
   const fold = (k, done) => { const v = choice.has(k) ? choice.get(k) : done(); shown.set(k, v); return v; };
@@ -321,7 +321,7 @@ function renderKanban(items) {
     const color = { in_progress: "var(--st-progress)", in_review: "var(--st-review)" }[c.status] || "var(--accent)";
     const showStage = (c.stage && c.stage !== "done" && c.stage !== "ready") || c.status === "blocked";
     return `<article class="card ${active ? "active" : ""}" style="--c:${color}" data-key="${esc(c.key)}" tabindex="0">
-      <div class="top">${kindIcon(c.kind)}<span class="mono">${esc(c.key)}</span>${c.risk === "high" ? '<span class="badge high">high</span>' : ""}</div>
+      <div class="top">${kindIcon(c.kind)}<span class="mono">${esc(c.key)}</span>${c.risk === "high" || c.risk === "medium" ? `<span class="badge ${c.risk}">${c.risk}</span>` : ""}</div>
       <div class="ttl">${titled(c)}</div>
       ${parent ? `<div class="parent">${ICON[parent.kind] || ICON.feature}${esc(parent.title)}</div>` : ""}
       <div class="foot">${showStage ? pill(c) : ""}
@@ -451,7 +451,7 @@ async function refreshPanel() {
     <header><div class="k">${kindIcon(d.kind)}<span class="mono">${esc(d.key)}</span>${d.parent ? `<span class="faint">in ${esc(d.parent)}</span>` : ""}
       <button class="close" id="close" aria-label="Close">${ICON.close}</button></div>
       <h3>${titled(d)}</h3>
-      <div class="tags">${pill(d, item.stage_since)}${d.risk === "high" ? '<span class="badge high">high risk</span>' : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
+      <div class="tags">${pill(d, item.stage_since)}${d.risk === "high" || d.risk === "medium" ? `<span class="badge ${d.risk}">${d.risk} risk</span>` : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
     <div class="scroll">
       <section><dl class="kv">${kv("Milestone", esc(d.milestone || "—"))}${kv("Repo", `<span class="mono">${esc(d.repo || "—")}</span>`)}
         ${kv("In stage for", `<span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since) || "—"}</span>`)}${kv("Cost", money(d.totals?.cost_usd))}

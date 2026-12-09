@@ -36,3 +36,9 @@ test("isDirty ignores array order", () => {
   assert.equal(isDirty(loadSaved(s, "kanban"), "R", { ...emptyFilter("kanban"), risk: ["low", "high"] }), false);
   assert.equal(isDirty(loadSaved(s, "kanban"), "R", { ...emptyFilter("kanban"), risk: ["low"] }), true);
 });
+
+test("the risk filter offers high, medium and low", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  assert.match(src, /risk: \["high", "medium", "low"\]/);
+});
