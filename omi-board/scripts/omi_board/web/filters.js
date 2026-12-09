@@ -38,5 +38,6 @@ export function deleteFilter(storage, view, name) {
 
 export function isDirty(saved, name, filter) {
   const s = name && saved.find((x) => x.name === name);
-  return !!s && JSON.stringify(s.filter) !== JSON.stringify(filter);
+  const norm = (f) => JSON.stringify(Object.fromEntries(Object.entries(f).sort().map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v])));
+  return !!s && norm(s.filter) !== norm(filter);
 }

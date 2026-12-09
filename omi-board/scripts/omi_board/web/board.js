@@ -17,8 +17,9 @@ function stepIndex(item) {
 
 const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
 
-function inFilter(x, filter) {
+function inFilter(x, filter, items) {
   if (!filter) return true;
+  if (filter.hideDone && !LEAF_KINDS.includes(x.kind) && containerDone(x, items)) return false;
   if (filter.hideDone && x.status === "done") return false;
   return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(x[k]));
 }
@@ -26,7 +27,7 @@ function inFilter(x, filter) {
 export function filterItems(items, { repo = null, text = "", filter = null } = {}) {
   const q = (text || "").toLowerCase();
   const ok = (x) =>
-    (!repo || x.repo === repo) && inFilter(x, filter) &&
+    (!repo || x.repo === repo) && inFilter(x, filter, items) &&
     (!q || x.key.toLowerCase().includes(q) || (x.title || "").toLowerCase().includes(q));
   const matched = new Set(items.filter(ok).map((x) => x.key));
   const keep = new Set(matched);
@@ -92,6 +93,16 @@ export function modelLabel(model) {
 }
 
 export const modelOf = (a) => (a ? `${modelLabel(a.model)} · ${a.effort}` : "");
+export const viaOf = (a) => (a ? [a.harness, a.account].filter(Boolean).join(" · ") : "");
+
+export const HARNESS_CHIPS = {
+  claudecode: { mono: "CC", color: "#d97757" },
+  codex: { mono: "CX", color: "#10a37f" },
+  "gemini-cli": { mono: "GM", color: "#4c8dff" },
+};
+export function harnessChip(name) {
+  return HARNESS_CHIPS[name] || { mono: name.slice(0, 2).toUpperCase(), color: "var(--text-muted)" };
+}
 
 export function agentRows(items) {
   const rows = [];
@@ -107,6 +118,11 @@ export function agentRows(items) {
   return rows.sort((a, b) => (a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : 0));
 }
 
+// The strip's chips: one per running row, in row order; a single idle chip (no agent) when nothing runs.
+export function stripChips(rows) {
+  return rows.length ? rows.map((row) => ({ agent: row.agent, row })) : [{ agent: null, row: null }];
+}
+
 export function elapsed(sinceIso, nowMs) {
   if (!sinceIso) return "";
   const s = Math.max(0, Math.floor((nowMs - Date.parse(sinceIso)) / 1000));
@@ -120,6 +136,16 @@ export function money(usd) {
   return `$${(usd || 0).toFixed(2)}`;
 }
 
+// Grid columns of the flow: step i sits in column 2i+1, the link before step i in 2i (explicit, so the rework arc can share the row).
+export function stepColumns(n) {
+  const steps = [], links = [];
+  for (let i = 0; i < n; i++) {
+    steps.push(2 * i + 1);
+    if (i) links.push(2 * i);
+  }
+  return { steps, links };
+}
+
 export function flowSteps(item, nowMs) {
   const cur = stepIndex(item);
   const trail = item.trail || {};
@@ -131,7 +157,7 @@ export function flowSteps(item, nowMs) {
   };
   return STEPS.map(([id, label], i) => {
     const step = {
-      id, label, agent: "", model: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
+      id, label, agent: "", model: "", harness: "", account: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
       state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : "now",
     };
     if (id === "running" && item.stage === "fixing") step.label = "Fixing";
@@ -139,6 +165,8 @@ export function flowSteps(item, nowMs) {
     if (a) {
       step.agent = a.slot;
       step.model = modelOf(a);
+      step.harness = a.harness || "";
+      step.account = a.account || "";
       if (a.outcome === "running" && !active) step.interrupted = true;
     } else if (id === "gate" || id === "merging") {
       step.agent = "script";
@@ -147,6 +175,16 @@ export function flowSteps(item, nowMs) {
     if (step.state === "done" && entered(i) && entered(i + 1)) step.duration = elapsed(entered(i), Date.parse(entered(i + 1)));
     return step;
   });
+}
+
+// The model, harness and account shown under a step: only while it runs or has failed, and never the script's "model".
+export function stepDetail(step) {
+  if (step.state !== "now" && step.state !== "fail") return { model: "", harness: "", account: "" };
+  return {
+    model: step.model && step.model !== "script" ? step.model : "",
+    harness: step.harness || "",
+    account: step.account || "",
+  };
 }
 
 export function reworkSummary(item) {
@@ -191,3 +229,6 @@ export function findingRows(findings, { repo = null, severity = null } = {}) {
 export function findingCounts(findings) {
   return { open: findings.filter((f) => f.status === "open").length, planned: findings.filter((f) => f.status === "planned").length };
 }
+
+// Which tab the rail's lower half shows: only Settings has tabs.
+export const railPanel = (view, chosen) => (view === "settings" ? chosen : "activity");

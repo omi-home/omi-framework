@@ -11,7 +11,7 @@ keep their own sections in the same file; omi-skills reads and writes only `skil
   "skills": {
     "apps": [
       {"path": "api", "stack": "go", "database": "postgres", "migrations": "migrations",
-       "verify": ["go test ./..."]},
+       "verify": ["go test ./...", {"run": "go test ./legacy/...", "paths": ["legacy"]}]},
       {"path": "web", "stack": "nextjs", "verify": ["npm test"]},
       {"path": "database/shop_db", "stack": "database", "database": "postgres"}
     ],
@@ -30,7 +30,7 @@ keep their own sections in the same file; omi-skills reads and writes only `skil
 | `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |
 | `apps[].migrations` | Backends only. Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. |
-| `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. |
+| `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. An entry may be `{"run": "<cmd>", "paths": [...]}`: paths are relative to the app; the squad gate runs it only when a changed file is under one of them; omitted = always. |
 | `verify` | Commands run from the project root (a root `make test`). Shown to Claude in the always-on conventions. |
 | `ignore` | Globs relative to the project root that omi-check skips (generated code, legacy folders). |
 | `mode` | `block` (default): the Stop hook blocks a turn with new violations. `warn`: report only. |
@@ -41,6 +41,22 @@ Never scanned: `.git`, `node_modules`, `.next`, `dist`, `build`, `out`, `bin`, `
 `.omi/state/` holds `baseline.json`, `state.json` and `stop-guard`. The workspace is local,
 so no `.gitignore` is written. Legacy `.omi-skills.json` and `.omi-skills/` are still read
 until 0.6.0 (the new file wins when both exist); `omi_setup.py migrate` moves them.
+
+## Parallel test commands (`verify`)
+
+`setup` proposes each stack's parallel runner, so the gate's verify finishes in
+minutes. Tests must then be independent (`execute` rule).
+
+| Stack | Command | Parallel by |
+|---|---|---|
+| `python` | `python3 -m pytest -n 10 --dist worksteal -q -p no:cacheprovider` | pytest-xdist per test; needs `pytest` and `pytest-xdist>=3.2` installed |
+| `go` | `go test ./...` | packages in parallel; add `t.Parallel()` inside tests |
+| `dotnet` | `dotnet test` | xUnit runs in parallel by default; MSTest needs `[assembly: Parallelize]` |
+| Node (`react`, `nextjs`) | `node --test` / Jest / Vitest | test files in parallel (the default of each runner) |
+
+A test that must run alone: with xdist, put it in a group and run with
+`--dist loadgroup` (`@pytest.mark.xdist_group("name")`); with xUnit, put it in a
+`[Collection("name")]`. Mark it, do not retry it until it passes.
 
 ## Layout (`layout`) and naming (`naming`)
 

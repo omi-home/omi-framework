@@ -1,12 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel, viaOf, stepDetail, harnessChip,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
   key, kind: "task", parent: null, status: "todo", stage: null, assignee: null, stage_since: null,
   milestone: "M1", repo: "r", title: key, trail: {}, reworks: {}, agents: { engineer: null, review: null }, ...o,
+});
+
+test("harnessChip", () => {
+  assert.deepEqual(harnessChip("claudecode"), { mono: "CC", color: "#d97757" });
+  assert.deepEqual(harnessChip("dsh"), { mono: "DS", color: "var(--text-muted)" });
+});
+
+test("stepDetail", () => {
+  const s = { state: "now", model: "Opus 5.5 · high", harness: "claudecode", account: "minibox.ttin" };
+  assert.deepEqual(stepDetail(s), { model: "Opus 5.5 · high", harness: "claudecode", account: "minibox.ttin" });
+  assert.deepEqual(stepDetail({ ...s, state: "done" }), { model: "", harness: "", account: "" });
+  assert.deepEqual(stepDetail({ state: "fail", model: "script", harness: "", account: "" }), { model: "", harness: "", account: "" });
+  assert.deepEqual(stepDetail({ ...s, account: null }), { model: "Opus 5.5 · high", harness: "claudecode", account: "" });
+});
+
+test("stepColumns", () => {
+  assert.deepEqual(stepColumns(6), { steps: [1, 3, 5, 7, 9, 11], links: [2, 4, 6, 8, 10] });
 });
 
 test("columns", () => {
@@ -37,10 +54,10 @@ test("filterItems with a view filter", () => {
 
 test("agentRows", () => {
   const items = [
-    it("A", { status: "in_review", stage: "review", agents: { engineer: null, review: { slot: "rev-1", model: "opus", effort: "high", outcome: "running" } } }),
+    it("A", { status: "in_review", stage: "review", agents: { engineer: null, review: { slot: "reviewer", model: "opus", effort: "high", outcome: "running" } } }),
     it("B", { stage: "ready" }), it("C", { status: "blocked", stage: "gate" }),
   ];
-  assert.deepEqual(agentRows(items), [{ agent: "rev-1", key: "A", stage: "review", model: "Opus · high" }]);
+  assert.deepEqual(agentRows(items), [{ agent: "reviewer", key: "A", stage: "review", model: "Opus · high" }]);
 });
 
 test("diffSnapshots", () => {
@@ -65,25 +82,34 @@ test("flowSteps in review", () => {
     status: "in_review", stage: "review", reworks: { gate: 1 },
     trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z" },
     agents: {
-      engineer: { slot: "eng-2", model: "sonnet", effort: "medium", outcome: "ok" },
-      review: { slot: "rev-1", model: "opus", effort: "high", outcome: "running" },
+      engineer: { slot: "engineer", model: "sonnet", effort: "medium", outcome: "ok" },
+      review: { slot: "reviewer", model: "opus", effort: "high", outcome: "running", harness: "claudecode", account: "minibox.ttin" },
     },
   });
   const s = flowSteps(item, Date.parse("2026-12-05T10:20:00Z"));
   assert.deepEqual(s.map((x) => x.state), ["done", "done", "done", "now", "todo", "todo"]);
-  assert.equal(s[3].agent, "rev-1");
+  assert.equal(s[3].agent, "reviewer");
   assert.equal(s[3].model, "Opus · high");
+  assert.equal(s[3].harness, "claudecode");
+  assert.equal(s[3].account, "minibox.ttin");
+  assert.equal(s[2].harness, "");
   assert.equal(s[2].model, "script");
   assert.equal(s[2].sentBack, 1);
   assert.equal(s[1].duration, "10m");
-  assert.equal(s[1].agent, "eng-2");
+  assert.equal(s[1].agent, "engineer");
   assert.equal(s[3].interrupted, undefined);
+});
+
+test("viaOf", () => {
+  assert.equal(viaOf(null), "");
+  assert.equal(viaOf({ harness: "claudecode", account: null }), "claudecode");
+  assert.equal(viaOf({ harness: null, account: null }), "");
 });
 
 test("flowSteps blocked and interrupted", () => {
   const b = flowSteps(it("A", { status: "blocked", stage: null }), 0);
   assert.equal(b[1].state, "fail");
-  const i = flowSteps(it("B", { stage: "ready", agents: { engineer: { slot: "eng-1", model: "sonnet", effort: "low", outcome: "running" }, review: null } }), 0);
+  const i = flowSteps(it("B", { stage: "ready", agents: { engineer: { slot: "engineer", model: "sonnet", effort: "low", outcome: "running" }, review: null } }), 0);
   assert.equal(i[1].interrupted, true);
 });
 
@@ -154,4 +180,32 @@ test("exactKey", () => {
   assert.equal(exactKey(items, " omi-68 "), "OMI-68");
   assert.equal(exactKey(items, "OMI-6"), null);
   assert.equal(exactKey(items, ""), null);
+});
+
+test("stripChips: one chip per row, in row order; one idle chip when empty", () => {
+  const rows = [
+    { agent: "engineer", key: "OMI-1", stage: "running", model: "Sonnet 5.5 · medium" },
+    { agent: "gate", key: "OMI-3", stage: "gate", model: "script" },
+    { agent: "engineer", key: "OMI-2", stage: "running", model: "Sonnet 5.5 · medium" },
+  ];
+  const chips = stripChips(rows);
+  assert.equal(chips.length, 3);
+  assert.deepEqual(chips.map((c) => c.row?.key), ["OMI-1", "OMI-3", "OMI-2"]);
+  assert.deepEqual(chips.map((c) => c.agent), ["engineer", "gate", "engineer"]);
+  assert.equal(chips.some((c) => c.agent === "eng-1" || c.agent === "rev-1"), false);
+  assert.deepEqual(stripChips([]), [{ agent: null, row: null }]);
+});
+
+test("filterItems hideDone hides a container whose leaves are all done", () => {
+  const items = [it("E", { kind: "epic" }), it("F1", { kind: "feature", parent: "E" }), it("A", { parent: "F1", status: "done" }), it("B", { parent: "F1", status: "done" }),
+    it("F2", { kind: "feature", parent: "E" }), it("C", { parent: "F2", status: "done" }), it("D", { parent: "F2" })];
+  const keys = filterItems(items, { filter: { hideDone: true } }).map((x) => x.key);
+  assert.deepEqual(keys, ["E", "F2", "D"]);
+  assert.equal(containerDone(items[4], items), false);
+});
+
+test("railPanel", () => {
+  assert.equal(railPanel("kanban", "history"), "activity");
+  assert.equal(railPanel("settings", "history"), "history");
+  assert.equal(railPanel("settings", "activity"), "activity");
 });

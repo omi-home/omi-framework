@@ -15,6 +15,7 @@ from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
 from omi_board import schema, web
+from omi_board.web_data import open_readonly, snapshot
 
 
 class Web(unittest.TestCase):
@@ -226,13 +227,17 @@ class Web(unittest.TestCase):
 
     def test_port_fallback(self):
         # Catches: a busy port failing instead of moving to the next one.
+        # Other workers under pytest -n may hold p + 1, so assert the range, not the exact port.
         with socket.socket() as held:
             held.bind(("127.0.0.1", 0))
             held.listen()
             p = held.getsockname()[1]
             server = web.make_server(self.root, p)
             try:
-                self.assertEqual(server.server_address, ("127.0.0.1", p + 1))
+                host, port = server.server_address
+                self.assertEqual(host, "127.0.0.1")
+                self.assertNotEqual(port, p)
+                self.assertTrue(p < port < p + web.PORT_TRIES, port)
             finally:
                 server.server_close()
 
@@ -361,9 +366,9 @@ class SettingsApi(unittest.TestCase):
                  "evil origin": {"Origin": "http://evil.example"}, "no origin": {"Origin": None},
                  "foreign host": {"Host": "evil.example"}}
         for label, override in cases.items():
-            status, _ = self.write("POST", "/api/settings/account", body, **override)
+            status, _ = self.write("POST", "/api/settings/account", None, **override)  # no body: F-26
             self.assertEqual(status, 403, label)
-        status, _ = self.write("POST", "/api/settings/account", body, **{"Content-Type": "text/plain"})
+        status, _ = self.write("POST", "/api/settings/account", None, **{"Content-Type": "text/plain"})
         self.assertEqual(status, 400)
         self.assertEqual(self.accounts(), [])
         status, _ = self.write("POST", "/api/settings/account", body, Origin=f"http://localhost:{self.port}")
@@ -488,7 +493,7 @@ class SettingsApi(unittest.TestCase):
     def test_fetch_models_route(self):
         # Catches: the fetch endpoint skipping the write checks, answering the show instead of the names, or eating errors.
         self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription", "secret": "tok-0000"})
-        status, _ = self.write("POST", "/api/settings/account/sub/fetch-models", {}, **{"X-CSRF-Token": None})
+        status, _ = self.write("POST", "/api/settings/account/sub/fetch-models", None, **{"X-CSRF-Token": None})  # no body: F-26
         self.assertEqual(status, 403)
         seen = []
 
@@ -564,6 +569,34 @@ class SettingsApi(unittest.TestCase):
         status, data = self.request("GET", "/api/settings")
         self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
         self.assertNotIn("p/q", [p["name"] for p in data["profiles"]])
+
+
+class AgentSlots(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+        self.key = run_cli_json(self.root, "add", "task", "Sửa lỗi đơn hàng", "--parent", "OMI-1")["key"]
+        self.other = run_cli_json(self.root, "add", "task", "Trang chủ", "--parent", "OMI-1")["key"]
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def agents(self, key):
+        conn = open_readonly(self.root)
+        try:
+            return {i["key"]: i for i in snapshot(conn)["items"]}[key]["agents"]
+        finally:
+            conn.close()
+
+    def test_agents_match_role_and_old_slot(self):
+        # Catches: the board ignoring engineer runs recorded under the role name instead of the old seat number.
+        run_cli(self.root, "agent-run", "add", self.key, "--slot", "eng-1", "--outcome", "pass")
+        run_cli(self.root, "agent-run", "add", self.key, "--slot", "engineer", "--outcome", "pass")
+        self.assertEqual(self.agents(self.key)["engineer"]["slot"], "engineer")
+        run_cli(self.root, "agent-run", "add", self.other, "--slot", "reviewer", "--outcome", "pass")
+        self.assertEqual(self.agents(self.other)["review"]["slot"], "reviewer")
+
 
 if __name__ == "__main__":
     unittest.main()

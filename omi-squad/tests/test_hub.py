@@ -82,6 +82,15 @@ class Hub(unittest.TestCase):
         self.board.call("doc", "approve", "docs/plans/p.md")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
 
+    def test_init_refuses_a_task_with_no_repo(self):
+        # Catches: a plan starting (develop pushed) when an item imported by an older board has no repo.
+        self.board.call("edit", "OMI-2", "--repo", "none")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "init: OMI-2 has no repo; run import-plan docs/plans/p.md --repo <repo>")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertIsNone(self.board.show("OMI-2")["stage"])
+
     def test_init_refuses_a_level_without_an_engineer(self):
         # Catches: a plan starting (develop pushed) when one of its tasks has no engineer profile of its level.
         self.board.call("squad-config", "profile", "remove", "engineer-low")

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProfiles, costLabel, accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS } from "../../scripts/omi_board/web/settings.js";
+import { groupProfiles, costLabel, accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -84,4 +84,20 @@ test("costLabel", () => {
   assert.equal(costLabel(prof({ account: "sub" }), accounts), "subscription");
   assert.equal(costLabel(prof({ account: "ds" }), accounts), "$0.27 / $1.1 per M");
   assert.equal(costLabel(prof({ account: "nop" }), accounts), "price unknown");
+});
+
+test("historyList keeps the newest 20, escapes, and has an empty state", () => {
+  const now = Date.parse("2026-12-09T10:00:00Z");
+  const h = (i) => ({ at: "2026-12-09T09:50:00Z", actor: "web", entity: "setting", name: `k${i}`, field: "value", old: "1", new: "<2>" });
+  const html = historyList(Array.from({ length: 25 }, (_, i) => h(i)), now);
+  assert.equal((html.match(/<li/g) || []).length, 20);
+  assert.match(html, /class="who">web</);
+  assert.match(html, /10 min ago/);
+  assert.match(html, /&lt;2&gt;/);
+  assert.match(historyList([], now), /No changes yet/);
+});
+
+test("PICK_MODES", () => {
+  assert.deepEqual(PICK_MODES.map((m) => m[0]), ["priority", "least_used", "round_robin"]);
+  assert.ok(PICK_MODES.every((m) => m[1] && m[2]));
 });

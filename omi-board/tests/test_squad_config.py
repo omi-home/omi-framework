@@ -255,6 +255,75 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual((picked["profile"], picked["account"]), ("pinned", "A"))   # none below: first that can run
         self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.5})["profile"], "pinned")
 
+    def _two_profiles(self):
+        self.sub("A"); self.sub("B")
+        self.do(sc.add_profile, "pa", "engineer", "sonnet", "medium", "t", account="A")
+        self.do(sc.move_profile, "pa", 1, "t")
+        self.do(sc.add_profile, "pb", "engineer", "sonnet", "medium", "t", account="B")
+        self.do(sc.move_profile, "pb", 2, "t")
+        self.key = self.do(add_item, "OMI", "task", "t")
+
+    def _run(self, account, at, outcome="done"):
+        run = self.do(start_run, self.key, account=account)
+        self.conn.execute("UPDATE agent_runs SET created_at=?, outcome=? WHERE id=?", (at, outcome, run))
+
+    def test_account_pick_setting(self):
+        self.assertEqual(sc.show(self.conn, NOW)["settings"]["account_pick"], "priority")
+        self.do(sc.set_setting, "account_pick", "least_used", "t")
+        self.assertEqual(sc.show(self.conn, NOW)["settings"]["account_pick"], "least_used")
+        with self.assertRaisesRegex(BoardError, "must be one of priority, least_used, round_robin"):
+            sc.set_setting(self.conn, "account_pick", "random", "t")
+
+    def test_pick_for_least_used(self):
+        # Catches: least_used still taking the first profile while a later one has a less used account.
+        self._two_profiles()
+        self.do(sc.set_setting, "account_pick", "least_used", "t")
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.40, "B": 0.10})["account"], "B")
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.95, "B": 0.97})["account"], "A")
+        self._run("A", PAST, "running")
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {})["account"], "B")
+
+    def test_pick_for_round_robin(self):
+        # Catches: round robin always restarting at the first account.
+        self._two_profiles()
+        self._run("A", "2026-12-07T01:00:00Z"); self._run("B", "2026-12-07T02:00:00Z")
+        self.do(sc.set_setting, "account_pick", "round_robin", "t")
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {})["account"], "A")
+        self._run("A", "2026-12-07T03:00:00Z")
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {})["account"], "B")
+
+    def _sub_and_api(self):
+        self.key = self.do(add_item, "OMI", "task", "t")
+        self.sub("A")
+        self.do(sc.add_account, "API", "api", "t", protocol="anthropic-messages", auth_header="x-api-key", secret="sk-api-0000", models=["sonnet"])
+        self.do(sc.add_profile, "papi", "engineer", "sonnet", "medium", "t", account="API")
+        self.do(sc.move_profile, "papi", 1, "t")   # the API profile first: only the mode can put A before it
+
+    def test_modes_prefer_subscriptions_over_api(self):
+        # Catches: least_used/round_robin picking an idle API account while a subscription is ready.
+        self._sub_and_api()
+        for mode in ("least_used", "round_robin"):
+            self.do(sc.set_setting, "account_pick", mode, "t")
+            self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.10})["account"], "A")
+            self._run("A", "2026-12-07T03:00:00Z")
+            self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.10})["account"], "A")
+        self.do(sc.set_setting, "account_pick", "priority", "t")
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW, {"A": 0.10})["account"], "API")
+
+    def test_least_used_counts_running_before_usage(self):
+        # Catches: usage deciding before the number of runs in flight.
+        self.sub("A"); self.sub("B")
+        self.key = self.do(add_item, "OMI", "task", "t")
+        self.do(sc.set_setting, "account_pick", "least_used", "t")
+        self._run("A", PAST, "running")
+        self.assertEqual(sc.pick(self.conn, "engineer", NOW, {"A": 0.30, "B": 0.31})["account"], "B")
+
+    def test_pick_unpinned_follows_mode(self):
+        # Catches: a forced unpinned profile ignoring the mode.
+        self.sub("A"); self.sub("B")
+        self.do(sc.set_setting, "account_pick", "least_used", "t")
+        self.assertEqual(sc.pick(self.conn, "engineer", NOW, {"A": 0.6, "B": 0.2})["account"], "B")
+
     def test_old_draft_board_gets_levels(self):
         # Catches: a dev board that applied an earlier draft of migration 4 failing to open, or its profiles
         # left without a level or position.

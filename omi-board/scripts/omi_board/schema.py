@@ -320,6 +320,18 @@ CREATE TABLE settings_events (
 ALTER TABLE agent_runs ADD COLUMN account TEXT;
 ALTER TABLE agent_runs ADD COLUMN skills TEXT;
 """ + _ITEMS_REBUILD.format(fill=", NULL"),
+    # 5: squad_settings accepts account_pick (rebuilt: SQLite cannot alter a CHECK); every row is kept.
+    f"""
+CREATE TABLE squad_settings_new (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold','account_pick')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id, key, value, created_at, updated_at FROM squad_settings;
+DROP TABLE squad_settings;
+ALTER TABLE squad_settings_new RENAME TO squad_settings;
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

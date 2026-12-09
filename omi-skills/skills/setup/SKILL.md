@@ -39,7 +39,7 @@ it (`go.mod`; `pyproject.toml`, `requirements.txt`, `setup.py`; `*.csproj`, `*.s
 `package.json` with `next` or `react`; `database/<name>/` holding `*/tables/*.sql` as a
 PostgreSQL database project), the database from the drivers in the dependency
 files, a migrations folder that is not the stack's default, and verify commands (a root
-`Makefile` `test` target, else the stack's test command for apps that have tests, else the
+`Makefile` `test` target, else the stack's parallel test command (references/config.md) for apps that have tests, else the
 `test` script of `package.json`, each run inside its app folder). It prints the proposed config and `note:` lines for what
 it left out or could not decide.
 

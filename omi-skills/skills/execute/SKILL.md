@@ -68,12 +68,14 @@ from the test; don't keep it as "reference".
 2. **Verify red (mandatory):** it *fails* (not errors) with the expected message, because
    the feature is missing. Passes already: it tests existing behaviour; fix the test.
 3. **Green:** the simplest code that passes. No extra options, no other refactoring.
-4. **Verify green (mandatory):** it passes, the project's whole suite passes (`pytest`,
+4. **Verify green (mandatory):** it passes, the project's whole suite passes (`pytest -n 10`,
    `npm test`, `go test ./...`, `dotnet test`, whatever the repo uses), output is clean.
    Fails: fix the code, not the test. Report any failure by name, even one you didn't cause.
 5. **Refactor** only when green: duplication, names, helpers. Stay green, no new behaviour.
 
 **Bug fix:** the test reproducing the bug comes first and must fail. Never fix without one.
+
+**Independent tests:** each test has its own temp dir, database, port and env, passes in any order and alongside others, and never waits with `sleep`. Anything that must run alone is marked as the stack allows (see setup's parallel table in `setup/references/config.md`).
 
 When writing or changing a test, read [references/testing.md](references/testing.md):
 name the break each test catches, assert real behaviour not mocks, keep test-only code out

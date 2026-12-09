@@ -49,6 +49,7 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 | `OMI-n max_attempts: ...` | split the task or order it after another; re-plan with the user if needed |
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
 | `OMI-n conflict: ...` / `gate_fail: ...` | an item you hand-queued (drained by `merge` or a live `run`): send the text to the engineer with `fix` (it counts as an attempt) |
+| `OMI-n suite_fail: ...` | the plan broke a suite the gates skipped: add a plan task with the failing files, run it, then `review-plan` again |
 | `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it |
 
 Gate failures and rebase conflicts reach you only for an item you hand-queued (`queue add`); in a run the engineer gets them. After a `queue add` while a run is live, check `status` for the item: that run drains it without printing its stop.
@@ -63,10 +64,9 @@ write them in `quick` form to a file and `omi_board.py finding add --item OMI-n 
 
 ## End of plan
 
-When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one
-`quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`.
-Filter it with `review-feedback`; findings you accept become `bug` items
-(`omi_board.py add bug ...`) and run like any task. Then tell the user.
+When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one `quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`.
+Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`)
+and run like any task. Then tell the user.
 
 ## Release (only when the user says so)
 

@@ -1,5 +1,6 @@
 """A fake Docker for pipeline tests: container paths map to temp folders, jobs and git run for real on the host,
-`claude` runs a scripted engineer or reviewer. Patches omi_squad.docker (exec_, write_file, up, down, daemon)."""
+`claude` runs a scripted engineer or reviewer. Patches omi_squad.docker (exec_, write_file, ensure_image, daemon,
+run) and counts stop_all calls (the real one runs on the fake host)."""
 import json
 import os
 import re
@@ -58,6 +59,40 @@ def result_json(session="s-1", ok=True, cost=0.055):
     return json.dumps(data)
 
 
+class FakeHost:
+    """docker.run for container lifecycle calls: remembers which containers exist and run, and which mount a work
+    volume at /ws (they share one folder, as the volume does)."""
+
+    def __init__(self):
+        self.calls, self.running, self.stopped, self.work, self.labels = [], set(), set(), {}, {}
+
+    def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
+        self.calls.append(list(argv))
+        verb, rest, out = argv[1], argv[2:], ""
+        if verb == "ps":
+            wanted = {rest[i + 1].removeprefix("label=") for i, a in enumerate(rest) if a == "--filter"}
+            names = self.running | (self.stopped if "-a" in rest else set())
+            out = "\n".join(sorted(n for n in names if not wanted - self.labels.get(n, wanted)))
+        elif verb == "run" and "--name" in rest:
+            name = rest[rest.index("--name") + 1]
+            self.running.add(name)
+            self.work.update({name: a.split(":")[0] for a in rest if a.endswith(":/ws")})
+            self.labels[name] = {rest[i + 1] for i, a in enumerate(rest) if a == "--label"}
+        elif verb == "start":
+            self.stopped.difference_update(rest)
+            self.running.update(rest)
+        elif verb == "stop":
+            self.stopped.update(n for n in rest if n in self.running)
+            self.running.difference_update(rest)
+        elif verb == "rm":
+            self.running.difference_update(rest)
+            self.stopped.difference_update(rest)
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    def named(self, verb):
+        return [c for c in self.calls if c[1] == verb]
+
+
 class FakeSquad:
     """Workspace + host repo + hub + board with a plan imported (plan-two-tasks: OMI-1 feature, OMI-2, OMI-3)."""
 
@@ -84,7 +119,8 @@ class FakeSquad:
             self.board.call("squad-config", "set", re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower(), value)
         self.sq = config.load(self.root)
         self.calls = []          # (slot, argv) of every exec_, container paths
-        self.ups, self.downs = [], []
+        self.ups, self.stop_alls = [], []
+        self.docker = FakeHost()
         self.agent = self.agent_writes({"a.go": "package a // done\n"})
         self.reviewer = self.reviewer_writes("No findings.")
         self._stack = ExitStack()
@@ -93,8 +129,9 @@ class FakeSquad:
     def __enter__(self):
         self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
         for name, value in (("exec_", self.exec_), ("write_file", self.write_file), ("ensure_daemon", lambda: None),
-                            ("up", lambda sq: self.ups.append(1) or []),
-                            ("down", lambda sq, keep_volumes=False: self.downs.append(keep_volumes))):
+                            ("run", self.docker), ("image_name", lambda sq, *versions: "omi-agent-fake:0"),
+                            ("ensure_image", lambda sq: self.ups.append(1) or "omi-agent-fake:0"),
+                            ("stop_all", lambda sq, real=docker.stop_all: self.stop_alls.append(1) or real(sq))):
             self._stack.enter_context(mock.patch.object(docker, name, value))
         hub.init(self.sq, self.board, "docs/plans/p.md")
         return self
@@ -103,8 +140,12 @@ class FakeSquad:
         self._stack.close()
 
     # ---- path mapping ----
+    def cname(self, stem: str) -> str:
+        """The container name `docker.ensure` gives `stem` (group-display): the workspace label is appended."""
+        return f"{stem}-{self.sq.label[:6]}"
+
     def slot_dir(self, slot) -> Path:
-        return self.tmp / "slots" / slot
+        return self.tmp / "slots" / self.docker.work.get(slot, slot)
 
     def hub(self) -> Path:
         return self.root / ".omi" / "squad" / "hub" / "sandbox--api.git"

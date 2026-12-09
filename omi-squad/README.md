@@ -39,7 +39,7 @@ Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every
 | `review-plan <plan>` | one quick review of the finished plan's whole diff since `init` |
 | `release <repo>` / `release finish <repo>` | full suite, version, CHANGELOG, push develop, PR develop → main (needs `gh`); after the user merges it on GitHub: tag main, sync develop, close the milestone |
 | `status` | every started task with stage, slot, attempts, tokens and cost; totals; Docker resources; kept work |
-| `up` / `down` | build the image if needed and start the slots / remove slots and their volumes |
+| `up` / `down` | build the image if needed and start the containers / `down` only stops them; groups and volumes stay until `clean` |
 | `clean [--all]` | remove everything labelled for this workspace in Docker (`--all`: images and build cache too) |
 | `collect <KEY>` / `gate <KEY>` / `merge` / `sync [<repo>]` | recovery steps of `run`, one at a time |
 

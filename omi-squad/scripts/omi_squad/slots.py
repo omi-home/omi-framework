@@ -1,7 +1,7 @@
 """Slot claims shared by every background `run`/`fix` process: one lock file per slot, created exclusively.
 
 A lock names the item holding the slot. It is stale, and taken over, when that item is no longer in an active
-stage (its run crashed or was stopped). `down` removes every lock.
+stage (its run crashed or was stopped). `clean` removes every lock.
 """
 import os
 import time

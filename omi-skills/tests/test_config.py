@@ -53,6 +53,35 @@ class Config(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, r"skills\.apps\[0\]: 'verify' must be a list of strings"):
             load_config(root2)
 
+    def test_verify_object_entries_become_commands(self):
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go", "verify": [
+            "go vet ./...", {"run": "go test ./...", "paths": ["orders", "./shared/"]}]}]}, {"api/go.mod": ""})
+        cfg = load_config(root)
+        self.assertEqual(cfg.apps[0].verify, ["go vet ./...", "go test ./..."])
+
+    def test_top_level_verify_accepts_objects(self):
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}],
+                                       "verify": [{"run": "make test", "paths": ["api"]}, "make lint"]},
+                            {"api/go.mod": ""})
+        self.assertEqual(load_config(root).verify, ["make test", "make lint"])
+
+    def test_verify_object_errors(self):
+        cases = [
+            ({"paths": ["a"]}, r"skills\.apps\[0\]: 'verify' entry 1 needs a non-empty 'run'"),
+            ({"run": "", "paths": ["a"]}, r"skills\.apps\[0\]: 'verify' entry 1 needs a non-empty 'run'"),
+            ({"run": "t", "paths": "a"}, r"'verify' entry 1: 'paths' must be a list of non-empty strings"),
+            ({"run": "t", "paths": [""]}, r"'verify' entry 1: 'paths' must be a list of non-empty strings"),
+            ({"run": "t", "paths": ["/abs"]}, r"'verify' entry 1: path '/abs' must be relative without '\.\.'"),
+            ({"run": "t", "paths": ["a/../b"]}, r"'verify' entry 1: path 'a/\.\./b' must be relative without '\.\.'"),
+            (42, r"'verify' entry 1 must be a string or an object"),
+        ]
+        for entry, message in cases:
+            with self.subTest(entry=entry):
+                root = make_project(tempfile.mkdtemp(dir=self.tmp),
+                                    {"apps": [{"path": ".", "stack": "go", "verify": [entry]}]}, {})
+                with self.assertRaisesRegex(ConfigError, message):
+                    load_config(root)
+
 
 if __name__ == "__main__":
     unittest.main()

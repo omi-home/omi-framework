@@ -1,8 +1,8 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import { render as markdown } from "./markdown.js";
 import {
-  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps,
-  isWaiting, modelLabel, money, pipelineItems, reworkSummary, waitingLabel,
+  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips,
+  isWaiting, modelLabel, money, pipelineItems, railPanel, reworkSummary, stepColumns, stepDetail, harnessChip, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -81,6 +81,7 @@ function writeHash(s) {
   history.replaceState(null, "", h ? `#${h}` : location.pathname + location.search);
 }
 let state = readHash();
+let railTab = "history", lastView = null;
 // Filter bar state per view: kept in memory, not in the hash.
 const fstate = Object.fromEntries(Object.keys(FILTER_VIEWS).map((v) => [v, { filter: emptyFilter(v), current: null, open: null }]));
 function setState(patch) {
@@ -126,8 +127,12 @@ function chrome() {
   <div class="main">
     <main class="content" id="content"></main>
     <aside class="rail" aria-label="Quota and activity">
-      <section class="half"><h2>Quota · accounts</h2><ul class="qbody" id="quota"></ul></section>
-      <section class="half"><h2>Activity</h2><div class="rbody"><ul class="events" id="events"></ul></div></section>
+      <section class="half"><h2>Quota · accounts</h2><ul class="qbody" id="quota"><li class="faint qmsg">Loading quota…</li></ul></section>
+      <section class="half">
+        <div class="rtabs" role="tablist" aria-label="Rail"><button role="tab" id="rt-history" aria-controls="rail-hist" data-rtab="history">Settings history</button><button role="tab" id="rt-activity" aria-controls="rail-act" data-rtab="activity">Activity</button><span class="sub">last 20</span></div>
+        <h2 class="rh">Activity</h2>
+        <div class="rbody" id="rail-act" role="tabpanel" aria-labelledby="rt-activity"><ul class="events" id="events"></ul></div>
+        <div class="rbody" id="rail-hist" role="tabpanel" aria-labelledby="rt-history"></div></section>
     </aside>
   </div>
   </div>
@@ -154,24 +159,28 @@ function fillFilters(items) {
 }
 
 // ---------- squad strip ----------
-function loopRow(item) {
+function loopRow(item, cols) {
   const rw = reworkSummary(item);
   if (!rw.total) return "";
   const parts = rw.parts.map((p) => `${p.n}× ${p.why}`).join(" · ");
-  return `<div class="loop ${item.stage === "fixing" ? "now" : ""}" style="grid-column:3 / ${rw.farthest * 2 + 2}">
+  // from the Engineer step (index 1) to the farthest step that sent work back
+  return `<div class="loop ${item.stage === "fixing" ? "now" : ""}" style="grid-column:${cols.steps[1]} / ${cols.steps[rw.farthest] + 1}">
     <span class="arrow">◀</span><span class="lbl">↺ rework ×${rw.total} <span class="faint">· ${esc(parts)}</span></span></div>`;
 }
 function flow(item) {
   const steps = flowSteps(item, Date.now());
+  const cols = stepColumns(steps.length);
   const rw = reworkSummary(item);
   const blocked = item.status === "blocked";
   const cur = steps.findIndex((s) => s.state === "now" || s.state === "fail");
   let html = "";
   steps.forEach((s, i) => {
-    if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked ? "now" : "done") : ""}"></span>`;
+    if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked ? "now" : "done") : ""}" style="grid-column:${cols.links[i - 1]}"></span>`;
     const sent = s.sentBack ? `<span class="rw" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
     const runs = s.id === "running" && rw.total ? `<span class="rw runs" title="engineer runs">×${1 + rw.total}</span>` : "";
     const cls = s.state === "todo" ? "" : s.state;
+    const d = stepDetail(s);
+    const chip = harnessChip(d.harness);
     let label = esc(s.label), sub = "";
     if (s.state === "done") sub = esc(s.duration);
     else if (s.state === "now" || s.state === "fail") {
@@ -179,11 +188,11 @@ function flow(item) {
       sub = `<span class="agent">${esc(s.agent)}</span> <span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since)}</span>`;
     }
     const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : STEP_ICON[s.id];
-    html += `<div class="step ${cls}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
-      <span class="a">${sub}</span>${s.model && (s.state === "now" || s.state === "fail") ? `<span class="m ${s.model === "script" ? "script" : ""}">${esc(s.model)}</span>` : ""}</div>`;
+    html += `<div class="step ${cls}" style="grid-column:${cols.steps[i]}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
+      <span class="a">${sub}</span>${d.model ? `<span class="m">${esc(d.model)}</span>` : ""}${d.harness ? `<span class="hn" style="--hc:${chip.color}" title="${esc(d.harness)}"><b>${esc(chip.mono)}</b>${esc(d.harness)}</span>` : ""}${d.account ? `<span class="ac" title="${esc(d.account)}">${esc(d.account)}</span>` : ""}</div>`;
   });
   const color = blocked ? "var(--st-blocked)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
-  return `<div class="flow" style="--c:${color}">${html}${loopRow(item)}</div>`;
+  return `<div class="flow" style="--c:${color}">${html}${loopRow(item, cols)}</div>`;
 }
 function renderStrip() {
   const items = snap.items, byKey = new Map(items.map((x) => [x.key, x]));
@@ -200,12 +209,9 @@ function renderStrip() {
   }).join("");
   const waiting = tasks.filter(isWaiting).map((x) => `<span class="chip"><b class="mono">${esc(x.key)}</b> ${pill(x)}</span>`).join("");
   const rows = agentRows(tasks);
-  const slots = [...new Set(["eng-1", "eng-2", "rev-1", "gate", ...rows.map((r) => r.agent)])];
-  const agents = slots.map((a) => {
-    const r = rows.find((x) => x.agent === a);
-    return r ? `<span class="chip"><span class="chip-slot">${esc(a)}</span> <b class="mono">${esc(r.key)}</b> <span class="faint">· ${esc(r.model)}</span></span>`
-      : `<span class="chip faint">${esc(a)} idle</span>`;
-  }).join("");
+  const agents = stripChips(rows).map(({ agent, row }) => row
+    ? `<span class="chip"><span class="chip-slot">${esc(agent)}</span> <b class="mono">${esc(row.key)}</b> <span class="faint">· ${esc(row.model)}</span></span>`
+    : '<span class="chip faint">idle</span>').join("");
   const q = snap.queue.map((e) => e.key);
   const t = snap.totals;
   const pct = tasks.length ? (100 * counts.done) / tasks.length : 0;
@@ -270,8 +276,9 @@ function leavesUnder(key, kids) {
 function renderHierarchy(items) {
   const head = `<div class="hrow head"><span></span><span>Key</span><span>Title</span><span>Status</span><span>Risk</span><span>Slot</span><span>Milestone</span><span style="text-align:right">Cost</span></div>`;
   let rows = "";
-  const keys = new Set(items.map((x) => x.key)), kids = new Map();
+  const keys = new Set(items.map((x) => x.key)), kids = new Map(), allKids = new Map();
   for (const x of items) if (x.parent && keys.has(x.parent)) kids.set(x.parent, [...(kids.get(x.parent) || []), x]);
+  for (const x of snap.items) if (x.parent) allKids.set(x.parent, [...(allKids.get(x.parent) || []), x]);
   const leaf = (c, depth) => `<div class="hrow item ${depth ? `child d${depth}` : ""}" data-key="${esc(c.key)}">
     <span></span><span class="mono muted">${esc(c.key)}</span>
     <span class="title">${kindIcon(c.kind)}<span class="t">${titled(c)}</span></span>
@@ -281,9 +288,9 @@ function renderHierarchy(items) {
     <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
   const fold = (k, done) => { const v = choice.has(k) ? choice.get(k) : done(); shown.set(k, v); return v; };
   const container = (f, depth) => {
-    const under = leavesUnder(f.key, kids), n = under.filter((c) => c.status === "done").length;
+    const under = leavesUnder(f.key, allKids), n = under.filter((c) => c.status === "done").length;
     const pct = under.length ? (100 * n) / under.length : 0;
-    const folded = fold(f.key, () => containerDone(f, items));
+    const folded = fold(f.key, () => containerDone(f, snap.items));
     let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${folded ? "collapsed" : ""}" data-key="${esc(f.key)}">
       <button class="chev" data-toggle="${esc(f.key)}" aria-label="Collapse">${ICON.chev}</button>
       <span class="mono muted">${esc(f.key)}</span>
@@ -299,7 +306,7 @@ function renderHierarchy(items) {
   for (const e of roots.filter((x) => x.kind === "epic")) rows += node(e, 0);
   const rest = roots.filter((x) => x.kind !== "epic");
   if (rest.length) {
-    const open = !fold(NO_EPIC, () => rest.every((x) => isLeaf(x) ? x.status === "done" : containerDone(x, items)));
+    const open = !fold(NO_EPIC, () => rest.every((x) => isLeaf(x) ? x.status === "done" : containerDone(x, snap.items)));
     rows += `<div class="hrow group ${open ? "" : "collapsed"}"><button class="chev" data-toggle="${NO_EPIC}" aria-label="Collapse">${ICON.chev}</button>
       <span></span><span class="title"><span class="t">No epic</span></span><span class="faint">${rest.length} items</span></div>`;
     if (open) for (const x of rest) rows += node(x, 1);
@@ -465,6 +472,20 @@ function render() {
   const reduce = reduceMotion();
   document.body.classList.toggle("v-docs", state.view === "docs" || state.view === "findings" || state.view === "settings");
   document.body.classList.toggle("v-settings", state.view === "settings");
+  if (state.view === "settings" && lastView !== "settings") railTab = "history";
+  lastView = state.view;
+  const panel = railPanel(state.view, railTab);
+  $("#rail-hist").hidden = panel !== "history";
+  $("#rail-act").hidden = panel !== "activity";
+  for (const b of document.querySelectorAll("[data-rtab]")) b.setAttribute("aria-selected", String(b.dataset.rtab === panel));
+  const act = $("#rail-act");
+  if (state.view === "settings") {
+    act.setAttribute("role", "tabpanel");
+    act.setAttribute("aria-labelledby", "rt-activity");
+  } else {
+    act.removeAttribute("role");
+    act.removeAttribute("aria-labelledby");
+  }
   const n = findingCounts(snap.findings || []).open;
   $("#findings-count").textContent = n || "";
   $("#content").classList.toggle("pinned", state.view in FILTER_VIEWS || state.view === "docs" || state.view === "findings");
@@ -573,6 +594,8 @@ window.addEventListener("hashchange", () => {
 document.addEventListener("click", (e) => {
   filterEvent(e);
   if (e.target.closest("#toggle")) return setCollapsed(!$("#shell").classList.contains("collapsed"));
+  const rt = e.target.closest("[data-rtab]");
+  if (rt) { railTab = rt.dataset.rtab; return render(); }
   const tab = e.target.closest(".tab");
   if (tab) { e.preventDefault(); return setState({ view: tab.dataset.view }); }
   const t = e.target.closest("[data-toggle]");

@@ -80,6 +80,38 @@ def _same(a: str, b: Path) -> bool:
     return os.path.normcase(os.path.normpath(a)).lower() == os.path.normcase(os.path.normpath(str(b))).lower()
 
 
+def _norm(path: str) -> str:
+    path = path.strip().removeprefix("./").rstrip("/")
+    return "" if path == "." else path
+
+
+def verify_entries(app: dict) -> list[tuple[str, list[str]]]:
+    """(command, paths) per `verify` entry: a string runs always (no paths); an object may name the paths it covers."""
+    entries = []
+    for i, entry in enumerate(app.get("verify", []), 1):
+        if isinstance(entry, str):
+            entries.append((entry, []))
+        elif isinstance(entry, dict) and isinstance(entry.get("run"), str) and entry["run"]:
+            entries.append((entry["run"], [_norm(p) for p in entry.get("paths", [])]))
+        else:
+            raise _err(f"{app.get('path', '?')}: 'verify' entry {i} needs a non-empty 'run'")
+    return entries
+
+
+def covers(app_path: str, repo: str, paths: list[str], files: list[str]) -> bool:
+    """True when `paths` is empty or a task file (repo-relative) equals or lies under one of them (relative to the
+    app folder); a folder entry (ending in `/`) also matches a target inside it."""
+    if not paths:
+        return True
+    base = _norm(app_path.removeprefix(repo).lstrip("/")) if repo else _norm(app_path)
+    for path in paths:
+        target = "/".join(x for x in (base, _norm(path)) if x)
+        if not target or any(f == target or f.startswith(target + "/") or
+                             (f.endswith("/") and (target == f.rstrip("/") or target.startswith(f))) for f in files):
+            return True
+    return False
+
+
 def locate_plugin(name: str, root: Path, env_var: str, home: Path = Path.home()) -> Path:
     """Plugin root folder: env override, else this workspace's install, else the dev sibling folder."""
     override = os.environ.get(env_var)

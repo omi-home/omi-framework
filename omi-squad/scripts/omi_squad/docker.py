@@ -1,10 +1,11 @@
-"""Docker side of the squad: one image per stack set, long-lived slots, exec into them, cleanup by label only.
+"""Docker side of the squad: one image per stack set, one container group per task, cleanup by label only.
 
 Every docker call goes through run(), so tests can replace it. Nothing here ever runs `docker system prune`.
 """
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -104,24 +105,41 @@ def build_context(sq: Squad, dest: Path) -> Path:
     return dest
 
 
-def slot_names(sq: Squad) -> list[str]:
-    return [f"eng-{n}" for n in range(1, sq.max_parallel + 1)] + ["rev-1", "gate"]
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def container(sq: Squad, slot: str) -> str:
-    return f"omi-{sq.label}-{slot}"
+def workspace_name(sq: Squad) -> str:
+    return slug(sq.root.name)
+
+
+def group(sq: Squad, owner: str) -> str:
+    """Docker Desktop group of a task (`owner` is its key, or "release")."""
+    return f"{slug(owner)}-{workspace_name(sq)}"
+
+
+def display_name(profile: str, model: str, effort: str) -> str:
+    return slug(f"{profile}-{model.removeprefix('claude-')}-{effort}")
+
+
+def _home_volume(sq: Squad, home: str) -> str:
+    return f"omi-{sq.label}-{home}-home"
+
+
+def _create_home(sq: Squad, home: str) -> str:
+    """Session volumes are shared by every task of the workspace, so they carry no task label."""
+    volume = _home_volume(sq, home)
+    run(["docker", "volume", "create", "--label", _label(sq), volume])
+    return volume
+
+
+def _work_volume(sq: Squad, owner: str) -> str:
+    """By workspace label, not group: two workspaces with the same folder name never share one."""
+    return f"omi-{sq.label}-{slug(owner)}-work"
 
 
 def _label(sq: Squad) -> str:
     return f"omi.squad={sq.label}"
-
-
-def _volume(sq: Squad, slot: str) -> str | None:
-    if slot.startswith("eng-"):
-        return f"omi-{sq.label}-eng-home"
-    if slot.startswith("rev-"):
-        return f"omi-{sq.label}-rev-home"
-    return None
 
 
 def squad_dir(sq: Squad) -> Path:
@@ -133,8 +151,8 @@ def _containers(sq: Squad, all_: bool) -> list[str]:
                        "--format", "{{.Names}}"]))
 
 
-def up(sq: Squad) -> list[str]:
-    """Build the image if missing, then start every slot that is not running. Returns the slots started."""
+def ensure_image(sq: Squad) -> str:
+    """Build the image if missing; a rebuild removes the workspace's containers and older images. Returns its name."""
     ensure_daemon()
     image = image_name(sq, *versions(sq))
     if run(["docker", "image", "inspect", image], check=False).returncode != 0:
@@ -148,49 +166,82 @@ def up(sq: Squad) -> list[str]:
         if old:
             run(["docker", "rmi", *old])
         run(["docker", "builder", "prune", "-f", "--filter", f"label={_label(sq)}"])
-    for name in {_volume(sq, s) for s in slot_names(sq)} - {None}:
-        run(["docker", "volume", "create", "--label", _label(sq), name])
+    return image
+
+
+def _mounts(sq: Squad) -> list[str]:
     hub, runs = squad_dir(sq) / "hub", squad_dir(sq) / "runs"
     hub.mkdir(parents=True, exist_ok=True)
     runs.mkdir(parents=True, exist_ok=True)
-    running = set(_containers(sq, all_=False))
-    started = []
-    for slot in slot_names(sq):
-        name = container(sq, slot)
-        if name in running:
-            continue
-        run(["docker", "rm", "-f", name], check=False)   # a stopped leftover with the same name
-        volume = _volume(sq, slot)
-        run(["docker", "run", "-d", "--name", name, "--label", _label(sq),
-             "-v", f"{hub}:/hub", "-v", f"{runs}:/runs", *(["-v", f"{volume}:{HOME_MOUNT}"] if volume else []),
-             image, "sleep", "infinity"])
-        started.append(slot)
-    return started
+    return ["-v", f"{hub}:/hub", "-v", f"{runs}:/runs"]
 
 
-def down(sq: Squad, keep_volumes: bool = False) -> None:
-    """Remove the slots; the session volumes too unless a task still waits on its session (blocked, findings)."""
-    names = _containers(sq, all_=True)
+def container_name(sq: Squad, owner: str, display: str) -> str:
+    """Name of the owner's container `display`; the workspace label keeps same-named folders apart."""
+    return f"{group(sq, owner)}-{display}-{sq.label[:6]}"
+
+
+def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool) -> str:
+    """The container `display` of the owner's group, running: reused, restarted, or created. Returns its name.
+    `home` ("eng", "rev" or None) mounts that session volume; `work` mounts the owner's work volume at /ws."""
+    grp = group(sq, owner)
+    name = container_name(sq, owner, display)
+    if name in _containers(sq, all_=False):
+        return name
+    if name in _containers(sq, all_=True):
+        run(["docker", "start", name])
+        return name
+    volumes = []
+    if home:
+        volumes.append((_create_home(sq, home), HOME_MOUNT))
+    if work:
+        volume = _work_volume(sq, owner)
+        run(["docker", "volume", "create", "--label", _label(sq), "--label", f"omi.task={owner}", volume])
+        volumes.append((volume, "/ws"))
+    labels = [_label(sq), f"omi.task={owner}", f"com.docker.compose.project={grp}",
+              f"com.docker.compose.service={display}"]
+    run(["docker", "run", "-d", "--name", name, "--init", *[x for label in labels for x in ("--label", label)],
+         *_mounts(sq), *[x for volume, mount in volumes for x in ("-v", f"{volume}:{mount}")],
+         image_name(sq, *versions(sq)), "sleep", "infinity"])
+    return name
+
+
+def stop(sq: Squad, name: str) -> None:
+    run(["docker", "stop", name], check=False)
+
+
+def stop_all(sq: Squad) -> None:
+    names = _containers(sq, all_=False)
+    if names:
+        run(["docker", "stop", *names], check=False)
+
+
+def remove_group(sq: Squad, owner: str) -> None:
+    """Remove the owner's containers and work volume; the shared session volumes stay."""
+    names = _lines(run(["docker", "ps", "-a", "--filter", f"label={_label(sq)}", "--filter", f"label=omi.task={owner}",
+                        "--format", "{{.Names}}"]))
     if names:
         run(["docker", "rm", "-f", *names])
-    volumes = [] if keep_volumes else _lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))
-    if volumes:
-        run(["docker", "volume", "rm", *volumes])
-    for lock in (squad_dir(sq) / "slots").glob("*.lock"):
-        lock.unlink(missing_ok=True)
+    run(["docker", "volume", "rm", _work_volume(sq, owner)], check=False)
 
 
-def exec_(sq: Squad, slot: str, argv: list[str], *, workdir: str = "/ws", timeout: int | None = None,
+def on_home(sq: Squad, home: str, argv: list[str]) -> None:
+    """Run `argv` on a session volume with no container up (e.g. delete a merged task's transcripts)."""
+    run(["docker", "run", "--rm", "-u", "node", "-v", f"{_create_home(sq, home)}:{HOME_MOUNT}",
+         image_name(sq, *versions(sq)), *argv])
+
+
+def exec_(sq: Squad, name: str, argv: list[str], *, workdir: str = "/ws", timeout: int | None = None,
           check: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """`env` goes in by name only (`-e NAME`): the values ride in the docker client's env, never in argv, and
     the container keeps nothing after the exec."""
-    names = [x for name in (env or {}) for x in ("-e", name)]
-    return run(["docker", "exec", *names, "-u", "node", "-w", workdir, container(sq, slot), *argv],
+    names = [x for key in (env or {}) for x in ("-e", key)]
+    return run(["docker", "exec", *names, "-u", "node", "-w", workdir, name, *argv],
                timeout=timeout, check=check, env={**os.environ, **env} if env else None)
 
 
-def write_file(sq: Squad, slot: str, path: str, text: str) -> None:
-    run(["docker", "exec", "-i", "-u", "node", container(sq, slot), "sh", "-c",
+def write_file(sq: Squad, name: str, path: str, text: str) -> None:
+    run(["docker", "exec", "-i", "-u", "node", name, "sh", "-c",
          'mkdir -p "$(dirname "$1")" && cat > "$1"', "_", path], input=text)
 
 
@@ -202,13 +253,24 @@ def resources(sq: Squad) -> dict:
             "image_bytes": sum(int(s) for s in sizes)}
 
 
-def clean(sq: Squad, all_: bool, keep_volumes: bool = False) -> list[str]:
-    """`keep_volumes` when a waiting task still needs its session (the caller says which)."""
-    removed = [f"container {c}" for c in _containers(sq, all_=True)]
-    if not keep_volumes:
-        removed += [f"volume {v}" for v in _lines(run(["docker", "volume", "ls", "-q", "--filter",
-                                                       f"label={_label(sq)}"]))]
-    down(sq, keep_volumes=keep_volumes)
+def clean(sq: Squad, all_: bool, keep_tasks: set[str] = frozenset()) -> list[str]:
+    """Remove every workspace container. Volumes: all with `all_`; else the session volumes stay while a task waits
+    (`keep_tasks`, the caller says which), and so do those tasks' work volumes."""
+    removed = []
+    names = _containers(sq, all_=True)
+    if names:
+        run(["docker", "rm", "-f", *names])
+        removed += [f"container {c}" for c in names]
+    keep = set() if all_ else {_work_volume(sq, k) for k in keep_tasks}
+    if keep_tasks and not all_:
+        keep |= {_home_volume(sq, "eng"), _home_volume(sq, "rev")}
+    volumes = [v for v in _lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))
+               if v not in keep]
+    if volumes:
+        run(["docker", "volume", "rm", *volumes])
+        removed += [f"volume {v}" for v in volumes]
+    for lock in (squad_dir(sq) / "slots").glob("*.lock"):
+        lock.unlink(missing_ok=True)
     if all_:
         images = _lines(run(["docker", "image", "ls", "--filter", f"label={_label(sq)}",
                              "--format", "{{.Repository}}:{{.Tag}}"]))

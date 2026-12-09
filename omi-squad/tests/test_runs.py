@@ -71,7 +71,7 @@ class Runs(unittest.TestCase):
         outcome = self.dispatch()
         self.assertEqual(outcome, runs.Outcome("ok", ""))
         item = self.board.show("OMI-2")
-        self.assertEqual((item["stage"], item["assignee"]), ("running", "eng-1"))
+        self.assertEqual((item["stage"], item["assignee"]), ("running", "engineer"))
         runs_list = self.board.call("agent-run", "list", "OMI-2")
         self.assertEqual(len(runs_list["runs"]), 1)
         self.assertEqual(runs_list["totals"]["cost_usd"], 0.055)
@@ -86,9 +86,20 @@ class Runs(unittest.TestCase):
         argv = self.fake.harness_argvs()[0]
         self.assertIn("--model", argv)
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
-        agents = (self.fake.slot_dir("eng-1") / ".claude" / "AGENTS.md").read_text(encoding="utf-8")
+        workspace = self.fake.slot_dir(self.fake.cname("omi-2-ws-engineer-sonnet-medium"))
+        agents = (workspace / ".claude" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("engineer", agents.lower())
-        self.assertTrue((self.fake.slot_dir("eng-1") / ".omi" / "omi-setting.json").exists())
+        self.assertTrue((workspace / ".omi" / "omi-setting.json").exists())
+
+    def test_agent_step_runs_in_profile_container(self):
+        # Catches: a step run in a slot container, left running, or recorded under a seat number.
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer", "claude-sonnet-5-5", None)
+        name = self.fake.cname("omi-2-ws-engineer-sonnet-5-5-medium")
+        self.assertEqual({slot for slot, argv in self.fake.calls if argv[0] == "claude"}, {name})
+        self.assertEqual(self.fake.docker.named("stop"), [["docker", "stop", name]])
+        self.assertEqual(self.fake.docker.running, set())
+        self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"][0]["slot"], "engineer")
+        self.assertEqual(self.board.show("OMI-2")["assignee"], "engineer")
 
     def test_slot_config_keeps_only_apps_of_the_repo(self):
         path = self.sq.root / ".omi" / "omi-setting.json"
@@ -292,7 +303,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual({k: seen[0][k] for k in ("outcome", "model", "effort", "slot")},
                          {"outcome": "running", "model": profile["model"], "effort": profile["effort"],
-                          "slot": "eng-1"})
+                          "slot": "engineer"})
 
     def test_run_records_account(self):
         self.dispatch()
@@ -444,6 +455,25 @@ class Levels(unittest.TestCase):
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual(rows[0]["skills"], {"omi-skills:execute": 1, "omi-skills:debug": 1})
 
+    def test_run_row_exists_before_the_container(self):
+        # Catches: the account looking idle (no running row) while its container starts, so a parallel pick reuses it.
+        seen = []
+        real = docker.ensure
+
+        def ensure(*args, **kwargs):
+            seen.append([r["outcome"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]])
+            return real(*args, **kwargs)
+        with mock.patch.object(docker, "ensure", ensure):
+            runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+        self.assertEqual(seen[0], ["running"])
+
+    def test_failed_container_start_closes_the_row(self):
+        # Catches: a failed docker.ensure leaving the run row "running" for good.
+        with mock.patch.object(docker, "ensure", side_effect=InfraError("docker run: boom")):
+            with self.assertRaises(InfraError):
+                runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+        self.assertEqual([r["outcome"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["error"])
+
 
 LIMITED = STREAM_LIMIT
 EVENT = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": '
@@ -578,6 +608,67 @@ class UsageLimit(unittest.TestCase):
         self.assertNotIn("--resume", second)
         self.assertEqual(second[second.index("--model") + 1], "haiku")
         self.assertIn("/runs/OMI-2/task.md", " ".join(second))
+
+    def harness_containers(self):
+        return [slot for slot, argv in self.fake.calls if argv[0] == "claude"]
+
+    def test_usage_limit_to_other_profile_gets_new_container(self):
+        # Catches: another profile's run reusing the limited profile's container, losing the work volume, or a
+        # container left running after the switch.
+        self.add_account("B", "sk-b", "--kind", "api", "--protocol", "anthropic-messages",
+                         "--base-url", "https://api.example.com/anthropic")
+        self.board.call("squad-config", "account", "models", "B", "--add", "kimi-k2", "--fast", "kimi-k2")
+        self.board.call("squad-config", "profile", "remove", "engineer-low")
+        for name, model, account in (("engineer-a", "sonnet", "A"), ("engineer-alt", "kimi-k2", "B")):
+            self.board.call("squad-config", "profile", "add", name, "--role", "engineer", "--model", model,
+                            "--effort", "medium", "--level", "low", "--account", account)
+        self.board.call("edit", "OMI-2", "--level", "low")
+        self.limited_on("tok-A")
+        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        first, second = (self.fake.cname("omi-2-ws-engineer-a-sonnet-medium"),
+                         self.fake.cname("omi-2-ws-engineer-alt-kimi-k2-medium"))
+        self.assertEqual(self.harness_containers(), [first, second])
+        work = f"omi-{self.sq.label}-omi-2-work:/ws"
+        self.assertEqual([c[c.index("--name") + 1] for c in self.fake.docker.named("run") if work in c],
+                         [first, second])
+        self.assertIn((second, ["git", "reset", "-q", "--hard"]), self.fake.calls)   # rerun in the new container
+        self.assertEqual((self.fake.docker.running, self.fake.docker.stopped), (set(), {first, second}))
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+
+    def test_usage_limit_same_profile_other_account_same_container(self):
+        # Catches: a new container (and a lost workspace) for the same profile on another account.
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.limited_on("tok-A")
+        outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer", "claude-sonnet-5-5", None)
+        self.assertEqual(outcome.kind, "ok")
+        name = self.fake.cname("omi-2-ws-engineer-sonnet-5-5-medium")
+        self.assertEqual(self.harness_containers(), [name, name])
+        self.assertEqual(len(self.fake.docker.named("run")), 1)
+        self.assertEqual(self.fake.docker.running, set())
+
+    def test_reviewer_switch_prepares_the_new_container_before_resuming(self):
+        # Catches: a reviewer resuming its limited session in another profile's container with an empty /ws
+        # (reviewer containers share no work volume).
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.dispatch()
+        self.board.call("squad-config", "profile", "remove", "reviewer-medium")
+        for name, account in (("reviewer-a", "A"), ("reviewer-b", "B")):
+            self.board.call("squad-config", "profile", "add", name, "--role", "reviewer", "--model", "sonnet",
+                            "--effort", "medium", "--level", "medium", "--account", account)
+        reviews = self.fake.reviewer
+        self.fake.reviewer = lambda slot, argv, cwd: (
+            LIMITED if self.harness_env()["CLAUDE_CODE_OAUTH_TOKEN"] == "tok-A" else reviews(slot, argv, cwd))
+        start = len(self.fake.calls)
+        with mock.patch.object(runs.claudecode, "RESUME_ACROSS_ACCOUNTS", True):
+            outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/review-request.md", role="reviewer")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        second = self.fake.cname("omi-2-ws-reviewer-b-sonnet-medium")
+        calls = [argv for slot, argv in self.fake.calls[start:] if slot == second]
+        harness = [i for i, argv in enumerate(calls) if argv[0] == "claude"]
+        prepare = [i for i, argv in enumerate(calls) if argv[1:3] == ["/opt/omi/jobs/slot_job.py", "prepare"]]
+        self.assertEqual(len(harness), 1)
+        self.assertIn("--resume", calls[harness[0]])   # the limited session goes on
+        self.assertTrue(prepare and prepare[0] < harness[0], calls)
 
     def test_reset_time_is_local_and_ahead(self):
         from datetime import datetime, timedelta, timezone

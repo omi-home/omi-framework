@@ -101,7 +101,7 @@ class BoardClient(unittest.TestCase):
         plan = self.root / "docs" / "plans" / "p.md"
         plan.parent.mkdir(parents=True)
         shutil.copy(FIXTURES / "plan-two-tasks.md", plan)
-        self.board.call("import-plan", "docs/plans/p.md")
+        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("add", "task", "unrelated")
         self.assertEqual([t["key"] for t in self.board.tasks_of_plan("docs/plans/p.md")], ["OMI-2", "OMI-3"])
 

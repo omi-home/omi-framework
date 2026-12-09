@@ -28,7 +28,7 @@ def open_readonly(root: Path) -> sqlite3.Connection:
 def _agent(runs, prefix):
     for r in reversed(runs):
         if (r["slot"] or "").startswith(prefix):
-            return {k: r[k] for k in ("slot", "model", "effort", "profile", "outcome", "at")}
+            return {k: r[k] for k in ("slot", "model", "effort", "profile", "harness", "account", "outcome", "at")}
     return None
 
 
@@ -59,7 +59,7 @@ def _item_extra(conn, row, stage_events) -> dict:
         open_findings=conn.execute("SELECT count(*) FROM findings WHERE found_in_item_id=? AND status='open'",
                                    (item_id,)).fetchone()[0],
         trail=trail, reworks=reworks,
-        agents={"engineer": _agent(runs, "eng-"), "review": _agent(runs, "rev-")})
+        agents={"engineer": _agent(runs, "eng"), "review": _agent(runs, "rev")})
     return data
 
 

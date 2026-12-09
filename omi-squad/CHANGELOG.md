@@ -1,3 +1,37 @@
+## 0.4.0 (2026-12-09)
+
+### Features
+
+- base image ships pytest and pytest-xdist for parallel verify
+- review-plan runs the full suite before the review
+- gate runs only the verify commands covering the task's files
+- gate, merge, release and clean on task groups
+- agent steps in per-task containers
+- per-task docker naming and lifecycle primitives
+
+### Fixes
+
+- account pick prefers subscriptions, spreads running runs; squad records the run before the container
+- init refuses a plan task with no repo
+- verify_entries rejects a malformed entry with a config error (F-30)
+- review-plan runs its suite in its own container; covers matches folder entries
+- one container_name for ensure and the gate stop
+- container names carry the workspace label
+- slots docstring says clean removes every lock (F-29)
+- a Docker failure in post-merge cleanup no longer undoes the merged result
+- pad the status assignee column to the role name width (F-28)
+- run task containers with --init so docker stop ends them at once (F-27)
+- on_home creates the session volume first
+- home volumes carry no task label
+- work volume named by workspace label
+
+### Other
+
+- test_tasks_of_plan passes --repo to import-plan
+- gate comment names containers, not slots
+- reviewer switch prepares the new container before resuming
+- exec_ env loop no longer reuses the name parameter
+
 ## 0.3.0 (2026-12-08)
 
 ### Features
