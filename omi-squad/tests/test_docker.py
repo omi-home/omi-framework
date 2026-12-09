@@ -198,11 +198,25 @@ class TaskContainers(unittest.TestCase):
         self.assertEqual(docker.group(self.sq, "OMI-104"), "omi-104-ws")
         self.assertEqual(docker.group(self.sq, "release"), "release-ws")
 
+    def test_container_names_carry_workspace_label(self):
+        # Catches: two workspaces whose folders share a name clashing on `docker run --name`.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        other_root = make_root(Path(tmp.name) / "ws", {"version": 1, "skills": {
+            "apps": [{"path": "sandbox/api", "stack": "go", "database": "postgres"}]}})
+        other = config.load(other_root)
+        self.assertNotEqual(self.sq.label, other.label)
+        names = []
+        for sq in (self.sq, other):
+            with mock.patch.object(docker, "run", FakeDocker({("docker", "ps"): (0, "")})):
+                names.append(docker.ensure(sq, "OMI-104", "engineer-sonnet-5-5-medium", home=None, work=False))
+        self.assertNotEqual(names[0], names[1])
+
     def test_ensure_creates_with_labels_and_work_volume(self):
         fake = FakeDocker({("docker", "ps"): (0, "")})
         with mock.patch.object(docker, "run", fake):
             name = docker.ensure(self.sq, "OMI-104", "engineer-sonnet-5-5-medium", home="eng", work=True)
-        self.assertEqual(name, "omi-104-ws-engineer-sonnet-5-5-medium")
+        self.assertEqual(name, f"omi-104-ws-engineer-sonnet-5-5-medium-{self.sq.label[:6]}")
         argv = fake.named("run")[0]
         self.assertEqual(argv[:5], ["docker", "run", "-d", "--name", name])
         for label in ("com.docker.compose.project=omi-104-ws", "com.docker.compose.service=engineer-sonnet-5-5-medium",
@@ -226,14 +240,14 @@ class TaskContainers(unittest.TestCase):
         fake = FakeDocker({("docker", "ps"): (0, "")})
         with mock.patch.object(docker, "run", fake):
             name = docker.ensure(self.sq, "OMI-7", "gate", home=None, work=False)
-        self.assertEqual(name, "omi-7-ws-gate")
+        self.assertEqual(name, f"omi-7-ws-gate-{self.sq.label[:6]}")
         argv = fake.named("run")[0]
         mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
         self.assertEqual([m.split(":")[-1] for m in mounts], ["/hub", "/runs"])
         self.assertEqual(fake.named("volume create"), [])
 
     def test_ensure_reuses_running_and_starts_stopped(self):
-        name = "omi-104-ws-engineer-sonnet-5-5-medium"
+        name = f"omi-104-ws-engineer-sonnet-5-5-medium-{self.sq.label[:6]}"
         running = FakeDocker({("docker", "ps", "-a"): (0, f"{name}\n"), ("docker", "ps"): (0, f"{name}\n")})
         with mock.patch.object(docker, "run", running):
             self.assertEqual(docker.ensure(self.sq, "OMI-104", "engineer-sonnet-5-5-medium",

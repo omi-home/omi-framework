@@ -140,6 +140,10 @@ class FakeSquad:
         self._stack.close()
 
     # ---- path mapping ----
+    def cname(self, stem: str) -> str:
+        """The container name `docker.ensure` gives `stem` (group-display): the workspace label is appended."""
+        return f"{stem}-{self.sq.label[:6]}"
+
     def slot_dir(self, slot) -> Path:
         return self.tmp / "slots" / self.docker.work.get(slot, slot)
 

@@ -321,9 +321,9 @@ class ReleaseGroup(unittest.TestCase):
             release.start(self.fake.sq, self.fake.board, "sandbox/api")
         self.assertIn("full suite failed", str(ctx.exception))
         names = {name for name, _ in self.fake.calls}
-        self.assertEqual(names, {"release-ws-gate"})
+        self.assertEqual(names, {self.fake.cname("release-ws-gate")})
         rms = self.fake.docker.named("rm")
-        self.assertEqual(rms, [["docker", "rm", "-f", "release-ws-gate"]])
+        self.assertEqual(rms, [["docker", "rm", "-f", self.fake.cname("release-ws-gate")]])
         self.assertTrue(any("label=omi.task=release" in c for c in self.fake.docker.named("ps")))
         self.assertEqual(self.fake.docker.running, set())
 

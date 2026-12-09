@@ -180,7 +180,7 @@ def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool)
     """The container `display` of the owner's group, running: reused, restarted, or created. Returns its name.
     `home` ("eng", "rev" or None) mounts that session volume; `work` mounts the owner's work volume at /ws."""
     grp = group(sq, owner)
-    name = f"{grp}-{display}"
+    name = f"{grp}-{display}-{sq.label[:6]}"
     if name in _containers(sq, all_=False):
         return name
     if name in _containers(sq, all_=True):

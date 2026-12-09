@@ -86,7 +86,7 @@ class Runs(unittest.TestCase):
         argv = self.fake.harness_argvs()[0]
         self.assertIn("--model", argv)
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
-        workspace = self.fake.slot_dir("omi-2-ws-engineer-sonnet-medium")
+        workspace = self.fake.slot_dir(self.fake.cname("omi-2-ws-engineer-sonnet-medium"))
         agents = (workspace / ".claude" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("engineer", agents.lower())
         self.assertTrue((workspace / ".omi" / "omi-setting.json").exists())
@@ -94,13 +94,12 @@ class Runs(unittest.TestCase):
     def test_agent_step_runs_in_profile_container(self):
         # Catches: a step run in a slot container, left running, or recorded under a seat number.
         runs.dispatch(self.sq, self.board, "OMI-2", "engineer", "claude-sonnet-5-5", None)
-        name = "omi-2-ws-engineer-sonnet-5-5-medium"
+        name = self.fake.cname("omi-2-ws-engineer-sonnet-5-5-medium")
         self.assertEqual({slot for slot, argv in self.fake.calls if argv[0] == "claude"}, {name})
         self.assertEqual(self.fake.docker.named("stop"), [["docker", "stop", name]])
         self.assertEqual(self.fake.docker.running, set())
         self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"][0]["slot"], "engineer")
         self.assertEqual(self.board.show("OMI-2")["assignee"], "engineer")
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["containers"], {"engineer": name})
 
     def test_slot_config_keeps_only_apps_of_the_repo(self):
         path = self.sq.root / ".omi" / "omi-setting.json"
@@ -607,7 +606,8 @@ class UsageLimit(unittest.TestCase):
         self.board.call("edit", "OMI-2", "--level", "low")
         self.limited_on("tok-A")
         self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
-        first, second = "omi-2-ws-engineer-a-sonnet-medium", "omi-2-ws-engineer-alt-kimi-k2-medium"
+        first, second = (self.fake.cname("omi-2-ws-engineer-a-sonnet-medium"),
+                         self.fake.cname("omi-2-ws-engineer-alt-kimi-k2-medium"))
         self.assertEqual(self.harness_containers(), [first, second])
         work = f"omi-{self.sq.label}-omi-2-work:/ws"
         self.assertEqual([c[c.index("--name") + 1] for c in self.fake.docker.named("run") if work in c],
@@ -615,7 +615,6 @@ class UsageLimit(unittest.TestCase):
         self.assertIn((second, ["git", "reset", "-q", "--hard"]), self.fake.calls)   # rerun in the new container
         self.assertEqual((self.fake.docker.running, self.fake.docker.stopped), (set(), {first, second}))
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["containers"], {"engineer": second})
 
     def test_usage_limit_same_profile_other_account_same_container(self):
         # Catches: a new container (and a lost workspace) for the same profile on another account.
@@ -623,7 +622,7 @@ class UsageLimit(unittest.TestCase):
         self.limited_on("tok-A")
         outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer", "claude-sonnet-5-5", None)
         self.assertEqual(outcome.kind, "ok")
-        name = "omi-2-ws-engineer-sonnet-5-5-medium"
+        name = self.fake.cname("omi-2-ws-engineer-sonnet-5-5-medium")
         self.assertEqual(self.harness_containers(), [name, name])
         self.assertEqual(len(self.fake.docker.named("run")), 1)
         self.assertEqual(self.fake.docker.running, set())
@@ -644,7 +643,7 @@ class UsageLimit(unittest.TestCase):
         with mock.patch.object(runs.claudecode, "RESUME_ACROSS_ACCOUNTS", True):
             outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/review-request.md", role="reviewer")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
-        second = "omi-2-ws-reviewer-b-sonnet-medium"
+        second = self.fake.cname("omi-2-ws-reviewer-b-sonnet-medium")
         calls = [argv for slot, argv in self.fake.calls[start:] if slot == second]
         harness = [i for i, argv in enumerate(calls) if argv[0] == "claude"]
         prepare = [i for i, argv in enumerate(calls) if argv[1:3] == ["/opt/omi/jobs/slot_job.py", "prepare"]]

@@ -902,8 +902,8 @@ class TaskGroups(PipelineBase):
             self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
         gate = [name for name, argv in self.fake.calls if "/opt/omi/jobs/gate_job.py" in argv]
         self.assertTrue(gate)
-        self.assertEqual(set(gate), {"omi-2-ws-gate"})
-        self.assertIn("omi-2-ws-gate", stopped)
+        self.assertEqual(set(gate), {self.fake.cname("omi-2-ws-gate")})
+        self.assertIn(self.fake.cname("omi-2-ws-gate"), stopped)
 
 
 class FindingLine(unittest.TestCase):

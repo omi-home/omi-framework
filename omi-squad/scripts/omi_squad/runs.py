@@ -37,7 +37,7 @@ class Outcome:
 def load_state(root: Path, key: str) -> dict:
     path = packet.runs_dir(root, key) / "state.json"
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    return {**EMPTY_STATE, "recorded": [], "containers": {}, **saved}
+    return {**EMPTY_STATE, "recorded": [], **saved}
 
 
 def save_state(root: Path, key: str, state: dict) -> None:
@@ -248,9 +248,6 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                     if kind != "eng":
                         continued = False   # no shared work volume: the new container's workspace is prepared
                 name = picked
-                state = load_state(sq.root, key)
-                state["containers"][role] = name
-                save_state(sq.root, key, state)
             resuming = session is not None and _resumable(answer, run_model, session["model"])
             argv = (claudecode.resume_cmd(session["id"], session["message"], role) if resuming
                     else fresh(run_model, run_effort))
