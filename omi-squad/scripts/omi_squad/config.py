@@ -88,11 +88,13 @@ def _norm(path: str) -> str:
 def verify_entries(app: dict) -> list[tuple[str, list[str]]]:
     """(command, paths) per `verify` entry: a string runs always (no paths); an object may name the paths it covers."""
     entries = []
-    for entry in app.get("verify", []):
+    for i, entry in enumerate(app.get("verify", []), 1):
         if isinstance(entry, str):
             entries.append((entry, []))
-        else:
+        elif isinstance(entry, dict) and isinstance(entry.get("run"), str) and entry["run"]:
             entries.append((entry["run"], [_norm(p) for p in entry.get("paths", [])]))
+        else:
+            raise _err(f"{app.get('path', '?')}: 'verify' entry {i} needs a non-empty 'run'")
     return entries
 
 

@@ -19,6 +19,12 @@ class VerifyEntries(unittest.TestCase):
         app = {"path": "fw", "verify": ["a", {"run": "b", "paths": ["./omi-squad/", "x.py"]}, {"run": "c"}]}
         self.assertEqual(verify_entries(app), [("a", []), ("b", ["omi-squad", "x.py"]), ("c", [])])
 
+    def test_verify_entries_rejects_bad_entry(self):
+        # Catches: a KeyError/AttributeError crash on a malformed verify entry instead of a config message.
+        for bad in ({"paths": ["a"]}, 42, {"run": ""}):
+            with self.assertRaisesRegex(ConfigError, "'verify' entry 2 needs a non-empty 'run'"):
+                verify_entries({"path": "fw", "verify": ["ok", bad]})
+
     def test_covers(self):
         self.assertTrue(covers("fw", "fw", ["omi-squad"], ["omi-squad/tests/t.py"]))
         self.assertFalse(covers("fw", "fw", ["omi-squad"], ["omi-squad-old/t.py", "omi-board/x.js"]))
