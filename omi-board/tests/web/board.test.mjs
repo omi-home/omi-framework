@@ -1,16 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
   key, kind: "task", parent: null, status: "todo", stage: null, assignee: null, stage_since: null,
   milestone: "M1", repo: "r", title: key, trail: {}, reworks: {}, agents: { engineer: null, review: null }, ...o,
-});
-
-test("stepColumns", () => {
-  assert.deepEqual(stepColumns(6), { steps: [1, 3, 5, 7, 9, 11], links: [2, 4, 6, 8, 10] });
 });
 
 test("columns", () => {

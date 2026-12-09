@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps,
-  isWaiting, modelLabel, money, pipelineItems, reworkSummary, stepColumns, waitingLabel,
+  isWaiting, modelLabel, money, pipelineItems, reworkSummary, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -154,6 +154,15 @@ function fillFilters(items) {
 }
 
 // ---------- squad strip ----------
+// Grid columns of the flow: step i sits in column 2i+1, the link before step i in 2i.
+function stepColumns(n) {
+  const steps = [], links = [];
+  for (let i = 0; i < n; i++) {
+    steps.push(2 * i + 1);
+    if (i) links.push(2 * i);
+  }
+  return { steps, links };
+}
 function loopRow(item, cols) {
   const rw = reworkSummary(item);
   if (!rw.total) return "";
