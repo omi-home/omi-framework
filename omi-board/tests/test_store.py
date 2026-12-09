@@ -152,6 +152,22 @@ class Store(unittest.TestCase):
         conn.close()
         self.assertEqual(run_cli(root, "move", "OMI-1", "--stage", "waiting")[0], 0)
 
+    def test_squad_settings_migration_keeps_rows_and_takes_account_pick(self):
+        # Catches: the key CHECK of an existing board refusing account_pick, or the rebuild dropping settings.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:4]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO squad_settings(key, value) VALUES ('max_parallel', '3'), ('runner', 'docker')")
+            before = [tuple(r) for r in conn.execute("SELECT id, key, value, created_at, updated_at FROM squad_settings")]
+            conn.close()
+        conn = open_board(root)
+        self.addCleanup(conn.close)
+        self.assertEqual([tuple(r) for r in conn.execute(
+            "SELECT id, key, value, created_at, updated_at FROM squad_settings ORDER BY id")], before)
+        conn.execute("INSERT INTO squad_settings(key, value) VALUES ('account_pick', 'round_robin')")
+        self.assertEqual(conn.execute("SELECT value FROM squad_settings WHERE key='account_pick'").fetchone()[0],
+                         "round_robin")
+
     def test_migration_4_from_0_3_1_board(self):
         # Catches: the squad settings migration losing items, runs or documents of a board created by omi-board 0.3.1.
         root = make_root(self.tmp)
@@ -170,7 +186,7 @@ class Store(unittest.TestCase):
             conn.close()
         self.assertTrue(before["items"] and before["agent_runs"] and before["documents"] and before["document_versions"])
         conn = open_board(root)
-        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1, 2, 3, 4])
+        self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], list(range(1, len(schema.MIGRATIONS) + 1)))
         self.assertEqual(_rows(conn, columns), before)
         self.assertEqual([r[0] for r in conn.execute("SELECT account FROM agent_runs")], [None])
         new = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
