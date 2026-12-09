@@ -24,6 +24,9 @@ class VerifyEntries(unittest.TestCase):
         self.assertFalse(covers("fw", "fw", ["omi-squad"], ["omi-squad-old/t.py", "omi-board/x.js"]))
         self.assertTrue(covers("fw", "fw", ["x.py"], ["x.py"]))
         self.assertTrue(covers("fw", "fw", [], ["anything"]))
+        # Catches: a folder entry ("omi-board/") not matching a verify target inside it.
+        self.assertTrue(covers("omi-framework", "omi-framework", ["omi-board/tests/web"], ["omi-board/"]))
+        self.assertFalse(covers("omi-framework", "omi-framework", ["omi-board/tests/web"], ["omi-squad/"]))
         self.assertTrue(covers("ws/repo/api", "ws/repo", ["orders"], ["api/orders/h.go"]))
         self.assertFalse(covers("ws/repo/api", "ws/repo", ["orders"], ["web/orders/h.ts"]))
 

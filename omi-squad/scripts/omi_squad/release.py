@@ -69,10 +69,10 @@ def _pending(sq: Squad, repo: str) -> Path:
     return sq.root / ".omi" / "squad" / f"release-{repo.replace('/', '--')}.json"
 
 
-def full_suite(sq: Squad, repo: str) -> tuple[bool, str]:
-    """Every app's verify on hub develop, in the `release` group's gate container (`start` removes the group)."""
+def full_suite(sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]:
+    """Every app's verify on hub develop, in `owner`'s gate container (the caller removes the owner's group)."""
     docker.ensure_image(sq)
-    name = docker.ensure(sq, "release", "gate", home=None, work=False)
+    name = docker.ensure(sq, owner, "gate", home=None, work=False)
     for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),):
         docker.write_file(sq, name, target, host.read_text(encoding="utf-8"))
     runs.job(sq, name, "slot_job", "prepare", "--repo", f"/ws/{repo}", "--hub",

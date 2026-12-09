@@ -207,9 +207,6 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
     start = runs.load_state(sq.root, key)["base_sha"]
     if not start:
         raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
-    ok, suite = release.full_suite(sq, repo)   # the gates ran only the commands their tasks touched
-    if not ok:
-        return Stop(key, "suite_fail", f"{key}: full suite fails on develop:\n{suite}")
     folder = packet.runs_dir(sq.root, key)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "review.md").unlink(missing_ok=True)
@@ -222,6 +219,9 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
         f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
         "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]) + "\n")
     try:
+        ok, suite = release.full_suite(sq, repo, owner=key)   # the gates ran only the commands their tasks touched
+        if not ok:
+            return Stop(key, "suite_fail", f"{key}: full suite fails on develop:\n{suite}")
         return _run_reviewer(sq, board, key, request, None, level="high")
     finally:
         docker.remove_group(sq, key)   # the plan's own group: nothing waits on it

@@ -327,6 +327,15 @@ class ReleaseGroup(unittest.TestCase):
         self.assertTrue(any("label=omi.task=release" in c for c in self.fake.docker.named("ps")))
         self.assertEqual(self.fake.docker.running, set())
 
+    def test_full_suite_uses_owner_group(self):
+        # Catches: review-plan's suite sharing the release group and being killed by (or killing) a release.
+        release.full_suite(self.fake.sq, "sandbox/api", owner="OMI-9")
+        names = {name for name, _ in self.fake.calls}
+        self.assertEqual(names, {self.fake.cname("omi-9-ws-gate")})
+        self.fake.calls.clear()
+        release.full_suite(self.fake.sq, "sandbox/api")
+        self.assertEqual({name for name, _ in self.fake.calls}, {self.fake.cname("release-ws-gate")})
+
     def test_full_suite_runs_object_entries_by_command(self):
         # Catches: a dict entry passed to gate_job verify instead of its command.
         import dataclasses

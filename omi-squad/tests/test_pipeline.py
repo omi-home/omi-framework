@@ -733,6 +733,17 @@ class PlanReview(PipelineBase):
         self.assertEqual(self.fake.harness_argvs("reviewer"), [])
         self.assertEqual(self.board.show("OMI-1")["stage"], None)
 
+    def test_review_plan_suite_runs_in_plan_group_and_is_removed(self):
+        # Catches: review-plan's suite using the release group, or leaking its own container when the suite raises.
+        pipeline.run(self.sq, self.board, ["OMI-2"])
+        with mock.patch.object(release, "full_suite", side_effect=InfraError("docker down")) as suite, \
+                mock.patch.object(docker, "remove_group") as rm:
+            with self.assertRaises(InfraError):
+                pipeline.review_plan(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(suite.call_args.kwargs["owner"], "OMI-1")
+        rm.assert_called_once_with(self.sq, "OMI-1")
+        self.assertNotIn("release", [c.args[1] for c in rm.call_args_list])
+
     def test_review_plan_runs_reviewer_after_passing_suite(self):
         pipeline.run(self.sq, self.board, ["OMI-2"])
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")

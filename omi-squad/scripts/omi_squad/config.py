@@ -98,13 +98,14 @@ def verify_entries(app: dict) -> list[tuple[str, list[str]]]:
 
 def covers(app_path: str, repo: str, paths: list[str], files: list[str]) -> bool:
     """True when `paths` is empty or a task file (repo-relative) equals or lies under one of them (relative to the
-    app folder)."""
+    app folder); a folder entry (ending in `/`) also matches a target inside it."""
     if not paths:
         return True
     base = _norm(app_path.removeprefix(repo).lstrip("/")) if repo else _norm(app_path)
     for path in paths:
         target = "/".join(x for x in (base, _norm(path)) if x)
-        if not target or any(f == target or f.startswith(target + "/") for f in files):
+        if not target or any(f == target or f.startswith(target + "/") or
+                             (f.endswith("/") and (target == f.rstrip("/") or target.startswith(f))) for f in files):
             return True
     return False
 
