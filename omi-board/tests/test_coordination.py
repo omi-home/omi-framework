@@ -17,7 +17,7 @@ class Coordination(unittest.TestCase):
         self.root = make_root(self._tmp.name)
         plan = self.root / "plan.md"
         shutil.copy(FIXTURE, plan)
-        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "import-plan", str(plan))
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -60,7 +60,7 @@ class Coordination(unittest.TestCase):
         tasks = "".join(f"### Task {n}: T{n}\n\n**Files:**\n- Modify: `shared.py`\n\n" for n in range(1, 7))
         plan = self.root / "shared.md"
         plan.write_text(f"# Shared Implementation Plan\n\n{tasks}", encoding="utf-8")
-        keys = run_cli_json(self.root, "import-plan", str(plan), "--repo", "sandbox/api")["created"][1:]
+        keys = run_cli_json(self.root, "import-plan", str(plan))["created"][1:]
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(self.root), "lock", key],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for key in keys]
         codes = [p.wait(timeout=60) for p in procs]
