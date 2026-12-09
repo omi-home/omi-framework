@@ -227,13 +227,17 @@ class Web(unittest.TestCase):
 
     def test_port_fallback(self):
         # Catches: a busy port failing instead of moving to the next one.
+        # Other workers under pytest -n may hold p + 1, so assert the range, not the exact port.
         with socket.socket() as held:
             held.bind(("127.0.0.1", 0))
             held.listen()
             p = held.getsockname()[1]
             server = web.make_server(self.root, p)
             try:
-                self.assertEqual(server.server_address, ("127.0.0.1", p + 1))
+                host, port = server.server_address
+                self.assertEqual(host, "127.0.0.1")
+                self.assertNotEqual(port, p)
+                self.assertTrue(p < port < p + web.PORT_TRIES, port)
             finally:
                 server.server_close()
 
