@@ -42,6 +42,22 @@ Never scanned: `.git`, `node_modules`, `.next`, `dist`, `build`, `out`, `bin`, `
 so no `.gitignore` is written. Legacy `.omi-skills.json` and `.omi-skills/` are still read
 until 0.6.0 (the new file wins when both exist); `omi_setup.py migrate` moves them.
 
+## Parallel test commands (`verify`)
+
+`setup` proposes each stack's parallel runner, so the gate's verify finishes in
+minutes. Tests must then be independent (`execute` rule).
+
+| Stack | Command | Parallel by |
+|---|---|---|
+| `python` | `python3 -m pytest -n 10 --dist worksteal -q -p no:cacheprovider` | pytest-xdist per test; needs `pytest` and `pytest-xdist>=3.2` installed |
+| `go` | `go test ./...` | packages in parallel; add `t.Parallel()` inside tests |
+| `dotnet` | `dotnet test` | xUnit runs in parallel by default; MSTest needs `[assembly: Parallelize]` |
+| Node (`react`, `nextjs`) | `node --test` / Jest / Vitest | test files in parallel (the default of each runner) |
+
+A test that must run alone: with xdist, put it in a group and run with
+`--dist loadgroup` (`@pytest.mark.xdist_group("name")`); with xUnit, put it in a
+`[Collection("name")]`. Mark it, do not retry it until it passes.
+
 ## Layout (`layout`) and naming (`naming`)
 
 Paths are relative to the app. `tests/`, `test/` and `e2e/` may hold anything but are

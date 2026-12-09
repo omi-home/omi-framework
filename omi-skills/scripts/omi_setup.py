@@ -38,7 +38,8 @@ DB_PATTERNS = {
     "mssql": re.compile(r"(?i)go-mssqldb|pyodbc|pymssql|\bmssql\b|Microsoft\.Data\.SqlClient|EntityFrameworkCore\.SqlServer"),
 }
 # Run inside the app folder; SessionStart prefixes `cd <app> && `.
-TEST_COMMANDS = {"go": "go test ./...", "python": "pytest", "dotnet": "dotnet test"}
+TEST_COMMANDS = {"go": "go test ./...", "python": "python3 -m pytest -n 10 --dist worksteal -q -p no:cacheprovider",
+                 "dotnet": "dotnet test"}
 STATE_FILES = ("state.json", "stop-guard", "baseline.json")
 
 
@@ -226,6 +227,8 @@ def detect(root: Path) -> dict:
             continue
         if has_tests:
             a["verify"] = [TEST_COMMANDS.get(a["stack"], "npm test")]
+            if a["stack"] == "python":
+                notes.append(f"{a['path']}: verify uses pytest-xdist: install pytest and pytest-xdist>=3.2")
         else:
             notes.append(f"{a['path']}: no tests found, no verify command")
     if not apps:

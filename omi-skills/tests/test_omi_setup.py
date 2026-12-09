@@ -168,8 +168,15 @@ class Detect(unittest.TestCase):
         self.assertEqual(result["config"]["apps"], [
             {"path": "my web", "stack": "react", "verify": ["npm test"]},
             {"path": "svc", "stack": "python", "database": "postgres", "migrations": "migrations/versions",
-             "verify": ["pytest"]},
+             "verify": ["python3 -m pytest -n 10 --dist worksteal -q -p no:cacheprovider"]},
         ])
+
+    def test_python_verify_notes_xdist(self):
+        # Catches: a proposed parallel verify the user cannot run because pytest-xdist is missing.
+        root = make_project(self.tmp, None, {"svc/pyproject.toml": "", "svc/test_a.py": ""})
+        notes = omi_setup.detect(root)["notes"]
+        self.assertTrue(any("svc: verify uses pytest-xdist: install pytest and pytest-xdist>=3.2" in n
+                            for n in notes), notes)
 
     def test_backend_and_web_in_one_folder_is_noted(self):
         # Catches: a react app silently dropped when it shares a folder with a backend.
