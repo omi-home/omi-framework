@@ -53,6 +53,35 @@ def _str_list(data: dict, key: str, where: str) -> list[str]:
     return value
 
 
+def _verify_list(data: dict, key: str, where: str) -> list[str]:
+    """The command strings of `key`. An entry is a command (runs at every gate) or
+    {"run": cmd, "paths": [...]}: omi-squad reads the paths, omi-check only checks them here."""
+    value = data.get(key, [])
+    if not isinstance(value, list):
+        raise ConfigError(f"{where}: '{key}' must be a list of strings")
+    commands = []
+    for n, entry in enumerate(value, 1):
+        at = f"{where}: '{key}' entry {n}"
+        if isinstance(entry, str):
+            commands.append(entry)
+            continue
+        if not isinstance(entry, dict):
+            raise ConfigError(f"{at} must be a string or an object")
+        run = entry.get("run")
+        if not isinstance(run, str) or not run.strip():
+            raise ConfigError(f"{at} needs a non-empty 'run'")
+        if "paths" in entry:
+            paths = entry["paths"]
+            if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+                raise ConfigError(f"{at}: 'paths' must be a list of non-empty strings")
+            for p in paths:
+                norm = p.removeprefix("./")
+                if norm.startswith("/") or ".." in norm.rstrip("/").split("/"):
+                    raise ConfigError(f"{at}: path '{p}' must be relative without '..'")
+        commands.append(run)
+    return commands
+
+
 def _app(root: Path, i: int, raw, prefix: str) -> App:
     where = f"{prefix}apps[{i}]"
     if not isinstance(raw, dict):
@@ -76,7 +105,7 @@ def _app(root: Path, i: int, raw, prefix: str) -> App:
         migrations = "*/tables"
     else:
         migrations = raw.get("migrations") or DEFAULT_MIGRATIONS.get(stack)
-    return App(path, stack, database, migrations, _str_list(raw, "verify", where))
+    return App(path, stack, database, migrations, _verify_list(raw, "verify", where))
 
 
 def _read_json(file: Path, name: str):
@@ -141,7 +170,7 @@ def load_config(root: Path) -> Config | None:
     return Config(
         root=root,
         apps=[_app(root, i, a, prefix) for i, a in enumerate(apps)],
-        verify=_str_list(data, "verify", top),
+        verify=_verify_list(data, "verify", top),
         ignore=_str_list(data, "ignore", top),
         mode=mode,
         source=source,

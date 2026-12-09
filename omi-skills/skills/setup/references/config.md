@@ -11,7 +11,7 @@ keep their own sections in the same file; omi-skills reads and writes only `skil
   "skills": {
     "apps": [
       {"path": "api", "stack": "go", "database": "postgres", "migrations": "migrations",
-       "verify": ["go test ./..."]},
+       "verify": ["go test ./...", {"run": "go test ./legacy/...", "paths": ["legacy"]}]},
       {"path": "web", "stack": "nextjs", "verify": ["npm test"]},
       {"path": "database/shop_db", "stack": "database", "database": "postgres"}
     ],
@@ -30,7 +30,7 @@ keep their own sections in the same file; omi-skills reads and writes only `skil
 | `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |
 | `apps[].migrations` | Backends only. Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. |
-| `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. |
+| `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. An entry may be `{"run": "<cmd>", "paths": [...]}`: paths are relative to the app; the squad gate runs it only when a changed file is under one of them; omitted = always. |
 | `verify` | Commands run from the project root (a root `make test`). Shown to Claude in the always-on conventions. |
 | `ignore` | Globs relative to the project root that omi-check skips (generated code, legacy folders). |
 | `mode` | `block` (default): the Stop hook blocks a turn with new violations. `warn`: report only. |
