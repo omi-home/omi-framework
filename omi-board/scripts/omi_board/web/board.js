@@ -120,6 +120,16 @@ export function money(usd) {
   return `$${(usd || 0).toFixed(2)}`;
 }
 
+// Grid columns of the flow: step i sits in column 2i+1, the link before step i in 2i (explicit, so the rework arc can share the row).
+export function stepColumns(n) {
+  const steps = [], links = [];
+  for (let i = 0; i < n; i++) {
+    steps.push(2 * i + 1);
+    if (i) links.push(2 * i);
+  }
+  return { steps, links };
+}
+
 export function flowSteps(item, nowMs) {
   const cur = stepIndex(item);
   const trail = item.trail || {};
