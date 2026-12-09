@@ -217,7 +217,7 @@ def _cmd_gate(args, root):
     if ok and stuck:
         return _run_out(args, pipeline.run, sq, board, [args.key], start="review")
     restore()
-    synced = pipeline._finish(sq, board, [])   # like run/merge: sync and stop the slots when nothing is active
+    synced = pipeline._finish(sq, board, [])   # like run/merge: sync and stop the containers when nothing is active
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]
     return ({"key": args.key, "ok": ok, "detail": text, "stops": [vars(s) for s in synced]},
             "\n".join([f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), *lines]),
