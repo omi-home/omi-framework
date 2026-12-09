@@ -86,7 +86,7 @@ def _stage(item: dict) -> str:
 
 def status_text(data: dict) -> str:
     width = max([8] + [len(_stage(i)) for i in data["items"]])
-    lines = [f"{i['key']:<10} {i['status']:<12} {_stage(i):<{width}} {i['assignee'] or '-':<6} "
+    lines = [f"{i['key']:<10} {i['status']:<12} {_stage(i):<{width}} {i['assignee'] or '-':<8} "
              f"try {i['attempts']}  in {i['input_tokens']} out {i['output_tokens']}  ${i['cost_usd']}"
              + ("  skills " + " ".join(f"{name.removeprefix('omi-skills:')}×{count}"
                                        for name, count in i["skills"].items()) if i["skills"] else "")
