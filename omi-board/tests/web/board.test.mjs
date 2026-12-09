@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -41,10 +41,10 @@ test("filterItems with a view filter", () => {
 
 test("agentRows", () => {
   const items = [
-    it("A", { status: "in_review", stage: "review", agents: { engineer: null, review: { slot: "rev-1", model: "opus", effort: "high", outcome: "running" } } }),
+    it("A", { status: "in_review", stage: "review", agents: { engineer: null, review: { slot: "reviewer", model: "opus", effort: "high", outcome: "running" } } }),
     it("B", { stage: "ready" }), it("C", { status: "blocked", stage: "gate" }),
   ];
-  assert.deepEqual(agentRows(items), [{ agent: "rev-1", key: "A", stage: "review", model: "Opus · high" }]);
+  assert.deepEqual(agentRows(items), [{ agent: "reviewer", key: "A", stage: "review", model: "Opus · high" }]);
 });
 
 test("diffSnapshots", () => {
@@ -69,25 +69,25 @@ test("flowSteps in review", () => {
     status: "in_review", stage: "review", reworks: { gate: 1 },
     trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z" },
     agents: {
-      engineer: { slot: "eng-2", model: "sonnet", effort: "medium", outcome: "ok" },
-      review: { slot: "rev-1", model: "opus", effort: "high", outcome: "running" },
+      engineer: { slot: "engineer", model: "sonnet", effort: "medium", outcome: "ok" },
+      review: { slot: "reviewer", model: "opus", effort: "high", outcome: "running" },
     },
   });
   const s = flowSteps(item, Date.parse("2026-12-05T10:20:00Z"));
   assert.deepEqual(s.map((x) => x.state), ["done", "done", "done", "now", "todo", "todo"]);
-  assert.equal(s[3].agent, "rev-1");
+  assert.equal(s[3].agent, "reviewer");
   assert.equal(s[3].model, "Opus · high");
   assert.equal(s[2].model, "script");
   assert.equal(s[2].sentBack, 1);
   assert.equal(s[1].duration, "10m");
-  assert.equal(s[1].agent, "eng-2");
+  assert.equal(s[1].agent, "engineer");
   assert.equal(s[3].interrupted, undefined);
 });
 
 test("flowSteps blocked and interrupted", () => {
   const b = flowSteps(it("A", { status: "blocked", stage: null }), 0);
   assert.equal(b[1].state, "fail");
-  const i = flowSteps(it("B", { stage: "ready", agents: { engineer: { slot: "eng-1", model: "sonnet", effort: "low", outcome: "running" }, review: null } }), 0);
+  const i = flowSteps(it("B", { stage: "ready", agents: { engineer: { slot: "engineer", model: "sonnet", effort: "low", outcome: "running" }, review: null } }), 0);
   assert.equal(i[1].interrupted, true);
 });
 
@@ -158,4 +158,18 @@ test("exactKey", () => {
   assert.equal(exactKey(items, " omi-68 "), "OMI-68");
   assert.equal(exactKey(items, "OMI-6"), null);
   assert.equal(exactKey(items, ""), null);
+});
+
+test("stripChips: one chip per row, in row order; one idle chip when empty", () => {
+  const rows = [
+    { agent: "engineer", key: "OMI-1", stage: "running", model: "Sonnet 5.5 · medium" },
+    { agent: "gate", key: "OMI-3", stage: "gate", model: "script" },
+    { agent: "engineer", key: "OMI-2", stage: "running", model: "Sonnet 5.5 · medium" },
+  ];
+  const chips = stripChips(rows);
+  assert.equal(chips.length, 3);
+  assert.deepEqual(chips.map((c) => c.row?.key), ["OMI-1", "OMI-3", "OMI-2"]);
+  assert.deepEqual(chips.map((c) => c.agent), ["engineer", "gate", "engineer"]);
+  assert.equal(chips.some((c) => c.agent === "eng-1" || c.agent === "rev-1"), false);
+  assert.deepEqual(stripChips([]), [{ agent: null, row: null }]);
 });

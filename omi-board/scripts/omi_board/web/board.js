@@ -107,6 +107,11 @@ export function agentRows(items) {
   return rows.sort((a, b) => (a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : 0));
 }
 
+// The strip's chips: one per running row, in row order; a single idle chip (no agent) when nothing runs.
+export function stripChips(rows) {
+  return rows.length ? rows.map((row) => ({ agent: row.agent, row })) : [{ agent: null, row: null }];
+}
+
 export function elapsed(sinceIso, nowMs) {
   if (!sinceIso) return "";
   const s = Math.max(0, Math.floor((nowMs - Date.parse(sinceIso)) / 1000));

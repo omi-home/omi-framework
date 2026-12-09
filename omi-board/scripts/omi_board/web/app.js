@@ -1,7 +1,7 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import { render as markdown } from "./markdown.js";
 import {
-  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps,
+  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips,
   isWaiting, modelLabel, money, pipelineItems, reworkSummary, stepColumns, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
@@ -202,12 +202,9 @@ function renderStrip() {
   }).join("");
   const waiting = tasks.filter(isWaiting).map((x) => `<span class="chip"><b class="mono">${esc(x.key)}</b> ${pill(x)}</span>`).join("");
   const rows = agentRows(tasks);
-  const slots = [...new Set(["eng-1", "eng-2", "rev-1", "gate", ...rows.map((r) => r.agent)])];
-  const agents = slots.map((a) => {
-    const r = rows.find((x) => x.agent === a);
-    return r ? `<span class="chip"><span class="chip-slot">${esc(a)}</span> <b class="mono">${esc(r.key)}</b> <span class="faint">· ${esc(r.model)}</span></span>`
-      : `<span class="chip faint">${esc(a)} idle</span>`;
-  }).join("");
+  const agents = stripChips(rows).map(({ agent, row }) => row
+    ? `<span class="chip"><span class="chip-slot">${esc(agent)}</span> <b class="mono">${esc(row.key)}</b> <span class="faint">· ${esc(row.model)}</span></span>`
+    : '<span class="chip faint">idle</span>').join("");
   const q = snap.queue.map((e) => e.key);
   const t = snap.totals;
   const pct = tasks.length ? (100 * counts.done) / tasks.length : 0;
