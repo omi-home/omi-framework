@@ -9,6 +9,8 @@ from . import docker
 from .board import Board
 from .config import Squad, SquadError, repo_of
 
+TASK_KINDS = ("task", "bug", "chore")   # the kinds that run as tasks; any other item (feature) keeps its group
+
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
@@ -121,7 +123,7 @@ def next_tasks(sq: Squad, board: Board) -> list[dict]:
     held = {(lock["repo"] or "", lock["path"]): lock["key"] for lock in board.call("locks")}
     found = []
     for item in items:
-        if item["kind"] == "feature" or item["stage"] != "ready":
+        if item["kind"] not in TASK_KINDS or item["stage"] != "ready":
             continue
         if any(status.get(dep) != "done" for dep in item["depends_on"]):
             continue

@@ -716,6 +716,15 @@ class PlanReview(PipelineBase):
         self.assertNotIn("OMI-2", self.fake.stop_keeps[-1])
         self.assertIn(reviewer, self.fake.docker.running)
 
+    def test_finish_ignores_a_plan_level_item_at_an_active_stage(self):
+        # Catches: a change (plan-level, not a task) at an active stage counted as a running task, so _finish
+        # never syncs the repos or stops the containers.
+        key = self.board.call("add", "change", "Reshape", "--repo", "sandbox/api")["key"]
+        self.board.move_stage(key, "gate")
+        pipeline._finish(self.sq, self.board, [])
+        self.assertEqual(len(self.fake.stop_alls), 1)
+        self.assertIn(key, self.fake.stop_keeps[-1])
+
     def test_finish_keeps_release_group(self):
         # Catches: a finishing run stopping the release container while a release is still running.
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
