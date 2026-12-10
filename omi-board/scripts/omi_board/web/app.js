@@ -37,8 +37,7 @@ const STEP_ICON = {
 };
 // Kinds in display order with their tags (titles are stored without one). Containers group work; leaves are worked.
 const KIND_TAG = { epic: "Epic", feature: "FR", nfr: "NFR", change: "CR", task: "Task", bug: "Bug", chore: "Chore" };
-const CONTAINER = new Set(["epic", "feature", "nfr", "change"]);
-const isLeaf = (x) => !CONTAINER.has(x.kind);
+export const isLeaf = (x) => TASK_KINDS.includes(x.kind);
 const STATUS_LABEL = { todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done", blocked: "Blocked" };
 const STATUS_VAR = { todo: "todo", in_progress: "progress", in_review: "review", done: "done", blocked: "blocked" };
 const STAGE_STATUS = { ready: "todo", running: "in_progress", fixing: "in_progress", gate: "in_review", review: "in_review", merging: "in_review", done: "done" };
@@ -381,7 +380,7 @@ function renderHierarchy(items) {
 }
 function renderKanban(items) {
   const byKey = new Map(snap.items.map((x) => [x.key, x]));
-  const cols = columns(items.filter(isLeaf));
+  const cols = columns(items);
   const card = (c) => {
     const active = ACTIVE_STAGES.includes(c.stage), parent = byKey.get(c.parent);
     const color = { in_progress: "var(--st-progress)", in_review: "var(--st-review)" }[c.status] || "var(--accent)";
@@ -510,7 +509,7 @@ async function refreshPanel() {
     return;
   }
   if (openKey !== key) return;
-  const feat = CONTAINER.has(d.kind);
+  const feat = !isLeaf(d);
   const item = snap?.items.find((x) => x.key === key) || d;
   const kv = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   $("#panel").innerHTML = `
