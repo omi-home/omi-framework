@@ -1,3 +1,9 @@
+## 0.8.0 (2026-12-10)
+
+### Features
+
+- init refuses a plan whose Files miss a test
+
 ## 0.7.1 (2026-12-10)
 
 ### Other
