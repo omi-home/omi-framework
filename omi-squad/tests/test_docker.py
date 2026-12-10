@@ -454,6 +454,17 @@ class TaskContainers(unittest.TestCase):
             docker.stop_all(self.sq)
         self.assertEqual(empty.named("stop"), [])
 
+    def test_stop_all_keeps_owners(self):
+        ps = "omi-7-ws-engineer-x OMI-7\nomi-3-ws-reviewer-y OMI-3\n"
+        fake = FakeDocker({("docker", "ps"): (0, ps)})
+        with mock.patch.object(docker, "run", fake):
+            docker.stop_all(self.sq, keep={"OMI-3"})
+        self.assertEqual(fake.named("stop"), [["docker", "stop", "omi-7-ws-engineer-x"]])
+        fake = FakeDocker({("docker", "ps"): (0, ps)})
+        with mock.patch.object(docker, "run", fake):
+            docker.stop_all(self.sq)
+        self.assertEqual(fake.named("stop"), [["docker", "stop", "omi-7-ws-engineer-x", "omi-3-ws-reviewer-y"]])
+
     def test_remove_group_only_that_task(self):
         fake = FakeDocker({("docker", "ps"): (0, "omi-104-ws-gate\nomi-104-ws-engineer-x\n")})
         with mock.patch.object(docker, "run", fake):

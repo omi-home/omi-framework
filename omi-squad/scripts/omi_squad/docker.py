@@ -298,8 +298,11 @@ def stop(sq: Squad, name: str) -> None:
     run(["docker", "stop", name], check=False)
 
 
-def stop_all(sq: Squad) -> None:
-    names = _containers(sq, all_=False)
+def stop_all(sq: Squad, keep: set[str] = frozenset()) -> None:
+    """Stop the running containers of the workspace, except those whose `omi.task` owner is in `keep`."""
+    rows = _lines(run(["docker", "ps", "--filter", f"label={_label(sq)}",
+                       "--format", '{{.Names}} {{.Label "omi.task"}}']))
+    names = [row.partition(" ")[0] for row in rows if row.partition(" ")[2] not in keep]
     if names:
         run(["docker", "stop", *names], check=False)
 

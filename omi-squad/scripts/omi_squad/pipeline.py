@@ -517,7 +517,8 @@ def merge_queued(sq: Squad, board: Board) -> list[Stop]:
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
     """When nothing runs any more: sync every host repo, then stop every container (groups and volumes stay: a
     waiting task resumes in them, a merged one already removed its own)."""
-    tasks = [i for i in board.call("list") if i["kind"] != "feature"]
+    items = board.call("list")
+    tasks = [i for i in items if i["kind"] != "feature"]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
     if not any(i["stage"] in ACTIVE and i not in waiting for i in tasks):
         for repo in hub.repos(sq):
@@ -525,7 +526,8 @@ def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
                 hub.sync(sq, repo)
             except SquadError as exc:
                 result.append(Stop(repo, "sync", str(exc)))
-        docker.stop_all(sq)
+        # A plan-level item's group still running is a review-plan in progress (it removes its group when done).
+        docker.stop_all(sq, keep={i["key"] for i in items if i["kind"] not in ("task", "bug", "chore")})
     return result
 
 

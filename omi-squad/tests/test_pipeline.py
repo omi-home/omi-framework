@@ -705,6 +705,17 @@ class HighRisk(PipelineBase):
 
 
 class PlanReview(PipelineBase):
+    def test_finish_keeps_review_plan_group(self):
+        # Catches: a finishing run stopping the review-plan container of a plan-level item while its review runs.
+        # The fixture's feature item is OMI-1 (the packet names OMI-3; the fixture has no OMI-3 feature).
+        reviewer = f"omi-1-ws-reviewer-{self.sq.label}"
+        self.fake.docker.running.add(reviewer)
+        self.fake.docker.labels[reviewer] = {f"omi.squad={self.sq.label}", "omi.task=OMI-1"}
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertIn("OMI-1", self.fake.stop_keeps[-1])
+        self.assertNotIn("OMI-2", self.fake.stop_keeps[-1])
+        self.assertIn(reviewer, self.fake.docker.running)
+
     def test_review_plan_diff_since_init(self):
         # Spec 6.7 step 7: one quick review of the whole plan's diff against develop at the start.
         start = runs.load_state(self.sq.root, "OMI-1")["base_sha"]

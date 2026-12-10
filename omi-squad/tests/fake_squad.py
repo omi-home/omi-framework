@@ -15,6 +15,7 @@ from helpers import PLUGIN, git, make_repo, make_root
 from omi_squad import config, docker, hub
 from omi_squad.board import Board
 
+REAL_STOP_ALL = docker.stop_all   # the real one runs on the fake host
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 JOBS = PLUGIN / "scripts" / "jobs"
@@ -72,7 +73,8 @@ class FakeHost:
         if verb == "ps":
             wanted = {rest[i + 1].removeprefix("label=") for i, a in enumerate(rest) if a == "--filter"}
             names = self.running | (self.stopped if "-a" in rest else set())
-            out = "\n".join(sorted(n for n in names if not wanted - self.labels.get(n, wanted)))
+            shown = sorted(n for n in names if not wanted - self.labels.get(n, wanted))
+            out = "\n".join(self._row(n, rest) for n in shown)
         elif verb == "run" and "--name" in rest:
             name = rest[rest.index("--name") + 1]
             self.running.add(name)
@@ -88,6 +90,13 @@ class FakeHost:
             self.running.difference_update(rest)
             self.stopped.difference_update(rest)
         return subprocess.CompletedProcess(argv, 0, out, "")
+
+    def _row(self, name, rest):
+        """`--format` naming `omi.task` gets the owner after the name; any other format gets the name."""
+        if "--format" not in rest or "omi.task" not in rest[rest.index("--format") + 1]:
+            return name
+        owners = [label.partition("=")[2] for label in self.labels.get(name, ()) if label.startswith("omi.task=")]
+        return f"{name} {owners[0]}" if owners else name
 
     def named(self, verb):
         return [c for c in self.calls if c[1] == verb]
@@ -119,7 +128,7 @@ class FakeSquad:
             self.board.call("squad-config", "set", re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower(), value)
         self.sq = config.load(self.root)
         self.calls = []          # (slot, argv) of every exec_, container paths
-        self.ups, self.stop_alls = [], []
+        self.ups, self.stop_alls, self.stop_keeps = [], [], []
         self.docker = FakeHost()
         self.agent = self.agent_writes({"a.go": "package a // done\n"})
         self.reviewer = self.reviewer_writes("No findings.")
@@ -131,13 +140,18 @@ class FakeSquad:
         for name, value in (("exec_", self.exec_), ("write_file", self.write_file), ("ensure_daemon", lambda: None),
                             ("run", self.docker), ("image_name", lambda sq, *versions: "omi-agent-fake:0"),
                             ("ensure_image", lambda sq, harness=None: self.ups.append(1) or "omi-agent-fake:0"),
-                            ("stop_all", lambda sq, real=docker.stop_all: self.stop_alls.append(1) or real(sq))):
+                            ("stop_all", self.stop_all)):
             self._stack.enter_context(mock.patch.object(docker, name, value))
         hub.init(self.sq, self.board, "docs/plans/p.md")
         return self
 
     def __exit__(self, *exc):
         self._stack.close()
+
+    def stop_all(self, sq, keep=frozenset()):
+        self.stop_alls.append(1)
+        self.stop_keeps.append(set(keep))
+        return REAL_STOP_ALL(sq, keep)
 
     # ---- path mapping ----
     def cname(self, stem: str) -> str:
