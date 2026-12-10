@@ -321,4 +321,5 @@ test("wizStep3Requests sends the models, then enables a connection created off",
     ["PUT", "/api/settings/account/my%20sub", { enabled: true }]]);
   assert.deepEqual(wizStep3Requests("s", ["a"], ["a"], true), []);
   assert.deepEqual(wizStep3Requests("s", ["a"], ["a"], false), [["PUT", "/api/settings/account/s", { enabled: true }]]);
+  assert.deepEqual(wizStep3Requests("s", [], [], false), []);
 });

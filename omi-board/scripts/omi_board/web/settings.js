@@ -564,7 +564,7 @@ export function wizStep3Requests(name, keep, have, enabled) {
   const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
   const base = `/api/settings/account/${encodeURIComponent(name)}`, out = [];
   if (add.length || remove.length) out.push(["PUT", `${base}/models`, { add, remove }]);
-  if (!enabled) out.push(["PUT", base, { enabled: true }]);
+  if (!enabled && keep.length) out.push(["PUT", base, { enabled: true }]);
   return out;
 }
 function openWizard(provider) {
