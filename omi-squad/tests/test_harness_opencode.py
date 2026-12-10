@@ -1,0 +1,64 @@
+"""OpenCode adapter: argv it builds, its config files, and how it reads (or survives) the JSON event stream."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import helpers  # noqa: F401  (puts scripts/ on sys.path)
+from harness import opencode
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "opencode-ok.jsonl"
+
+
+class OpenCode(unittest.TestCase):
+    def test_parse_fixture(self):
+        r = opencode.parse_result(FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual((r["session_id"], r["ok"], r["input_tokens"], r["output_tokens"], r["cache_read_tokens"],
+                          r["turns"]), ("ses_abc", True, 2700, 73, 1200, 2))
+        self.assertIsNone(r["cost_usd"])
+        self.assertEqual(r["skills"], {"lean": 1})
+
+    def test_parse_no_json(self):
+        r = opencode.parse_result("boom\n")
+        self.assertFalse(r["ok"])
+        self.assertIn("boom", r["error"])
+
+    def test_parse_error_finish(self):
+        r = opencode.parse_result('{"type": "step_finish", "sessionID": "s", "part": {"reason": "error"}}\n')
+        self.assertFalse(r["ok"])
+
+    def test_session_gone(self):
+        self.assertTrue(opencode.session_gone("Error: session not found\n", ""))
+        self.assertFalse(opencode.session_gone(FIXTURE.read_text(encoding="utf-8"), ""))
+
+    def test_cmds(self):
+        self.assertEqual(opencode.build_cmd("/runs/K/task.md", "engineer", "vendor/m1", "high")[:6],
+                         ["opencode", "run", "--format", "json", "-m", "omi/vendor/m1"])
+        self.assertIn("--session", opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer"))
+
+    def test_env_and_files(self):
+        acc = {"kind": "api", "protocol": "openai-chat", "base_url": "https://gw.example/v1"}
+        env = opencode.env_for(acc, "sk-1", "reviewer")
+        self.assertEqual(env["OPENCODE_API_KEY"], "sk-1")
+        self.assertEqual(env["XDG_CONFIG_HOME"], "/opt/omi/opencode/reviewer")
+        files = opencode.files_for("reviewer", acc, "rules", "m1")
+        cfg = json.loads(files["/opt/omi/opencode/reviewer/opencode/opencode.json"])
+        self.assertEqual(cfg["provider"]["omi"]["options"],
+                         {"baseURL": "https://gw.example/v1", "apiKey": "{env:OPENCODE_API_KEY}"})
+        self.assertEqual(cfg["model"], "omi/m1")
+        self.assertEqual(files["/opt/omi/opencode/reviewer/opencode/AGENTS.md"], "rules")
+        self.assertNotIn("sk-1", json.dumps(files))
+        with self.assertRaisesRegex(ValueError, "opencode cannot use protocol"):
+            opencode.env_for({**acc, "protocol": "anthropic-messages"}, "k", "engineer")
+
+    def test_pack_skills(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            role_dir, dest = Path(tmp) / "role", Path(tmp) / "dest"
+            (role_dir / "skills" / "lean").mkdir(parents=True)
+            (role_dir / "skills" / "lean" / "SKILL.md").write_text("x", encoding="utf-8")
+            opencode.pack_skills(role_dir, "engineer", dest)
+            self.assertEqual((dest / "omi/opencode/engineer/opencode/skills/lean/SKILL.md").read_text(), "x")
+
+
+if __name__ == "__main__":
+    unittest.main()

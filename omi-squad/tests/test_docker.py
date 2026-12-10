@@ -145,6 +145,15 @@ class Docker(unittest.TestCase):
         self.assertRegex(docker.image_name(self.sq, "0.5.0", "0.1.0", "other"),
                          r"^omi-agent-go-postgres-other:[0-9a-f]{12}$")
 
+    def test_opencode_image(self):
+        # Catches: OpenCode's install missing from its image, or leaking into the Claude Code one.
+        self.assertRegex(docker.image_name(self.sq, "0.5.0", "0.1.0", "opencode").split(":")[0], r"-opencode$")
+        text = docker.dockerfile(["go"], "opencode")
+        self.assertIn("opencode-ai@${OPENCODE_VERSION}", text)
+        self.assertIn("OPENCODE_VERSION=1.19.6", text)
+        self.assertLess(text.index("OPENCODE_VERSION=1.19.6"), text.rindex("USER node"))
+        self.assertNotIn("opencode", docker.dockerfile(["go"]))
+
     def test_build_context_packs_every_harness(self):
         other = other_harness(self)
         with self._fake_jobs():

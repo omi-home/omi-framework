@@ -2,9 +2,9 @@
 `adapter(name)`; every adapter module has the same interface (see claudecode)."""
 from omi_squad.config import ConfigError
 
-from . import claudecode
+from . import claudecode, opencode
 
-ADAPTERS = {"claudecode": claudecode}
+ADAPTERS = {"claudecode": claudecode, "opencode": opencode}
 
 
 def adapter(name: str | None):

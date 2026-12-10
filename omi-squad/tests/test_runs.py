@@ -405,6 +405,24 @@ class Runs(unittest.TestCase):
         other.resume_cmd.assert_not_called()
         self.assertEqual(runs.last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
 
+    def test_engineer_on_opencode(self):
+        # Catches: an OpenCode pick run with Claude Code's argv, stdin, env or files.
+        self.add_account("gw", "sk-gw", "--kind", "api", "--protocol", "openai-chat", "--base-url", "https://gw/v1")
+        self.board.call("squad-config", "account", "models", "gw", "--add", "m1")
+        self.board.call("squad-config", "profile", "add", "engineer-oc", "--role", "engineer", "--model", "m1",
+                        "--effort", "medium", "--account", "gw", "--harness", "opencode")
+        self.sq = config.load(self.sq.root)
+        written = []
+        with mock.patch.object(docker, "write_file", lambda sq, name, path, text: written.append(path)):
+            outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer-oc", None, None)
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        argv, env = [(a, e) for a, e in self.envs if a[0] == "opencode"][-1]
+        self.assertNotIn("-i", argv)
+        self.assertIn("OPENCODE_API_KEY", env)
+        self.assertIn("/opt/omi/opencode/engineer/opencode/opencode.json", written)
+        row = self.board.call("agent-run", "list", "OMI-2")["runs"][0]
+        self.assertEqual((row["harness"], row["input_tokens"]), ("opencode", 2700))
+
     def test_old_session_without_harness_not_resumed_on_other_harness(self):
         # Catches: a session from a run file older than the adapter split (no harness: Claude Code's) resumed by
         # another harness.

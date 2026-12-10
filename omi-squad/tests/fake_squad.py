@@ -176,6 +176,9 @@ class FakeSquad:
         if argv[0] == "claude":
             agent = self.reviewer if "/opt/omi/reviewer" in argv else self.agent
             return subprocess.CompletedProcess(argv, 0, agent(slot, list(argv), cwd), "")
+        if argv[0] == "opencode":
+            self.agent(slot, list(argv), cwd)   # the scripted agent still writes its files; its stdout is the fixture
+            return subprocess.CompletedProcess(argv, 0, (FIXTURES / "opencode-ok.jsonl").read_text(encoding="utf-8"), "")
         if argv[0] in ("python3", "git"):
             mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
             result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True)
@@ -225,6 +228,9 @@ class FakeSquad:
 
     def harness_argvs(self, role="engineer"):
         return [argv for _, argv in self.calls if argv[0] == "claude" and f"/opt/omi/{role}" in argv]
+
+    def opencode_argvs(self):
+        return [argv for _, argv in self.calls if argv[0] == "opencode"]
 
     def push_to_develop(self, files, message="feat: elsewhere"):
         """Another change lands on hub develop (as if a task merged meanwhile)."""
