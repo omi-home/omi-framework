@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root, run_cli
-from omi_squad import config, hub, release
+from omi_squad import config, docker, hub, release
 from omi_squad.board import Board
 from omi_squad.config import SquadError
 
@@ -111,7 +111,7 @@ class Release(unittest.TestCase):
         self.assertEqual(git(self.origin, "rev-parse", "develop"), git(self.origin, "rev-parse", "main"))
         self.assertEqual({m["name"]: m["state"] for m in self.board.call("milestone", "list")}["v0.1.0"], "closed")
         self.assertFalse((self.root / ".omi" / "squad" / "release-sandbox--api.json").exists())
-        self.assertEqual(self.removed, ["release"] * 3)   # start, the refused finish, the finish
+        self.assertEqual(self.removed, ["release"] * 4)   # start (before and after), the refused finish, the finish
 
     def test_start_refused_while_an_item_waits_for_main(self):
         # Catches: a release cut while an item stopped at findings still waits for main (it left stage review).
@@ -128,13 +128,13 @@ class Release(unittest.TestCase):
             with self.assertRaises(SquadError):
                 release.start(self.sq, self.board, "sandbox/api")
         self.suite.start()
-        self.assertEqual(self.removed, ["release"])
+        self.assertEqual(self.removed, ["release"] * 2)   # start (before and after)
 
     def test_slots_stopped_on_error(self):
         with mock.patch.object(release, "run_gh", side_effect=SquadError("boom")):
             with self.assertRaises(SquadError):
                 release.start(self.sq, self.board, "sandbox/api")
-        self.assertEqual(self.removed, ["release"])
+        self.assertEqual(self.removed, ["release"] * 2)   # start (before and after)
 
     def test_package_json_bumped(self):
         (self.host / "package.json").write_text('{\n  "name": "api",\n  "version": "0.0.0"\n}\n', encoding="utf-8")
@@ -326,6 +326,17 @@ class ReleaseGroup(unittest.TestCase):
         self.assertEqual(rms, [["docker", "rm", "-f", self.fake.cname("release-ws-gate")]])
         self.assertTrue(any("label=omi.task=release" in c for c in self.fake.docker.named("ps")))
         self.assertEqual(self.fake.docker.running, set())
+
+    def test_start_clears_a_stale_release_group_first(self):
+        # Catches: a release killed before its finally leaving its gate container, or its volume, to the next release.
+        self.fake.verify_plan.write_text("1")   # the suite fails: start stops before any push
+        with self.assertRaises(SquadError):
+            release.start(self.fake.sq, self.fake.board, "sandbox/api")
+        calls = self.fake.docker.calls
+        volume = ["docker", "volume", "rm", docker._work_volume(self.fake.sq, "release")]
+        first_clear = calls.index(volume)
+        first_gate = next(i for i, c in enumerate(calls) if c[1] == "run" and "--name" in c)
+        self.assertLess(first_clear, first_gate)
 
     def test_full_suite_uses_owner_group(self):
         # Catches: review-plan's suite sharing the release group and being killed by (or killing) a release.

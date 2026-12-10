@@ -218,6 +218,7 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
     hub.sync(sq, repo)
     if run_git(host, "branch", "--show-current") != base:
         raise SquadError(f"{repo}: check out '{base}' first")
+    docker.remove_group(sq, "release")   # a stale group of a release killed before its finally goes first
     units = _plugins(host)
     if units is not None:
         return _start_plugins(sq, board, repo, units)

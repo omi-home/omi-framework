@@ -51,7 +51,7 @@ def _cmd_clean(args, root):
     """A task waiting for main with a stored session keeps the session volumes; --all removes them anyway and
     clears those sessions, so the task's next fix or review starts fresh instead of resuming a lost one."""
     sq, board = config.load(root), Board(root)
-    holders = [i["key"] for i in board.call("list") if i["kind"] != "feature" and pipeline._waits_for_main(sq, i)
+    holders = [i["key"] for i in board.call("list") if i["kind"] in pipeline.TASK_KINDS and pipeline._waits_for_main(sq, i)
                and any(runs.load_state(root, i["key"])[f"{r}_session"] for r in ("engineer", "reviewer"))]
     if args.all:   # before the volumes go: a stopped clean never leaves a session id that points nowhere
         for key in holders:

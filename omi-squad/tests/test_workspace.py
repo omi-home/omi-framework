@@ -90,6 +90,22 @@ class Status(unittest.TestCase):
         self.assertIsNone(data["docker"])
         self.assertEqual(data["kept"], [])
 
+    def test_status_counts_only_task_kinds(self):
+        # Catches: epic, nfr and change items with a stage counted as tasks (not the one list pipeline uses).
+        board, sq = self.fake.board, self.fake.sq
+        task = board.call("add", "task", "T", "--repo", "sandbox/api")["key"]
+        board.move_stage(task, "running")
+        others = []
+        for kind in ("epic", "nfr", "change"):
+            key = board.call("add", kind, kind.title(), "--repo", "sandbox/api")["key"]
+            board.move_stage(key, "running")
+            others.append(key)
+        with mock.patch.object(docker, "ensure_daemon", side_effect=InfraError(docker.DAEMON_DOWN)):
+            data = workspace.status(sq, board)
+        keys = {i["key"] for i in data["items"]}
+        self.assertIn(task, keys)
+        self.assertFalse(keys & set(others), keys)
+
     def test_status_adds_up_skills_per_item(self):
         # Catches: skills summed outside status (a second agent-run list, spliced by line index: F-23).
         board, sq = self.fake.board, self.fake.sq
