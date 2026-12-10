@@ -92,7 +92,7 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
             continue   # an indented continuation of a bullet
         if in_files and bullet and bullet.group(1) == "Unaffected":
             if not re.search(r"\([^)]+\)", bullet.group(2)):
-                raise BoardError(f"Task {number}: Unaffected needs a reason in (...)")
+                raise BoardError(f"{plan_name}: Task {number}: Unaffected needs a reason in (...)")
             task["unaffected"].extend(p for p in _paths(bullet.group(2)) if p not in task["unaffected"])
             continue
         if in_files and bullet:
@@ -363,6 +363,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
     base_links = {("plan", plan_rel)} | ({("spec", spec)} if spec else set())
     record(feature, created, did | _sync_links(conn, feature, base_links, actor))
     result["feature"] = feature
+    result["repo"], result["tasks"] = repo, plan["tasks"]   # for the caller's files check; it removes them
 
     task_keys, wanted = {}, {}
     for task in plan["tasks"]:

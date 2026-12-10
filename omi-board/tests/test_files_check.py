@@ -53,6 +53,9 @@ class Uses(unittest.TestCase):
         self.assertTrue(files_check.uses("omi-board/tests/helpers.py", text, script))
         self.assertFalse(files_check.uses("omi-squad/tests/helpers.py", text, script))
 
+    def test_root_scripts_entry_matches_any_test(self):
+        self.assertTrue(files_check.uses("tests/test_run.py", 'RUN = "run.py"', "scripts/run.py"))
+
 
 class Check(unittest.TestCase):
     def test_check_reports_missing_and_respects_files_and_unaffected(self):
@@ -61,6 +64,15 @@ class Check(unittest.TestCase):
         self.assertEqual(found, [{"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS}])
         self.assertEqual(files_check.line(found[0]), "Task 1: omi-board/tests/test_c.py uses "
                          f"{ITEMS}: add it to Files or mark it Unaffected")
+
+    def test_tests_in_hidden_venv_and_node_modules_are_not_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            for rel in (".venv/lib/x/tests/test_v.py", "node_modules/y/tests/test_n.py"):
+                (repo / rel).parent.mkdir(parents=True)
+                (repo / rel).write_text("from omi_board import items\n", encoding="utf-8")
+            found = files_check.check(parse_plan(PLAN), repo)
+        self.assertEqual([f["test"] for f in found], ["omi-board/tests/test_c.py"])
 
     def test_create_paths_are_not_checked(self):
         plan = parse_plan(PLAN.replace("- Modify:", "- Create:"))

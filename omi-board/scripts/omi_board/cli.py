@@ -173,21 +173,11 @@ def _cmd_import_plan(args, conn, root):
             f"updated {', '.join(data['updated']) or '-'}")
     if data["missing"]:
         text += f"; in the board but not in the plan: Task {', Task '.join(map(str, data['missing']))}"
-    found = _files_findings(root, plan, args.repo, data["feature"], conn)
-    data["warnings"] = [files_check.line(f) for f in found]
+    repo, tasks = data.pop("repo"), data.pop("tasks")
+    data["warnings"] = [files_check.line(f) for f in files_check.check({"tasks": tasks}, root / repo)]
     for warning in data["warnings"]:
         text += f"\nwarning: {warning}"
     return data, text
-
-
-def _files_findings(root, plan, repo, feature, conn):
-    if repo is None:
-        row = conn.execute("SELECT repo_path FROM items WHERE key=?", (feature,)).fetchone()
-        repo = row[0] if row else None
-    if not repo:
-        return []
-    parsed = plan_import.parse_plan((plan if plan.is_absolute() else root / plan).read_text(encoding="utf-8"))
-    return files_check.check(parsed, root / repo)
 
 
 def _cmd_files_check(args, conn, root):

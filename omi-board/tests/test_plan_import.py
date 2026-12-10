@@ -246,7 +246,7 @@ class Unaffected(unittest.TestCase):
         self.assertEqual((task["files"], task["unaffected"]), ([("modify", "a/m.py")], ["a/t.py"]))
 
     def test_unaffected_needs_a_reason(self):
-        with self.assertRaisesRegex(BoardError, r"Task 1: Unaffected needs a reason in \(\.\.\.\)"):
+        with self.assertRaisesRegex(BoardError, r"plan: Task 1: Unaffected needs a reason in \(\.\.\.\)"):
             parse_plan(self.TASK.format(extra="- Unaffected: `a/t.py`"))
 
     def test_unaffected_in_fence_is_ignored(self):

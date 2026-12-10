@@ -1,10 +1,11 @@
 """Find tests that use a module a plan task modifies but that are neither in the task's Files nor marked Unaffected.
 Static scan with `re` only: no test is run."""
+import os
 import re
 from pathlib import Path
 
 _SUFFIXES = (".py", ".mjs", ".js")
-_SKIP = {"node_modules", ".git", "__pycache__"}
+_SKIP = {"venv", "node_modules", "__pycache__"}   # plus any folder starting with "."
 
 
 def _target(module_path: str):
@@ -34,8 +35,8 @@ def _python_uses(text: str, package: str, module: str) -> bool:
 def uses(test_path: str, text: str, module_path: str) -> bool:
     package, module, entry = _target(module_path)
     if entry:
-        plugin = module_path.split("/")[0]
-        return (test_path.split("/")[0] == plugin
+        plugin = module_path.split("/")[0]   # a repo-root scripts/ folder has no plugin: any test may use it
+        return ((plugin == "scripts" or test_path.split("/")[0] == plugin)
                 and re.search(rf"(?<![\w.-]){re.escape(Path(module_path).name)}(?!\w)", text) is not None)
     if module_path.endswith((".js", ".mjs")):
         if not test_path.endswith((".js", ".mjs")):
@@ -46,13 +47,12 @@ def uses(test_path: str, text: str, module_path: str) -> bool:
 
 def _tests(repo_dir: Path) -> list[str]:
     found = []
-    for folder in sorted(repo_dir.rglob("tests")):
-        if not folder.is_dir() or _SKIP & set(folder.relative_to(repo_dir).parts):
-            continue
-        for path in sorted(folder.rglob("*")):
-            if path.is_file() and path.suffix in _SUFFIXES and not _SKIP & set(path.parts):
-                found.append(path.relative_to(repo_dir).as_posix())
-    return sorted(set(found))
+    for top, dirnames, filenames in os.walk(repo_dir):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP and not d.startswith(".")]
+        rel = Path(top).relative_to(repo_dir).parts
+        if "tests" in rel:
+            found += [Path(top, f).relative_to(repo_dir).as_posix() for f in filenames if f.endswith(_SUFFIXES)]
+    return sorted(found)
 
 
 def check(plan: dict, repo_dir: Path) -> list[dict]:
