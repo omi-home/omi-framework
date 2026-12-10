@@ -348,14 +348,9 @@ def _cmd_doc_approve(args, conn, root):
     except BoardError:
         snap, _ = None, documents.approve(conn, root, args.path, by=args.by, actor=args.actor)  # bad path: approve raises the same error
     if snap and snap[0] == "plan":
-        repo = args.repo
-        if repo is None:
-            row = conn.execute("SELECT repo_path FROM items WHERE plan_path=? AND plan_task_number=0",
-                               (documents._norm(args.path),)).fetchone()
-            repo = row[0] if row else None
-        if repo is None:
+        if args.repo is None:
             warning = "\nwarning: Files not checked: pass --repo <repo>"
-        elif found := files_check.check(plan_import.parse_plan(snap[2], args.path), root / repo):
+        elif found := files_check.check(plan_import.parse_plan(snap[2], args.path), root / args.repo):
             raise BoardError("\n".join(files_check.line(f) for f in found))
     data = documents.approve(conn, root, args.path, by=args.by, actor=args.actor)
     return data, f"{data['path']}: approved v{data['approved_number']} by {args.by}{warning}"
