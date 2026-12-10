@@ -53,7 +53,7 @@ def finish_run(conn, key: str, run_id: int, **fields) -> None:
 def _price(conn, run_id: int) -> None:
     """A run with no reported cost gets one from its account's prices (per million tokens); no price leaves None."""
     run = conn.execute("SELECT * FROM agent_runs WHERE id=?", (run_id,)).fetchone()
-    if run["cost_usd"] is not None or run["account"] is None:
+    if run["cost_usd"] is not None or run["account"] is None or all(run[t] is None for t in TOKEN_COLUMNS):
         return
     acc = conn.execute("SELECT * FROM accounts WHERE name=?", (run["account"],)).fetchone()
     pairs = [(run[t], acc[f"price_{p}"]) for t, p in zip(TOKEN_COLUMNS, ("input", "output", "cache_read", "cache_write"))] if acc else []

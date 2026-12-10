@@ -107,6 +107,15 @@ class AgentRunPricing(unittest.TestCase):
     def test_cost_not_priced_without_prices(self):
         self.assertIsNone(self._run(None))
 
+    def test_no_tokens_stays_unpriced(self):
+        # Catches: a run with no token counts priced at 0 although its account has prices.
+        with transaction(self.conn):
+            sc.add_account(self.conn, "oa", "api", "t", protocol="openai-chat", base_url="https://x",
+                           secret="sk-abc12345", prices={"input": 1.0, "output": 2.0, "cache_read": 0.5, "cache_write": 0})
+            run = start_run(self.conn, self.key, account="oa")
+            finish_run(self.conn, self.key, run, outcome="done")
+        self.assertIsNone(list_runs(self.conn, self.key)[0]["cost_usd"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ test("quotaCard subscription", () => {
   const c = quotaCard(a, NOW);
   assert.deepEqual(c.bars.map((b) => [b.label, b.pct, b.tone]), [["5h", 62, "ok"], ["7d", 85, "warn"]]);
   assert.match(c.note, /squad \$4\.12/);
+  assert.match(c.note, / · squad \$4\.12$/);
 });
 test("quotaCard api and unknown", () => {
   assert.deepEqual(quotaCard({ name: "ds", kind: "api", has_secret: true, enabled: true }, NOW).bars, null);
