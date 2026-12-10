@@ -166,13 +166,13 @@ const TIP = 'tabindex="0" aria-describedby="tip"';
 function flow(item) {
   const steps = flowSteps(item, Date.now());
   const blocked = item.status === "blocked";
-  const cur = steps.findIndex((s) => s.state === "now" || s.state === "fail");
+  const cur = steps.findIndex((s) => s.state === "now" || s.state === "fail" || s.state === "wait");
   let html = "";
   steps.forEach((s, i) => {
-    if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked ? "now" : "done") : ""}"></span>`;
-    const live = s.state === "now" || s.state === "fail";
+    if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked && steps[cur].state !== "wait" ? "now" : "done") : ""}"></span>`;
+    const live = s.state === "now" || s.state === "fail" || s.state === "wait";
     const sent = s.sentBack ? `<span class="rwn" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
-    const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : STEP_ICON[s.id];
+    const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : s.state === "wait" ? "‖" : STEP_ICON[s.id];
     let extra = "";
     if (live) {
       const h = stepDetail(s).harness;
@@ -182,11 +182,14 @@ function flow(item) {
     }
     html += `<span class="step ${s.state === "todo" ? "" : s.state}" ${live ? `${TIP} data-tip="${esc(item.key)}"` : ""}><span class="n">${icon}${sent}</span>${esc(s.label + (s.state === "fail" ? " · blocked" : ""))}${extra}</span>`;
   });
-  const color = blocked ? "var(--st-blocked)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
+  const color = blocked ? "var(--st-blocked)" : steps[cur]?.state === "wait" ? "var(--st-waiting)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
   return `<div class="flow" style="--c:${color}">${html}</div>`;
 }
 function renderStrip() {
-  hideTip();
+  // Remember focus and the open tooltip: the rows are replaced, the toggle is not.
+  const a = document.activeElement;
+  const was = a && $("#strip").contains(a) ? { id: a.id, tip: a.dataset?.tip, key: a.classList?.contains("k") } : null;
+  const tipOn = tipEl()?.classList.contains("on");
   const items = snap.items;
   const tasks = items.filter(isLeaf);
   const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((c) => [c, tasks.filter((t) => t.status === c).length]));
@@ -206,19 +209,42 @@ function renderStrip() {
   const t = snap.totals;
   const pct = tasks.length ? (100 * counts.done) / tasks.length : 0;
   const closed = squadClosed();
-  $("#strip").classList.toggle("closed", closed);
-  $("#strip").innerHTML = `
-    <div class="ph"><button class="tog" id="squad-tog" aria-expanded="${!closed}" aria-controls="squad-body" title="${closed ? "Show" : "Hide"} pipelines (\`)">${CHEVRON}</button>
+  const strip = $("#strip");
+  strip.classList.toggle("closed", closed);
+  if (!$("#squad-tog")) {
+    strip.innerHTML = `<div class="ph"><button class="tog" id="squad-tog" aria-controls="squad-body">${CHEVRON}</button><span class="hinfo"></span></div><div class="body" id="squad-body"></div>`;
+  }
+  const tog = $("#squad-tog"), bodyEl = $("#squad-body");
+  tog.setAttribute("aria-expanded", String(!closed));
+  tog.title = `${closed ? "Show" : "Hide"} pipelines (\`)`;
+  bodyEl.inert = closed;
+  bodyEl.hidden = closed;
+  strip.querySelector(".hinfo").innerHTML = `
       <span class="ttl">Squad · ${flight.length} in flight</span>
       <span class="agents">${agents}</span>
       <span class="faint">queue ${q.length ? q.map(esc).join(", ") : "—"}</span>
       <span class="faint">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</span>
-      <span class="progress"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span></div>
-    <div class="body" id="squad-body">${pipes ||'<div class="idle">Squad is idle</div>'}</div>`;
+      <span class="progress"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span>`;
+  bodyEl.innerHTML = pipes || '<div class="idle">Squad is idle</div>';
+  if (was && !was.id) {
+    const el = [...strip.querySelectorAll("[data-tip]")].find((n) => n.dataset.tip === was.tip && n.classList.contains("k") === was.key);
+    if (el) { el.focus(); if (tipOn) showTip(el); else hideTip(); } else hideTip();
+  } else if (!was) hideTip();
 }
+let squadEnd;
 function toggleSquad() {
-  localStorage.setItem("omi-board.squad", squadClosed() ? "open" : "closed");
-  renderStrip();
+  const closed = !squadClosed();
+  localStorage.setItem("omi-board.squad", closed ? "closed" : "open");
+  const strip = $("#strip"), tog = $("#squad-tog"), body = $("#squad-body");
+  strip.classList.toggle("closed", closed);
+  tog.setAttribute("aria-expanded", String(!closed));
+  tog.title = `${closed ? "Show" : "Hide"} pipelines (\`)`;
+  body.removeEventListener("transitionend", squadEnd);
+  if (!closed) { body.inert = false; body.hidden = false; return; }
+  body.inert = true;
+  squadEnd = (e) => { if (e.propertyName === "max-height") { body.hidden = true; body.removeEventListener("transitionend", squadEnd); } };
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) body.hidden = true;
+  else body.addEventListener("transitionend", squadEnd);
 }
 
 // ---------- step tooltip ----------
@@ -228,7 +254,7 @@ function showTip(el) {
   const item = snap?.items.find((x) => x.key === el.dataset.tip);
   if (!item) return hideTip();
   const steps = flowSteps(item, Date.now());
-  const step = steps.find((s) => s.state === "now" || s.state === "fail") || steps[0];
+  const step = steps.find((s) => ["now", "fail", "wait"].includes(s.state)) || steps[0];
   const t = stepTip(item, step, Date.now());
   const chip = step.harness ? harnessChip(step.harness) : null;
   const rows = t.rows.map(([k, v]) => {

@@ -248,3 +248,11 @@ test("the squad footer does not reuse the Settings .squad class", async () => {
   assert.equal((css.match(/^\.squad \{/gm) || []).length, 1);   // only Settings' grid rule
   assert.doesNotMatch(js, /class="waiting"/);   // a waiting task is only its pipe row
 });
+
+test("the footer toggle does not re-render and the closed body is inert", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const body = js.slice(js.indexOf("function toggleSquad"), js.indexOf("\n}\n", js.indexOf("function toggleSquad")));
+  assert.doesNotMatch(body, /renderStrip\(|render\(/);
+  assert.match(body, /inert/);
+});
