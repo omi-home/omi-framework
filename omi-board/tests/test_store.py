@@ -270,8 +270,7 @@ class Store(unittest.TestCase):
         try:
             self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
                              list(range(1, len(schema.MIGRATIONS) + 1)))
-            after = _rows(conn, columns)
-            self.assertEqual(after, before)
+            self.assertEqual(_rows(conn, columns), before)
             self.assertEqual({r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}, indexes)
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
             conn.execute("UPDATE items SET risk='medium' WHERE key='OMI-2'")
