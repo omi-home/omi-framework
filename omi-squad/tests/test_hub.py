@@ -213,6 +213,13 @@ class Hub(unittest.TestCase):
             self.board.move_stage(key, "ready")
         self.assertEqual([t["key"] for t in hub.next_tasks(self.sq, self.board)], ["OMI-2"])
 
+    def test_next_skips_tasks_already_done(self):
+        # Catches: a task closed by hand (`move --status done`) left at stage ready still handed out by `next`.
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.board.move_status("OMI-2", "done")
+        self.assertEqual([t["key"] for t in hub.next_tasks(self.sq, self.board)], ["OMI-3"])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "ready")   # the stage was not touched
+
     def test_sync_fast_forward(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")
         sha = self.hub_commit({"x.go": "package a\n"})

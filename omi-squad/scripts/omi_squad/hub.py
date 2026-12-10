@@ -123,7 +123,7 @@ def next_tasks(sq: Squad, board: Board) -> list[dict]:
     held = {(lock["repo"] or "", lock["path"]): lock["key"] for lock in board.call("locks")}
     found = []
     for item in items:
-        if item["kind"] not in TASK_KINDS or item["stage"] != "ready":
+        if item["kind"] not in TASK_KINDS or item["stage"] != "ready" or item["status"] != "todo":
             continue
         if any(status.get(dep) != "done" for dep in item["depends_on"]):
             continue
