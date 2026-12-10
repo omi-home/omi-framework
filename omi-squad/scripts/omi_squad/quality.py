@@ -1,10 +1,11 @@
 """Build written acceptance criteria for features included in a release."""
 import re
+import json
 import subprocess
 from pathlib import Path
 
 from . import release
-from .packet import plan_sections
+from .packet import plan_sections, runs_dir
 
 
 def _section(text: str, name: str) -> str:
@@ -61,34 +62,58 @@ def criteria_for(root: Path, feature: dict) -> list[dict]:
             for index, (text, source) in enumerate(entries, 1)]
 
 
-def _commits_after(host: Path, tag: str | None, folder: str | None) -> bool:
-    args = ["git", "-C", str(host), "log", "--format=%H", *([f"{tag}..HEAD"] if tag else ["HEAD"])]
-    if folder:
-        args += ["--", folder]
-    return bool(subprocess.run(args, capture_output=True, text=True, check=True).stdout.strip())
+def _merged_after(root: Path, host: Path, task: dict, tag: str | None) -> bool:
+    state_path = runs_dir(root, task["key"]) / "state.json"
+    if not state_path.is_file():
+        return False
+    try:
+        merge = json.loads(state_path.read_text(encoding="utf-8")).get("merge_result", {})
+    except (OSError, ValueError):
+        return False
+    sha = merge.get("detail") if merge.get("kind") == "merged" else None
+    if not sha:
+        return False
+    if tag is None:
+        return True
+    return subprocess.run(["git", "-C", str(host), "merge-base", "--is-ancestor", sha, tag],
+                          capture_output=True).returncode != 0
 
 
 def features_since(sq, board, repo: str) -> list[dict]:
     """Return done feature-like items with a merged task commit after the relevant release tag."""
-    host = Path(sq.root) / repo
+    root = Path(sq.root)
+    host = root / repo
     items = board.call("list", "--status", "done", "--repo", repo)
     features = [item for item in items if item.get("kind") in ("feature", "nfr", "change")
                 and item.get("status") == "done"]
-    tasks = [item for item in items if item.get("kind") == "task" and item.get("status") == "done"]
+    tasks = [item for item in items if item.get("kind") in ("task", "bug", "chore")
+             and item.get("status") == "done"]
     units = release._plugins(host)
     result = []
     for feature in features:
         linked_tasks = [task for task in tasks if task.get("parent") == feature["key"]]
         if units is None:
             tag = release._last_tag(host, "v*")
-            if linked_tasks and _commits_after(host, tag, None):
+            if any(_merged_after(root, host, task, tag) for task in linked_tasks):
                 result.append(feature)
             continue
-        paths = [link["target"] for link in feature.get("links", []) if link.get("kind") == "file"]
-        owning = next((unit for unit in units if any(p == unit["folder"] or p.startswith(unit["folder"] + "/")
-                                                       for p in paths)), None)
-        if owning and linked_tasks and _commits_after(host, owning["last"], owning["folder"]):
-            result.append(feature)
+        for task in linked_tasks:
+            task_state = runs_dir(root, task["key"]) / "state.json"
+            try:
+                merge = json.loads(task_state.read_text(encoding="utf-8")).get("merge_result", {})
+            except (OSError, ValueError):
+                continue
+            sha = merge.get("detail") if merge.get("kind") == "merged" else None
+            if not sha:
+                continue
+            owner = next((unit for unit in units if unit["last"] and subprocess.run(
+                ["git", "-C", str(host), "merge-base", "--is-ancestor", sha, unit["last"]],
+                capture_output=True).returncode == 0), None)
+            if owner:
+                continue
+            if any(unit["last"] is None for unit in units):
+                result.append(feature)
+                break
     return result
 
 

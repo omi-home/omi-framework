@@ -1,4 +1,5 @@
 import tempfile
+import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,20 +56,40 @@ class CriteriaTests(unittest.TestCase):
 
 
 class FeaturesSinceTests(unittest.TestCase):
-    def test_only_done_feature_with_task_commit_after_last_tag(self):
+    def test_only_tasks_merged_after_last_tag_qualify_their_features(self):
         with tempfile.TemporaryDirectory() as temp:
             host = make_repo(Path(temp) / "repo")
+            root = Path(temp)
+            git(host, "config", "user.name", "test")
+            git(host, "config", "user.email", "test@localhost")
+            (host / "before.txt").write_text("before release\n", encoding="utf-8")
+            git(host, "add", "before.txt")
+            git(host, "commit", "-q", "-m", "pre-release task")
+            before_sha = git(host, "rev-parse", "HEAD")
             git(host, "tag", "v1.0.0")
-            (host / "task.txt").write_text("merged task\n", encoding="utf-8")
-            git(host, "add", "task.txt")
-            git(host, "commit", "-q", "-m", "task merged")
+            (host / "after.txt").write_text("after release\n", encoding="utf-8")
+            git(host, "add", "after.txt")
+            git(host, "commit", "-q", "-m", "post-release task")
+            after_sha = git(host, "rev-parse", "HEAD")
 
-            feature = {"key": "OMI-9", "kind": "feature", "repo": "repo", "status": "done", "links": []}
-            task = {"key": "OMI-10", "kind": "task", "repo": "repo", "parent": "OMI-9",
-                    "status": "done", "stage": "done"}
-            board = SimpleNamespace(call=lambda *args, **kwargs: [feature, task])
-            squad = SimpleNamespace(root=Path(temp))
-            self.assertEqual(features_since(squad, board, "repo"), [feature])
+            features = [{"key": key, "kind": "feature", "repo": "repo", "status": "done", "links": []}
+                        for key in ("OMI-9", "OMI-10", "OMI-11")]
+            tasks = [{"key": "OMI-20", "kind": "task", "repo": "repo", "parent": "OMI-9",
+                      "status": "done", "stage": "done"},
+                     {"key": "OMI-21", "kind": "bug", "repo": "repo", "parent": "OMI-10",
+                      "status": "done", "stage": "done"},
+                     {"key": "OMI-22", "kind": "chore", "repo": "repo", "parent": "OMI-11",
+                      "status": "done", "stage": "done"}]
+            runs = root / ".omi/squad/runs"
+            for task, sha in zip(tasks[:2], (before_sha, after_sha)):
+                state = runs / task["key"] / "state.json"
+                state.parent.mkdir(parents=True, exist_ok=True)
+                state.write_text(json.dumps({"merge_result": {"kind": "merged", "detail": sha},
+                                             "repo": "repo"}), encoding="utf-8")
+
+            board = SimpleNamespace(call=lambda *args, **kwargs: features + tasks)
+            squad = SimpleNamespace(root=root)
+            self.assertEqual(features_since(squad, board, "repo"), [features[1]])
 
 
 if __name__ == "__main__":
