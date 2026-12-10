@@ -62,21 +62,25 @@ def criteria_for(root: Path, feature: dict) -> list[dict]:
             for index, (text, source) in enumerate(entries, 1)]
 
 
-def _merged_after(root: Path, host: Path, task: dict, tag: str | None) -> bool:
+def _merge_sha(root: Path, task: dict) -> str | None:
+    """The task's merge sha from its state; None when it has no recorded squad merge.
+
+    shortcut: tasks finished outside the squad are not seen, record their merge sha if that becomes common.
+    """
     state_path = runs_dir(root, task["key"]) / "state.json"
     if not state_path.is_file():
-        return False
+        return None
     try:
         merge = json.loads(state_path.read_text(encoding="utf-8")).get("merge_result", {})
     except (OSError, ValueError):
-        return False
-    sha = merge.get("detail") if merge.get("kind") == "merged" else None
-    if not sha:
-        return False
-    if tag is None:
-        return True
-    return subprocess.run(["git", "-C", str(host), "merge-base", "--is-ancestor", sha, tag],
-                          capture_output=True).returncode != 0
+        return None
+    return merge.get("detail") if merge.get("kind") == "merged" else None
+
+
+def _before(host: Path, sha: str, tag: str | None) -> bool:
+    """True when the merge is already in a release: contained by `tag`."""
+    return tag is None or subprocess.run(["git", "-C", str(host), "merge-base", "--is-ancestor", sha, tag],
+                                         capture_output=True).returncode == 0
 
 
 def features_since(sq, board, repo: str) -> list[dict]:
@@ -92,26 +96,13 @@ def features_since(sq, board, repo: str) -> list[dict]:
     result = []
     for feature in features:
         linked_tasks = [task for task in tasks if task.get("parent") == feature["key"]]
-        if units is None:
-            tag = release._last_tag(host, "v*")
-            if any(_merged_after(root, host, task, tag) for task in linked_tasks):
-                result.append(feature)
-            continue
         for task in linked_tasks:
-            task_state = runs_dir(root, task["key"]) / "state.json"
-            try:
-                merge = json.loads(task_state.read_text(encoding="utf-8")).get("merge_result", {})
-            except (OSError, ValueError):
-                continue
-            sha = merge.get("detail") if merge.get("kind") == "merged" else None
+            sha = _merge_sha(root, task)
             if not sha:
                 continue
-            owner = next((unit for unit in units if unit["last"] and subprocess.run(
-                ["git", "-C", str(host), "merge-base", "--is-ancestor", sha, unit["last"]],
-                capture_output=True).returncode == 0), None)
-            if owner:
-                continue
-            if any(unit["last"] is None for unit in units):
+            tags = [release._last_tag(host, "v*")] if units is None else [unit["last"] for unit in units]
+            released = next((tag for tag in tags if tag and _before(host, sha, tag)), None)
+            if released is None:
                 result.append(feature)
                 break
     return result
