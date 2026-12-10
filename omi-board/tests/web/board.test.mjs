@@ -214,14 +214,15 @@ test("the rail has three tabs and no halves", async () => {
 
 test("stepTip: engineer running", () => {
   const item = it("OMI-9", { title: "Fix it", status: "in_progress", stage: "running", stage_since: "2026-12-10T10:00:00Z",
-    agents: { engineer: { slot: "e1", model: "claude-sonnet-5-5", effort: "medium", harness: "claudecode", account: "sub-2", outcome: "running" }, review: null } });
+    agents: { engineer: { slot: "e1", profile: "middle-engineer-1", model: "claude-sonnet-5-5", effort: "medium", harness: "claudecode", account: "sub-2", outcome: "running" }, review: null } });
   const now = Date.parse("2026-12-10T10:04:12Z");
   const step = flowSteps(item, now).find((s) => s.state === "now");
   const t = stepTip(item, step, now);
   assert.equal(t.heading, "OMI-9 · Engineer");
   assert.equal(t.title, "Fix it");
-  assert.deepEqual(t.rows.map((r) => r[0]), ["Agent", "Model", "Harness", "Account", "Elapsed"]);
-  assert.deepEqual(t.rows[1], ["Model", "Sonnet 5.5 · medium"]);
+  assert.deepEqual(t.rows.map((r) => r[0]), ["Agent", "Profile", "Model", "Harness", "Account", "Elapsed"]);
+  assert.deepEqual(t.rows[1], ["Profile", "middle-engineer-1"]);
+  assert.deepEqual(t.rows[2], ["Model", "Sonnet 5.5 · medium"]);
   assert.equal(t.rework, "");
 });
 

@@ -147,13 +147,14 @@ export function flowSteps(item, nowMs) {
   };
   return STEPS.map(([id, label], i) => {
     const step = {
-      id, label, agent: "", model: "", harness: "", account: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
+      id, label, agent: "", profile: "", model: "", harness: "", account: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
       state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : isWaiting(item) ? "wait" : "now",
     };
     if (id === "running" && item.stage === "fixing") step.label = "Fixing";
     const a = id === "running" ? ag.engineer : id === "review" ? ag.review : null;
     if (a) {
       step.agent = a.slot;
+      step.profile = a.profile || "";
       step.model = modelOf(a);
       step.harness = a.harness || "";
       step.account = a.account || "";
@@ -182,7 +183,7 @@ export function stepTip(item, step, nowMs) {
   const script = step.model === "script";
   const rows = [
     ["Agent", script ? "script (no model)" : step.agent],
-    ...(script ? [] : [["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),
+    ...(script ? [] : [["Profile", step.profile], ["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),
     ["Elapsed", elapsed(item.stage_since, nowMs)],
     ["Reason", isWaiting(item) ? "waiting for main" : ""],
   ].filter((r) => r[1]);
