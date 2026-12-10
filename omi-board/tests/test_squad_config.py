@@ -162,6 +162,24 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual(sorted(names), ["engineer", "engineer-deep", "engineer-low", "p", "reviewer",
                                        "reviewer-medium"])
 
+    def _oa(self):
+        self.do(sc.add_account, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
+                models=["m1"])
+
+    def test_opencode_profile_needs_pin(self):
+        with self.assertRaisesRegex(BoardError, "opencode.*must pin an account"):
+            self.do(sc.add_profile, "oc", "engineer", "m1", "high", "t", harness="opencode")
+
+    def test_opencode_profile_pinned_openai_account(self):
+        self._oa()
+        self.do(sc.add_profile, "oc", "engineer", "m1", "high", "t", harness="opencode", account="oa")
+        self.assertIn("oc", [p["name"] for p in sc.show(self.conn, NOW)["profiles"]])
+
+    def test_claudecode_cannot_pin_openai_account(self):
+        self._oa()
+        with self.assertRaisesRegex(BoardError, "cannot use account"):
+            self.do(sc.add_profile, "cc", "engineer", "m1", "high", "t", harness="claudecode", account="oa")
+
     def test_unpinned_model_on_every_subscription(self):
         self.sub("A")
         with self.assertRaisesRegex(BoardError, "A"):

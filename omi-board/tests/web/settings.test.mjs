@@ -172,6 +172,12 @@ test("accountsByProvider groups subscriptions, then API by protocol, with runnab
   assert.deepEqual(g[2].accounts.map((a) => a.name), ["oa1", "oa2"]);
 });
 
+test("accountsByProvider has no warning once a harness runs the OpenAI-compatible API", () => {
+  const harn = { ...HARN, opencode: { accounts: ["api:openai-chat"] } };
+  const g = accountsByProvider([api("oa1", "openai-chat")], SUBS, harn);
+  assert.equal(g.find((x) => x.provider === "api:openai-chat").runnable, true);
+});
+
 test("tabCounts counts every registry entry", () => {
   const d = dataOf({ profiles: [prof(), prof({ name: "q" })] });
   assert.deepEqual(tabCounts(d), { providers: 7, accounts: 2, harnesses: 4, profiles: 2 });

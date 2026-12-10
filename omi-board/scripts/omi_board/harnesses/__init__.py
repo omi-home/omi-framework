@@ -1,7 +1,7 @@
 """Harnesses: the agent CLIs a squad profile can run. One module per harness."""
-from . import claudecode
+from . import claudecode, opencode
 
-HARNESSES = {"claudecode": claudecode}
+HARNESSES = {"claudecode": claudecode, "opencode": opencode}
 
 
 def describe() -> dict:

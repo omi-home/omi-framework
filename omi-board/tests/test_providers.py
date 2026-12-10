@@ -50,6 +50,11 @@ class Providers(unittest.TestCase):
                          [("five_hour", 0.02, "2026-12-07T13:00:00.000Z"),
                           ("seven_day", 0.78, "2026-12-13T05:00:00.000Z")])
 
+    def test_opencode_harness(self):
+        h = harnesses.HARNESSES["opencode"]
+        self.assertEqual(h.ACCOUNTS, frozenset({"api:openai-chat"}))
+        self.assertEqual(h.parse_quota_event('{"type":"step_finish"}'), [])
+
     def test_record_unknown_harness(self):
         with self.assertRaisesRegex(BoardError, "unknown harness 'codex'"):
             quota.record(self.conn, "sub", "{}", "t", NOW, harness="codex")

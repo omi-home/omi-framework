@@ -3,6 +3,10 @@ import tempfile
 import unittest
 
 from helpers import make_root, run_cli, run_cli_json
+from omi_board import squad_config as sc
+from omi_board.agent_runs import finish_run, list_runs, start_run
+from omi_board.items import add_item
+from omi_board.store import open_board, transaction
 
 
 class AgentRuns(unittest.TestCase):
@@ -71,6 +75,37 @@ class AgentRuns(unittest.TestCase):
             code, _, err = run_cli(self.root, "agent-run", "add", "OMI-1", "--run", str(r), "--skills", bad)
             self.assertEqual(code, 1, bad)
             self.assertIn("--skills", err)
+
+
+class AgentRunPricing(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.conn = open_board(make_root(self._tmp.name))
+        with transaction(self.conn):
+            self.key = add_item(self.conn, "OMI", "task", "A")
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def _run(self, prices, **fields):
+        with transaction(self.conn):
+            sc.add_account(self.conn, "oa", "api", "t", protocol="openai-chat", base_url="https://x",
+                           secret="sk-abc12345", prices=prices)
+            run = start_run(self.conn, self.key, account="oa")
+            finish_run(self.conn, self.key, run, input_tokens=1000, output_tokens=500, cache_read_tokens=2000,
+                       cache_creation_tokens=0, outcome="done", **fields)
+        return list_runs(self.conn, self.key)[0]["cost_usd"]
+
+    def test_cost_priced_from_account(self):
+        cost = self._run({"input": 1.0, "output": 2.0, "cache_read": 0.5, "cache_write": 0})
+        self.assertAlmostEqual(cost, 0.003)
+
+    def test_cost_reported_kept(self):
+        self.assertEqual(self._run({"input": 1.0, "output": 2.0}, cost_usd=0.42), 0.42)
+
+    def test_cost_not_priced_without_prices(self):
+        self.assertIsNone(self._run(None))
 
 
 if __name__ == "__main__":

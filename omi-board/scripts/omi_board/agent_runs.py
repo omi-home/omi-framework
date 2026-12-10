@@ -29,6 +29,8 @@ def add_run(conn, key: str, **fields) -> int:
     names = ["item_id", *fields]
     cur = conn.execute(f"INSERT INTO agent_runs({', '.join(names)}) VALUES ({', '.join('?' * len(names))})",
                        (item["id"], *fields.values()))
+    if fields.get("outcome") != "running":   # a started run is priced when it finishes
+        _price(conn, cur.lastrowid)
     return cur.lastrowid
 
 
@@ -45,6 +47,20 @@ def finish_run(conn, key: str, run_id: int, **fields) -> None:
     if not conn.execute("SELECT 1 FROM agent_runs WHERE id=? AND item_id=?", (run_id, item["id"])).fetchone():
         raise BoardError(f"run {run_id} is not a run of {key}")
     update_row(conn, "agent_runs", run_id, **fields)
+    _price(conn, run_id)
+
+
+def _price(conn, run_id: int) -> None:
+    """A run with no reported cost gets one from its account's prices (per million tokens); no price leaves None."""
+    run = conn.execute("SELECT * FROM agent_runs WHERE id=?", (run_id,)).fetchone()
+    if run["cost_usd"] is not None or run["account"] is None:
+        return
+    acc = conn.execute("SELECT * FROM accounts WHERE name=?", (run["account"],)).fetchone()
+    pairs = [(run[t], acc[f"price_{p}"]) for t, p in zip(TOKEN_COLUMNS, ("input", "output", "cache_read", "cache_write"))] if acc else []
+    if all(price is None for _, price in pairs):
+        return
+    cost = sum((tokens or 0) * (price or 0) for tokens, price in pairs) / 1_000_000
+    update_row(conn, "agent_runs", run_id, cost_usd=cost)
 
 
 def _where(conn, key):

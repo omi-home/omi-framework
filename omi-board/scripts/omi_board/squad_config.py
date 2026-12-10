@@ -438,6 +438,8 @@ def _check_profile(conn, p: dict) -> None:
         raise BoardError(f"profile {name}: unknown harness '{p['harness']}': use {', '.join(harnesses.HARNESSES)}")
     if not (p["model"] or "").strip():
         raise BoardError(f"profile {name}: model cannot be empty")
+    if p["account"] is None and not any(a in providers.PROVIDERS for a in harnesses.HARNESSES[p["harness"]].ACCOUNTS):
+        raise BoardError(f"profile {name}: harness {p['harness']} runs no subscription: it must pin an account")
     if p["account"] is not None:
         account = _account(conn, p["account"])
         if not _usable_by(account, p["harness"]):
