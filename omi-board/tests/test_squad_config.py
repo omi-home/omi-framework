@@ -78,6 +78,11 @@ class SquadConfig(unittest.TestCase):
         with self.assertRaises(BoardError):   # a BoardError, not the table's sqlite3.IntegrityError
             self.do(sc.edit_profile, "engineer", "t", role="boss")
 
+    def test_off_profile_opencode_needs_pin(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "opencode.*must pin an account"):
+            self.do(sc.edit_profile, "engineer", "t", harness="opencode")
+
     def test_last_profile_may_be_turned_off(self):
         self.sub("s")
         shown = self.do(sc.edit_profile, "engineer", "t", enabled=False)
