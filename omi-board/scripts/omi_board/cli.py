@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, coordination, documents, findings, items, milestones, plan_import, provider_models, quota, store, web
+from . import agent_runs, coordination, documents, files_check, findings, items, milestones, plan_import, provider_models, quota, store, web
 from . import squad_config as sc
 from .store import BoardError, RootError
 
@@ -173,7 +173,32 @@ def _cmd_import_plan(args, conn, root):
             f"updated {', '.join(data['updated']) or '-'}")
     if data["missing"]:
         text += f"; in the board but not in the plan: Task {', Task '.join(map(str, data['missing']))}"
+    found = _files_findings(root, plan, args.repo, data["feature"], conn)
+    data["warnings"] = [files_check.line(f) for f in found]
+    for warning in data["warnings"]:
+        text += f"\nwarning: {warning}"
     return data, text
+
+
+def _files_findings(root, plan, repo, feature, conn):
+    if repo is None:
+        row = conn.execute("SELECT repo_path FROM items WHERE key=?", (feature,)).fetchone()
+        repo = row[0] if row else None
+    if not repo:
+        return []
+    parsed = plan_import.parse_plan((plan if plan.is_absolute() else root / plan).read_text(encoding="utf-8"))
+    return files_check.check(parsed, root / repo)
+
+
+def _cmd_files_check(args, conn, root):
+    plan = Path(args.plan)
+    path = plan if plan.is_absolute() else root / plan
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BoardError(f"cannot read plan {path}: {exc.strerror}") from None
+    found = files_check.check(plan_import.parse_plan(text, args.plan), root / args.repo)
+    return {"missing": found}, "\n".join(files_check.line(f) for f in found) or "(no missing tests)"
 
 
 def _cmd_lock(args, conn, root):
@@ -635,6 +660,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("import-plan", _cmd_import_plan, "import or re-import a plan as a feature and its tasks")
     p.add_argument("plan"); p.add_argument("--repo", help="repo path the tasks belong to, e.g. sandbox/api")
+
+    p = command("files-check", _cmd_files_check, "list tests that use a task's modified files but are not in its Files")
+    p.add_argument("plan"); p.add_argument("--repo", required=True, help="repo path, e.g. sandbox/api")
 
     command("lock", _cmd_lock, "lock all of an item's files, or none").add_argument("key")
     command("unlock", _cmd_unlock, "release an item's file locks").add_argument("key")
