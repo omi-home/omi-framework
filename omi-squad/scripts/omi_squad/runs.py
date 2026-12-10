@@ -247,7 +247,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                 key, slot=role, **{k: meta[k] for k in ("account", "profile", "harness", "model", "effort")})}
             n += 1
             try:
-                picked = docker.ensure(sq, key, docker.display_name(answer["profile"], run_model, run_effort),
+                picked = docker.ensure(sq, key, docker.display_name(answer["profile"], run_model, run_effort, answer["harness"]),
                                        home=kind, work=kind == "eng", harness=answer["harness"])
                 if picked != name:
                     if name:

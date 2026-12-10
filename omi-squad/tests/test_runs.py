@@ -423,6 +423,29 @@ class Runs(unittest.TestCase):
         row = self.board.call("agent-run", "list", "OMI-2")["runs"][0]
         self.assertEqual((row["harness"], row["input_tokens"]), ("opencode", 2700))
 
+    def test_profile_switched_to_other_harness_gets_new_container(self):
+        # Catches: a profile renamed onto another harness reusing the old harness's container (its image and home).
+        self.add_account("gw", "sk-gw", "--kind", "api", "--protocol", "openai-chat", "--base-url", "https://gw/v1")
+        self.board.call("squad-config", "account", "models", "gw", "--add", "m1")
+        self.board.call("squad-config", "profile", "add", "engineer-x", "--role", "engineer", "--model", "sonnet",
+                        "--effort", "medium", "--account", "A")
+        names = []
+        real = docker.ensure
+
+        def ensure(sq, owner, display, **kwargs):
+            names.append(display)
+            return real(sq, owner, display, **kwargs)
+        with mock.patch.object(docker, "ensure", ensure):
+            self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", "engineer-x", None, None).kind, "ok")
+            self.board.call("squad-config", "profile", "remove", "engineer-x")
+            self.board.call("squad-config", "profile", "add", "engineer-x", "--role", "engineer", "--model", "m1",
+                            "--effort", "medium", "--account", "gw", "--harness", "opencode")
+            self.sq = config.load(self.sq.root)
+            self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", "engineer-x", None, None).kind, "ok")
+        self.assertEqual(len(names), 2)
+        self.assertNotEqual(names[0], names[1])
+        self.assertEqual(names[1], "engineer-x-opencode-m1-medium")
+
     def test_old_session_without_harness_not_resumed_on_other_harness(self):
         # Catches: a session from a run file older than the adapter split (no harness: Claude Code's) resumed by
         # another harness.

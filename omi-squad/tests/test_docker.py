@@ -492,6 +492,23 @@ class TaskContainers(unittest.TestCase):
                                        f"omi-{self.sq.label}-rev-home:/home/node/.claude",
                                        self.image, "sh", "-c", "rm -f x"]])
 
+    def test_display_name_carries_harness(self):
+        # Catches: a profile switched to another harness reusing the old harness's container name.
+        self.assertEqual(docker.display_name("eng-x", "m1", "medium"), "eng-x-m1-medium")
+        self.assertEqual(docker.display_name("eng-x", "m1", "medium", "opencode"), "eng-x-opencode-m1-medium")
+
+    def test_on_home_uses_base_image(self):
+        # Catches: a session-volume cleanup building (or running) a harness image that only exists for its runs.
+        fake = FakeDocker()
+        with mock.patch.object(docker, "run", fake):
+            docker.on_home(self.sq, "eng", ["sh", "-c", "rm -f x"], "opencode")
+        base = docker.image_name(self.sq, *docker.versions(self.sq))
+        self.assertEqual(fake.named("build"), [])
+        home = harness.adapter("opencode").HOME
+        self.assertEqual(fake.named("run"), [["docker", "run", "--rm", "-u", "node", "-v",
+                                              f"omi-{self.sq.label}-opencode-eng-home:{home}",
+                                              base, "sh", "-c", "rm -f x"]])
+
     def test_home_volume_names(self):
         # Catches: Claude Code session volumes renamed (sessions lost) or two harnesses sharing one session store.
         other_harness(self)

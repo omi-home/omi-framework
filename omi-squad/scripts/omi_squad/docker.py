@@ -135,8 +135,10 @@ def group(sq: Squad, owner: str) -> str:
     return f"{slug(owner)}-{workspace_name(sq)}"
 
 
-def display_name(profile: str, model: str, effort: str) -> str:
-    return slug(f"{profile}-{model.removeprefix('claude-')}-{effort}")
+def display_name(profile: str, model: str, effort: str, harness: str = "claudecode") -> str:
+    """Claude Code keeps the old names; another harness's containers carry it, so a moved profile gets a new one."""
+    who = profile if harness == "claudecode" else f"{profile}-{harness}"
+    return slug(f"{who}-{model.removeprefix('claude-')}-{effort}")
 
 
 def _home_volume(sq: Squad, home: str, harness: str = "claudecode") -> str:
@@ -317,9 +319,10 @@ def remove_group(sq: Squad, owner: str) -> None:
 
 
 def on_home(sq: Squad, home: str, argv: list[str], harness: str = "claudecode") -> None:
-    """Run `argv` on a harness's session volume with no container up (e.g. delete a merged task's transcripts)."""
+    """Run `argv` on a harness's session volume with no container up (e.g. delete a merged task's transcripts).
+    Runs on the base image: a harness's own image is never built for this."""
     run(["docker", "run", "--rm", "-u", "node", "-v", f"{_create_home(sq, home, harness)}:{adapter(harness).HOME}",
-         _image(sq, harness), *argv])
+         image_name(sq, *versions(sq)), *argv])
 
 
 def exec_(sq: Squad, name: str, argv: list[str], *, workdir: str = "/ws", timeout: int | None = None,
