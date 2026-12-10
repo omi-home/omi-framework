@@ -342,8 +342,23 @@ def _cmd_doc_diff(args, conn, root):
 
 
 def _cmd_doc_approve(args, conn, root):
+    warning = ""
+    try:
+        snap = documents.snapshot(root, args.path)
+    except BoardError:
+        snap, _ = None, documents.approve(conn, root, args.path, by=args.by, actor=args.actor)  # bad path: approve raises the same error
+    if snap and snap[0] == "plan":
+        repo = args.repo
+        if repo is None:
+            row = conn.execute("SELECT repo_path FROM items WHERE plan_path=? AND plan_task_number=0",
+                               (documents._norm(args.path),)).fetchone()
+            repo = row[0] if row else None
+        if repo is None:
+            warning = "\nwarning: Files not checked: pass --repo <repo>"
+        elif found := files_check.check(plan_import.parse_plan(snap[2], args.path), root / repo):
+            raise BoardError("\n".join(files_check.line(f) for f in found))
     data = documents.approve(conn, root, args.path, by=args.by, actor=args.actor)
-    return data, f"{data['path']}: approved v{data['approved_number']} by {args.by}"
+    return data, f"{data['path']}: approved v{data['approved_number']} by {args.by}{warning}"
 
 
 def _cmd_doc_supersede(args, conn, root):
@@ -723,6 +738,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("ref"); p.add_argument("--from", dest="from_n", type=int); p.add_argument("--to", dest="to_n", type=int)
     p = doc_command("approve", _cmd_doc_approve, "sync a path, then approve its latest version")
     p.add_argument("path"); p.add_argument("--by", default="user")
+    p.add_argument("--repo", help="repo path for a plan's Files check, e.g. sandbox/api")
     p = doc_command("supersede", _cmd_doc_supersede, "mark OLD superseded by another document")
     p.add_argument("old"); p.add_argument("--by", required=True)
 

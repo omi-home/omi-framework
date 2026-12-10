@@ -44,6 +44,12 @@ class Skill(unittest.TestCase):
             first = used.split()[0]
             self.assertTrue(used in known or first in known, used)
 
+    def test_doc_approve_shows_repo_for_plans(self):
+        # Catches: the skill approving a plan without --repo, so the Files check never runs.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("<omi-board> doc approve docs/plans/<plan>.md --repo <repo>", body)
+        self.assertIn("refuses on a missing test", body)
+
     def test_squad_config_account_commands_exist(self):
         # Catches: the skill teaching an account command the CLI renamed (probe became refresh).
         _, body = _split(SKILL.read_text(encoding="utf-8"))

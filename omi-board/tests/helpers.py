@@ -33,6 +33,19 @@ def run_cli(root, *args):
     return code, out.getvalue(), err.getvalue()
 
 
+def make_plan_repo(root, plan_rel, plan_text):
+    """A tiny repo under `root/r` (two tests use the module, one listed, one not) plus the plan file at `root/<plan_rel>`; returns the repo dir."""
+    repo = Path(root) / "r"
+    for rel, text in {f"omi-board/tests/test_a.py": "from omi_board import items\n",
+                      "omi-board/tests/test_c.py": "from omi_board.items import x\n",
+                      "omi-board/scripts/omi_board/items.py": ""}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+    (Path(root) / plan_rel).parent.mkdir(parents=True, exist_ok=True)
+    (Path(root) / plan_rel).write_text(plan_text, encoding="utf-8")
+    return repo
+
+
 def run_cli_json(root, *args):
     """Parsed stdout of run_cli(..., "--json"); fails loudly on a non-zero exit."""
     code, out, err = run_cli(root, *args, "--json")
