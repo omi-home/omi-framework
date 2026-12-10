@@ -79,7 +79,7 @@ def _fields(body: dict, allowed: set, required: tuple = ()) -> dict:
 
 _ACCOUNT_ADD = {"protocol", "auth_header", "base_url", "secret", "prices"}
 _ACCOUNT_EDIT = {"secret", "base_url", "protocol", "auth_header", "enabled", "prices", "rename"}
-_PROFILE_EDIT = {"role", "harness", "model", "effort", "account", "rename", "level"}
+_PROFILE_EDIT = {"role", "harness", "model", "effort", "account", "rename", "level", "enabled"}
 
 
 def _models(conn, body, name):

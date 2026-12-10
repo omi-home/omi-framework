@@ -387,7 +387,7 @@ function profilesBoard(data) {
     const group = groups.find((g) => g.level === level), warn = groupWarning(group);
     const same = (p) => group.profiles.filter((x) => x.role === p.role && !isOff(x, data.accounts));
     const cards = on.map((p) => profileCard(p, same(p), data.accounts, false)).join("")
-      + (off.length ? `<div class="divider">off: account disabled</div>${off.map((p) => profileCard(p, [], data.accounts, true)).join("")}` : "");
+      + (off.length ? `<div class="divider">off</div>${off.map((p) => profileCard(p, [], data.accounts, true)).join("")}` : "");
     return `<section class="pcol" aria-label="${level} profiles"><header>${levelBadge(level)}<span class="sp"><button class="btn sm" data-addp="${level}" aria-label="Add ${level} profile">${ICON.plus}Add</button></span></header>
       ${warn ? `<div class="warn">${ICON.info}<span>${esc(warn)}</span></div>` : ""}<div class="cards">${cards}</div></section>`;
   }).join("")}</div>`;

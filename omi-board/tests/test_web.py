@@ -497,6 +497,16 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual(status, 200, data)
         self.assertEqual(data["accounts"][0]["fast_model"], "haiku")
 
+    def test_profile_enabled_route(self):
+        # Catches: the Use switch on a profile card refused as an unknown field, or saved without the CSRF check.
+        status, _ = self.write("PUT", "/api/settings/profile/engineer", {"enabled": False}, **{"X-CSRF-Token": None})
+        self.assertEqual(status, 403)
+        status, data = self.write("PUT", "/api/settings/profile/engineer", {"enabled": False})
+        self.assertEqual(status, 200, data)
+        self.assertFalse(next(p for p in data["profiles"] if p["name"] == "engineer")["enabled"])
+        status, data = self.write("PUT", "/api/settings/profile/engineer", {"enabled": True})
+        self.assertTrue(next(p for p in data["profiles"] if p["name"] == "engineer")["enabled"])
+
     def test_setting_priority_profile_routes(self):
         # Catches: a listed route missing from the table.
         status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
