@@ -44,6 +44,18 @@ class Skill(unittest.TestCase):
             first = used.split()[0]
             self.assertTrue(used in known or first in known, used)
 
+    def test_squad_config_account_commands_exist(self):
+        # Catches: the skill teaching an account command the CLI renamed (probe became refresh).
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        parser = cli.build_parser()
+        squad = parser._subparsers._group_actions[0].choices["squad-config"]
+        account = squad._subparsers._group_actions[0].choices["account"]
+        known = set(account._subparsers._group_actions[0].choices)
+        used = re.findall(r"squad-config account ([a-z-]+)", body)
+        self.assertIn("refresh", used)
+        for verb in used:
+            self.assertIn(verb, known)
+
 
 if __name__ == "__main__":
     unittest.main()

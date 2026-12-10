@@ -465,9 +465,9 @@ def _usage_text(name, usage) -> str:
     return f"{name}: {window('five_hour')}, {window('seven_day')}"
 
 
-def _cmd_sc_account_probe(args, conn, root):
-    """Runs outside the CLI transaction (see _run): the probe waits on the network."""
-    data = quota.probe(conn, root, args.name, args.actor, _now())
+def _cmd_sc_account_refresh(args, conn, root):
+    """Runs outside the CLI transaction (see _run): the read waits on the network."""
+    data = quota.refresh(conn, args.name, args.actor, _now())
     return data, f"{_usage_text(args.name, data['usage'])} (via {data['source']})"
 
 
@@ -757,8 +757,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = leaf(asub, "usage", _cmd_sc_account_usage, "record the rate_limit_event lines of a run (stdin)")
     p.add_argument("name"); p.add_argument("--event", required=True, help="only '-': stream-json lines on stdin")
     p.add_argument("--harness", default="claudecode", help="the harness whose event lines these are")
-    leaf(asub, "probe", _cmd_sc_account_probe,
-         "refresh a subscription's quota (usage endpoint, else a tiny messages call)").add_argument("name")
+    leaf(asub, "refresh", _cmd_sc_account_refresh,
+         "read an account's quota now (usage endpoint, else a max_tokens 0 messages call)").add_argument("name")
     p = leaf(asub, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
     p.add_argument("name")
     p.add_argument("--add", action="append", default=[]); p.add_argument("--remove", action="append", default=[])
@@ -802,7 +802,7 @@ def _run(args, root: Path):
         return args.run(args, None, root)
     conn = store.open_board(root)
     try:
-        if args.run is _cmd_sc_account_probe or getattr(args, "fetch", False):   # never hold the lock while waiting
+        if args.run is _cmd_sc_account_refresh or getattr(args, "fetch", False):   # never hold the lock while waiting
             return args.run(args, conn, root)
         with store.transaction(conn):
             return args.run(args, conn, root)

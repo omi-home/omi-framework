@@ -79,6 +79,18 @@ class SquadConfig(unittest.TestCase):
                 self.do(sc.set_setting, "gate_slots", value, "t")
             self.assertEqual(str(cm.exception), f"gate_slots '{value}' must be a whole number 1..8")
 
+    def test_quota_refresh_minutes_setting(self):
+        # Catches: the poller's interval missing from the defaults, refused by the table, or allowing a negative
+        # or over-a-day value (0 turns the poller off).
+        self.assertEqual(sc.show(self.conn, NOW)["settings"]["quota_refresh_minutes"], 10)
+        for value in ("0", "1440"):
+            self.do(sc.set_setting, "quota_refresh_minutes", value, "t")
+            self.assertEqual(sc.show(self.conn, NOW)["settings"]["quota_refresh_minutes"], int(value))
+        for value in ("-1", "1441", "x"):
+            with self.assertRaises(BoardError) as cm:
+                self.do(sc.set_setting, "quota_refresh_minutes", value, "t")
+            self.assertEqual(str(cm.exception), f"quota_refresh_minutes '{value}' must be a whole number 0..1440")
+
     def test_secret_never_in_show_or_history(self):
         account = self.do(sc.add_account, "A", "subscription", "t", secret=SECRET)
         self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")

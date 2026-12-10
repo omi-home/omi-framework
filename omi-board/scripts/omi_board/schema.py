@@ -291,6 +291,7 @@ CREATE TABLE account_usage_samples (
     resets_at TEXT,
     status TEXT NOT NULL,
     observed_at TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'run' CHECK (source IN ('run','read','endpoint')),
     {_STAMPS}
 );
 CREATE INDEX account_usage_samples_account_window ON account_usage_samples(account_id, window, observed_at);
@@ -346,6 +347,18 @@ INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id
 DROP TABLE squad_settings;
 ALTER TABLE squad_settings_new RENAME TO squad_settings;
 """,
+    # 8: squad_settings accepts quota_refresh_minutes (rebuilt: SQLite cannot alter a CHECK); every row is kept.
+    f"""
+CREATE TABLE squad_settings_new (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold','account_pick','gate_slots','quota_refresh_minutes')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id, key, value, created_at, updated_at FROM squad_settings;
+DROP TABLE squad_settings;
+ALTER TABLE squad_settings_new RENAME TO squad_settings;
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
@@ -360,6 +373,9 @@ _LATE_COLUMNS = [
     (4, "profiles", "position", "INTEGER NOT NULL DEFAULT 0",
      "UPDATE profiles SET position = (SELECT count(*) FROM profiles q"
      " WHERE q.role = profiles.role AND q.level = profiles.level AND q.id <= profiles.id)"),
+    # Where a quota sample came from: a run's event (every sample before this column), a read, the usage endpoint.
+    (4, "account_usage_samples", "source", "TEXT NOT NULL DEFAULT 'run' CHECK (source IN ('run','read','endpoint'))",
+     None),
 ]
 
 

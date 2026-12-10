@@ -295,6 +295,51 @@ class Web(unittest.TestCase):
         self.assertIn("omi-board: no board yet", err)
 
 
+class Poller(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_poller_refreshes_due_account_and_stops(self):
+        # Catches: the poller reading accounts that are not due, dying on a failed read or a locked board, retrying a
+        # failed account before its interval, or outliving the server.
+        calls, ticked = [], threading.Event()
+
+        def due(conn, now, last_try):
+            calls.append(("due", dict(last_try)))
+            if len([c for c in calls if c[0] == "due"]) == 3:
+                ticked.set()
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return ["sub"]
+
+        def refresh(conn, name, actor, now):
+            calls.append(("refresh", name, actor, conn.in_transaction))
+            raise web.BoardError("no rate-limit headers in the probe answer (HTTP 401)")
+
+        with mock.patch.object(web, "POLLER_SECONDS", 0.05), mock.patch.object(web.quota, "due", side_effect=due), \
+                mock.patch.object(web.quota, "refresh", side_effect=refresh):
+            server = web.make_server(self.root, 0)
+            try:
+                poller = next(t for t in threading.enumerate() if t.name == "quota-poller")
+                self.assertTrue(poller.daemon)
+                self.assertTrue(ticked.wait(5))
+            finally:
+                server.server_close()
+            poller.join(2)
+            self.assertFalse(poller.is_alive())
+        self.assertEqual(calls[0], ("due", {}))
+        self.assertEqual(calls[1], ("due", {}))   # a locked tick tries nothing and remembers nothing
+        self.assertEqual(calls[2], ("refresh", "sub", "web", False))
+        self.assertEqual(set(calls[3][1]), {"sub"})   # the failed read waits its interval
+        self.assertEqual([c for c in calls if c[0] == "refresh"], [("refresh", "sub", "web", False)] *
+                         len([c for c in calls if c[0] == "refresh"]))
+
+
 class SettingsApi(unittest.TestCase):
     """The settings write API: CSRF token, Origin, content type, body size, route table."""
 
@@ -484,19 +529,19 @@ class SettingsApi(unittest.TestCase):
 
 
     def test_probe_route(self):
-        # Catches: the probe endpoint skipping the write checks, or answering anything but the new show.
+        # Catches: the ⟳ endpoint skipping the write checks, or answering anything but the new show.
         self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription", "secret": "tok-0000"})
         status, _ = self.write("POST", "/api/settings/account/sub/probe", {}, **{"X-CSRF-Token": None})
         self.assertEqual(status, 403)
         seen = []
-        fake = lambda conn, root, name, actor, now: seen.append((conn.in_transaction, root, name, actor)) or {}
-        with mock.patch.object(web.quota, "probe", side_effect=fake):
+        fake = lambda conn, name, actor, now: seen.append((conn.in_transaction, name, actor)) or {}
+        with mock.patch.object(web.quota, "refresh", side_effect=fake):
             status, data = self.write("POST", "/api/settings/account/sub/probe", {})
         self.assertEqual(status, 200, data)
         self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
         # Minutes of network must never hold the write lock: no transaction open while it runs.
-        self.assertEqual(seen, [(False, self.root, "sub", "web")])
-        with mock.patch.object(web.quota, "probe", side_effect=web.BoardError("probe request failed: offline")):
+        self.assertEqual(seen, [(False, "sub", "web")])
+        with mock.patch.object(web.quota, "refresh", side_effect=web.BoardError("probe request failed: offline")):
             status, data = self.write("POST", "/api/settings/account/sub/probe", {})
         self.assertEqual((status, data), (400, {"error": "probe request failed: offline"}))
 

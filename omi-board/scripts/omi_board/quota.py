@@ -1,13 +1,16 @@
-"""Subscription quota: usage samples per account,
-rests on a hit limit, the current 5-hour and 7-day windows, and the probe that refreshes them.
+"""Subscription quota: usage samples per account (each with its source: a run's event, a read, the usage endpoint),
+rests on a hit limit, the current 5-hour and 7-day windows, `refresh` that reads them from the account's provider,
+and `due`: the accounts the web server's poller should refresh now.
 
-`record` and `current` run on the caller's connection (the caller owns the transaction). `probe` waits on the
-network, so it must get a connection outside any transaction and commits its own writes.
+`record`, `current` and `due` run on the caller's connection (the caller owns the transaction). `refresh` waits on
+the network, so it must get a connection outside any transaction and commits its own writes.
 """
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from . import providers, squad_config, store
+# squad_config first: importing providers first runs into the providers ↔ harnesses ↔ squad_config import cycle.
+from . import squad_config, store
+from . import providers
 from .harnesses import HARNESSES
 from .providers import PROVIDERS, claude_subscription
 from .store import BoardError
@@ -26,14 +29,14 @@ def _parse_stamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def _store(conn, account, samples: list[dict], actor: str, now: str) -> dict:
+def _store(conn, account, samples: list[dict], actor: str, now: str, source: str = "run") -> dict:
     """Insert the known windows' samples, prune old ones, and on a hit limit (any window) rest the account until
     the latest limited window resets, unless it already rests longer."""
     row = squad_config._account(conn, account)
     for s in (s for s in samples if s["window"] in WINDOWS):
         conn.execute("INSERT INTO account_usage_samples(account_id, window, utilization, resets_at, status,"
-                     " observed_at) VALUES (?,?,?,?,?,?)",
-                     (row["id"], s["window"], s["utilization"], s["resets_at"], s["status"], now))
+                     " observed_at, source) VALUES (?,?,?,?,?,?,?)",
+                     (row["id"], s["window"], s["utilization"], s["resets_at"], s["status"], now, source))
     conn.execute("DELETE FROM account_usage_samples WHERE observed_at < ?", (_stamp(_parse_stamp(now) - KEEP_SAMPLES),))
     limited = [s for s in samples if s["status"] not in ALLOWED]
     if not limited:
@@ -55,7 +58,7 @@ def record(conn, account: str, line: str, actor: str, now: str, harness: str = "
 
 def _sample_out(r) -> dict:
     return {"utilization": r["utilization"], "resets_at": r["resets_at"], "status": r["status"],
-            "observed_at": r["observed_at"]}
+            "observed_at": r["observed_at"], "source": r["source"]}
 
 
 def current(conn, account: str, now: str) -> dict:
@@ -98,18 +101,59 @@ def threshold_usage(conn, now: str) -> dict[str, float]:
     return usage
 
 
-def probe(conn, root, account: str, actor: str, now: str, opener=None) -> dict:
-    """Refresh a subscription's quota: the provider's read (Claude: the usage endpoint unless its Retry-After is still
-    ahead, else one `max_tokens: 0` /v1/messages call read from its rate-limit headers) (`opener`, default urllib.request.urlopen). `conn` must not
-    be in a transaction. `root` is the workspace (unused: kept for the CLI and web callers)."""
+def _read_of(row):
+    """The provider's `read_quota` of an account row, or None when its provider has no active read."""
+    provider = PROVIDERS.get(providers.provider_of(row))
+    return getattr(provider, "read_quota", None)
+
+
+def refresh(conn, account: str, actor: str, now: str, opener=None) -> dict:
+    """Read an account's quota from its provider now (Claude: the usage endpoint unless its Retry-After is still
+    ahead, else one `max_tokens: 0` /v1/messages call read from its rate-limit headers) with `opener` (default
+    urllib.request.urlopen). A failed read is stored as the account's `last_error` and raised; a good one clears a
+    read's error (not a rest's). `conn` must not be in a transaction."""
     opener = opener or urllib.request.urlopen   # looked up per call, not bound at import: tests patch the module
     now = squad_config.utc_stamp(now)
     row = squad_config._account(conn, account)
-    if row["kind"] != "subscription":
-        raise BoardError(f"account '{account}' is an api account: only a subscription has a quota to probe")
-    provider = PROVIDERS[providers.provider_of(row)]
-    secret = squad_config.secret_of(conn, account)
-    source, samples = provider.read_quota(conn, account, secret, now, opener)
+    read = _read_of(row)
+    if read is None:
+        raise BoardError(f"account '{account}' has no quota read")
+    try:
+        source, samples = read(conn, account, squad_config.secret_of(conn, account), now, opener)
+    except BoardError as exc:
+        with store.transaction(conn):
+            _set_error(conn, account, str(exc), actor)
+        raise
     with store.transaction(conn):
-        answer = _store(conn, account, samples, actor, now)
+        row = squad_config._account(conn, account)
+        if row["last_error"] is not None and (row["resting_until"] is None or row["resting_until"] <= now):
+            _set_error(conn, account, None, actor)
+        answer = _store(conn, account, samples, actor, now, source)
     return {"account": account, "source": source, **answer, "usage": current(conn, account, now)}
+
+
+def _set_error(conn, account: str, error: str | None, actor: str) -> None:
+    row = squad_config._account(conn, account)
+    store.update_row(conn, "accounts", row["id"], last_error=error)
+    squad_config._log(conn, actor, "account", account, "last_error", row["last_error"], error)
+
+
+def due(conn, now: str, last_try: dict[str, str]) -> list[str]:
+    """Enabled accounts with a provider read and a secret, not resting, whose newest sample (if any) and last try (if any) are at
+    least `quota_refresh_minutes` old; [] when that setting is 0. `last_try`: account → stamp of the poller's last
+    try."""
+    minutes = squad_config._settings(conn)["quota_refresh_minutes"]
+    if minutes == 0:
+        return []
+    now = squad_config.utc_stamp(now)
+    cutoff = _stamp(_parse_stamp(now) - timedelta(minutes=minutes))
+    out = []
+    for row in conn.execute("SELECT a.*, (SELECT max(observed_at) FROM account_usage_samples s"
+                            " WHERE s.account_id = a.id) AS newest FROM accounts a WHERE a.enabled ORDER BY a.id"):
+        if (_read_of(row) is None or row["secret"] is None
+                or (row["resting_until"] is not None and row["resting_until"] > now)):
+            continue
+        tried = last_try.get(row["name"])
+        if (row["newest"] is None or row["newest"] <= cutoff) and (tried is None or squad_config.utc_stamp(tried) <= cutoff):
+            out.append(row["name"])
+    return out

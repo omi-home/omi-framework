@@ -1,6 +1,7 @@
 """Web view of the board: static page, JSON snapshot, SSE pushes when board.db changes, and the settings write API.
 
-Binds 127.0.0.1 only. GET everywhere, each request on its own read-only connection (web_data.open_readonly);
+Binds 127.0.0.1 only. While it runs, the `quota-poller` thread refreshes each account whose quota went stale
+(quota.due), one at a time, on its own connection. GET everywhere, each request on its own read-only connection (web_data.open_readonly);
 writes only under /api/settings (_ROUTES), each guarded by Host, the per-server CSRF token, Origin, a JSON
 content type and a 64 KiB body cap, run in one store.transaction as actor `web`. Items stay read-only.
 """
@@ -35,6 +36,7 @@ TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 MAX_BODY = 64 * 1024
 ACTOR = "web"
+POLLER_SECONDS = 60
 
 
 def _is_str_list(value) -> bool:
@@ -86,10 +88,10 @@ def _models(conn, body, name):
                             fast=body.get("fast", squad_config.KEEP))
 
 
-def _probe(conn, body, name, root=None):
-    """Runs outside the request transaction (see _write): quota.probe waits on the network."""
+def _refresh(conn, body, name):
+    """⟳: runs outside the request transaction (see _write): quota.refresh waits on the network."""
     _fields(body, set())
-    quota.probe(conn, root, name, ACTOR, _now())
+    quota.refresh(conn, name, ACTOR, _now())
 
 
 def _fetch_models(conn, body, name):
@@ -122,7 +124,7 @@ _ROUTES = [
          conn, name, _fields(body, set(), ("position",))["position"], ACTOR)),
     ("DELETE", r"/api/settings/profile/([^/]+)",
      lambda conn, body, name: squad_config.remove_profile(conn, name, ACTOR)),
-    ("POST", r"/api/settings/account/([^/]+)/probe", _probe),
+    ("POST", r"/api/settings/account/([^/]+)/probe", _refresh),
     ("POST", r"/api/settings/account/([^/]+)/fetch-models", _fetch_models),
 ]
 
@@ -260,8 +262,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if handler is _fetch_models:   # reads only; never holds the write lock while it waits
                     self._json(200, handler(conn, body, *groups))
                     return
-                if handler is _probe:   # commits its own writes; never holds the write lock while it waits
-                    handler(conn, body, *groups, root=self.server.root)
+                if handler is _refresh:   # commits its own writes; never holds the write lock while it waits
+                    handler(conn, body, *groups)
                 else:
                     with store.transaction(conn):
                         handler(conn, body, *groups)
@@ -353,6 +355,33 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
+def _poll_tick(conn, last_try: dict[str, str]) -> None:
+    """Refresh every due account, one at a time. A failed read is on the account (`last_error`) and waits a full
+    interval (`last_try`); a locked board tries nothing more this tick and the next tick asks again."""
+    for name in quota.due(conn, _now(), last_try):
+        tried = _now()
+        try:
+            quota.refresh(conn, name, ACTOR, tried)
+        except BoardError:
+            pass
+        last_try[name] = tried
+
+
+def _poll(server) -> None:
+    """The `quota-poller` thread: a tick every POLLER_SECONDS (the first one after a wait) until the server stops."""
+    conn, last_try = None, {}
+    try:
+        while not server.stopping.wait(POLLER_SECONDS):
+            try:
+                conn = conn or store.open_board(server.root)
+                _poll_tick(conn, last_try)
+            except sqlite3.OperationalError:
+                pass
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def make_server(root: Path, port: int = 8765) -> ThreadingHTTPServer:
     """Bind 127.0.0.1 on the first free port of port..port+9 (0 = any free port); BoardError when there is no board."""
     open_readonly(root).close()
@@ -363,6 +392,7 @@ def make_server(root: Path, port: int = 8765) -> ThreadingHTTPServer:
             continue
         server.root = Path(root)
         server.csrf = secrets.token_urlsafe(32)
+        threading.Thread(target=_poll, args=(server,), name="quota-poller", daemon=True).start()
         return server
     raise BoardError(f"ports {port}-{port + PORT_TRIES - 1} are busy")
 

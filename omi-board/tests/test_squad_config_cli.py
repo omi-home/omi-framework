@@ -176,6 +176,8 @@ class SquadConfigCli(unittest.TestCase):
         run_cli_json(self.root, "squad-config", "profile", "remove", "fast")
         self.assertNotIn("fast", [p["name"] for p in run_cli_json(self.root, "squad-config", "profile", "list")])
         self.assertEqual(run_cli(self.root, "squad-config", "set", "max_parallel", "0")[0], 1)
+        run_cli_json(self.root, "squad-config", "set", "quota_refresh_minutes", "0")
+        self.assertEqual(run_cli_json(self.root, "squad-config", "show")["settings"]["quota_refresh_minutes"], 0)
 
     def test_pick_without_account_is_quota_exit_1(self):
         code, _, err = run_cli(self.root, "squad-config", "pick", "engineer")
