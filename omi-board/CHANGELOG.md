@@ -1,3 +1,21 @@
+## 0.7.0 (2026-12-10)
+
+### Features
+
+- risk medium
+
+### Fixes
+
+- bind the held test port below 65536 so make_server's range stays valid (F-37)
+- drop the redundant port inequality in test_port_fallback (F-36)
+- review-plan follow-ups for risk medium
+- Files check refuses only bullets; plan parse test runs in the gate
+
+### Other
+
+- risk medium in plan and squad skills; web medium badge
+- pin level medium where tests relied on the old fallback
+
 ## 0.6.0 (2026-12-09)
 
 ### Features
