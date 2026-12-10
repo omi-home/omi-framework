@@ -83,6 +83,12 @@ class SquadConfig(unittest.TestCase):
         self.do(sc.add_account, "s", "subscription", "t", secret="tok-s-0000", models=["opus"])
         self.do(sc.edit_profile, "quality-control-engineer", "t", enabled=True)
         self.assertEqual(sc.pick_for(self.conn, "quality-control-engineer", "high", NOW)["profile"], "quality-control-engineer")
+        with self.assertRaisesRegex(BoardError, "profile quality-control-engineer: model 'opus' is not in subscription 's2'"):
+            self.do(sc.add_account, "s2", "subscription", "t", secret="tok-s2-0000", models=["sonnet"])
+
+    def test_invalid_profile_role_error_is_quoted(self):
+        with self.assertRaisesRegex(BoardError, "role 'invalid' must be one of"):
+            self.do(sc.add_profile, "invalid-role", "invalid", "sonnet", "medium", "t")
 
     def test_off_profile_skips_model_check(self):
         self.do(sc.add_profile, "x", "engineer", "m9", "high", "t", level="medium")
@@ -151,10 +157,15 @@ class SquadConfig(unittest.TestCase):
     def test_fresh_show_is_defaults(self):
         shown = sc.show(self.conn, NOW)
         self.assertEqual(shown["settings"], sc.DEFAULTS)
-        self.assertEqual({p["name"] for p in shown["profiles"]}, {p["name"] for p in sc.DEFAULT_PROFILES})
+        self.assertEqual(sorted(shown["profiles"], key=lambda p: p["name"]),
+                         sorted(sc.DEFAULT_PROFILES, key=lambda p: p["name"]))
         self.assertEqual(shown["accounts"], [])
         self.assertEqual(shown["history"], [])
-        self.assertEqual(len(shown["profiles"]), len(sc.DEFAULT_PROFILES))
+        self.assertEqual([(p["name"], p["model"], p["effort"], p["level"], p["position"]) for p in shown["profiles"]],
+                         [("engineer-deep", "opus", "high", "high", 1), ("reviewer", "opus", "high", "high", 1),
+                          ("engineer", "sonnet", "medium", "medium", 1),
+                          ("reviewer-medium", "sonnet", "medium", "medium", 1),
+                          ("engineer-low", "sonnet", "low", "low", 1)])
 
     def test_show_has_harness_registry(self):
         self.sub("main")

@@ -91,7 +91,7 @@ class Store(unittest.TestCase):
         self.assertEqual([tuple(r)[:7] for r in rows if r["role"] != "quality-control-engineer"],
                          [tuple(p[k] for k in ("name", "role", "harness", "model", "effort", "level", "position"))
                           for p in sc.DEFAULT_PROFILES])
-        self.assertTrue(all(r["enabled"] == 1 for r in rows))
+        self.assertTrue(all(r["enabled"] == (0 if r["role"] == "quality-control-engineer" else 1) for r in rows))
 
     def test_defaults_migration_leaves_a_fresh_board_alone(self):
         conn = self._board_at_8(False)
@@ -105,21 +105,26 @@ class Store(unittest.TestCase):
 
     def test_migration_adds_quality_control_role(self):
         root = make_root(self.tmp)
-        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:-1]):
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:9]):
             conn = open_board(root)
-            conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
-                         " VALUES ('mine-engineer', 'engineer', 'claudecode', 'sonnet', 'medium', 'medium', 1, 0)")
+            conn.execute("INSERT INTO accounts(name, kind) VALUES ('mine-account', 'subscription')")
+            account_id = conn.execute("SELECT id FROM accounts WHERE name='mine-account'").fetchone()[0]
+            conn.execute("INSERT INTO profiles(name, role, harness, model, effort, account_id, level, position, enabled)"
+                         " VALUES ('mine-engineer', 'engineer', 'claudecode', 'sonnet', 'medium', ?, 'medium', 1, 0)",
+                         (account_id,))
             conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
                          " VALUES ('mine-reviewer', 'reviewer', 'claudecode', 'opus', 'high', 'high', 1, 0)")
+            before = [tuple(r) for r in conn.execute("SELECT * FROM profiles ORDER BY id")]
             conn.commit()
             conn.close()
         conn = open_board(root)
         rows = {r["name"]: r for r in conn.execute("SELECT * FROM profiles")}
-        self.assertEqual(rows["mine-engineer"]["role"], "engineer")
-        self.assertEqual(rows["mine-reviewer"]["role"], "reviewer")
+        after = [tuple(r) for r in conn.execute("SELECT * FROM profiles WHERE name!='quality-control-engineer' ORDER BY id")]
+        self.assertEqual(after, before)
+        self.assertEqual(rows["mine-engineer"]["account_id"], account_id)
         qc = rows["quality-control-engineer"]
         self.assertEqual((qc["role"], qc["harness"], qc["model"], qc["effort"], qc["level"], qc["position"], qc["enabled"]),
-                         ("quality-control-engineer", "claudecode", "opus", "high", "high", 1, 1))
+                         ("quality-control-engineer", "claudecode", "opus", "high", "high", 1, 0))
         conn.close()
 
     def test_kind_migration_keeps_every_row(self):
@@ -256,9 +261,6 @@ class Store(unittest.TestCase):
                     " AND name NOT LIKE 'sqlite_%'")]
                 columns = _columns(conn, tables)
                 before = _rows(conn, columns)
-                profile_role = columns["profiles"].split(", ").index("role")
-                before["profiles"] = [row for row in before["profiles"] if row[profile_role] not in
-                                       ("engineer", "reviewer", "quality-control-engineer")]
                 indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
             finally:
                 conn.close()
@@ -269,8 +271,6 @@ class Store(unittest.TestCase):
             self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
                              list(range(1, len(schema.MIGRATIONS) + 1)))
             after = _rows(conn, columns)
-            after["profiles"] = [row for row in after["profiles"] if row[profile_role] not in
-                                  ("engineer", "reviewer", "quality-control-engineer")]
             self.assertEqual(after, before)
             self.assertEqual({r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}, indexes)
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])

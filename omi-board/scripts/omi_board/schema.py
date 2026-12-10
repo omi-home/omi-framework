@@ -388,7 +388,7 @@ CREATE TABLE profiles_new (
     {_STAMPS}
 );
 INSERT INTO profiles_new SELECT id, name, role, harness, model, effort, account_id,
-       COALESCE(level, 'medium'), COALESCE(position, 1), COALESCE(enabled, 1), created_at, updated_at FROM profiles;
+       level, position, enabled, created_at, updated_at FROM profiles;
 DROP TABLE profiles;
 ALTER TABLE profiles_new RENAME TO profiles;
 CREATE INDEX profiles_account_id ON profiles(account_id);
@@ -396,9 +396,8 @@ CREATE INDEX profiles_account_id ON profiles(account_id);
     # 11: seed the quality-control-engineer profile on boards with existing profiles.
     """
 INSERT OR IGNORE INTO profiles(name, role, harness, model, effort, level, position, enabled)
-SELECT 'quality-control-engineer', 'quality-control-engineer', 'claudecode', 'opus', 'high', 'high', 1, 1
-WHERE EXISTS (SELECT 1 FROM schema_version WHERE version=10)
-  AND EXISTS (SELECT 1 FROM profiles)
+SELECT 'quality-control-engineer', 'quality-control-engineer', 'claudecode', 'opus', 'high', 'high', 1, 0
+WHERE EXISTS (SELECT 1 FROM profiles)
   AND NOT EXISTS (SELECT 1 FROM profiles WHERE role='quality-control-engineer');
 """,
 ]

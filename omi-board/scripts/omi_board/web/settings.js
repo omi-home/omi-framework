@@ -57,19 +57,21 @@ export function groupProfiles(profiles, accounts = []) {
   return LEVELS.map(([level]) => {
     const ps = profiles.filter((p) => p.level === level)
       .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.position - b.position);
-    const needed = level === "low" ? ["engineer"] : level === "high"
-      ? [...ROLES.slice(0, 2), ...(profiles.some((p) => p.role === "quality-control-engineer") ? ["quality-control-engineer"] : [])]
-      : ROLES.slice(0, 2);
+    const needed = level === "low" ? ["engineer"] : level === "high" ? ROLES : ROLES.slice(0, 2);
     return { level, profiles: ps, missing: needed.filter((r) => !ps.some((p) => p.role === r && !isOff(p, accounts))) };
   });
 }
 // The warning under a level's heading, "" when every role the level needs is there.
 export function groupWarning({ level, missing }) {
   if (!missing.length) return "";
-  if (missing.includes("quality-control-engineer")) return "no quality-control-engineer: releases cannot be accepted";
   const roles = missing.filter((r) => r !== "quality-control-engineer");
-  const why = roles.includes("engineer") ? `plans with ${level} tasks will not start` : `${level}-risk tasks cannot be reviewed`;
-  return `no ${roles.join(" or ")}: ${why}`;
+  const warnings = [];
+  if (roles.length) {
+    const why = roles.includes("engineer") ? `plans with ${level} tasks will not start` : `${level}-risk tasks cannot be reviewed`;
+    warnings.push(`no ${roles.join(" or ")}: ${why}`);
+  }
+  if (missing.includes("quality-control-engineer")) warnings.push("no quality-control-engineer: releases cannot be accepted");
+  return warnings.join("; ");
 }
 // Three columns low, medium, high: `on` by position, `off` holds profiles turned off or pinned to a disabled account.
 const isOff = (p, accounts) => p.enabled === false || pinState(p, accounts) === "off";
@@ -446,7 +448,7 @@ export const DIALOGS = `
   <footer><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="a-save">Save</button></footer></form></dialog>
 <dialog id="dlg-prof" aria-labelledby="dlg-prof-t"><form method="dialog" id="f-prof"><header><h3 id="dlg-prof-t">Add profile</h3></header><div class="body">
   <div class="field"><label for="p-name">Name</label><input id="p-name" autocomplete="off"></div>
-   <div class="field"><label for="p-role">Role</label><select id="p-role"><option>engineer</option><option>reviewer</option><option>quality-control-engineer</option></select></div>
+  <div class="field"><label for="p-role">Role</label><select id="p-role"><option>engineer</option><option>reviewer</option><option>quality-control-engineer</option></select></div>
   <div class="field"><label for="p-h">Harness</label><select id="p-h"></select></div>
   <div class="field"><label for="p-lv">Level</label><select id="p-lv"><option>low</option><option selected>medium</option><option>high</option></select><span class="hint">tasks of this level may run on it</span></div>
   <div class="field"><label for="p-eff">Effort</label><select id="p-eff">${["low", "medium", "high", "xhigh", "max"].map((e) => `<option>${e}</option>`).join("")}</select></div>

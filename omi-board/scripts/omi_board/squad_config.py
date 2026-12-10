@@ -25,9 +25,12 @@ DEFAULT_PROFILES = [
      "account": None, "level": "high", "position": 1, "enabled": False},
     {"name": "reviewer-medium", "role": "reviewer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
      "account": None, "level": "medium", "position": 1, "enabled": False},
-    {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
+     {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
       "account": None, "level": "low", "position": 1, "enabled": False},
 ]
+QUALITY_CONTROL_PROFILE = {"name": "quality-control-engineer", "role": "quality-control-engineer",
+                          "harness": "claudecode", "model": "opus", "effort": "high", "account": None,
+                          "level": "high", "position": 1, "enabled": False}
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
 AUTH_HEADERS = ("bearer", "x-api-key")
 KINDS = ("subscription", "api")
@@ -364,12 +367,6 @@ def _profiles(conn) -> list[dict]:
     rows = conn.execute("SELECT p.*, a.name AS account FROM profiles p LEFT JOIN accounts a ON a.id = p.account_id"
                         " ORDER BY p.id").fetchall()
     profiles = [dict(p) for p in DEFAULT_PROFILES] if not rows else [{k: r[k] for k in _PROFILE_KEYS} for r in rows]
-    if not rows:
-        return sorted(profiles, key=_profile_order)
-    if not any(p["role"] == "quality-control-engineer" for p in profiles):
-        profiles.append({"name": "quality-control-engineer", "role": "quality-control-engineer", "harness": "claudecode",
-                         "model": "opus", "effort": "high", "account": None, "level": "high", "position": 1,
-                         "enabled": False})
     for p in profiles:
         p["enabled"] = bool(p["enabled"])
     return sorted(profiles, key=_profile_order)
@@ -379,14 +376,12 @@ def _materialize(conn, actor: str) -> None:
     """The first profile write stores the defaults, so adding or editing one does not drop the others."""
     if conn.execute("SELECT 1 FROM profiles").fetchone():
         return
-    for p in DEFAULT_PROFILES:
+    for p in [*DEFAULT_PROFILES, QUALITY_CONTROL_PROFILE]:
         conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
                      " VALUES (?,?,?,?,?,?,?,?)",
                      (p["name"], p["role"], p["harness"], p["model"], p["effort"], p["level"], p["position"],
                       int(p["enabled"])))
         _log(conn, actor, "profile", p["name"], "profile", None, p["role"])
-    conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
-                 " VALUES ('quality-control-engineer','quality-control-engineer','claudecode','opus','high','high',1,0)")
 
 
 def _profile_row(conn, name: str):
@@ -445,7 +440,7 @@ def _check_profile_shape(p: dict) -> None:
     """A profile's own fields: role, level, effort, harness, model, and the pin rule for a harness with no subscription."""
     name = p["name"]
     if p["role"] not in ROLES:
-        raise BoardError(f"profile {name}: role '{p['role']} must be one of {', '.join(ROLES)}")
+        raise BoardError(f"profile {name}: role '{p['role']}' must be one of {', '.join(ROLES)}")
     if p["level"] not in LEVELS:
         raise BoardError(f"profile {name}: level '{p['level']}' must be low, medium or high")
     if p["effort"] not in EFFORTS:
@@ -480,8 +475,6 @@ def _check_profile(conn, p: dict) -> None:
 def _check_profiles(conn) -> None:
     profiles = _profiles(conn)
     for p in profiles:
-        if p["role"] == "quality-control-engineer":
-            continue
         if p["enabled"]:   # an off profile's model and pin are checked when it is turned on
             _check_profile(conn, p)
         else:
