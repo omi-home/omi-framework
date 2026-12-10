@@ -121,6 +121,12 @@ intent and why; goals, non-goals, anti-goals; constraints; approaches; the parts
 how they decided, as decided; what is left to the builder. A short design covers the same
 points in a line or two each, with no builder read.
 
+Every design ends with an `## Acceptance criteria` section: bullets saying what the
+finished product must do, each one observable by running the product the way a user
+would (a command and its output, a page and what it shows). A later `quality-control`
+pass checks these against the real build, so write what can be seen, not what was
+built.
+
 **Where:** `docs/specs/YYYY-MM-DD-<topic>-design.md` (commit it if the project uses git).
 Outside a software project, pick a sensible place and say where. Their preference wins.
 

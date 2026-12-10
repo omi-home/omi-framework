@@ -11,7 +11,7 @@ SKILLS = PLUGIN / "skills"
 EXPECTED_SKILLS = [
     "brainstorm", "plan", "execute", "debug", "lean", "review",
     "review-feedback", "audit", "ui-design", "e2e", "commit", "brief", "setup", "database",
-    "backend",
+    "backend", "quality-control",
 ]
 SOURCE_NAMES = re.compile(
     r"(?i)superpowers|ponytail|caveman|\bcave\b|lean-build|ui-ux-pro-max"
@@ -110,6 +110,13 @@ class SkillLint(unittest.TestCase):
                 m = SOURCE_NAMES.search(line)
                 if m:
                     self.fail(f"{f.relative_to(SKILLS)}:{n} mentions '{m.group(0)}'")
+
+    def test_quality_control_skill(self):
+        skill = (SKILLS / "quality-control/SKILL.md").read_text(encoding="utf-8")
+        for term in ("PASS", "FAIL", "CANNOT_CHECK", "acceptance.md"):
+            self.assertIn(term, skill)
+        brainstorm = (SKILLS / "brainstorm/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("## Acceptance criteria", brainstorm)
 
     def test_body_length(self):
         for d in skill_dirs():
