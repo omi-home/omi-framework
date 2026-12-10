@@ -427,8 +427,8 @@ def _usable_by(account, harness: str) -> bool:
     return providers.provider_of(account) in harnesses.HARNESSES[harness].ACCOUNTS
 
 
-def _check_profile(conn, p: dict) -> None:
-    """A profile's harness, pin and model against the current accounts; the error names the profile and cause."""
+def _check_profile_shape(p: dict) -> None:
+    """A profile's own fields: role, level, effort, harness, model, and the pin rule for a harness with no subscription."""
     name = p["name"]
     if p["role"] not in ROLES:
         raise BoardError(f"profile {name}: role '{p['role']}' must be engineer or reviewer")
@@ -442,6 +442,12 @@ def _check_profile(conn, p: dict) -> None:
         raise BoardError(f"profile {name}: model cannot be empty")
     if p["account"] is None and not any(a in providers.PROVIDERS for a in harnesses.HARNESSES[p["harness"]].ACCOUNTS):
         raise BoardError(f"profile {name}: harness {p['harness']} runs no subscription: it must pin an account")
+
+
+def _check_profile(conn, p: dict) -> None:
+    """A profile's shape, then its pin and model against the current accounts; the error names the profile and cause."""
+    _check_profile_shape(p)
+    name = p["name"]
     if p["account"] is not None:
         account = _account(conn, p["account"])
         if not _usable_by(account, p["harness"]):
@@ -462,6 +468,8 @@ def _check_profiles(conn) -> None:
     for p in profiles:
         if p["enabled"]:   # an off profile's model and pin are checked when it is turned on
             _check_profile(conn, p)
+        else:
+            _check_profile_shape(p)
     for role in ROLES:
         if not any(p["role"] == role for p in profiles):
             raise BoardError(f"omi-squad needs at least one {role} profile")
@@ -515,6 +523,8 @@ def edit_profile(conn, name: str, actor: str, **fields) -> dict:
             raise BoardError(f"profile '{new['name']}' already exists")
     if new["enabled"]:
         _check_profile(conn, new)
+    else:
+        _check_profile_shape(new)
     changes = {k: new[k] for k in ("role", "harness", "model", "effort", "level") if new[k] != old[k]}
     if new["enabled"] != old["enabled"]:
         changes["enabled"] = int(new["enabled"])

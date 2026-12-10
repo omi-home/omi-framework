@@ -63,6 +63,21 @@ class SquadConfig(unittest.TestCase):
         with self.assertRaisesRegex(BoardError, "profile engineer is off"):
             sc.pick(self.conn, "engineer", NOW)
 
+    def test_off_profile_checks_harness(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "unknown harness"):
+            self.do(sc.edit_profile, "engineer", "t", harness="nope")
+
+    def test_off_profile_checks_model_not_empty(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "model cannot be empty"):
+            self.do(sc.edit_profile, "engineer", "t", model=" ")
+
+    def test_off_profile_checks_role(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaises(BoardError):   # a BoardError, not the table's sqlite3.IntegrityError
+            self.do(sc.edit_profile, "engineer", "t", role="boss")
+
     def test_last_profile_may_be_turned_off(self):
         self.sub("s")
         shown = self.do(sc.edit_profile, "engineer", "t", enabled=False)
