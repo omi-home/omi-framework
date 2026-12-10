@@ -1,3 +1,46 @@
+## 0.9.0 (2026-12-10)
+
+### Features
+
+- rail as one panel with Quota, Activity and History tabs
+- squad workflow as a pinned footer with step tooltips
+- turn a profile off
+- squad settings as rows
+- profiles board by level
+- settings providers, accounts and harnesses as cards
+- opencode harness, pin rule, run pricing
+- settings tabs, accounts by provider, delete with confirmation
+- settings and quota rail read the provider and harness registries
+- quota refresh source and background poller
+
+### Fixes
+
+- footer focus ring and open animation, task kinds, rail history from the quota payload
+- pin the Settings tab bar
+- footer keeps focus, closed body inert, no overflow
+- waiting steps have their own state
+- footer class squadbar; one row per waiting task
+- off profiles keep role, level, effort, harness and model checks
+- delete unused viaOf (F-38)
+- off profiles skip the model and pin checks
+- profile moves and warnings skip off profiles; threshold slider range
+- pick_for names profiles that are off in its error
+- profile edit route accepts enabled; divider reads off
+- runs without tokens stay unpriced; quota note separator
+- quota card names the newest read's source; docs wording
+- README says one max_tokens: 0 request for the quota refresh (F-48)
+- no import cycle between providers and harnesses
+- ASCII secret hint
+- a failed quota read keeps a resting account's reason
+- keep the quota poller alive on any error
+- send omi-board User-Agent on model fetch
+
+### Other
+
+- cover the pin rule on off profiles
+- README names account refresh, not probe
+- provider and harness registries
+
 ## 0.8.0 (2026-12-10)
 
 ### Features

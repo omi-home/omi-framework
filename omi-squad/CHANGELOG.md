@@ -1,3 +1,28 @@
+## 0.7.0 (2026-12-10)
+
+### Features
+
+- opencode harness adapter
+
+### Fixes
+
+- opencode error text on one line (F-49)
+- opencode may use the run files outside the project
+- files-check reads task files from the list, not one show each (F-46)
+- next_tasks and _finish use TASK_KINDS
+- one task-kind list; release clears a stale release group
+- keep the release group; clear a stale review group; harness last in names
+- container names carry the harness; on_home on the base image
+- a finishing run keeps a running review-plan
+- opencode ok needs a stop finish, first sessionID, session_gone needs the message
+- a session resumes and is cleaned up on the harness that keeps it
+- put a fresh build lock back without overwriting a new one (F-43)
+
+### Other
+
+- test_docker imports helpers before harness
+- harness adapter interface
+
 ## 0.6.0 (2026-12-10)
 
 ### Features
