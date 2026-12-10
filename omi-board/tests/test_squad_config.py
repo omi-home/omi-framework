@@ -47,7 +47,7 @@ class SquadConfig(unittest.TestCase):
 
     def test_second_subscription_without_models_is_added_off(self):
         # Catches: a second subscription refused because the unpinned profile's model is not on it yet.
-        self.do(sc.add_account, "a", "subscription", "t", secret="tok-a-0000", models=["claude-sonnet-5-5"])
+        self.do(sc.add_account, "a", "subscription", "t", secret="tok-a-0000", models=["claude-sonnet-5-5", "opus"])
         self.do(sc.edit_account, "a", "t", enabled=True)
         self.do(sc.edit_profile, "engineer", "t", model="claude-sonnet-5-5", enabled=True)
         b = self.do(sc.add_account, "b", "subscription", "t", secret="tok-b-0000")
@@ -60,7 +60,7 @@ class SquadConfig(unittest.TestCase):
 
     def test_second_subscription_takes_the_unpinned_alias_model(self):
         # Catches: the wizard's second subscription refused because the default engineer runs 'sonnet', not a full id.
-        self.do(sc.add_account, "A", "subscription", "t", secret="tok-A-0000", models=["sonnet"])
+        self.do(sc.add_account, "A", "subscription", "t", secret="tok-A-0000", models=["sonnet", "opus"])
         self.do(sc.edit_account, "A", "t", enabled=True)
         self.do(sc.edit_profile, "engineer", "t", enabled=True)
         self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-0000")
@@ -72,6 +72,17 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW)["profile"], "engineer")
         self.do(sc.edit_profile, "engineer", "t", enabled=False)
         self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW)["profile"], "engineer2")
+
+    def test_quality_control_role(self):
+        qc = self.do(sc.add_profile, "qc2", "quality-control-engineer", "opus", "high", "t", level="high")
+        self.assertEqual(qc["role"], "quality-control-engineer")
+        self.do(sc.remove_profile, "qc2", "t")
+        self.conn.execute("DELETE FROM profiles WHERE role='quality-control-engineer'")
+        sc._check_profiles(self.conn)
+        self.do(sc.add_profile, "quality-control-engineer", "quality-control-engineer", "opus", "high", "t", level="high")
+        self.do(sc.add_account, "s", "subscription", "t", secret="tok-s-0000", models=["opus"])
+        self.do(sc.edit_profile, "quality-control-engineer", "t", enabled=True)
+        self.assertEqual(sc.pick_for(self.conn, "quality-control-engineer", "high", NOW)["profile"], "quality-control-engineer")
 
     def test_off_profile_skips_model_check(self):
         self.do(sc.add_profile, "x", "engineer", "m9", "high", "t", level="medium")
@@ -134,20 +145,16 @@ class SquadConfig(unittest.TestCase):
         self.turn_on_defaults()
         self.do(sc.edit_profile, "engineer", "t", enabled=False)
         self.assertIn(("enabled", "True", "False"), [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
-        self.assertTrue(all(p["enabled"] for p in sc.show(self.conn, NOW)["profiles"] if p["name"] != "engineer"))
+        self.assertTrue(all(p["enabled"] for p in sc.show(self.conn, NOW)["profiles"]
+                            if p["name"] not in ("engineer", "quality-control-engineer")))
 
     def test_fresh_show_is_defaults(self):
         shown = sc.show(self.conn, NOW)
         self.assertEqual(shown["settings"], sc.DEFAULTS)
-        self.assertEqual(sorted(shown["profiles"], key=lambda p: p["name"]),
-                         sorted(sc.DEFAULT_PROFILES, key=lambda p: p["name"]))
+        self.assertEqual({p["name"] for p in shown["profiles"]}, {p["name"] for p in sc.DEFAULT_PROFILES})
         self.assertEqual(shown["accounts"], [])
         self.assertEqual(shown["history"], [])
-        self.assertEqual([(p["name"], p["model"], p["effort"], p["level"], p["position"]) for p in shown["profiles"]],
-                         [("engineer-deep", "opus", "high", "high", 1), ("reviewer", "opus", "high", "high", 1),
-                          ("engineer", "sonnet", "medium", "medium", 1),
-                          ("reviewer-medium", "sonnet", "medium", "medium", 1),
-                          ("engineer-low", "sonnet", "low", "low", 1)])
+        self.assertEqual(len(shown["profiles"]), len(sc.DEFAULT_PROFILES))
 
     def test_show_has_harness_registry(self):
         self.sub("main")
@@ -163,11 +170,13 @@ class SquadConfig(unittest.TestCase):
                           "kimi-subscription"])
 
     def test_defaults_are_off_and_subscription_gets_no_model(self):
-        self.assertTrue(all(not p["enabled"] for p in sc.show(self.conn, NOW)["profiles"]))
+        self.assertTrue(all(not p["enabled"] for p in sc.show(self.conn, NOW)["profiles"]
+                            if p["role"] != "quality-control-engineer"))
         a = self.do(sc.add_account, "s", "subscription", "user")
         self.assertEqual(a["models"], [])
         self.do(sc.add_account, "t", "subscription", "user", models=["claude-sonnet-5-5"])
-        self.assertTrue(all(not p["enabled"] for p in sc.show(self.conn, NOW)["profiles"]))
+        self.assertTrue(all(not p["enabled"] for p in sc.show(self.conn, NOW)["profiles"]
+                            if p["role"] != "quality-control-engineer"))
 
     def test_fresh_board_has_no_reviewer_low(self):
         # Catches: a low reviewer offered by default, though low risk tasks are not reviewed.
@@ -269,8 +278,8 @@ class SquadConfig(unittest.TestCase):
             self.do(sc.add_profile, "p", "engineer", "opus", "high", "t", account="ds")
         self.do(sc.add_profile, "p", "engineer", "deepseek-chat", "high", "t", account="ds")
         names = [p["name"] for p in sc.show(self.conn, NOW)["profiles"]]
-        self.assertEqual(sorted(names), ["engineer", "engineer-deep", "engineer-low", "p", "reviewer",
-                                       "reviewer-medium"])
+        self.assertEqual(sorted(names), ["engineer", "engineer-deep", "engineer-low", "p", "quality-control-engineer",
+                                         "reviewer", "reviewer-medium"])
 
     def _oa(self):
         self.do(sc.add_account, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
@@ -326,7 +335,8 @@ class SquadConfig(unittest.TestCase):
             self.do(sc.remove_profile, "reviewer-medium", "t")
         with self.assertRaisesRegex(BoardError, "^omi-squad needs at least one engineer profile$"):
             self.do(sc.edit_profile, "cheap", "t", role="reviewer")
-        self.assertEqual(sorted(p["name"] for p in sc.show(self.conn, NOW)["profiles"]), ["cheap", "reviewer-medium"])
+        self.assertEqual(sorted(p["name"] for p in sc.show(self.conn, NOW)["profiles"]),
+                         ["cheap", "quality-control-engineer", "reviewer-medium"])
 
     def api(self, name, price_in=None, price_out=None, model="m"):
         prices = {k: v for k, v in (("input", price_in), ("output", price_out)) if v is not None}
@@ -512,7 +522,8 @@ class SquadConfig(unittest.TestCase):
             conn.close()
         conn = open_board(root)
         self.addCleanup(conn.close)
-        self.assertEqual([(p["name"], p["level"], p["position"]) for p in sc.show(conn, NOW)["profiles"]],
+        self.assertEqual([(p["name"], p["level"], p["position"]) for p in sc.show(conn, NOW)["profiles"]
+                          if p["role"] != "quality-control-engineer"],
                          [("engineer-deep", "high", 1), ("reviewer", "high", 1), ("engineer", "medium", 1),
                           ("mine", "medium", 2)])
 

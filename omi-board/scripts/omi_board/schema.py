@@ -372,6 +372,35 @@ SELECT name, role, harness, model, effort, level, position, 1 FROM (
     UNION ALL SELECT 'engineer-low', 'engineer', 'claudecode', 'sonnet', 'low', 'low', 1, 5
 ) WHERE NOT EXISTS (SELECT 1 FROM profiles) AND EXISTS (SELECT 1 FROM accounts) ORDER BY ord;
 """,
+    # 10: quality control profiles; SQLite cannot widen a CHECK, so rebuild and retain every profile.
+    f"""
+CREATE TABLE profiles_new (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('engineer','reviewer','quality-control-engineer')),
+    harness TEXT NOT NULL,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL CHECK (effort IN ('low','medium','high','xhigh','max')),
+    account_id INTEGER REFERENCES accounts(id),
+    level TEXT NOT NULL CHECK (level IN ('low','medium','high')),
+    position INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    {_STAMPS}
+);
+INSERT INTO profiles_new SELECT id, name, role, harness, model, effort, account_id,
+       COALESCE(level, 'medium'), COALESCE(position, 1), COALESCE(enabled, 1), created_at, updated_at FROM profiles;
+DROP TABLE profiles;
+ALTER TABLE profiles_new RENAME TO profiles;
+CREATE INDEX profiles_account_id ON profiles(account_id);
+    """,
+    # 11: seed the quality-control-engineer profile on boards with existing profiles.
+    """
+INSERT OR IGNORE INTO profiles(name, role, harness, model, effort, level, position, enabled)
+SELECT 'quality-control-engineer', 'quality-control-engineer', 'claudecode', 'opus', 'high', 'high', 1, 1
+WHERE EXISTS (SELECT 1 FROM schema_version WHERE version=10)
+  AND EXISTS (SELECT 1 FROM profiles)
+  AND NOT EXISTS (SELECT 1 FROM profiles WHERE role='quality-control-engineer');
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

@@ -104,6 +104,16 @@ test("groupWarning: a missing reviewer warns at medium and high only, a missing 
   assert.equal(groupWarning(groupProfiles([])[2]), "no engineer: plans with low tasks will not start");
 });
 
+test("groupProfiles reports missing quality-control-engineer only at high", () => {
+  const groups = groupProfiles([prof({ name: "e", level: "high" }), prof({ name: "r", role: "reviewer", level: "high" }),
+    prof({ name: "em", level: "medium" }), prof({ name: "rm", role: "reviewer", level: "medium" }),
+    prof({ name: "el", level: "low" }), prof({ name: "qc", role: "quality-control-engineer", level: "medium" })]);
+  assert.ok(groups[0].missing.includes("quality-control-engineer"));
+  assert.ok(!groups[1].missing.includes("quality-control-engineer"));
+  assert.ok(!groups[2].missing.includes("quality-control-engineer"));
+  assert.equal(groupWarning(groups[0]), "no quality-control-engineer: releases cannot be accepted");
+});
+
 test("costLabel", () => {
   const accounts = [acct({ name: "sub" }),
     acct({ name: "ds", kind: "api", prices: { input: 0.27, output: 1.1 } }),

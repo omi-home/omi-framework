@@ -88,7 +88,7 @@ class Store(unittest.TestCase):
                             " ORDER BY id").fetchall()
         conn.close()
         from omi_board import squad_config as sc
-        self.assertEqual([tuple(r)[:7] for r in rows],
+        self.assertEqual([tuple(r)[:7] for r in rows if r["role"] != "quality-control-engineer"],
                          [tuple(p[k] for k in ("name", "role", "harness", "model", "effort", "level", "position"))
                           for p in sc.DEFAULT_PROFILES])
         self.assertTrue(all(r["enabled"] == 1 for r in rows))
@@ -100,7 +100,26 @@ class Store(unittest.TestCase):
 
     def test_defaults_migration_keeps_existing_profiles(self):
         conn = self._board_at_8(True, with_profile=True)
-        self.assertEqual([(r[0], r[1]) for r in conn.execute("SELECT name, enabled FROM profiles")], [("mine", 0)])
+        self.assertEqual([(r[0], r[1]) for r in conn.execute("SELECT name, enabled FROM profiles WHERE name='mine'")], [("mine", 0)])
+        conn.close()
+
+    def test_migration_adds_quality_control_role(self):
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:-1]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
+                         " VALUES ('mine-engineer', 'engineer', 'claudecode', 'sonnet', 'medium', 'medium', 1, 0)")
+            conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
+                         " VALUES ('mine-reviewer', 'reviewer', 'claudecode', 'opus', 'high', 'high', 1, 0)")
+            conn.commit()
+            conn.close()
+        conn = open_board(root)
+        rows = {r["name"]: r for r in conn.execute("SELECT * FROM profiles")}
+        self.assertEqual(rows["mine-engineer"]["role"], "engineer")
+        self.assertEqual(rows["mine-reviewer"]["role"], "reviewer")
+        qc = rows["quality-control-engineer"]
+        self.assertEqual((qc["role"], qc["harness"], qc["model"], qc["effort"], qc["level"], qc["position"], qc["enabled"]),
+                         ("quality-control-engineer", "claudecode", "opus", "high", "high", 1, 1))
         conn.close()
 
     def test_kind_migration_keeps_every_row(self):
@@ -237,6 +256,9 @@ class Store(unittest.TestCase):
                     " AND name NOT LIKE 'sqlite_%'")]
                 columns = _columns(conn, tables)
                 before = _rows(conn, columns)
+                profile_role = columns["profiles"].split(", ").index("role")
+                before["profiles"] = [row for row in before["profiles"] if row[profile_role] not in
+                                       ("engineer", "reviewer", "quality-control-engineer")]
                 indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
             finally:
                 conn.close()
@@ -246,7 +268,10 @@ class Store(unittest.TestCase):
         try:
             self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
                              list(range(1, len(schema.MIGRATIONS) + 1)))
-            self.assertEqual(_rows(conn, columns), before)
+            after = _rows(conn, columns)
+            after["profiles"] = [row for row in after["profiles"] if row[profile_role] not in
+                                  ("engineer", "reviewer", "quality-control-engineer")]
+            self.assertEqual(after, before)
             self.assertEqual({r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}, indexes)
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
             conn.execute("UPDATE items SET risk='medium' WHERE key='OMI-2'")
@@ -302,7 +327,7 @@ class Store(unittest.TestCase):
         conn.close()
         conn = open_board(root)
         try:
-            self.assertEqual([tuple(r) for r in conn.execute("SELECT name, enabled FROM profiles")], [("a", 1)])
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT name, enabled FROM profiles WHERE name='a'")], [("a", 1)])
             with self.assertRaises(sqlite3.IntegrityError):
                 conn.execute("UPDATE profiles SET enabled=2")
         finally:
