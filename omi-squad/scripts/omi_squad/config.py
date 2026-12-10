@@ -28,6 +28,7 @@ class Squad:
     base_branch: str
     max_parallel: int
     max_attempts: int
+    gate_slots: int
     profiles: dict
     apps: list
     label: str
@@ -62,7 +63,8 @@ def load(root: Path) -> Squad:
     profiles = {p["name"]: {k: p[k] for k in ("harness", "role", "model", "effort", "account")}
                 for p in config["profiles"]}
     return Squad(root=root, base_branch=settings["base_branch"], max_parallel=settings["max_parallel"],
-                 max_attempts=settings["max_attempts"], profiles=profiles, apps=list(apps), label=label_of(str(root)))
+                 max_attempts=settings["max_attempts"],
+                 gate_slots=settings.get("gate_slots", 2), profiles=profiles, apps=list(apps), label=label_of(str(root)))
 
 
 def repo_of(root: Path, app_path: str) -> str:
