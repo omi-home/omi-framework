@@ -67,6 +67,14 @@ export function groupWarning({ level, missing }) {
   const why = missing.includes("engineer") ? `plans with ${level} tasks will not start` : `${level}-risk tasks cannot be reviewed`;
   return `no ${missing.join(" or ")}: ${why}`;
 }
+// Three columns low, medium, high: `on` by position, `off` holds profiles pinned to a disabled account.
+export function profileColumns(profiles, accounts) {
+  return ["low", "medium", "high"].map((level) => {
+    const ps = profiles.filter((p) => p.level === level).sort((a, b) => a.position - b.position);
+    return { level, on: ps.filter((p) => pinState(p, accounts) !== "off"), off: ps.filter((p) => pinState(p, accounts) === "off") };
+  });
+}
+export const levelBadge = (level) => `<span class="badge${level === "low" ? "" : ` ${level}`}">${level}</span>`;
 export function costLabel(profile, accounts) {
   const a = accounts.find((x) => x.name === profile.account);
   if (!a || a.kind === "subscription") return "subscription";
@@ -332,35 +340,34 @@ function paintHistory() {
   if (el && data) el.innerHTML = historyList(data.history, Date.now());
 }
 
-function profileRow(p, same, accounts) {
-  const i = same.indexOf(p), n = esc(p.name);
-  return `<tr class="${flashName === p.name ? "flash" : ""}">
-    <td><span class="prio"><b>${i + 1}</b><button class="icon-btn" aria-label="Move ${n} up" data-pmv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-pmv="${n}" data-d="1" ${i === same.length - 1 ? "disabled" : ""}>${ICON.down}</button></span></td>
-    <td class="name">${n}<small>${esc(p.harness)}</small></td><td class="muted">${esc(p.role)}</td>
-    <td class="mono">${esc(p.model)} · ${esc(p.effort)}</td>
-    <td>${p.account ? `<span class="pin">${ICON.pin}${esc(p.account)}</span>${pinState(p, accounts) === "off" ? ` <span class="chip" style="--c:${TONE.warn}" title="this profile is skipped until ${esc(p.account)} is turned on">account off</span>` : ""}` : `<span class="pin none">${ICON.any}any subscription</span>`}</td>
-    <td><span class="price">${esc(costLabel(p, accounts))}</span></td>
-    <td class="act"><button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="profile" data-name="${n}">${ICON.del}</button></td></tr>`;
+function profileCard(p, same, accounts, off) {
+  const i = same.indexOf(p), n = esc(p.name), h = data.harnesses[p.harness];
+  const chips = [{ label: p.role, tone: p.role === "engineer" ? "accent" : "violet" }, { label: HARNESS_LABELS[p.harness] || p.harness, tone: "ok" },
+    { label: p.model, tone: "muted" }, { label: h && !h.efforts.length ? "effort —" : `effort ${p.effort}`, tone: "muted" },
+    p.account ? { label: p.account, tone: "accent" } : { label: "any subscription", tone: "warn" },
+    { label: costLabel(p, accounts), tone: "muted" },
+    ...(off ? [{ label: "account off", tone: "bad", dot: true }] : [])];
+  const move = off ? "" : `<button class="icon-btn" aria-label="Move ${n} up" data-pmv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-pmv="${n}" data-d="1" ${i === same.length - 1 ? "disabled" : ""}>${ICON.down}</button>`;
+  return `<article class="card ${off ? "off" : ""} ${flashName === p.name ? "flash" : ""}"><div class="top"><span class="pos">${off ? "–" : i + 1}</span><div class="title"><b>${n}</b></div>
+    <div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="profile" data-name="${n}">${ICON.del}</button></div></div>${chipRow(chips)}</article>`;
 }
-function profileRows(data) {
-  return groupProfiles(data.profiles).map((group) => {
-    const { level, profiles } = group;
-    const [, label, c] = LEVELS.find((l) => l[0] === level);
-    const text = groupWarning(group);
-    const warn = text ? `<span class="warn">${text}</span>` : "";
-    return `<tr class="grp"><td colspan="7"><span class="lv" style="--c:${c}"></span>${label}${warn}</td></tr>`
-      + profiles.map((p) => profileRow(p, profiles.filter((x) => x.role === p.role), data.accounts)).join("");
-  }).join("");
+function profilesBoard(data) {
+  const groups = groupProfiles(data.profiles);
+  return `<div class="levels">${profileColumns(data.profiles, data.accounts).map(({ level, on, off }) => {
+    const group = groups.find((g) => g.level === level), warn = groupWarning(group);
+    const same = (p) => group.profiles.filter((x) => x.role === p.role && pinState(x, data.accounts) !== "off");
+    const cards = on.map((p) => profileCard(p, same(p), data.accounts, false)).join("")
+      + (off.length ? `<div class="divider">off: account disabled</div>${off.map((p) => profileCard(p, [], data.accounts, true)).join("")}` : "");
+    return `<section class="pcol" aria-label="${level} profiles"><header>${levelBadge(level)}<span class="sp"><button class="btn sm" data-addp="${level}" aria-label="Add ${level} profile">${ICON.plus}Add</button></span></header>
+      ${warn ? `<div class="warn">${ICON.info}<span>${esc(warn)}</span></div>` : ""}<div class="cards">${cards}</div></section>`;
+  }).join("")}</div>`;
 }
 
 function draw() {
   if (!host || !data) return;
   const now = Date.now(), c = tabCounts(data);
   const panels = { prov: providersPanel(), acc: accountsPanel(now), har: harnessesPanel(), squad: squadPanel(data.settings),
-    prof: `<section class="box"><header><div><h2>Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span></div>
-      <div class="sp"><button class="btn primary" id="add-prof">${ICON.plus}Add profile</button></div></header>
-      <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Profile</th><th>Role</th><th>Model · effort</th><th>Account</th><th>Cost</th><th></th></tr></thead>
-      <tbody>${profileRows(data)}</tbody></table></div></section>` };
+    prof: `<section class="box"><header><div><h2>Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span></div></header>${profilesBoard(data)}</section>` };
   host.innerHTML = `<div class="set-wrap"><div class="col">
     <div class="tabs" role="tablist" aria-label="Settings sections">${TABS.map(([id, l]) => `<button role="tab" id="t-${id}" aria-controls="p-${id}" aria-selected="${id === tab}" tabindex="${id === tab ? 0 : -1}" data-tab="${id}">${l}${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]] != null ? ` <span class="n">${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]]}</span>` : ""}</button>`).join("")}</div>
     ${TABS.map(([id]) => `<section role="tabpanel" id="p-${id}" aria-labelledby="t-${id}" ${id === tab ? "" : "hidden"}>${panels[id]}</section>`).join("")}
@@ -554,10 +561,10 @@ function fillModels(selected) {
   $("#p-model").innerHTML = list.map((m) => `<option>${esc(m)}</option>`).join("");
   if (selected && list.includes(selected)) $("#p-model").value = selected;
 }
-function openProfile(p) {
+function openProfile(p, level) {
   editingProf = p || null;
   $("#dlg-prof-t").textContent = p ? `Edit ${p.name}` : "Add profile";
-  $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-eff").value = p?.effort || "medium"; $("#p-lv").value = p?.level || "medium";
+  $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-eff").value = p?.effort || "medium"; $("#p-lv").value = p?.level || level || "medium";
   $("#p-h").value = p?.harness || "claudecode";
   const opts = pinOptions(data.accounts, $("#p-h").value, data.harnesses);
   const left = data.accounts.filter((a) => !opts.some((o) => o.value === a.name));
@@ -617,7 +624,7 @@ async function onClick(e) {
     else if (b.id === "add-back") { wiz.step = 1; wizPaint(); }
     else if (b.dataset.del) askDelete(b.dataset.del, b.dataset.name);
     else if (b.id === "del-ok") await confirmDelete();
-    else if (b.id === "add-prof") openProfile(null);
+    else if (b.dataset.addp) openProfile(null, b.dataset.addp);
     else if (b.dataset.ea) openAccount(acc(b.dataset.ea));
     else if (b.dataset.ep) openProfile(data.profiles.find((p) => p.name === b.dataset.ep));
     else if (b.dataset.close !== undefined) b.closest("dialog").close();

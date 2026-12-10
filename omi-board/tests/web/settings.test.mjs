@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, accountsByProvider, accountChips, deleteCheck, tabCounts } from "../../scripts/omi_board/web/settings.js";
+import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, accountsByProvider, accountChips, deleteCheck, tabCounts } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -219,4 +219,22 @@ test("accountChips: no harness runs the provider", () => {
 test("deleteCheck warns when the last subscription with a token goes", () => {
   const d = dataOf({ accounts: [sub("A"), sub("B", { has_secret: false })] });
   assert.ok(deleteCheck("account", "A", d).lines.some((l) => l.includes("No subscription will be left")));
+});
+
+test("profileColumns: low, medium, high; a profile on a disabled account goes to off", () => {
+  const accs = [sub("sub-main"), { ...sub("sub-off"), enabled: false }];
+  const ps = [prof({ name: "m2", level: "medium", position: 2 }), prof({ name: "m1", level: "medium", position: 1 }),
+    prof({ name: "m-off", level: "medium", position: 0, account: "sub-off" }), prof({ name: "h1", level: "high", account: "sub-main" })];
+  const cols = profileColumns(ps, accs);
+  assert.deepEqual(cols.map((c) => c.level), ["low", "medium", "high"]);
+  assert.deepEqual(cols[0], { level: "low", on: [], off: [] });
+  assert.deepEqual(cols[1].on.map((p) => p.name), ["m1", "m2"]);
+  assert.deepEqual(cols[1].off.map((p) => p.name), ["m-off"]);
+  assert.deepEqual(cols[2].on.map((p) => p.name), ["h1"]);
+});
+
+test("levelBadge: plain badge for low, level class for medium and high", () => {
+  assert.match(levelBadge("low"), /class="badge">low</);
+  assert.match(levelBadge("medium"), /class="badge medium">medium</);
+  assert.match(levelBadge("high"), /class="badge high">high</);
 });
