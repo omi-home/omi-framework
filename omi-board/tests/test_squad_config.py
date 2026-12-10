@@ -43,6 +43,20 @@ class SquadConfig(unittest.TestCase):
         self.do(sc.edit_profile, "engineer", "t", enabled=False)
         self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW)["profile"], "engineer2")
 
+    def test_off_profile_skips_model_check(self):
+        self.do(sc.add_profile, "x", "engineer", "m9", "high", "t", level="medium")
+        self.do(sc.edit_profile, "x", "t", enabled=False)
+        self.do(sc.add_account, "s", "subscription", "t", secret="tok-s-0000", models=["sonnet", "opus"])
+        self.assertFalse(sc._profile(self.conn, "x")["enabled"])
+
+    def test_turning_on_rechecks(self):
+        self.do(sc.add_profile, "x", "engineer", "m9", "high", "t", level="medium")
+        self.do(sc.edit_profile, "x", "t", enabled=False)
+        self.do(sc.add_account, "s", "subscription", "t", secret="tok-s-0000", models=["sonnet", "opus"])
+        with self.assertRaisesRegex(BoardError, "model 'm9' is not in subscription 's'"):
+            self.do(sc.edit_profile, "x", "t", enabled=True)
+        self.assertFalse(sc._profile(self.conn, "x")["enabled"])
+
     def test_pick_forced_off_profile_refused(self):
         self.sub("s")
         self.do(sc.edit_profile, "engineer", "t", enabled=False)

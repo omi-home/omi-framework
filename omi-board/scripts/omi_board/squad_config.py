@@ -18,18 +18,16 @@ _INT_SETTINGS = {"max_parallel": (1, None), "max_attempts": (1, None), "quota_th
                  "quota_refresh_minutes": (0, 1440)}
 DEFAULT_PROFILES = [
     {"name": "engineer", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
-     "account": None, "level": "medium", "position": 1},
+     "account": None, "level": "medium", "position": 1, "enabled": True},
     {"name": "engineer-deep", "role": "engineer", "harness": "claudecode", "model": "opus", "effort": "high",
-     "account": None, "level": "high", "position": 1},
+     "account": None, "level": "high", "position": 1, "enabled": True},
     {"name": "reviewer", "role": "reviewer", "harness": "claudecode", "model": "opus", "effort": "high",
-     "account": None, "level": "high", "position": 1},
+     "account": None, "level": "high", "position": 1, "enabled": True},
     {"name": "reviewer-medium", "role": "reviewer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
-     "account": None, "level": "medium", "position": 1},
+     "account": None, "level": "medium", "position": 1, "enabled": True},
     {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
-     "account": None, "level": "low", "position": 1},
+     "account": None, "level": "low", "position": 1, "enabled": True},
 ]
-for _p in DEFAULT_PROFILES:
-    _p["enabled"] = True
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
 AUTH_HEADERS = ("bearer", "x-api-key")
 KINDS = ("subscription", "api")
@@ -462,7 +460,8 @@ def _check_profile(conn, p: dict) -> None:
 def _check_profiles(conn) -> None:
     profiles = _profiles(conn)
     for p in profiles:
-        _check_profile(conn, p)
+        if p["enabled"]:   # an off profile's model and pin are checked when it is turned on
+            _check_profile(conn, p)
     for role in ROLES:
         if not any(p["role"] == role for p in profiles):
             raise BoardError(f"omi-squad needs at least one {role} profile")
@@ -514,7 +513,8 @@ def edit_profile(conn, name: str, actor: str, **fields) -> dict:
             raise BoardError("profile name cannot be empty")
         if conn.execute("SELECT 1 FROM profiles WHERE name=?", (new["name"],)).fetchone():
             raise BoardError(f"profile '{new['name']}' already exists")
-    _check_profile(conn, new)
+    if new["enabled"]:
+        _check_profile(conn, new)
     changes = {k: new[k] for k in ("role", "harness", "model", "effort", "level") if new[k] != old[k]}
     if new["enabled"] != old["enabled"]:
         changes["enabled"] = int(new["enabled"])
