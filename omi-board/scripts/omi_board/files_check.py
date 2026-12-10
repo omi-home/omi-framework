@@ -5,14 +5,15 @@ import re
 from pathlib import Path
 
 _SUFFIXES = (".py", ".mjs", ".js")
-_SKIP = {"venv", "node_modules", "__pycache__"}   # plus any folder starting with "."
+_SKIP = {"venv", "node_modules", "__pycache__", "build", "dist", "target"}   # plus any folder starting with "."
 
 
 def _target(module_path: str):
     """(package, module, is_entry_script) of a modified file, from its nearest `scripts/` parent folder."""
     parts = module_path.split("/")
     if "scripts" not in parts[:-1]:
-        return None, Path(parts[-1]).stem, False
+        folders = parts[1:-1] if parts[0] == "src" and len(parts) > 1 else parts[:-1]   # src layout: package starts after src/
+        return (".".join(folders) or None), Path(parts[-1]).stem, False
     idx = max(i for i, p in enumerate(parts[:-1]) if p == "scripts")
     between = parts[idx + 1:-1]
     stem = Path(parts[-1]).stem
@@ -74,7 +75,8 @@ def check(plan: dict, repo_dir: Path) -> list[dict]:
         for module in dict.fromkeys(p for action, p in task["files"] if action == "modify"):
             for test in tests:
                 if test not in covered and uses(test, text_of(test), module):
-                    out.append({"task": task["number"], "test": test, "module": module})
+                    finding = {"task": task["number"], "test": test, "module": module}
+                    out.append({**finding, "line": line(finding)})
     return sorted(out, key=lambda f: (f["task"], f["test"], f["module"]))
 
 

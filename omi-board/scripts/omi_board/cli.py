@@ -796,7 +796,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run(args, root: Path):
-    if args.run in (_cmd_backup, _cmd_template):   # backup opens its own connection; template needs no board
+    if args.run in (_cmd_backup, _cmd_template, _cmd_files_check):   # backup opens its own connection; template and files-check need no board
         return args.run(args, None, root)
     conn = store.open_board(root)
     try:

@@ -29,7 +29,7 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   an imported plan (the import refuses it): items are matched by task number. Optional plan header
   lines: `**Type:** nfr` or `change` (the plan's item kind), `**Epic:** OMI-3` (its epic) and
   `**Milestone:** v0.2.0` (on the plan's item and every task; create it first with `milestone add`).
-  Then run `<omi-board> files-check docs/plans/<plan>.md --repo <repo>`; fix the plan (add the test to Files, or `- Unaffected: \`path\` (reason)`) until it lists nothing.
+  Fix every `warning:` line import-plan prints (add the test to Files, or `- Unaffected: \`path\` (reason)`), then run it again.
 - **After the user approves a spec, plan or design:** `<omi-board> doc approve <path>` (e.g.
   `docs/specs/<spec>.md`, or the design folder `docs/design/<feature>`). It snapshots the file and
   records the approval on the board; memory no longer records approvals. `<omi-board> doc list`

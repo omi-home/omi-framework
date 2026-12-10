@@ -296,6 +296,23 @@ class InitFilesCheck(unittest.TestCase):
         self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())   # refused before any push
         self.assertIsNone(self.board.show("OMI-2")["stage"])
 
+    def test_init_filters_findings_by_repo(self):
+        make_repo(self.root / "sandbox" / "web", {"omi-board/tests/test_y.py": "from omi_board import items\n"})
+        self.plan.write_text(self.PLAN.format(extra="").rstrip("\n").removesuffix(
+            "- [ ] **Step 1: Write the failing test.**").rstrip("\n") + "\n\n"
+            "### Task 2: Other\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n"
+            "- Modify: `omi-board/scripts/omi_board/other.py`\n", encoding="utf-8")
+        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.board.call("edit", "OMI-3", "--repo", "sandbox/web")
+        self.board.call("doc", "approve", "docs/plans/p.md")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        # test_y.py (repo web) uses Task 1's module, but Task 1 is in repo api: not reported
+        self.assertEqual(str(ctx.exception).splitlines(), [
+            "plan docs/plans/p.md has tests missing from Files:",
+            "Task 1: omi-board/tests/test_x.py uses omi-board/scripts/omi_board/items.py: "
+            "add it to Files or mark it Unaffected"])
+
     def test_init_passes_when_marked_unaffected(self):
         self.write_plan("- Unaffected: `omi-board/tests/test_x.py` (fixtures only)\n")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2"])

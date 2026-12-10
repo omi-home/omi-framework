@@ -61,7 +61,8 @@ class Check(unittest.TestCase):
     def test_check_reports_missing_and_respects_files_and_unaffected(self):
         with tempfile.TemporaryDirectory() as tmp:
             found = files_check.check(parse_plan(PLAN), _repo(tmp))
-        self.assertEqual(found, [{"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS}])
+        self.assertEqual([{k: f[k] for k in ("task", "test", "module")} for f in found],
+                         [{"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS}])
         self.assertEqual(files_check.line(found[0]), "Task 1: omi-board/tests/test_c.py uses "
                          f"{ITEMS}: add it to Files or mark it Unaffected")
 
@@ -83,6 +84,43 @@ class Check(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(files_check.check(parse_plan(PLAN), Path(tmp) / "nope"), [])
 
+    def test_src_layout(self):
+        t = "tests/test_models.py"
+        self.assertTrue(files_check.uses(t, "from app import models\n", "src/app/models.py"))
+        self.assertTrue(files_check.uses(t, "from app.models import X\n", "app/models.py"))
+        self.assertTrue(files_check.uses(t, "import app.sub.x\n", "app/sub/x.py"))
+
+    def test_skips_build_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            for rel in ("build/tests/test_b.py", "dist/tests/test_d.py", "target/tests/test_t.py"):
+                (repo / rel).parent.mkdir(parents=True)
+                (repo / rel).write_text("from omi_board import items\n", encoding="utf-8")
+            found = files_check.check(parse_plan(PLAN), repo)
+        self.assertEqual([f["test"] for f in found], ["omi-board/tests/test_c.py"])
+
+    def test_finding_has_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = files_check.check(parse_plan(PLAN), _repo(tmp))
+        self.assertEqual([f["line"] for f in found], [files_check.line(f) for f in found])
+        self.assertTrue(found)
+
+    def test_files_check_needs_no_board_lock(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            (root / "docs/plans/p.md").write_text(PLAN, encoding="utf-8")
+            run_cli_json(root, "list")   # creates the board
+            holder = sqlite3.connect(root / ".omi/board/board.db", isolation_level=None)
+            holder.execute("BEGIN IMMEDIATE")
+            try:
+                out = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r")
+            finally:
+                holder.execute("ROLLBACK"); holder.close()
+        self.assertEqual(len(out["missing"]), 1)
+
     def test_cli_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)
@@ -90,7 +128,8 @@ class Check(unittest.TestCase):
             (root / "docs/plans").mkdir(parents=True)
             (root / "docs/plans/p.md").write_text(PLAN, encoding="utf-8")
             out = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r")
-        self.assertEqual(out, {"missing": [{"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS}]})
+        self.assertEqual(out, {"missing": [{"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS,
+                                              "line": files_check.line({"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS})}]})
 
 
 if __name__ == "__main__":
