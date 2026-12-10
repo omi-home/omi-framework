@@ -29,6 +29,11 @@ the decomposition. Small focused files, split by feature, not by layer; files th
 together live together. In an existing codebase follow its patterns; a split of a file
 you touch that has grown unwieldy is fine.
 
+For each file a task modifies, list every test that uses it (imports the module) as `Test:` in
+that task. A test you judge unaffected by the change goes on the task's Unaffected line instead,
+with the reason: `- Unaffected: \`path/to/test.py\` (fixtures only)`. `init` refuses a plan with a
+test missing from both.
+
 ## Tasks and steps
 
 - **A task** is the smallest unit with its own test cycle that a reviewer could reject
@@ -91,6 +96,7 @@ is not permission to break. Each line gets its test in the owning task.]
 - Create: `exact/path/to/file.py`
 - Modify: `exact/path/to/existing.py:123-145`
 - Test: `tests/exact/path/to/test.py`
+- Unaffected: `tests/exact/path/to/other_test.py` (reason it is not affected)
 
 **Depends:** Task 2, Task 3 (or `none`) · **Risk:** low | medium | high · **Level:** low | medium | high
 **Design:** `docs/design/<feature>/<screen>.html` (UI tasks only; omit otherwise)
