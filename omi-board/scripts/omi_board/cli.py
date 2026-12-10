@@ -562,8 +562,8 @@ def _cmd_sc_import_setting(args, conn, root):
     for name, p in profiles.items():
         fields = {"role": p.get("role"), "model": p.get("model"), "effort": p.get("effort"),
                   "harness": p.get("harness") or "claudecode"}
-        if name in defaults:   # keeps its default level; a default the file leaves out stays as it is
-            sc.edit_profile(conn, name, args.actor, **fields)
+        if name in defaults:   # keeps its default level; a default the file leaves out stays as it is (off)
+            sc.edit_profile(conn, name, args.actor, enabled=True, **fields)
         else:
             sc.add_profile(conn, name, fields.pop("role"), fields.pop("model"), fields.pop("effort"), args.actor,
                            **fields)

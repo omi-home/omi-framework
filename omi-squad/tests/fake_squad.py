@@ -48,19 +48,24 @@ def _board(root, *argv, stdin=None):
                             env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     if result.returncode != 0:
         raise AssertionError(result.stderr)
+    return result.stdout
 
 
 def add_account(root, name, secret, *flags):
     """`squad-config account add` with the secret on stdin, as a user would. A subscription gets the models the
     default profiles use and those profiles are turned on (a fresh board stores them off, accounts hold no models)."""
     subscription = "api" not in flags
-    if subscription:
-        for p in DEFAULT_PROFILES:
+    shown = json.loads(_board(root, "show"))
+    first = subscription and not any(a["kind"] == "subscription" for a in shown["accounts"])
+    # The first subscription turns the (stored-off) defaults on; later ones put back only the ones that were on.
+    on = [p["name"] for p in shown["profiles"] if p["name"] in DEFAULT_PROFILES and p["enabled"]]
+    if subscription and not first:
+        for p in on:
             _board(root, "profile", "edit", p, "--disable")
     _board(root, "account", "add", name, *flags, "--secret", "-", stdin=secret)
     if subscription:
         _board(root, "account", "models", name, "--add", "sonnet", "--add", "opus", "--add", "haiku")
-        for p in DEFAULT_PROFILES:
+        for p in (DEFAULT_PROFILES if first else on):
             _board(root, "profile", "edit", p, "--enable")
 
 

@@ -275,6 +275,8 @@ class ImportSetting(unittest.TestCase):
                           ("reviewer-medium", "reviewer", "sonnet", "medium"),
                           ("engineer-low", "engineer", "sonnet", "low")])
         self.assertEqual(shown["settings"]["base_branch"], "develop")
+        imported = {"engineer", "engineer-deep", "reviewer"}
+        self.assertTrue(all(p["enabled"] for p in shown["profiles"] if p["name"] in imported))
         [account] = shown["accounts"]
         self.assertEqual((account["name"], account["kind"], account["priority"], account["models"]),
                          ("default", "subscription", 1, ["sonnet", "opus"]))
