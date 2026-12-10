@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProfiles, costLabel, accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES } from "../../scripts/omi_board/web/settings.js";
+import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -73,7 +73,16 @@ test("groupProfiles orders levels and reports missing roles", () => {
   assert.deepEqual(g[0].missing, ["engineer"]);
   assert.deepEqual(g[1].profiles.map((p) => p.name), ["a", "b", "rv"]);
   assert.deepEqual(g[1].missing, []);
-  assert.deepEqual(g[2].missing, ["reviewer"]);
+  assert.deepEqual(g[2].missing, []);   // a low group needs no reviewer: low risk tasks are not reviewed
+});
+
+test("groupWarning: a missing reviewer warns at medium and high only, a missing engineer at every level", () => {
+  const g = groupProfiles([prof({ name: "e", role: "engineer", level: "high" }),
+    prof({ name: "e2", role: "engineer", level: "medium" }), prof({ name: "e3", role: "engineer", level: "low" })]);
+  assert.equal(groupWarning(g[0]), "no reviewer: high-risk tasks cannot be reviewed");
+  assert.equal(groupWarning(g[1]), "no reviewer: medium-risk tasks cannot be reviewed");
+  assert.equal(groupWarning(g[2]), "");
+  assert.equal(groupWarning(groupProfiles([])[2]), "no engineer: plans with low tasks will not start");
 });
 
 test("costLabel", () => {

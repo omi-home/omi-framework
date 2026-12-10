@@ -422,8 +422,6 @@ class SettingsApi(unittest.TestCase):
         self.assertNotIn("spare", [p["name"] for p in data["profiles"]])
         status, data = self.write("DELETE", "/api/settings/profile/reviewer", None)
         self.assertEqual(status, 200, data)
-        status, data = self.write("DELETE", "/api/settings/profile/reviewer-low", None)
-        self.assertEqual(status, 200, data)
         status, data = self.write("DELETE", "/api/settings/profile/reviewer-medium", None)
         self.assertEqual(status, 400, data)
         self.assertIn("at least one reviewer", data["error"])

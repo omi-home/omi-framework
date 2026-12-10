@@ -38,8 +38,8 @@ def _push_base(sq: Squad, repo: str) -> None:
 
 
 def _check_levels(board: Board, tasks: list[dict]) -> None:
-    """Every task that will still run has an engineer profile of its level, and a reviewer one of its risk's level when medium or high risk;
-    the plan review (review-plan) has a reviewer of level high."""
+    """Every task that will still run has an engineer profile of its level, and a reviewer one of its risk's level
+    when medium or high risk; the plan review (review-plan) has a reviewer of level high."""
     have = {(p["role"], p["level"]) for p in board.profiles()}
     for task in tasks:
         if task["status"] == "done":
@@ -114,8 +114,7 @@ def next_tasks(sq: Squad, board: Board) -> list[dict]:
             continue
         if any(held.get((item["repo"] or "", f["path"]), item["key"]) != item["key"] for f in item["files"]):
             continue
-        found.append({"key": item["key"], "title": item["title"],
-                      "profile": "engineer-deep" if item["risk"] == "high" else "engineer"})
+        found.append({"key": item["key"], "title": item["title"], "level": item["effective_level"]})
     return found
 
 

@@ -85,7 +85,7 @@ def _cmd_init(args, root):
 
 def _cmd_next(args, root):
     data = hub.next_tasks(config.load(root), Board(root))
-    return data, "\n".join(f"{t['key']}  {t['profile']}  {t['title']}" for t in data) or "(nothing ready)"
+    return data, "\n".join(f"{t['key']}  {t['level']}  {t['title']}" for t in data) or "(nothing ready)"
 
 
 def _cmd_sync(args, root):

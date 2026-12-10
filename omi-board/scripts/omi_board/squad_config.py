@@ -26,8 +26,6 @@ DEFAULT_PROFILES = [
      "account": None, "level": "medium", "position": 1},
     {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
      "account": None, "level": "low", "position": 1},
-    {"name": "reviewer-low", "role": "reviewer", "harness": "claudecode", "model": "sonnet", "effort": "low",
-     "account": None, "level": "low", "position": 1},
 ]
 SUBSCRIPTION_MODELS = ("sonnet", "opus", "haiku")
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")

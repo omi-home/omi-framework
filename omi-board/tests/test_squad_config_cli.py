@@ -214,7 +214,7 @@ class SquadConfigCli(unittest.TestCase):
         run_cli_json(self.root, "squad-config", "profile", "add", "b", "--role", "engineer", "--model", "haiku",
                      "--effort", "low", "--level", "low")
         out = run_cli_json(self.root, "squad-config", "profile", "move", "b", "1")
-        self.assertEqual([(p["name"], p["position"]) for p in out if p["level"] == "low"], [("b", 1), ("engineer-low", 2), ("a", 3), ("reviewer-low", 1)])
+        self.assertEqual([(p["name"], p["position"]) for p in out if p["level"] == "low"], [("b", 1), ("engineer-low", 2), ("a", 3)])
         edited = run_cli_json(self.root, "squad-config", "profile", "edit", "a", "--level", "high")
         self.assertEqual((edited["level"], edited["position"]), ("high", 2))
         code, out, _ = run_cli(self.root, "squad-config", "profile", "list")
@@ -250,7 +250,7 @@ class ImportSetting(unittest.TestCase):
                          [("engineer-deep", "engineer", "opus", "medium"), ("reviewer", "reviewer", "opus", "medium"),
                           ("engineer", "engineer", "sonnet", "medium"),
                           ("reviewer-medium", "reviewer", "sonnet", "medium"),
-                          ("engineer-low", "engineer", "sonnet", "low"), ("reviewer-low", "reviewer", "sonnet", "low")])
+                          ("engineer-low", "engineer", "sonnet", "low")])
         self.assertEqual(shown["settings"]["base_branch"], "develop")
         [account] = shown["accounts"]
         self.assertEqual((account["name"], account["kind"], account["priority"], account["models"]),
@@ -285,8 +285,7 @@ class ImportSetting(unittest.TestCase):
         shown = run_cli_json(self.root, "squad-config", "show")["profiles"]
         self.assertEqual(sorted((p["name"], p["level"]) for p in shown),
                          [("engineer", "medium"), ("engineer-deep", "high"), ("engineer-low", "low"), ("mine", "medium"),
-                          ("reviewer", "high"), ("reviewer-low", "low"),
-                          ("reviewer-medium", "medium")])
+                          ("reviewer", "high"), ("reviewer-medium", "medium")])
 
     def test_import_without_token_leaves_account_without_secret(self):
         with mock.patch.dict(os.environ, {}, clear=True):

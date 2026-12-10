@@ -53,12 +53,20 @@ export function pinState(profile, accounts) {
 const LEVELS = [["high", "High", "var(--st-review)"], ["medium", "Medium", "var(--accent)"], ["low", "Low", "var(--st-done)"]];
 const ROLES = ["engineer", "reviewer"];
 // Groups in the order high, medium, low (always all three); inside, engineers then reviewers by position.
+// `missing` lists the roles the level needs and lacks: low risk tasks are not reviewed, so low needs no reviewer.
 export function groupProfiles(profiles) {
   return LEVELS.map(([level]) => {
     const ps = profiles.filter((p) => p.level === level)
       .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.position - b.position);
-    return { level, profiles: ps, missing: ROLES.filter((r) => !ps.some((p) => p.role === r)) };
+    const needed = level === "low" ? ["engineer"] : ROLES;
+    return { level, profiles: ps, missing: needed.filter((r) => !ps.some((p) => p.role === r)) };
   });
+}
+// The warning under a level's heading, "" when every role the level needs is there.
+export function groupWarning({ level, missing }) {
+  if (!missing.length) return "";
+  const why = missing.includes("engineer") ? `plans with ${level} tasks will not start` : `${level}-risk tasks cannot be reviewed`;
+  return `no ${missing.join(" or ")}: ${why}`;
 }
 export function costLabel(profile, accounts) {
   const a = accounts.find((x) => x.name === profile.account);
@@ -169,9 +177,11 @@ function profileRow(p, same, accounts) {
     <td class="act"><button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button></td></tr>`;
 }
 function profileRows(data) {
-  return groupProfiles(data.profiles).map(({ level, profiles, missing }) => {
+  return groupProfiles(data.profiles).map((group) => {
+    const { level, profiles } = group;
     const [, label, c] = LEVELS.find((l) => l[0] === level);
-    const warn = missing.length ? `<span class="warn">no ${missing.join(" or ")}: ${missing.includes("engineer") ? `plans with ${level} tasks will not start` : `high-risk ${level} tasks cannot be reviewed`}</span>` : "";
+    const text = groupWarning(group);
+    const warn = text ? `<span class="warn">${text}</span>` : "";
     return `<tr class="grp"><td colspan="7"><span class="lv" style="--c:${c}"></span>${label}${warn}</td></tr>`
       + profiles.map((p) => profileRow(p, profiles.filter((x) => x.role === p.role), data.accounts)).join("");
   }).join("");
