@@ -82,24 +82,17 @@ function writeHash(s) {
 }
 let state = readHash();
 const railSaved = () => { try { return localStorage.getItem("omi-board.rail"); } catch { return null; } };
-let railTab = pickRailTab(railSaved()), histSeq = 0;
+let railTab = pickRailTab(railSaved());
 function setRailTab(t) {
   railTab = pickRailTab(t);
   try { localStorage.setItem("omi-board.rail", railTab); } catch {}
   render();
-  paintRailHist();
+  showQuota($("#quota")).then((data) => {
+    if (data && histShown()) $("#rail-hist").innerHTML = historyList(data.history, Date.now());
+  });
 }
-// History tab outside Settings: onBoard paints it from the quota payload; choosing the tab fetches once.
+// History tab outside Settings is painted from the quota payload.
 const histShown = () => railTab === "history" && state.view !== "settings";
-async function paintRailHist() {
-  const mine = ++histSeq;
-  try {
-    const r = await fetch("/api/settings");
-    if (!r.ok) return;
-    const d = await r.json();
-    if (mine === histSeq && histShown()) $("#rail-hist").innerHTML = historyList(d.history, Date.now());
-  } catch {}
-}
 // Filter bar state per view: kept in memory, not in the hash.
 const fstate = Object.fromEntries(Object.keys(FILTER_VIEWS).map((v) => [v, { filter: emptyFilter(v), current: null, open: null }]));
 function setState(patch) {
@@ -239,7 +232,7 @@ function renderStrip() {
   tog.setAttribute("aria-expanded", String(!closed));
   tog.title = `${closed ? "Show" : "Hide"} pipelines (\`)`;
   bodyEl.inert = closed;
-  if (first) bodyEl.hidden = closed;
+  if (first || !closed) bodyEl.hidden = closed;
   strip.querySelector(".hinfo").innerHTML = `
       <span class="ttl">Squad · ${flight.length} in flight</span>
       <span class="agents">${agents}</span>
