@@ -185,9 +185,10 @@ def _take_stale(lock: Path) -> bool:
         mine.unlink(missing_ok=True)
         return True
     try:
-        os.rename(mine, lock)   # a fresh lock created after our mtime check: give it back
+        os.link(mine, lock)   # a fresh lock created after our mtime check: give it back, never over a new one
     except OSError:
-        mine.unlink(missing_ok=True)
+        pass
+    mine.unlink(missing_ok=True)
     return False
 
 

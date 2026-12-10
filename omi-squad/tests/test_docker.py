@@ -232,6 +232,21 @@ class Docker(unittest.TestCase):
         self.assertEqual(len(fake.named("build")), 1)
         self.assertEqual(list(lock.parent.glob("build.lock*")), [])
 
+    def test_fresh_lock_put_back_never_overwrites_a_new_one(self):
+        # Catches: a third command's lock, created while ours was moved aside, overwritten by the put-back (F-43).
+        lock = docker.squad_dir(self.sq) / "build.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("first")   # fresh: _take_stale gives it back
+        real_link = os.link
+
+        def link(src, dst):
+            lock.write_text("third")   # a third command creates the lock in the gap
+            return real_link(src, dst)
+        with mock.patch.object(docker.os, "link", link):
+            self.assertFalse(docker._take_stale(lock))
+        self.assertEqual(lock.read_text(), "third")
+        self.assertEqual(list(lock.parent.glob("build.lock.stale-*")), [])
+
     def test_lock_wait_limit(self):
         lock = docker.squad_dir(self.sq) / "build.lock"
         lock.parent.mkdir(parents=True)
