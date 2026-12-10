@@ -37,6 +37,15 @@ class OpenCode(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertIn("bad key", r["error"])
 
+    def test_error_detail_one_line(self):
+        html = '{"type":"error","sessionID":"ses_abc","error":{"message":"<html>\\n<body>' + "x" * 500 + '</body>\\n</html>"}}'
+        r = opencode.parse_result(html + "\n")
+        detail = r["error"].removeprefix("opencode run did not finish: ")
+        self.assertNotIn("\n", r["error"]); self.assertLessEqual(len(detail), 200)
+    def test_stdout_tail_one_line(self):
+        r = opencode.parse_result("line one\nline two\n")
+        self.assertEqual(r["error"], "opencode run did not finish: line one line two")
+
     def test_session_id_skips_stray_line(self):
         r = opencode.parse_result('{"warn": 1}\n' + FIXTURE.read_text(encoding="utf-8"))
         self.assertEqual(r["session_id"], "ses_abc")

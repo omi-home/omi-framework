@@ -97,7 +97,8 @@ def parse_result(stdout: str) -> dict:
              "turns": None, "model": None, "error": None, "rate_limit_events": [], "usage_limit_text": None,
              "skills": {}}
     if not events:
-        return {**empty, "error": f"harness printed no JSON result: {(stdout or '').strip()[:200]!r}"}
+        detail = " ".join((stdout or "").split())[:200]
+        return {**empty, "error": f"opencode run did not finish: {detail}"}
     finishes = [e.get("part") or {} for e in events if e.get("type") == "step_finish"]
     totals = {"input": 0, "output": 0, "read": 0, "write": 0}
     for part in finishes:
@@ -117,6 +118,7 @@ def parse_result(stdout: str) -> dict:
     errors = [_error_message(e) for e in events if e.get("type") == "error"]
     ok = bool(finishes) and finishes[-1].get("reason") == "stop" and not errors
     detail = errors[0] if errors else (stdout or "").strip()[-200:]
+    detail = " ".join(detail.split())[:200]
     return {**empty, "session_id": next((e["sessionID"] for e in events if e.get("sessionID")), None), "ok": ok, "input_tokens": totals["input"],
             "output_tokens": totals["output"], "cache_read_tokens": totals["read"],
             "cache_creation_tokens": totals["write"], "turns": len(finishes), "skills": skills,
