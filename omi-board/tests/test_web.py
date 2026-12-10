@@ -236,7 +236,6 @@ class Web(unittest.TestCase):
             try:
                 host, port = server.server_address
                 self.assertEqual(host, "127.0.0.1")
-                self.assertNotEqual(port, p)
                 self.assertTrue(p < port < p + web.PORT_TRIES, port)
             finally:
                 server.server_close()
