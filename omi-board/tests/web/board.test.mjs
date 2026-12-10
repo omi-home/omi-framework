@@ -256,3 +256,9 @@ test("the footer toggle does not re-render and the closed body is inert", async 
   assert.doesNotMatch(body, /renderStrip\(|render\(/);
   assert.match(body, /inert/);
 });
+
+test("the Settings tab bar is pinned to the top of the content area", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.set-wrap \.tabs\s*\{[^}]*position:\s*sticky/);
+});
