@@ -93,7 +93,13 @@ def _account_dict(conn, r) -> dict:
             "base_url": r["base_url"], "secret_hint": r["secret_hint"], "has_secret": r["secret"] is not None,
             "fast_model": r["fast_model"], "models": _models(conn, r["id"]), "priority": r["priority"],
             "enabled": bool(r["enabled"]), "resting_until": r["resting_until"], "last_error": r["last_error"],
-            "prices": {p: r[f"price_{p}"] for p in _PRICES}, "usage": {}}
+            "prices": {p: r[f"price_{p}"] for p in _PRICES}, "usage": {}, **_provider_info(r)}
+
+
+def _provider_info(r) -> dict:
+    provider = providers.provider_of(r)
+    module = providers.PROVIDERS.get(provider)
+    return {"provider": provider, "read_cost": getattr(module, "READ_COST", None)}
 
 
 def _accounts(conn) -> list:
@@ -546,7 +552,8 @@ def show(conn, now: str) -> dict:
                 "field": r["field"], "old": r["old_value"], "new": r["new_value"]}
                for r in conn.execute("SELECT * FROM settings_events ORDER BY id DESC LIMIT ?", (_HISTORY,))]
     accounts = [{**_account_dict(conn, r), "usage": quota.current(conn, r["name"], now)} for r in _accounts(conn)]
-    return {"settings": _settings(conn), "accounts": accounts, "profiles": _profiles(conn), "history": history}
+    return {"settings": _settings(conn), "accounts": accounts, "profiles": _profiles(conn), "history": history,
+            "harnesses": harnesses.describe(), "subscriptions": providers.subscriptions()}
 
 
 def _resting(account, now: str) -> bool:

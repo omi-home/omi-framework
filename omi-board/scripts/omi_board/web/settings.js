@@ -6,8 +6,6 @@ export const PROTOCOLS = {
   "openai-responses": "OpenAI Responses", google: "Google Generative AI",
 };
 const SHORT = { "anthropic-messages": "anthropic", "openai-chat": "openai-chat", "openai-responses": "openai-resp", google: "google" };
-// Mirrors squad_config.HARNESS_PROTOCOLS: what each harness can run on.
-export const HARNESS_PROTOCOLS = { claudecode: ["subscription", "anthropic-messages"] };
 // test_web forbids a literal scheme in the page assets (offline guard), so the preset URLs are built.
 const W = "https" + "://";
 export const PRESETS = {
@@ -43,7 +41,8 @@ export function usageBar(sample, nowMs) {
   return { pct, tone, resetLabel: dayHm(reset, nowMs) };
 }
 
-const usable = (a, protocols) => protocols.has(a.kind === "subscription" ? "subscription" : a.protocol);
+const providerOf = (a) => a.provider || (a.kind === "subscription" ? "claude-subscription" : `api:${a.protocol}`);
+const usable = (a, providers) => providers.has(providerOf(a));
 
 // "none": unpinned; "off": pinned to a disabled account (the profile is skipped); "ok": pinned to a usable one.
 export function pinState(profile, accounts) {
@@ -74,11 +73,17 @@ export function costLabel(profile, accounts) {
   const { input, output } = a.prices || {};
   return input == null || output == null ? "price unknown" : `$${input} / $${output} per M`;
 }
-export function pinOptions(accounts, harness, harnessProtocols = HARNESS_PROTOCOLS) {
-  const protocols = new Set(harnessProtocols[harness] || []);
+export function pinOptions(accounts, harness, harnesses = {}) {
+  const protocols = new Set(harnesses[harness]?.accounts || []);
   return [{ value: "", label: "Any subscription (failover)" },
     ...accounts.filter((a) => usable(a, protocols))
       .map((a) => ({ value: a.name, label: `${a.name} · ${a.kind === "api" ? SHORT[a.protocol] : "subscription"}` }))];
+}
+
+// The Subscription type select: an unsupported type is listed but cannot be chosen.
+export function subscriptionOptions(subscriptions) {
+  return subscriptions.map((s) => s.supported ? { value: s.id, label: s.label, disabled: false }
+    : { value: s.id, label: `${s.label} · not supported yet`, disabled: true });
 }
 
 export function modelOptions(account, accounts) {
@@ -111,7 +116,8 @@ export const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "va
 export const KEYS = [["base_branch", "Base branch", "text", ""], ["max_parallel", "Max parallel", "number", "engineer slots"],
   ["gate_slots", "Gate slots", "number", "gates at once, at most max_parallel; each uses 10 test workers"],
   ["max_attempts", "Max attempts", "number", "usage limits never count"],
-  ["quota_threshold", "Quota threshold %", "number", "skip a subscription above it; 100 = off"]];
+  ["quota_threshold", "Quota threshold %", "number", "skip a subscription above it; 100 = off"],
+  ["quota_refresh_minutes", "Quota refresh (min)", "number", "0 = off; each read costs ~8 input tokens"]];
 
 // Mirrors squad_config.PICK_MODES: how the squad orders subscriptions and accounts for a run.
 export const PICK_MODES = [["priority", "Priority", "first by order"], ["least_used", "Least used", "lowest quota use"], ["round_robin", "Round robin", "take turns"]];
@@ -149,7 +155,7 @@ function accountRow(a, subs, now) {
   const order = a.kind === "subscription"
     ? `<span class="prio"><b>${i + 1}</b><button class="icon-btn" aria-label="Move ${n} up" data-mv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-mv="${n}" data-d="1" ${i === subs.length - 1 ? "disabled" : ""}>${ICON.down}</button></span>`
     : `<span class="faint" title="used only when pinned">pin</span>`;
-  const dshOnly = a.kind === "api" && !usable(a, new Set(HARNESS_PROTOCOLS.claudecode));
+  const dshOnly = a.kind === "api" && !usable(a, new Set(data.harnesses?.claudecode?.accounts));
   return `<tr class="${a.enabled ? "" : "off"} ${flashName === a.name ? "flash" : ""}">
     <td>${order}</td>
     <td class="name">${n}<small>${a.base_url ? esc(a.base_url.replace(/^https?:\/\//, "")) : a.kind === "api" ? "api.anthropic.com" : "claude.ai login"}</small><small>key ${a.has_secret ? esc(a.secret_hint || "set") : "missing"} · ${a.models.length} models</small></td>
@@ -204,7 +210,7 @@ function draw() {
   <div class="col">
     <section class="box" aria-labelledby="h-squad"><header><h2 id="h-squad">Squad</h2><span class="sub">applies from the next agent run</span></header>
       <div class="grid4"><div class="field"><label for="s-runner">Runner</label><select id="s-runner" disabled><option>${esc(s.runner)}</option></select><span class="hint">only docker for now</span></div>
-      ${KEYS.map(([k, l, t, h]) => `<div class="field"><label for="s-${k}">${l}</label><input id="s-${k}" data-setting="${k}" type="${t}" ${t === "number" ? 'min="1"' : ""} value="${esc(s[k])}">${h ? `<span class="hint">${h}</span>` : ""}</div>`).join("")}
+      ${KEYS.map(([k, l, t, h]) => `<div class="field"><label for="s-${k}">${l}</label><input id="s-${k}" data-setting="${k}" type="${t}" ${t === "number" ? `min="${k === "quota_refresh_minutes" ? 0 : 1}"` : ""} value="${esc(s[k])}">${h ? `<span class="hint">${h}</span>` : ""}</div>`).join("")}
       <div class="field"><label for="s-account_pick">Account pick</label><select id="s-account_pick" data-setting="account_pick">${PICK_MODES.map((m) => `<option value="${m[0]}" ${m[0] === pickMode(s).value ? "selected" : ""}>${m[1]}</option>`).join("")}</select><span class="hint" id="s-account_pick-hint">${pickMode(s).hint}</span></div></div></section>
     <section class="box" aria-labelledby="h-acc"><header><h2 id="h-acc">Accounts</h2><span class="sub">subscriptions fail over top to bottom</span>
       <div class="sp"><button class="btn primary" id="add-acc">${ICON.plus}Add account</button></div></header>
@@ -349,7 +355,7 @@ function openProfile(p) {
   $("#dlg-prof-t").textContent = p ? `Edit ${p.name}` : "Add profile";
   $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-eff").value = p?.effort || "medium"; $("#p-lv").value = p?.level || "medium";
   $("#p-h").value = p?.harness || "claudecode";
-  const opts = pinOptions(data.accounts, $("#p-h").value);
+  const opts = pinOptions(data.accounts, $("#p-h").value, data.harnesses);
   const left = data.accounts.filter((a) => !opts.some((o) => o.value === a.name));
   $("#p-acc").innerHTML = opts.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")
     + left.map((a) => `<option disabled>${esc(a.name)} · needs dsh (phase 2)</option>`).join("");

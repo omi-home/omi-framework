@@ -46,6 +46,19 @@ class SquadConfig(unittest.TestCase):
                           ("reviewer-medium", "sonnet", "medium", "medium", 1),
                           ("engineer-low", "sonnet", "low", "low", 1)])
 
+    def test_show_has_harness_registry(self):
+        self.sub("main")
+        self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="http://x/anthropic")
+        shown = sc.show(self.conn, NOW)
+        self.assertEqual(shown["harnesses"]["claudecode"]["accounts"], ["api:anthropic-messages", "claude-subscription"])
+        by = {a["name"]: a for a in shown["accounts"]}
+        self.assertEqual(by["main"]["read_cost"], "~8 input tokens per read")
+        self.assertEqual(by["main"]["provider"], "claude-subscription")
+        self.assertIsNone(by["ds"]["read_cost"])
+        self.assertEqual([s["id"] for s in shown["subscriptions"]],
+                         ["claude-subscription", "chatgpt-subscription", "google-ai-pro", "glm-coding-plan",
+                          "kimi-subscription"])
+
     def test_fresh_board_has_no_reviewer_low(self):
         # Catches: a low reviewer offered by default, though low risk tasks are not reviewed.
         self.assertNotIn("reviewer-low", [p["name"] for p in sc.DEFAULT_PROFILES])

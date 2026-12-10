@@ -16,3 +16,11 @@ test("quotaCard api and unknown", () => {
   assert.equal(quotaCard({ name: "ds", kind: "api", has_secret: true, enabled: true }, NOW).note, "per token");
   assert.equal(quotaCard({ name: "s", kind: "subscription", has_secret: true, enabled: true, usage: {} }, NOW).note, "unknown");
 });
+
+test("quotaCard source and error", () => {
+  const w = { utilization: 0.1, resets_at: "2026-12-08T11:40:00Z", status: "allowed", source: "run" };
+  const c = quotaCard({ name: "s", kind: "subscription", has_secret: true, enabled: true, last_error: "HTTP 401",
+    usage: { observed_at: "2026-12-08T09:57:00Z", five_hour: w, seven_day: null, squad: {} } }, NOW);
+  assert.match(c.note, /^updated 3 min ago · from run/);
+  assert.equal(c.error, "HTTP 401");
+});

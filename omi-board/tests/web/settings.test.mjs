@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS } from "../../scripts/omi_board/web/settings.js";
+import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -27,9 +27,16 @@ test("usageBar", () => {
 test("pinOptions hides accounts the harness cannot run", () => {
   const accounts = [acct({ name: "sub" }), acct({ name: "ds", kind: "api", protocol: "anthropic-messages" }),
     acct({ name: "oa", kind: "api", protocol: "openai-chat" })];
-  const values = pinOptions(accounts, "claudecode", { claudecode: ["subscription", "anthropic-messages"] }).map((o) => o.value);
+  const values = pinOptions(accounts, "claudecode", { claudecode: { accounts: ["claude-subscription", "api:anthropic-messages"] } }).map((o) => o.value);
   assert.deepEqual(values, ["", "sub", "ds"]);
-  assert.deepEqual(pinOptions(accounts, "claudecode").map((o) => o.value), ["", "sub", "ds"]);
+  assert.deepEqual(pinOptions(accounts, "claudecode", { claudecode: { accounts: ["claude-subscription"] } }).map((o) => o.value), ["", "sub"]);
+});
+
+test("subscriptionOptions disables unsupported types", () => {
+  assert.deepEqual(subscriptionOptions([{ id: "claude-subscription", label: "Claude Pro / Max", supported: true, models: ["sonnet"] },
+    { id: "chatgpt-subscription", label: "ChatGPT Plus / Pro", supported: false, models: [] }]),
+  [{ value: "claude-subscription", label: "Claude Pro / Max", disabled: false },
+    { value: "chatgpt-subscription", label: "ChatGPT Plus / Pro · not supported yet", disabled: true }]);
 });
 
 test("modelOptions", () => {
