@@ -1,6 +1,7 @@
 """OpenCode adapter: the argv for a headless run or a resume, its per-role config, and the parsed `--format json`
 event stream. Everything that depends on OpenCode's flags or JSON shape lives here (spike, OpenCode 1.19.6)."""
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -71,8 +72,22 @@ def _events(stdout: str) -> list[dict]:
     return out
 
 
+SESSION_MISSING = re.compile(r"session.*not found", re.I)
+
+
 def session_gone(stdout: str, stderr: str) -> bool:
-    return not any(e.get("sessionID") for e in _events(stdout))
+    """The harness says the session is missing; a bad key or an unreachable gateway is a failed run instead."""
+    if any(e.get("sessionID") for e in _events(stdout)):
+        return False
+    return bool(SESSION_MISSING.search(f"{stdout or ''}\n{stderr or ''}"))
+
+
+def _error_message(event: dict) -> str:
+    err = event.get("error") or event.get("part") or {}
+    if isinstance(err, dict):
+        data = err.get("data") if isinstance(err.get("data"), dict) else {}
+        err = data.get("message") or err.get("message") or err.get("name") or ""
+    return str(err or "error event")
 
 
 def parse_result(stdout: str) -> dict:
@@ -99,11 +114,13 @@ def parse_result(stdout: str) -> dict:
             name = ((part.get("state") or {}).get("input") or {}).get("name")
             if isinstance(name, str) and name:
                 skills[name] = skills.get(name, 0) + 1
-    ok = bool(finishes) and finishes[-1].get("reason") != "error"
-    return {**empty, "session_id": events[0].get("sessionID"), "ok": ok, "input_tokens": totals["input"],
+    errors = [_error_message(e) for e in events if e.get("type") == "error"]
+    ok = bool(finishes) and finishes[-1].get("reason") == "stop" and not errors
+    detail = errors[0] if errors else (stdout or "").strip()[-200:]
+    return {**empty, "session_id": next((e["sessionID"] for e in events if e.get("sessionID")), None), "ok": ok, "input_tokens": totals["input"],
             "output_tokens": totals["output"], "cache_read_tokens": totals["read"],
             "cache_creation_tokens": totals["write"], "turns": len(finishes), "skills": skills,
-            "error": None if ok else f"opencode run did not finish: {(stdout or '').strip()[-200:]!r}"}
+            "error": None if ok else f"opencode run did not finish: {detail}"}
 
 
 def transcript_glob(session_id: str) -> str:

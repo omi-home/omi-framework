@@ -27,6 +27,24 @@ class OpenCode(unittest.TestCase):
         r = opencode.parse_result('{"type": "step_finish", "sessionID": "s", "part": {"reason": "error"}}\n')
         self.assertFalse(r["ok"])
 
+    def test_parse_not_finished(self):
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        r = opencode.parse_result("\n".join(lines[:-1]).replace('"stop"', '"tool-calls"'))
+        self.assertFalse(r["ok"])
+        err = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {"name": "APIError",
+                                                                         "data": {"message": "bad key"}}})
+        r = opencode.parse_result("\n".join([*lines, err]))
+        self.assertFalse(r["ok"])
+        self.assertIn("bad key", r["error"])
+
+    def test_session_id_skips_stray_line(self):
+        r = opencode.parse_result('{"warn": 1}\n' + FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(r["session_id"], "ses_abc")
+
+    def test_session_gone_needs_the_message(self):
+        self.assertTrue(opencode.session_gone("", "Error: Session not found"))
+        self.assertFalse(opencode.session_gone("", "Error: connect ECONNREFUSED 10.0.0.1:443"))
+
     def test_session_gone(self):
         self.assertTrue(opencode.session_gone("Error: session not found\n", ""))
         self.assertFalse(opencode.session_gone(FIXTURE.read_text(encoding="utf-8"), ""))
