@@ -20,5 +20,4 @@ def provider_of(account: Mapping) -> str:
 
 def subscriptions() -> list[dict]:
     from .. import harnesses
-    return [{**s, "models": list(harnesses.HARNESSES[s["harness"]].MODELS[s["id"]]) if s["supported"] else []}
-            for s in SUBSCRIPTIONS]
+    return [dict(s) for s in SUBSCRIPTIONS]

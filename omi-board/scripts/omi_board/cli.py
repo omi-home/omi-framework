@@ -406,10 +406,17 @@ def _cmd_sc_set(args, conn, root):
     return {"key": args.key, "value": value}, f"{args.key}: {value}"
 
 
+_OFF_HINT = ("{name} is off until it has models and is enabled: "
+             "account models {name} --add <model>, then account edit {name} --enable")
+
+
 def _cmd_sc_account_add(args, conn, root):
-    return _account_out(sc.add_account(conn, args.name, args.kind, args.actor, protocol=args.protocol,
-                                       auth_header=args.auth_header, base_url=args.base_url,
-                                       secret=_stdin_secret(args.secret), prices=_prices(args)))
+    data, text = _account_out(sc.add_account(conn, args.name, args.kind, args.actor, protocol=args.protocol,
+                                             auth_header=args.auth_header, base_url=args.base_url,
+                                             secret=_stdin_secret(args.secret), prices=_prices(args)))
+    if args.kind == "subscription":
+        text += "\n" + _OFF_HINT.format(name=args.name)
+    return data, text
 
 
 def _cmd_sc_account_edit(args, conn, root):
@@ -562,14 +569,13 @@ def _cmd_sc_import_setting(args, conn, root):
     for name, p in profiles.items():
         fields = {"role": p.get("role"), "model": p.get("model"), "effort": p.get("effort"),
                   "harness": p.get("harness") or "claudecode"}
-        if name in defaults:   # keeps its default level; a default the file leaves out stays as it is
-            sc.edit_profile(conn, name, args.actor, **fields)
+        if name in defaults:   # keeps its default level; a default the file leaves out stays as it is (off)
+            sc.edit_profile(conn, name, args.actor, enabled=True, **fields)
         else:
             sc.add_profile(conn, name, fields.pop("role"), fields.pop("model"), fields.pop("effort"), args.actor,
                            **fields)
-    # Models the file's profiles use join the defaults, so every imported (unpinned) profile stays valid.
-    models = list(sc.harnesses.HARNESSES["claudecode"].MODELS["claude-subscription"])
-    models += [m for m in dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()) if m not in models]
+    # The account gets only the models the file's profiles use.
+    models = list(dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()))
     account = sc.add_account(conn, "default", "subscription", args.actor,
                              secret=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), models=models)
     rest = {k: v for k, v in setting.items() if k != "squad"}
@@ -583,6 +589,8 @@ def _cmd_sc_import_setting(args, conn, root):
             "account": account["name"], "has_secret": account["has_secret"]}
     text = (f"imported squad settings and profiles {', '.join(data['profiles'])}; account default "
             f"({'with' if account['has_secret'] else 'without'} a secret); backup omi-setting.json.bak")
+    if not account["enabled"]:
+        text += "\n" + _OFF_HINT.format(name=account["name"])
     return data, text
 
 

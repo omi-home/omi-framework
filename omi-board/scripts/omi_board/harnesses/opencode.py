@@ -1,6 +1,5 @@
-"""OpenCode harness: runs on OpenAI-compatible API accounts only. It has no subscription, quota stream or model list."""
+"""OpenCode harness: runs on OpenAI-compatible API accounts only. It has no subscription or quota stream."""
 ACCOUNTS = frozenset({"api:openai-chat"})
-MODELS: dict = {}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")   # accepted and ignored in v1
 
 

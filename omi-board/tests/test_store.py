@@ -69,6 +69,40 @@ class Store(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT count(*) FROM projects").fetchone()[0], 2)
         conn.close()
 
+    def _board_at_8(self, with_account, with_profile=False):
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:8]):
+            conn = open_board(root)
+        if with_account:
+            conn.execute("INSERT INTO accounts(name, kind) VALUES ('a', 'subscription')")
+        if with_profile:
+            conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
+                         " VALUES ('mine', 'engineer', 'claudecode', 'sonnet', 'low', 'low', 1, 0)")
+        conn.commit(); conn.close()
+        return open_board(root)   # applies migration 9
+
+    def test_defaults_migration_turns_defaults_on_for_a_board_with_accounts(self):
+        # Catches: an upgraded board reading its default profiles off, so the squad stops picking work.
+        conn = self._board_at_8(True)
+        rows = conn.execute("SELECT name, role, harness, model, effort, level, position, enabled FROM profiles"
+                            " ORDER BY id").fetchall()
+        conn.close()
+        from omi_board import squad_config as sc
+        self.assertEqual([tuple(r)[:7] for r in rows],
+                         [tuple(p[k] for k in ("name", "role", "harness", "model", "effort", "level", "position"))
+                          for p in sc.DEFAULT_PROFILES])
+        self.assertTrue(all(r["enabled"] == 1 for r in rows))
+
+    def test_defaults_migration_leaves_a_fresh_board_alone(self):
+        conn = self._board_at_8(False)
+        self.assertEqual(conn.execute("SELECT count(*) FROM profiles").fetchone()[0], 0)
+        conn.close()
+
+    def test_defaults_migration_keeps_existing_profiles(self):
+        conn = self._board_at_8(True, with_profile=True)
+        self.assertEqual([(r[0], r[1]) for r in conn.execute("SELECT name, enabled FROM profiles")], [("mine", 0)])
+        conn.close()
+
     def test_kind_migration_keeps_every_row(self):
         # Catches: rebuilding items for the wider kind CHECK losing rows, keys, foreign keys or indexes.
         root = make_root(self.tmp)

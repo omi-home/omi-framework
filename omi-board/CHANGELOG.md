@@ -1,3 +1,21 @@
+## 0.10.0 (2026-12-10)
+
+### Features
+
+- profile row in the workflow step tooltip
+
+### Fixes
+
+- wizard keeps a model-less subscription off
+- wizard keeps the models unpinned profiles run
+- import-setting hints that a model-less subscription is off; test the wizard's step-3 requests
+- keep upgraded boards' defaults on; add a subscription without models
+- import-setting leaves the file's profiles enabled
+- no hard-coded model lists; accounts use fetched models
+- detail panel stacks above sticky headers
+- pass the quota threshold slider straight to srow (F-50)
+- profile harness select lists installed harnesses
+
 ## 0.9.0 (2026-12-10)
 
 ### Features

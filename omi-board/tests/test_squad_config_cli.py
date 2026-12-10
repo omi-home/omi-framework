@@ -79,9 +79,20 @@ class SquadConfigCli(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def add_x(self):
-        return with_stdin(SECRET + "\n", run_cli_json, self.root, "squad-config", "account", "add", "x",
-                          "--kind", "subscription", "--secret", "-")
+    def add_x(self, on=True):
+        out = with_stdin(SECRET + "\n", run_cli_json, self.root, "squad-config", "account", "add", "x",
+                         "--kind", "subscription", "--secret", "-")
+        run_cli_json(self.root, "squad-config", "account", "models", "x", "--add", "sonnet", "--add", "opus", "--add", "haiku")
+        run_cli_json(self.root, "squad-config", "account", "edit", "x", "--enable")
+        for p in (("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low") if on else ()):
+            run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
+        return out
+
+    def test_add_subscription_says_it_is_off_until_it_has_models(self):
+        code, out, err = with_stdin(SECRET + "\n", run_cli, self.root, "squad-config", "account", "add", "x",
+                                    "--kind", "subscription", "--secret", "-")
+        self.assertEqual(code, 0, err)
+        self.assertIn("x is off until it has models and is enabled", out)
 
     def test_add_with_stdin_secret_shows_only_hint(self):
         # Catches: the secret echoed by add/show, or not read from stdin at all.
@@ -143,6 +154,9 @@ class SquadConfigCli(unittest.TestCase):
         self.assertIsNone(run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--no-account")["account"])
 
     def test_profile_edit_disable_enable(self):
+        run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
+        for p in ("engineer-deep", "reviewer", "reviewer-medium", "engineer-low"):
+            run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
         out = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--disable")
         self.assertFalse(out["enabled"])
         lines = run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()
@@ -162,8 +176,12 @@ class SquadConfigCli(unittest.TestCase):
         self.assertIsNone(out["fast_model"])
 
     def test_account_edit_move_rest_remove(self):
-        self.add_x()
+        self.add_x(on=False)
         run_cli_json(self.root, "squad-config", "account", "add", "y", "--kind", "subscription")
+        run_cli_json(self.root, "squad-config", "account", "models", "y", "--add", "sonnet", "--add", "opus", "--add", "haiku")
+        run_cli_json(self.root, "squad-config", "account", "edit", "y", "--enable")
+        for p in ("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low"):
+            run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
         run_cli_json(self.root, "squad-config", "account", "move", "y", "1")
         run_cli_json(self.root, "squad-config", "account", "edit", "x", "--disable", "--rename", "z")
         run_cli_json(self.root, "squad-config", "account", "rest", "y", "--until", "2026-12-07T12:00:00Z",
@@ -190,6 +208,7 @@ class SquadConfigCli(unittest.TestCase):
         self.assertEqual(run_cli_json(self.root, "squad-config", "show")["settings"]["quota_refresh_minutes"], 0)
 
     def test_pick_without_account_is_quota_exit_1(self):
+        run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
         code, _, err = run_cli(self.root, "squad-config", "pick", "engineer")
         self.assertEqual(code, 1)
         self.assertIn("quota:", err)
@@ -251,6 +270,13 @@ class ImportSetting(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": TOKEN}):
             return run_cli(self.root, "squad-config", "import-setting", *args)
 
+    def test_import_without_profiles_says_the_account_is_off(self):
+        # Catches: import-setting creating a model-less `default` subscription without saying it is off.
+        self.file.write_text('{"version": 1, "squad": {"baseBranch": "develop"}}')
+        code, out, err = self.import_()
+        self.assertEqual(code, 0, err)
+        self.assertIn("default is off until it has models and is enabled", out)
+
     def test_import_workspace_setting(self):
         # Catches: profiles not copied (defaults kept), no default account, squad left in the file, a lossy .bak.
         code, out, err = self.import_("--json")
@@ -264,9 +290,11 @@ class ImportSetting(unittest.TestCase):
                           ("reviewer-medium", "reviewer", "sonnet", "medium"),
                           ("engineer-low", "engineer", "sonnet", "low")])
         self.assertEqual(shown["settings"]["base_branch"], "develop")
+        imported = {"engineer", "engineer-deep", "reviewer"}
+        self.assertTrue(all(p["enabled"] for p in shown["profiles"] if p["name"] in imported))
         [account] = shown["accounts"]
         self.assertEqual((account["name"], account["kind"], account["priority"], account["models"]),
-                         ("default", "subscription", 1, ["sonnet", "opus", "haiku"]))
+                         ("default", "subscription", 1, ["sonnet", "opus"]))
         self.assertEqual(run_cli(self.root, "squad-config", "account", "secret", "default")[1], TOKEN + "\n")
         text = self.file.read_text(encoding="utf-8")
         self.assertNotIn("squad", json.loads(text))

@@ -22,6 +22,12 @@ class SquadConfig(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.conn = open_board(make_root(self._tmp.name))
 
+    def turn_on_defaults(self):
+        """Default profiles are stored off; most tests need them on."""
+        with transaction(self.conn):
+            for p in sc.DEFAULT_PROFILES:
+                sc.edit_profile(self.conn, p["name"], "t", enabled=True)
+
     def tearDown(self):
         self.conn.close()
         self._tmp.cleanup()
@@ -31,11 +37,35 @@ class SquadConfig(unittest.TestCase):
             return fn(self.conn, *args, **kwargs)
 
     def sub(self, name, **kwargs):
+        kwargs.setdefault("models", ["sonnet", "opus", "haiku"])
+        self.turn_on_defaults()
         return self.do(sc.add_account, name, "subscription", "t", secret=f"tok-{name}-0000", **kwargs)
 
     def two_medium(self):
         self.sub("s")
         self.do(sc.add_profile, "engineer2", "engineer", "sonnet", "medium", "t", level="medium")
+
+    def test_second_subscription_without_models_is_added_off(self):
+        # Catches: a second subscription refused because the unpinned profile's model is not on it yet.
+        self.do(sc.add_account, "a", "subscription", "t", secret="tok-a-0000", models=["claude-sonnet-5-5"])
+        self.do(sc.edit_account, "a", "t", enabled=True)
+        self.do(sc.edit_profile, "engineer", "t", model="claude-sonnet-5-5", enabled=True)
+        b = self.do(sc.add_account, "b", "subscription", "t", secret="tok-b-0000")
+        self.assertFalse(b["enabled"])
+        with self.assertRaises(BoardError):
+            self.do(sc.edit_account, "b", "t", enabled=True)
+        self.assertFalse(sc._account_dict(self.conn, sc._account(self.conn, "b"))["enabled"])
+        self.do(sc.set_models, "b", "t", add=["claude-sonnet-5-5"])
+        self.assertTrue(self.do(sc.edit_account, "b", "t", enabled=True)["enabled"])
+
+    def test_second_subscription_takes_the_unpinned_alias_model(self):
+        # Catches: the wizard's second subscription refused because the default engineer runs 'sonnet', not a full id.
+        self.do(sc.add_account, "A", "subscription", "t", secret="tok-A-0000", models=["sonnet"])
+        self.do(sc.edit_account, "A", "t", enabled=True)
+        self.do(sc.edit_profile, "engineer", "t", enabled=True)
+        self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-0000")
+        self.do(sc.set_models, "B", "t", add=["sonnet", "claude-sonnet-5-5"])
+        self.assertTrue(self.do(sc.edit_account, "B", "t", enabled=True)["enabled"])
 
     def test_pick_skips_profile_that_is_off(self):
         self.two_medium()
@@ -101,6 +131,7 @@ class SquadConfig(unittest.TestCase):
             self.assertIn(f"; {name}: off", str(cm.exception))
 
     def test_profile_off_logged(self):
+        self.turn_on_defaults()
         self.do(sc.edit_profile, "engineer", "t", enabled=False)
         self.assertIn(("enabled", "True", "False"), [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
         self.assertTrue(all(p["enabled"] for p in sc.show(self.conn, NOW)["profiles"] if p["name"] != "engineer"))
@@ -130,6 +161,13 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual([s["id"] for s in shown["subscriptions"]],
                          ["claude-subscription", "chatgpt-subscription", "google-ai-pro", "glm-coding-plan",
                           "kimi-subscription"])
+
+    def test_defaults_are_off_and_subscription_gets_no_model(self):
+        self.assertTrue(all(not p["enabled"] for p in sc.show(self.conn, NOW)["profiles"]))
+        a = self.do(sc.add_account, "s", "subscription", "user")
+        self.assertEqual(a["models"], [])
+        self.do(sc.add_account, "t", "subscription", "user", models=["claude-sonnet-5-5"])
+        self.assertTrue(all(not p["enabled"] for p in sc.show(self.conn, NOW)["profiles"]))
 
     def test_fresh_board_has_no_reviewer_low(self):
         # Catches: a low reviewer offered by default, though low risk tasks are not reviewed.
@@ -177,7 +215,7 @@ class SquadConfig(unittest.TestCase):
             self.assertEqual(str(cm.exception), f"quota_refresh_minutes '{value}' must be a whole number 0..1440")
 
     def test_secret_never_in_show_or_history(self):
-        account = self.do(sc.add_account, "A", "subscription", "t", secret=SECRET)
+        account = self.do(sc.add_account, "A", "subscription", "t", secret=SECRET, models=["sonnet", "opus", "haiku"])
         self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")
         blob = json.dumps([account, sc.show(self.conn, NOW)])
         events = json.dumps([tuple(r) for r in self.conn.execute("SELECT * FROM settings_events")])
@@ -193,7 +231,7 @@ class SquadConfig(unittest.TestCase):
 
     def test_secret_change_and_clear_logged(self):
         # Catches: clearing or replacing a secret leaving no history row.
-        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET)
+        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET, models=["sonnet", "opus", "haiku"])
         self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")
         self.do(sc.edit_account, "A", "t", secret=None)
         rows = [tuple(r) for r in self.conn.execute(
@@ -557,6 +595,7 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual(sc.pick(self.conn, "engineer", NOW, {"A": 1.0})["account"], "A")
 
     def test_pick_without_accounts_is_quota(self):
+        self.turn_on_defaults()
         with self.assertRaisesRegex(BoardError, "^quota:"):
             sc.pick(self.conn, "engineer", NOW)
 
@@ -565,6 +604,7 @@ class SquadConfig(unittest.TestCase):
                 secret=SECRET, models=["deepseek-chat"], )
         self.do(sc.set_models, "ds", "t", fast="deepseek-chat")
         self.do(sc.add_profile, "cheap", "engineer", "deepseek-chat", "high", "t", account="ds")
+        self.turn_on_defaults()
         with self.assertRaisesRegex(BoardError, "^quota:"):
             sc.pick(self.conn, "engineer", NOW)
         picked = sc.pick(self.conn, "cheap", NOW)

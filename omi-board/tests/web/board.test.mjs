@@ -9,6 +9,10 @@ const it = (key, o = {}) => ({
   milestone: "M1", repo: "r", title: key, trail: {}, reworks: {}, agents: { engineer: null, review: null }, ...o,
 });
 
+test("opencode has its own harness chip", () => {
+  assert.deepEqual(harnessChip("opencode"), { mono: "OC", color: "#6366f1" });
+});
+
 test("harnessChip", () => {
   assert.deepEqual(harnessChip("claudecode"), { mono: "CC", color: "#d97757" });
   assert.deepEqual(harnessChip("dsh"), { mono: "DS", color: "var(--text-muted)" });
@@ -210,14 +214,15 @@ test("the rail has three tabs and no halves", async () => {
 
 test("stepTip: engineer running", () => {
   const item = it("OMI-9", { title: "Fix it", status: "in_progress", stage: "running", stage_since: "2026-12-10T10:00:00Z",
-    agents: { engineer: { slot: "e1", model: "claude-sonnet-5-5", effort: "medium", harness: "claudecode", account: "sub-2", outcome: "running" }, review: null } });
+    agents: { engineer: { slot: "e1", profile: "middle-engineer-1", model: "claude-sonnet-5-5", effort: "medium", harness: "claudecode", account: "sub-2", outcome: "running" }, review: null } });
   const now = Date.parse("2026-12-10T10:04:12Z");
   const step = flowSteps(item, now).find((s) => s.state === "now");
   const t = stepTip(item, step, now);
   assert.equal(t.heading, "OMI-9 · Engineer");
   assert.equal(t.title, "Fix it");
-  assert.deepEqual(t.rows.map((r) => r[0]), ["Agent", "Model", "Harness", "Account", "Elapsed"]);
-  assert.deepEqual(t.rows[1], ["Model", "Sonnet 5.5 · medium"]);
+  assert.deepEqual(t.rows.map((r) => r[0]), ["Agent", "Profile", "Model", "Harness", "Account", "Elapsed"]);
+  assert.deepEqual(t.rows[1], ["Profile", "middle-engineer-1"]);
+  assert.deepEqual(t.rows[2], ["Model", "Sonnet 5.5 · medium"]);
   assert.equal(t.rework, "");
 });
 
@@ -269,6 +274,21 @@ test("the Settings tab bar is pinned to the top of the content area", async () =
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
   assert.match(css, /\.set-wrap \.tabs\s*\{[^}]*position:\s*sticky/);
+});
+
+test("the detail panel layers above sticky headers and its toast above the panel", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  const z = (sel) => {
+    const m = css.match(new RegExp("^" + sel.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&") + " \\{[^}]*?z-index:\\s*(\\d+)", "m"));
+    assert.ok(m, `${sel} has no z-index`);
+    return Number(m[1]);
+  };
+  const panel = z(".panel"), scrim = z(".scrim"), toast = z(".toast"), tip = z(".tip");
+  assert.ok(panel > scrim, "panel > scrim");
+  for (const sel of [".set-wrap .tabs", ".pcol > header"]) assert.ok(scrim > z(sel), `scrim > ${sel}`);
+  assert.ok(toast > panel, "toast > panel");
+  assert.ok(tip > toast, "tip > toast");
 });
 
 test("pipelineItems and columns keep only task kinds", () => {

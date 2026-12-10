@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider } from "../../scripts/omi_board/web/settings.js";
+import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider, harnessOptions, wizStep3Requests, wizStep3Models } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -32,6 +32,17 @@ test("pinOptions hides accounts the harness cannot run", () => {
   assert.deepEqual(pinOptions(accounts, "claudecode", { claudecode: { accounts: ["claude-subscription"] } }).map((o) => o.value), ["", "sub"]);
 });
 
+test("harnessOptions lists installed harnesses with labels", () => {
+  const hs = { claudecode: { accounts: ["claude-subscription"] }, opencode: { accounts: ["api:openai-chat"] } };
+  assert.deepEqual(harnessOptions(hs), [{ value: "claudecode", label: "Claude Code" }, { value: "opencode", label: "OpenCode" }]);
+});
+
+test("pinOptions offers no failover for a harness without a subscription", () => {
+  const accounts = [acct({ name: "sub" }), acct({ name: "oa", kind: "api", protocol: "openai-chat" })];
+  const values = pinOptions(accounts, "opencode", { opencode: { accounts: ["api:openai-chat"] } }).map((o) => o.value);
+  assert.deepEqual(values, ["oa"]);
+});
+
 test("subscriptionOptions disables unsupported types", () => {
   assert.deepEqual(subscriptionOptions([{ id: "claude-subscription", label: "Claude Pro / Max", supported: true, models: ["sonnet"] },
     { id: "chatgpt-subscription", label: "ChatGPT Plus / Pro", supported: false, models: [] }]),
@@ -58,6 +69,7 @@ test("PRESETS", () => {
   assert.equal(PRESETS.DeepSeek.url, "https://api.deepseek.com/anthropic");
   assert.equal(PRESETS.Anthropic.auth, "x-api-key");
   assert.equal(PRESETS.Custom, null);
+  for (const [name, p] of Object.entries(PRESETS)) if (p) { assert.ok(!("models" in p) && !("fast" in p), name); assert.deepEqual(Object.keys(p).sort(), ["auth", "protocol", "url"], name); }
 });
 
 test("pinState", () => {
@@ -294,4 +306,20 @@ test("threshold slider shows a stored 92", () => {
   assert.match(html, /min="1"/);
   assert.match(html, /step="1"/);
   assert.match(html, /value="92"/);
+});
+
+test("wizStep3Models: a subscription keeps the models the enabled unpinned profiles run", () => {
+  const profiles = [{ name: "engineer", account: null, enabled: true, model: "sonnet" },
+    { name: "off", account: null, enabled: false, model: "opus" }, { name: "pinned", account: "A", enabled: true, model: "haiku" }];
+  assert.deepEqual(wizStep3Models([], profiles, false, ["claude-sonnet-5-5"]), ["sonnet", "claude-sonnet-5-5"]);
+  assert.deepEqual(wizStep3Models([], profiles, true, ["x"]), ["x"]);
+});
+
+test("wizStep3Requests sends the models, then enables a connection created off", () => {
+  assert.deepEqual(wizStep3Requests("my sub", ["a", "b"], ["b", "c"], false), [
+    ["PUT", "/api/settings/account/my%20sub/models", { add: ["a"], remove: ["c"] }],
+    ["PUT", "/api/settings/account/my%20sub", { enabled: true }]]);
+  assert.deepEqual(wizStep3Requests("s", ["a"], ["a"], true), []);
+  assert.deepEqual(wizStep3Requests("s", ["a"], ["a"], false), [["PUT", "/api/settings/account/s", { enabled: true }]]);
+  assert.deepEqual(wizStep3Requests("s", [], [], false), []);
 });

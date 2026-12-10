@@ -1,6 +1,6 @@
 {
   "name": "omi-board",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "The workspace task store: items, milestones, plan import, file locks, merge queue, agent runs and findings in SQLite, behind a CLI with --json.",
   "license": "MIT",
   "author": {

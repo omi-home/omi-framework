@@ -360,6 +360,18 @@ INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id
 DROP TABLE squad_settings;
 ALTER TABLE squad_settings_new RENAME TO squad_settings;
 """,
+    # 9: a board that has accounts but no profile rows read the defaults, which are now off: store them on (snapshot of
+    # squad_config.DEFAULT_PROFILES). A board without accounts keeps the defaults off in code.
+    """
+INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)
+SELECT name, role, harness, model, effort, level, position, 1 FROM (
+    SELECT 'engineer' AS name, 'engineer' AS role, 'claudecode' AS harness, 'sonnet' AS model, 'medium' AS effort, 'medium' AS level, 1 AS position, 1 AS ord
+    UNION ALL SELECT 'engineer-deep', 'engineer', 'claudecode', 'opus', 'high', 'high', 1, 2
+    UNION ALL SELECT 'reviewer', 'reviewer', 'claudecode', 'opus', 'high', 'high', 1, 3
+    UNION ALL SELECT 'reviewer-medium', 'reviewer', 'claudecode', 'sonnet', 'medium', 'medium', 1, 4
+    UNION ALL SELECT 'engineer-low', 'engineer', 'claudecode', 'sonnet', 'low', 'low', 1, 5
+) WHERE NOT EXISTS (SELECT 1 FROM profiles) AND EXISTS (SELECT 1 FROM accounts) ORDER BY ord;
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

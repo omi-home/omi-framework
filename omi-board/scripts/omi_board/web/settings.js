@@ -9,12 +9,12 @@ const SHORT = { "anthropic-messages": "anthropic", "openai-chat": "openai-chat",
 // test_web forbids a literal scheme in the page assets (offline guard), so the preset URLs are built.
 const W = "https" + "://";
 export const PRESETS = {
-  DeepSeek: { url: `${W}api.deepseek.com/anthropic`, protocol: "anthropic-messages", auth: "bearer", models: ["deepseek-chat", "deepseek-reasoner"], fast: "deepseek-chat" },
-  Anthropic: { url: "", protocol: "anthropic-messages", auth: "x-api-key", models: [], fast: null },
-  "GLM (z.ai)": { url: `${W}api.z.ai/api/anthropic`, protocol: "anthropic-messages", auth: "bearer", models: ["glm-4.6", "glm-4.5-air"], fast: "glm-4.5-air" },
-  Kimi: { url: `${W}api.moonshot.ai/anthropic`, protocol: "anthropic-messages", auth: "bearer", models: [], fast: null },
-  OpenRouter: { url: `${W}openrouter.ai/api`, protocol: "anthropic-messages", auth: "bearer", models: [], fast: null },
-  revidapi: { url: `${W}revidapi.com/v1`, protocol: "openai-chat", auth: "bearer", models: [], fast: null },
+  DeepSeek: { url: `${W}api.deepseek.com/anthropic`, protocol: "anthropic-messages", auth: "bearer" },
+  Anthropic: { url: "", protocol: "anthropic-messages", auth: "x-api-key" },
+  "GLM (z.ai)": { url: `${W}api.z.ai/api/anthropic`, protocol: "anthropic-messages", auth: "bearer" },
+  Kimi: { url: `${W}api.moonshot.ai/anthropic`, protocol: "anthropic-messages", auth: "bearer" },
+  OpenRouter: { url: `${W}openrouter.ai/api`, protocol: "anthropic-messages", auth: "bearer" },
+  revidapi: { url: `${W}revidapi.com/v1`, protocol: "openai-chat", auth: "bearer" },
   Custom: null,
 };
 const ALLOWED = ["allowed", "allowed_warning"];
@@ -87,9 +87,16 @@ export function costLabel(profile, accounts) {
   const { input, output } = a.prices || {};
   return input == null || output == null ? "price unknown" : `$${input} / $${output} per M`;
 }
+// The Harness select: one option per installed harness, in registry order.
+export function harnessOptions(harnesses) {
+  return Object.keys(harnesses || {}).map((id) => ({ value: id, label: HARNESS_LABELS[id] || id }));
+}
+
+// The failover entry only for a harness that runs a subscription; the server refuses an unpinned profile otherwise.
 export function pinOptions(accounts, harness, harnesses = {}) {
   const protocols = new Set(harnesses[harness]?.accounts || []);
-  return [{ value: "", label: "Any subscription (failover)" },
+  const failover = [...protocols].some((p) => !p.startsWith("api:")) ? [{ value: "", label: "Any subscription (failover)" }] : [];
+  return [...failover,
     ...accounts.filter((a) => usable(a, protocols))
       .map((a) => ({ value: a.name, label: `${a.name} · ${a.kind === "api" ? SHORT[a.protocol] : "subscription"}` }))];
 }
@@ -329,9 +336,7 @@ function harnessesPanel() {
     const chips = [...runs.map((r) => ({ label: r, tone: "ok" })),
       ...(d ? [{ label: `${used} profile${used === 1 ? "" : "s"}`, tone: "accent" }, { label: d.efforts.length ? `${d.efforts.length} efforts` : "effort ignored", tone: d.efforts.length ? "violet" : "muted" }] : []),
       ...(h.state === "planned" ? [{ label: "planned", tone: "warn" }] : h.state === "unsupported" ? [{ label: "not supported yet", tone: "muted" }] : [])];
-    const models = d ? [...new Set(Object.values(d.models).flat())] : [];
     return `<article class="card ${d ? "" : "off"}">${title(h.label, runs.join(" · ") || "no provider yet")}${chipRow(chips)}
-      ${models.length ? `<div class="mlist">${models.map((m) => `<span>${esc(m)}</span>`).join("")}</div>` : ""}
       <div class="foot"><span>${d ? "installed" : h.state === "planned" ? "planned" : "not supported yet"}</span><span class="sp">${d ? goto("prof", "profiles") : ""}</span></div></article>`;
   });
   return `<div class="banner">${ICON.info}A harness is the agent program that runs a task in its container. Pick one per profile.</div><div class="sgrid">${cards.join("")}</div>`;
@@ -347,7 +352,7 @@ function squadPanel(s) {
     ${steppers.map(([k, l, h, min, max]) => srow(l, h, stepper(k, s[k], min, max))).join("")}</section>`;
   const quota = `<section class="sq-panel" aria-label="Quota and accounts">${head(ICON.gauge, "var(--st-progress)", "Quota &amp; accounts", "which account a run takes")}
     ${srow("Account pick", squadHelp("account_pick", s), `<div class="seg" role="group" aria-label="Account pick">${PICK_MODES.map((m) => `<button data-pick="${m[0]}" aria-pressed="${m[0] === pickMode(s).value}">${m[1]}</button>`).join("")}</div>`, "h-account_pick")}
-    ${srow("Quota threshold", squadHelp("quota_threshold", s), `${thresholdSlider(s.quota_threshold)}`, "h-quota_threshold")}
+    ${srow("Quota threshold", squadHelp("quota_threshold", s), thresholdSlider(s.quota_threshold), "h-quota_threshold")}
     ${srow("Quota refresh", squadHelp("quota_refresh_minutes", s), refreshSeg(s.quota_refresh_minutes), "h-quota_refresh_minutes")}</section>`;
   const glance = `<section class="sq-panel" aria-label="At a glance"><header><div><h2>At a glance</h2></div></header><div class="summary">
     <div><div class="k">Engineers at once</div><div class="v">${esc(s.max_parallel)}</div></div>
@@ -435,7 +440,7 @@ const DIALOGS = `
 <dialog id="dlg-prof" aria-labelledby="dlg-prof-t"><form method="dialog" id="f-prof"><header><h3 id="dlg-prof-t">Add profile</h3></header><div class="body">
   <div class="field"><label for="p-name">Name</label><input id="p-name" autocomplete="off"></div>
   <div class="field"><label for="p-role">Role</label><select id="p-role"><option>engineer</option><option>reviewer</option></select></div>
-  <div class="field"><label for="p-h">Harness</label><select id="p-h"><option>claudecode</option><option disabled>dsh (phase 2)</option><option disabled>codex (phase 3)</option></select></div>
+  <div class="field"><label for="p-h">Harness</label><select id="p-h"></select></div>
   <div class="field"><label for="p-lv">Level</label><select id="p-lv"><option>low</option><option selected>medium</option><option>high</option></select><span class="hint">tasks of this level may run on it</span></div>
   <div class="field"><label for="p-eff">Effort</label><select id="p-eff">${["low", "medium", "high", "xhigh", "max"].map((e) => `<option>${e}</option>`).join("")}</select></div>
   <div class="field full"><label for="p-acc">Account</label><select id="p-acc"></select><span class="hint">“Any subscription” fails over between subscriptions. Pinned: waits when that account rests.</span></div>
@@ -546,17 +551,30 @@ function wizPaint() {
     <div class="field full"><label for="w-tok">${isApi ? "API key" : "Setup-token"}</label><input id="w-tok" type="password" autocomplete="new-password" placeholder="${isApi ? "sk-…" : "paste from claude setup-token"}"><span class="hint">Stored on the board, never shown again.</span></div>
     <p class="err full" id="w-err" role="alert"></p>`;
   if (step === 3) body.innerHTML = `<p class="full">Models this connection may run: tick the ones to keep.</p><div class="pick full">${wiz.models.map((m) =>
-    `<label><input type="checkbox" data-wm="${esc(m.n)}" ${m.on ? "checked" : ""}> <span class="mono">${esc(m.n)}</span></label>`).join("") || `<span class="faint">No models found: add them later with Edit.</span>`}</div>
-    <p class="err full" id="w-err" role="alert"></p>`;
+    `<label><input type="checkbox" data-wm="${esc(m.n)}" ${m.on ? "checked" : ""}> <span class="mono">${esc(m.n)}</span></label>`).join("") || `<span class="faint">No models yet: fetch or add by hand.</span>`}</div>
+    <p class="err full" id="w-err" role="alert">${esc(wiz.fetchErr || "")}</p>`;
+}
+// Step 3's model names: the connection's own models, then (a subscription) the models the enabled unpinned profiles run, then the fetched ones.
+export function wizStep3Models(have, profiles, isApi, fetched) {
+  const unpinned = isApi ? [] : profiles.filter((p) => p.enabled && !p.account).map((p) => p.model);
+  return [...new Set([...have, ...unpinned, ...fetched])];
+}
+// Step 3's requests: the models PUT when the ticks changed, then enabling a connection that was created off.
+export function wizStep3Requests(name, keep, have, enabled) {
+  const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
+  const base = `/api/settings/account/${encodeURIComponent(name)}`, out = [];
+  if (add.length || remove.length) out.push(["PUT", `${base}/models`, { add, remove }]);
+  if (!enabled && keep.length) out.push(["PUT", base, { enabled: true }]);
+  return out;
 }
 function openWizard(provider) {
   const sup = data.subscriptions.find((s) => s.id === provider);
-  wiz = { step: 1, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", fast: null, models: [], created: null };
+  wiz = { step: 1, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", models: [], fetchErr: "", created: null };
   wizPaint(); $("#dlg-add").showModal();
 }
 function wizPickPreset(p) {
   wiz.preset = p;
-  const v = PRESETS[p]; if (v) { wiz.url = v.url; wiz.auth = v.auth; wiz.fast = v.fast; wiz.presetModels = v.models; }
+  const v = PRESETS[p]; if (v) { wiz.url = v.url; wiz.auth = v.auth; }
 }
 async function wizNext() {
   const err = (m) => { $("#w-err").textContent = m; };
@@ -576,16 +594,15 @@ async function wizNext() {
       await write("POST", "/api/settings/account", body);
       wiz.created = wiz.name;
       const have = acc(wiz.name)?.models || [];
-      const names = isApi ? [...(wiz.presetModels || [])] : [...(data.subscriptions.find((s) => s.id === wiz.provider)?.models || [])];
-      if (isApi && secret) { try { for (const n of (await call("POST", `/api/settings/account/${enc(wiz.name)}/fetch-models`)).models) if (!names.includes(n)) names.push(n); } catch { /* the preset's models stay */ } }
-      wiz.models = [...new Set([...have, ...names])].map((n) => ({ n, on: true }));
+      const names = []; wiz.fetchErr = "";
+      if (secret) { try { names.push(...(await call("POST", `/api/settings/account/${enc(wiz.name)}/fetch-models`)).models); } catch (e) { wiz.fetchErr = e.message; } }
+      wiz.models = wizStep3Models(have, data.profiles, isApi, names).map((n) => ({ n, on: true }));
     } catch (e) { return err(e.message); }
     wiz.step = 3; wizPaint();
   } else {
-    const keep = wiz.models.filter((m) => m.on).map((m) => m.n), have = acc(wiz.created)?.models || [];
-    const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
+    const keep = wiz.models.filter((m) => m.on).map((m) => m.n);
     try {
-      if (add.length || remove.length || wiz.fast) await write("PUT", `/api/settings/account/${enc(wiz.created)}/models`, { add, remove, fast: keep.includes(wiz.fast) ? wiz.fast : null });
+      for (const [method, path, body] of wizStep3Requests(wiz.created, keep, acc(wiz.created)?.models || [], acc(wiz.created)?.enabled)) await write(method, path, body);
     } catch (e) { return err(e.message); }
     $("#dlg-add").close(); flashName = wiz.created; draw(); toast("Connection added");
   }
@@ -597,16 +614,31 @@ function fillModels(selected) {
   $("#p-model").innerHTML = list.map((m) => `<option>${esc(m)}</option>`).join("");
   if (selected && list.includes(selected)) $("#p-model").value = selected;
 }
+// The Account select: the accounts the harness runs (failover first when it has a subscription), then the others disabled.
+function fillPins(selected) {
+  const harness = $("#p-h").value, opts = pinOptions(data.accounts, harness, data.harnesses);
+  const left = data.accounts.filter((a) => !opts.some((o) => o.value === a.name));
+  const label = HARNESS_LABELS[harness] || harness;
+  $("#p-acc").innerHTML = opts.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")
+    + left.map((a) => `<option disabled>${esc(a.name)} · not runnable by ${esc(label)}</option>`).join("");
+  const values = opts.map((o) => o.value);
+  $("#p-acc").value = values.includes(selected) ? selected : values[0] ?? "";
+}
+// The Effort select: the chosen harness's efforts; one disabled "—" (medium, which the server ignores) when it takes none.
+function fillEfforts(selected) {
+  const efforts = data.harnesses[$("#p-h").value]?.efforts || [];
+  $("#p-eff").innerHTML = efforts.length ? efforts.map((e) => `<option>${esc(e)}</option>`).join("") : `<option value="medium" disabled selected>—</option>`;
+  $("#p-eff").disabled = !efforts.length;
+  if (efforts.includes(selected)) $("#p-eff").value = selected;
+  else if (efforts.includes("medium")) $("#p-eff").value = "medium";
+}
 function openProfile(p, level) {
   editingProf = p || null;
   $("#dlg-prof-t").textContent = p ? `Edit ${p.name}` : "Add profile";
-  $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-eff").value = p?.effort || "medium"; $("#p-lv").value = p?.level || level || "medium";
+  $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-lv").value = p?.level || level || "medium";
+  $("#p-h").innerHTML = harnessOptions(data.harnesses).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("");
   $("#p-h").value = p?.harness || "claudecode";
-  const opts = pinOptions(data.accounts, $("#p-h").value, data.harnesses);
-  const left = data.accounts.filter((a) => !opts.some((o) => o.value === a.name));
-  $("#p-acc").innerHTML = opts.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")
-    + left.map((a) => `<option disabled>${esc(a.name)} · needs dsh (phase 2)</option>`).join("");
-  $("#p-acc").value = p?.account || ""; fillModels(p?.model);
+  fillEfforts(p?.effort); fillPins(p?.account); fillModels(p?.model);
   $("#p-err").textContent = ""; $("#dlg-prof").showModal(); $("#p-name").focus();
 }
 async function saveProfile() {
@@ -653,6 +685,7 @@ async function onChange(e) {
       toast(t.checked ? `${t.dataset.pen} on` : `${t.dataset.pen} off: the squad skips it`);
     } else if (t.id === "w-pre") { wiz.name = $("#w-name").value; wizPickPreset(t.value); $("#w-url").value = wiz.url; }
     else if (t.id === "a-proto") syncAccountForm();
+    else if (t.id === "p-h") { fillEfforts($("#p-eff").value); fillPins($("#p-acc").value); fillModels(); }
     else if (t.id === "p-acc") fillModels();
     else if (t.dataset?.wm) wiz.models.find((x) => x.n === t.dataset.wm).on = t.checked;
     else if (t.dataset?.m) {
