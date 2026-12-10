@@ -83,7 +83,7 @@ def full_suite(sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]
             continue
         for cmd, _ in verify_entries(app):
             done = runs.job(sq, name, "gate_job", "verify", "--cwd", f"/ws/{app['path']}",
-                            "--log", f"/runs/release-{repo.replace('/', '--')}.log", "--", cmd)
+                            "--log", f"/runs/{owner}-{repo.replace('/', '--')}.log", "--", cmd)
             ok &= done["ok"]
             lines.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}")
     return ok, "\n".join(lines) or "(no verify commands)"
