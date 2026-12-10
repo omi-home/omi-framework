@@ -9,12 +9,12 @@ const SHORT = { "anthropic-messages": "anthropic", "openai-chat": "openai-chat",
 // test_web forbids a literal scheme in the page assets (offline guard), so the preset URLs are built.
 const W = "https" + "://";
 export const PRESETS = {
-  DeepSeek: { url: `${W}api.deepseek.com/anthropic`, protocol: "anthropic-messages", auth: "bearer", models: ["deepseek-chat", "deepseek-reasoner"], fast: "deepseek-chat" },
-  Anthropic: { url: "", protocol: "anthropic-messages", auth: "x-api-key", models: [], fast: null },
-  "GLM (z.ai)": { url: `${W}api.z.ai/api/anthropic`, protocol: "anthropic-messages", auth: "bearer", models: ["glm-4.6", "glm-4.5-air"], fast: "glm-4.5-air" },
-  Kimi: { url: `${W}api.moonshot.ai/anthropic`, protocol: "anthropic-messages", auth: "bearer", models: [], fast: null },
-  OpenRouter: { url: `${W}openrouter.ai/api`, protocol: "anthropic-messages", auth: "bearer", models: [], fast: null },
-  revidapi: { url: `${W}revidapi.com/v1`, protocol: "openai-chat", auth: "bearer", models: [], fast: null },
+  DeepSeek: { url: `${W}api.deepseek.com/anthropic`, protocol: "anthropic-messages", auth: "bearer" },
+  Anthropic: { url: "", protocol: "anthropic-messages", auth: "x-api-key" },
+  "GLM (z.ai)": { url: `${W}api.z.ai/api/anthropic`, protocol: "anthropic-messages", auth: "bearer" },
+  Kimi: { url: `${W}api.moonshot.ai/anthropic`, protocol: "anthropic-messages", auth: "bearer" },
+  OpenRouter: { url: `${W}openrouter.ai/api`, protocol: "anthropic-messages", auth: "bearer" },
+  revidapi: { url: `${W}revidapi.com/v1`, protocol: "openai-chat", auth: "bearer" },
   Custom: null,
 };
 const ALLOWED = ["allowed", "allowed_warning"];
@@ -336,9 +336,7 @@ function harnessesPanel() {
     const chips = [...runs.map((r) => ({ label: r, tone: "ok" })),
       ...(d ? [{ label: `${used} profile${used === 1 ? "" : "s"}`, tone: "accent" }, { label: d.efforts.length ? `${d.efforts.length} efforts` : "effort ignored", tone: d.efforts.length ? "violet" : "muted" }] : []),
       ...(h.state === "planned" ? [{ label: "planned", tone: "warn" }] : h.state === "unsupported" ? [{ label: "not supported yet", tone: "muted" }] : [])];
-    const models = d ? [...new Set(Object.values(d.models).flat())] : [];
     return `<article class="card ${d ? "" : "off"}">${title(h.label, runs.join(" · ") || "no provider yet")}${chipRow(chips)}
-      ${models.length ? `<div class="mlist">${models.map((m) => `<span>${esc(m)}</span>`).join("")}</div>` : ""}
       <div class="foot"><span>${d ? "installed" : h.state === "planned" ? "planned" : "not supported yet"}</span><span class="sp">${d ? goto("prof", "profiles") : ""}</span></div></article>`;
   });
   return `<div class="banner">${ICON.info}A harness is the agent program that runs a task in its container. Pick one per profile.</div><div class="sgrid">${cards.join("")}</div>`;
@@ -553,17 +551,17 @@ function wizPaint() {
     <div class="field full"><label for="w-tok">${isApi ? "API key" : "Setup-token"}</label><input id="w-tok" type="password" autocomplete="new-password" placeholder="${isApi ? "sk-…" : "paste from claude setup-token"}"><span class="hint">Stored on the board, never shown again.</span></div>
     <p class="err full" id="w-err" role="alert"></p>`;
   if (step === 3) body.innerHTML = `<p class="full">Models this connection may run: tick the ones to keep.</p><div class="pick full">${wiz.models.map((m) =>
-    `<label><input type="checkbox" data-wm="${esc(m.n)}" ${m.on ? "checked" : ""}> <span class="mono">${esc(m.n)}</span></label>`).join("") || `<span class="faint">No models found: add them later with Edit.</span>`}</div>
-    <p class="err full" id="w-err" role="alert"></p>`;
+    `<label><input type="checkbox" data-wm="${esc(m.n)}" ${m.on ? "checked" : ""}> <span class="mono">${esc(m.n)}</span></label>`).join("") || `<span class="faint">No models yet: fetch or add by hand.</span>`}</div>
+    <p class="err full" id="w-err" role="alert">${esc(wiz.fetchErr || "")}</p>`;
 }
 function openWizard(provider) {
   const sup = data.subscriptions.find((s) => s.id === provider);
-  wiz = { step: 1, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", fast: null, models: [], created: null };
+  wiz = { step: 1, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", fast: null, models: [], fetchErr: "", created: null };
   wizPaint(); $("#dlg-add").showModal();
 }
 function wizPickPreset(p) {
   wiz.preset = p;
-  const v = PRESETS[p]; if (v) { wiz.url = v.url; wiz.auth = v.auth; wiz.fast = v.fast; wiz.presetModels = v.models; }
+  const v = PRESETS[p]; if (v) { wiz.url = v.url; wiz.auth = v.auth; }
 }
 async function wizNext() {
   const err = (m) => { $("#w-err").textContent = m; };
@@ -583,8 +581,8 @@ async function wizNext() {
       await write("POST", "/api/settings/account", body);
       wiz.created = wiz.name;
       const have = acc(wiz.name)?.models || [];
-      const names = isApi ? [...(wiz.presetModels || [])] : [...(data.subscriptions.find((s) => s.id === wiz.provider)?.models || [])];
-      if (isApi && secret) { try { for (const n of (await call("POST", `/api/settings/account/${enc(wiz.name)}/fetch-models`)).models) if (!names.includes(n)) names.push(n); } catch { /* the preset's models stay */ } }
+      const names = []; wiz.fetchErr = "";
+      if (secret) { try { names.push(...(await call("POST", `/api/settings/account/${enc(wiz.name)}/fetch-models`)).models); } catch (e) { wiz.fetchErr = e.message; } }
       wiz.models = [...new Set([...have, ...names])].map((n) => ({ n, on: true }));
     } catch (e) { return err(e.message); }
     wiz.step = 3; wizPaint();

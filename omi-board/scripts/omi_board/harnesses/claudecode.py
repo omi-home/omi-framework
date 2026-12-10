@@ -1,10 +1,9 @@
-"""Claude Code harness: the accounts it can run on, its models and efforts, and its `rate_limit_event` line."""
+"""Claude Code harness: the accounts it can run on, its efforts, and its `rate_limit_event` line."""
 import json
 
 from ..providers import claude_subscription
 
 ACCOUNTS = frozenset({"claude-subscription", "api:anthropic-messages"})
-MODELS = {"claude-subscription": ("sonnet", "opus", "haiku")}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 

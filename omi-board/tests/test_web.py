@@ -490,6 +490,7 @@ class SettingsApi(unittest.TestCase):
     def test_models_fast_not_in_list(self):
         # Catches: a fast model outside the account's list being stored.
         self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})
+        self.write("PUT", "/api/settings/account/sub/models", {"add": ["haiku"]})
         status, data = self.write("PUT", "/api/settings/account/sub/models", {"fast": "gpt-x"})
         self.assertEqual(status, 400)
         self.assertIn("error", data)
@@ -513,6 +514,7 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual((status, data["settings"]["max_parallel"]), (200, 3), data)
         for name in ("a", "b"):
             self.write("POST", "/api/settings/account", {"name": name, "kind": "subscription"})
+            self.write("PUT", f"/api/settings/account/{name}/models", {"add": ["sonnet"]})
         status, data = self.write("PUT", "/api/settings/account/b/priority", {"priority": 1})
         self.assertEqual([a["name"] for a in data["accounts"]][:2], ["b", "a"], data)
         status, data = self.write("PUT", "/api/settings/account/b", {"rename": "c", "enabled": False})
@@ -630,7 +632,7 @@ class SettingsApi(unittest.TestCase):
             self.assertIn("error", data)
         status, data = self.request("GET", "/api/settings")
         self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
-        self.assertEqual(data["accounts"][0]["models"], ["sonnet", "opus", "haiku"])
+        self.assertEqual(data["accounts"][0]["models"], [])
         self.assertTrue(data["accounts"][0]["enabled"])
         self.assertEqual(data["settings"]["max_parallel"], 2)
 

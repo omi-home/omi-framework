@@ -18,15 +18,15 @@ _INT_SETTINGS = {"max_parallel": (1, None), "max_attempts": (1, None), "quota_th
                  "quota_refresh_minutes": (0, 1440)}
 DEFAULT_PROFILES = [
     {"name": "engineer", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
-     "account": None, "level": "medium", "position": 1, "enabled": True},
+     "account": None, "level": "medium", "position": 1, "enabled": False},
     {"name": "engineer-deep", "role": "engineer", "harness": "claudecode", "model": "opus", "effort": "high",
-     "account": None, "level": "high", "position": 1, "enabled": True},
+     "account": None, "level": "high", "position": 1, "enabled": False},
     {"name": "reviewer", "role": "reviewer", "harness": "claudecode", "model": "opus", "effort": "high",
-     "account": None, "level": "high", "position": 1, "enabled": True},
+     "account": None, "level": "high", "position": 1, "enabled": False},
     {"name": "reviewer-medium", "role": "reviewer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
-     "account": None, "level": "medium", "position": 1, "enabled": True},
+     "account": None, "level": "medium", "position": 1, "enabled": False},
     {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
-     "account": None, "level": "low", "position": 1, "enabled": True},
+     "account": None, "level": "low", "position": 1, "enabled": False},
 ]
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
 AUTH_HEADERS = ("bearer", "x-api-key")
@@ -195,7 +195,7 @@ def add_account(conn, name: str, kind: str, actor: str, protocol=None, auth_head
         " price_input, price_output, price_cache_read, price_cache_write) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (name, kind, protocol, auth_header, base_url, *_secret_fields(secret).values(),
          None if last is None else last + 1, *(prices.get(p) for p in _PRICES)))
-    for model in _clean_models(harnesses.HARNESSES["claudecode"].MODELS["claude-subscription"] if models is None and kind == "subscription" else models or ()):
+    for model in _clean_models(models or ()):
         conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (cur.lastrowid, model))
     _log(conn, actor, "account", name, "account", None, kind)
     if secret is not None:
@@ -370,8 +370,10 @@ def _materialize(conn, actor: str) -> None:
     if conn.execute("SELECT 1 FROM profiles").fetchone():
         return
     for p in DEFAULT_PROFILES:
-        conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position) VALUES (?,?,?,?,?,?,?)",
-                     (p["name"], p["role"], p["harness"], p["model"], p["effort"], p["level"], p["position"]))
+        conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
+                     " VALUES (?,?,?,?,?,?,?,?)",
+                     (p["name"], p["role"], p["harness"], p["model"], p["effort"], p["level"], p["position"],
+                      int(p["enabled"])))
         _log(conn, actor, "profile", p["name"], "profile", None, p["role"])
 
 

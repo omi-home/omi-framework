@@ -567,9 +567,8 @@ def _cmd_sc_import_setting(args, conn, root):
         else:
             sc.add_profile(conn, name, fields.pop("role"), fields.pop("model"), fields.pop("effort"), args.actor,
                            **fields)
-    # Models the file's profiles use join the defaults, so every imported (unpinned) profile stays valid.
-    models = list(sc.harnesses.HARNESSES["claudecode"].MODELS["claude-subscription"])
-    models += [m for m in dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()) if m not in models]
+    # The account gets only the models the file's profiles use.
+    models = list(dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()))
     account = sc.add_account(conn, "default", "subscription", args.actor,
                              secret=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), models=models)
     rest = {k: v for k, v in setting.items() if k != "squad"}

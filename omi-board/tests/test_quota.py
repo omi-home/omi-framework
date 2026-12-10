@@ -325,6 +325,9 @@ class QuotaCli(unittest.TestCase):
             with mock.patch("sys.stdin", io.StringIO(f"tok-{name}\n")):
                 run_cli_json(self.root, "squad-config", "account", "add", name, "--kind", "subscription",
                              "--secret", "-")
+            run_cli_json(self.root, "squad-config", "account", "models", name, "--add", "sonnet", "--add", "opus", "--add", "haiku")
+        for p in ("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low"):
+            run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
 
     def tearDown(self):
         self._tmp.cleanup()

@@ -30,15 +30,14 @@ class Providers(unittest.TestCase):
     def test_claudecode_compat(self):
         d = harnesses.describe()["claudecode"]
         self.assertEqual(d["accounts"], ["api:anthropic-messages", "claude-subscription"])
-        self.assertEqual(d["models"]["claude-subscription"], ["sonnet", "opus", "haiku"])
+        self.assertNotIn("models", d)
 
     def test_subscription_types(self):
         subs = providers.subscriptions()
         self.assertEqual([s["id"] for s in subs], ["claude-subscription", "chatgpt-subscription", "google-ai-pro",
                                                    "glm-coding-plan", "kimi-subscription"])
         self.assertEqual([s["id"] for s in subs if s["supported"]], ["claude-subscription"])
-        self.assertEqual(subs[0]["models"], ["sonnet", "opus", "haiku"])
-        self.assertTrue(all(s["models"] == [] for s in subs[1:]))
+        self.assertTrue(all("models" not in s for s in subs))
         self.assertTrue(all(s["id"] in providers.PROVIDERS for s in subs if s["supported"]))
 
     def test_read_sends_max_tokens_zero(self):

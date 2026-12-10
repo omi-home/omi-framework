@@ -69,6 +69,7 @@ test("PRESETS", () => {
   assert.equal(PRESETS.DeepSeek.url, "https://api.deepseek.com/anthropic");
   assert.equal(PRESETS.Anthropic.auth, "x-api-key");
   assert.equal(PRESETS.Custom, null);
+  for (const [name, p] of Object.entries(PRESETS)) if (p) { assert.ok(!("models" in p) && !("fast" in p), name); assert.deepEqual(Object.keys(p).sort(), ["auth", "protocol", "url"], name); }
 });
 
 test("pinState", () => {
