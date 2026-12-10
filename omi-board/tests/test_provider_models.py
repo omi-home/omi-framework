@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import urllib.error
 from unittest import mock
 
-from helpers import make_root, run_cli, run_cli_json
+from helpers import PLUGIN, make_root, run_cli, run_cli_json
 from omi_board import provider_models
 from omi_board.store import BoardError
 
@@ -93,6 +93,20 @@ class Fetch(unittest.TestCase):
         url, headers, _ = http.calls[0]
         self.assertEqual((url, headers["x-goog-api-key"]),
                          ("https://generativelanguage.googleapis.com/v1beta/models", KEY))
+
+    def test_user_agent_sent(self):
+        # Catches: urllib's default "Python-urllib/3.x" agent, which Cloudflare-fronted gateways refuse (error 1010).
+        version = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+        self.assertEqual(provider_models.USER_AGENT, f"omi-board/{version}")
+        http = FakeHttp({"data": [{"id": "gpt-a"}]})
+        provider_models.fetch(api("openai-chat", "https://revidapi.com/v1"), KEY, opener=http)
+        self.assertEqual(http.calls[0][1]["user-agent"], provider_models.USER_AGENT)
+
+    def test_explicit_user_agent_kept(self):
+        # Catches: the module agent overriding a caller's own User-Agent header.
+        http = FakeHttp({"data": []})
+        provider_models._get("https://x/models", {"User-Agent": "x/1"}, http)
+        self.assertEqual(http.calls[0][1]["user-agent"], "x/1")
 
     def test_base_url_without_scheme_refused(self):
         # Catches: a base_url like "revidapi.com/v1" surfacing as "bad JSON" (urllib's ValueError) instead of naming it.
