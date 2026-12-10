@@ -354,10 +354,92 @@ class Exhausted(PipelineBase):
                                      "--severity", "nit", "--text", "name")["keys"][0]
         self.fake.verify_plan.write_text("1 1 1 1")
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
-        self.assertEqual([(s.kind, s.detail) for s in stops], [("max_attempts", "attempts 2/2")])
+        self.assertEqual([(s.kind, s.detail) for s in stops],
+                         [("max_attempts", "attempts 2/2: retry with 'omi_squad.py fix OMI-2 <file> --retry'")])
         self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
         self.assertEqual(self.board.finding("show", finding)["status"], "open")
         self.assertEqual(len(self.fake.harness_argvs()), 3)
+
+    def _exhausted(self):
+        """OMI-2 parked at max_attempts; returns (attempts, run files, harness runs) before any retry."""
+        self.fake.verify_plan.write_text("1 1 1 1")
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "max_attempts")])
+        self.assertTrue(stops[0].detail.startswith("attempts 2/2"), stops[0].detail)
+        self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertEqual(state["last_stop"], "max_attempts")
+        return (state["attempts"], sorted(p.name for p in self.fake.runs("OMI-2").glob("run-*.json")),
+                len(self.fake.harness_argvs()))
+
+    def test_fix_at_limit_refused_without_counting(self):
+        # Catches: a refused `fix` at the limit counting as an attempt (attempts climbing 2/2 to 5).
+        attempts, run_files, harness = self._exhausted()
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual([(s.kind, s.detail) for s in stops],
+                         [("max_attempts", f"attempts {attempts}/2: retry with "
+                                           f"'omi_squad.py fix OMI-2 <file> --retry'")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], attempts)
+        self.assertEqual(sorted(p.name for p in self.fake.runs("OMI-2").glob("run-*.json")), run_files)
+        self.assertEqual(len(self.fake.harness_argvs()), harness)   # the engineer was not resumed
+        self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
+
+    def test_retry_resets_attempts_and_merges(self):
+        # Catches: no way back from max_attempts when develop was red, or a retry losing session, branch or locks.
+        attempts, _, harness = self._exhausted()
+        self.assertNotEqual(self.board.call("locks"), [])
+        self.assertIn("task/OMI-2", git(self.fake.hub(), "branch"))
+        self.fake.verify_plan.write_text("0")   # develop fixed: the retry round's gate passes first time
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("develop is fixed now\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // retried\n"})
+        self.board.move_status = mock.Mock(wraps=self.board.move_status)
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
+                             message_file="/runs/OMI-2/fix-1.md", retry=True)
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+        self.assertIn("in_progress", [c.args[1] for c in self.board.move_status.call_args_list])
+        self.assertEqual((self.board.show("OMI-2")["status"], self.board.show("OMI-2")["stage"]), ("done", "done"))
+        self.assertIn(f"retry: attempts reset by main (was {attempts})",
+                      (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+        self.assertEqual(len(self.fake.harness_argvs()), harness + 1)   # exactly one engineer round
+        self.assertIn("--resume", self.fake.harness_argvs()[-1])        # the same session went on
+
+    def test_run_at_limit_refused_without_counting(self):
+        # Catches: `run` dispatching a task parked at max_attempts, or counting the refusal.
+        attempts, run_files, harness = self._exhausted()
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "max_attempts")])
+        self.assertIn("--retry", stops[0].detail)
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], attempts)
+        self.assertEqual(sorted(p.name for p in self.fake.runs("OMI-2").glob("run-*.json")), run_files)
+        self.assertEqual(len(self.fake.harness_argvs()), harness)
+
+    def test_cli_fix_at_limit_without_retry_is_refused(self):
+        # Catches: CLI `fix` without --retry spending attempts at the limit instead of refusing (exit 10).
+        attempts, run_files, _ = self._exhausted()
+        message = self.sq.root / "again.md"
+        message.write_text("try again\n", encoding="utf-8")
+        code, out, err = run_cli(self.sq.root, "fix", "OMI-2", str(message))
+        self.assertEqual(code, 10, err)
+        self.assertIn("max_attempts", out)
+        self.assertIn("--retry", out)
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], attempts)
+        self.assertEqual(sorted(p.name for p in self.fake.runs("OMI-2").glob("run-*.json")), run_files)
+
+    def test_cli_fix_retry_is_accepted(self):
+        # Catches: `fix --retry` rejected by the parser, or not resetting a task stopped at max_attempts.
+        attempts, _, _ = self._exhausted()
+        message = self.sq.root / "again.md"
+        message.write_text("develop is fixed now\n", encoding="utf-8")
+        self.fake.verify_plan.write_text("0")   # develop fixed: the retry round's gate passes first time
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // retried\n"})
+        code, out, err = run_cli(self.sq.root, "fix", "OMI-2", str(message), "--retry")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out.strip().startswith("OMI-2 merged:"), out)
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+        self.assertIn(f"retry: attempts reset by main (was {attempts})",
+                      (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
 
 class HighRisk(PipelineBase):

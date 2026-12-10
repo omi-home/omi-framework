@@ -161,7 +161,7 @@ def _cmd_fix(args, root):
         target = folder / f"fix-{n}.md"
         shutil.copy2(source, target)
         source = target
-    return _run_out(args, pipeline.run, sq, board, [args.key], start="fix",
+    return _run_out(args, pipeline.run, sq, board, [args.key], start="fix", retry=args.retry,
                     message_file=f"/runs/{args.key}/{source.name}")
 
 
@@ -256,6 +256,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile"); p.add_argument("--model"); p.add_argument("--effort")
     p = command("fix", _cmd_fix, "resume the task's engineer with a message file, then gate, review, merge")
     p.add_argument("key"); p.add_argument("file")
+    p.add_argument("--retry", action="store_true",
+                   help="a task stopped at max_attempts: reset its attempts and resume the engineer")
     command("review-plan", _cmd_review_plan, "one quick review of a finished plan's whole diff (background)") \
         .add_argument("plan")
     p = command("release", _cmd_release, "release <repo>: version, CHANGELOG, PR develop -> main; "

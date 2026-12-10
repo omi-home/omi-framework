@@ -34,6 +34,13 @@ class Skill(unittest.TestCase):
         for used in re.findall(r"<omi-squad> ([a-z-]+)", body):
             self.assertIn(used, known)
 
+    def test_skill_documents_retry(self):
+        # Catches: main not told a task stopped at max_attempts can be retried when the cause was outside it.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "max_attempts" in line)
+        self.assertIn("develop red", row)
+        self.assertIn("fix OMI-n <file> --retry", row)
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):

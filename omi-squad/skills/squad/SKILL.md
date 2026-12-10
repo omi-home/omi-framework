@@ -46,7 +46,7 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 | `OMI-n merged: <sha>` | next `run --wave`; when `next` is empty, the end-of-plan review |
 | `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design |
 | `OMI-n findings: runs/OMI-n/review.md` | filter with `review-feedback` |
-| `OMI-n max_attempts: ...` | split the task or order it after another; re-plan with the user if needed |
+| `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
 | `OMI-n conflict: ...` / `gate_fail: ...` | an item you hand-queued (drained by `merge` or a live `run`): send the text to the engineer with `fix` (it counts as an attempt) |
 | `OMI-n suite_fail: ...` | the plan broke a suite the gates skipped: add a plan task with the failing files, run it, then `review-plan` again |

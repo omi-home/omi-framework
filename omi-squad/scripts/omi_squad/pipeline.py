@@ -370,15 +370,21 @@ def _outcome_stop(key: str, outcome: runs.Outcome) -> Stop | None:
     return None if outcome.kind == "ok" else Stop(key, outcome.kind, outcome.detail)
 
 
+def _max_attempts(key: str, attempts: int, limit: int) -> Stop:
+    return Stop(key, "max_attempts",
+                f"attempts {attempts}/{limit}: retry with 'omi_squad.py fix {key} <file> --retry'")
+
+
 def fix_round(sq: Squad, board: Board, key: str, message_file: str, count: bool = True) -> Stop | None:
     state = runs.load_state(sq.root, key)
+    if count and state["attempts"] >= sq.max_attempts:
+        # A refused round is not an attempt: no count, no resume (main retries explicitly with --retry).
+        board.move_status(key, "blocked")
+        board.finding("release", "--item", key)
+        return _max_attempts(key, state["attempts"], sq.max_attempts)
     if count:
         state["attempts"] += 1
         runs.save_state(sq.root, key, state)
-        if state["attempts"] > sq.max_attempts:
-            board.move_status(key, "blocked")
-            board.finding("release", "--item", key)
-            return Stop(key, "max_attempts", f"attempts {state['attempts'] - 1}/{sq.max_attempts}")
     board.move_stage(key, "fixing")
     stop = _outcome_stop(key, runs.resume(sq, board, key, message_file))
     if count and stop and stop.kind == "quota":   # a usage limit is never an attempt
@@ -413,15 +419,31 @@ def stage_before_wait(sq: Squad, item: dict) -> str | None:
 
 
 def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile: str | None = None,
-             model: str | None = None, effort: str | None = None, message_file: str | None = None) -> Stop:
+             model: str | None = None, effort: str | None = None, message_file: str | None = None,
+             retry: bool = False) -> Stop:
+    reset = None
+    if start == "fix" and retry:
+        # Main's explicit decision after a max_attempts stop: the counter restarts, the session, the branch
+        # and the file locks stay. The summary line is appended after the round (its collect rewrites the file).
+        state = runs.load_state(sq.root, key)
+        reset = state["attempts"]
+        state["attempts"] = 0
+        runs.save_state(sq.root, key, state)
+        board.move_status(key, "in_progress")
     if start == "review":
         stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
         counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
         stop = fix_round(sq, board, key, message_file, count=counted)
+    elif start == "dispatch" and runs.load_state(sq.root, key).get("last_stop") == "max_attempts":
+        attempts = runs.load_state(sq.root, key)["attempts"]
+        stop = _max_attempts(key, attempts, sq.max_attempts)
     else:
         stop = _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort))
+    if reset is not None:
+        with (packet.runs_dir(sq.root, key) / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f"\nretry: attempts reset by main (was {reset})\n")
     if stop:
         return _stop(sq, board, key, stop)
     gated = start == "review"
