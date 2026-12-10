@@ -212,6 +212,16 @@ test("the rail has three tabs and no halves", async () => {
   assert.doesNotMatch(js, /class="half"/);
 });
 
+test("History tab paints through the quota request sequence", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const tab = js.slice(js.indexOf("function setRailTab"), js.indexOf("// Filter bar state"));
+  assert.ok(tab.includes('showQuota($("#quota")).then'));
+  assert.ok(tab.includes("histShown()"));
+  assert.ok(tab.includes("historyList"));
+  assert.doesNotMatch(js, /histSeq|paintRailHist/);
+});
+
 test("stepTip: engineer running", () => {
   const item = it("OMI-9", { title: "Fix it", status: "in_progress", stage: "running", stage_since: "2026-12-10T10:00:00Z",
     agents: { engineer: { slot: "e1", profile: "middle-engineer-1", model: "claude-sonnet-5-5", effort: "medium", harness: "claudecode", account: "sub-2", outcome: "running" }, review: null } });
@@ -268,6 +278,12 @@ test("the footer toggle does not re-render and the closed body is inert", async 
   const body = js.slice(js.indexOf("function toggleSquad"), js.indexOf("\n}\n", js.indexOf("function toggleSquad")));
   assert.doesNotMatch(body, /renderStrip\(|render\(/);
   assert.match(body, /inert/);
+});
+
+test("renderStrip clears a stale hidden state when another tab opened the footer", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  assert.match(js, /if \(first \|\| !closed\) bodyEl\.hidden = closed;/);
 });
 
 test("the Settings tab bar is pinned to the top of the content area", async () => {
