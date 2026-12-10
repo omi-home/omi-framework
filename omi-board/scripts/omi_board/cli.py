@@ -343,10 +343,7 @@ def _cmd_doc_diff(args, conn, root):
 
 def _cmd_doc_approve(args, conn, root):
     warning = ""
-    try:
-        snap = documents.snapshot(root, args.path)
-    except BoardError:
-        snap, _ = None, documents.approve(conn, root, args.path, by=args.by, actor=args.actor)  # bad path: approve raises the same error
+    snap = documents.snapshot(root, args.path)   # a bad path raises here, as approve would
     if snap and snap[0] == "plan":
         if args.repo is None:
             warning = "\nwarning: Files not checked: pass --repo <repo>"

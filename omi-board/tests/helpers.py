@@ -36,7 +36,7 @@ def run_cli(root, *args):
 def make_plan_repo(root, plan_rel, plan_text):
     """A tiny repo under `root/r` (two tests use the module, one listed, one not) plus the plan file at `root/<plan_rel>`; returns the repo dir."""
     repo = Path(root) / "r"
-    for rel, text in {f"omi-board/tests/test_a.py": "from omi_board import items\n",
+    for rel, text in {"omi-board/tests/test_a.py": "from omi_board import items\n",
                       "omi-board/tests/test_c.py": "from omi_board.items import x\n",
                       "omi-board/scripts/omi_board/items.py": ""}.items():
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)

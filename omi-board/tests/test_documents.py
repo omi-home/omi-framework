@@ -253,9 +253,8 @@ class Documents(unittest.TestCase):
         self.assertIn("warning: Files not checked: pass --repo <repo>", out)
         self.assertEqual(documents.get_doc(self.conn, PLAN)["status"], "approved")
 
-    def test_approve_plan_uses_feature_repo_when_no_flag(self):
-        # Catches: a plan whose feature item already knows its repo being re-asked for --repo.
-        # superceded: only an explicit --repo runs the check (gate-fail-2), so this now pins the new behaviour.
+    def test_approve_plan_ignores_feature_repo_without_flag(self):
+        # Catches: the feature item's repo silently running the check; only an explicit --repo does.
         make_plan_repo(self.root, PLAN, self.plan_missing())
         self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, priority, repo_path, plan_path, plan_task_number)"
                           " VALUES ('OMI-1', 1, 1, 'feature', 'P', 'p2', 'r', ?, 0)", (PLAN,))
