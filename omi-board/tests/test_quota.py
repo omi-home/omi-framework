@@ -279,6 +279,17 @@ class Quota(unittest.TestCase):
         quota.refresh(self.conn, "A", "t", NOW, opener=http)
         self.assertIsNone(self.conn.execute("SELECT last_error FROM accounts WHERE name='A'").fetchone()[0])
 
+    def test_refresh_failure_keeps_rest_reason(self):
+        # Catches: a failed ⟳ on a resting account overwriting why it rests (the usage limit) with the read's error.
+        self.do(sc.rest_account, "A", "2026-12-07T12:00:00Z", "usage limit: five_hour rejected", "t")
+        http = FakeHttp(usage=lambda: _http_error(claude_subscription.USAGE_URL, 401, {}),
+                        messages=lambda: _http_error(claude_subscription.MESSAGES_URL, 401, {}))
+        with self.assertRaisesRegex(BoardError, "HTTP 401"):
+            quota.refresh(self.conn, "A", "t", NOW, opener=http)
+        row = self.conn.execute("SELECT last_error, resting_until FROM accounts WHERE name='A'").fetchone()
+        self.assertEqual(tuple(row), ("usage limit: five_hour rejected", "2026-12-07T12:00:00.000Z"))
+        self.assertFalse(self.conn.in_transaction)
+
     def test_due_respects_interval_rest_and_off(self):
         # Catches: the poller reading a fresh, resting or disabled account, retrying a failed one every tick,
         # or reading at all once the interval is 0.

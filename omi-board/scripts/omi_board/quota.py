@@ -110,8 +110,8 @@ def _read_of(row):
 def refresh(conn, account: str, actor: str, now: str, opener=None) -> dict:
     """Read an account's quota from its provider now (Claude: the usage endpoint unless its Retry-After is still
     ahead, else one `max_tokens: 0` /v1/messages call read from its rate-limit headers) with `opener` (default
-    urllib.request.urlopen). A failed read is stored as the account's `last_error` and raised; a good one clears a
-    read's error (not a rest's). `conn` must not be in a transaction."""
+    urllib.request.urlopen). A failed read is raised and stored as the account's `last_error` unless the account
+    rests (its error is why); a good one clears a read's error (not a rest's). `conn` must not be in a transaction."""
     opener = opener or urllib.request.urlopen   # looked up per call, not bound at import: tests patch the module
     now = squad_config.utc_stamp(now)
     row = squad_config._account(conn, account)
@@ -121,15 +121,20 @@ def refresh(conn, account: str, actor: str, now: str, opener=None) -> dict:
     try:
         source, samples = read(conn, account, squad_config.secret_of(conn, account), now, opener)
     except BoardError as exc:
-        with store.transaction(conn):
-            _set_error(conn, account, str(exc), actor)
+        if not _resting(row, now):   # a resting account keeps why it rests
+            with store.transaction(conn):
+                _set_error(conn, account, str(exc), actor)
         raise
     with store.transaction(conn):
         row = squad_config._account(conn, account)
-        if row["last_error"] is not None and (row["resting_until"] is None or row["resting_until"] <= now):
+        if row["last_error"] is not None and not _resting(row, now):
             _set_error(conn, account, None, actor)
         answer = _store(conn, account, samples, actor, now, source)
     return {"account": account, "source": source, **answer, "usage": current(conn, account, now)}
+
+
+def _resting(row, now: str) -> bool:
+    return row["resting_until"] is not None and row["resting_until"] > now
 
 
 def _set_error(conn, account: str, error: str | None, actor: str) -> None:
@@ -150,8 +155,7 @@ def due(conn, now: str, last_try: dict[str, str]) -> list[str]:
     out = []
     for row in conn.execute("SELECT a.*, (SELECT max(observed_at) FROM account_usage_samples s"
                             " WHERE s.account_id = a.id) AS newest FROM accounts a WHERE a.enabled ORDER BY a.id"):
-        if (_read_of(row) is None or row["secret"] is None
-                or (row["resting_until"] is not None and row["resting_until"] > now)):
+        if _read_of(row) is None or row["secret"] is None or _resting(row, now):
             continue
         tried = last_try.get(row["name"])
         if (row["newest"] is None or row["newest"] <= cutoff) and (tried is None or squad_config.utc_stamp(tried) <= cutoff):
