@@ -8,17 +8,11 @@ the network, so it must get a connection outside any transaction and commits its
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-# squad_config first: importing providers first runs into the providers ↔ harnesses ↔ squad_config import cycle.
-from . import squad_config, store
-from . import providers
-from .harnesses import HARNESSES
-from .providers import PROVIDERS, claude_subscription
+from . import harnesses, providers, squad_config, store
 from .store import BoardError
 
 KEEP_SAMPLES = timedelta(days=8)
 REST_WITHOUT_RESET = timedelta(hours=1)
-WINDOWS = claude_subscription.WINDOWS
-ALLOWED = claude_subscription.ALLOWED
 
 
 def _stamp(moment: datetime) -> str:
@@ -33,12 +27,12 @@ def _store(conn, account, samples: list[dict], actor: str, now: str, source: str
     """Insert the known windows' samples, prune old ones, and on a hit limit (any window) rest the account until
     the latest limited window resets, unless it already rests longer."""
     row = squad_config._account(conn, account)
-    for s in (s for s in samples if s["window"] in WINDOWS):
+    for s in (s for s in samples if s["window"] in providers.claude_subscription.WINDOWS):
         conn.execute("INSERT INTO account_usage_samples(account_id, window, utilization, resets_at, status,"
                      " observed_at, source) VALUES (?,?,?,?,?,?,?)",
                      (row["id"], s["window"], s["utilization"], s["resets_at"], s["status"], now, source))
     conn.execute("DELETE FROM account_usage_samples WHERE observed_at < ?", (_stamp(_parse_stamp(now) - KEEP_SAMPLES),))
-    limited = [s for s in samples if s["status"] not in ALLOWED]
+    limited = [s for s in samples if s["status"] not in providers.claude_subscription.ALLOWED]
     if not limited:
         return {"limited": False, "resets_at": None}
     default = _stamp(_parse_stamp(now) + REST_WITHOUT_RESET)
@@ -50,9 +44,9 @@ def _store(conn, account, samples: list[dict], actor: str, now: str, source: str
 
 def record(conn, account: str, line: str, actor: str, now: str, harness: str = "claudecode") -> dict:
     """Record every quota event of `harness` in `line` (one or more stream-json lines; others are skipped)."""
-    if harness not in HARNESSES:
+    if harness not in harnesses.HARNESSES:
         raise BoardError(f"unknown harness '{harness}'")
-    samples = [s for one in str(line).splitlines() for s in HARNESSES[harness].parse_quota_event(one)]
+    samples = [s for one in str(line).splitlines() for s in harnesses.HARNESSES[harness].parse_quota_event(one)]
     return _store(conn, account, samples, actor, squad_config.utc_stamp(now))
 
 
@@ -67,7 +61,7 @@ def current(conn, account: str, now: str) -> dict:
     row = squad_config._account(conn, account)
     now = squad_config.utc_stamp(now)
     out = {"squad": {}}
-    for window, length in WINDOWS.items():
+    for window, length in providers.claude_subscription.WINDOWS.items():
         r = _live_sample(conn, row["id"], window, now)
         out[window] = None if r is None else _sample_out(r)
         out["squad"][window] = None if r is None else _squad_usage(conn, account, r["resets_at"], length)
@@ -95,7 +89,7 @@ def threshold_usage(conn, now: str) -> dict[str, float]:
     """Account → the highest utilization of its current windows (accounts with none are left out: unknown)."""
     now, usage = squad_config.utc_stamp(now), {}
     for r in conn.execute("SELECT id, name FROM accounts ORDER BY id").fetchall():
-        values = [s["utilization"] for s in (_live_sample(conn, r["id"], w, now) for w in WINDOWS) if s]
+        values = [s["utilization"] for s in (_live_sample(conn, r["id"], w, now) for w in providers.claude_subscription.WINDOWS) if s]
         if values:
             usage[r["name"]] = max(values)
     return usage
@@ -103,7 +97,7 @@ def threshold_usage(conn, now: str) -> dict[str, float]:
 
 def _read_of(row):
     """The provider's `read_quota` of an account row, or None when its provider has no active read."""
-    provider = PROVIDERS.get(providers.provider_of(row))
+    provider = providers.PROVIDERS.get(providers.provider_of(row))
     return getattr(provider, "read_quota", None)
 
 

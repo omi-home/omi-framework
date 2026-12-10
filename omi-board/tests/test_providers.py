@@ -1,9 +1,11 @@
 """omi_board.providers and harnesses: the registries, subscription types, the Claude read request."""
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 
-from helpers import make_root
+from helpers import SCRIPTS, make_root
 from test_quota import MESSAGES_HEADERS, NOW, SECRET, FakeHttp, _http_error, _Response
 from omi_board import harnesses, providers, quota
 from omi_board import squad_config as sc
@@ -58,6 +60,13 @@ class Providers(unittest.TestCase):
     def test_record_unknown_harness(self):
         with self.assertRaisesRegex(BoardError, "unknown harness 'codex'"):
             quota.record(self.conn, "sub", "{}", "t", NOW, harness="codex")
+
+    def test_registries_import_alone(self):
+        # Catches: an import cycle that works only when squad_config or quota is imported first.
+        for mod in ("omi_board.providers", "omi_board.harnesses", "omi_board.providers.claude_subscription",
+                    "omi_board.harnesses.claudecode", "omi_board.quota"):
+            r = subprocess.run([sys.executable, "-c", f"import {mod}"], cwd=SCRIPTS, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f"{mod}: {r.stderr[-300:]}")
 
 
 if __name__ == "__main__":

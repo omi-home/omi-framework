@@ -1,7 +1,7 @@
 """Claude Code harness: the accounts it can run on, its models and efforts, and its `rate_limit_event` line."""
 import json
 
-from ..providers.claude_subscription import sample
+from ..providers import claude_subscription
 
 ACCOUNTS = frozenset({"claude-subscription", "api:anthropic-messages"})
 MODELS = {"claude-subscription": ("sonnet", "opus", "haiku")}
@@ -21,4 +21,4 @@ def parse_quota_event(line: str) -> list[dict]:
         return []
     windows = info.get("unifiedWindows")
     pairs = windows.items() if isinstance(windows, dict) else [(info.get("rateLimitType"), info)]
-    return [s for s in (sample(w, d) for w, d in pairs if isinstance(w, str)) if s is not None]
+    return [s for s in (claude_subscription.sample(w, d) for w, d in pairs if isinstance(w, str)) if s is not None]
