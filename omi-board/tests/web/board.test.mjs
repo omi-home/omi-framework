@@ -229,3 +229,12 @@ test("stepTip: waiting item shows blocked heading and reason", () => {
   assert.match(t.heading, / · blocked$/);
   assert.deepEqual(t.rows.at(-1), ["Reason", "waiting for main"]);
 });
+
+test("the squad footer does not reuse the Settings .squad class", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  assert.match(js, /<section class="squadbar" id="strip"/);
+  assert.equal((css.match(/^\.squad \{/gm) || []).length, 1);   // only Settings' grid rule
+  assert.doesNotMatch(js, /class="waiting"/);   // a waiting task is only its pipe row
+});

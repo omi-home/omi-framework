@@ -134,7 +134,7 @@ function chrome() {
         <div class="rbody" id="rail-hist" role="tabpanel" aria-labelledby="rt-history"></div></section>
     </aside>
   </div>
-  <section class="squad" id="strip" aria-label="Squad"></section>
+  <section class="squadbar" id="strip" aria-label="Squad"></section>
   </div>
   </div>
   <div class="tip" id="tip" role="tooltip"></div>
@@ -190,14 +190,15 @@ function renderStrip() {
   const items = snap.items;
   const tasks = items.filter(isLeaf);
   const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((c) => [c, tasks.filter((t) => t.status === c).length]));
-  const flight = pipelineItems(tasks);
+  const piped = pipelineItems(tasks);
+  // A waiting task keeps its status, so it is not always a pipeline; it still gets its row.
+  const flight = [...piped, ...tasks.filter((x) => isWaiting(x) && !piped.includes(x))];
   const pipes = flight.map((x) => {
     const n = reworkSummary(x).total;
     return `<div class="pipe" data-key="${esc(x.key)}">
-      <div class="who"><span class="k mono" ${TIP} data-tip="${esc(x.key)}">${esc(x.key)}</span>${x.risk === "high" || x.risk === "medium" ? `<span class="badge ${x.risk}">${x.risk}</span>` : ""}${n ? `<span class="badge rw">↺ ${n}</span>` : ""}</div>
+      <div class="who"><span class="k mono" ${TIP} data-tip="${esc(x.key)}">${esc(x.key)}</span>${isWaiting(x) ? '<span class="badge waiting">waiting</span>' : ""}${x.risk === "high" || x.risk === "medium" ? `<span class="badge ${x.risk}">${x.risk}</span>` : ""}${n ? `<span class="badge rw">↺ ${n}</span>` : ""}</div>
       ${flow(x)}<span class="cost">${money(costOf(x))}</span></div>`;
   }).join("");
-  const waiting = tasks.filter(isWaiting).map((x) => `<span class="chip"><b class="mono">${esc(x.key)}</b> ${pill(x)}</span>`).join("");
   const agents = stripChips(agentRows(tasks)).map(({ agent, row }) => row
     ? `<span class="chip"><span class="chip-slot">${esc(agent)}</span> <b class="mono">${esc(row.key)}</b></span>`
     : '<span class="chip faint">idle</span>').join("");
@@ -213,7 +214,7 @@ function renderStrip() {
       <span class="faint">queue ${q.length ? q.map(esc).join(", ") : "—"}</span>
       <span class="faint">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</span>
       <span class="progress"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span></div>
-    <div class="body" id="squad-body">${waiting ? `<div class="waiting">${waiting}</div>` : ""}${pipes || '<div class="idle">Squad is idle</div>'}</div>`;
+    <div class="body" id="squad-body">${pipes ||'<div class="idle">Squad is idle</div>'}</div>`;
 }
 function toggleSquad() {
   localStorage.setItem("omi-board.squad", squadClosed() ? "open" : "closed");
