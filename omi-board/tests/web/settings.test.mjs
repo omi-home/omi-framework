@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, accountsByProvider, accountChips, deleteCheck, tabCounts } from "../../scripts/omi_board/web/settings.js";
+import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -118,10 +118,35 @@ test("PICK_MODES", () => {
   assert.ok(PICK_MODES.every((m) => m[1] && m[2]));
 });
 
-test("KEYS puts gate_slots right after max_parallel", () => {
+test("KEYS: stepper rows with bounds, gate_slots right after max_parallel", () => {
   const keys = KEYS.map(([k]) => k);
-  assert.equal(keys[keys.indexOf("max_parallel") + 1], "gate_slots");
-  assert.deepEqual(KEYS[keys.indexOf("gate_slots")], ["gate_slots", "Gate slots", "number", "gates at once, at most max_parallel; each uses 10 test workers"]);
+  assert.deepEqual(keys, ["max_parallel", "gate_slots", "max_attempts"]);
+  assert.deepEqual(KEYS[1], ["gate_slots", "Gate slots", "Gates (tests, omi-check) that run at the same time, 1 to 8.", 1, 8]);
+});
+
+test("squadHelp follows the value", () => {
+  assert.match(squadHelp("quota_threshold", { quota_threshold: 90 }), /passes 90%/);
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 100 }), "Off: subscriptions are used up to their limit.");
+  assert.equal(squadHelp("quota_refresh_minutes", { quota_refresh_minutes: 0 }), "Off: quota updates only from runs and the ⟳ button.");
+  assert.match(squadHelp("quota_refresh_minutes", { quota_refresh_minutes: 10 }), /every 10 min/);
+  for (const m of PICK_MODES) assert.equal(squadHelp("account_pick", { account_pick: m[0] }), m[2]);
+});
+
+test("stepper disables a button at its bound", () => {
+  const lo = stepper("gate_slots", 1, 1, 8), hi = stepper("gate_slots", 8, 1, 8), mid = stepper("gate_slots", 4, 1, 8);
+  assert.match(lo, /data-d="-1"[^>]*disabled/); assert.doesNotMatch(lo, /data-d="1"[^>]*disabled/);
+  assert.match(hi, /data-d="1"[^>]*disabled/); assert.doesNotMatch(hi, /data-d="-1"[^>]*disabled/);
+  assert.doesNotMatch(mid, /disabled/);
+  assert.match(stepper("max_attempts", 1, 1, null), /data-d="-1"[^>]*disabled/);
+});
+
+test("refresh segments: presets, and a stored odd value as an extra selected one", () => {
+  assert.deepEqual(REFRESH_PRESETS, [0, 5, 10, 30, 60]);
+  const std = refreshSeg(10);
+  assert.equal((std.match(/<button/g) || []).length, 5); assert.equal((std.match(/aria-pressed="true"/g) || []).length, 1);
+  const odd = refreshSeg(15);
+  assert.equal((odd.match(/<button/g) || []).length, 6);
+  assert.match(odd, /data-refresh="15" aria-pressed="true"/); assert.match(odd, /15 min/);
 });
 
 const SUBS = [

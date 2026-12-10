@@ -188,14 +188,29 @@ const ICON = {
   del: I("M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"),
   pin: I("M9 4h6l-1 6 4 4H6l4-4zM12 14v7", 'style="width:13px;height:13px"'),
   any: I("M4 8h15l-3.5-3.5M20 16H5l3.5 3.5", 'style="width:13px;height:13px"'),
-  plus: I("M12 5v14M5 12h14"), info: I("M12 8h.01M11 12h1v4h1M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"),
+  plus: I("M12 5v14M5 12h14"), minus: I("M5 12h14"),
+  play: I("M6 4l14 8-14 8Z"), gauge: I("M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0"), info: I("M12 8h.01M11 12h1v4h1M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"),
 };
 export const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--st-todo)" };
-export const KEYS = [["base_branch", "Base branch", "text", ""], ["max_parallel", "Max parallel", "number", "engineer slots"],
-  ["gate_slots", "Gate slots", "number", "gates at once, at most max_parallel; each uses 10 test workers"],
-  ["max_attempts", "Max attempts", "number", "usage limits never count"],
-  ["quota_threshold", "Quota threshold %", "number", "skip a subscription above it; 100 = off"],
-  ["quota_refresh_minutes", "Quota refresh (min)", "number", "0 = off; each read costs ~8 input tokens"]];
+// Stepper rows of the Squad tab: [key, label, help, min, max]; the other settings have their own controls.
+export const KEYS = [["max_parallel", "Parallel tasks", "Tasks that run at the same time.", 1, null],
+  ["gate_slots", "Gate slots", "Gates (tests, omi-check) that run at the same time, 1 to 8.", 1, 8],
+  ["max_attempts", "Attempts per task", "Engineer runs before a task stops at <code>max_attempts</code>. Usage limits never count.", 1, null]];
+export const REFRESH_PRESETS = [0, 5, 10, 30, 60];
+const refreshLabel = (v) => (v === 0 ? "Off" : v === 60 ? "1 h" : `${v} min`);
+
+// Help text of a Squad row; it follows the current value.
+export function squadHelp(key, s) {
+  if (key === "quota_threshold") return s.quota_threshold >= 100 ? "Off: subscriptions are used up to their limit." : `Skip a subscription once its 5h or 7d use passes ${s.quota_threshold}%. 100 = off.`;
+  if (key === "quota_refresh_minutes") return s.quota_refresh_minutes ? `Read each subscription's quota every ${s.quota_refresh_minutes} min while idle (~8 input tokens a read).` : "Off: quota updates only from runs and the ⟳ button.";
+  if (key === "account_pick") return pickMode(s).hint;
+  return "";
+}
+export const stepper = (k, v, min, max) => `<div class="stepper" role="group" aria-label="${k}"><button data-step="${k}" data-d="-1" aria-label="Decrease" ${v <= min ? "disabled" : ""}>${ICON.minus}</button><output>${esc(v)}</output><button data-step="${k}" data-d="1" aria-label="Increase" ${max != null && v >= max ? "disabled" : ""}>${ICON.plus}</button></div>`;
+export const refreshSeg = (v) => {
+  const vals = REFRESH_PRESETS.includes(v) ? REFRESH_PRESETS : [...REFRESH_PRESETS, v].sort((x, y) => x - y);
+  return `<div class="seg" role="group" aria-label="Quota refresh">${vals.map((x) => `<button data-refresh="${x}" aria-pressed="${x === v}">${refreshLabel(x)}</button>`).join("")}</div>`;
+};
 
 // Mirrors squad_config.PICK_MODES: how the squad orders subscriptions and accounts for a run.
 export const PICK_MODES = [["priority", "Priority", "first by order"], ["least_used", "Least used", "lowest quota use"], ["round_robin", "Round robin", "take turns"]];
@@ -315,12 +330,25 @@ function harnessesPanel() {
   return `<div class="banner">${ICON.info}A harness is the agent program that runs a task in its container. Pick one per profile.</div><div class="sgrid">${cards.join("")}</div>`;
 }
 
+const srow = (title, help, ctl, id) => `<div class="row"><div class="lbl"><b>${title}</b><span${id ? ` id="${id}"` : ""}>${help}</span></div><div>${ctl}</div></div>`;
 function squadPanel(s) {
-  const keys = KEYS.filter(([k]) => k !== "gate_slots" || s.gate_slots != null);
-  return `<section class="box" aria-labelledby="h-squad"><header><h2 id="h-squad">Squad</h2><span class="sub">applies from the next agent run</span></header>
-    <div class="grid4"><div class="field"><label for="s-runner">Runner</label><select id="s-runner" disabled><option>${esc(s.runner)}</option></select><span class="hint">only docker for now</span></div>
-    ${keys.map(([k, l, t, h]) => `<div class="field"><label for="s-${k}">${l}</label><input id="s-${k}" data-setting="${k}" type="${t}" ${t === "number" ? `min="${k === "quota_refresh_minutes" ? 0 : 1}"` : ""} value="${esc(s[k])}">${h ? `<span class="hint">${h}</span>` : ""}</div>`).join("")}
-    <div class="field"><label for="s-account_pick">Account pick</label><select id="s-account_pick" data-setting="account_pick">${PICK_MODES.map((m) => `<option value="${m[0]}" ${m[0] === pickMode(s).value ? "selected" : ""}>${m[1]}</option>`).join("")}</select><span class="hint" id="s-account_pick-hint">${pickMode(s).hint}</span></div></div></section>`;
+  const steppers = KEYS.filter(([k]) => k !== "gate_slots" || s.gate_slots != null);
+  const head = (ic, c, title, sub, saved) => `<header><span class="ic" style="--c:${c}">${ic}</span><div><h2>${title}</h2><span class="sub">${sub}</span></div>${saved ? '<span class="saved" id="saved" role="status">Saved</span>' : ""}</header>`;
+  const exec = `<section class="sq-panel" aria-label="Execution">${head(ICON.play, "var(--accent)", "Execution", "how tasks run", true)}
+    ${srow("Runner", "Where agents run. Only Docker for now.", `<span class="ro">${esc(s.runner)}</span>`)}
+    ${srow("Base branch", "Task branches start from it and merge back into it.", `<span class="ro">${esc(s.base_branch)}</span>`)}
+    ${steppers.map(([k, l, h, min, max]) => srow(l, h, stepper(k, s[k], min, max))).join("")}</section>`;
+  const quota = `<section class="sq-panel" aria-label="Quota and accounts">${head(ICON.gauge, "var(--st-progress)", "Quota &amp; accounts", "which account a run takes")}
+    ${srow("Account pick", squadHelp("account_pick", s), `<div class="seg" role="group" aria-label="Account pick">${PICK_MODES.map((m) => `<button data-pick="${m[0]}" aria-pressed="${m[0] === pickMode(s).value}">${m[1]}</button>`).join("")}</div>`, "h-account_pick")}
+    ${srow("Quota threshold", squadHelp("quota_threshold", s), `<div class="slider"><input type="range" min="50" max="100" step="5" value="${esc(s.quota_threshold)}" data-range="quota_threshold" aria-label="Quota threshold"><output id="o-quota_threshold">${s.quota_threshold >= 100 ? "off" : s.quota_threshold + "%"}</output></div>`, "h-quota_threshold")}
+    ${srow("Quota refresh", squadHelp("quota_refresh_minutes", s), refreshSeg(s.quota_refresh_minutes), "h-quota_refresh_minutes")}</section>`;
+  const glance = `<section class="sq-panel" aria-label="At a glance"><header><div><h2>At a glance</h2></div></header><div class="summary">
+    <div><div class="k">Engineers at once</div><div class="v">${esc(s.max_parallel)}</div></div>
+    <div><div class="k">Gates at once</div><div class="v">${esc(s.gate_slots ?? "–")}</div></div>
+    <div><div class="k">Accounts in use</div><div class="v">${data.accounts.filter((a) => a.enabled).length} / ${data.accounts.length}</div></div>
+    <div><div class="k">Profiles</div><div class="v">${data.profiles.length}</div></div></div></section>`;
+  return `<div class="notice">${ICON.info}<span>Changes save as you make them and apply from the next agent run; running agents keep their settings.</span></div>
+    <div class="squad"><div>${exec}${quota}</div><aside>${glance}</aside></div>`;
 }
 
 function historyText(h) {
@@ -586,16 +614,24 @@ async function saveProfile() {
 }
 
 // ---------- events ----------
+let savedTimer;
+async function saveSetting(key, value) {
+  try {
+    const out = await write("PUT", `/api/settings/setting/${enc(key)}`, { value });
+    if (!out.accounts) { data.settings[key] = value; draw(); }
+  } catch (err) { toast(err.message, true); await load(); return; }
+  const el = $("#saved"); if (!el) return;
+  el.classList.add("show"); clearTimeout(savedTimer); savedTimer = setTimeout(() => el.classList.remove("show"), 1200);
+}
+function onInput(e) {
+  const t = e.target;
+  if (t.dataset?.range) { $("#o-quota_threshold").textContent = Number(t.value) >= 100 ? "off" : `${t.value}%`; $("#h-quota_threshold").textContent = squadHelp("quota_threshold", { quota_threshold: Number(t.value) }); }
+}
 async function onChange(e) {
   const t = e.target;
   try {
-    if (t.dataset?.setting) {
-      const num = t.type === "number";
-      const min = t.id === "s-quota_refresh_minutes" ? 0 : 1;
-      if (num && !(Number(t.value) >= min)) t.value = min;
-      if (t.id === "s-account_pick") $("#s-account_pick-hint").textContent = PICK_MODES.find((m) => m[0] === t.value)?.[2] ?? "";
-      await write("PUT", `/api/settings/setting/${enc(t.dataset.setting)}`, { value: num ? Number(t.value) : t.value });
-      toast("Saved");
+    if (t.dataset?.range) {
+      await saveSetting(t.dataset.range, Number(t.value));
     } else if (t.dataset?.en) {
       const a = acc(t.dataset.en), last = !t.checked && a.kind === "subscription"
         && !data.accounts.some((x) => x !== a && x.kind === "subscription" && x.enabled && x.has_secret);
@@ -619,6 +655,12 @@ async function onClick(e) {
   const b = e.target.closest("button"); if (!b) return;
   try {
     if (b.dataset.tab) selectTab(b.dataset.tab);
+    else if (b.dataset.step) {
+      const [, , , min, max] = KEYS.find(([k]) => k === b.dataset.step);
+      const v = Math.min(max ?? Infinity, Math.max(min, Number(data.settings[b.dataset.step]) + Number(b.dataset.d)));
+      await saveSetting(b.dataset.step, v);
+    } else if (b.dataset.pick) await saveSetting("account_pick", b.dataset.pick);
+    else if (b.dataset.refresh) await saveSetting("quota_refresh_minutes", Number(b.dataset.refresh));
     else if (b.dataset.add) openWizard(b.dataset.add);
     else if (b.id === "add-next") await wizNext();
     else if (b.id === "add-back") { wiz.step = 1; wizPaint(); }
@@ -659,6 +701,7 @@ function wire() {
   wired = true;
   document.body.insertAdjacentHTML("beforeend", DIALOGS);
   document.addEventListener("change", onChange);
+  document.addEventListener("input", onInput);
   document.addEventListener("click", onClick);
   document.addEventListener("keydown", onKey);
   $("#f-acc").addEventListener("submit", (e) => { e.preventDefault(); saveAccount(); });
