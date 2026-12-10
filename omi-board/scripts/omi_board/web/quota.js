@@ -1,8 +1,6 @@
 // omi-board right rail, top half: quota per account. quotaCard is pure (tested under node); showQuota is the DOM part.
 import { TONE, accountStatus, ago, esc, usageBar } from "./settings.js";
 
-const SOURCE = { run: "run", read: "read", endpoint: "endpoint" };
-
 export function quotaCard(a, nowMs) {
   const name = a.name, state = accountStatus(a, nowMs);
   if (a.kind !== "subscription") return { name, state, bars: null, note: "per token", error: null };
@@ -11,7 +9,7 @@ export function quotaCard(a, nowMs) {
   const bars = [["5h", u.five_hour], ["7d", u.seven_day]]
     .map(([label, s]) => { const b = usageBar(s, nowMs); return b && { label, ...b }; }).filter(Boolean);
   const cost = u.squad?.five_hour ? `$${u.squad.five_hour.cost.toFixed(2)}` : "—";
-  return { name, state, bars, note: `updated ${ago(u.observed_at, nowMs)} · from ${SOURCE[u.source || u.five_hour?.source || u.seven_day?.source] || "run"} · squad ${cost}`, error };
+  return { name, state, bars, note: `updated ${ago(u.observed_at, nowMs)} · from ${u.source || "run"} ·squad ${cost}`, error };
 }
 
 function cardHtml(c, subscription, probing, error) {

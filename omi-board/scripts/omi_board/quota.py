@@ -56,8 +56,9 @@ def _sample_out(r) -> dict:
 
 
 def current(conn, account: str, now: str) -> dict:
-    """Per window the newest sample whose reset is still ahead (else None), when the account was last seen, and
-    what the squad's runs on this account used since each current window started (None when it is unknown)."""
+    """Per window the newest sample whose reset is still ahead (else None), when the account was last seen and the
+    source of that newest sample, and what the squad's runs on this account used since each current window started
+    (None when it is unknown)."""
     row = squad_config._account(conn, account)
     now = squad_config.utc_stamp(now)
     out = {"squad": {}}
@@ -65,8 +66,10 @@ def current(conn, account: str, now: str) -> dict:
         r = _live_sample(conn, row["id"], window, now)
         out[window] = None if r is None else _sample_out(r)
         out["squad"][window] = None if r is None else _squad_usage(conn, account, r["resets_at"], length)
-    out["observed_at"] = conn.execute("SELECT max(observed_at) FROM account_usage_samples WHERE account_id=?",
-                                      (row["id"],)).fetchone()[0]
+    newest = conn.execute("SELECT observed_at, source FROM account_usage_samples WHERE account_id=?"
+                          " ORDER BY observed_at DESC, id DESC LIMIT 1", (row["id"],)).fetchone()
+    out["observed_at"] = newest["observed_at"] if newest else None
+    out["source"] = newest["source"] if newest else None
     return out
 
 

@@ -176,6 +176,16 @@ class Quota(unittest.TestCase):
         self.assertEqual(cur["observed_at"], "2026-12-07T10:00:00.000Z")
         self.assertEqual(quota.current(self.conn, "B", NOW)["five_hour"], None)
 
+    def test_current_source_is_newest_sample(self):
+        # Catches: the source taken from the live window's sample, so a read newer than the run still says "run".
+        self.do(quota.record, "A", EVENT, "squad", NOW)
+        self.do(quota._store, "A", [{"window": "five_hour", "utilization": 0.5, "resets_at": None, "status": "allowed"}],
+                "t", "2026-12-07T10:05:00.000Z", "read")
+        cur = quota.current(self.conn, "A", "2026-12-07T10:06:00Z")
+        self.assertEqual(cur["five_hour"]["source"], "run")
+        self.assertEqual(cur["source"], "read")
+        self.assertEqual(cur["observed_at"], "2026-12-07T10:05:00.000Z")
+
     def test_current_squad_sums_only_this_account_in_window(self):
         # Catches: other accounts' runs, or runs before the window started, counted as this window's usage.
         self.do(quota.record, "A", EVENT, "squad", NOW)
