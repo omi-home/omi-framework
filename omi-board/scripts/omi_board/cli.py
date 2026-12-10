@@ -559,7 +559,7 @@ def _cmd_sc_import_setting(args, conn, root):
     current = sc.show(conn, _now())
     by_name = lambda profiles: sorted(profiles, key=lambda p: p["name"])   # noqa: E731
     if (current["accounts"] or current["settings"] != sc.DEFAULTS
-            or by_name(current["profiles"]) != by_name(sc.DEFAULT_PROFILES)):
+            or by_name(current["profiles"]) != by_name([*sc.DEFAULT_PROFILES, sc.QUALITY_CONTROL_PROFILE])):
         raise BoardError("the board already holds squad config: import-setting only fills an empty one;"
                          " edit it with squad-config instead")
     for file_key, key in _IMPORT_SETTINGS.items():
