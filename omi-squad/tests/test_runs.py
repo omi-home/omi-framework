@@ -525,6 +525,30 @@ class Runs(unittest.TestCase):
         self.assertEqual([r["outcome"] for r in rows], ["error"])
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
 
+    def test_harness_timeout_ends_stalled(self):
+        # Catches: a hung agent run waiting forever instead of stopping (and its container/slot left held).
+        import subprocess
+        inner = docker.exec_
+        seen = []
+
+        def exec_(sq, name, argv, **kwargs):
+            if argv[0] == "claude":
+                seen.append((list(argv), kwargs.get("timeout")))
+                raise subprocess.TimeoutExpired(argv, runs.AGENT_RUN_SECONDS)
+            return inner(sq, name, argv, **kwargs)
+        with mock.patch.object(docker, "exec_", exec_):
+            outcome = self.dispatch()
+        self.assertEqual(runs.AGENT_RUN_SECONDS, 60 * 60)
+        self.assertEqual([t for _, t in seen], [runs.AGENT_RUN_SECONDS])
+        self.assertEqual(outcome.kind, "stalled")
+        self.assertIn("engineer run passed 60 min with no result; see /runs/OMI-2", outcome.detail)
+        name = self.fake.cname("omi-2-ws-engineer-sonnet-medium")
+        self.assertIn(["docker", "stop", name], self.fake.docker.named("stop"))
+        self.assertEqual(self.fake.docker.running, set())
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([r["outcome"] for r in rows], ["error"])
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+
 
 
 class Levels(unittest.TestCase):

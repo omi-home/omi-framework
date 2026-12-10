@@ -199,6 +199,23 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # an answer is not a failed round
 
+    def test_stalled_dispatch_parks_and_fix_resumes(self):
+        # Catches: a hung run stopping somewhere other than `waiting`, or a stalled fix round not counting.
+        detail = "engineer run passed 60 min with no result; see /runs/OMI-2"
+        with mock.patch.object(runs, "dispatch", mock.Mock(return_value=runs.Outcome("stalled", detail))):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual([(s.key, s.kind, s.detail) for s in stops], [("OMI-2", "stalled", detail)])
+        from omi_squad.cli import _stop_line
+        self.assertTrue(_stop_line(stops[0]).startswith("OMI-2 stalled: "), _stop_line(stops[0]))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["last_stop"], "stalled")
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("run the tests in the foreground\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"a.go": "y\n"})
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)   # a stalled fix round counts
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+
     def test_conflict_goes_back_to_engineer(self):
         # The first run's change to a.go meets another a.go change that lands on develop meanwhile.
         def elsewhere(key, cwd):

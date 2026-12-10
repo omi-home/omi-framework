@@ -19,7 +19,7 @@ from .hub import TASK_KINDS
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 # stops that park the item; conflict/gate_fail only come from a `merge` of an item main queued from `waiting`
-WAIT_FOR_MAIN = ("findings", "needs_decision", "blocked", "max_attempts", "infra", "conflict", "gate_fail")
+WAIT_FOR_MAIN = ("findings", "needs_decision", "blocked", "max_attempts", "infra", "conflict", "gate_fail", "stalled")
 FINDING = re.compile(r"^[-*]?\s*`?(\S+):L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
 # A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
 HEADING = re.compile(r"^\s*#+\s")
@@ -31,7 +31,7 @@ KEEP = ("report.md", "review.md", "summary.md", "state.json")
 class Stop:
     key: str
     kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync | quota
-    #               | conflict | gate_fail | suite_fail
+    #               | conflict | gate_fail | suite_fail | stalled
     detail: str
 
 

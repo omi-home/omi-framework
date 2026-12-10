@@ -6,6 +6,7 @@ Each harness stdout is kept as runs/<KEY>/run-<n>.json until the task merges, so
 import json
 import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -27,11 +28,12 @@ EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")   # datetime.weekday() order
 REST_WITHOUT_RESET = timedelta(hours=1)   # a usage-limit text without a reset time
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
+AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
 
 
 @dataclass
 class Outcome:
-    kind: str     # ok | blocked | needs_decision | infra | quota
+    kind: str     # ok | blocked | needs_decision | infra | quota | stalled
     detail: str
 
 
@@ -277,7 +279,15 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                 for path, text in h.files_for(role, answer, rules, run_model).items():
                     docker.write_file(sq, name, path, text)
                 env = h.env_for(answer, board.secret(answer["account"]), role)
-                result = docker.exec_(sq, name, argv, workdir=workdir, check=False, env=env)
+                try:
+                    result = docker.exec_(sq, name, argv, workdir=workdir, check=False, env=env,
+                                          timeout=AGENT_RUN_SECONDS)
+                except subprocess.TimeoutExpired:
+                    docker.stop(sq, name)
+                    stalled = Outcome("stalled", f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
+                                                 f"see /runs/{key}")
+                    board.agent_run(key, run=run["run_id"], outcome="error")
+                    return stalled
                 parsed = h.parse_result(result.stdout)
                 if resuming and not parsed["session_id"] and h.session_gone(result.stdout, result.stderr):
                     _finish_row(board, key, {**run, "slot": role, "role": role}, parsed, "error")
