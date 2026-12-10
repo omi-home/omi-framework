@@ -171,6 +171,23 @@ class Store(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_gate_slots_migration_keeps_settings_and_takes_gate_slots(self):
+        # Catches: the key CHECK of an existing board refusing gate_slots, or the rebuild dropping settings rows.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:6]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO squad_settings(key, value) VALUES ('max_parallel', '3'), ('account_pick', 'least_used')")
+            before = [tuple(r) for r in conn.execute("SELECT id, key, value, created_at, updated_at FROM squad_settings")]
+            conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([tuple(r) for r in conn.execute(
+                "SELECT id, key, value, created_at, updated_at FROM squad_settings ORDER BY id")], before)
+            conn.execute("INSERT INTO squad_settings(key, value) VALUES ('gate_slots', '3')")
+            self.assertEqual(conn.execute("SELECT value FROM squad_settings WHERE key='gate_slots'").fetchone()[0], "3")
+        finally:
+            conn.close()
+
     def test_risk_medium_migration_keeps_rows_and_takes_medium(self):
         # Catches: the risk CHECK of an existing board refusing medium, or the items rebuild losing rows, their risk,
         # their links to other tables, or the items indexes.
