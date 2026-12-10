@@ -109,7 +109,7 @@ const ICON = {
 };
 export const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--st-todo)" };
 export const KEYS = [["base_branch", "Base branch", "text", ""], ["max_parallel", "Max parallel", "number", "engineer slots"],
-  ["gate_slots", "Gate slots", "number", "gates at once; each uses 10 test workers"],
+  ["gate_slots", "Gate slots", "number", "gates at once, at most max_parallel; each uses 10 test workers"],
   ["max_attempts", "Max attempts", "number", "usage limits never count"],
   ["quota_threshold", "Quota threshold %", "number", "skip a subscription above it; 100 = off"]];
 

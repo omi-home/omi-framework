@@ -114,5 +114,5 @@ test("PICK_MODES", () => {
 test("KEYS puts gate_slots right after max_parallel", () => {
   const keys = KEYS.map(([k]) => k);
   assert.equal(keys[keys.indexOf("max_parallel") + 1], "gate_slots");
-  assert.deepEqual(KEYS[keys.indexOf("gate_slots")], ["gate_slots", "Gate slots", "number", "gates at once; each uses 10 test workers"]);
+  assert.deepEqual(KEYS[keys.indexOf("gate_slots")], ["gate_slots", "Gate slots", "number", "gates at once, at most max_parallel; each uses 10 test workers"]);
 });
