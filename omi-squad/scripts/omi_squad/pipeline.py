@@ -209,6 +209,7 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
     start = runs.load_state(sq.root, key)["base_sha"]
     if not start:
         raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
+    docker.remove_group(sq, key)   # a stale group of an earlier interrupted review-plan goes first
     folder = packet.runs_dir(sq.root, key)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "review.md").unlink(missing_ok=True)
@@ -514,6 +515,9 @@ def merge_queued(sq: Squad, board: Board) -> list[Stop]:
     return _finish(sq, board, drain_queue(sq, board))
 
 
+TASK_KINDS = ("task", "bug", "chore")   # the kinds that run as tasks; any other item (feature) keeps its group
+
+
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
     """When nothing runs any more: sync every host repo, then stop every container (groups and volumes stay: a
     waiting task resumes in them, a merged one already removed its own)."""
@@ -527,7 +531,7 @@ def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
             except SquadError as exc:
                 result.append(Stop(repo, "sync", str(exc)))
         # A plan-level item's group still running is a review-plan in progress (it removes its group when done).
-        docker.stop_all(sq, keep={i["key"] for i in items if i["kind"] not in ("task", "bug", "chore")})
+        docker.stop_all(sq, keep={i["key"] for i in items if i["kind"] not in TASK_KINDS} | {"release"})
     return result
 
 

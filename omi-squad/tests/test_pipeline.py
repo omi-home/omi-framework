@@ -716,6 +716,21 @@ class PlanReview(PipelineBase):
         self.assertNotIn("OMI-2", self.fake.stop_keeps[-1])
         self.assertIn(reviewer, self.fake.docker.running)
 
+    def test_finish_keeps_release_group(self):
+        # Catches: a finishing run stopping the release container while a release is still running.
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertIn("release", self.fake.stop_keeps[-1])
+
+    def test_review_plan_clears_stale_group(self):
+        # Catches: a review-plan starting on the containers an earlier interrupted review-plan left behind.
+        pipeline.run(self.sq, self.board, ["OMI-2"])
+        order = []
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        with mock.patch.object(release, "full_suite", side_effect=lambda *a, **k: order.append("suite") or (True, "ok")), \
+                mock.patch.object(docker, "remove_group", side_effect=lambda sq, key: order.append(("rm", key))):
+            self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
+        self.assertEqual(order[0], ("rm", "OMI-1"))
+
     def test_review_plan_diff_since_init(self):
         # Spec 6.7 step 7: one quick review of the whole plan's diff against develop at the start.
         start = runs.load_state(self.sq.root, "OMI-1")["base_sha"]
@@ -754,7 +769,7 @@ class PlanReview(PipelineBase):
             with self.assertRaises(InfraError):
                 pipeline.review_plan(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(suite.call_args.kwargs["owner"], "OMI-1")
-        rm.assert_called_once_with(self.sq, "OMI-1")
+        self.assertEqual([c.args for c in rm.call_args_list], [(self.sq, "OMI-1")] * 2)   # the stale clear, then the finally
         self.assertNotIn("release", [c.args[1] for c in rm.call_args_list])
 
     def test_review_plan_runs_reviewer_after_passing_suite(self):

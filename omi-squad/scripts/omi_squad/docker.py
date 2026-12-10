@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Collection
 from pathlib import Path
 
 from harness import ADAPTERS, adapter
@@ -136,9 +137,9 @@ def group(sq: Squad, owner: str) -> str:
 
 
 def display_name(profile: str, model: str, effort: str, harness: str = "claudecode") -> str:
-    """Claude Code keeps the old names; another harness's containers carry it, so a moved profile gets a new one."""
-    who = profile if harness == "claudecode" else f"{profile}-{harness}"
-    return slug(f"{who}-{model.removeprefix('claude-')}-{effort}")
+    """Claude Code keeps the old names; another harness's containers carry it last, so a moved profile gets a new one."""
+    who = f"{profile}-{model.removeprefix('claude-')}-{effort}"
+    return slug(who if harness == "claudecode" else f"{who}-{harness}")
 
 
 def _home_volume(sq: Squad, home: str, harness: str = "claudecode") -> str:
@@ -300,7 +301,7 @@ def stop(sq: Squad, name: str) -> None:
     run(["docker", "stop", name], check=False)
 
 
-def stop_all(sq: Squad, keep: set[str] = frozenset()) -> None:
+def stop_all(sq: Squad, keep: Collection[str] = frozenset()) -> None:
     """Stop the running containers of the workspace, except those whose `omi.task` owner is in `keep`."""
     rows = _lines(run(["docker", "ps", "--filter", f"label={_label(sq)}",
                        "--format", '{{.Names}} {{.Label "omi.task"}}']))

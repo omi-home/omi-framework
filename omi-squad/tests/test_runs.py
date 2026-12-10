@@ -444,7 +444,7 @@ class Runs(unittest.TestCase):
             self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", "engineer-x", None, None).kind, "ok")
         self.assertEqual(len(names), 2)
         self.assertNotEqual(names[0], names[1])
-        self.assertEqual(names[1], "engineer-x-opencode-m1-medium")
+        self.assertEqual(names[1], "engineer-x-m1-medium-opencode")
 
     def test_old_session_without_harness_not_resumed_on_other_harness(self):
         # Catches: a session from a run file older than the adapter split (no harness: Claude Code's) resumed by

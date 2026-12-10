@@ -495,7 +495,7 @@ class TaskContainers(unittest.TestCase):
     def test_display_name_carries_harness(self):
         # Catches: a profile switched to another harness reusing the old harness's container name.
         self.assertEqual(docker.display_name("eng-x", "m1", "medium"), "eng-x-m1-medium")
-        self.assertEqual(docker.display_name("eng-x", "m1", "medium", "opencode"), "eng-x-opencode-m1-medium")
+        self.assertEqual(docker.display_name("eng-x", "m1", "medium", "opencode"), "eng-x-m1-medium-opencode")
 
     def test_on_home_uses_base_image(self):
         # Catches: a session-volume cleanup building (or running) a harness image that only exists for its runs.
