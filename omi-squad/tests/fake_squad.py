@@ -130,7 +130,7 @@ class FakeSquad:
         self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
         for name, value in (("exec_", self.exec_), ("write_file", self.write_file), ("ensure_daemon", lambda: None),
                             ("run", self.docker), ("image_name", lambda sq, *versions: "omi-agent-fake:0"),
-                            ("ensure_image", lambda sq: self.ups.append(1) or "omi-agent-fake:0"),
+                            ("ensure_image", lambda sq, harness=None: self.ups.append(1) or "omi-agent-fake:0"),
                             ("stop_all", lambda sq, real=docker.stop_all: self.stop_alls.append(1) or real(sq))):
             self._stack.enter_context(mock.patch.object(docker, name, value))
         hub.init(self.sq, self.board, "docs/plans/p.md")

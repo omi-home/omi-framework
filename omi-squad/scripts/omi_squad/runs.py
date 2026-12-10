@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from harness import claudecode
+import harness
 from . import docker, packet, slots
 from .board import Board
 from .config import PLUGIN_DIR, InfraError, Squad, SquadError
@@ -25,7 +25,6 @@ EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")   # datetime.weekday() order
 REST_WITHOUT_RESET = timedelta(hours=1)   # a usage-limit text without a reset time
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
-SESSION_GONE = "No conversation found"   # Claude Code's stderr when --resume names a session it does not have
 
 
 @dataclass
@@ -101,11 +100,9 @@ def _setting_for_repo(text: str, root: Path, repo: str) -> str:
     return json.dumps({**setting, "skills": {**skills, "apps": kept}}, indent=2) + "\n"
 
 
-def prepare_slot(sq: Squad, name: str, repo: str, key: str, role: str | None = "engineer") -> dict:
-    """Workspace files of the container (role file unless role is None, as for the gate), then the task branch."""
-    if role:
-        docker.write_file(sq, name, "/ws/.claude/AGENTS.md",
-                          (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8"))
+def prepare_slot(sq: Squad, name: str, repo: str, key: str) -> dict:
+    """Workspace files of the container, then the task branch. The harness's own files (the role's rules) are
+    written before each run, not here."""
     for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),
                          (sq.root / ".omi" / "state" / "state.json", "/ws/.omi/state/state.json"),
                          (sq.root / ".omi" / "state" / "baseline.json", "/ws/.omi/state/baseline.json")):
@@ -179,11 +176,12 @@ def _numbered_file(runs: Path, prefix: str, suffix: str) -> Path:
     return runs / f"{prefix}-{max(numbers, default=0) + 1}{suffix}"
 
 
-def _resumable(answer: dict, model: str, old_model: str | None) -> bool:
-    """A session goes on under a newly picked profile only on the same model, through an account that speaks the
-    Anthropic API (spike S2: resuming across subscriptions works); otherwise the step runs fresh."""
-    return ((old_model is None or old_model == model)
-            and (answer["kind"] == "subscription" or answer.get("protocol") == "anthropic-messages"))
+def _resumable(answer: dict, model: str, old_model: str | None, old_harness: str | None) -> bool:
+    """A session goes on under a newly picked profile only on the same harness (None: a run file older than the
+    adapter split, Claude Code's) and model, through an account the harness can resume with; otherwise the step
+    runs fresh."""
+    return ((old_model is None or old_model == model) and old_harness in (None, answer["harness"])
+            and harness.adapter(answer["harness"]).can_resume(answer))
 
 
 def last_run(sq: Squad, key: str, role: str) -> dict | None:
@@ -203,9 +201,9 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
 
     Picking: `profile` forces one (`run --profile`); else `prefer` (the task's profile in a fix round) while it can
     run; else the first profile of role + `level` (default the item's effective level) that can run. None → Outcome
-    ("quota"). `fresh(model, effort)` is the argv of a run from the start; `session` ({"id", "message", "model"})
-    is resumed instead when the picked profile can go on with it, and run fresh once when the harness no longer has
-    it (SESSION_GONE in stderr). A usage limit rests the account and moves the step to the next pick in the same
+    ("quota"). `fresh(h, model, effort)` is the argv of a run from the start on the pick's harness adapter
+    `h`; `session` ({"id", "message", "model", "harness"}) is resumed instead when the picked profile can go on with
+    it, and run fresh once when the harness no longer has it (`h.session_gone`). A usage limit rests the account and moves the step to the next pick in the same
     step (at most once per account), in the new pick's container (the engineer's share the task's work volume),
     resuming the limited session when the new profile can, else rerunning from the pushed branch. `model`/`effort`
     override the profile's."""
@@ -239,6 +237,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                 if answer["account"] in tried:
                     return Outcome("quota", f"{answer['account']} hit its usage limit again in this step")
                 tried.append(answer["account"])
+            h = harness.adapter(answer["harness"])
             run_model, run_effort = model or answer["model"], effort or answer["effort"]
             meta = {"profile": answer["profile"], "level": answer.get("level"), "harness": answer["harness"],
                     "model": run_model, "effort": run_effort, "account": answer["account"]}
@@ -247,23 +246,24 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
             n += 1
             try:
                 picked = docker.ensure(sq, key, docker.display_name(answer["profile"], run_model, run_effort),
-                                       home=kind, work=kind == "eng")
+                                       home=kind, work=kind == "eng", harness=answer["harness"])
                 if picked != name:
                     if name:
                         docker.stop(sq, name)   # the limited profile's container stays in the group, stopped
                         if kind != "eng":
                             continued = False   # no shared work volume: the new container's workspace is prepared
                     name = picked
-                resuming = session is not None and _resumable(answer, run_model, session["model"])
-                argv = (claudecode.resume_cmd(session["id"], session["message"], role) if resuming
-                        else fresh(run_model, run_effort))
+                resuming = session is not None and _resumable(answer, run_model, session["model"],
+                                                              session.get("harness"))
+                argv = (h.resume_cmd(session["id"], session["message"], role) if resuming
+                        else fresh(h, run_model, run_effort))
                 if kind == "eng" and n == 1:
                     board.assign(key, role)
                 if not (resuming and continued):   # a limited session goes on in the workspace as it is
                     if n > 1:   # start the rerun from the pushed branch, not the earlier run's leftovers
                         docker.exec_(sq, name, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
                         docker.exec_(sq, name, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
-                    prepared = prepare_slot(sq, name, repo, key, role)
+                    prepared = prepare_slot(sq, name, repo, key)
                     state = load_state(sq.root, key)
                     if state["base_sha"] is None:
                         state["base_sha"] = prepared["base_sha"]
@@ -271,22 +271,25 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                     if role == "engineer":
                         (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
                         packet.build(sq.root, board, key, f"task/{key}")
-                env = claudecode.env_for(answer, board.secret(answer["account"]))
+                rules = (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8")
+                for path, text in h.files_for(role, answer, rules, run_model).items():
+                    docker.write_file(sq, name, path, text)
+                env = h.env_for(answer, board.secret(answer["account"]), role)
                 result = docker.exec_(sq, name, argv, workdir=workdir, check=False, env=env)
-                parsed = claudecode.parse_result(result.stdout)
-                if resuming and not parsed["session_id"] and SESSION_GONE in (result.stderr or ""):
+                parsed = h.parse_result(result.stdout)
+                if resuming and not parsed["session_id"] and h.session_gone(result.stdout, result.stderr):
                     _finish_row(board, key, {**run, "slot": role, "role": role}, parsed, "error")
                     session, continued = None, False   # once fresh, on the same pick: its account was not used up
                     continue
                 if not parsed["ok"] and _usage_limited(board, answer["account"], parsed):
                     _record_usage_limit(board, key, {**run, "slot": role, "role": role}, parsed,
                                         _numbered_file(runs, "limited", ".json"), result.stdout)
-                    if claudecode.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
+                    if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
                         message = _numbered_file(runs, "usage-limit", ".md")
                         message.write_text("Your previous run stopped at a usage limit. Continue the task where "
                                            "you left off.\n", encoding="utf-8", newline="\n")
                         session = {"id": parsed["session_id"], "message": f"/runs/{key}/{message.name}",
-                                   "model": run_model}
+                                   "model": run_model, "harness": answer["harness"]}
                         continued = True
                     answer = None   # the limited account now rests: the next pick passes it by
                     continue
@@ -317,7 +320,7 @@ def dispatch(sq: Squad, board: Board, key: str, profile: str | None, model: str 
     board.lock(key)   # all files or none: a conflict raises before anything changes
     board.move_stage(key, "running")
     return agent_run(sq, board, key, kind="eng", role="engineer", profile=profile, model=model, effort=effort,
-                     fresh=lambda m, e: claudecode.build_cmd(f"/runs/{key}/task.md", "engineer", m, e),
+                     fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/task.md", "engineer", m, e),
                      finish=True) or collect(sq, board, key)
 
 
@@ -328,18 +331,21 @@ def resume(sq: Squad, board: Board, key: str, message_file: str, role: str = "en
     session = load_state(sq.root, key)[f"{role}_session"]
     last = last_run(sq, key, role) or {}
 
-    def fresh(model: str, effort: str) -> list[str]:
-        argv = claudecode.build_cmd(f"/runs/{key}/task.md", role, model, effort)
-        argv[2] += f" Then read {message_file} and act on it."
+    def fresh(h, model: str, effort: str) -> list[str]:
+        task = f"/runs/{key}/task.md"
+        argv = h.build_cmd(task, role, model, effort)
+        prompt = next(i for i, arg in enumerate(argv) if task in arg)   # the prompt names the packet
+        argv[prompt] += f" Then read {message_file} and act on it."
         return argv
     return agent_run(sq, board, key, kind="eng" if role == "engineer" else "rev", role=role, fresh=fresh,
                      prefer=last.get("profile"), finish=role == "engineer",
-                     session={"id": session, "message": message_file, "model": last.get("model")} if session
-                     else None) or collect(sq, board, key)
+                     session={"id": session, "message": message_file, "model": last.get("model"),
+                              "harness": last.get("harness")} if session else None) or collect(sq, board, key)
 
 
 def _finish_row(board: Board, key: str, meta: dict, parsed: dict, outcome: str) -> None:
-    board.agent_run(key, run=meta.get("run_id"), slot=meta["slot"], profile=meta["profile"], harness=meta["harness"],
+    board.agent_run(key, run=meta.get("run_id"), slot=meta["slot"], profile=meta["profile"],
+                    harness=harness.adapter(meta.get("harness")).NAME,
                     model=parsed["model"] or meta["model"], effort=meta["effort"], account=meta.get("account"),
                     session=parsed["session_id"],
                     input_tokens=parsed["input_tokens"], output_tokens=parsed["output_tokens"],
@@ -357,7 +363,8 @@ def _record_usage_limit(board: Board, key: str, meta: dict, parsed: dict, path: 
 
 def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
     data = json.loads(run_file.read_text(encoding="utf-8"))
-    meta, parsed = data["meta"], claudecode.parse_result(data["stdout"])
+    meta = data["meta"]
+    parsed = harness.adapter(meta.get("harness")).parse_result(data["stdout"])
     if data.get("stderr"):
         parsed["error"] = f"{parsed['error']}; stderr: {' '.join(data['stderr'].split())}"   # one stop line
     if run_file.name not in state["recorded"]:

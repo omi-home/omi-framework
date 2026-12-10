@@ -10,7 +10,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from harness import claudecode
+import harness
 from . import docker, hub, packet, release, runs, slots
 from .board import Board
 from .config import InfraError, Squad, SquadError, covers, repo_of, verify_entries
@@ -84,7 +84,7 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str]:
     results = []
     try:
         name = docker.ensure(sq, key, "gate", home=None, work=False)
-        prepared = runs.prepare_slot(sq, name, repo, key, role=None)
+        prepared = runs.prepare_slot(sq, name, repo, key)
         scope = runs.job(sq, name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                          "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
         if not scope["ok"]:
@@ -184,9 +184,9 @@ def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str 
     last = (runs.last_run(sq, key, "reviewer") or {}) if session else {}
     outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", level=level, finish=False,
                              prefer=last.get("profile"),
-                             fresh=lambda model, effort: claudecode.build_cmd(full or request, "reviewer", model,
-                                                                              effort),
-                             session={"id": session, "message": request, "model": last.get("model")} if session
+                             fresh=lambda h, model, effort: h.build_cmd(full or request, "reviewer", model, effort),
+                             session={"id": session, "message": request, "model": last.get("model"),
+                                      "harness": last.get("harness")} if session
                              else None) or runs.collect(sq, board, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
@@ -244,8 +244,9 @@ def _cleanup(sq: Squad, board: Board, key: str) -> None:
     """After a merge: sessions' transcripts, the task's containers and work volume, the run's temporary files."""
     state = runs.load_state(sq.root, key)
     for role, home in (("engineer", "eng"), ("reviewer", "rev")):
-        if state[f"{role}_session"]:
-            docker.on_home(sq, home, ["sh", "-c", f"rm -f {claudecode.transcript_glob(state[f'{role}_session'])}"])
+        if state[f"{role}_session"]:   # the session is the role's last run's: its harness keeps the transcript
+            h = harness.adapter((runs.last_run(sq, key, role) or {}).get("harness"))
+            docker.on_home(sq, home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
     docker.remove_group(sq, key)
     for path in packet.runs_dir(sq.root, key).iterdir():
         if path.name not in KEEP:
@@ -263,7 +264,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     slot = slots.claim(sq, board, "gate", key)
     try:
         name = docker.ensure(sq, key, "gate", home=None, work=False)
-        runs.prepare_slot(sq, name, repo, key, role=None)
+        runs.prepare_slot(sq, name, repo, key)
         rebased = runs.job(sq, name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch)
         if not rebased["ok"]:

@@ -4,7 +4,9 @@ import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
+import harness
 from harness import claudecode
+from omi_squad.config import ConfigError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 # stream-json captures (shape observed 2026-12-07): init, rate_limit_event, ..., result.
@@ -114,13 +116,13 @@ class ClaudeCode(unittest.TestCase):
         self.assertNotIn("--bare", joined)
 
     def test_env_for_subscription(self):
-        self.assertEqual(claudecode.env_for({"kind": "subscription", "protocol": None}, "tok"),
+        self.assertEqual(claudecode.env_for({"kind": "subscription", "protocol": None}, "tok", "engineer"),
                          {"CLAUDE_CODE_OAUTH_TOKEN": "tok"})
 
     def test_env_for_api_bearer_with_fast_model(self):
         account = {"kind": "api", "protocol": "anthropic-messages", "auth_header": "bearer",
                    "base_url": "https://api.deepseek.com/anthropic", "fast_model": "deepseek-chat"}
-        self.assertEqual(claudecode.env_for(account, "sk-1"),
+        self.assertEqual(claudecode.env_for(account, "sk-1", "engineer"),
                          {"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic", "ANTHROPIC_AUTH_TOKEN": "sk-1",
                           "CLAUDE_CODE_OAUTH_TOKEN": "", "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-chat"})
 
@@ -128,12 +130,12 @@ class ClaudeCode(unittest.TestCase):
         # Catches: an empty ANTHROPIC_BASE_URL sent (claude would call "" instead of the default endpoint).
         account = {"kind": "api", "protocol": "anthropic-messages", "auth_header": "x-api-key",
                    "base_url": None, "fast_model": None}
-        self.assertEqual(claudecode.env_for(account, "sk-2"),
+        self.assertEqual(claudecode.env_for(account, "sk-2", "engineer"),
                          {"ANTHROPIC_API_KEY": "sk-2", "CLAUDE_CODE_OAUTH_TOKEN": ""})
 
     def test_env_for_other_protocol(self):
         with self.assertRaises(ValueError):
-            claudecode.env_for({"kind": "api", "protocol": "openai-chat", "base_url": "https://x"}, "sk")
+            claudecode.env_for({"kind": "api", "protocol": "openai-chat", "base_url": "https://x"}, "sk", "engineer")
 
     def test_resume_across_accounts_is_on(self):
         # Catches: the next account rerunning a limited step from scratch although spike S2 showed resume works.
@@ -141,6 +143,23 @@ class ClaudeCode(unittest.TestCase):
 
     def test_transcript_glob(self):
         self.assertEqual(claudecode.transcript_glob("s-1"), "/home/node/.claude/projects/*/s-1.jsonl")
+
+    def test_adapter_registry(self):
+        self.assertIs(harness.adapter("claudecode"), claudecode)
+        self.assertIs(harness.adapter(None), claudecode)   # run files older than the adapter split
+        with self.assertRaisesRegex(ConfigError, "unknown harness 'nope'"):
+            harness.adapter("nope")
+
+    def test_claudecode_interface(self):
+        self.assertEqual(claudecode.files_for("engineer", {"kind": "subscription"}, "rules", "sonnet"),
+                         {"/ws/.claude/AGENTS.md": "rules"})
+        self.assertTrue(claudecode.can_resume({"kind": "subscription"}))
+        self.assertTrue(claudecode.can_resume({"kind": "api", "protocol": "anthropic-messages"}))
+        self.assertFalse(claudecode.can_resume({"kind": "api", "protocol": "openai-chat"}))
+        self.assertTrue(claudecode.session_gone("", "No conversation found with session ID x"))
+        self.assertFalse(claudecode.session_gone("", "Error: boom"))
+        self.assertEqual((claudecode.NAME, claudecode.HOME, claudecode.IMAGE_LAYER),
+                         ("claudecode", "/home/node/.claude", ""))
 
 
 if __name__ == "__main__":

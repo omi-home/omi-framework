@@ -1,6 +1,7 @@
 """dispatch, resume and collect against the fake Docker: real git jobs, scripted agent, real board."""
 import json
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -8,6 +9,8 @@ from unittest import mock
 from fake_squad import FakeSquad, add_account
 from test_harness import STREAM_LIMIT
 from helpers import git
+import harness
+from harness import claudecode
 from omi_squad import config, docker, runs
 from omi_squad.config import InfraError, SquadError
 
@@ -370,6 +373,68 @@ class Runs(unittest.TestCase):
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
 
+    def other_harness(self):
+        """A second adapter "other" (Claude Code's behaviour, its own fresh argv marker) and every pick on it."""
+        other = types.SimpleNamespace(**{k: getattr(claudecode, k) for k in dir(claudecode) if not k.startswith("_")})
+        other.NAME = "other"
+        other.build_cmd = lambda packet, role, model, effort: [*claudecode.build_cmd(packet, role, model, effort),
+                                                               "--other"]
+        other.resume_cmd = mock.Mock(side_effect=claudecode.resume_cmd)
+        other.can_resume = lambda account: True
+        self.enterContext(mock.patch.dict(harness.ADAPTERS, {"other": other}))
+        for name in ("pick", "pick_for"):
+            real = getattr(self.board, name)
+            self.enterContext(mock.patch.object(self.board, name,
+                                                lambda *a, real=real: {**real(*a), "harness": "other"}))
+        return other
+
+    def test_resume_not_across_harnesses(self):
+        # Catches: a fix round on another harness resuming with the last harness's session id.
+        self.dispatch()
+        self.assertEqual(runs.last_run(self.sq, "OMI-2", "engineer")["harness"], "claudecode")
+        other = self.other_harness()
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="o-1")
+        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        argv = self.fake.harness_argvs()[-1]
+        self.assertIn("--other", argv)
+        self.assertNotIn("--resume", argv)
+        self.assertIn("/runs/OMI-2/fix-1.md", " ".join(argv))
+        other.resume_cmd.assert_not_called()
+        self.assertEqual(runs.last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
+
+    def test_record_old_run_without_harness(self):
+        # Catches: a run file written before the adapter split (meta without harness) failing collect.
+        folder = self.fake.runs("OMI-2")
+        folder.mkdir(parents=True, exist_ok=True)
+        meta = {"profile": "engineer", "model": "sonnet", "effort": "medium", "slot": "engineer", "role": "engineer"}
+        from fake_squad import result_json
+        (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
+        with mock.patch.object(claudecode, "parse_result", wraps=claudecode.parse_result) as parse:
+            runs.collect(self.sq, self.board, "OMI-2")
+        parse.assert_called()
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
+
+    def test_rules_written_every_run(self):
+        # Catches: the role's rules missing from a run that goes on in the workspace as it is (usage limit resume).
+        add_account(self.sq.root, "B", "tok-B", "--kind", "subscription")
+        works = self.fake.agent
+        self.fake.agent = lambda slot, argv, cwd: (STREAM_LIMIT if self.harness_env()["CLAUDE_CODE_OAUTH_TOKEN"] == "tok-A"
+                                                   else works(slot, argv, cwd))
+        written, real = [], docker.write_file
+
+        def write_file(sq, name, path, text):
+            written.append(path)
+            return real(sq, name, path, text)
+        with mock.patch.object(docker, "write_file", write_file):
+            self.assertEqual(self.dispatch().kind, "ok")
+        self.assertEqual(len(self.fake.harness_argvs()), 2)
+        self.assertIn("--resume", self.fake.harness_argvs()[1])   # went on without a new prepare
+        rules = list(claudecode.files_for("engineer", {}, "", "sonnet"))
+        self.assertEqual([p for p in written if p in rules], rules * 2)
+
     def test_failed_run_ends_error(self):
         # Catches: a run row left "running" forever when the slot fails before the harness writes run-<n>.json.
         with mock.patch.object(runs, "prepare_slot", side_effect=InfraError("prepare failed")):
@@ -509,7 +574,7 @@ class UsageLimit(unittest.TestCase):
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.limited_on("tok-A")
         calls = self.spy()
-        with mock.patch.object(runs.claudecode, "RESUME_ACROSS_ACCOUNTS", False):   # the rerun path
+        with mock.patch.object(claudecode, "RESUME_ACROSS_ACCOUNTS", False):   # the rerun path
             self.assertEqual(self.dispatch().kind, "ok")
         rests = calls("squad-config", "account", "rest")
         self.assertEqual([c.args[3] for c in rests], ["A"])
@@ -661,7 +726,7 @@ class UsageLimit(unittest.TestCase):
         self.fake.reviewer = lambda slot, argv, cwd: (
             LIMITED if self.harness_env()["CLAUDE_CODE_OAUTH_TOKEN"] == "tok-A" else reviews(slot, argv, cwd))
         start = len(self.fake.calls)
-        with mock.patch.object(runs.claudecode, "RESUME_ACROSS_ACCOUNTS", True):
+        with mock.patch.object(claudecode, "RESUME_ACROSS_ACCOUNTS", True):
             outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/review-request.md", role="reviewer")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         second = self.fake.cname("omi-2-ws-reviewer-b-sonnet-medium")
