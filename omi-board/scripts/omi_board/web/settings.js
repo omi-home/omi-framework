@@ -354,7 +354,7 @@ function squadPanel(s) {
     ${steppers.map(([k, l, h, min, max]) => srow(l, h, stepper(k, s[k], min, max))).join("")}</section>`;
   const quota = `<section class="sq-panel" aria-label="Quota and accounts">${head(ICON.gauge, "var(--st-progress)", "Quota &amp; accounts", "which account a run takes")}
     ${srow("Account pick", squadHelp("account_pick", s), `<div class="seg" role="group" aria-label="Account pick">${PICK_MODES.map((m) => `<button data-pick="${m[0]}" aria-pressed="${m[0] === pickMode(s).value}">${m[1]}</button>`).join("")}</div>`, "h-account_pick")}
-    ${srow("Quota threshold", squadHelp("quota_threshold", s), `${thresholdSlider(s.quota_threshold)}`, "h-quota_threshold")}
+    ${srow("Quota threshold", squadHelp("quota_threshold", s), thresholdSlider(s.quota_threshold), "h-quota_threshold")}
     ${srow("Quota refresh", squadHelp("quota_refresh_minutes", s), refreshSeg(s.quota_refresh_minutes), "h-quota_refresh_minutes")}</section>`;
   const glance = `<section class="sq-panel" aria-label="At a glance"><header><div><h2>At a glance</h2></div></header><div class="summary">
     <div><div class="k">Engineers at once</div><div class="v">${esc(s.max_parallel)}</div></div>
