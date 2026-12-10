@@ -155,14 +155,17 @@ class SquadConfig(unittest.TestCase):
                             if p["name"] not in ("engineer", "quality-control-engineer")))
 
     def test_fresh_show_is_defaults(self):
+        # Catches: a fresh board (no stored profiles) listing only DEFAULT_PROFILES, so the
+        # quality-control-engineer profile shows up only after the first unrelated profile write.
         shown = sc.show(self.conn, NOW)
         self.assertEqual(shown["settings"], sc.DEFAULTS)
         self.assertEqual(sorted(shown["profiles"], key=lambda p: p["name"]),
-                         sorted(sc.DEFAULT_PROFILES, key=lambda p: p["name"]))
+                         sorted([*sc.DEFAULT_PROFILES, sc.QUALITY_CONTROL_PROFILE], key=lambda p: p["name"]))
         self.assertEqual(shown["accounts"], [])
         self.assertEqual(shown["history"], [])
         self.assertEqual([(p["name"], p["model"], p["effort"], p["level"], p["position"]) for p in shown["profiles"]],
                          [("engineer-deep", "opus", "high", "high", 1), ("reviewer", "opus", "high", "high", 1),
+                          ("quality-control-engineer", "opus", "high", "high", 1),
                           ("engineer", "sonnet", "medium", "medium", 1),
                           ("reviewer-medium", "sonnet", "medium", "medium", 1),
                           ("engineer-low", "sonnet", "low", "low", 1)])

@@ -366,7 +366,7 @@ def _profile_order(p) -> tuple:
 def _profiles(conn) -> list[dict]:
     rows = conn.execute("SELECT p.*, a.name AS account FROM profiles p LEFT JOIN accounts a ON a.id = p.account_id"
                         " ORDER BY p.id").fetchall()
-    profiles = [dict(p) for p in DEFAULT_PROFILES] if not rows else [{k: r[k] for k in _PROFILE_KEYS} for r in rows]
+    profiles = [dict(p) for p in [*DEFAULT_PROFILES, QUALITY_CONTROL_PROFILE]] if not rows else [{k: r[k] for k in _PROFILE_KEYS} for r in rows]
     for p in profiles:
         p["enabled"] = bool(p["enabled"])
     return sorted(profiles, key=_profile_order)
