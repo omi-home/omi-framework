@@ -1,3 +1,16 @@
+## 0.7.1 (2026-12-10)
+
+### Fixes
+
+- keep upgraded boards' defaults on; add a subscription without models
+- import-setting leaves the file's profiles enabled
+- no hard-coded model lists; accounts use fetched models
+
+### Other
+
+- fake_squad add_account gives models and turns default profiles on
+- leave fake_squad.py out of this task
+
 ## 0.7.0 (2026-12-10)
 
 ### Features
