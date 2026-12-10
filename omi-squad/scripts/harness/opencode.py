@@ -41,7 +41,7 @@ def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
 def files_for(role: str, account: dict, rules: str, model: str) -> dict[str, str]:
     config = {"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled",
               "instructions": ["/opt/omi/skills/core/core.md"],
-              "permission": {"edit": "allow", "bash": "allow", "webfetch": "deny"},
+              "permission": {"edit": "allow", "bash": "allow", "external_directory": "allow", "webfetch": "deny"},
               "provider": {"omi": {"npm": "@ai-sdk/openai-compatible", "name": "omi",
                                    "options": {"baseURL": account["base_url"], "apiKey": "{env:" + KEY_ENV + "}"},
                                    "models": {model: {}}}},

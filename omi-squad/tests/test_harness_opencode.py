@@ -66,6 +66,8 @@ class OpenCode(unittest.TestCase):
         self.assertEqual(cfg["model"], "omi/m1")
         self.assertEqual(files["/opt/omi/opencode/reviewer/opencode/AGENTS.md"], "rules")
         self.assertNotIn("sk-1", json.dumps(files))
+        self.assertEqual(cfg["permission"], {"edit": "allow", "bash": "allow", "external_directory": "allow",
+                                             "webfetch": "deny"})
         with self.assertRaisesRegex(ValueError, "opencode cannot use protocol"):
             opencode.env_for({**acc, "protocol": "anthropic-messages"}, "k", "engineer")
 
