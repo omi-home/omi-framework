@@ -18,6 +18,21 @@ from omi_board import schema, web
 from omi_board.web_data import open_readonly, snapshot
 
 
+@contextlib.contextmanager
+def held_port():
+    """A listening socket on a free port no higher than 65535 - web.PORT_TRIES, so the ports make_server tries stay
+    below 65536. Where the ephemeral range reaches 65535 (macOS, Windows) the OS may hand out a higher port: retry."""
+    while True:
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        if sock.getsockname()[1] <= 65535 - web.PORT_TRIES:
+            break
+        sock.close()
+    with sock:
+        sock.listen()
+        yield sock
+
+
 class Web(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -228,9 +243,7 @@ class Web(unittest.TestCase):
     def test_port_fallback(self):
         # Catches: a busy port failing instead of moving to the next one.
         # Other workers under pytest -n may hold p + 1, so assert the range, not the exact port.
-        with socket.socket() as held:
-            held.bind(("127.0.0.1", 0))
-            held.listen()
+        with held_port() as held:
             p = held.getsockname()[1]
             server = web.make_server(self.root, p)
             try:
