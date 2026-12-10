@@ -441,7 +441,8 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
             # Answering a question is not a failed round; fixing findings is.
             counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
             stop = fix_round(sq, board, key, message_file, count=counted)
-        elif start == "dispatch" and runs.load_state(sq.root, key).get("last_stop") == "max_attempts":
+        elif start == "dispatch" and runs.load_state(sq.root, key).get("last_stop") == "max_attempts" \
+                and runs.load_state(sq.root, key)["attempts"] >= sq.max_attempts:
             attempts = runs.load_state(sq.root, key)["attempts"]
             stop = _max_attempts(key, attempts, sq.max_attempts)
         else:

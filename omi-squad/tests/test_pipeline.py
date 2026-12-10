@@ -438,6 +438,22 @@ class Exhausted(PipelineBase):
                       (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2").get("retries"), [attempts])
 
+    def test_run_dispatches_after_retry_errored_below_limit(self):
+        # Catches: `run` refusing a task whose last_stop is max_attempts but whose attempts were reset by a
+        # retry that then errored (SquadError -> _free_unstarted leaves last_stop, attempts == 1).
+        attempts, _, harness = self._exhausted()
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("develop is fixed now\n", encoding="utf-8")
+        with mock.patch.object(runs, "resume", mock.Mock(side_effect=pipeline.SquadError("resume refused"))):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
+                                 message_file="/runs/OMI-2/fix-1.md", retry=True)
+        self.assertEqual(self.kinds(stops), [("OMI-2", "refused")])
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertEqual((state["attempts"], state["last_stop"]), (1, "max_attempts"))
+        self.fake.verify_plan.write_text("0")   # the dispatch's gate passes first time
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])   # dispatch goes ahead, not refused
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(len(self.fake.harness_argvs()), harness + 1)
+
     def test_run_at_limit_refused_without_counting(self):
         # Catches: `run` dispatching a task parked at max_attempts, or counting the refusal.
         attempts, run_files, harness = self._exhausted()
