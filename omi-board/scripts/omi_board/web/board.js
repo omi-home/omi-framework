@@ -135,16 +135,6 @@ export function money(usd) {
   return `$${(usd || 0).toFixed(2)}`;
 }
 
-// Grid columns of the flow: step i sits in column 2i+1, the link before step i in 2i (explicit, so the rework arc can share the row).
-export function stepColumns(n) {
-  const steps = [], links = [];
-  for (let i = 0; i < n; i++) {
-    steps.push(2 * i + 1);
-    if (i) links.push(2 * i);
-  }
-  return { steps, links };
-}
-
 export function flowSteps(item, nowMs) {
   const cur = stepIndex(item);
   const trail = item.trail || {};
@@ -183,6 +173,23 @@ export function stepDetail(step) {
     model: step.model && step.model !== "script" ? step.model : "",
     harness: step.harness || "",
     account: step.account || "",
+  };
+}
+
+// The tooltip of a step: heading, task title, label/value rows (empty ones left out) and the rework breakdown.
+export function stepTip(item, step, nowMs) {
+  const script = step.model === "script";
+  const rows = [
+    ["Agent", script ? "script (no model)" : step.agent],
+    ...(script ? [] : [["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),
+    ["Elapsed", elapsed(item.stage_since, nowMs)],
+    ["Reason", isWaiting(item) ? waitingLabel(item, nowMs) : ""],
+  ].filter((r) => r[1]);
+  return {
+    heading: `${item.key} · ${step.label}${step.state === "fail" ? " · blocked" : ""}`,
+    title: item.title,
+    rows,
+    rework: reworkSummary(item).parts.map((p) => `${p.n}× ${p.why}`).join(" · "),
   };
 }
 

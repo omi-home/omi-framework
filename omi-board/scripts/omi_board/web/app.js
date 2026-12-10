@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips,
-  isWaiting, modelLabel, money, pipelineItems, railPanel, reworkSummary, stepColumns, stepDetail, harnessChip, waitingLabel,
+  isWaiting, modelLabel, money, pipelineItems, railPanel, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
 } from "./board.js";
 import { showSettings } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -123,7 +123,6 @@ function chrome() {
     <label class="search">${ICON.search}<input id="q" placeholder="Search key or title" aria-label="Search"><kbd>/</kbd></label>
     <span></span>
   </header>
-  <section class="strip" id="strip" aria-label="Squad"></section>
   <div class="main">
     <main class="content" id="content"></main>
     <aside class="rail" aria-label="Quota and activity">
@@ -135,8 +134,10 @@ function chrome() {
         <div class="rbody" id="rail-hist" role="tabpanel" aria-labelledby="rt-history"></div></section>
     </aside>
   </div>
+  <section class="squad" id="strip" aria-label="Squad"></section>
   </div>
   </div>
+  <div class="tip" id="tip" role="tooltip"></div>
   <div class="scrim" id="scrim"></div>
   <aside class="panel" id="panel" aria-label="Item detail"></aside>`;
   $("#q").value = state.text;
@@ -159,71 +160,91 @@ function fillFilters(items) {
 }
 
 // ---------- squad strip ----------
-function loopRow(item, cols) {
-  const rw = reworkSummary(item);
-  if (!rw.total) return "";
-  const parts = rw.parts.map((p) => `${p.n}× ${p.why}`).join(" · ");
-  // from the Engineer step (index 1) to the farthest step that sent work back
-  return `<div class="loop ${item.stage === "fixing" ? "now" : ""}" style="grid-column:${cols.steps[1]} / ${cols.steps[rw.farthest] + 1}">
-    <span class="arrow">◀</span><span class="lbl">↺ rework ×${rw.total} <span class="faint">· ${esc(parts)}</span></span></div>`;
-}
+const CHEVRON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+const squadClosed = () => localStorage.getItem("omi-board.squad") === "closed";
+const TIP = 'tabindex="0" aria-describedby="tip"';
 function flow(item) {
   const steps = flowSteps(item, Date.now());
-  const cols = stepColumns(steps.length);
-  const rw = reworkSummary(item);
   const blocked = item.status === "blocked";
   const cur = steps.findIndex((s) => s.state === "now" || s.state === "fail");
   let html = "";
   steps.forEach((s, i) => {
-    if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked ? "now" : "done") : ""}" style="grid-column:${cols.links[i - 1]}"></span>`;
-    const sent = s.sentBack ? `<span class="rw" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
-    const runs = s.id === "running" && rw.total ? `<span class="rw runs" title="engineer runs">×${1 + rw.total}</span>` : "";
-    const cls = s.state === "todo" ? "" : s.state;
-    const d = stepDetail(s);
-    const chip = harnessChip(d.harness);
-    let label = esc(s.label), sub = "";
-    if (s.state === "done") sub = esc(s.duration);
-    else if (s.state === "now" || s.state === "fail") {
-      if (blocked) label += " · blocked";
-      sub = `<span class="agent">${esc(s.agent)}</span> <span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since)}</span>`;
-    }
+    if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked ? "now" : "done") : ""}"></span>`;
+    const live = s.state === "now" || s.state === "fail";
+    const sent = s.sentBack ? `<span class="rwn" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
     const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : STEP_ICON[s.id];
-    html += `<div class="step ${cls}" style="grid-column:${cols.steps[i]}"><span class="n">${icon}${sent}${runs}</span><span class="l">${label}</span>
-      <span class="a">${sub}</span>${d.model ? `<span class="m">${esc(d.model)}</span>` : ""}${d.harness ? `<span class="hn" style="--hc:${chip.color}" title="${esc(d.harness)}"><b>${esc(chip.mono)}</b>${esc(d.harness)}</span>` : ""}${d.account ? `<span class="ac" title="${esc(d.account)}">${esc(d.account)}</span>` : ""}</div>`;
+    let extra = "";
+    if (live) {
+      const h = stepDetail(s).harness;
+      const chip = h ? harnessChip(h) : null;
+      extra = `<span class="meta"><span class="slot">${esc(s.agent)}</span> <span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since)}</span></span>` +
+        (chip ? `<span class="hdot" style="--hc:${chip.color}" aria-hidden="true">${esc(chip.mono)}</span>` : "");
+    }
+    html += `<span class="step ${s.state === "todo" ? "" : s.state}" ${live ? `${TIP} data-tip="${esc(item.key)}"` : ""}><span class="n">${icon}${sent}</span>${esc(s.label + (s.state === "fail" ? " · blocked" : ""))}${extra}</span>`;
   });
   const color = blocked ? "var(--st-blocked)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
-  return `<div class="flow" style="--c:${color}">${html}${loopRow(item, cols)}</div>`;
+  return `<div class="flow" style="--c:${color}">${html}</div>`;
 }
 function renderStrip() {
-  const items = snap.items, byKey = new Map(items.map((x) => [x.key, x]));
+  hideTip();
+  const items = snap.items;
   const tasks = items.filter(isLeaf);
   const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((c) => [c, tasks.filter((t) => t.status === c).length]));
   const flight = pipelineItems(tasks);
   const pipes = flight.map((x) => {
-    const parent = byKey.get(x.parent);
     const n = reworkSummary(x).total;
     return `<div class="pipe" data-key="${esc(x.key)}">
-      <div class="who"><div class="k">${kindIcon(x.kind)}<span class="mono">${esc(x.key)}</span>${x.risk === "high" || x.risk === "medium" ? `<span class="badge ${x.risk}">${x.risk}</span>` : ""}${n ? `<span class="attempt">rework ${n}</span>` : ""}<span style="margin-left:auto">${money(costOf(x))}</span></div>
-        <div class="t">${titled(x)}</div>${parent ? `<div class="faint" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(parent.title)}</div>` : ""}</div>
-      ${flow(x)}</div>`;
+      <div class="who"><span class="k mono" ${TIP} data-tip="${esc(x.key)}">${esc(x.key)}</span>${x.risk === "high" || x.risk === "medium" ? `<span class="badge ${x.risk}">${x.risk}</span>` : ""}${n ? `<span class="badge rw">↺ ${n}</span>` : ""}</div>
+      ${flow(x)}<span class="cost">${money(costOf(x))}</span></div>`;
   }).join("");
   const waiting = tasks.filter(isWaiting).map((x) => `<span class="chip"><b class="mono">${esc(x.key)}</b> ${pill(x)}</span>`).join("");
-  const rows = agentRows(tasks);
-  const agents = stripChips(rows).map(({ agent, row }) => row
-    ? `<span class="chip"><span class="chip-slot">${esc(agent)}</span> <b class="mono">${esc(row.key)}</b> <span class="faint">· ${esc(row.model)}</span></span>`
+  const agents = stripChips(agentRows(tasks)).map(({ agent, row }) => row
+    ? `<span class="chip"><span class="chip-slot">${esc(agent)}</span> <b class="mono">${esc(row.key)}</b></span>`
     : '<span class="chip faint">idle</span>').join("");
   const q = snap.queue.map((e) => e.key);
   const t = snap.totals;
   const pct = tasks.length ? (100 * counts.done) / tasks.length : 0;
+  const closed = squadClosed();
+  $("#strip").classList.toggle("closed", closed);
   $("#strip").innerHTML = `
-    <div class="pipes"><div class="ph"><span>Squad · ${flight.length} in flight</span>
+    <div class="ph"><button class="tog" id="squad-tog" aria-expanded="${!closed}" aria-controls="squad-body" title="${closed ? "Show" : "Hide"} pipelines (\`)">${CHEVRON}</button>
+      <span class="ttl">Squad · ${flight.length} in flight</span>
       <span class="agents">${agents}</span>
       <span class="faint">queue ${q.length ? q.map(esc).join(", ") : "—"}</span>
       <span class="faint">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</span>
-      <span class="progress mini"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span></div>
-      ${waiting ? `<div class="waiting">${waiting}</div>` : ""}
-      ${pipes ? `<div class="pipelist">${pipes}</div>` : '<div class="idle">Squad is idle</div>'}</div>`;
+      <span class="progress"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span></div>
+    <div class="body" id="squad-body">${waiting ? `<div class="waiting">${waiting}</div>` : ""}${pipes || '<div class="idle">Squad is idle</div>'}</div>`;
 }
+function toggleSquad() {
+  localStorage.setItem("omi-board.squad", squadClosed() ? "open" : "closed");
+  renderStrip();
+}
+
+// ---------- step tooltip ----------
+const tipEl = () => $("#tip");
+function hideTip() { tipEl()?.classList.remove("on"); }
+function showTip(el) {
+  const item = snap?.items.find((x) => x.key === el.dataset.tip);
+  if (!item) return hideTip();
+  const steps = flowSteps(item, Date.now());
+  const step = steps.find((s) => s.state === "now" || s.state === "fail") || steps[0];
+  const t = stepTip(item, step, Date.now());
+  const chip = step.harness ? harnessChip(step.harness) : null;
+  const rows = t.rows.map(([k, v]) => {
+    const val = k === "Harness" && chip ? `<span class="hn" style="--hc:${chip.color}"><b>${esc(chip.mono)}</b>${esc(v)}</span>` : esc(v);
+    return `<dt>${esc(k)}</dt><dd>${val}</dd>`;
+  }).join("");
+  const tip = tipEl();
+  tip.innerHTML = `<h4>${esc(t.heading)}</h4><div class="tt">${esc(t.title)}</div><dl>${rows}</dl>${t.rework ? `<div class="rwl">↺ rework · ${esc(t.rework)}</div>` : ""}`;
+  tip.classList.add("on");
+  const r = el.getBoundingClientRect(), b = tip.getBoundingClientRect();
+  tip.style.left = Math.min(Math.max(8, r.left + r.width / 2 - b.width / 2), innerWidth - b.width - 8) + "px";
+  tip.style.top = (r.top - b.height - 8 >= 8 ? r.top - b.height - 8 : r.bottom + 8) + "px";
+}
+const onTipEvent = (e) => { const el = e.target.closest?.("[data-tip]"); el ? showTip(el) : hideTip(); };
+document.addEventListener("mouseover", onTipEvent);
+document.addEventListener("focusin", onTipEvent);
+document.addEventListener("focusout", hideTip);
 
 // ---------- events ----------
 // A value listing more than 2 paths shows the first 2 and "+N more".
@@ -593,6 +614,7 @@ window.addEventListener("hashchange", () => {
 });
 document.addEventListener("click", (e) => {
   filterEvent(e);
+  if (e.target.closest("#squad-tog")) return toggleSquad();
   if (e.target.closest("#toggle")) return setCollapsed(!$("#shell").classList.contains("collapsed"));
   const rt = e.target.closest("[data-rtab]");
   if (rt) { railTab = rt.dataset.rtab; return render(); }
@@ -614,7 +636,8 @@ document.addEventListener("click", (e) => {
   if (row && !e.target.closest("#panel")) openPanel(row.dataset.key);
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") filterEvent(e);
+  if (e.key === "Escape") { filterEvent(e); hideTip(); }
+  if (e.key === "`" && !e.target.closest?.("input,select,textarea")) return toggleSquad();
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   if (e.key === "Escape") closePanel();
   else if (e.key === "[") setCollapsed(!$("#shell").classList.contains("collapsed"));
