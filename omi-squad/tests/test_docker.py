@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from helpers import PLUGIN, make_root  # first: puts scripts/ on sys.path
 import harness
 from harness import claudecode
-from helpers import PLUGIN, make_root
 from omi_squad import config, docker, runs
 from omi_squad.config import ConfigError, InfraError
 
