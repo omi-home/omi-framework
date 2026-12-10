@@ -9,6 +9,10 @@ const it = (key, o = {}) => ({
   milestone: "M1", repo: "r", title: key, trail: {}, reworks: {}, agents: { engineer: null, review: null }, ...o,
 });
 
+test("opencode has its own harness chip", () => {
+  assert.deepEqual(harnessChip("opencode"), { mono: "OC", color: "#6366f1" });
+});
+
 test("harnessChip", () => {
   assert.deepEqual(harnessChip("claudecode"), { mono: "CC", color: "#d97757" });
   assert.deepEqual(harnessChip("dsh"), { mono: "DS", color: "var(--text-muted)" });

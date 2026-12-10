@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider } from "../../scripts/omi_board/web/settings.js";
+import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider, harnessOptions } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -30,6 +30,17 @@ test("pinOptions hides accounts the harness cannot run", () => {
   const values = pinOptions(accounts, "claudecode", { claudecode: { accounts: ["claude-subscription", "api:anthropic-messages"] } }).map((o) => o.value);
   assert.deepEqual(values, ["", "sub", "ds"]);
   assert.deepEqual(pinOptions(accounts, "claudecode", { claudecode: { accounts: ["claude-subscription"] } }).map((o) => o.value), ["", "sub"]);
+});
+
+test("harnessOptions lists installed harnesses with labels", () => {
+  const hs = { claudecode: { accounts: ["claude-subscription"] }, opencode: { accounts: ["api:openai-chat"] } };
+  assert.deepEqual(harnessOptions(hs), [{ value: "claudecode", label: "Claude Code" }, { value: "opencode", label: "OpenCode" }]);
+});
+
+test("pinOptions offers no failover for a harness without a subscription", () => {
+  const accounts = [acct({ name: "sub" }), acct({ name: "oa", kind: "api", protocol: "openai-chat" })];
+  const values = pinOptions(accounts, "opencode", { opencode: { accounts: ["api:openai-chat"] } }).map((o) => o.value);
+  assert.deepEqual(values, ["oa"]);
 });
 
 test("subscriptionOptions disables unsupported types", () => {

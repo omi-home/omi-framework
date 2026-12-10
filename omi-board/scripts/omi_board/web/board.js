@@ -98,6 +98,7 @@ export const HARNESS_CHIPS = {
   claudecode: { mono: "CC", color: "#d97757" },
   codex: { mono: "CX", color: "#10a37f" },
   "gemini-cli": { mono: "GM", color: "#4c8dff" },
+  opencode: { mono: "OC", color: "#6366f1" },
 };
 export function harnessChip(name) {
   return HARNESS_CHIPS[name] || { mono: name.slice(0, 2).toUpperCase(), color: "var(--text-muted)" };

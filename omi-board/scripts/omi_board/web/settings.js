@@ -87,9 +87,16 @@ export function costLabel(profile, accounts) {
   const { input, output } = a.prices || {};
   return input == null || output == null ? "price unknown" : `$${input} / $${output} per M`;
 }
+// The Harness select: one option per installed harness, in registry order.
+export function harnessOptions(harnesses) {
+  return Object.keys(harnesses || {}).map((id) => ({ value: id, label: HARNESS_LABELS[id] || id }));
+}
+
+// The failover entry only for a harness that runs a subscription; the server refuses an unpinned profile otherwise.
 export function pinOptions(accounts, harness, harnesses = {}) {
   const protocols = new Set(harnesses[harness]?.accounts || []);
-  return [{ value: "", label: "Any subscription (failover)" },
+  const failover = [...protocols].some((p) => !p.startsWith("api:")) ? [{ value: "", label: "Any subscription (failover)" }] : [];
+  return [...failover,
     ...accounts.filter((a) => usable(a, protocols))
       .map((a) => ({ value: a.name, label: `${a.name} · ${a.kind === "api" ? SHORT[a.protocol] : "subscription"}` }))];
 }
@@ -435,7 +442,7 @@ const DIALOGS = `
 <dialog id="dlg-prof" aria-labelledby="dlg-prof-t"><form method="dialog" id="f-prof"><header><h3 id="dlg-prof-t">Add profile</h3></header><div class="body">
   <div class="field"><label for="p-name">Name</label><input id="p-name" autocomplete="off"></div>
   <div class="field"><label for="p-role">Role</label><select id="p-role"><option>engineer</option><option>reviewer</option></select></div>
-  <div class="field"><label for="p-h">Harness</label><select id="p-h"><option>claudecode</option><option disabled>dsh (phase 2)</option><option disabled>codex (phase 3)</option></select></div>
+  <div class="field"><label for="p-h">Harness</label><select id="p-h"></select></div>
   <div class="field"><label for="p-lv">Level</label><select id="p-lv"><option>low</option><option selected>medium</option><option>high</option></select><span class="hint">tasks of this level may run on it</span></div>
   <div class="field"><label for="p-eff">Effort</label><select id="p-eff">${["low", "medium", "high", "xhigh", "max"].map((e) => `<option>${e}</option>`).join("")}</select></div>
   <div class="field full"><label for="p-acc">Account</label><select id="p-acc"></select><span class="hint">“Any subscription” fails over between subscriptions. Pinned: waits when that account rests.</span></div>
@@ -597,16 +604,31 @@ function fillModels(selected) {
   $("#p-model").innerHTML = list.map((m) => `<option>${esc(m)}</option>`).join("");
   if (selected && list.includes(selected)) $("#p-model").value = selected;
 }
+// The Account select: the accounts the harness runs (failover first when it has a subscription), then the others disabled.
+function fillPins(selected) {
+  const harness = $("#p-h").value, opts = pinOptions(data.accounts, harness, data.harnesses);
+  const left = data.accounts.filter((a) => !opts.some((o) => o.value === a.name));
+  const label = HARNESS_LABELS[harness] || harness;
+  $("#p-acc").innerHTML = opts.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")
+    + left.map((a) => `<option disabled>${esc(a.name)} · not runnable by ${esc(label)}</option>`).join("");
+  const values = opts.map((o) => o.value);
+  $("#p-acc").value = values.includes(selected) ? selected : values[0] ?? "";
+}
+// The Effort select: the chosen harness's efforts; one disabled "—" (medium, which the server ignores) when it takes none.
+function fillEfforts(selected) {
+  const efforts = data.harnesses[$("#p-h").value]?.efforts || [];
+  $("#p-eff").innerHTML = efforts.length ? efforts.map((e) => `<option>${esc(e)}</option>`).join("") : `<option value="medium" disabled selected>—</option>`;
+  $("#p-eff").disabled = !efforts.length;
+  if (efforts.includes(selected)) $("#p-eff").value = selected;
+  else if (efforts.includes("medium")) $("#p-eff").value = "medium";
+}
 function openProfile(p, level) {
   editingProf = p || null;
   $("#dlg-prof-t").textContent = p ? `Edit ${p.name}` : "Add profile";
-  $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-eff").value = p?.effort || "medium"; $("#p-lv").value = p?.level || level || "medium";
+  $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-lv").value = p?.level || level || "medium";
+  $("#p-h").innerHTML = harnessOptions(data.harnesses).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("");
   $("#p-h").value = p?.harness || "claudecode";
-  const opts = pinOptions(data.accounts, $("#p-h").value, data.harnesses);
-  const left = data.accounts.filter((a) => !opts.some((o) => o.value === a.name));
-  $("#p-acc").innerHTML = opts.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")
-    + left.map((a) => `<option disabled>${esc(a.name)} · needs dsh (phase 2)</option>`).join("");
-  $("#p-acc").value = p?.account || ""; fillModels(p?.model);
+  fillEfforts(p?.effort); fillPins(p?.account); fillModels(p?.model);
   $("#p-err").textContent = ""; $("#dlg-prof").showModal(); $("#p-name").focus();
 }
 async function saveProfile() {
@@ -653,6 +675,7 @@ async function onChange(e) {
       toast(t.checked ? `${t.dataset.pen} on` : `${t.dataset.pen} off: the squad skips it`);
     } else if (t.id === "w-pre") { wiz.name = $("#w-name").value; wizPickPreset(t.value); $("#w-url").value = wiz.url; }
     else if (t.id === "a-proto") syncAccountForm();
+    else if (t.id === "p-h") { fillEfforts($("#p-eff").value); fillPins($("#p-acc").value); fillModels(); }
     else if (t.id === "p-acc") fillModels();
     else if (t.dataset?.wm) wiz.models.find((x) => x.n === t.dataset.wm).on = t.checked;
     else if (t.dataset?.m) {
