@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from .config import PLUGIN_DIR, ConfigError, InfraError, Squad, locate_plugin
@@ -23,6 +24,8 @@ ROLE_SKILLS = {
 }
 DAEMON_DOWN = "Docker daemon không chạy: mở Docker Desktop rồi chạy lại"
 HOME_MOUNT = "/home/node/.claude"
+LOCK_WAIT = 15 * 60    # seconds a command waits for another build before giving up
+LOCK_STALE = 30 * 60   # a lock file older than this is abandoned
 
 
 def run(argv: list[str], *, input: str | None = None, check: bool = True,
@@ -151,12 +154,68 @@ def _containers(sq: Squad, all_: bool) -> list[str]:
                        "--format", "{{.Names}}"]))
 
 
+def _image_present(image: str) -> bool:
+    return run(["docker", "image", "inspect", image], check=False).returncode == 0
+
+
+def _take_stale(lock: Path) -> bool:
+    """Remove a stale lock atomically: rename it away first, so only one command takes it over.
+    True when it was removed or already gone; False when it turned out to be fresh (put back)."""
+    mine = lock.with_name(f"{lock.name}.stale-{os.getpid()}")
+    try:
+        os.rename(lock, mine)
+    except FileNotFoundError:
+        return True   # another command took it
+    if time.time() - mine.stat().st_mtime > LOCK_STALE:
+        mine.unlink(missing_ok=True)
+        return True
+    try:
+        os.rename(mine, lock)   # a fresh lock created after our mtime check: give it back
+    except OSError:
+        mine.unlink(missing_ok=True)
+    return False
+
+
+def _take_lock(lock: Path, image: str) -> bool:
+    """Create the lock file, waiting for another build. False when the image appeared while waiting."""
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    waited = 0
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return True
+        except FileExistsError:
+            pass
+        try:
+            # shortcut: mtime-based stale lock, upgrade to pid check if builds ever take longer
+            if time.time() - lock.stat().st_mtime > LOCK_STALE:
+                if _take_stale(lock):
+                    continue
+        except FileNotFoundError:
+            continue   # released between our attempt and the stat
+        if waited >= LOCK_WAIT:
+            raise InfraError(f"image build lock held: {lock}; remove it if no squad command is running")
+        time.sleep(1)
+        waited += 1
+        if _image_present(image):
+            return False
+
+
 def ensure_image(sq: Squad) -> str:
-    """Build the image if missing; a rebuild removes the workspace's containers and older images. Returns its name."""
+    """Build the image if missing; a rebuild removes the workspace's containers and older images. Returns its name.
+    A lock file serialises builds: a command that waited finds the image built and does nothing more."""
     ensure_daemon()
     image = image_name(sq, *versions(sq))
-    if run(["docker", "image", "inspect", image], check=False).returncode != 0:
-        context = build_context(sq, squad_dir(sq) / "build")
+    if _image_present(image):
+        return image
+    lock = squad_dir(sq) / "build.lock"
+    if not _take_lock(lock, image):
+        return image
+    context = squad_dir(sq) / f"build-{image.rsplit(':', 1)[-1]}"
+    try:
+        if _image_present(image):   # another command finished between our check and the lock
+            return image
+        build_context(sq, context)
         run(["docker", "build", "-t", image, "--label", _label(sq), str(context)])
         stale = _containers(sq, all_=True)
         if stale:
@@ -166,6 +225,10 @@ def ensure_image(sq: Squad) -> str:
         if old:
             run(["docker", "rmi", *old])
         run(["docker", "builder", "prune", "-f", "--filter", f"label={_label(sq)}"])
+    finally:
+        shutil.rmtree(context, ignore_errors=True)
+        shutil.rmtree(squad_dir(sq) / "build", ignore_errors=True)   # pre-digest folder of older versions
+        lock.unlink(missing_ok=True)
     return image
 
 

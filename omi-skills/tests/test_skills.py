@@ -120,7 +120,7 @@ class SkillLint(unittest.TestCase):
     def test_plan_template_has_squad_lines(self):
         # Catches: plans that omi_board.py import-plan cannot read dependencies, risk or designs from.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
-        for term in ("**Depends:**", "**Risk:** low | high · **Level:** low | medium | high", "**Design:**"):
+        for term in ("**Depends:**", "**Risk:** low | medium | high · **Level:** low | medium | high", "**Design:**"):
             self.assertIn(term, text)
 
     def test_database_references_cover_conventions(self):

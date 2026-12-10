@@ -43,7 +43,7 @@ you touch that has grown unwieldy is fine.
     for an algorithm the signature and tests leave open, or copy the spec fixes;
   - verification step: the command and the output that means it passed;
   - another task's output: point to its Interfaces block, don't repeat its code.
-- Risk is high when the task touches auth, money, schema or migrations, concurrency, or input from outside; Depends lists the tasks whose output this one consumes; tasks sharing a file depend on each other.
+- Risk is high when the task touches auth, money, schema or migrations, concurrency, or input from outside; medium for a non-trivial change of behaviour in shared code or across modules; low for the rest. Depends lists the tasks whose output this one consumes; tasks sharing a file depend on each other.
 - Level is the cheapest engineer that fits: low is mechanical and fully specified; medium is an ordinary task in one module with interfaces given; high crosses modules, concurrency, security or secrets, schema, an open algorithm, or failed once at medium. Level and risk are independent: a small change to auth is Level low, Risk high.
 - A plan longer than its code has written the code. Lines that decide nothing ("TBD",
   "handle edge cases", "add validation", "write tests", a type no task defines) are the
@@ -92,7 +92,7 @@ is not permission to break. Each line gets its test in the owning task.]
 - Modify: `exact/path/to/existing.py:123-145`
 - Test: `tests/exact/path/to/test.py`
 
-**Depends:** Task 2, Task 3 (or `none`) · **Risk:** low | high · **Level:** low | medium | high
+**Depends:** Task 2, Task 3 (or `none`) · **Risk:** low | medium | high · **Level:** low | medium | high
 **Design:** `docs/design/<feature>/<screen>.html` (UI tasks only; omit otherwise)
 
 **Interfaces:**

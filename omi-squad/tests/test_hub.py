@@ -102,23 +102,41 @@ class Hub(unittest.TestCase):
         self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
         self.assertIsNone(self.board.show("OMI-2")["stage"])
 
-    def test_init_refuses_a_high_risk_level_without_a_reviewer(self):
-        # Catches: a high-risk medium task starting when no reviewer of level medium could ever review it.
+    def test_init_refuses_a_high_risk_without_a_high_reviewer(self):
+        # Catches: a high-risk task (Level medium) starting when no reviewer of level high could review it.
         self.assertEqual(self.board.show("OMI-3")["risk"], "high")
         self.board.call("edit", "OMI-3", "--level", "medium")
+        self.board.call("squad-config", "profile", "remove", "reviewer")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")
+        self.assertEqual(str(ctx.exception), "Task OMI-3 needs a reviewer profile of level high: add one in "
+                                             "Settings or 'squad-config profile add ... --level high'")
+        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+
+    def test_init_refuses_a_medium_risk_without_a_medium_reviewer(self):
+        # Catches: a medium-risk task starting when no reviewer of level medium could ever review it.
+        self.board.call("edit", "OMI-2", "--risk", "medium", "--level", "low")
         self.board.call("squad-config", "profile", "remove", "reviewer-medium")
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
-        self.assertEqual(str(ctx.exception), "Task OMI-3 needs a reviewer profile of level medium: add one in "
+        self.assertEqual(str(ctx.exception), "Task OMI-2 needs a reviewer profile of level medium: add one in "
                                              "Settings or 'squad-config profile add ... --level medium'")
         self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
-        self.board.call("edit", "OMI-3", "--level", "high")   # a low-risk medium task needs no reviewer
-        self.board.call("edit", "OMI-2", "--level", "medium")
+
+    def test_level_stays_explicit_and_low_risk_defaults_to_low(self):
+        # Catches: risk overriding an explicit Level, or a low-risk task with no Level not running at low.
+        self.assertEqual(self.board.show("OMI-2")["effective_level"], "low")
+        self.board.call("edit", "OMI-2", "--risk", "medium", "--level", "high")
+        self.assertEqual(self.board.show("OMI-2")["effective_level"], "high")
+
+    def test_init_low_risk_needs_no_reviewer_of_its_level(self):
+        # Catches: a low-risk task demanding a reviewer profile.
+        self.board.call("squad-config", "profile", "remove", "reviewer-medium")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
 
     def test_init_refuses_without_a_high_reviewer(self):
         # Catches: a plan starting when its closing review-plan (always level high) could never run.
-        self.board.call("edit", "OMI-3", "--level", "medium")   # no task needs the high reviewer itself
+        self.board.call("edit", "OMI-3", "--risk", "medium")   # no task needs the high reviewer itself
         self.board.call("squad-config", "profile", "remove", "reviewer")
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
@@ -167,15 +185,17 @@ class Hub(unittest.TestCase):
 
     def test_next_respects_deps_and_locks(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")
-        extra = self.board.call("add", "task", "Gamma", "--repo", "sandbox/api", "--risk", "high")["key"]   # OMI-4
+        # Catches: `next` naming a profile, not the level the task runs at (a high-risk task with Level medium: medium).
+        extra = self.board.call("add", "task", "Gamma", "--repo", "sandbox/api", "--risk", "high",
+                                "--level", "medium")["key"]   # OMI-4
         self.board.move_stage(extra, "ready")
         self.board.call("depend", extra, "OMI-2")
         # OMI-2 and OMI-3 share shared.go: import-plan already made OMI-3 depend on OMI-2.
         self.assertEqual([t["key"] for t in hub.next_tasks(self.sq, self.board)], ["OMI-2"])
-        self.assertEqual(hub.next_tasks(self.sq, self.board)[0]["profile"], "engineer")
+        self.assertEqual(hub.next_tasks(self.sq, self.board)[0]["level"], "low")   # low risk, no Level
         self.board.move_stage("OMI-2", "done")
-        listed = {t["key"]: t["profile"] for t in hub.next_tasks(self.sq, self.board)}
-        self.assertEqual(listed, {"OMI-3": "engineer-deep", extra: "engineer-deep"})
+        listed = {t["key"]: t["level"] for t in hub.next_tasks(self.sq, self.board)}
+        self.assertEqual(listed, {"OMI-3": "high", extra: "medium"})
         # a lock held by another item hides a task even when its deps are done
         (self.root / "docs" / "plans" / "q.md").write_text(
             "# Q\n\n### Task 1: Holder\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Modify: `shared.go`\n",
@@ -216,7 +236,7 @@ class Hub(unittest.TestCase):
             code, out, err = run_cli(self.root, "init", "docs/plans/p.md")
             self.assertEqual(code, 0, err)
             code, out, err = run_cli(self.root, "next")
-            self.assertEqual((code, out.split()[:2]), (0, ["OMI-2", "engineer"]))
+            self.assertEqual((code, out.split()[:2]), (0, ["OMI-2", "low"]))
             code, out, err = run_cli(self.root, "sync", "--json")
             self.assertEqual(code, 0, err)
             self.assertIn("sandbox/api", out)

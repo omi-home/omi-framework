@@ -85,7 +85,7 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
             in_files = True
             continue
         bullet = _FILES_BULLET.match(stripped)
-        if in_files and not bullet and stripped[:1] in ("-", "*") and not line[:1].isspace():
+        if in_files and not bullet and re.match(r"[-*]\s", stripped) and not line[:1].isspace():
             raise BoardError(f"{plan_name}: Task {number}: Files line not understood: '{stripped}'"
                              " (use - Create:, - Modify: or - Test:)")
         if in_files and line[:1].isspace() and not bullet:
@@ -102,7 +102,7 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
         if task["risk"] is None and (m := _RISK.search(line)):
             risk = m.group(1).strip("*`.,").lower()
             if risk not in items.RISKS:
-                raise BoardError(f"Task {number}: risk '{risk}' must be low or high")
+                raise BoardError(f"Task {number}: risk '{risk}' must be low, medium or high")
             task["risk"] = risk
         if task["level"] is None and (m := _LEVEL.search(line)):
             level = m.group(1).strip("*`.,").lower()

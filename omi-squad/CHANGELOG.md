@@ -1,3 +1,21 @@
+## 0.5.0 (2026-12-10)
+
+### Features
+
+- review medium-risk tasks with a medium reviewer
+
+### Fixes
+
+- take a stale build lock atomically and drop the old build folder
+- lock the image build so two commands do not race
+- pipeline docstring names medium-risk review (F-40)
+- review-plan follow-ups for risk medium
+
+### Other
+
+- risk medium in plan and squad skills; web medium badge
+- pin level medium where tests relied on the old fallback
+
 ## 0.4.0 (2026-12-09)
 
 ### Features

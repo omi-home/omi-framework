@@ -20,6 +20,7 @@
   --st-waiting: #d29922;
 
   --risk-high: #ff7b72;
+  --risk-medium: #d29922;
   --radius: 8px;
   --radius-sm: 5px;
   --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -303,6 +304,7 @@ body.v-settings .rail h2.rh { display: none; }
 .pipes > .waiting { display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
 .badge { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-strong); color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
 .badge.high { color: var(--risk-high); border-color: color-mix(in srgb, var(--risk-high) 45%, transparent); }
+.badge.medium { color: var(--risk-medium); border-color: color-mix(in srgb, var(--risk-medium) 45%, transparent); }
 .chip-slot { font: 12px var(--mono); color: var(--text-muted); background: var(--surface-3); border-radius: 4px; padding: 0 6px; }
 
 /* ---------- hierarchy ---------- */

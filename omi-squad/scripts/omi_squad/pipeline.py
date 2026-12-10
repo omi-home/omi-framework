@@ -1,4 +1,4 @@
-"""The run/fix pipeline: dispatch -> gate -> review (high risk) -> merge queue, with fix rounds, until a stop point.
+"""The run/fix pipeline: dispatch -> gate -> review (medium or high risk) -> merge queue, with fix rounds, until a stop point.
 
 A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts go back to the engineer without
 waking main, until max_attempts. Whichever process pops an item from the merge queue merges it and leaves the
@@ -119,7 +119,7 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str]:
 
 def review(sq: Squad, board: Board, key: str) -> Stop | None:
     item = board.show(key)
-    if item["risk"] != "high":
+    if item["risk"] not in ("medium", "high"):
         return None
     board.move_stage(key, "review")
     state = runs.load_state(sq.root, key)
@@ -151,7 +151,8 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     request = _write(sq, key, "review-request.md", text(again))
     # A re-review that cannot resume its session runs fresh: that reviewer never saw the earlier diff.
     full = _write(sq, key, "review-request-full.md", text(False)) if again else None
-    stop = _run_reviewer(sq, board, key, request, state["reviewer_session"] if again else None, full=full)
+    stop = _run_reviewer(sq, board, key, request, state["reviewer_session"] if again else None,
+                         level=item["risk"], full=full)
     state = runs.load_state(sq.root, key)
     if (folder / "review.md").exists():
         state["reviewed_sha"] = state["gated_sha"]

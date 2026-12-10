@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from helpers import SCRIPT, make_root, run_cli, run_cli_json
+from omi_board.items import effective_level
 
 
 class Items(unittest.TestCase):
@@ -158,9 +159,28 @@ class Items(unittest.TestCase):
         run_cli(self.root, "add", "task", "Risky", "--risk", "high")
         run_cli(self.root, "add", "task", "Plain", "--risk", "low")
         run_cli(self.root, "add", "task", "Bare")
+        run_cli(self.root, "add", "task", "Mid", "--risk", "medium")
+        run_cli(self.root, "add", "task", "Pinned", "--level", "high", "--risk", "low")
         got = [(i["level"], i["effective_level"]) for i in run_cli_json(self.root, "list")]
-        self.assertEqual(got, [("low", "low"), (None, "high"), (None, "medium"), (None, "medium")])
+        self.assertEqual(got, [("low", "low"), (None, "high"), (None, "low"), (None, "low"), (None, "medium"),
+                               ("high", "high")])
         self.assertEqual(run_cli(self.root, "add", "task", "Bad", "--level", "huge")[0], 1)
+
+    def test_effective_level_follows_risk(self):
+        # Catches: a level-less task not running at its risk's level (low -> low, medium -> medium), or risk
+        # overriding an explicit level.
+        self.assertEqual((effective_level(None, "low"), effective_level(None, "medium"), effective_level(None, "high"),
+                          effective_level(None, None), effective_level("high", "low"), effective_level("low", "high")),
+                         ("low", "medium", "high", "low", "high", "low"))
+
+    def test_add_stores_risk_medium(self):
+        # Catches: the CLI or the items CHECK refusing medium.
+        self.assertEqual(run_cli(self.root, "add", "task", "M", "--risk", "medium")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["risk"], "medium")
+        run_cli(self.root, "edit", "OMI-1", "--risk", "high")
+        self.assertEqual(run_cli(self.root, "edit", "OMI-1", "--risk", "medium")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["risk"], "medium")
+        self.assertEqual(run_cli(self.root, "add", "task", "X", "--risk", "extreme")[0], 1)
 
     def test_add_stores_level(self):
         # Catches: add dropping --level from the fixed INSERT column list.
@@ -177,7 +197,7 @@ class Items(unittest.TestCase):
         run_cli(self.root, "edit", "OMI-1", "--level", "none")
         self.assertIsNone(run_cli_json(self.root, "show", "OMI-1")["level"])
         self.assertIn("LEVEL", run_cli(self.root, "list")[1])
-        self.assertIn("effective_level: medium", run_cli(self.root, "show", "OMI-1")[1])
+        self.assertIn("effective_level: low", run_cli(self.root, "show", "OMI-1")[1])
 
     def test_dev_board_with_old_migration_4_gets_new_columns(self):
         # Catches: a board that applied migration 4 before it gained items.level / agent_runs.skills failing to open.

@@ -25,7 +25,7 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 
 | Command | Does |
 |---|---|
-| `add <kind> <title> [--body \| --body-file PATH] [--priority --risk --level --repo --parent]` | new item; kind `epic` (Epic), `feature` (FR), `nfr` (NFR), `change` (CR), `task`, `bug`, `chore`; priority `p0`–`p3` (default `p2`), risk `low\|high`, level `low\|medium\|high`. No body stores the kind's template; a body missing a required `## ` section is refused. An epic has no parent and holds only FR/NFR/CR |
+| `add <kind> <title> [--body \| --body-file PATH] [--priority --risk --level --repo --parent]` | new item; kind `epic` (Epic), `feature` (FR), `nfr` (NFR), `change` (CR), `task`, `bug`, `chore`; priority `p0`–`p3` (default `p2`), risk `low\|medium\|high`, level `low\|medium\|high`. No body stores the kind's template; a body missing a required `## ` section is refused. An epic has no parent and holds only FR/NFR/CR |
 | `template <kind>` | print the kind's body template (`## ` sections; `(optional)` ones may be left out) |
 | `show <KEY>` / `list [--status --stage --kind --assignee --milestone --label --repo]` | read items; titles print with their type tag, `[FR] Login` (JSON keeps the bare title) |
 | `edit <KEY> [--title --body --priority --risk --level --estimate --repo --parent --milestone]` | change fields; `none` clears risk, level, repo, parent, milestone |
@@ -33,7 +33,7 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 | `assign <KEY> <who>` / `history <KEY>` | assignee; field-by-field history |
 | `label <KEY> <label> [--remove]` / `link <KEY> <spec\|plan\|design\|branch\|pr> <target>` / `depend <KEY> <ON_KEY> [--remove]` | relations; dependency cycles are refused |
 | `milestone add <name> [--due YYYY-MM-DD]` / `milestone list` / `milestone close <name>` | milestones with open/done counts |
-| `import-plan <plan.md> [--repo PATH]` | a plan becomes a feature (titled by its `# ` heading without ` Plan`) plus one task per `### Task <n>:`; optional header lines `**Type:** nfr\|change` (the feature's kind), `**Epic:** OMI-n` (its parent epic) and `**Milestone:** <name>` (on the feature and every task; must exist). Re-import updates only what the plan owns and refuses a renumbered plan; a relative path is read from `--root` |
+| `import-plan <plan.md> [--repo PATH]` | a plan becomes a feature (titled by its `# ` heading without ` Plan`) plus one task per `### Task <n>:`; optional header lines `**Type:** nfr\|change` (the feature's kind), `**Epic:** OMI-n` (its parent epic) and `**Milestone:** <name>` (on the feature and every task; must exist). Re-import updates only what the plan owns and refuses a renumbered plan; a relative path is read from `--root`. Without `--repo` a re-import keeps the feature's repo, else the workspace's only app repo is used, and with none or several the import is refused and names the candidates |
 | `lock <KEY>` / `unlock <KEY>` / `locks` | lock all of an item's files or none; a conflict names file and holder |
 | `queue add\|next\|requeue\|done <KEY>` / `queue list` | merge queue, one item `merging` at a time |
 | `agent-run add <KEY> [--slot --profile --skills '<json>' --harness --model --effort --session --input-tokens --output-tokens --cache-read-tokens --cache-creation-tokens --cost --duration-ms --outcome --account]` / `agent-run list [<KEY>]` | cost of each agent run, with totals |

@@ -38,15 +38,15 @@ def _push_base(sq: Squad, repo: str) -> None:
 
 
 def _check_levels(board: Board, tasks: list[dict]) -> None:
-    """Every task that will still run has an engineer profile of its level, and a reviewer one when high risk;
-    the plan review (review-plan) has a reviewer of level high."""
+    """Every task that will still run has an engineer profile of its level, and a reviewer one of its risk's level
+    when medium or high risk; the plan review (review-plan) has a reviewer of level high."""
     have = {(p["role"], p["level"]) for p in board.profiles()}
     for task in tasks:
         if task["status"] == "done":
             continue
-        level = task["effective_level"]
-        for role, article in (("engineer", "an"), ("reviewer", "a")):
-            if (role == "engineer" or task["risk"] == "high") and (role, level) not in have:
+        for role, article, level in (("engineer", "an", task["effective_level"]),
+                                     ("reviewer", "a", task["risk"])):
+            if (role == "engineer" or level in ("medium", "high")) and (role, level) not in have:
                 raise SquadError(f"Task {task['key']} needs {article} {role} profile of level {level}: add one in "
                                  f"Settings or 'squad-config profile add ... --level {level}'")
     if ("reviewer", "high") not in have:   # review-plan always runs at level high
@@ -57,8 +57,8 @@ def _check_levels(board: Board, tasks: list[dict]) -> None:
     for task in tasks:
         if task["status"] != "done":
             needed.setdefault(("engineer", task["effective_level"]), task["key"])
-            if task["risk"] == "high":
-                needed.setdefault(("reviewer", task["effective_level"]), task["key"])
+            if task["risk"] in ("medium", "high"):
+                needed.setdefault(("reviewer", task["risk"]), task["key"])
     for (role, level), key in needed.items():
         _pick_or_refuse(board, role, level, f"cannot run Task {key}")
     _pick_or_refuse(board, "reviewer", "high", "cannot run the plan review")
@@ -114,8 +114,7 @@ def next_tasks(sq: Squad, board: Board) -> list[dict]:
             continue
         if any(held.get((item["repo"] or "", f["path"]), item["key"]) != item["key"] for f in item["files"]):
             continue
-        found.append({"key": item["key"], "title": item["title"],
-                      "profile": "engineer-deep" if item["risk"] == "high" else "engineer"})
+        found.append({"key": item["key"], "title": item["title"], "level": item["effective_level"]})
     return found
 
 

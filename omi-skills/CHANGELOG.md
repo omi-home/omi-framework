@@ -1,3 +1,9 @@
+## 0.7.1 (2026-12-10)
+
+### Other
+
+- risk medium in plan and squad skills; web medium badge
+
 ## 0.7.0 (2026-12-09)
 
 ### Features

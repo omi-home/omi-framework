@@ -170,7 +170,7 @@ class WebData(unittest.TestCase):
         run_cli(self.root, "edit", self.t1, "--level", "low", "--risk", "high")
         got = self.items()
         self.assertEqual((got[self.t1]["level"], got[self.t1]["effective_level"]), ("low", "low"))
-        self.assertEqual((got[self.t2]["level"], got[self.t2]["effective_level"]), (None, "medium"))
+        self.assertEqual((got[self.t2]["level"], got[self.t2]["effective_level"]), (None, "low"))
         detail = item_detail(self.conn, self.t1)
         self.assertEqual(detail["effective_level"], "low")
         self.assertIn("skills", detail["runs"][0])

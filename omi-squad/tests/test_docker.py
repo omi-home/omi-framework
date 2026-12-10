@@ -121,6 +121,98 @@ class Docker(unittest.TestCase):
         self.assertIn(f"omi.squad={h}", fake.calls[build_at])
         self.assertFalse(any(c[1:3] == ["system", "prune"] for c in fake.calls))
 
+    def _fake_jobs(self):
+        jobs = self.tmp / "jobs"
+        jobs.mkdir(exist_ok=True)
+        return mock.patch.object(docker, "JOBS_DIR", jobs)
+
+    def test_waiting_command_skips_build_when_image_appears(self):
+        # Catches: the late command rebuilding and removing the early one's containers.
+        lock = docker.squad_dir(self.sq) / "build.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("")
+        answers = iter([1, 0])
+
+        class Fake(FakeDocker):
+            def __call__(s, argv, **kw):
+                if argv[:3] == ["docker", "image", "inspect"]:
+                    s.calls.append(list(argv))
+                    return subprocess.CompletedProcess(argv, next(answers), "", "")
+                return super().__call__(argv, **kw)
+
+        fake = Fake()
+        with mock.patch.object(docker, "run", fake), mock.patch.object(docker.time, "sleep"):
+            image = docker.ensure_image(self.sq)
+        self.assertTrue(image.startswith("omi-agent-"))
+        for verb in ("build", "rm", "rmi"):
+            self.assertEqual(fake.named(verb), [])
+        self.assertTrue(lock.exists())   # not ours: left alone
+
+    def test_stale_lock_is_taken(self):
+        lock = docker.squad_dir(self.sq) / "build.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("")
+        old = lock.stat().st_mtime - 31 * 60
+        os.utime(lock, (old, old))
+        fake = FakeDocker({("docker", "image", "inspect"): (1, "")})
+        with mock.patch.object(docker, "run", fake), self._fake_jobs(), mock.patch.object(docker.time, "sleep"):
+            docker.ensure_image(self.sq)
+        self.assertEqual(len(fake.named("build")), 1)
+        self.assertFalse(lock.exists())
+
+    def test_stale_takeover_loses_to_fresh_lock(self):
+        # Catches: deleting a lock another command created after our mtime check, so two builds run.
+        lock = docker.squad_dir(self.sq) / "build.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("")
+        old = lock.stat().st_mtime - 31 * 60
+        os.utime(lock, (old, old))
+        real_rename, swapped = os.rename, []
+
+        def rename(src, dst):
+            if not swapped:   # between the mtime check and the takeover another command replaces the lock
+                swapped.append(1)
+                lock.unlink()
+                lock.write_text("")
+            real_rename(src, dst)
+
+        def sleep(_):
+            lock.unlink(missing_ok=True)   # the other command finishes
+
+        fake = FakeDocker({("docker", "image", "inspect"): (1, "")})
+        with mock.patch.object(docker, "run", fake), self._fake_jobs(), \
+                mock.patch.object(docker.time, "sleep", sleep), mock.patch.object(docker.os, "rename", rename):
+            docker.ensure_image(self.sq)
+        self.assertEqual(len(fake.named("build")), 1)
+        self.assertEqual(list(lock.parent.glob("build.lock*")), [])
+
+    def test_lock_wait_limit(self):
+        lock = docker.squad_dir(self.sq) / "build.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("")
+        fake = FakeDocker({("docker", "image", "inspect"): (1, "")})
+        with mock.patch.object(docker, "run", fake), mock.patch.object(docker.time, "sleep"), \
+                mock.patch.object(docker, "LOCK_WAIT", 3):
+            with self.assertRaises(InfraError) as ctx:
+                docker.ensure_image(self.sq)
+        self.assertIn("image build lock held", str(ctx.exception))
+
+    def test_lock_released_when_build_fails(self):
+        fake = FakeDocker({("docker", "image", "inspect"): (1, ""), ("docker", "build"): (1, "")})
+        with mock.patch.object(docker, "run", fake), self._fake_jobs():
+            with self.assertRaises(InfraError):
+                docker.ensure_image(self.sq)
+        self.assertFalse((docker.squad_dir(self.sq) / "build.lock").exists())
+        self.assertEqual(list(docker.squad_dir(self.sq).glob("build-*")), [])
+
+    def test_build_folder_removed_after_build(self):
+        fake = FakeDocker({("docker", "image", "inspect"): (1, "")})
+        with mock.patch.object(docker, "run", fake), self._fake_jobs():
+            docker.ensure_image(self.sq)
+        self.assertEqual(len(fake.named("build")), 1)
+        self.assertEqual(list(docker.squad_dir(self.sq).glob("build-*")), [])
+        self.assertFalse((docker.squad_dir(self.sq) / "build.lock").exists())
+
     def test_write_file_uses_stdin(self):
         fake = FakeDocker()
         with mock.patch.object(docker, "run", fake):

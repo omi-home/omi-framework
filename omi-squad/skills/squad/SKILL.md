@@ -35,8 +35,8 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
    since its approval (`doc diff`, ask the user, `doc approve` again); checks Docker and git,
    pushes `develop` to the hub, marks the plan's tasks ready. Each repo needs a `develop` branch.
    A task whose design is not approved, or changed since, is refused at dispatch the same way.
-3. `<omi-squad> next`: ready tasks (dependencies done, files free) with the suggested profile
-   (`engineer-deep` for `Risk: high`).
+3. `<omi-squad> next`: ready tasks (dependencies done, files free) with the level each runs at
+   (the task's `**Level:**`, else its risk). Medium and high risk tasks are reviewed, at a reviewer of their risk's level; low risk tasks are not.
 4. `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the
    background** (Bash `run_in_background`; dispatch, gate, review, merge). Each task prints its stop
    line when it stops, before the command ends: watch the output, answer a question meanwhile:
