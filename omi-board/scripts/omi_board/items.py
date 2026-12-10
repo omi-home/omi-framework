@@ -138,6 +138,8 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
         check_value("stage", fields["stage"], STAGES)
         if fields["stage"] in STAGE_STATUS:
             fields["status"] = STAGE_STATUS[fields["stage"]]
+    if fields.get("status") == "done" and "stage" not in fields and item["stage"] is not None:
+        fields["stage"] = "done"
     changes, shown = {}, []
     for name, value in fields.items():
         if name not in _FIELDS:
@@ -165,6 +167,10 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
         log_event(conn, item["id"], actor, name, old_shown, new_shown)
     if changes:
         update_row(conn, "items", item["id"], **changes)
+    if changes.get("stage") == "done" or changes.get("status") == "done":
+        from .coordination import unlock
+
+        unlock(conn, key, actor)
     return shown
 
 

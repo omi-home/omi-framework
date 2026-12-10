@@ -1,14 +1,18 @@
 """omi_board.items via the CLI: keys, fields, stage-derived status, history, filters, concurrent adds."""
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import SCRIPT, make_root, run_cli, run_cli_json
 from omi_board.items import effective_level
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "plan.md"
 
 
 class Items(unittest.TestCase):
@@ -60,6 +64,43 @@ class Items(unittest.TestCase):
         run_cli(self.root, "move", "OMI-1", "--stage", "running")
         self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "")[0], 1)
         self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["stage"], "running")
+
+    def test_status_done_ends_stage_and_releases_locks(self):
+        # Catches: closing by status alone leaving stage ready (still listed by `next`) and locks held.
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "move", "OMI-2", "--stage", "ready")
+        run_cli(self.root, "lock", "OMI-2")
+        self.assertEqual({l["path"] for l in run_cli_json(self.root, "locks")}, {"a.py", "b.py"})
+        self.assertEqual(run_cli(self.root, "move", "OMI-2", "--status", "done", "--actor", "main")[0], 0)
+        item = run_cli_json(self.root, "show", "OMI-2")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+        self.assertEqual(run_cli_json(self.root, "locks"), [])
+        fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-2")]
+        self.assertIn(("status", "todo", "done", "main"), fields)
+        self.assertIn(("stage", "ready", "done", "main"), fields)
+        self.assertIn(("lock", "a.py, b.py", None, "main"), fields)
+
+    def test_status_done_keeps_null_stage(self):
+        # Catches: inventing a stage on a plain item closed as done.
+        run_cli(self.root, "add", "task", "T")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "done")[0], 0)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("done", None))
+
+    def test_stage_done_releases_locks(self):
+        # Catches: the merge path (stage done) keeping the item's locks when unlock was skipped.
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "lock", "OMI-2")
+        self.assertEqual(run_cli(self.root, "move", "OMI-2", "--stage", "done", "--actor", "squad")[0], 0)
+        item = run_cli_json(self.root, "show", "OMI-2")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+        self.assertEqual(run_cli_json(self.root, "locks"), [])
+        fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-2")]
+        self.assertIn(("lock", "a.py, b.py", None, "squad"), fields)
 
     def test_busy_database_exit_3_one_line(self):
         # Catches (review 3): a lock held past busy_timeout printing a traceback with exit 1, like a user error.
