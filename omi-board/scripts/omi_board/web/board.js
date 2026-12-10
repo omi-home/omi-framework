@@ -93,7 +93,6 @@ export function modelLabel(model) {
 }
 
 export const modelOf = (a) => (a ? `${modelLabel(a.model)} · ${a.effort}` : "");
-export const viaOf = (a) => (a ? [a.harness, a.account].filter(Boolean).join(" · ") : "");
 
 export const HARNESS_CHIPS = {
   claudecode: { mono: "CC", color: "#d97757" },

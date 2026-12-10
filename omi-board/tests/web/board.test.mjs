@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel, viaOf, stepDetail, harnessChip,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel, stepDetail, harnessChip,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -98,12 +98,6 @@ test("flowSteps in review", () => {
   assert.equal(s[1].duration, "10m");
   assert.equal(s[1].agent, "engineer");
   assert.equal(s[3].interrupted, undefined);
-});
-
-test("viaOf", () => {
-  assert.equal(viaOf(null), "");
-  assert.equal(viaOf({ harness: "claudecode", account: null }), "claudecode");
-  assert.equal(viaOf({ harness: null, account: null }), "");
 });
 
 test("flowSteps blocked and interrupted", () => {
