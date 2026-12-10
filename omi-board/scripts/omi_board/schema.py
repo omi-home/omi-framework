@@ -5,7 +5,7 @@ _NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
 _STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NULL DEFAULT {_NOW}"
 
 # items rebuilt with `waiting` in the stage CHECK (SQLite cannot widen a CHECK) and the level column last, as
-# ALTER TABLE ADD COLUMN placed it. Used by migration 4 and by _widen_stage for a dev board that applied a draft of it.
+# ALTER TABLE ADD COLUMN placed it. Used by migration 4 and, with risk widened, migration 6, and by _widen_stage for a dev board that applied a draft of it.
 _ITEMS_REBUILD = f"""
 CREATE TABLE items_new (
     id INTEGER PRIMARY KEY,
