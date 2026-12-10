@@ -406,13 +406,16 @@ def _cmd_sc_set(args, conn, root):
     return {"key": args.key, "value": value}, f"{args.key}: {value}"
 
 
+_OFF_HINT = ("{name} is off until it has models and is enabled: "
+             "account models {name} --add <model>, then account edit {name} --enable")
+
+
 def _cmd_sc_account_add(args, conn, root):
     data, text = _account_out(sc.add_account(conn, args.name, args.kind, args.actor, protocol=args.protocol,
                                              auth_header=args.auth_header, base_url=args.base_url,
                                              secret=_stdin_secret(args.secret), prices=_prices(args)))
     if args.kind == "subscription":
-        text += (f"\n{args.name} is off until it has models and is enabled: "
-                 f"account models {args.name} --add <model>, then account edit {args.name} --enable")
+        text += "\n" + _OFF_HINT.format(name=args.name)
     return data, text
 
 
@@ -586,6 +589,8 @@ def _cmd_sc_import_setting(args, conn, root):
             "account": account["name"], "has_secret": account["has_secret"]}
     text = (f"imported squad settings and profiles {', '.join(data['profiles'])}; account default "
             f"({'with' if account['has_secret'] else 'without'} a secret); backup omi-setting.json.bak")
+    if not account["enabled"]:
+        text += "\n" + _OFF_HINT.format(name=account["name"])
     return data, text
 
 

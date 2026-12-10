@@ -554,6 +554,14 @@ function wizPaint() {
     `<label><input type="checkbox" data-wm="${esc(m.n)}" ${m.on ? "checked" : ""}> <span class="mono">${esc(m.n)}</span></label>`).join("") || `<span class="faint">No models yet: fetch or add by hand.</span>`}</div>
     <p class="err full" id="w-err" role="alert">${esc(wiz.fetchErr || "")}</p>`;
 }
+// Step 3's requests: the models PUT when the ticks changed, then enabling a connection that was created off.
+export function wizStep3Requests(name, keep, have, enabled) {
+  const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
+  const base = `/api/settings/account/${encodeURIComponent(name)}`, out = [];
+  if (add.length || remove.length) out.push(["PUT", `${base}/models`, { add, remove }]);
+  if (!enabled) out.push(["PUT", base, { enabled: true }]);
+  return out;
+}
 function openWizard(provider) {
   const sup = data.subscriptions.find((s) => s.id === provider);
   wiz = { step: 1, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", models: [], fetchErr: "", created: null };
@@ -587,11 +595,9 @@ async function wizNext() {
     } catch (e) { return err(e.message); }
     wiz.step = 3; wizPaint();
   } else {
-    const keep = wiz.models.filter((m) => m.on).map((m) => m.n), have = acc(wiz.created)?.models || [];
-    const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
+    const keep = wiz.models.filter((m) => m.on).map((m) => m.n);
     try {
-      if (add.length || remove.length) await write("PUT", `/api/settings/account/${enc(wiz.created)}/models`, { add, remove });
-      if (!acc(wiz.created)?.enabled) await write("PUT", `/api/settings/account/${enc(wiz.created)}`, { enabled: true });
+      for (const [method, path, body] of wizStep3Requests(wiz.created, keep, acc(wiz.created)?.models || [], acc(wiz.created)?.enabled)) await write(method, path, body);
     } catch (e) { return err(e.message); }
     $("#dlg-add").close(); flashName = wiz.created; draw(); toast("Connection added");
   }

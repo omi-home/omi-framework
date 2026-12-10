@@ -270,6 +270,13 @@ class ImportSetting(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": TOKEN}):
             return run_cli(self.root, "squad-config", "import-setting", *args)
 
+    def test_import_without_profiles_says_the_account_is_off(self):
+        # Catches: import-setting creating a model-less `default` subscription without saying it is off.
+        self.file.write_text('{"version": 1, "squad": {"baseBranch": "develop"}}')
+        code, out, err = self.import_()
+        self.assertEqual(code, 0, err)
+        self.assertIn("default is off until it has models and is enabled", out)
+
     def test_import_workspace_setting(self):
         # Catches: profiles not copied (defaults kept), no default account, squad left in the file, a lossy .bak.
         code, out, err = self.import_("--json")
