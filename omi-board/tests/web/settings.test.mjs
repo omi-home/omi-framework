@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts } from "../../scripts/omi_board/web/settings.js";
+import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -273,4 +273,25 @@ test("levelBadge: plain badge for low, level class for medium and high", () => {
   assert.match(levelBadge("low"), /class="badge">low</);
   assert.match(levelBadge("medium"), /class="badge medium">medium</);
   assert.match(levelBadge("high"), /class="badge high">high</);
+});
+
+test("moveNeighbour skips an off profile", () => {
+  const ps = [prof({ name: "A", position: 1 }), prof({ name: "B", position: 2, enabled: false }), prof({ name: "C", position: 3 })];
+  const c = ps[2];
+  assert.equal(moveNeighbour(ps, [], c, -1).name, "A");
+  assert.equal(moveNeighbour(ps, [], c, -1).position, 1);
+  assert.equal(moveNeighbour(ps, [], ps[0], -1), undefined);
+});
+
+test("groupProfiles: a reviewer pinned to a disabled account is missing", () => {
+  const g = groupProfiles([prof({ name: "e", level: "medium" }), prof({ name: "r", role: "reviewer", level: "medium", account: "sub-off" })],
+    [{ ...sub("sub-off"), enabled: false }]);
+  assert.deepEqual(g[1].missing, ["reviewer"]);
+});
+
+test("threshold slider shows a stored 92", () => {
+  const html = thresholdSlider(92);
+  assert.match(html, /min="1"/);
+  assert.match(html, /step="1"/);
+  assert.match(html, /value="92"/);
 });

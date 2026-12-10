@@ -53,12 +53,12 @@ const LEVELS = [["high", "High", "var(--st-review)"], ["medium", "Medium", "var(
 const ROLES = ["engineer", "reviewer"];
 // Groups in the order high, medium, low (always all three); inside, engineers then reviewers by position.
 // `missing` lists the roles the level needs and lacks: low risk tasks are not reviewed, so low needs no reviewer.
-export function groupProfiles(profiles) {
+export function groupProfiles(profiles, accounts = []) {
   return LEVELS.map(([level]) => {
     const ps = profiles.filter((p) => p.level === level)
       .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.position - b.position);
     const needed = level === "low" ? ["engineer"] : ROLES;
-    return { level, profiles: ps, missing: needed.filter((r) => !ps.some((p) => p.role === r && p.enabled !== false)) };
+    return { level, profiles: ps, missing: needed.filter((r) => !ps.some((p) => p.role === r && !isOff(p, accounts))) };
   });
 }
 // The warning under a level's heading, "" when every role the level needs is there.
@@ -69,6 +69,11 @@ export function groupWarning({ level, missing }) {
 }
 // Three columns low, medium, high: `on` by position, `off` holds profiles turned off or pinned to a disabled account.
 const isOff = (p, accounts) => p.enabled === false || pinState(p, accounts) === "off";
+// The on-only neighbour `d` steps from p within its level and role: a move swaps with it, so off profiles are skipped.
+export function moveNeighbour(profiles, accounts, p, d) {
+  const on = profileColumns(profiles, accounts).find((c) => c.level === p.level).on.filter((x) => x.role === p.role);
+  return on[on.indexOf(p) + d];
+}
 export function profileColumns(profiles, accounts) {
   return ["low", "medium", "high"].map((level) => {
     const ps = profiles.filter((p) => p.level === level).sort((a, b) => a.position - b.position);
@@ -197,6 +202,7 @@ export const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "va
 export const KEYS = [["max_parallel", "Parallel tasks", "Tasks that run at the same time.", 1, null],
   ["gate_slots", "Gate slots", "Gates (tests, omi-check) that run at the same time, 1 to 8.", 1, 8],
   ["max_attempts", "Attempts per task", "Engineer runs before a task stops at <code>max_attempts</code>. Usage limits never count.", 1, null]];
+export const thresholdSlider = (v) => `<div class="slider"><input type="range" min="1" max="100" step="1" value="${esc(v)}" data-range="quota_threshold" aria-label="Quota threshold"><output id="o-quota_threshold">${v >= 100 ? "off" : v + "%"}</output></div>`;
 export const REFRESH_PRESETS = [0, 5, 10, 30, 60];
 const refreshLabel = (v) => (v === 0 ? "Off" : v === 60 ? "1 h" : `${v} min`);
 
@@ -341,7 +347,7 @@ function squadPanel(s) {
     ${steppers.map(([k, l, h, min, max]) => srow(l, h, stepper(k, s[k], min, max))).join("")}</section>`;
   const quota = `<section class="sq-panel" aria-label="Quota and accounts">${head(ICON.gauge, "var(--st-progress)", "Quota &amp; accounts", "which account a run takes")}
     ${srow("Account pick", squadHelp("account_pick", s), `<div class="seg" role="group" aria-label="Account pick">${PICK_MODES.map((m) => `<button data-pick="${m[0]}" aria-pressed="${m[0] === pickMode(s).value}">${m[1]}</button>`).join("")}</div>`, "h-account_pick")}
-    ${srow("Quota threshold", squadHelp("quota_threshold", s), `<div class="slider"><input type="range" min="50" max="100" step="5" value="${esc(s.quota_threshold)}" data-range="quota_threshold" aria-label="Quota threshold"><output id="o-quota_threshold">${s.quota_threshold >= 100 ? "off" : s.quota_threshold + "%"}</output></div>`, "h-quota_threshold")}
+    ${srow("Quota threshold", squadHelp("quota_threshold", s), `${thresholdSlider(s.quota_threshold)}`, "h-quota_threshold")}
     ${srow("Quota refresh", squadHelp("quota_refresh_minutes", s), refreshSeg(s.quota_refresh_minutes), "h-quota_refresh_minutes")}</section>`;
   const glance = `<section class="sq-panel" aria-label="At a glance"><header><div><h2>At a glance</h2></div></header><div class="summary">
     <div><div class="k">Engineers at once</div><div class="v">${esc(s.max_parallel)}</div></div>
@@ -382,7 +388,7 @@ function profileCard(p, same, accounts, off) {
     <div class="foot"><span class="sp">Use <label class="sw" title="${p.enabled === false ? "Off: the squad never picks it" : "On: the squad may pick it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-pen="${n}" ${p.enabled === false ? "" : "checked"}><span class="k"></span></label></span></div></article>`;
 }
 function profilesBoard(data) {
-  const groups = groupProfiles(data.profiles);
+  const groups = groupProfiles(data.profiles, data.accounts);
   return `<div class="levels">${profileColumns(data.profiles, data.accounts).map(({ level, on, off }) => {
     const group = groups.find((g) => g.level === level), warn = groupWarning(group);
     const same = (p) => group.profiles.filter((x) => x.role === p.role && !isOff(x, data.accounts));
@@ -683,8 +689,8 @@ async function onClick(e) {
     } else if (b.id === "a-fetch") await fetchModels();
     else if (b.dataset.pmv) {
       const p = data.profiles.find((x) => x.name === b.dataset.pmv);
-      const same = groupProfiles(data.profiles).find((g) => g.level === p.level).profiles.filter((x) => x.role === p.role);
-      await write("PUT", `/api/settings/profile/${enc(p.name)}/position`, { position: same.indexOf(p) + 1 + Number(b.dataset.d) });
+      const to = moveNeighbour(data.profiles, data.accounts, p, Number(b.dataset.d));
+      await write("PUT", `/api/settings/profile/${enc(p.name)}/position`, { position: to.position });
       flashName = p.name; draw();
     } else if (b.dataset.mv) {
       const a = acc(b.dataset.mv), subs = data.accounts.filter((x) => x.kind === "subscription");
