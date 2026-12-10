@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stripChips, railPanel, stepDetail, stepTip, harnessChip,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -194,10 +194,18 @@ test("filterItems hideDone hides a container whose leaves are all done", () => {
   assert.equal(containerDone(items[4], items), false);
 });
 
-test("railPanel", () => {
-  assert.equal(railPanel("kanban", "history"), "activity");
-  assert.equal(railPanel("settings", "history"), "history");
-  assert.equal(railPanel("settings", "activity"), "activity");
+test("railTab", () => {
+  assert.equal(railTab(null), "quota");
+  assert.equal(railTab("activity"), "activity");
+  assert.equal(railTab("history"), "history");
+  assert.equal(railTab("nope"), "quota");
+});
+
+test("the rail has three tabs and no halves", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  for (const id of ["rt-quota", "rt-activity", "rt-history"]) assert.match(js, new RegExp(`id="${id}"`));
+  assert.doesNotMatch(js, /class="half"/);
 });
 
 test("stepTip: engineer running", () => {

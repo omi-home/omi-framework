@@ -2,9 +2,9 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips,
-  isWaiting, modelLabel, money, pipelineItems, railPanel, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
+  isWaiting, modelLabel, money, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
 } from "./board.js";
-import { showSettings } from "./settings.js";
+import { showSettings, historyList } from "./settings.js";
 import { showQuota } from "./quota.js";
 import { FILTER_VIEWS, emptyFilter } from "./filters.js";
 import { filterBarHtml, onFilterEvent } from "./filter_bar.js";
@@ -81,7 +81,27 @@ function writeHash(s) {
   history.replaceState(null, "", h ? `#${h}` : location.pathname + location.search);
 }
 let state = readHash();
-let railTab = "history", lastView = null;
+const railSaved = () => { try { return localStorage.getItem("omi-board.rail"); } catch { return null; } };
+let railTab = pickRailTab(railSaved()), histAt = 0;
+function setRailTab(t) {
+  railTab = pickRailTab(t);
+  try { localStorage.setItem("omi-board.rail", railTab); } catch {}
+  render();
+  paintRailHist(true);
+}
+// History tab outside Settings: fill #rail-hist from /api/settings, at most once per 5 s.
+async function paintRailHist(force) {
+  if (railTab !== "history" || state.view === "settings") return;
+  const now = Date.now();
+  if (!force && now - histAt < 5000) return;
+  histAt = now;
+  try {
+    const r = await fetch("/api/settings");
+    if (!r.ok) return;
+    const d = await r.json();
+    if (railTab === "history" && state.view !== "settings") $("#rail-hist").innerHTML = historyList(d.history, Date.now());
+  } catch {}
+}
 // Filter bar state per view: kept in memory, not in the hash.
 const fstate = Object.fromEntries(Object.keys(FILTER_VIEWS).map((v) => [v, { filter: emptyFilter(v), current: null, open: null }]));
 function setState(patch) {
@@ -125,13 +145,15 @@ function chrome() {
   </header>
   <div class="main">
     <main class="content" id="content"></main>
-    <aside class="rail" aria-label="Quota and activity">
-      <section class="half"><h2>Quota · accounts</h2><ul class="qbody" id="quota"><li class="faint qmsg">Loading quota…</li></ul></section>
-      <section class="half">
-        <div class="rtabs" role="tablist" aria-label="Rail"><button role="tab" id="rt-history" aria-controls="rail-hist" data-rtab="history">Settings history</button><button role="tab" id="rt-activity" aria-controls="rail-act" data-rtab="activity">Activity</button><span class="sub">last 20</span></div>
-        <h2 class="rh">Activity</h2>
-        <div class="rbody" id="rail-act" role="tabpanel" aria-labelledby="rt-activity"><ul class="events" id="events"></ul></div>
-        <div class="rbody" id="rail-hist" role="tabpanel" aria-labelledby="rt-history"></div></section>
+    <aside class="rail" aria-label="Quota, activity and history">
+      <div class="rtabs" role="tablist" aria-label="Rail">
+        <button role="tab" id="rt-quota" aria-controls="quota" data-rtab="quota">Quota</button>
+        <button role="tab" id="rt-activity" aria-controls="rail-act" data-rtab="activity">Activity</button>
+        <button role="tab" id="rt-history" aria-controls="rail-hist" data-rtab="history">History</button>
+      </div>
+      <ul class="qbody" id="quota" role="tabpanel" aria-labelledby="rt-quota"><li class="faint qmsg">Loading quota…</li></ul>
+      <div class="rbody" id="rail-act" role="tabpanel" aria-labelledby="rt-activity"><ul class="events" id="events"></ul></div>
+      <div class="rbody" id="rail-hist" role="tabpanel" aria-labelledby="rt-history"></div>
     </aside>
   </div>
   <section class="squadbar" id="strip" aria-label="Squad"></section>
@@ -520,19 +542,11 @@ function render() {
   const reduce = reduceMotion();
   document.body.classList.toggle("v-docs", state.view === "docs" || state.view === "findings" || state.view === "settings");
   document.body.classList.toggle("v-settings", state.view === "settings");
-  if (state.view === "settings" && lastView !== "settings") railTab = "history";
-  lastView = state.view;
-  const panel = railPanel(state.view, railTab);
-  $("#rail-hist").hidden = panel !== "history";
-  $("#rail-act").hidden = panel !== "activity";
-  for (const b of document.querySelectorAll("[data-rtab]")) b.setAttribute("aria-selected", String(b.dataset.rtab === panel));
-  const act = $("#rail-act");
-  if (state.view === "settings") {
-    act.setAttribute("role", "tabpanel");
-    act.setAttribute("aria-labelledby", "rt-activity");
-  } else {
-    act.removeAttribute("role");
-    act.removeAttribute("aria-labelledby");
+  for (const [id, t] of [["quota", "quota"], ["rail-act", "activity"], ["rail-hist", "history"]]) $("#" + id).hidden = railTab !== t;
+  for (const b of document.querySelectorAll("[data-rtab]")) {
+    const on = b.dataset.rtab === railTab;
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
   }
   const n = findingCounts(snap.findings || []).open;
   $("#findings-count").textContent = n || "";
@@ -584,6 +598,7 @@ function onBoard(next) {
   render();
   if (state.view === "settings") showSettings($("#content"), true);
   renderEvents(fresh);
+  paintRailHist();
   showQuota($("#quota"));
   if (openKey) refreshPanel();
 }
@@ -644,7 +659,7 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#squad-tog")) return toggleSquad();
   if (e.target.closest("#toggle")) return setCollapsed(!$("#shell").classList.contains("collapsed"));
   const rt = e.target.closest("[data-rtab]");
-  if (rt) { railTab = rt.dataset.rtab; return render(); }
+  if (rt) return setRailTab(rt.dataset.rtab);
   const tab = e.target.closest(".tab");
   if (tab) { e.preventDefault(); return setState({ view: tab.dataset.view }); }
   const t = e.target.closest("[data-toggle]");
@@ -663,6 +678,14 @@ document.addEventListener("click", (e) => {
   if (row && !e.target.closest("#panel")) openPanel(row.dataset.key);
 });
 document.addEventListener("keydown", (e) => {
+  const cur = e.target.closest?.("[data-rtab]");
+  if (cur && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    const tabs = [...document.querySelectorAll("[data-rtab]")];
+    const next = tabs[(tabs.indexOf(cur) + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    e.preventDefault();
+    setRailTab(next.dataset.rtab);
+    return next.focus();
+  }
   if (e.key === "Escape") { filterEvent(e); hideTip(); }
   if (e.key === "`" && !e.target.closest?.("input,select,textarea")) return toggleSquad();
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;

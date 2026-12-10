@@ -237,5 +237,5 @@ export function findingCounts(findings) {
   return { open: findings.filter((f) => f.status === "open").length, planned: findings.filter((f) => f.status === "planned").length };
 }
 
-// Which tab the rail's lower half shows: only Settings has tabs.
-export const railPanel = (view, chosen) => (view === "settings" ? chosen : "activity");
+// The rail tab to show: the saved choice when valid, else Quota.
+export const railTab = (saved) => (["quota", "activity", "history"].includes(saved) ? saved : "quota");
