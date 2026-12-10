@@ -5,33 +5,31 @@ store.transaction(), so the change and its history commit together. A secret is 
 """
 from datetime import datetime, timezone
 
-from . import quota, secret_box
+from . import harnesses, providers, quota, secret_box
 from .items import LEVELS
 from .store import BoardError, update_row
 
 KEEP = object()   # "leave this field as it is" for optional keyword arguments where None means "clear"
 
 DEFAULTS = {"runner": "docker", "base_branch": "develop", "max_parallel": 2, "max_attempts": 2, "quota_threshold": 90,
-            "account_pick": "priority", "gate_slots": 2}
+            "account_pick": "priority", "gate_slots": 2, "quota_refresh_minutes": 10}
 PICK_MODES = ("priority", "least_used", "round_robin")
-_INT_SETTINGS = {"max_parallel": (1, None), "max_attempts": (1, None), "quota_threshold": (1, 100), "gate_slots": (1, 8)}
+_INT_SETTINGS = {"max_parallel": (1, None), "max_attempts": (1, None), "quota_threshold": (1, 100), "gate_slots": (1, 8),
+                 "quota_refresh_minutes": (0, 1440)}
 DEFAULT_PROFILES = [
     {"name": "engineer", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
-     "account": None, "level": "medium", "position": 1},
+     "account": None, "level": "medium", "position": 1, "enabled": True},
     {"name": "engineer-deep", "role": "engineer", "harness": "claudecode", "model": "opus", "effort": "high",
-     "account": None, "level": "high", "position": 1},
+     "account": None, "level": "high", "position": 1, "enabled": True},
     {"name": "reviewer", "role": "reviewer", "harness": "claudecode", "model": "opus", "effort": "high",
-     "account": None, "level": "high", "position": 1},
+     "account": None, "level": "high", "position": 1, "enabled": True},
     {"name": "reviewer-medium", "role": "reviewer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
-     "account": None, "level": "medium", "position": 1},
+     "account": None, "level": "medium", "position": 1, "enabled": True},
     {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
-     "account": None, "level": "low", "position": 1},
+     "account": None, "level": "low", "position": 1, "enabled": True},
 ]
-SUBSCRIPTION_MODELS = ("sonnet", "opus", "haiku")
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
 AUTH_HEADERS = ("bearer", "x-api-key")
-# What each harness can run on: "subscription" or an api account's protocol. Phases 2-3 add harnesses here.
-HARNESS_PROTOCOLS = {"claudecode": {"subscription", "anthropic-messages"}}
 KINDS = ("subscription", "api")
 ROLES = ("engineer", "reviewer")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -95,7 +93,13 @@ def _account_dict(conn, r) -> dict:
             "base_url": r["base_url"], "secret_hint": r["secret_hint"], "has_secret": r["secret"] is not None,
             "fast_model": r["fast_model"], "models": _models(conn, r["id"]), "priority": r["priority"],
             "enabled": bool(r["enabled"]), "resting_until": r["resting_until"], "last_error": r["last_error"],
-            "prices": {p: r[f"price_{p}"] for p in _PRICES}, "usage": {}}
+            "prices": {p: r[f"price_{p}"] for p in _PRICES}, "usage": {}, **_provider_info(r)}
+
+
+def _provider_info(r) -> dict:
+    provider = providers.provider_of(r)
+    module = providers.PROVIDERS.get(provider)
+    return {"provider": provider, "read_cost": getattr(module, "READ_COST", None)}
 
 
 def _accounts(conn) -> list:
@@ -191,7 +195,7 @@ def add_account(conn, name: str, kind: str, actor: str, protocol=None, auth_head
         " price_input, price_output, price_cache_read, price_cache_write) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (name, kind, protocol, auth_header, base_url, *_secret_fields(secret).values(),
          None if last is None else last + 1, *(prices.get(p) for p in _PRICES)))
-    for model in _clean_models(SUBSCRIPTION_MODELS if models is None and kind == "subscription" else models or ()):
+    for model in _clean_models(harnesses.HARNESSES["claudecode"].MODELS["claude-subscription"] if models is None and kind == "subscription" else models or ()):
         conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (cur.lastrowid, model))
     _log(conn, actor, "account", name, "account", None, kind)
     if secret is not None:
@@ -344,7 +348,7 @@ def set_models(conn, name: str, actor: str, add=(), remove=(), fast=KEEP) -> dic
 
 # --- profiles ---------------------------------------------------------------------------------------------------
 
-_PROFILE_KEYS = ("name", "role", "harness", "model", "effort", "account", "level", "position")
+_PROFILE_KEYS = ("name", "role", "harness", "model", "effort", "account", "level", "position", "enabled")
 
 
 def _profile_order(p) -> tuple:
@@ -356,6 +360,8 @@ def _profiles(conn) -> list[dict]:
     rows = conn.execute("SELECT p.*, a.name AS account FROM profiles p LEFT JOIN accounts a ON a.id = p.account_id"
                         " ORDER BY p.id").fetchall()
     profiles = [dict(p) for p in DEFAULT_PROFILES] if not rows else [{k: r[k] for k in _PROFILE_KEYS} for r in rows]
+    for p in profiles:
+        p["enabled"] = bool(p["enabled"])
     return sorted(profiles, key=_profile_order)
 
 
@@ -418,11 +424,11 @@ def _place(conn, name: str, role: str, level: str, position: int) -> int:
 
 
 def _usable_by(account, harness: str) -> bool:
-    return (account["kind"] if account["kind"] == "subscription" else account["protocol"]) in HARNESS_PROTOCOLS[harness]
+    return providers.provider_of(account) in harnesses.HARNESSES[harness].ACCOUNTS
 
 
-def _check_profile(conn, p: dict) -> None:
-    """A profile's harness, pin and model against the current accounts; the error names the profile and cause."""
+def _check_profile_shape(p: dict) -> None:
+    """A profile's own fields: role, level, effort, harness, model, and the pin rule for a harness with no subscription."""
     name = p["name"]
     if p["role"] not in ROLES:
         raise BoardError(f"profile {name}: role '{p['role']}' must be engineer or reviewer")
@@ -430,10 +436,18 @@ def _check_profile(conn, p: dict) -> None:
         raise BoardError(f"profile {name}: level '{p['level']}' must be low, medium or high")
     if p["effort"] not in EFFORTS:
         raise BoardError(f"profile {name}: effort '{p['effort']}' must be one of {', '.join(EFFORTS)}")
-    if p["harness"] not in HARNESS_PROTOCOLS:
-        raise BoardError(f"profile {name}: unknown harness '{p['harness']}': use {', '.join(HARNESS_PROTOCOLS)}")
+    if p["harness"] not in harnesses.HARNESSES:
+        raise BoardError(f"profile {name}: unknown harness '{p['harness']}': use {', '.join(harnesses.HARNESSES)}")
     if not (p["model"] or "").strip():
         raise BoardError(f"profile {name}: model cannot be empty")
+    if p["account"] is None and not any(a in providers.PROVIDERS for a in harnesses.HARNESSES[p["harness"]].ACCOUNTS):
+        raise BoardError(f"profile {name}: harness {p['harness']} runs no subscription: it must pin an account")
+
+
+def _check_profile(conn, p: dict) -> None:
+    """A profile's shape, then its pin and model against the current accounts; the error names the profile and cause."""
+    _check_profile_shape(p)
+    name = p["name"]
     if p["account"] is not None:
         account = _account(conn, p["account"])
         if not _usable_by(account, p["harness"]):
@@ -452,7 +466,10 @@ def _check_profile(conn, p: dict) -> None:
 def _check_profiles(conn) -> None:
     profiles = _profiles(conn)
     for p in profiles:
-        _check_profile(conn, p)
+        if p["enabled"]:   # an off profile's model and pin are checked when it is turned on
+            _check_profile(conn, p)
+        else:
+            _check_profile_shape(p)
     for role in ROLES:
         if not any(p["role"] == role for p in profiles):
             raise BoardError(f"omi-squad needs at least one {role} profile")
@@ -483,7 +500,7 @@ def add_profile(conn, name: str, role: str, model: str, effort: str, actor: str,
 
 
 def edit_profile(conn, name: str, actor: str, **fields) -> dict:
-    allowed = {"role", "harness", "model", "effort", "account", "rename", "level"}
+    allowed = {"role", "harness", "model", "effort", "account", "rename", "level", "enabled"}
     unknown = set(fields) - allowed
     if unknown:
         raise BoardError(f"cannot edit profile field {', '.join(sorted(unknown))}")
@@ -496,14 +513,21 @@ def edit_profile(conn, name: str, actor: str, **fields) -> dict:
             new[key] = (fields[key] or "").strip()
     if "account" in fields:
         new["account"] = _blank(fields["account"])
+    if "enabled" in fields:
+        new["enabled"] = bool(fields["enabled"])
     if fields.get("rename") is not None and fields["rename"].strip() != name:
         new["name"] = fields["rename"].strip()
         if not new["name"]:
             raise BoardError("profile name cannot be empty")
         if conn.execute("SELECT 1 FROM profiles WHERE name=?", (new["name"],)).fetchone():
             raise BoardError(f"profile '{new['name']}' already exists")
-    _check_profile(conn, new)
+    if new["enabled"]:
+        _check_profile(conn, new)
+    else:
+        _check_profile_shape(new)
     changes = {k: new[k] for k in ("role", "harness", "model", "effort", "level") if new[k] != old[k]}
+    if new["enabled"] != old["enabled"]:
+        changes["enabled"] = int(new["enabled"])
     if new["account"] != old["account"]:
         changes["account_id"] = _account(conn, new["account"])["id"] if new["account"] else None
     if new["name"] != name:
@@ -514,7 +538,7 @@ def edit_profile(conn, name: str, actor: str, **fields) -> dict:
         position = _default_position(conn, new["role"], new["level"], new["account"], without=new["name"])
         _place(conn, new["name"], new["role"], new["level"], position)
     new = _profile(conn, new["name"])
-    for key in ("role", "harness", "model", "effort", "account", "level", "position", "name"):
+    for key in ("role", "harness", "model", "effort", "account", "level", "position", "enabled", "name"):
         _log(conn, actor, "profile", name, key, old[key], new[key])
     _check_profiles(conn)
     return new
@@ -548,7 +572,8 @@ def show(conn, now: str) -> dict:
                 "field": r["field"], "old": r["old_value"], "new": r["new_value"]}
                for r in conn.execute("SELECT * FROM settings_events ORDER BY id DESC LIMIT ?", (_HISTORY,))]
     accounts = [{**_account_dict(conn, r), "usage": quota.current(conn, r["name"], now)} for r in _accounts(conn)]
-    return {"settings": _settings(conn), "accounts": accounts, "profiles": _profiles(conn), "history": history}
+    return {"settings": _settings(conn), "accounts": accounts, "profiles": _profiles(conn), "history": history,
+            "harnesses": harnesses.describe(), "subscriptions": providers.subscriptions()}
 
 
 def _resting(account, now: str) -> bool:
@@ -603,6 +628,8 @@ def pick(conn, profile: str, now: str, threshold_usage: dict[str, float] | None 
     p = next((p for p in _profiles(conn) if p["name"] == profile), None)
     if p is None:
         raise BoardError(f"unknown profile '{profile}'")
+    if not p["enabled"]:
+        raise BoardError(f"profile {profile} is off")
     now = utc_stamp(now)
     if p["account"] is not None:
         account = _account(conn, p["account"])
@@ -638,7 +665,9 @@ def pick_for(conn, role: str, level: str, now: str, threshold_usage: dict[str, f
     subscriptions = _ready_subscriptions(conn, now)
     runnable, why = [], []   # (profile, accounts it can run on, in order)
     for p in (p for p in _profiles(conn) if (p["role"], p["level"]) == (role, level)):
-        if p["account"] is None:
+        if not p["enabled"]:
+            accounts, reason = [], "off"
+        elif p["account"] is None:
             accounts, reason = subscriptions, "no subscription ready"
         else:
             account = _account(conn, p["account"])

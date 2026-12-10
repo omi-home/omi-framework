@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS } from "../../scripts/omi_board/web/settings.js";
+import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -27,9 +27,16 @@ test("usageBar", () => {
 test("pinOptions hides accounts the harness cannot run", () => {
   const accounts = [acct({ name: "sub" }), acct({ name: "ds", kind: "api", protocol: "anthropic-messages" }),
     acct({ name: "oa", kind: "api", protocol: "openai-chat" })];
-  const values = pinOptions(accounts, "claudecode", { claudecode: ["subscription", "anthropic-messages"] }).map((o) => o.value);
+  const values = pinOptions(accounts, "claudecode", { claudecode: { accounts: ["claude-subscription", "api:anthropic-messages"] } }).map((o) => o.value);
   assert.deepEqual(values, ["", "sub", "ds"]);
-  assert.deepEqual(pinOptions(accounts, "claudecode").map((o) => o.value), ["", "sub", "ds"]);
+  assert.deepEqual(pinOptions(accounts, "claudecode", { claudecode: { accounts: ["claude-subscription"] } }).map((o) => o.value), ["", "sub"]);
+});
+
+test("subscriptionOptions disables unsupported types", () => {
+  assert.deepEqual(subscriptionOptions([{ id: "claude-subscription", label: "Claude Pro / Max", supported: true, models: ["sonnet"] },
+    { id: "chatgpt-subscription", label: "ChatGPT Plus / Pro", supported: false, models: [] }]),
+  [{ value: "claude-subscription", label: "Claude Pro / Max", disabled: false },
+    { value: "chatgpt-subscription", label: "ChatGPT Plus / Pro · not supported yet", disabled: true }]);
 });
 
 test("modelOptions", () => {
@@ -111,8 +118,180 @@ test("PICK_MODES", () => {
   assert.ok(PICK_MODES.every((m) => m[1] && m[2]));
 });
 
-test("KEYS puts gate_slots right after max_parallel", () => {
+test("KEYS: stepper rows with bounds, gate_slots right after max_parallel", () => {
   const keys = KEYS.map(([k]) => k);
-  assert.equal(keys[keys.indexOf("max_parallel") + 1], "gate_slots");
-  assert.deepEqual(KEYS[keys.indexOf("gate_slots")], ["gate_slots", "Gate slots", "number", "gates at once, at most max_parallel; each uses 10 test workers"]);
+  assert.deepEqual(keys, ["max_parallel", "gate_slots", "max_attempts"]);
+  assert.deepEqual(KEYS[1], ["gate_slots", "Gate slots", "Gates (tests, omi-check) that run at the same time, 1 to 8.", 1, 8]);
+});
+
+test("squadHelp follows the value", () => {
+  assert.match(squadHelp("quota_threshold", { quota_threshold: 90 }), /passes 90%/);
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 100 }), "Off: subscriptions are used up to their limit.");
+  assert.equal(squadHelp("quota_refresh_minutes", { quota_refresh_minutes: 0 }), "Off: quota updates only from runs and the ⟳ button.");
+  assert.match(squadHelp("quota_refresh_minutes", { quota_refresh_minutes: 10 }), /every 10 min/);
+  for (const m of PICK_MODES) assert.equal(squadHelp("account_pick", { account_pick: m[0] }), m[2]);
+});
+
+test("stepper disables a button at its bound", () => {
+  const lo = stepper("gate_slots", 1, 1, 8), hi = stepper("gate_slots", 8, 1, 8), mid = stepper("gate_slots", 4, 1, 8);
+  assert.match(lo, /data-d="-1"[^>]*disabled/); assert.doesNotMatch(lo, /data-d="1"[^>]*disabled/);
+  assert.match(hi, /data-d="1"[^>]*disabled/); assert.doesNotMatch(hi, /data-d="-1"[^>]*disabled/);
+  assert.doesNotMatch(mid, /disabled/);
+  assert.match(stepper("max_attempts", 1, 1, null), /data-d="-1"[^>]*disabled/);
+});
+
+test("refresh segments: presets, and a stored odd value as an extra selected one", () => {
+  assert.deepEqual(REFRESH_PRESETS, [0, 5, 10, 30, 60]);
+  const std = refreshSeg(10);
+  assert.equal((std.match(/<button/g) || []).length, 5); assert.equal((std.match(/aria-pressed="true"/g) || []).length, 1);
+  const odd = refreshSeg(15);
+  assert.equal((odd.match(/<button/g) || []).length, 6);
+  assert.match(odd, /data-refresh="15" aria-pressed="true"/); assert.match(odd, /15 min/);
+});
+
+const SUBS = [
+  { id: "claude-subscription", label: "Claude Pro / Max", harness: "claudecode", supported: true },
+  { id: "chatgpt-subscription", label: "ChatGPT Plus / Pro", harness: "codex", supported: false },
+  { id: "google-ai-pro", label: "Google AI Pro", harness: "gemini-cli", supported: false },
+  { id: "glm-coding-plan", label: "GLM Coding Plan", harness: "claudecode", supported: false },
+  { id: "kimi-subscription", label: "Kimi", harness: "claudecode", supported: false }];
+const HARN = { claudecode: { accounts: ["claude-subscription", "api:anthropic-messages"] } };
+const api = (name, protocol) => acct({ name, kind: "api", protocol, provider: `api:${protocol}` });
+const sub = (name, o = {}) => acct({ name, provider: "claude-subscription", ...o });
+const dataOf = (o = {}) => ({ accounts: [sub("sub-main"), sub("sub-backup")], profiles: [], harnesses: HARN, subscriptions: SUBS, ...o });
+
+test("deleteCheck blocks an account a profile pins", () => {
+  const d = dataOf({ profiles: [prof({ name: "engineer-deep", account: "sub-main" })] });
+  const c = deleteCheck("account", "sub-main", d);
+  assert.equal(c.blocked, true);
+  assert.equal(c.title, "Cannot delete account sub-main yet");
+  assert.ok(c.lines.some((l) => l.includes("engineer-deep")));
+});
+
+test("deleteCheck warns when the last usable subscription goes", () => {
+  const d = dataOf({ accounts: [sub("sub-main", { enabled: false }), sub("sub-backup")] });
+  const c = deleteCheck("account", "sub-backup", d);
+  assert.equal(c.blocked, false);
+  assert.equal(c.title, "Delete account sub-backup?");
+  assert.ok(c.lines.includes("No subscription will be left: the squad stops with quota."));
+  assert.ok(!deleteCheck("account", "sub-backup", dataOf()).lines.some((l) => l.includes("No subscription will be left")));
+});
+
+test("deleteCheck warns on the last engineer of a level, not on the last low reviewer", () => {
+  const d = dataOf({ profiles: [prof({ name: "engineer-low", level: "low" }), prof({ name: "rev-low", role: "reviewer", level: "low" })] });
+  const e = deleteCheck("profile", "engineer-low", d);
+  assert.equal(e.blocked, false);
+  assert.ok(e.lines.some((l) => l.includes("plans with low tasks will not start")));
+  assert.ok(!deleteCheck("profile", "rev-low", d).lines.some((l) => l.includes("cannot be reviewed")));
+  const m = dataOf({ profiles: [prof({ name: "rev-m", role: "reviewer" })] });
+  assert.ok(deleteCheck("profile", "rev-m", m).lines.some((l) => l.includes("medium-risk tasks cannot be reviewed")));
+});
+
+test("accountsByProvider groups subscriptions, then API by protocol, with runnable", () => {
+  const accounts = [sub("s1", { priority: 2 }), sub("s0", { priority: 1 }), api("ds", "anthropic-messages"), api("oa1", "openai-chat"), api("oa2", "openai-chat")];
+  const g = accountsByProvider(accounts, SUBS, HARN);
+  assert.deepEqual(g.map((x) => x.provider), ["claude-subscription", "api:anthropic-messages", "api:openai-chat"]);
+  assert.deepEqual(g.map((x) => x.label), ["Claude Pro / Max", "Anthropic-compatible API", "OpenAI-compatible API"]);
+  assert.deepEqual(g[0].accounts.map((a) => a.name), ["s0", "s1"]);
+  assert.deepEqual(g.map((x) => x.runnable), [true, true, false]);
+  assert.deepEqual(g[2].accounts.map((a) => a.name), ["oa1", "oa2"]);
+});
+
+test("accountsByProvider has no warning once a harness runs the OpenAI-compatible API", () => {
+  const harn = { ...HARN, opencode: { accounts: ["api:openai-chat"] } };
+  const g = accountsByProvider([api("oa1", "openai-chat")], SUBS, harn);
+  assert.equal(g.find((x) => x.provider === "api:openai-chat").runnable, true);
+});
+
+test("tabCounts counts every registry entry", () => {
+  const d = dataOf({ profiles: [prof(), prof({ name: "q" })] });
+  assert.deepEqual(tabCounts(d), { providers: 7, accounts: 2, harnesses: 4, profiles: 2 });
+});
+
+test("openai-responses account gets a group", () => {
+  const d = dataOf({ accounts: [sub("s1"), api("ds", "anthropic-messages"), api("direct", "openai-responses"), api("g", "google")] });
+  const g = accountsByProvider(d.accounts, SUBS, HARN);
+  const r = g.find((x) => x.provider === "api:openai-responses");
+  assert.deepEqual(r.accounts.map((a) => a.name), ["direct"]);
+  assert.ok(g.find((x) => x.provider === "api:google"));
+  assert.equal(tabCounts(d).accounts, g.reduce((n, x) => n + x.accounts.length, 0));
+  assert.deepEqual(g.slice(0, 2).map((x) => x.provider), ["claude-subscription", "api:anthropic-messages"]);
+});
+
+test("accountChips: resting subscription", () => {
+  const a = sub("s2", { priority: 2, resting_until: "2026-12-07T12:30:00Z" });
+  const c = accountChips(a, dataOf({ accounts: [a] }), NOW);
+  assert.ok(c.some((x) => /^resting until \d\d:\d\d$/.test(x.label)));
+  assert.ok(c.some((x) => x.label === "priority 2"));
+  assert.ok(!c.some((x) => x.label === "no harness"));
+});
+
+test("accountChips: API account with balance and pinned profiles", () => {
+  const a = { ...api("hy", "anthropic-messages"), balance: { label: "$18.40" } };
+  const d = dataOf({ accounts: [a], profiles: [prof({ name: "p1", account: "hy" }), prof({ name: "p2", account: "hy" })] });
+  const labels = accountChips(a, d, NOW).map((x) => x.label);
+  assert.ok(labels.includes("balance $18.40"));
+  assert.ok(labels.includes("2 pinned profiles"));
+  assert.ok(!labels.some((l) => l.startsWith("priority")));
+});
+
+test("accountChips: no harness runs the provider", () => {
+  const a = api("direct", "openai-responses");
+  const c = accountChips(a, dataOf({ accounts: [a] }), NOW);
+  assert.ok(c.some((x) => x.label === "no harness" && x.tone === "warn"));
+});
+
+test("deleteCheck warns when the last subscription with a token goes", () => {
+  const d = dataOf({ accounts: [sub("A"), sub("B", { has_secret: false })] });
+  assert.ok(deleteCheck("account", "A", d).lines.some((l) => l.includes("No subscription will be left")));
+});
+
+test("profileColumns: low, medium, high; a profile on a disabled account goes to off", () => {
+  const accs = [sub("sub-main"), { ...sub("sub-off"), enabled: false }];
+  const ps = [prof({ name: "m2", level: "medium", position: 2 }), prof({ name: "m1", level: "medium", position: 1 }),
+    prof({ name: "m-off", level: "medium", position: 0, account: "sub-off" }), prof({ name: "h1", level: "high", account: "sub-main" })];
+  const cols = profileColumns(ps, accs);
+  assert.deepEqual(cols.map((c) => c.level), ["low", "medium", "high"]);
+  assert.deepEqual(cols[0], { level: "low", on: [], off: [] });
+  assert.deepEqual(cols[1].on.map((p) => p.name), ["m1", "m2"]);
+  assert.deepEqual(cols[1].off.map((p) => p.name), ["m-off"]);
+  assert.deepEqual(cols[2].on.map((p) => p.name), ["h1"]);
+});
+
+test("profileColumns: a disabled profile goes to off though its account is on", () => {
+  const cols = profileColumns([prof({ name: "a", account: "sub-main", enabled: false }), prof({ name: "b", enabled: true })], [sub("sub-main")]);
+  assert.deepEqual(cols[1].off.map((p) => p.name), ["a"]);
+  assert.deepEqual(cols[1].on.map((p) => p.name), ["b"]);
+});
+
+test("groupWarning: a level whose only reviewer is off is missing a reviewer", () => {
+  const g = groupProfiles([prof({ name: "e", level: "high" }), prof({ name: "r", role: "reviewer", level: "high", enabled: false })]);
+  assert.equal(groupWarning(g[0]), "no reviewer: high-risk tasks cannot be reviewed");
+});
+
+test("levelBadge: plain badge for low, level class for medium and high", () => {
+  assert.match(levelBadge("low"), /class="badge">low</);
+  assert.match(levelBadge("medium"), /class="badge medium">medium</);
+  assert.match(levelBadge("high"), /class="badge high">high</);
+});
+
+test("moveNeighbour skips an off profile", () => {
+  const ps = [prof({ name: "A", position: 1 }), prof({ name: "B", position: 2, enabled: false }), prof({ name: "C", position: 3 })];
+  const c = ps[2];
+  assert.equal(moveNeighbour(ps, [], c, -1).name, "A");
+  assert.equal(moveNeighbour(ps, [], c, -1).position, 1);
+  assert.equal(moveNeighbour(ps, [], ps[0], -1), undefined);
+});
+
+test("groupProfiles: a reviewer pinned to a disabled account is missing", () => {
+  const g = groupProfiles([prof({ name: "e", level: "medium" }), prof({ name: "r", role: "reviewer", level: "medium", account: "sub-off" })],
+    [{ ...sub("sub-off"), enabled: false }]);
+  assert.deepEqual(g[1].missing, ["reviewer"]);
+});
+
+test("threshold slider shows a stored 92", () => {
+  const html = thresholdSlider(92);
+  assert.match(html, /min="1"/);
+  assert.match(html, /step="1"/);
+  assert.match(html, /value="92"/);
 });

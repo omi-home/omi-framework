@@ -1,30 +1,18 @@
-"""Subscription quota: the one parser of Claude Code's undocumented `rate_limit_event`, usage samples per account,
-rests on a hit limit, the current 5-hour and 7-day windows, and the probe that refreshes them.
+"""Subscription quota: usage samples per account (each with its source: a run's event, a read, the usage endpoint),
+rests on a hit limit, the current 5-hour and 7-day windows, `refresh` that reads them from the account's provider,
+and `due`: the accounts the web server's poller should refresh now.
 
-`record` and `current` run on the caller's connection (the caller owns the transaction). `probe` waits on the
-network, so it must get a connection outside any transaction and commits its own writes.
+`record`, `current` and `due` run on the caller's connection (the caller owns the transaction). `refresh` waits on
+the network, so it must get a connection outside any transaction and commits its own writes.
 """
-import json
-import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from . import squad_config, store
+from . import harnesses, providers, squad_config, store
 from .store import BoardError
 
-UTILIZATION_SCALE = 1   # spike S4: `utilization` is a fraction (0.85 = 85 %); 100 if it ever turns into percent
-ALLOWED = ("allowed", "allowed_warning")
-WINDOWS = {"five_hour": timedelta(hours=5), "seven_day": timedelta(days=7)}
 KEEP_SAMPLES = timedelta(days=8)
 REST_WITHOUT_RESET = timedelta(hours=1)
-USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-USAGE_TIMEOUT = 15
-USAGE_RETRY_DEFAULT = 3600   # a 429 without a usable Retry-After
-MESSAGES_URL = "https://api.anthropic.com/v1/messages"
-MESSAGES_TIMEOUT = 30
-# Spike S5b: a 1-token haiku call answers with the same windows as `rate_limit_event`, in these headers.
-MESSAGES_BODY = {"model": "claude-haiku-4-5-20251001", "max_tokens": 1, "messages": [{"role": "user", "content": "ok"}]}
-HEADER_WINDOWS = {"5h": "five_hour", "7d": "seven_day"}
 
 
 def _stamp(moment: datetime) -> str:
@@ -35,75 +23,16 @@ def _parse_stamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def _epoch(value) -> str | None:
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return None
-    try:
-        return _stamp(datetime.fromtimestamp(value, timezone.utc))
-    except (OverflowError, OSError, ValueError):
-        return None
-
-
-def _sample(window, data) -> dict | None:
-    """Any window, known or not: an unknown one (seven_day_opus) is never stored but its limit still rests."""
-    if not isinstance(data, dict) or not isinstance(data.get("status"), str):
-        return None
-    utilization = data.get("utilization")
-    if utilization is None and data["status"] not in ALLOWED:
-        utilization = UTILIZATION_SCALE   # a hit limit without a number is a full window
-    if not isinstance(utilization, (int, float)) or isinstance(utilization, bool):
-        return None
-    return {"window": window, "utilization": utilization / UTILIZATION_SCALE, "resets_at": _epoch(data.get("resetsAt")),
-            "status": data["status"]}
-
-
-def parse_event(line: str) -> list[dict]:
-    """One sample per window of a `rate_limit_event` stream-json line; [] for any other line. Never raises."""
-    try:
-        data = json.loads(line)
-    except (TypeError, ValueError):
-        return []
-    if not isinstance(data, dict) or data.get("type") != "rate_limit_event":
-        return []
-    info = data.get("rate_limit_info")
-    if not isinstance(info, dict):
-        return []
-    windows = info.get("unifiedWindows")
-    pairs = windows.items() if isinstance(windows, dict) else [(info.get("rateLimitType"), info)]
-    return [s for s in (_sample(w, d) for w, d in pairs if isinstance(w, str)) if s is not None]
-
-
-def parse_usage_response(data) -> list[dict]:
-    """Samples from a 200 of GET /api/oauth/usage. Spike S5 never saw one (only 429), so no field is known yet."""
-    return []
-
-
-def parse_ratelimit_headers(headers) -> list[dict]:
-    """Samples from the `anthropic-ratelimit-unified-{5h,7d}-*` headers of a /v1/messages answer (spike S5b)."""
-    out = []
-    for short, window in HEADER_WINDOWS.items():
-        get = lambda field: headers.get(f"anthropic-ratelimit-unified-{short}-{field}")
-        try:
-            utilization = None if get("utilization") is None else float(get("utilization"))
-            reset = None if get("reset") is None else float(get("reset"))
-        except ValueError:
-            continue
-        sample = _sample(window, {"utilization": utilization, "resetsAt": reset, "status": get("status")})
-        if sample is not None:
-            out.append(sample)
-    return out
-
-
-def _store(conn, account, samples: list[dict], actor: str, now: str) -> dict:
+def _store(conn, account, samples: list[dict], actor: str, now: str, source: str = "run") -> dict:
     """Insert the known windows' samples, prune old ones, and on a hit limit (any window) rest the account until
     the latest limited window resets, unless it already rests longer."""
     row = squad_config._account(conn, account)
-    for s in (s for s in samples if s["window"] in WINDOWS):
+    for s in (s for s in samples if s["window"] in providers.claude_subscription.WINDOWS):
         conn.execute("INSERT INTO account_usage_samples(account_id, window, utilization, resets_at, status,"
-                     " observed_at) VALUES (?,?,?,?,?,?)",
-                     (row["id"], s["window"], s["utilization"], s["resets_at"], s["status"], now))
+                     " observed_at, source) VALUES (?,?,?,?,?,?,?)",
+                     (row["id"], s["window"], s["utilization"], s["resets_at"], s["status"], now, source))
     conn.execute("DELETE FROM account_usage_samples WHERE observed_at < ?", (_stamp(_parse_stamp(now) - KEEP_SAMPLES),))
-    limited = [s for s in samples if s["status"] not in ALLOWED]
+    limited = [s for s in samples if s["status"] not in providers.claude_subscription.ALLOWED]
     if not limited:
         return {"limited": False, "resets_at": None}
     default = _stamp(_parse_stamp(now) + REST_WITHOUT_RESET)
@@ -113,29 +42,34 @@ def _store(conn, account, samples: list[dict], actor: str, now: str) -> dict:
     return {"limited": True, "resets_at": until}
 
 
-def record(conn, account: str, line: str, actor: str, now: str) -> dict:
-    """Record every `rate_limit_event` in `line` (one or more stream-json lines; others are skipped)."""
-    samples = [s for one in str(line).splitlines() for s in parse_event(one)]
+def record(conn, account: str, line: str, actor: str, now: str, harness: str = "claudecode") -> dict:
+    """Record every quota event of `harness` in `line` (one or more stream-json lines; others are skipped)."""
+    if harness not in harnesses.HARNESSES:
+        raise BoardError(f"unknown harness '{harness}'")
+    samples = [s for one in str(line).splitlines() for s in harnesses.HARNESSES[harness].parse_quota_event(one)]
     return _store(conn, account, samples, actor, squad_config.utc_stamp(now))
 
 
 def _sample_out(r) -> dict:
     return {"utilization": r["utilization"], "resets_at": r["resets_at"], "status": r["status"],
-            "observed_at": r["observed_at"]}
+            "observed_at": r["observed_at"], "source": r["source"]}
 
 
 def current(conn, account: str, now: str) -> dict:
-    """Per window the newest sample whose reset is still ahead (else None), when the account was last seen, and
-    what the squad's runs on this account used since each current window started (None when it is unknown)."""
+    """Per window the newest sample whose reset is still ahead (else None), when the account was last seen and the
+    source of that newest sample, and what the squad's runs on this account used since each current window started
+    (None when it is unknown)."""
     row = squad_config._account(conn, account)
     now = squad_config.utc_stamp(now)
     out = {"squad": {}}
-    for window, length in WINDOWS.items():
+    for window, length in providers.claude_subscription.WINDOWS.items():
         r = _live_sample(conn, row["id"], window, now)
         out[window] = None if r is None else _sample_out(r)
         out["squad"][window] = None if r is None else _squad_usage(conn, account, r["resets_at"], length)
-    out["observed_at"] = conn.execute("SELECT max(observed_at) FROM account_usage_samples WHERE account_id=?",
-                                      (row["id"],)).fetchone()[0]
+    newest = conn.execute("SELECT observed_at, source FROM account_usage_samples WHERE account_id=?"
+                          " ORDER BY observed_at DESC, id DESC LIMIT 1", (row["id"],)).fetchone()
+    out["observed_at"] = newest["observed_at"] if newest else None
+    out["source"] = newest["source"] if newest else None
     return out
 
 
@@ -158,77 +92,69 @@ def threshold_usage(conn, now: str) -> dict[str, float]:
     """Account → the highest utilization of its current windows (accounts with none are left out: unknown)."""
     now, usage = squad_config.utc_stamp(now), {}
     for r in conn.execute("SELECT id, name FROM accounts ORDER BY id").fetchall():
-        values = [s["utilization"] for s in (_live_sample(conn, r["id"], w, now) for w in WINDOWS) if s]
+        values = [s["utilization"] for s in (_live_sample(conn, r["id"], w, now) for w in providers.claude_subscription.WINDOWS) if s]
         if values:
             usage[r["name"]] = max(values)
     return usage
 
 
-def _retry_after(headers) -> int:
-    value = (headers.get("Retry-After") or "").strip() if headers is not None else ""
-    return int(value) if value.isdecimal() else USAGE_RETRY_DEFAULT
+def _read_of(row):
+    """The provider's `read_quota` of an account row, or None when its provider has no active read."""
+    provider = providers.PROVIDERS.get(providers.provider_of(row))
+    return getattr(provider, "read_quota", None)
 
 
-def _ask_usage_endpoint(conn, account: str, secret: str, now: str, opener) -> list[dict]:
-    """Samples from the usage endpoint, or [] (refused, rate limited, offline, unknown shape). A 429 stores when
-    the endpoint may be asked again."""
-    request = urllib.request.Request(USAGE_URL, headers={"Authorization": f"Bearer {secret}",
-                                                         "anthropic-beta": "oauth-2025-04-20"})
-    try:
-        with opener(request, timeout=USAGE_TIMEOUT) as response:
-            if response.status != 200:
-                return []
-            return parse_usage_response(json.loads(response.read()))
-    except urllib.error.HTTPError as exc:
-        with exc:
-            code, retry_headers = exc.code, exc.headers
-        if code == 429:
-            retry = _stamp(_parse_stamp(now) + timedelta(seconds=_retry_after(retry_headers)))
-            with store.transaction(conn):
-                store.update_row(conn, "accounts", squad_config._account(conn, account)["id"],
-                                 usage_retry_after=retry)
-        return []
-    except (OSError, ValueError):   # URLError, timeout, bad JSON
-        return []
-
-
-def _ask_messages(secret: str, opener) -> list[dict]:
-    """Samples from the rate-limit headers of a 1-token /v1/messages call; a 429 carries them too."""
-    request = urllib.request.Request(MESSAGES_URL, data=json.dumps(MESSAGES_BODY).encode(), method="POST",
-                                     headers={"Authorization": f"Bearer {secret}", "anthropic-version": "2023-06-01",
-                                              "anthropic-beta": "oauth-2025-04-20",
-                                              "content-type": "application/json"})
-    try:
-        with opener(request, timeout=MESSAGES_TIMEOUT) as response:
-            status, headers = response.status, response.headers
-    except urllib.error.HTTPError as exc:
-        with exc:
-            status, headers = exc.code, exc.headers
-    except urllib.error.URLError as exc:
-        raise BoardError(f"probe request failed: {exc.reason}") from None
-    except OSError as exc:   # timeout, reset connection
-        raise BoardError(f"probe request failed: {type(exc).__name__}") from None
-    samples = parse_ratelimit_headers(headers) if headers is not None else []
-    if not samples:
-        raise BoardError(f"no rate-limit headers in the probe answer (HTTP {status})")
-    return samples
-
-
-def probe(conn, root, account: str, actor: str, now: str, opener=None) -> dict:
-    """Refresh a subscription's quota: the usage endpoint unless its Retry-After is still ahead, else one 1-token
-    /v1/messages call read from its rate-limit headers (`opener`, default urllib.request.urlopen). `conn` must not
-    be in a transaction. `root` is the workspace (unused: kept for the CLI and web callers)."""
+def refresh(conn, account: str, actor: str, now: str, opener=None) -> dict:
+    """Read an account's quota from its provider now (Claude: the usage endpoint unless its Retry-After is still
+    ahead, else one `max_tokens: 0` /v1/messages call read from its rate-limit headers) with `opener` (default
+    urllib.request.urlopen). A failed read is raised and stored as the account's `last_error` unless the account
+    rests (its error is why); a good one clears a read's error (not a rest's). `conn` must not be in a transaction."""
     opener = opener or urllib.request.urlopen   # looked up per call, not bound at import: tests patch the module
     now = squad_config.utc_stamp(now)
     row = squad_config._account(conn, account)
-    if row["kind"] != "subscription":
-        raise BoardError(f"account '{account}' is an api account: only a subscription has a quota to probe")
-    secret = squad_config.secret_of(conn, account)
-    samples, source = [], "usage"
-    if row["usage_retry_after"] is None or row["usage_retry_after"] <= now:
-        samples = _ask_usage_endpoint(conn, account, secret, now, opener)
-    if not samples:
-        source, samples = "messages", _ask_messages(secret, opener)
+    read = _read_of(row)
+    if read is None:
+        raise BoardError(f"account '{account}' has no quota read")
+    try:
+        source, samples = read(conn, account, squad_config.secret_of(conn, account), now, opener)
+    except BoardError as exc:
+        if not _resting(row, now):   # a resting account keeps why it rests
+            with store.transaction(conn):
+                _set_error(conn, account, str(exc), actor)
+        raise
     with store.transaction(conn):
-        answer = _store(conn, account, samples, actor, now)
+        row = squad_config._account(conn, account)
+        if row["last_error"] is not None and not _resting(row, now):
+            _set_error(conn, account, None, actor)
+        answer = _store(conn, account, samples, actor, now, source)
     return {"account": account, "source": source, **answer, "usage": current(conn, account, now)}
+
+
+def _resting(row, now: str) -> bool:
+    return row["resting_until"] is not None and row["resting_until"] > now
+
+
+def _set_error(conn, account: str, error: str | None, actor: str) -> None:
+    row = squad_config._account(conn, account)
+    store.update_row(conn, "accounts", row["id"], last_error=error)
+    squad_config._log(conn, actor, "account", account, "last_error", row["last_error"], error)
+
+
+def due(conn, now: str, last_try: dict[str, str]) -> list[str]:
+    """Enabled accounts with a provider read and a secret, not resting, whose newest sample (if any) and last try (if any) are at
+    least `quota_refresh_minutes` old; [] when that setting is 0. `last_try`: account → stamp of the poller's last
+    try."""
+    minutes = squad_config._settings(conn)["quota_refresh_minutes"]
+    if minutes == 0:
+        return []
+    now = squad_config.utc_stamp(now)
+    cutoff = _stamp(_parse_stamp(now) - timedelta(minutes=minutes))
+    out = []
+    for row in conn.execute("SELECT a.*, (SELECT max(observed_at) FROM account_usage_samples s"
+                            " WHERE s.account_id = a.id) AS newest FROM accounts a WHERE a.enabled ORDER BY a.id"):
+        if _read_of(row) is None or row["secret"] is None or _resting(row, now):
+            continue
+        tried = last_try.get(row["name"])
+        if (row["newest"] is None or row["newest"] <= cutoff) and (tried is None or squad_config.utc_stamp(tried) <= cutoff):
+            out.append(row["name"])
+    return out

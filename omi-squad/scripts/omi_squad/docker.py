@@ -8,9 +8,12 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
+from collections.abc import Collection
 from pathlib import Path
 
+from harness import ADAPTERS, adapter
 from .config import PLUGIN_DIR, ConfigError, InfraError, Squad, locate_plugin
 
 DOCKER_DIR = PLUGIN_DIR / "docker"
@@ -23,7 +26,6 @@ ROLE_SKILLS = {
     "reviewer": ("review", "audit"),
 }
 DAEMON_DOWN = "Docker daemon không chạy: mở Docker Desktop rồi chạy lại"
-HOME_MOUNT = "/home/node/.claude"
 LOCK_WAIT = 15 * 60    # seconds a command waits for another build before giving up
 LOCK_STALE = 30 * 60   # a lock file older than this is abandoned
 
@@ -70,9 +72,15 @@ def stacks_of(apps: list[dict]) -> list[str]:
     return sorted(stacks)
 
 
-def dockerfile(stacks: list[str]) -> str:
+def _layer(name: str | None) -> str:
+    return adapter(name).IMAGE_LAYER if name else ""
+
+
+def dockerfile(stacks: list[str], harness: str | None = None) -> str:
+    """Base + stack layers, then the harness's own layer when it has one (only its image carries it)."""
     parts = [(DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")]
     parts += [(DOCKER_DIR / "stacks" / f"{s}.Dockerfile").read_text(encoding="utf-8") for s in stacks]
+    parts += [_layer(harness)] if _layer(harness) else []
     return "\n".join(p.rstrip() + "\n" for p in parts) + "USER node\nWORKDIR /ws\n"
 
 
@@ -85,26 +93,33 @@ def versions(sq: Squad) -> tuple[str, str]:
     return _version(locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")), _version(PLUGIN_DIR)
 
 
-def image_name(sq: Squad, skills_version: str, squad_version: str) -> str:
+def image_name(sq: Squad, skills_version: str, squad_version: str, harness: str | None = None) -> str:
+    """A harness with its own layer gets its own repository (`-<harness>`); the others share the base image."""
     stacks = stacks_of(sq.apps)
-    digest = hashlib.sha1((dockerfile(stacks) + skills_version + squad_version).encode("utf-8")).hexdigest()[:12]
-    return f"omi-agent-{'-'.join(stacks) or 'base'}:{digest}"
+    text = dockerfile(stacks, harness)
+    digest = hashlib.sha1((text + skills_version + squad_version).encode("utf-8")).hexdigest()[:12]
+    suffix = f"-{harness}" if _layer(harness) else ""
+    return f"omi-agent-{'-'.join(stacks) or 'base'}{suffix}:{digest}"
 
 
-def build_context(sq: Squad, dest: Path) -> Path:
+def build_context(sq: Squad, dest: Path, harness: str | None = None) -> Path:
+    """Skills, each role's skills laid out by every registered harness, jobs, and the harness's Dockerfile."""
     skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
     if dest.exists():
         shutil.rmtree(dest)
     ignore = shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc")
     shutil.copytree(skills, dest / "omi" / "skills", ignore=ignore)
-    for role, keep in ROLE_SKILLS.items():
-        target = dest / "omi" / role
-        shutil.copytree(skills, target, ignore=ignore)
-        for skill in (target / "skills").iterdir():
-            if skill.name not in keep:
-                shutil.rmtree(skill)
+    with tempfile.TemporaryDirectory() as tmp:
+        for role, keep in ROLE_SKILLS.items():
+            role_dir = Path(tmp) / role
+            shutil.copytree(skills, role_dir, ignore=ignore)
+            for skill in (role_dir / "skills").iterdir():
+                if skill.name not in keep:
+                    shutil.rmtree(skill)
+            for h in ADAPTERS.values():
+                h.pack_skills(role_dir, role, dest)
     shutil.copytree(JOBS_DIR, dest / "omi" / "jobs", ignore=ignore)
-    (dest / "Dockerfile").write_text(dockerfile(stacks_of(sq.apps)), encoding="utf-8", newline="\n")
+    (dest / "Dockerfile").write_text(dockerfile(stacks_of(sq.apps), harness), encoding="utf-8", newline="\n")
     return dest
 
 
@@ -121,17 +136,20 @@ def group(sq: Squad, owner: str) -> str:
     return f"{slug(owner)}-{workspace_name(sq)}"
 
 
-def display_name(profile: str, model: str, effort: str) -> str:
-    return slug(f"{profile}-{model.removeprefix('claude-')}-{effort}")
+def display_name(profile: str, model: str, effort: str, harness: str = "claudecode") -> str:
+    """Claude Code keeps the old names; another harness's containers carry it last, so a moved profile gets a new one."""
+    who = f"{profile}-{model.removeprefix('claude-')}-{effort}"
+    return slug(who if harness == "claudecode" else f"{who}-{harness}")
 
 
-def _home_volume(sq: Squad, home: str) -> str:
-    return f"omi-{sq.label}-{home}-home"
+def _home_volume(sq: Squad, home: str, harness: str = "claudecode") -> str:
+    """Claude Code keeps its volume names from before other harnesses existed."""
+    return f"omi-{sq.label}-{home}-home" if harness == "claudecode" else f"omi-{sq.label}-{harness}-{home}-home"
 
 
-def _create_home(sq: Squad, home: str) -> str:
+def _create_home(sq: Squad, home: str, harness: str = "claudecode") -> str:
     """Session volumes are shared by every task of the workspace, so they carry no task label."""
-    volume = _home_volume(sq, home)
+    volume = _home_volume(sq, home, harness)
     run(["docker", "volume", "create", "--label", _label(sq), volume])
     return volume
 
@@ -170,9 +188,10 @@ def _take_stale(lock: Path) -> bool:
         mine.unlink(missing_ok=True)
         return True
     try:
-        os.rename(mine, lock)   # a fresh lock created after our mtime check: give it back
+        os.link(mine, lock)   # a fresh lock created after our mtime check: give it back, never over a new one
     except OSError:
-        mine.unlink(missing_ok=True)
+        pass
+    mine.unlink(missing_ok=True)
     return False
 
 
@@ -201,11 +220,12 @@ def _take_lock(lock: Path, image: str) -> bool:
             return False
 
 
-def ensure_image(sq: Squad) -> str:
-    """Build the image if missing; a rebuild removes the workspace's containers and older images. Returns its name.
+def ensure_image(sq: Squad, harness: str | None = None) -> str:
+    """Build the harness's image if missing; a rebuild removes the workspace's containers on other images and older
+    images (every harness's current image stays). Returns its name.
     A lock file serialises builds: a command that waited finds the image built and does nothing more."""
     ensure_daemon()
-    image = image_name(sq, *versions(sq))
+    image = image_name(sq, *versions(sq), harness)
     if _image_present(image):
         return image
     lock = squad_dir(sq) / "build.lock"
@@ -215,13 +235,16 @@ def ensure_image(sq: Squad) -> str:
     try:
         if _image_present(image):   # another command finished between our check and the lock
             return image
-        build_context(sq, context)
+        build_context(sq, context, harness)
         run(["docker", "build", "-t", image, "--label", _label(sq), str(context)])
-        stale = _containers(sq, all_=True)
+        current = {image_name(sq, *versions(sq), h) for h in (None, *ADAPTERS)}
+        listed = [c.split() for c in _lines(run(["docker", "ps", "-a", "--filter", f"label={_label(sq)}",
+                                                 "--format", "{{.Names}} {{.Image}}"]))]
+        stale = [c[0] for c in listed if (c[1:] or [""])[0] not in current]   # another harness's runs go on
         if stale:
-            run(["docker", "rm", "-f", *stale])   # they run the old image
+            run(["docker", "rm", "-f", *stale])   # they run an old image
         old = [i for i in _lines(run(["docker", "image", "ls", "--filter", f"label={_label(sq)}",
-                                      "--format", "{{.Repository}}:{{.Tag}}"])) if i != image]
+                                      "--format", "{{.Repository}}:{{.Tag}}"])) if i not in current]
         if old:
             run(["docker", "rmi", *old])
         run(["docker", "builder", "prune", "-f", "--filter", f"label={_label(sq)}"])
@@ -244,9 +267,14 @@ def container_name(sq: Squad, owner: str, display: str) -> str:
     return f"{group(sq, owner)}-{display}-{sq.label[:6]}"
 
 
-def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool) -> str:
+def _image(sq: Squad, harness: str) -> str:
+    """The harness's image; one with its own layer is built on first need (the base image is built up front)."""
+    return ensure_image(sq, harness) if _layer(harness) else image_name(sq, *versions(sq), harness)
+
+
+def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool, harness: str = "claudecode") -> str:
     """The container `display` of the owner's group, running: reused, restarted, or created. Returns its name.
-    `home` ("eng", "rev" or None) mounts that session volume; `work` mounts the owner's work volume at /ws."""
+    `home` ("eng", "rev" or None) mounts the harness's session volume; `work` mounts the owner's work volume at /ws."""
     grp = group(sq, owner)
     name = container_name(sq, owner, display)
     if name in _containers(sq, all_=False):
@@ -256,7 +284,7 @@ def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool)
         return name
     volumes = []
     if home:
-        volumes.append((_create_home(sq, home), HOME_MOUNT))
+        volumes.append((_create_home(sq, home, harness), adapter(harness).HOME))
     if work:
         volume = _work_volume(sq, owner)
         run(["docker", "volume", "create", "--label", _label(sq), "--label", f"omi.task={owner}", volume])
@@ -265,7 +293,7 @@ def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool)
               f"com.docker.compose.service={display}"]
     run(["docker", "run", "-d", "--name", name, "--init", *[x for label in labels for x in ("--label", label)],
          *_mounts(sq), *[x for volume, mount in volumes for x in ("-v", f"{volume}:{mount}")],
-         image_name(sq, *versions(sq)), "sleep", "infinity"])
+         _image(sq, harness), "sleep", "infinity"])
     return name
 
 
@@ -273,8 +301,11 @@ def stop(sq: Squad, name: str) -> None:
     run(["docker", "stop", name], check=False)
 
 
-def stop_all(sq: Squad) -> None:
-    names = _containers(sq, all_=False)
+def stop_all(sq: Squad, keep: Collection[str] = frozenset()) -> None:
+    """Stop the running containers of the workspace, except those whose `omi.task` owner is in `keep`."""
+    rows = _lines(run(["docker", "ps", "--filter", f"label={_label(sq)}",
+                       "--format", '{{.Names}} {{.Label "omi.task"}}']))
+    names = [row.partition(" ")[0] for row in rows if row.partition(" ")[2] not in keep]
     if names:
         run(["docker", "stop", *names], check=False)
 
@@ -288,9 +319,10 @@ def remove_group(sq: Squad, owner: str) -> None:
     run(["docker", "volume", "rm", _work_volume(sq, owner)], check=False)
 
 
-def on_home(sq: Squad, home: str, argv: list[str]) -> None:
-    """Run `argv` on a session volume with no container up (e.g. delete a merged task's transcripts)."""
-    run(["docker", "run", "--rm", "-u", "node", "-v", f"{_create_home(sq, home)}:{HOME_MOUNT}",
+def on_home(sq: Squad, home: str, argv: list[str], harness: str = "claudecode") -> None:
+    """Run `argv` on a harness's session volume with no container up (e.g. delete a merged task's transcripts).
+    Runs on the base image: a harness's own image is never built for this."""
+    run(["docker", "run", "--rm", "-u", "node", "-v", f"{_create_home(sq, home, harness)}:{adapter(harness).HOME}",
          image_name(sq, *versions(sq)), *argv])
 
 
@@ -326,7 +358,7 @@ def clean(sq: Squad, all_: bool, keep_tasks: set[str] = frozenset()) -> list[str
         removed += [f"container {c}" for c in names]
     keep = set() if all_ else {_work_volume(sq, k) for k in keep_tasks}
     if keep_tasks and not all_:
-        keep |= {_home_volume(sq, "eng"), _home_volume(sq, "rev")}
+        keep |= {_home_volume(sq, home, h) for h in ADAPTERS for home in ("eng", "rev")}
     volumes = [v for v in _lines(run(["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))
                if v not in keep]
     if volumes:

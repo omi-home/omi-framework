@@ -6,11 +6,22 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import PLUGIN, make_root
+from helpers import PLUGIN, make_root  # first: puts scripts/ on sys.path
+import harness
+from harness import claudecode
 from omi_squad import config, docker, runs
 from omi_squad.config import ConfigError, InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
+LAYER = "RUN echo other-harness-layer"
+
+
+def other_harness(case):
+    """Register a second adapter "other" with its own image layer for the test."""
+    other = mock.Mock(wraps=claudecode, NAME="other", HOME="/home/node/.other", IMAGE_LAYER=LAYER)
+    other.pack_skills = mock.Mock()
+    case.enterContext(mock.patch.dict(harness.ADAPTERS, {"other": other}))
+    return other
 
 
 class FakeDocker:
@@ -121,6 +132,50 @@ class Docker(unittest.TestCase):
         self.assertIn(f"omi.squad={h}", fake.calls[build_at])
         self.assertFalse(any(c[1:3] == ["system", "prune"] for c in fake.calls))
 
+    def test_layer_only_in_its_image(self):
+        # Catches: one harness's install lines leaking into every image (Claude Code images grow for nothing).
+        other_harness(self)
+        self.assertNotIn(LAYER, docker.dockerfile(["go"]))
+        self.assertEqual(docker.dockerfile(["go"]), docker.dockerfile(["go"], "claudecode"))
+        text = docker.dockerfile(["go"], "other")
+        self.assertIn(LAYER, text)
+        self.assertLess(text.index(LAYER), text.rindex("USER node"))
+        base = docker.image_name(self.sq, "0.5.0", "0.1.0")
+        self.assertEqual(base, docker.image_name(self.sq, "0.5.0", "0.1.0", "claudecode"))
+        self.assertRegex(docker.image_name(self.sq, "0.5.0", "0.1.0", "other"),
+                         r"^omi-agent-go-postgres-other:[0-9a-f]{12}$")
+
+    def test_opencode_image(self):
+        # Catches: OpenCode's install missing from its image, or leaking into the Claude Code one.
+        self.assertRegex(docker.image_name(self.sq, "0.5.0", "0.1.0", "opencode").split(":")[0], r"-opencode$")
+        text = docker.dockerfile(["go"], "opencode")
+        self.assertIn("opencode-ai@${OPENCODE_VERSION}", text)
+        self.assertIn("OPENCODE_VERSION=1.19.6", text)
+        self.assertLess(text.index("OPENCODE_VERSION=1.19.6"), text.rindex("USER node"))
+        self.assertNotIn("opencode", docker.dockerfile(["go"]))
+
+    def test_build_context_packs_every_harness(self):
+        other = other_harness(self)
+        with self._fake_jobs():
+            docker.build_context(self.sq, self.tmp / "ctx", "other")
+        self.assertEqual(sorted(c.args[1] for c in other.pack_skills.call_args_list), ["engineer", "reviewer"])
+        self.assertIn(LAYER, (self.tmp / "ctx" / "Dockerfile").read_text(encoding="utf-8"))
+        self.assertTrue((self.tmp / "ctx" / "omi" / "engineer" / "skills" / "execute").is_dir())   # claudecode's
+
+    def test_rebuild_keeps_other_harness_image(self):
+        # Catches: building one harness's image deleting the other harness's current image.
+        other_harness(self)
+        versions = docker.versions(self.sq)
+        base, mine = docker.image_name(self.sq, *versions), docker.image_name(self.sq, *versions, "other")
+        stale = "omi-agent-go-postgres:old111111111"
+        answers = {("docker", "image", "inspect", mine): (1, ""), ("docker", "ps"): (0, ""),
+                   ("docker", "image", "ls"): (0, f"{base}\n{mine}\n{stale}\n")}
+        fake = FakeDocker(answers)
+        with mock.patch.object(docker, "run", fake), self._fake_jobs():
+            self.assertEqual(docker.ensure_image(self.sq, "other"), mine)
+        self.assertEqual(fake.named("rmi"), [["docker", "rmi", stale]])
+        self.assertEqual(fake.named("build")[0][3], mine)
+
     def _fake_jobs(self):
         jobs = self.tmp / "jobs"
         jobs.mkdir(exist_ok=True)
@@ -185,6 +240,21 @@ class Docker(unittest.TestCase):
             docker.ensure_image(self.sq)
         self.assertEqual(len(fake.named("build")), 1)
         self.assertEqual(list(lock.parent.glob("build.lock*")), [])
+
+    def test_fresh_lock_put_back_never_overwrites_a_new_one(self):
+        # Catches: a third command's lock, created while ours was moved aside, overwritten by the put-back (F-43).
+        lock = docker.squad_dir(self.sq) / "build.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("first")   # fresh: _take_stale gives it back
+        real_link = os.link
+
+        def link(src, dst):
+            lock.write_text("third")   # a third command creates the lock in the gap
+            return real_link(src, dst)
+        with mock.patch.object(docker.os, "link", link):
+            self.assertFalse(docker._take_stale(lock))
+        self.assertEqual(lock.read_text(), "third")
+        self.assertEqual(list(lock.parent.glob("build.lock.stale-*")), [])
 
     def test_lock_wait_limit(self):
         lock = docker.squad_dir(self.sq) / "build.lock"
@@ -384,6 +454,17 @@ class TaskContainers(unittest.TestCase):
             docker.stop_all(self.sq)
         self.assertEqual(empty.named("stop"), [])
 
+    def test_stop_all_keeps_owners(self):
+        ps = "omi-7-ws-engineer-x OMI-7\nomi-3-ws-reviewer-y OMI-3\n"
+        fake = FakeDocker({("docker", "ps"): (0, ps)})
+        with mock.patch.object(docker, "run", fake):
+            docker.stop_all(self.sq, keep={"OMI-3"})
+        self.assertEqual(fake.named("stop"), [["docker", "stop", "omi-7-ws-engineer-x"]])
+        fake = FakeDocker({("docker", "ps"): (0, ps)})
+        with mock.patch.object(docker, "run", fake):
+            docker.stop_all(self.sq)
+        self.assertEqual(fake.named("stop"), [["docker", "stop", "omi-7-ws-engineer-x", "omi-3-ws-reviewer-y"]])
+
     def test_remove_group_only_that_task(self):
         fake = FakeDocker({("docker", "ps"): (0, "omi-104-ws-gate\nomi-104-ws-engineer-x\n")})
         with mock.patch.object(docker, "run", fake):
@@ -410,6 +491,49 @@ class TaskContainers(unittest.TestCase):
                                       ["docker", "run", "--rm", "-u", "node", "-v",
                                        f"omi-{self.sq.label}-rev-home:/home/node/.claude",
                                        self.image, "sh", "-c", "rm -f x"]])
+
+    def test_display_name_carries_harness(self):
+        # Catches: a profile switched to another harness reusing the old harness's container name.
+        self.assertEqual(docker.display_name("eng-x", "m1", "medium"), "eng-x-m1-medium")
+        self.assertEqual(docker.display_name("eng-x", "m1", "medium", "opencode"), "eng-x-m1-medium-opencode")
+
+    def test_on_home_uses_base_image(self):
+        # Catches: a session-volume cleanup building (or running) a harness image that only exists for its runs.
+        fake = FakeDocker()
+        with mock.patch.object(docker, "run", fake):
+            docker.on_home(self.sq, "eng", ["sh", "-c", "rm -f x"], "opencode")
+        base = docker.image_name(self.sq, *docker.versions(self.sq))
+        self.assertEqual(fake.named("build"), [])
+        home = harness.adapter("opencode").HOME
+        self.assertEqual(fake.named("run"), [["docker", "run", "--rm", "-u", "node", "-v",
+                                              f"omi-{self.sq.label}-opencode-eng-home:{home}",
+                                              base, "sh", "-c", "rm -f x"]])
+
+    def test_home_volume_names(self):
+        # Catches: Claude Code session volumes renamed (sessions lost) or two harnesses sharing one session store.
+        other_harness(self)
+        self.assertEqual(docker._home_volume(self.sq, "eng"), f"omi-{self.sq.label}-eng-home")
+        self.assertEqual(docker._home_volume(self.sq, "eng", "claudecode"), f"omi-{self.sq.label}-eng-home")
+        self.assertEqual(docker._home_volume(self.sq, "eng", "other"), f"omi-{self.sq.label}-other-eng-home")
+
+    def test_ensure_mounts_the_harness_home(self):
+        other_harness(self)
+        fake = FakeDocker({("docker", "ps"): (0, "")})
+        with mock.patch.object(docker, "run", fake):
+            docker.ensure(self.sq, "OMI-104", "engineer-x", home="eng", work=True, harness="other")
+        argv = fake.named("run")[0]
+        self.assertIn(f"omi-{self.sq.label}-other-eng-home:/home/node/.other", argv)
+        self.assertEqual(argv[-3], docker.image_name(self.sq, *docker.versions(self.sq), "other"))
+
+    def test_clean_keeps_every_harness_home(self):
+        other_harness(self)
+        h = self.sq.label
+        fake = FakeDocker({("docker", "ps"): (0, ""),
+                           ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\nomi-{h}-other-rev-home\n"
+                                                           f"omi-{h}-omi-105-work\n")})
+        with mock.patch.object(docker, "run", fake):
+            docker.clean(self.sq, False, {"OMI-104"})
+        self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", f"omi-{h}-omi-105-work"]])
 
     def test_exec_by_container_name(self):
         fake = FakeDocker()

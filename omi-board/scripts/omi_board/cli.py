@@ -380,7 +380,7 @@ def _account_line(a):
 
 def _profile_line(p):
     return (f"{p['name']}  {p['role']}  {p['level']} #{p['position']}  {p['harness']}  {p['model']}  {p['effort']}  "
-            f"account {p['account'] or '-'}")
+            f"account {p['account'] or '-'}" + ("" if p["enabled"] else "  off"))
 
 
 def _account_out(a):
@@ -453,7 +453,8 @@ def _cmd_sc_account_rest(args, conn, root):
 def _cmd_sc_account_usage(args, conn, root):
     if args.event != "-":
         raise BoardError("--event takes only '-' (read the stream-json lines from stdin)")
-    data = quota.record(conn, args.name, sys.stdin.read(), args.actor, _now())
+    data = quota.record(conn, args.name, sys.stdin.read(), args.actor, _now(),
+                        harness=args.harness)
     return data, f"{args.name}: " + (f"limited until {data['resets_at']}" if data["limited"] else "not limited")
 
 
@@ -464,9 +465,9 @@ def _usage_text(name, usage) -> str:
     return f"{name}: {window('five_hour')}, {window('seven_day')}"
 
 
-def _cmd_sc_account_probe(args, conn, root):
-    """Runs outside the CLI transaction (see _run): the probe waits on the network."""
-    data = quota.probe(conn, root, args.name, args.actor, _now())
+def _cmd_sc_account_refresh(args, conn, root):
+    """Runs outside the CLI transaction (see _run): the read waits on the network."""
+    data = quota.refresh(conn, args.name, args.actor, _now())
     return data, f"{_usage_text(args.name, data['usage'])} (via {data['source']})"
 
 
@@ -494,6 +495,8 @@ def _cmd_sc_profile_edit(args, conn, root):
         fields["account"] = _nullable(fields["account"])   # `--account none` unpins, like --no-account
     if args.no_account:
         fields["account"] = None
+    if args.disable or args.enable:
+        fields["enabled"] = args.enable
     p = sc.edit_profile(conn, args.name, args.actor, **fields)
     return p, _profile_line(p)
 
@@ -565,7 +568,7 @@ def _cmd_sc_import_setting(args, conn, root):
             sc.add_profile(conn, name, fields.pop("role"), fields.pop("model"), fields.pop("effort"), args.actor,
                            **fields)
     # Models the file's profiles use join the defaults, so every imported (unpinned) profile stays valid.
-    models = list(sc.SUBSCRIPTION_MODELS)
+    models = list(sc.harnesses.HARNESSES["claudecode"].MODELS["claude-subscription"])
     models += [m for m in dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()) if m not in models]
     account = sc.add_account(conn, "default", "subscription", args.actor,
                              secret=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), models=models)
@@ -755,8 +758,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name"); p.add_argument("--until", required=True); p.add_argument("--error", required=True)
     p = leaf(asub, "usage", _cmd_sc_account_usage, "record the rate_limit_event lines of a run (stdin)")
     p.add_argument("name"); p.add_argument("--event", required=True, help="only '-': stream-json lines on stdin")
-    leaf(asub, "probe", _cmd_sc_account_probe,
-         "refresh a subscription's quota (usage endpoint, else a 1-token messages call)").add_argument("name")
+    p.add_argument("--harness", default="claudecode", help="the harness whose event lines these are")
+    leaf(asub, "refresh", _cmd_sc_account_refresh,
+         "read an account's quota now (usage endpoint, else a max_tokens 0 messages call)").add_argument("name")
     p = leaf(asub, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
     p.add_argument("name")
     p.add_argument("--add", action="append", default=[]); p.add_argument("--remove", action="append", default=[])
@@ -781,6 +785,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = leaf(psub, "edit", _cmd_sc_profile_edit, "change a profile")
     profile_fields(p, edit=True)
     p.add_argument("--rename")
+    onoff = p.add_mutually_exclusive_group()
+    onoff.add_argument("--disable", action="store_true", help="turn the profile off: runs never pick it")
+    onoff.add_argument("--enable", action="store_true", help="turn the profile back on")
     leaf(psub, "remove", _cmd_sc_profile_remove, "remove a profile").add_argument("name")
     p = leaf(psub, "move", _cmd_sc_profile_move, "set a profile's position inside its role + level (1 = tried first)")
     p.add_argument("name"); p.add_argument("position")
@@ -800,7 +807,7 @@ def _run(args, root: Path):
         return args.run(args, None, root)
     conn = store.open_board(root)
     try:
-        if args.run is _cmd_sc_account_probe or getattr(args, "fetch", False):   # never hold the lock while waiting
+        if args.run is _cmd_sc_account_refresh or getattr(args, "fetch", False):   # never hold the lock while waiting
             return args.run(args, conn, root)
         with store.transaction(conn):
             return args.run(args, conn, root)

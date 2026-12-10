@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stepColumns, stripChips, railPanel, viaOf, stepDetail, harnessChip,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -20,10 +20,6 @@ test("stepDetail", () => {
   assert.deepEqual(stepDetail({ ...s, state: "done" }), { model: "", harness: "", account: "" });
   assert.deepEqual(stepDetail({ state: "fail", model: "script", harness: "", account: "" }), { model: "", harness: "", account: "" });
   assert.deepEqual(stepDetail({ ...s, account: null }), { model: "Opus 5.5 · high", harness: "claudecode", account: "" });
-});
-
-test("stepColumns", () => {
-  assert.deepEqual(stepColumns(6), { steps: [1, 3, 5, 7, 9, 11], links: [2, 4, 6, 8, 10] });
 });
 
 test("columns", () => {
@@ -98,12 +94,6 @@ test("flowSteps in review", () => {
   assert.equal(s[1].duration, "10m");
   assert.equal(s[1].agent, "engineer");
   assert.equal(s[3].interrupted, undefined);
-});
-
-test("viaOf", () => {
-  assert.equal(viaOf(null), "");
-  assert.equal(viaOf({ harness: "claudecode", account: null }), "claudecode");
-  assert.equal(viaOf({ harness: null, account: null }), "");
 });
 
 test("flowSteps blocked and interrupted", () => {
@@ -204,8 +194,94 @@ test("filterItems hideDone hides a container whose leaves are all done", () => {
   assert.equal(containerDone(items[4], items), false);
 });
 
-test("railPanel", () => {
-  assert.equal(railPanel("kanban", "history"), "activity");
-  assert.equal(railPanel("settings", "history"), "history");
-  assert.equal(railPanel("settings", "activity"), "activity");
+test("railTab", () => {
+  assert.equal(railTab(null), "quota");
+  assert.equal(railTab("activity"), "activity");
+  assert.equal(railTab("history"), "history");
+  assert.equal(railTab("nope"), "quota");
+});
+
+test("the rail has three tabs and no halves", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  for (const id of ["rt-quota", "rt-activity", "rt-history"]) assert.match(js, new RegExp(`id="${id}"`));
+  assert.doesNotMatch(js, /class="half"/);
+});
+
+test("stepTip: engineer running", () => {
+  const item = it("OMI-9", { title: "Fix it", status: "in_progress", stage: "running", stage_since: "2026-12-10T10:00:00Z",
+    agents: { engineer: { slot: "e1", model: "claude-sonnet-5-5", effort: "medium", harness: "claudecode", account: "sub-2", outcome: "running" }, review: null } });
+  const now = Date.parse("2026-12-10T10:04:12Z");
+  const step = flowSteps(item, now).find((s) => s.state === "now");
+  const t = stepTip(item, step, now);
+  assert.equal(t.heading, "OMI-9 · Engineer");
+  assert.equal(t.title, "Fix it");
+  assert.deepEqual(t.rows.map((r) => r[0]), ["Agent", "Model", "Harness", "Account", "Elapsed"]);
+  assert.deepEqual(t.rows[1], ["Model", "Sonnet 5.5 · medium"]);
+  assert.equal(t.rework, "");
+});
+
+test("stepTip: gate is a script", () => {
+  const item = it("A", { status: "in_progress", stage: "gate", reworks: { review: 1 } });
+  const step = flowSteps(item, 0).find((s) => s.id === "gate");
+  const t = stepTip(item, step, 0);
+  assert.deepEqual(t.rows[0], ["Agent", "script (no model)"]);
+  assert.equal(t.rows.some((r) => r[0] === "Model"), false);
+  assert.equal(t.rework, "1× review findings");
+});
+
+test("stepTip: waiting item shows blocked heading and reason", () => {
+  const item = it("B", { status: "blocked", stage: "waiting", stage_before: "gate" });
+  const step = flowSteps(item, 0).find((s) => s.state === "fail");
+  const t = stepTip(item, step, 0);
+  assert.match(t.heading, / · blocked$/);
+  assert.deepEqual(t.rows.at(-1), ["Reason", "waiting for main"]);
+});
+
+test("flowSteps: a waiting item that is not blocked waits, it does not run", () => {
+  const item = it("W", { status: "in_review", stage: "waiting", stage_before: "review", stage_since: "2026-12-10T10:00:00Z" });
+  const now = Date.parse("2026-12-10T10:12:00Z");
+  const step = flowSteps(item, now).find((s) => s.id === "review");
+  assert.equal(step.state, "wait");
+  const t = stepTip(item, step, now);
+  assert.match(t.heading, / · waiting$/);
+  assert.deepEqual(t.rows.filter((r) => r[0] === "Elapsed" || r[0] === "Reason"), [["Elapsed", "12m"], ["Reason", "waiting for main"]]);
+});
+
+test("the squad footer does not reuse the Settings .squad class", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  assert.match(js, /<section class="squadbar" id="strip"/);
+  assert.equal((css.match(/^\.squad \{/gm) || []).length, 1);   // only Settings' grid rule
+  assert.doesNotMatch(js, /class="waiting"/);   // a waiting task is only its pipe row
+});
+
+test("the footer toggle does not re-render and the closed body is inert", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const body = js.slice(js.indexOf("function toggleSquad"), js.indexOf("\n}\n", js.indexOf("function toggleSquad")));
+  assert.doesNotMatch(body, /renderStrip\(|render\(/);
+  assert.match(body, /inert/);
+});
+
+test("the Settings tab bar is pinned to the top of the content area", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.set-wrap \.tabs\s*\{[^}]*position:\s*sticky/);
+});
+
+test("pipelineItems and columns keep only task kinds", () => {
+  const items = [it("T", { stage: "running" }), it("C", { kind: "change", stage: "running" }), it("N", { kind: "nfr", status: "blocked" })];
+  assert.deepEqual(pipelineItems(items).map((x) => x.key), ["T"]);
+  assert.equal(Object.values(columns(items)).flat().some((x) => x.kind !== "task"), false);
+});
+
+test("footer rows do not clip focus and labels have their own span", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /\.(flow|who)\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(js, /class="lbl"/);
+  assert.doesNotMatch(js, /histAt/);
 });

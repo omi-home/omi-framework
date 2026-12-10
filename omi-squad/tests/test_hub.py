@@ -204,6 +204,15 @@ class Hub(unittest.TestCase):
         self.board.lock(holder)
         self.assertEqual([t["key"] for t in hub.next_tasks(self.sq, self.board)], [extra])
 
+    def test_next_hands_out_task_kinds_only(self):
+        # Catches: a plan-level item (epic, nfr, change) set to stage ready handed out to an engineer as a task.
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        plan_level = [self.board.call("add", kind, f"{kind} item", "--repo", "sandbox/api")["key"]
+                      for kind in ("epic", "nfr", "change")]
+        for key in plan_level:
+            self.board.move_stage(key, "ready")
+        self.assertEqual([t["key"] for t in hub.next_tasks(self.sq, self.board)], ["OMI-2"])
+
     def test_sync_fast_forward(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")
         sha = self.hub_commit({"x.go": "package a\n"})

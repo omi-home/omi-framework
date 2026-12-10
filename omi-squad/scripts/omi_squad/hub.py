@@ -9,6 +9,8 @@ from . import docker
 from .board import Board
 from .config import Squad, SquadError, repo_of
 
+TASK_KINDS = ("task", "bug", "chore")   # the kinds that run as tasks; any other item (feature) keeps its group
+
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
@@ -81,7 +83,7 @@ def _check_repos(tasks: list[dict], plan_rel: str) -> None:
 def _check_tests(board: Board, plan_rel: str, tasks: list[dict]) -> None:
     """Refuse a plan whose task modifies a module that a test uses, when the task's Files (or Unaffected) miss the test:
     the test would break and the engineer may not edit it."""
-    files = {task["key"]: {f["path"] for f in board.show(task["key"])["files"]} for task in tasks}
+    files = {task["key"]: {f["path"] for f in task["files"]} for task in tasks}
     missing = []
     for repo in dict.fromkeys(task["repo"] for task in tasks):
         mine = set().union(*(files[t["key"]] for t in tasks if t["repo"] == repo))   # a repo's findings name its own tasks' files
@@ -121,7 +123,7 @@ def next_tasks(sq: Squad, board: Board) -> list[dict]:
     held = {(lock["repo"] or "", lock["path"]): lock["key"] for lock in board.call("locks")}
     found = []
     for item in items:
-        if item["kind"] == "feature" or item["stage"] != "ready":
+        if item["kind"] not in TASK_KINDS or item["stage"] != "ready":
             continue
         if any(status.get(dep) != "done" for dep in item["depends_on"]):
             continue

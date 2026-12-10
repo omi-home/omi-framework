@@ -91,7 +91,7 @@ class SquadConfigCli(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn(SECRET, out)
         account = json.loads(out)["accounts"][0]
-        self.assertEqual((account["name"], account["secret_hint"], account["has_secret"]), ("x", "…2345", True))
+        self.assertEqual((account["name"], account["secret_hint"], account["has_secret"]), ("x", "...2345", True))
         self.assertNotIn(SECRET, run_cli(self.root, "squad-config", "account", "list")[1])
 
     def test_account_secret_prints_exactly_the_secret(self):
@@ -142,6 +142,16 @@ class SquadConfigCli(unittest.TestCase):
         run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--account", "x")
         self.assertIsNone(run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--no-account")["account"])
 
+    def test_profile_edit_disable_enable(self):
+        out = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--disable")
+        self.assertFalse(out["enabled"])
+        lines = run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()
+        self.assertEqual([ln.startswith("engineer  ") for ln in lines if ln.endswith("  off")], [True])
+        self.assertEqual(sum(ln.endswith("  off") for ln in lines), 1)
+        out = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
+        self.assertTrue(out["enabled"])
+        self.assertFalse(any(ln.endswith("  off") for ln in run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()))
+
     def test_account_models_add_and_fast(self):
         run_cli_json(self.root, "squad-config", "account", "add", "x", "--kind", "api", "--protocol",
                      "anthropic-messages", "--auth-header", "x-api-key")
@@ -176,6 +186,8 @@ class SquadConfigCli(unittest.TestCase):
         run_cli_json(self.root, "squad-config", "profile", "remove", "fast")
         self.assertNotIn("fast", [p["name"] for p in run_cli_json(self.root, "squad-config", "profile", "list")])
         self.assertEqual(run_cli(self.root, "squad-config", "set", "max_parallel", "0")[0], 1)
+        run_cli_json(self.root, "squad-config", "set", "quota_refresh_minutes", "0")
+        self.assertEqual(run_cli_json(self.root, "squad-config", "show")["settings"]["quota_refresh_minutes"], 0)
 
     def test_pick_without_account_is_quota_exit_1(self):
         code, _, err = run_cli(self.root, "squad-config", "pick", "engineer")

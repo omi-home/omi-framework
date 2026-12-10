@@ -239,6 +239,58 @@ class Store(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_migration_adds_source_default_run(self):
+        # Catches: a board from before the sample source losing its quota samples or failing to open, or its old
+        # samples left without a source.
+        root = make_root(self.tmp)
+        conn = open_board(root)
+        conn.execute("INSERT INTO accounts(name, kind) VALUES ('A', 'subscription')")
+        conn.execute("INSERT INTO account_usage_samples(account_id, window, utilization, resets_at, status,"
+                     " observed_at) VALUES (1, 'five_hour', 0.2, '2026-12-07T13:00:00.000Z', 'allowed',"
+                     " '2026-12-07T10:00:00.000Z')")
+        conn.execute("ALTER TABLE account_usage_samples DROP COLUMN source")
+        conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT window, source FROM account_usage_samples")],
+                             [("five_hour", "run")])
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE account_usage_samples SET source='guess'")
+        finally:
+            conn.close()
+
+    def test_profiles_enabled_column(self):
+        # Catches: a board from before profiles.enabled opening without the column, or with a profile left off.
+        root = make_root(self.tmp)
+        conn = open_board(root)
+        conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position) VALUES ('a','engineer','claudecode','m','low','low',1)")
+        conn.execute("ALTER TABLE profiles DROP COLUMN enabled")
+        conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT name, enabled FROM profiles")], [("a", 1)])
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE profiles SET enabled=2")
+        finally:
+            conn.close()
+
+    def test_migration_8_keeps_squad_settings(self):
+        # Catches: the squad_settings rebuild for quota_refresh_minutes losing a stored setting.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:7]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO squad_settings(key, value) VALUES ('gate_slots', '3')")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("INSERT INTO squad_settings(key, value) VALUES ('quota_refresh_minutes', '5')")
+            conn.close()
+        conn = open_board(root)
+        try:
+            conn.execute("INSERT INTO squad_settings(key, value) VALUES ('quota_refresh_minutes', '5')")
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT key, value FROM squad_settings ORDER BY id")],
+                             [("gate_slots", "3"), ("quota_refresh_minutes", "5")])
+        finally:
+            conn.close()
+
     def test_migration_4_from_0_3_1_board(self):
         # Catches: the squad settings migration losing items, runs or documents of a board created by omi-board 0.3.1.
         root = make_root(self.tmp)

@@ -5,10 +5,16 @@ undocumented `rate_limit_event` lines are only collected here; omi-board's `quot
 """
 import json
 import re
+import shutil
+from pathlib import Path
 
+NAME = "claudecode"
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 HOME = "/home/node/.claude"
 OUTPUT = ["--output-format", "stream-json", "--verbose"]   # never --bare: it skips the OAuth token login
+IMAGE_LAYER = ""   # Claude Code is in Dockerfile.base
+RULES_FILE = "/ws/.claude/AGENTS.md"
+SESSION_GONE = "No conversation found"   # stderr when --resume names a session it does not have
 RESUME_ACROSS_ACCOUNTS = True   # spike S2 (2026-12-07): resuming account A's session with account B's token works
 # Documented Claude Code message; the reset time is a lower bound ("3:45pm", "Dec 9, 3pm (Europe/Berlin)").
 USAGE_LIMIT = re.compile(r"You['\u2019]ve hit your (?:[\w-]+ )?limit(?:\s*[\u00b7\u2219\u2022-]\s*resets\s+([^\n]+?))?\s*$",
@@ -30,7 +36,7 @@ def resume_cmd(session_id: str, message_file: str, role: str) -> list[str]:
     return ["claude", "-p", prompt, *OUTPUT, "--resume", session_id, *_flags(role)]
 
 
-def env_for(account: dict, secret: str) -> dict[str, str]:
+def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
     """The env a run needs for the picked account (`squad-config pick`); the values never go into argv."""
     if account["kind"] == "subscription":
         return {TOKEN_ENV: secret}
@@ -42,6 +48,25 @@ def env_for(account: dict, secret: str) -> dict[str, str]:
     if account.get("fast_model"):
         env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = account["fast_model"]
     return env
+
+
+def files_for(role: str, account: dict, rules: str, model: str) -> dict[str, str]:
+    """Container path -> text, written before every run: the role's rules."""
+    return {RULES_FILE: rules}
+
+
+def pack_skills(role_dir: Path, role: str, dest: Path) -> None:
+    """The role's plugin copy, loaded with `--plugin-dir /opt/omi/<role>`."""
+    shutil.copytree(role_dir, dest / "omi" / role)
+
+
+def can_resume(account: dict) -> bool:
+    """A session goes on only through an account that speaks the Anthropic API."""
+    return account["kind"] == "subscription" or account.get("protocol") == "anthropic-messages"
+
+
+def session_gone(stdout: str, stderr: str) -> bool:
+    return SESSION_GONE in (stderr or "")
 
 
 def _empty(error: str) -> dict:

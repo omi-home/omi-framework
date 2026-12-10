@@ -23,9 +23,9 @@ class SecretBoxTest(unittest.TestCase):
             secret_box.open_(b"garbage")
 
     def test_hint(self):
-        self.assertEqual(secret_box.hint("sk-abc12345"), "…2345")
-        self.assertEqual(secret_box.hint("abcdefgh"), "…efgh")
-        self.assertEqual(secret_box.hint("short"), "…")
+        self.assertEqual(secret_box.hint("sk-abc12345"), "...2345")
+        self.assertEqual(secret_box.hint("abcdefgh"), "...efgh")
+        self.assertEqual(secret_box.hint("short"), "...")
 
 
 if __name__ == "__main__":

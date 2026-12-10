@@ -10,10 +10,11 @@ import threading
 import time
 from dataclasses import dataclass
 
-from harness import claudecode
+import harness
 from . import docker, hub, packet, release, runs, slots
 from .board import Board
 from .config import InfraError, Squad, SquadError, covers, repo_of, verify_entries
+from .hub import TASK_KINDS
 
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
@@ -84,7 +85,7 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str]:
     results = []
     try:
         name = docker.ensure(sq, key, "gate", home=None, work=False)
-        prepared = runs.prepare_slot(sq, name, repo, key, role=None)
+        prepared = runs.prepare_slot(sq, name, repo, key)
         scope = runs.job(sq, name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                          "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
         if not scope["ok"]:
@@ -157,7 +158,7 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     if (folder / "review.md").exists():
         state["reviewed_sha"] = state["gated_sha"]
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
-        state["reviewed_sha"] = state["reviewer_session"] = None
+        state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
     runs.save_state(sq.root, key, state)
     return stop
 
@@ -182,11 +183,12 @@ def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str 
     findings or is missing. A session the picked profile cannot go on with, or one that is gone, runs fresh on
     `full` (the whole diff's request) when given. A resumed review tries the last reviewer's profile first."""
     last = (runs.last_run(sq, key, "reviewer") or {}) if session else {}
+    kept = runs.load_state(sq.root, key)["reviewer_session_harness"]
     outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", level=level, finish=False,
                              prefer=last.get("profile"),
-                             fresh=lambda model, effort: claudecode.build_cmd(full or request, "reviewer", model,
-                                                                              effort),
-                             session={"id": session, "message": request, "model": last.get("model")} if session
+                             fresh=lambda h, model, effort: h.build_cmd(full or request, "reviewer", model, effort),
+                             session={"id": session, "message": request, "model": last.get("model"),
+                                      "harness": kept} if session
                              else None) or runs.collect(sq, board, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
@@ -208,6 +210,7 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
     start = runs.load_state(sq.root, key)["base_sha"]
     if not start:
         raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
+    docker.remove_group(sq, key)   # a stale group of an earlier interrupted review-plan goes first
     folder = packet.runs_dir(sq.root, key)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "review.md").unlink(missing_ok=True)
@@ -244,8 +247,9 @@ def _cleanup(sq: Squad, board: Board, key: str) -> None:
     """After a merge: sessions' transcripts, the task's containers and work volume, the run's temporary files."""
     state = runs.load_state(sq.root, key)
     for role, home in (("engineer", "eng"), ("reviewer", "rev")):
-        if state[f"{role}_session"]:
-            docker.on_home(sq, home, ["sh", "-c", f"rm -f {claudecode.transcript_glob(state[f'{role}_session'])}"])
+        if state[f"{role}_session"]:   # the session's harness keeps its transcript
+            h = harness.adapter(state[f"{role}_session_harness"])
+            docker.on_home(sq, home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
     docker.remove_group(sq, key)
     for path in packet.runs_dir(sq.root, key).iterdir():
         if path.name not in KEEP:
@@ -263,7 +267,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     slot = slots.claim(sq, board, "gate", key)
     try:
         name = docker.ensure(sq, key, "gate", home=None, work=False)
-        runs.prepare_slot(sq, name, repo, key, role=None)
+        runs.prepare_slot(sq, name, repo, key)
         rebased = runs.job(sq, name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch)
         if not rebased["ok"]:
@@ -515,7 +519,8 @@ def merge_queued(sq: Squad, board: Board) -> list[Stop]:
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
     """When nothing runs any more: sync every host repo, then stop every container (groups and volumes stay: a
     waiting task resumes in them, a merged one already removed its own)."""
-    tasks = [i for i in board.call("list") if i["kind"] != "feature"]
+    items = board.call("list")
+    tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
     if not any(i["stage"] in ACTIVE and i not in waiting for i in tasks):
         for repo in hub.repos(sq):
@@ -523,7 +528,8 @@ def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
                 hub.sync(sq, repo)
             except SquadError as exc:
                 result.append(Stop(repo, "sync", str(exc)))
-        docker.stop_all(sq)
+        # A plan-level item's group still running is a review-plan in progress (it removes its group when done).
+        docker.stop_all(sq, keep={i["key"] for i in items if i["kind"] not in TASK_KINDS} | {"release"})
     return result
 
 

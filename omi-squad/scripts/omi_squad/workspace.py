@@ -9,6 +9,7 @@ from . import docker, runs
 from .board import Board
 from .config import PLUGIN_DIR, InfraError, Squad, locate_plugin
 from .hub import hub_path
+from .pipeline import TASK_KINDS
 
 MAIN_DENY = ["omi-skills:execute", "omi-skills:lean", "omi-skills:debug", "omi-skills:backend",
              "omi-skills:database", "omi-skills:e2e", "omi-skills:commit", "omi-skills:review", "omi-skills:audit"]
@@ -53,7 +54,7 @@ def _branch_on_hub(root: Path, repo: str, key: str) -> bool:
 
 
 def status(sq: Squad, board: Board) -> dict:
-    tasks = [i for i in board.call("list") if i["kind"] != "feature" and i["stage"] is not None]
+    tasks = [i for i in board.call("list") if i["kind"] in TASK_KINDS and i["stage"] is not None]
     agent = board.call("agent-run", "list")
     per_item = {}
     for r in agent["runs"]:

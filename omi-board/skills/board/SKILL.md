@@ -60,7 +60,7 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
 Settings, accounts and profiles live on the board, not in files: `<omi-board> squad-config show` (or
 the web Settings tab) lists them; secrets are never shown.
 
-- `squad-config account probe <name>` refreshes a subscription's quota (one 1-token request).
+- `squad-config account refresh <name>` reads a subscription's quota now (one `max_tokens: 0` request).
 - When a subscription runs out, turn it off by hand: `squad-config account edit <name> --disable`,
   and `--enable` when it is back.
 - A secret only by stdin: `--secret -` on `account add|edit`, never on the command line.

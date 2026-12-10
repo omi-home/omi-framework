@@ -19,7 +19,7 @@ const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
 
 function inFilter(x, filter, items) {
   if (!filter) return true;
-  if (filter.hideDone && !LEAF_KINDS.includes(x.kind) && containerDone(x, items)) return false;
+  if (filter.hideDone && !TASK_KINDS.includes(x.kind) && containerDone(x, items)) return false;
   if (filter.hideDone && x.status === "done") return false;
   return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(x[k]));
 }
@@ -44,7 +44,7 @@ export function exactKey(items, text) {
   return q ? items.find((x) => x.key.toLowerCase() === q)?.key ?? null : null;
 }
 
-const LEAF_KINDS = ["task", "bug", "chore"];
+export const TASK_KINDS = ["task", "bug", "chore"];
 
 // A container is done when marked done, or when it has leaves under it (any depth) and all are done.
 export function containerDone(item, items) {
@@ -53,7 +53,7 @@ export function containerDone(item, items) {
   const walk = (key) => {
     for (const x of items) {
       if (x.parent !== key) continue;
-      if (LEAF_KINDS.includes(x.kind)) leaves.push(x);
+      if (TASK_KINDS.includes(x.kind)) leaves.push(x);
       else walk(x.key);
     }
   };
@@ -64,14 +64,14 @@ export function containerDone(item, items) {
 export function columns(items) {
   const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
   for (const x of items) {
-    if (x.kind !== "feature" && out[x.status]) out[x.status].push(x);
+    if (TASK_KINDS.includes(x.kind) && out[x.status]) out[x.status].push(x);
   }
   return out;
 }
 
 export function pipelineItems(items) {
   return items
-    .filter((x) => x.kind !== "feature" && (ACTIVE_STAGES.includes(x.stage) || x.status === "blocked"))
+    .filter((x) => TASK_KINDS.includes(x.kind) && (ACTIVE_STAGES.includes(x.stage) || x.status === "blocked"))
     .map((x, i) => ({ x, i }))
     .sort((a, b) =>
       (b.x.status === "blocked") - (a.x.status === "blocked") || stepIndex(b.x) - stepIndex(a.x) || a.i - b.i)
@@ -93,7 +93,6 @@ export function modelLabel(model) {
 }
 
 export const modelOf = (a) => (a ? `${modelLabel(a.model)} · ${a.effort}` : "");
-export const viaOf = (a) => (a ? [a.harness, a.account].filter(Boolean).join(" · ") : "");
 
 export const HARNESS_CHIPS = {
   claudecode: { mono: "CC", color: "#d97757" },
@@ -136,16 +135,6 @@ export function money(usd) {
   return `$${(usd || 0).toFixed(2)}`;
 }
 
-// Grid columns of the flow: step i sits in column 2i+1, the link before step i in 2i (explicit, so the rework arc can share the row).
-export function stepColumns(n) {
-  const steps = [], links = [];
-  for (let i = 0; i < n; i++) {
-    steps.push(2 * i + 1);
-    if (i) links.push(2 * i);
-  }
-  return { steps, links };
-}
-
 export function flowSteps(item, nowMs) {
   const cur = stepIndex(item);
   const trail = item.trail || {};
@@ -158,7 +147,7 @@ export function flowSteps(item, nowMs) {
   return STEPS.map(([id, label], i) => {
     const step = {
       id, label, agent: "", model: "", harness: "", account: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
-      state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : "now",
+      state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : isWaiting(item) ? "wait" : "now",
     };
     if (id === "running" && item.stage === "fixing") step.label = "Fixing";
     const a = id === "running" ? ag.engineer : id === "review" ? ag.review : null;
@@ -179,11 +168,29 @@ export function flowSteps(item, nowMs) {
 
 // The model, harness and account shown under a step: only while it runs or has failed, and never the script's "model".
 export function stepDetail(step) {
-  if (step.state !== "now" && step.state !== "fail") return { model: "", harness: "", account: "" };
+  if (!["now", "fail", "wait"].includes(step.state)) return { model: "", harness: "", account: "" };
   return {
     model: step.model && step.model !== "script" ? step.model : "",
     harness: step.harness || "",
     account: step.account || "",
+  };
+}
+
+// The tooltip of a step: heading, task title, label/value rows (empty ones left out) and the rework breakdown.
+export function stepTip(item, step, nowMs) {
+  const script = step.model === "script";
+  const rows = [
+    ["Agent", script ? "script (no model)" : step.agent],
+    ...(script ? [] : [["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),
+    ["Elapsed", elapsed(item.stage_since, nowMs)],
+    ["Reason", isWaiting(item) ? "waiting for main" : ""],
+  ].filter((r) => r[1]);
+  const suffix = step.state === "fail" ? " · blocked" : step.state === "wait" ? " · waiting" : "";
+  return {
+    heading: `${item.key} · ${step.label}${suffix}`,
+    title: item.title,
+    rows,
+    rework: reworkSummary(item).parts.map((p) => `${p.n}× ${p.why}`).join(" · "),
   };
 }
 
@@ -230,5 +237,5 @@ export function findingCounts(findings) {
   return { open: findings.filter((f) => f.status === "open").length, planned: findings.filter((f) => f.status === "planned").length };
 }
 
-// Which tab the rail's lower half shows: only Settings has tabs.
-export const railPanel = (view, chosen) => (view === "settings" ? chosen : "activity");
+// The rail tab to show: the saved choice when valid, else Quota.
+export const railTab = (saved) => (["quota", "activity", "history"].includes(saved) ? saved : "quota");

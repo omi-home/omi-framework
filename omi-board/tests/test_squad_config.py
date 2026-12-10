@@ -33,6 +33,78 @@ class SquadConfig(unittest.TestCase):
     def sub(self, name, **kwargs):
         return self.do(sc.add_account, name, "subscription", "t", secret=f"tok-{name}-0000", **kwargs)
 
+    def two_medium(self):
+        self.sub("s")
+        self.do(sc.add_profile, "engineer2", "engineer", "sonnet", "medium", "t", level="medium")
+
+    def test_pick_skips_profile_that_is_off(self):
+        self.two_medium()
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW)["profile"], "engineer")
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW)["profile"], "engineer2")
+
+    def test_off_profile_skips_model_check(self):
+        self.do(sc.add_profile, "x", "engineer", "m9", "high", "t", level="medium")
+        self.do(sc.edit_profile, "x", "t", enabled=False)
+        self.do(sc.add_account, "s", "subscription", "t", secret="tok-s-0000", models=["sonnet", "opus"])
+        self.assertFalse(sc._profile(self.conn, "x")["enabled"])
+
+    def test_turning_on_rechecks(self):
+        self.do(sc.add_profile, "x", "engineer", "m9", "high", "t", level="medium")
+        self.do(sc.edit_profile, "x", "t", enabled=False)
+        self.do(sc.add_account, "s", "subscription", "t", secret="tok-s-0000", models=["sonnet", "opus"])
+        with self.assertRaisesRegex(BoardError, "model 'm9' is not in subscription 's'"):
+            self.do(sc.edit_profile, "x", "t", enabled=True)
+        self.assertFalse(sc._profile(self.conn, "x")["enabled"])
+
+    def test_pick_forced_off_profile_refused(self):
+        self.sub("s")
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "profile engineer is off"):
+            sc.pick(self.conn, "engineer", NOW)
+
+    def test_off_profile_checks_harness(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "unknown harness"):
+            self.do(sc.edit_profile, "engineer", "t", harness="nope")
+
+    def test_off_profile_checks_model_not_empty(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "model cannot be empty"):
+            self.do(sc.edit_profile, "engineer", "t", model=" ")
+
+    def test_off_profile_checks_role(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaises(BoardError):   # a BoardError, not the table's sqlite3.IntegrityError
+            self.do(sc.edit_profile, "engineer", "t", role="boss")
+
+    def test_off_profile_opencode_needs_pin(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "opencode.*must pin an account"):
+            self.do(sc.edit_profile, "engineer", "t", harness="opencode")
+
+    def test_last_profile_may_be_turned_off(self):
+        self.sub("s")
+        shown = self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        self.assertFalse(shown["enabled"])
+        with self.assertRaisesRegex(BoardError, "no engineer profile of level medium can run"):
+            sc.pick_for(self.conn, "engineer", "medium", NOW)
+
+    def test_all_profiles_of_a_level_off_named_in_error(self):
+        self.sub("s")
+        self.do(sc.add_profile, "reviewer2", "reviewer", "opus", "high", "t", level="high")
+        for name in ("reviewer", "reviewer2"):
+            self.do(sc.edit_profile, name, "t", enabled=False)
+        with self.assertRaises(BoardError) as cm:
+            sc.pick_for(self.conn, "reviewer", "high", NOW)
+        for name in ("reviewer", "reviewer2"):
+            self.assertIn(f"; {name}: off", str(cm.exception))
+
+    def test_profile_off_logged(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        self.assertIn(("enabled", "True", "False"), [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
+        self.assertTrue(all(p["enabled"] for p in sc.show(self.conn, NOW)["profiles"] if p["name"] != "engineer"))
+
     def test_fresh_show_is_defaults(self):
         shown = sc.show(self.conn, NOW)
         self.assertEqual(shown["settings"], sc.DEFAULTS)
@@ -45,6 +117,19 @@ class SquadConfig(unittest.TestCase):
                           ("engineer", "sonnet", "medium", "medium", 1),
                           ("reviewer-medium", "sonnet", "medium", "medium", 1),
                           ("engineer-low", "sonnet", "low", "low", 1)])
+
+    def test_show_has_harness_registry(self):
+        self.sub("main")
+        self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="http://x/anthropic")
+        shown = sc.show(self.conn, NOW)
+        self.assertEqual(shown["harnesses"]["claudecode"]["accounts"], ["api:anthropic-messages", "claude-subscription"])
+        by = {a["name"]: a for a in shown["accounts"]}
+        self.assertEqual(by["main"]["read_cost"], "~8 input tokens per read")
+        self.assertEqual(by["main"]["provider"], "claude-subscription")
+        self.assertIsNone(by["ds"]["read_cost"])
+        self.assertEqual([s["id"] for s in shown["subscriptions"]],
+                         ["claude-subscription", "chatgpt-subscription", "google-ai-pro", "glm-coding-plan",
+                          "kimi-subscription"])
 
     def test_fresh_board_has_no_reviewer_low(self):
         # Catches: a low reviewer offered by default, though low risk tasks are not reviewed.
@@ -79,6 +164,18 @@ class SquadConfig(unittest.TestCase):
                 self.do(sc.set_setting, "gate_slots", value, "t")
             self.assertEqual(str(cm.exception), f"gate_slots '{value}' must be a whole number 1..8")
 
+    def test_quota_refresh_minutes_setting(self):
+        # Catches: the poller's interval missing from the defaults, refused by the table, or allowing a negative
+        # or over-a-day value (0 turns the poller off).
+        self.assertEqual(sc.show(self.conn, NOW)["settings"]["quota_refresh_minutes"], 10)
+        for value in ("0", "1440"):
+            self.do(sc.set_setting, "quota_refresh_minutes", value, "t")
+            self.assertEqual(sc.show(self.conn, NOW)["settings"]["quota_refresh_minutes"], int(value))
+        for value in ("-1", "1441", "x"):
+            with self.assertRaises(BoardError) as cm:
+                self.do(sc.set_setting, "quota_refresh_minutes", value, "t")
+            self.assertEqual(str(cm.exception), f"quota_refresh_minutes '{value}' must be a whole number 0..1440")
+
     def test_secret_never_in_show_or_history(self):
         account = self.do(sc.add_account, "A", "subscription", "t", secret=SECRET)
         self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")
@@ -87,8 +184,8 @@ class SquadConfig(unittest.TestCase):
         for text in (blob, events):
             self.assertNotIn(SECRET, text); self.assertNotIn("sk-xyz98765", text)
         shown = sc.show(self.conn, NOW)["accounts"][0]
-        self.assertEqual((shown["secret_hint"], shown["has_secret"]), ("…8765", True))
-        self.assertEqual(shown["models"], list(sc.SUBSCRIPTION_MODELS))
+        self.assertEqual((shown["secret_hint"], shown["has_secret"]), ("...8765", True))
+        self.assertEqual(shown["models"], ["sonnet", "opus", "haiku"])
         self.assertEqual(shown["priority"], 1)
         self.assertIn(("secret", None, "changed"),
                       [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
@@ -137,6 +234,24 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual(sorted(names), ["engineer", "engineer-deep", "engineer-low", "p", "reviewer",
                                        "reviewer-medium"])
 
+    def _oa(self):
+        self.do(sc.add_account, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
+                models=["m1"])
+
+    def test_opencode_profile_needs_pin(self):
+        with self.assertRaisesRegex(BoardError, "opencode.*must pin an account"):
+            self.do(sc.add_profile, "oc", "engineer", "m1", "high", "t", harness="opencode")
+
+    def test_opencode_profile_pinned_openai_account(self):
+        self._oa()
+        self.do(sc.add_profile, "oc", "engineer", "m1", "high", "t", harness="opencode", account="oa")
+        self.assertIn("oc", [p["name"] for p in sc.show(self.conn, NOW)["profiles"]])
+
+    def test_claudecode_cannot_pin_openai_account(self):
+        self._oa()
+        with self.assertRaisesRegex(BoardError, "cannot use account"):
+            self.do(sc.add_profile, "cc", "engineer", "m1", "high", "t", harness="claudecode", account="oa")
+
     def test_unpinned_model_on_every_subscription(self):
         self.sub("A")
         with self.assertRaisesRegex(BoardError, "A"):
@@ -152,7 +267,7 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["fast_model"], "claude-haiku-4-5")
         self.do(sc.set_models, "A", "t", remove=["claude-haiku-4-5"])
         shown = sc.show(self.conn, NOW)["accounts"][0]
-        self.assertEqual((shown["fast_model"], shown["models"]), (None, list(sc.SUBSCRIPTION_MODELS)))
+        self.assertEqual((shown["fast_model"], shown["models"]), (None, ["sonnet", "opus", "haiku"]))
 
     def test_remove_pinned_account_refused(self):
         self.sub("A")
