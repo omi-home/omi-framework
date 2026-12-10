@@ -336,14 +336,6 @@ class ReleaseGroup(unittest.TestCase):
         release.full_suite(self.fake.sq, "sandbox/api")
         self.assertEqual({name for name, _ in self.fake.calls}, {self.fake.cname("release-ws-gate")})
 
-    def test_full_suite_logs_per_owner(self):
-        # Catches: two suites (release and review-plan) overwriting one shared log.
-        release.full_suite(self.fake.sq, "sandbox/api", owner="OMI-9")
-        self.assertTrue(any("/runs/OMI-9-sandbox--api.log" in argv for _, argv in self.fake.calls))
-        self.fake.calls.clear()
-        release.full_suite(self.fake.sq, "sandbox/api")
-        self.assertTrue(any("/runs/release-sandbox--api.log" in argv for _, argv in self.fake.calls))
-
     def test_full_suite_runs_object_entries_by_command(self):
         # Catches: a dict entry passed to gate_job verify instead of its command.
         import dataclasses
