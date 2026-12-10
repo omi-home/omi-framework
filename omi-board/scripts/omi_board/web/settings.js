@@ -230,6 +230,10 @@ export const refreshSeg = (v) => {
 export const PICK_MODES = [["priority", "Priority", "first by order"], ["least_used", "Least used", "lowest quota use"], ["round_robin", "Round robin", "take turns"]];
 
 const TABS = [["prov", "Providers"], ["acc", "Accounts"], ["har", "Harnesses"], ["prof", "Profiles"], ["squad", "Squad"]];
+// Tab panel ids and the profile dialog's field ids: keep them disjoint, or `$("#p-acc")`
+// returns the Accounts panel and fillPins fills that instead of the Account select.
+export const TAB_PANEL_ID = (id) => `panel-${id}`;
+export const profileDialogIds = { name: "p-name", role: "p-role", harness: "p-h", level: "p-lv", effort: "p-eff", account: "p-acc", model: "p-model", err: "p-err" };
 let data = null, csrf = "", host = null, flashName = null, editing = null, editingProf = null, kind = "subscription";
 let tab = "acc", pendingDel = null, wiz = null;
 let mlist = [], mfast = null;
@@ -410,8 +414,8 @@ function draw() {
   const panels = { prov: providersPanel(), acc: accountsPanel(now), har: harnessesPanel(), squad: squadPanel(data.settings),
     prof: `<section class="box"><header><div><h2>Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span></div></header>${profilesBoard(data)}</section>` };
   host.innerHTML = `<div class="set-wrap"><div class="col">
-    <div class="tabs" role="tablist" aria-label="Settings sections">${TABS.map(([id, l]) => `<button role="tab" id="t-${id}" aria-controls="p-${id}" aria-selected="${id === tab}" tabindex="${id === tab ? 0 : -1}" data-tab="${id}">${l}${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]] != null ? ` <span class="n">${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]]}</span>` : ""}</button>`).join("")}</div>
-    ${TABS.map(([id]) => `<section role="tabpanel" id="p-${id}" aria-labelledby="t-${id}" ${id === tab ? "" : "hidden"}>${panels[id]}</section>`).join("")}
+    <div class="tabs" role="tablist" aria-label="Settings sections">${TABS.map(([id, l]) => `<button role="tab" id="t-${id}" aria-controls="${TAB_PANEL_ID(id)}" aria-selected="${id === tab}" tabindex="${id === tab ? 0 : -1}" data-tab="${id}">${l}${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]] != null ? ` <span class="n">${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]]}</span>` : ""}</button>`).join("")}</div>
+    ${TABS.map(([id]) => `<section role="tabpanel" id="${TAB_PANEL_ID(id)}" aria-labelledby="t-${id}" ${id === tab ? "" : "hidden"}>${panels[id]}</section>`).join("")}
     <section class="box set-hist-narrow"><header><h2>History</h2><span class="sub">last 20</span></header>${historyList(data.history, now)}</section>
   </div></div>`;
   paintHistory();
