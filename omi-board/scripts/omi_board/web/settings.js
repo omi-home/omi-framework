@@ -554,6 +554,11 @@ function wizPaint() {
     `<label><input type="checkbox" data-wm="${esc(m.n)}" ${m.on ? "checked" : ""}> <span class="mono">${esc(m.n)}</span></label>`).join("") || `<span class="faint">No models yet: fetch or add by hand.</span>`}</div>
     <p class="err full" id="w-err" role="alert">${esc(wiz.fetchErr || "")}</p>`;
 }
+// Step 3's model names: the connection's own models, then (a subscription) the models the enabled unpinned profiles run, then the fetched ones.
+export function wizStep3Models(have, profiles, isApi, fetched) {
+  const unpinned = isApi ? [] : profiles.filter((p) => p.enabled && !p.account).map((p) => p.model);
+  return [...new Set([...have, ...unpinned, ...fetched])];
+}
 // Step 3's requests: the models PUT when the ticks changed, then enabling a connection that was created off.
 export function wizStep3Requests(name, keep, have, enabled) {
   const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
@@ -591,7 +596,7 @@ async function wizNext() {
       const have = acc(wiz.name)?.models || [];
       const names = []; wiz.fetchErr = "";
       if (secret) { try { names.push(...(await call("POST", `/api/settings/account/${enc(wiz.name)}/fetch-models`)).models); } catch (e) { wiz.fetchErr = e.message; } }
-      wiz.models = [...new Set([...have, ...names])].map((n) => ({ n, on: true }));
+      wiz.models = wizStep3Models(have, data.profiles, isApi, names).map((n) => ({ n, on: true }));
     } catch (e) { return err(e.message); }
     wiz.step = 3; wizPaint();
   } else {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider, harnessOptions, wizStep3Requests } from "../../scripts/omi_board/web/settings.js";
+import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider, harnessOptions, wizStep3Requests, wizStep3Models } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -306,6 +306,13 @@ test("threshold slider shows a stored 92", () => {
   assert.match(html, /min="1"/);
   assert.match(html, /step="1"/);
   assert.match(html, /value="92"/);
+});
+
+test("wizStep3Models: a subscription keeps the models the enabled unpinned profiles run", () => {
+  const profiles = [{ name: "engineer", account: null, enabled: true, model: "sonnet" },
+    { name: "off", account: null, enabled: false, model: "opus" }, { name: "pinned", account: "A", enabled: true, model: "haiku" }];
+  assert.deepEqual(wizStep3Models([], profiles, false, ["claude-sonnet-5-5"]), ["sonnet", "claude-sonnet-5-5"]);
+  assert.deepEqual(wizStep3Models([], profiles, true, ["x"]), ["x"]);
 });
 
 test("wizStep3Requests sends the models, then enables a connection created off", () => {

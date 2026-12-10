@@ -58,6 +58,15 @@ class SquadConfig(unittest.TestCase):
         self.do(sc.set_models, "b", "t", add=["claude-sonnet-5-5"])
         self.assertTrue(self.do(sc.edit_account, "b", "t", enabled=True)["enabled"])
 
+    def test_second_subscription_takes_the_unpinned_alias_model(self):
+        # Catches: the wizard's second subscription refused because the default engineer runs 'sonnet', not a full id.
+        self.do(sc.add_account, "A", "subscription", "t", secret="tok-A-0000", models=["sonnet"])
+        self.do(sc.edit_account, "A", "t", enabled=True)
+        self.do(sc.edit_profile, "engineer", "t", enabled=True)
+        self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-0000")
+        self.do(sc.set_models, "B", "t", add=["sonnet", "claude-sonnet-5-5"])
+        self.assertTrue(self.do(sc.edit_account, "B", "t", enabled=True)["enabled"])
+
     def test_pick_skips_profile_that_is_off(self):
         self.two_medium()
         self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW)["profile"], "engineer")
