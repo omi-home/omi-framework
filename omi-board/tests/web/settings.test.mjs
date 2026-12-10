@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider, harnessOptions, wizStep3Requests, wizStep3Models, TAB_PANEL_ID, profileDialogIds } from "../../scripts/omi_board/web/settings.js";
+import { profileColumns, levelBadge, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, squadHelp, REFRESH_PRESETS, stepper, refreshSeg, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, thresholdSlider, harnessOptions, wizStep3Requests, wizStep3Models, TAB_PANEL_ID, TABS, DIALOGS } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -319,9 +319,8 @@ test("wizStep3Models: a subscription keeps the models the enabled unpinned profi
 // id (`#p-acc`) makes `$("#p-acc")` return the hidden Accounts panel, so fillPins writes the
 // options into the panel and the real Account select stays empty (does not open).
 test("profile dialog ids do not collide with tab panel ids", () => {
-  const panelIds = ["prov", "acc", "har", "prof", "squad"].map(TAB_PANEL_ID);
-  assert.deepEqual(panelIds, ["panel-prov", "panel-acc", "panel-har", "panel-prof", "panel-squad"]);
-  const dialogIds = Object.values(profileDialogIds);
+  const panelIds = TABS.map(([id]) => TAB_PANEL_ID(id));
+  const dialogIds = [...DIALOGS.matchAll(/id="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(dialogIds.length > 0);
   for (const id of dialogIds) assert.ok(!panelIds.includes(id), `dialog id ${id} collides with a tab panel id`);
   assert.equal(new Set(dialogIds).size, dialogIds.length, "dialog ids are unique");

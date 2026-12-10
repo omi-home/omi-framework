@@ -229,11 +229,10 @@ export const refreshSeg = (v) => {
 // Mirrors squad_config.PICK_MODES: how the squad orders subscriptions and accounts for a run.
 export const PICK_MODES = [["priority", "Priority", "first by order"], ["least_used", "Least used", "lowest quota use"], ["round_robin", "Round robin", "take turns"]];
 
-const TABS = [["prov", "Providers"], ["acc", "Accounts"], ["har", "Harnesses"], ["prof", "Profiles"], ["squad", "Squad"]];
-// Tab panel ids and the profile dialog's field ids: keep them disjoint, or `$("#p-acc")`
-// returns the Accounts panel and fillPins fills that instead of the Account select.
+export const TABS = [["prov", "Providers"], ["acc", "Accounts"], ["har", "Harnesses"], ["prof", "Profiles"], ["squad", "Squad"]];
+// Tab panel ids and the dialog ids: keep them disjoint, or `$("#p-acc")` returns the
+// Accounts panel and fillPins fills that instead of the Account select.
 export const TAB_PANEL_ID = (id) => `panel-${id}`;
-export const profileDialogIds = { name: "p-name", role: "p-role", harness: "p-h", level: "p-lv", effort: "p-eff", account: "p-acc", model: "p-model", err: "p-err" };
 let data = null, csrf = "", host = null, flashName = null, editing = null, editingProf = null, kind = "subscription";
 let tab = "acc", pendingDel = null, wiz = null;
 let mlist = [], mfast = null;
@@ -427,7 +426,7 @@ function selectTab(id, focus) {
 }
 
 // ---------- dialogs ----------
-const DIALOGS = `
+export const DIALOGS = `
 <dialog id="dlg-acc" aria-labelledby="dlg-acc-t"><form method="dialog" id="f-acc"><header><h3 id="dlg-acc-t">Edit account</h3></header><div class="body">
   <div class="field full"><label for="a-name">Name</label><input id="a-name" autocomplete="off"></div>
   <div class="field api-only"><label for="a-proto">API protocol</label><select id="a-proto">${Object.entries(PROTOCOLS).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
