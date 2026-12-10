@@ -317,13 +317,13 @@ class InitFilesCheck(unittest.TestCase):
         self.plan.write_text(self.PLAN.format(extra="").rstrip("\n").removesuffix(
             "- [ ] **Step 1: Write the failing test.**").rstrip("\n") + "\n\n"
             "### Task 2: Other\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n"
-            "- Modify: `omi-board/scripts/omi_board/items.py`\n", encoding="utf-8")
+            "- Modify: `omi-board/scripts/omi_board/other.py`\n", encoding="utf-8")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("edit", "OMI-3", "--repo", "sandbox/web")
         self.board.call("doc", "approve", "docs/plans/p.md")
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
-        # test_y.py (repo web) also uses Task 1's module, but Task 1 is in repo api: not reported for Task 1
+        # test_y.py (repo web) uses Task 1's module, but Task 1 is in repo api: not reported
         self.assertEqual(str(ctx.exception).splitlines(), [
             "plan docs/plans/p.md has tests missing from Files:",
             "Task 1: omi-board/tests/test_x.py uses omi-board/scripts/omi_board/items.py: "
