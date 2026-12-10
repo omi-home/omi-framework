@@ -99,7 +99,7 @@ class SquadConfig(unittest.TestCase):
         for text in (blob, events):
             self.assertNotIn(SECRET, text); self.assertNotIn("sk-xyz98765", text)
         shown = sc.show(self.conn, NOW)["accounts"][0]
-        self.assertEqual((shown["secret_hint"], shown["has_secret"]), ("…8765", True))
+        self.assertEqual((shown["secret_hint"], shown["has_secret"]), ("...8765", True))
         self.assertEqual(shown["models"], ["sonnet", "opus", "haiku"])
         self.assertEqual(shown["priority"], 1)
         self.assertIn(("secret", None, "changed"),

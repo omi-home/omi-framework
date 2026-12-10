@@ -91,7 +91,7 @@ class SquadConfigCli(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn(SECRET, out)
         account = json.loads(out)["accounts"][0]
-        self.assertEqual((account["name"], account["secret_hint"], account["has_secret"]), ("x", "…2345", True))
+        self.assertEqual((account["name"], account["secret_hint"], account["has_secret"]), ("x", "...2345", True))
         self.assertNotIn(SECRET, run_cli(self.root, "squad-config", "account", "list")[1])
 
     def test_account_secret_prints_exactly_the_secret(self):
