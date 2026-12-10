@@ -356,27 +356,33 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def _poll_tick(conn, last_try: dict[str, str]) -> None:
-    """Refresh every due account, one at a time. A failed read is on the account (`last_error`) and waits a full
-    interval (`last_try`); a locked board tries nothing more this tick and the next tick asks again."""
+    """Refresh every due account, one at a time. A failed read (BoardError on the account's `last_error`, or any
+    unexpected error such as a broken HTTP answer) waits a full interval (`last_try`); a locked board tries nothing
+    more this tick and the next tick asks again."""
     for name in quota.due(conn, _now(), last_try):
         tried = _now()
         try:
             quota.refresh(conn, name, ACTOR, tried)
-        except BoardError:
+        except sqlite3.OperationalError:
+            raise
+        except Exception:   # never logged: the message may hold a secret
             pass
         last_try[name] = tried
 
 
 def _poll(server) -> None:
-    """The `quota-poller` thread: a tick every POLLER_SECONDS (the first one after a wait) until the server stops."""
+    """The `quota-poller` thread: a tick every POLLER_SECONDS (the first one after a wait) until the server stops.
+    Any error costs one tick, never the thread: the connection is dropped and the next tick opens a new one."""
     conn, last_try = None, {}
     try:
         while not server.stopping.wait(POLLER_SECONDS):
             try:
                 conn = conn or store.open_board(server.root)
                 _poll_tick(conn, last_try)
-            except sqlite3.OperationalError:
-                pass
+            except Exception:   # a locked board, a board that fails to open, anything unexpected
+                if conn is not None:
+                    conn.close()
+                conn = None
     finally:
         if conn is not None:
             conn.close()

@@ -339,6 +339,45 @@ class Poller(unittest.TestCase):
         self.assertEqual([c for c in calls if c[0] == "refresh"], [("refresh", "sub", "web", False)] *
                          len([c for c in calls if c[0] == "refresh"]))
 
+    def test_poller_survives_unexpected_error(self):
+        # Catches: an error other than BoardError / OperationalError (a broken HTTP answer, a board that fails to
+        # open) silently ending the poller thread, so the quota goes stale until the server restarts.
+        dues, refreshes, ticked = [], [], threading.Event()
+        opens = []
+        real_open = web.store.open_board
+
+        def open_board(root):
+            opens.append(root)
+            if len(opens) == 1:
+                raise web.BoardError("no board")
+            return real_open(root)
+
+        def due(conn, now, last_try):
+            dues.append(dict(last_try))
+            if len(dues) == 3:
+                ticked.set()
+            return ["sub"]
+
+        def refresh(conn, name, actor, now):
+            refreshes.append(name)
+            raise RuntimeError("IncompleteRead")
+
+        with mock.patch.object(web, "POLLER_SECONDS", 0.05), mock.patch.object(web.quota, "due", side_effect=due), \
+                mock.patch.object(web.quota, "refresh", side_effect=refresh), \
+                mock.patch.object(web.store, "open_board", side_effect=open_board):
+            server = web.make_server(self.root, 0)
+            try:
+                poller = next(t for t in threading.enumerate() if t.name == "quota-poller")
+                self.assertTrue(ticked.wait(5))
+                self.assertTrue(poller.is_alive())
+            finally:
+                server.server_close()
+            poller.join(2)
+            self.assertFalse(poller.is_alive())
+        self.assertEqual(dues[0], {})
+        self.assertEqual(set(dues[1]), {"sub"})   # the failed account still waits its interval
+        self.assertGreaterEqual(len(refreshes), 2)
+
 
 class SettingsApi(unittest.TestCase):
     """The settings write API: CSRF token, Origin, content type, body size, route table."""
