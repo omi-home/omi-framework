@@ -108,10 +108,30 @@ const API_GROUPS = [["api:anthropic-messages", "Anthropic-compatible API"], ["ap
 const runnable = (provider, harnesses) => Object.values(harnesses || {}).some((h) => (h.accounts || []).includes(provider));
 
 // Supported providers in registry order (subscriptions, then API keys by protocol), each with its accounts by priority.
+// A provider an account has but the registry does not list (openai-responses, google) follows as its own group.
 export function accountsByProvider(accounts, subscriptions, harnesses = {}) {
   const groups = [...subscriptions.filter((s) => s.supported).map((s) => [s.id, s.label]), ...API_GROUPS];
+  for (const a of accounts) {
+    const p = providerOf(a);
+    if (!groups.some(([id]) => id === p)) groups.push([p, PROTOCOLS[a.protocol] ? `${PROTOCOLS[a.protocol]} API` : p]);
+  }
   return groups.map(([provider, label]) => ({ provider, label, runnable: runnable(provider, harnesses),
     accounts: accounts.filter((a) => providerOf(a) === provider).sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0)) }));
+}
+
+// The facts on an account card. tone: ok, warn, bad, off, accent, violet, muted.
+export function accountChips(a, data, nowMs = Date.now()) {
+  const st = accountStatus(a, nowMs), n = data.profiles.filter((p) => p.account === a.name).length;
+  const prices = a.prices || {};
+  const chips = [{ label: st.label === "ready" ? "on" : st.label, tone: st.tone, dot: true }];
+  if (a.kind === "subscription" && a.priority != null) chips.push({ label: `priority ${a.priority}`, tone: "accent" });
+  if (a.kind === "api" && a.base_url) chips.push({ label: a.base_url.replace(/^https?:\/\//, "").replace(/\/.*$/, ""), tone: "muted" });
+  if (a.balance) chips.push({ label: `balance ${String(a.balance.label).replace(/^balance\s*/i, "")}`, tone: "ok" });
+  if (a.kind === "api" && prices.input != null && prices.output != null) chips.push({ label: `$${prices.input} / $${prices.output} /M`, tone: "muted" });
+  chips.push({ label: `${a.models.length} model${a.models.length === 1 ? "" : "s"}`, tone: "violet" });
+  if (n) chips.push({ label: `${n} pinned profile${n === 1 ? "" : "s"}`, tone: "accent" });
+  if (!runnable(providerOf(a), data.harnesses)) chips.push({ label: "no harness", tone: "warn" });
+  return chips;
 }
 
 export const HARNESS_LABELS = { claudecode: "Claude Code", opencode: "OpenCode", codex: "Codex", "gemini-cli": "Gemini CLI" };
@@ -136,7 +156,7 @@ export function deleteCheck(kind, name, data) {
     if (pinned.length) return { blocked: true, title: `Cannot delete account ${name} yet`,
       lines: [`Pinned by profile ${pinned.join(", ")}. Unpin or delete ${pinned.length > 1 ? "them" : "it"} on the Profiles tab first.`] };
     const a = data.accounts.find((x) => x.name === name);
-    const left = a?.kind === "subscription" && !data.accounts.some((x) => x.name !== name && x.kind === "subscription" && x.enabled);
+    const left = a?.kind === "subscription" && !data.accounts.some((x) => x.name !== name && x.kind === "subscription" && x.enabled && x.has_secret);
     return { blocked: false, title: `Delete account ${name}?`, lines: ["No profile pins it.",
       ...(left ? ["No subscription will be left: the squad stops with quota."] : []),
       "Its token is deleted from the board. Quota history stays in Settings history."] };
@@ -215,77 +235,76 @@ function quotaCell(a, now) {
   return `<span class="muted">${input == null || output == null ? "per token" : `$${esc(input)} / $${esc(output)} per M`}</span>`;
 }
 
-function accountRow(a, subs, now) {
-  const st = accountStatus(a, now), i = subs.indexOf(a), n = esc(a.name);
+const CHIP_TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--text-faint)", accent: "var(--accent)", violet: "var(--st-review)", muted: "var(--text-muted)" };
+const chip = (text, tone = "muted", dot) => `<span class="chip${dot ? " dot" : ""}" style="--c:${CHIP_TONE[tone]}">${esc(text)}</span>`;
+const chipRow = (xs) => `<div class="chips">${xs.map((c) => chip(c.label, c.tone, c.dot)).join("")}</div>`;
+const logo = (text, tone) => `<div class="logo" style="--c:${CHIP_TONE[tone]}">${esc(String(text).slice(0, 1).toUpperCase())}</div>`;
+const title = (name, sub, acts = "") => `<div class="top">${logo(name, "accent")}<div class="title"><b>${esc(name)}</b><small>${esc(sub)}</small></div>${acts}</div>`;
+const goto = (t, text) => `<a href="#" data-go="${t}">${text}</a>`;
+
+function accountCard(a, subs, now, data) {
+  const i = subs.indexOf(a), n = esc(a.name), tip = a.last_error && accountStatus(a, now).tone === "warn" ? ` title="${esc(a.last_error)}"` : "";
   const move = a.kind === "subscription"
     ? `<button class="icon-btn" aria-label="Move ${n} up" data-mv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-mv="${n}" data-d="1" ${i === subs.length - 1 ? "disabled" : ""}>${ICON.down}</button>` : "";
-  const where = a.kind === "subscription" ? "setup-token" : a.base_url ? a.base_url.replace(/^https?:\/\//, "") : "api.anthropic.com";
-  return `<tr class="${a.enabled ? "" : "off"} ${flashName === a.name ? "flash" : ""}">
-    <td class="name"><b>${n}</b><small>${esc(where)}</small><small>key ${a.has_secret ? esc(a.secret_hint || "set") : "missing"}</small></td>
-    <td><span class="chip" style="--c:${TONE[st.tone]}" ${a.last_error && st.tone === "warn" ? `title="${esc(a.last_error)}"` : ""}>${esc(st.label)}</span></td>
-    <td>${quotaCell(a, now)}</td>
-    <td><div class="mlist">${a.models.map((m) => `<span>${esc(m)}</span>`).join("")}</div></td>
-    <td><label class="sw" title="${a.enabled ? "On: the squad may use it" : "Off: the squad never uses it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-en="${n}" ${a.enabled ? "checked" : ""}><span class="k"></span></label></td>
-    <td class="act">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ea="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="account" data-name="${n}">${ICON.del}</button></td></tr>`;
+  const body = a.kind === "subscription" ? quotaCell(a, now) : `<div class="mlist">${a.models.map((m) => `<span>${esc(m)}</span>`).join("")}</div>`;
+  const note = a.kind === "subscription" ? (a.usage?.observed_at ? `updated ${ago(a.usage.observed_at, now)}` : "quota unknown") : `key ${a.has_secret ? a.secret_hint || "set" : "missing"}`;
+  return `<article class="card ${a.enabled ? "" : "off"} ${flashName === a.name ? "flash" : ""}"${tip}>
+    ${title(a.name, label(providerOf(a)), `<div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ea="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="account" data-name="${n}">${ICON.del}</button></div>`)}
+    ${chipRow(accountChips(a, data, now))}${body}
+    <div class="foot"><span>${esc(note)}</span><span class="sp">Use <label class="sw" title="${a.enabled ? "On: the squad may use it" : "Off: the squad never uses it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-en="${n}" ${a.enabled ? "checked" : ""}><span class="k"></span></label></span></div></article>`;
 }
 
-function providerBox(g, subs, now) {
+function providerSection(g, subs, now) {
   const isSub = !g.provider.startsWith("api:");
   const sub = isSub ? `subscription · runs on ${esc(data.subscriptions.find((s) => s.id === g.provider)?.harness)} · fails over top to bottom`
     : "API key · used only by profiles that pin it";
   const warn = g.runnable ? "" : `<div class="note warnrow">${ICON.info}<span>No installed harness runs these yet: profiles can pin them once the <b>OpenCode</b> harness lands.</span></div>`;
-  const rows = g.accounts.map((a) => accountRow(a, subs, now)).join("") || `<tr><td colspan="6" class="empty">No connections yet.</td></tr>`;
-  return `<section class="box pbox" aria-label="${esc(g.label)}"><header><div><h2>${esc(g.label)}</h2><span class="sub">${sub}</span></div>
-    <div class="sp"><button class="btn" data-add="${esc(g.provider)}">${ICON.plus}Add connection</button></div></header>${warn}
-    <div class="tw"><table><thead><tr><th>Connection</th><th>Status</th><th>${isSub ? "Quota" : "Balance / cost"}</th><th>Models</th><th>Use</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  const cards = g.accounts.map((a) => accountCard(a, subs, now, data)).join("") || `<p class="empty">No connections yet.</p>`;
+  return `<section class="sec" aria-label="${esc(g.label)}"><header><h2>${esc(g.label)}</h2><span class="sub">${sub}</span>${g.accounts.length ? `<span class="n">${g.accounts.length}</span>` : ""}
+    <div class="sp"><button class="btn" data-add="${esc(g.provider)}">${ICON.plus}Add connection</button></div></header>${warn}<div class="sgrid">${cards}</div></section>`;
 }
 
 function accountsPanel(now) {
   const subs = data.accounts.filter((a) => a.kind === "subscription");
   const soon = data.subscriptions.filter((s) => !s.supported).map((s) => `<span>${esc(s.label)}<i>${esc(s.harness)}</i></span>`).join("");
-  return accountsByProvider(data.accounts, data.subscriptions, data.harnesses).map((g) => providerBox(g, subs, now)).join("")
+  return accountsByProvider(data.accounts, data.subscriptions, data.harnesses).map((g) => providerSection(g, subs, now)).join("")
     + `<section class="box"><header><h2 class="soonh">Coming later</h2><span class="sub">not supported yet</span></header><div class="soon">${soon}</div></section>`
     + `<p class="note">${ICON.info}<span>Unpinned runs skip subscriptions above the quota threshold; when every subscription is resting the squad stops with <span class="mono">quota</span>. Turn a connection off with its <b>Use</b> switch to keep the squad away from it.</span></p>`;
 }
 
-const tags = (xs) => `<div class="tags">${xs.map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
-const kv = (rows) => `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
-const stateChip = (on, text) => `<span class="chip" style="--c:${on ? "var(--st-done)" : "var(--text-faint)"}">${text}</span>`;
-const goto = (t, text) => `<a href="#" data-go="${t}">${text}</a>`;
-
 function providersPanel() {
   const count = (p) => data.accounts.filter((a) => providerOf(a) === p).length;
-  const hs = (p) => Object.entries(data.harnesses).filter(([, h]) => h.accounts.includes(p)).map(([id]) => id);
-  const subCards = data.subscriptions.map((s) => s.supported
-    ? `<div class="card"><div class="hd"><b>${esc(s.label)}</b>${stateChip(true, "supported")}</div>${kv([["Kind", "subscription (setup-token)"],
-      ["Quota windows", "5 hours · 7 days"], ["Quota read", esc(data.accounts.find((a) => a.provider === s.id)?.read_cost || "—")],
-      ["Harnesses", tags(hs(s.id))], ["Connections", `${count(s.id)} ${goto("acc", "view")}`]])}</div>`
-    : `<div class="card off"><div class="hd"><b>${esc(s.label)}</b>${stateChip(false, "not supported yet")}</div>${kv([["Harnesses", tags([s.harness])]])}</div>`);
-  const apiCards = API_GROUPS.map(([p, l]) => {
-    const proto = p.slice(4), presets = Object.entries(PRESETS).filter(([, v]) => v && v.protocol === proto).map(([k]) => k);
-    return `<div class="card"><div class="hd"><b>${esc(l)}</b>${stateChip(true, "supported")}</div>${kv([["Kind", `API key · ${esc(PROTOCOLS[proto])} · any base URL`],
-      ["Presets", tags([...presets, "Custom"])], ["Quota", "per token"],
-      ["Harnesses", hs(p).length ? tags(hs(p)) : `<span class="faint">none yet · OpenCode planned</span>`], ["Connections", `${count(p)} ${goto("acc", "view")}`]])}</div>`;
-  });
-  const [first, ...rest] = subCards;
+  const hs = (p) => Object.keys(data.harnesses).filter((id) => data.harnesses[id].accounts.includes(p));
+  const card = (id, name, sub, kind, supported, quota) => {
+    const n = count(id), hr = hs(id);
+    const chips = [{ label: kind, tone: kind === "API" ? "violet" : "warn" }, { label: `${n} account${n === 1 ? "" : "s"}`, tone: n ? "accent" : "muted" },
+      ...hr.map((h) => ({ label: HARNESS_LABELS[h] || h, tone: "ok" })), { label: quota, tone: "muted" },
+      ...(supported ? [] : [{ label: "not supported yet", tone: "muted" }])];
+    const warn = supported && !hr.length ? `<div class="warn">${ICON.info}<span>No installed harness runs this protocol: profiles cannot pin it yet.</span></div>` : "";
+    return `<article class="card ${supported ? "" : "off"}">${title(name, sub)}${chipRow(chips)}${warn}
+      <div class="foot"><span class="mono">${esc(id)}</span><span class="sp">${n ? goto("acc", "view") : ""}${supported ? `<button class="btn" data-add="${esc(id)}">Add connection</button>` : ""}</span></div></article>`;
+  };
+  const subs = data.subscriptions.map((s) => card(s.id, s.label, `subscription · setup-token · runs on ${s.harness}`, "Subscription", s.supported, s.supported ? "5h + 7d windows" : "—"));
+  const apis = API_GROUPS.map(([p, l]) => card(p, l, `${PROTOCOLS[p.slice(4)]} · base URL + key`, "API", true, "per token"));
+  const [first, ...rest] = subs;
   return `<div class="banner">${ICON.info}Providers are built into omi-board. A new one comes with an update; add your connections on the Accounts tab.</div>
-    <div class="cards">${first}${apiCards.join("")}${rest.join("")}</div>`;
+    <div class="sgrid">${first}${apis.join("")}${rest.join("")}</div>`;
 }
 
 function harnessesPanel() {
   const cards = harnessEntries(data).map((h) => {
-    const head = (chip) => `<div class="hd"><b>${esc(h.label)}</b><span class="mono faint">${esc(h.id)}</span>${chip}</div>`;
-    if (h.state === "installed") {
-      const d = data.harnesses[h.id], used = data.profiles.filter((p) => p.harness === h.id).length;
-      return `<div class="card">${head(stateChip(true, "installed"))}${kv([["Runs on", esc(d.accounts.map(label).join(" · "))],
-        ["Models", tags([...new Set(Object.values(d.models).flat())])], ["Efforts", tags(d.efforts)],
-        ["Used by", `${used} profile${used === 1 ? "" : "s"} ${goto("prof", "view")}`]])}</div>`;
-    }
-    return h.state === "planned"
-      ? `<div class="card off">${head(`<span class="chip" style="--c:var(--st-progress)">planned</span>`)}${kv([["Runs on", "OpenAI-compatible API"]])}</div>`
-      : `<div class="card off">${head(stateChip(false, "not supported yet"))}</div>`;
+    const d = h.state === "installed" ? data.harnesses[h.id] : null;
+    const runs = d ? d.accounts.map(label) : h.state === "planned" ? ["OpenAI-compatible API"] : [];
+    const used = data.profiles.filter((p) => p.harness === h.id).length;
+    const chips = [...runs.map((r) => ({ label: r, tone: "ok" })),
+      ...(d ? [{ label: `${used} profile${used === 1 ? "" : "s"}`, tone: "accent" }, { label: d.efforts.length ? `${d.efforts.length} efforts` : "effort ignored", tone: d.efforts.length ? "violet" : "muted" }] : []),
+      ...(h.state === "planned" ? [{ label: "planned", tone: "warn" }] : h.state === "unsupported" ? [{ label: "not supported yet", tone: "muted" }] : [])];
+    const models = d ? [...new Set(Object.values(d.models).flat())] : [];
+    return `<article class="card ${d ? "" : "off"}">${title(h.label, runs.join(" · ") || "no provider yet")}${chipRow(chips)}
+      ${models.length ? `<div class="mlist">${models.map((m) => `<span>${esc(m)}</span>`).join("")}</div>` : ""}
+      <div class="foot"><span>${d ? "installed" : h.state === "planned" ? "planned" : "not supported yet"}</span><span class="sp">${d ? goto("prof", "profiles") : ""}</span></div></article>`;
   });
-  return `<div class="banner">${ICON.info}A harness is the agent program that runs a task in its container. Pick one per profile.</div><div class="cards">${cards.join("")}</div>`;
+  return `<div class="banner">${ICON.info}A harness is the agent program that runs a task in its container. Pick one per profile.</div><div class="sgrid">${cards.join("")}</div>`;
 }
 
 function squadPanel(s) {

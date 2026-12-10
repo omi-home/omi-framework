@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, accountsByProvider, deleteCheck, tabCounts } from "../../scripts/omi_board/web/settings.js";
+import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, accountsByProvider, accountChips, deleteCheck, tabCounts } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -181,4 +181,42 @@ test("accountsByProvider has no warning once a harness runs the OpenAI-compatibl
 test("tabCounts counts every registry entry", () => {
   const d = dataOf({ profiles: [prof(), prof({ name: "q" })] });
   assert.deepEqual(tabCounts(d), { providers: 7, accounts: 2, harnesses: 4, profiles: 2 });
+});
+
+test("openai-responses account gets a group", () => {
+  const d = dataOf({ accounts: [sub("s1"), api("ds", "anthropic-messages"), api("direct", "openai-responses"), api("g", "google")] });
+  const g = accountsByProvider(d.accounts, SUBS, HARN);
+  const r = g.find((x) => x.provider === "api:openai-responses");
+  assert.deepEqual(r.accounts.map((a) => a.name), ["direct"]);
+  assert.ok(g.find((x) => x.provider === "api:google"));
+  assert.equal(tabCounts(d).accounts, g.reduce((n, x) => n + x.accounts.length, 0));
+  assert.deepEqual(g.slice(0, 2).map((x) => x.provider), ["claude-subscription", "api:anthropic-messages"]);
+});
+
+test("accountChips: resting subscription", () => {
+  const a = sub("s2", { priority: 2, resting_until: "2026-12-07T12:30:00Z" });
+  const c = accountChips(a, dataOf({ accounts: [a] }), NOW);
+  assert.ok(c.some((x) => /^resting until \d\d:\d\d$/.test(x.label)));
+  assert.ok(c.some((x) => x.label === "priority 2"));
+  assert.ok(!c.some((x) => x.label === "no harness"));
+});
+
+test("accountChips: API account with balance and pinned profiles", () => {
+  const a = { ...api("hy", "anthropic-messages"), balance: { label: "$18.40" } };
+  const d = dataOf({ accounts: [a], profiles: [prof({ name: "p1", account: "hy" }), prof({ name: "p2", account: "hy" })] });
+  const labels = accountChips(a, d, NOW).map((x) => x.label);
+  assert.ok(labels.includes("balance $18.40"));
+  assert.ok(labels.includes("2 pinned profiles"));
+  assert.ok(!labels.some((l) => l.startsWith("priority")));
+});
+
+test("accountChips: no harness runs the provider", () => {
+  const a = api("direct", "openai-responses");
+  const c = accountChips(a, dataOf({ accounts: [a] }), NOW);
+  assert.ok(c.some((x) => x.label === "no harness" && x.tone === "warn"));
+});
+
+test("deleteCheck warns when the last subscription with a token goes", () => {
+  const d = dataOf({ accounts: [sub("A"), sub("B", { has_secret: false })] });
+  assert.ok(deleteCheck("account", "A", d).lines.some((l) => l.includes("No subscription will be left")));
 });
