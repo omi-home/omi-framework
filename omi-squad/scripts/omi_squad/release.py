@@ -78,14 +78,14 @@ def full_suite(sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]
     runs.job(sq, name, "slot_job", "prepare", "--repo", f"/ws/{repo}", "--hub",
              f"/hub/{hub.hub_path(sq.root, repo).name}", "--branch", sq.base_branch, "--base", sq.base_branch)
     lines, ok = [], True
-    for app in sq.apps:
-        if repo_of(sq.root, app["path"]) != repo:
-            continue
-        for cmd, _ in verify_entries(app):
-            done = runs.job(sq, name, "gate_job", "verify", "--cwd", f"/ws/{app['path']}",
-                            "--log", f"/runs/{owner}-{repo.replace('/', '--')}.log", "--", cmd)
-            ok &= done["ok"]
-            lines.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}")
+    commands = [(app, cmd) for app in sq.apps if repo_of(sq.root, app["path"]) == repo
+                for cmd, _ in verify_entries(app)]
+    for i, (app, cmd) in enumerate(commands, start=1):   # one log per command, named as pipeline.gate names its logs
+        log = f"{owner}-{repo.replace('/', '--')}-{i}.log"
+        done = runs.job(sq, name, "gate_job", "verify", "--cwd", f"/ws/{app['path']}",
+                        "--log", f"/runs/{log}", "--", cmd)
+        ok &= done["ok"]
+        lines.append(f"{cmd}: ok" if done["ok"] else f"{cmd}: FAIL exit {done['exit']} (full log /runs/{log})")
     return ok, "\n".join(lines) or "(no verify commands)"
 
 

@@ -339,10 +339,25 @@ class ReleaseGroup(unittest.TestCase):
     def test_full_suite_logs_per_owner(self):
         # Catches: two suites (release and review-plan) overwriting one shared log.
         release.full_suite(self.fake.sq, "sandbox/api", owner="OMI-9")
-        self.assertTrue(any("/runs/OMI-9-sandbox--api.log" in argv for _, argv in self.fake.calls))
+        self.assertTrue(any("/runs/OMI-9-sandbox--api-1.log" in argv for _, argv in self.fake.calls))
         self.fake.calls.clear()
         release.full_suite(self.fake.sq, "sandbox/api")
-        self.assertTrue(any("/runs/release-sandbox--api.log" in argv for _, argv in self.fake.calls))
+        self.assertTrue(any("/runs/release-sandbox--api-1.log" in argv for _, argv in self.fake.calls))
+
+    def test_full_suite_logs_one_per_command_and_names_failing_log(self):
+        # Catches: two verify commands sharing one log, and a failure text that does not name the failing command's log.
+        import dataclasses
+        command = self.fake.sq.apps[0]["verify"][0]
+        app = dict(self.fake.sq.apps[0], verify=[command, command])
+        sq = dataclasses.replace(self.fake.sq, apps=[app])
+        self.fake.verify_plan.write_text("1")   # the first command fails, the second passes
+        ok, text = release.full_suite(sq, "sandbox/api")
+        self.assertFalse(ok)
+        argvs = [argv for _, argv in self.fake.calls if "verify" in argv]
+        self.assertTrue(any("/runs/release-sandbox--api-1.log" in a for a in argvs))
+        self.assertTrue(any("/runs/release-sandbox--api-2.log" in a for a in argvs))
+        self.assertIn("release-sandbox--api-1.log", text)
+        self.assertNotIn("release-sandbox--api-2.log", text.split("\n")[1])
 
     def test_full_suite_runs_object_entries_by_command(self):
         # Catches: a dict entry passed to gate_job verify instead of its command.
