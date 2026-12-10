@@ -276,6 +276,21 @@ test("the Settings tab bar is pinned to the top of the content area", async () =
   assert.match(css, /\.set-wrap \.tabs\s*\{[^}]*position:\s*sticky/);
 });
 
+test("the detail panel layers above sticky headers and its toast above the panel", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  const z = (sel) => {
+    const m = css.match(new RegExp("^" + sel.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&") + " \\{[^}]*?z-index:\\s*(\\d+)", "m"));
+    assert.ok(m, `${sel} has no z-index`);
+    return Number(m[1]);
+  };
+  const panel = z(".panel"), scrim = z(".scrim"), toast = z(".toast"), tip = z(".tip");
+  assert.ok(panel > scrim, "panel > scrim");
+  for (const sel of [".set-wrap .tabs", ".pcol > header"]) assert.ok(scrim > z(sel), `scrim > ${sel}`);
+  assert.ok(toast > panel, "toast > panel");
+  assert.ok(tip > toast, "tip > toast");
+});
+
 test("pipelineItems and columns keep only task kinds", () => {
   const items = [it("T", { stage: "running" }), it("C", { kind: "change", stage: "running" }), it("N", { kind: "nfr", status: "blocked" })];
   assert.deepEqual(pipelineItems(items).map((x) => x.key), ["T"]);
