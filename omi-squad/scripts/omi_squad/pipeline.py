@@ -428,23 +428,28 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
         state = runs.load_state(sq.root, key)
         if state.get("last_stop") == "max_attempts":
             reset = state["attempts"]
+            # Recorded in state (survives summary.md rewrites) at reset time, so even a round that errors out
+            # (InfraError from resume) leaves its trace; the summary line still lands in the finally below.
+            state["retries"] = [*state.get("retries", []), reset]
             state["attempts"] = 0
             runs.save_state(sq.root, key, state)
             board.move_status(key, "in_progress")
-    if start == "review":
-        stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
-    elif start == "fix":
-        # Answering a question is not a failed round; fixing findings is.
-        counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
-        stop = fix_round(sq, board, key, message_file, count=counted)
-    elif start == "dispatch" and runs.load_state(sq.root, key).get("last_stop") == "max_attempts":
-        attempts = runs.load_state(sq.root, key)["attempts"]
-        stop = _max_attempts(key, attempts, sq.max_attempts)
-    else:
-        stop = _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort))
-    if reset is not None:
-        with (packet.runs_dir(sq.root, key) / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-            f.write(f"\nretry: attempts reset by main (was {reset})\n")
+    try:
+        if start == "review":
+            stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
+        elif start == "fix":
+            # Answering a question is not a failed round; fixing findings is.
+            counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
+            stop = fix_round(sq, board, key, message_file, count=counted)
+        elif start == "dispatch" and runs.load_state(sq.root, key).get("last_stop") == "max_attempts":
+            attempts = runs.load_state(sq.root, key)["attempts"]
+            stop = _max_attempts(key, attempts, sq.max_attempts)
+        else:
+            stop = _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort))
+    finally:
+        if reset is not None:
+            with (packet.runs_dir(sq.root, key) / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+                f.write(f"\nretry: attempts reset by main (was {reset})\n")
     if stop:
         return _stop(sq, board, key, stop)
     gated = start == "review"

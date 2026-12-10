@@ -425,6 +425,19 @@ class Exhausted(PipelineBase):
         self.assertEqual(state["attempts"], 2)   # a plain counted fix round, no reset
         self.assertFalse(state.get("retries"))
 
+    def test_retry_infra_error_keeps_trace(self):
+        # Catches: a retry round dying with InfraError leaving attempts reset with no trace in summary.md/state.
+        attempts, _, _ = self._exhausted()
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("develop is fixed now\n", encoding="utf-8")
+        with mock.patch.object(runs, "resume", mock.Mock(side_effect=InfraError("slot gone"))):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
+                                 message_file="/runs/OMI-2/fix-1.md", retry=True)
+        self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)   # the counted round happened
+        self.assertIn(f"retry: attempts reset by main (was {attempts})",
+                      (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2").get("retries"), [attempts])
+
     def test_run_at_limit_refused_without_counting(self):
         # Catches: `run` dispatching a task parked at max_attempts, or counting the refusal.
         attempts, run_files, harness = self._exhausted()
