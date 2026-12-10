@@ -218,7 +218,8 @@ class Hub(unittest.TestCase):
         hub.init(self.sq, self.board, "docs/plans/p.md")
         self.board.move_status("OMI-2", "done")
         self.assertEqual([t["key"] for t in hub.next_tasks(self.sq, self.board)], ["OMI-3"])
-        self.assertEqual(self.board.show("OMI-2")["stage"], "ready")   # the stage was not touched
+        # closing as done also ends the stage (omi-board Task 3); the item must not be handed out again
+        self.assertEqual(self.board.show("OMI-2")["status"], "done")
 
     def test_sync_fast_forward(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")
