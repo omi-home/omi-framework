@@ -25,8 +25,8 @@ DEFAULT_PROFILES = [
      "account": None, "level": "high", "position": 1, "enabled": False},
     {"name": "reviewer-medium", "role": "reviewer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
      "account": None, "level": "medium", "position": 1, "enabled": False},
-     {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
-      "account": None, "level": "low", "position": 1, "enabled": False},
+    {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
+     "account": None, "level": "low", "position": 1, "enabled": False},
 ]
 QUALITY_CONTROL_PROFILE = {"name": "quality-control-engineer", "role": "quality-control-engineer",
                           "harness": "claudecode", "model": "opus", "effort": "high", "account": None,
