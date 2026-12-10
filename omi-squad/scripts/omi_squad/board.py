@@ -68,7 +68,7 @@ class Board:
             raise SquadError(f"{label} changed since approval: omi_board.py doc diff {path}, then doc approve {path}")
 
     def files_check(self, plan_rel: str, repo: str) -> list[dict]:
-        """The plan's tasks' tests missing from their Files, in repo: [{"task", "test", "module"}]."""
+        """The plan's tasks' tests missing from their Files, in repo: [{"task", "test", "module", "line"}]."""
         return self.call("files-check", plan_rel, "--repo", repo)["missing"]
 
     def tasks_of_plan(self, plan_rel: str) -> list[dict]:

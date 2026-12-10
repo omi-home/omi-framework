@@ -9,7 +9,7 @@ from . import docker
 from .board import Board
 from .config import Squad, SquadError, repo_of
 
-TASK_KINDS = ("task", "bug", "chore")   # the kinds that run as tasks; any other item (feature) keeps its group
+TASK_KINDS = ("task", "bug", "chore")   # the kinds that run as tasks; any other item (epic, feature, nfr, change) keeps its group
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
