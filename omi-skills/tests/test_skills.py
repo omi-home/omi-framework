@@ -130,6 +130,11 @@ class SkillLint(unittest.TestCase):
         for term in ("**Depends:**", "**Risk:** low | medium | high · **Level:** low | medium | high", "**Design:**"):
             self.assertIn(term, text)
 
+    def test_plan_runs_only_the_task_tests(self):
+        # Catches: a plan whose Run step names a whole test folder, so the engineer reruns a suite the gate runs.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Run steps name only the task's own test files", text)
+
     def test_database_references_cover_conventions(self):
         # Catches: the database skill drifting from spec 6.6 / 6.9 (PostgreSQL projects in 0.4.0).
         pg = (SKILLS / "database/references/postgres.md").read_text(encoding="utf-8")

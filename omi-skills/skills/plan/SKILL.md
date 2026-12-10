@@ -46,7 +46,8 @@ test missing from both.
   - test step: the test name and assertions as code, with the spec's exact values;
   - code step: the exact signature, its file, and the values the spec pins; a body only
     for an algorithm the signature and tests leave open, or copy the spec fixes;
-  - verification step: the command and the output that means it passed;
+  - verification step: the command and the output that means it passed. Run steps name only the task's own test files (or test ids), never a whole test folder or
+    suite, because the gate runs the configured suites after the engineer;
   - another task's output: point to its Interfaces block, don't repeat its code.
 - Risk is high when the task touches auth, money, schema or migrations, concurrency, or input from outside; medium for a non-trivial change of behaviour in shared code or across modules; low for the rest. Depends lists the tasks whose output this one consumes; tasks sharing a file depend on each other.
 - Level is the cheapest engineer that fits: low is mechanical and fully specified; medium is an ordinary task in one module with interfaces given; high crosses modules, concurrency, security or secrets, schema, an open algorithm, or failed once at medium. Level and risk are independent: a small change to auth is Level low, Risk high.

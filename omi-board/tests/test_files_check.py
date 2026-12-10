@@ -32,6 +32,10 @@ def _repo(tmp):
     return repo
 
 
+def _plan_with_step(step):
+    return PLAN + f"\n- [ ] Step 4: Run\n\nRun: `{step}`\nExpected: PASS\n"
+
+
 class Uses(unittest.TestCase):
     def test_python_from_package_import(self):
         t = "omi-board/tests/test_a.py"
@@ -104,6 +108,38 @@ class Check(unittest.TestCase):
             found = files_check.check(parse_plan(PLAN), _repo(tmp))
         self.assertEqual([f["line"] for f in found], [files_check.line(f) for f in found])
         self.assertTrue(found)
+
+    def test_folder_step_reports_the_folder(self):
+        plan = parse_plan(_plan_with_step("python3 -m pytest -q omi-squad/tests"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = files_check.check(plan, _repo(tmp))
+        folder = [f for f in found if "folder" in f]
+        self.assertEqual(len(folder), 1)
+        self.assertEqual(folder[0]["folder"], "omi-squad/tests")
+        self.assertEqual(folder[0]["task"], 1)
+        self.assertIn("line", folder[0])
+        self.assertEqual(files_check.line(folder[0]),
+                         "Task 1: Step 4 runs the whole folder omi-squad/tests:"
+                         " run only the task's test files (the gate runs the suites)")
+
+    def test_test_file_step_gives_no_folder_finding(self):
+        plan = parse_plan(_plan_with_step("python3 -m pytest -q omi-squad/tests/test_hub.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = files_check.check(plan, _repo(tmp))
+        self.assertEqual([f for f in found if "folder" in f], [])
+
+    def test_discover_folder_with_pattern_gives_none(self):
+        plan = parse_plan(_plan_with_step("python3 -m unittest discover -s omi-squad/tests -p test_hub.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = files_check.check(plan, _repo(tmp))
+        self.assertEqual([f for f in found if "folder" in f], [])
+
+    def test_discover_folder_without_pattern_reports_it(self):
+        plan = parse_plan(_plan_with_step("python3 -m unittest discover -s omi-squad/tests"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = files_check.check(plan, _repo(tmp))
+        folder = [f for f in found if "folder" in f]
+        self.assertEqual([f["folder"] for f in folder], ["omi-squad/tests"])
 
     def test_files_check_needs_no_board_lock(self):
         import sqlite3

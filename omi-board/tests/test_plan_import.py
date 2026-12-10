@@ -267,6 +267,19 @@ class Unaffected(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Task 1: tests/test_x.py uses scripts/pkg/m.py: add it to Files or mark it Unaffected", out)
 
+    def test_import_plan_text_has_the_folder_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(tmp, "r")
+            (root / "r/omi-squad/tests").mkdir(parents=True)
+            plan = root / "docs/plans/p.md"
+            plan.parent.mkdir(parents=True)
+            plan.write_text("# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `r/a.py`\n\n"
+                            "- [ ] Step 4: Run\n\nRun: `python3 -m pytest -q omi-squad/tests`\n", encoding="utf-8")
+            code, out, _ = run_cli(root, "import-plan", "docs/plans/p.md")
+        self.assertEqual(code, 0)
+        self.assertIn("warning: Task 1: Step 4 runs the whole folder omi-squad/tests:"
+                      " run only the task's test files (the gate runs the suites)", out)
+
 
 class RepoAndFilesGuards(unittest.TestCase):
     def setUp(self):
