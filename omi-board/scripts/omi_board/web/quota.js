@@ -1,4 +1,4 @@
-// omi-board right rail, top half: quota per account. quotaCard is pure (tested under node); showQuota is the DOM part.
+// omi-board right rail's Quota tab: quota per account. quotaCard is pure (tested under node); showQuota is the DOM part.
 import { TONE, accountStatus, ago, esc, usageBar } from "./settings.js";
 
 export function quotaCard(a, nowMs) {
@@ -28,7 +28,7 @@ export async function showQuota(el) {
     const res = await fetch("/api/settings");
     if (!res.ok) throw new Error(String(res.status));
     const data = await res.json(), now = Date.now();
-    if (mine !== seq) return; // a newer fetch owns the rail
+    if (mine !== seq) return null; // a newer fetch owns the rail
     el.innerHTML = data.accounts.map((a) => cardHtml(quotaCard(a, now), a.kind === "subscription", probing.has(a.name), errors.get(a.name))).join("") || `<li class="faint qmsg">No accounts.</li>`;
     el.onclick = async (e) => {
       const b = e.target.closest("[data-probe]"); if (!b || b.disabled) return;
@@ -42,7 +42,9 @@ export async function showQuota(el) {
       probing.delete(name);
       showQuota(el);
     };
+    return data;
   } catch {
     if (mine === seq) el.innerHTML = `<li class="faint qmsg">Could not load quota</li>`;
+    return null;
   }
 }

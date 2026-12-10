@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -269,4 +269,19 @@ test("the Settings tab bar is pinned to the top of the content area", async () =
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
   assert.match(css, /\.set-wrap \.tabs\s*\{[^}]*position:\s*sticky/);
+});
+
+test("pipelineItems and columns keep only task kinds", () => {
+  const items = [it("T", { stage: "running" }), it("C", { kind: "change", stage: "running" }), it("N", { kind: "nfr", status: "blocked" })];
+  assert.deepEqual(pipelineItems(items).map((x) => x.key), ["T"]);
+  assert.equal(Object.values(columns(items)).flat().some((x) => x.kind !== "task"), false);
+});
+
+test("footer rows do not clip focus and labels have their own span", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /\.(flow|who)\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(js, /class="lbl"/);
+  assert.doesNotMatch(js, /histAt/);
 });

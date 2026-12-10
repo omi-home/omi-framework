@@ -19,7 +19,7 @@ const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
 
 function inFilter(x, filter, items) {
   if (!filter) return true;
-  if (filter.hideDone && !LEAF_KINDS.includes(x.kind) && containerDone(x, items)) return false;
+  if (filter.hideDone && !TASK_KINDS.includes(x.kind) && containerDone(x, items)) return false;
   if (filter.hideDone && x.status === "done") return false;
   return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(x[k]));
 }
@@ -44,7 +44,7 @@ export function exactKey(items, text) {
   return q ? items.find((x) => x.key.toLowerCase() === q)?.key ?? null : null;
 }
 
-const LEAF_KINDS = ["task", "bug", "chore"];
+export const TASK_KINDS = ["task", "bug", "chore"];
 
 // A container is done when marked done, or when it has leaves under it (any depth) and all are done.
 export function containerDone(item, items) {
@@ -53,7 +53,7 @@ export function containerDone(item, items) {
   const walk = (key) => {
     for (const x of items) {
       if (x.parent !== key) continue;
-      if (LEAF_KINDS.includes(x.kind)) leaves.push(x);
+      if (TASK_KINDS.includes(x.kind)) leaves.push(x);
       else walk(x.key);
     }
   };
@@ -64,14 +64,14 @@ export function containerDone(item, items) {
 export function columns(items) {
   const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
   for (const x of items) {
-    if (x.kind !== "feature" && out[x.status]) out[x.status].push(x);
+    if (TASK_KINDS.includes(x.kind) && out[x.status]) out[x.status].push(x);
   }
   return out;
 }
 
 export function pipelineItems(items) {
   return items
-    .filter((x) => x.kind !== "feature" && (ACTIVE_STAGES.includes(x.stage) || x.status === "blocked"))
+    .filter((x) => TASK_KINDS.includes(x.kind) && (ACTIVE_STAGES.includes(x.stage) || x.status === "blocked"))
     .map((x, i) => ({ x, i }))
     .sort((a, b) =>
       (b.x.status === "blocked") - (a.x.status === "blocked") || stepIndex(b.x) - stepIndex(a.x) || a.i - b.i)

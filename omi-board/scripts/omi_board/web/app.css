@@ -137,7 +137,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .pipe { display: grid; grid-template-columns: 150px minmax(0, 1fr) 64px; gap: 16px; align-items: center; height: 44px; padding: 0 14px; cursor: pointer; transition: background var(--fast); }
 .pipe + .pipe { border-top: 1px solid var(--border); }
 .pipe:hover { background: var(--surface-2); }
-.who { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; font-size: 13px; }
+.who { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-x: clip; overflow-clip-margin: 6px; padding-block: 4px; font-size: 13px; }
 .who .k { font-size: 12px; color: var(--text); flex: none; cursor: help; }
 .badge.rw { color: var(--st-progress); border-color: color-mix(in srgb, var(--st-progress) 40%, transparent); }
 .badge.waiting { color: var(--st-waiting); border-color: color-mix(in srgb, var(--st-waiting) 40%, transparent); }
@@ -145,8 +145,9 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .cost { font: 12px var(--mono); color: var(--text-muted); text-align: right; }
 
 /* flow: icon + label on one line; the current step adds slot + clock */
-.flow { display: flex; align-items: center; min-width: 0; overflow: hidden; }
-.step:not(.now):not(.fail):not(.wait) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.flow { display: flex; align-items: center; min-width: 0; overflow-x: clip; overflow-clip-margin: 6px; padding-block: 4px; }
+.step .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.step:not(.now):not(.fail):not(.wait) { flex: 0 1 auto; min-width: 0; }
 .step { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12px; color: var(--text-faint); white-space: nowrap; border-radius: 99px; padding: 2px 8px 2px 2px; }
 .step .n { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--border-strong); background: var(--surface-2); font-size: 10px; position: relative; }
 .step .n svg { width: 12px; height: 12px; }
@@ -269,7 +270,6 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .rtabs button:hover { color: var(--text-muted); }
 .rtabs button:focus-visible { outline: 2px solid var(--accent); }
 .rtabs button[aria-selected=true] { color: var(--text); background: var(--surface-3); }
-.rail h2 { flex: none; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin: 0; padding: 14px 16px 8px; position: sticky; top: 0; background: var(--surface); }
 
 /* ---------- pills, badges ---------- */
 .pill {

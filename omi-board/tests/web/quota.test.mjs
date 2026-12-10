@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { quotaCard } from "../../scripts/omi_board/web/quota.js";
+import { quotaCard, showQuota } from "../../scripts/omi_board/web/quota.js";
 
 const NOW = Date.parse("2026-12-08T10:00:00Z");
 test("quotaCard subscription", () => {
@@ -32,4 +32,13 @@ test("quotaCard names the newest sample's source, not a live window's", () => {
   const c = quotaCard({ name: "s", kind: "subscription", has_secret: true, enabled: true,
     usage: { observed_at: "2026-12-08T09:59:00Z", source: "read", five_hour: w, seven_day: null, squad: {} } }, NOW);
   assert.match(c.note, /from read/);
+});
+
+test("showQuota resolves to the loaded payload", async () => {
+  const payload = { accounts: [], history: [] };
+  globalThis.fetch = async () => ({ ok: true, json: async () => payload });
+  const el = {};
+  assert.deepEqual(await showQuota(el), payload);
+  globalThis.fetch = async () => ({ ok: false, status: 500 });
+  assert.equal(await showQuota(el), null);
 });

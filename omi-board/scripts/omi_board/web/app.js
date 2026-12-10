@@ -1,7 +1,7 @@
 // omi-board web page: renders /api/board (pushed over /api/events) as Kanban or Hierarchy plus the squad strip.
 import { render as markdown } from "./markdown.js";
 import {
-  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips,
+  ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips, TASK_KINDS,
   isWaiting, modelLabel, money, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
 } from "./board.js";
 import { showSettings, historyList } from "./settings.js";
@@ -82,24 +82,22 @@ function writeHash(s) {
 }
 let state = readHash();
 const railSaved = () => { try { return localStorage.getItem("omi-board.rail"); } catch { return null; } };
-let railTab = pickRailTab(railSaved()), histAt = 0;
+let railTab = pickRailTab(railSaved()), histSeq = 0;
 function setRailTab(t) {
   railTab = pickRailTab(t);
   try { localStorage.setItem("omi-board.rail", railTab); } catch {}
   render();
-  paintRailHist(true);
+  paintRailHist();
 }
-// History tab outside Settings: fill #rail-hist from /api/settings, at most once per 5 s.
-async function paintRailHist(force) {
-  if (railTab !== "history" || state.view === "settings") return;
-  const now = Date.now();
-  if (!force && now - histAt < 5000) return;
-  histAt = now;
+// History tab outside Settings: onBoard paints it from the quota payload; choosing the tab fetches once.
+const histShown = () => railTab === "history" && state.view !== "settings";
+async function paintRailHist() {
+  const mine = ++histSeq;
   try {
     const r = await fetch("/api/settings");
     if (!r.ok) return;
     const d = await r.json();
-    if (railTab === "history" && state.view !== "settings") $("#rail-hist").innerHTML = historyList(d.history, Date.now());
+    if (mine === histSeq && histShown()) $("#rail-hist").innerHTML = historyList(d.history, Date.now());
   } catch {}
 }
 // Filter bar state per view: kept in memory, not in the hash.
@@ -202,7 +200,7 @@ function flow(item) {
       extra = `<span class="meta"><span class="slot">${esc(s.agent)}</span> <span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since)}</span></span>` +
         (chip ? `<span class="hdot" style="--hc:${chip.color}" aria-hidden="true">${esc(chip.mono)}</span>` : "");
     }
-    html += `<span class="step ${s.state === "todo" ? "" : s.state}" ${live ? `${TIP} data-tip="${esc(item.key)}"` : ""}><span class="n">${icon}${sent}</span>${esc(s.label + (s.state === "fail" ? " · blocked" : ""))}${extra}</span>`;
+    html += `<span class="step ${s.state === "todo" ? "" : s.state}" ${live ? `${TIP} data-tip="${esc(item.key)}"` : ""}><span class="n">${icon}${sent}</span><span class="lbl">${esc(s.label + (s.state === "fail" ? " · blocked" : ""))}</span>${extra}</span>`;
   });
   const color = blocked ? "var(--st-blocked)" : steps[cur]?.state === "wait" ? "var(--st-waiting)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
   return `<div class="flow" style="--c:${color}">${html}</div>`;
@@ -233,14 +231,15 @@ function renderStrip() {
   const closed = squadClosed();
   const strip = $("#strip");
   strip.classList.toggle("closed", closed);
-  if (!$("#squad-tog")) {
+  const first = !$("#squad-tog");
+  if (first) {
     strip.innerHTML = `<div class="ph"><button class="tog" id="squad-tog" aria-controls="squad-body">${CHEVRON}</button><span class="hinfo"></span></div><div class="body" id="squad-body"></div>`;
   }
   const tog = $("#squad-tog"), bodyEl = $("#squad-body");
   tog.setAttribute("aria-expanded", String(!closed));
   tog.title = `${closed ? "Show" : "Hide"} pipelines (\`)`;
   bodyEl.inert = closed;
-  bodyEl.hidden = closed;
+  if (first) bodyEl.hidden = closed;
   strip.querySelector(".hinfo").innerHTML = `
       <span class="ttl">Squad · ${flight.length} in flight</span>
       <span class="agents">${agents}</span>
@@ -251,18 +250,22 @@ function renderStrip() {
   if (was && !was.id) {
     const el = [...strip.querySelectorAll("[data-tip]")].find((n) => n.dataset.tip === was.tip && n.classList.contains("k") === was.key);
     if (el) { el.focus(); if (tipOn) showTip(el); else hideTip(); } else hideTip();
-  } else if (!was) hideTip();
+  } else if (!was || was.id) hideTip();
 }
 let squadEnd;
 function toggleSquad() {
   const closed = !squadClosed();
   localStorage.setItem("omi-board.squad", closed ? "closed" : "open");
   const strip = $("#strip"), tog = $("#squad-tog"), body = $("#squad-body");
-  strip.classList.toggle("closed", closed);
+  if (closed) strip.classList.add("closed");
   tog.setAttribute("aria-expanded", String(!closed));
   tog.title = `${closed ? "Show" : "Hide"} pipelines (\`)`;
   body.removeEventListener("transitionend", squadEnd);
-  if (!closed) { body.inert = false; body.hidden = false; return; }
+  if (!closed) {
+    body.hidden = false; body.inert = false; void body.offsetHeight;
+    strip.classList.remove("closed");
+    return;
+  }
   body.inert = true;
   squadEnd = (e) => { if (e.propertyName === "max-height") { body.hidden = true; body.removeEventListener("transitionend", squadEnd); } };
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) body.hidden = true;
@@ -316,7 +319,7 @@ function renderEvents(fresh) {
 
 // ---------- views ----------
 function filterOptions(view) {
-  const kinds = view === "hierarchy" ? Object.keys(KIND_TAG) : ["task", "bug", "chore"];
+  const kinds = view === "hierarchy" ? Object.keys(KIND_TAG) : TASK_KINDS;
   return {
     milestone: (snap.milestones || []).map((m) => m.name),
     kind: kinds.map((k) => [k, KIND_TAG[k]]),
@@ -598,8 +601,9 @@ function onBoard(next) {
   render();
   if (state.view === "settings") showSettings($("#content"), true);
   renderEvents(fresh);
-  paintRailHist();
-  showQuota($("#quota"));
+  showQuota($("#quota")).then((data) => {
+    if (data && histShown()) $("#rail-hist").innerHTML = historyList(data.history, Date.now());
+  });
   if (openKey) refreshPanel();
 }
 function connect() {
