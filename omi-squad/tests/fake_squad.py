@@ -39,29 +39,13 @@ def key_of(argv) -> str:
     return re.search(r"/runs/([^/\s]+)/", " ".join(argv)).group(1)
 
 
-DEFAULT_PROFILES = ("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low")
-
-
-def _board(root, *argv, stdin=None):
-    result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), "squad-config", *argv, "--json"],
-                            input=stdin, capture_output=True, text=True, encoding="utf-8",
-                            env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+def add_account(root, name, secret, *flags):
+    """`squad-config account add` with the secret on stdin, as a user would."""
+    result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), "squad-config", "account", "add", name,
+                             *flags, "--secret", "-", "--json"], input=secret, capture_output=True, text=True,
+                            encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     if result.returncode != 0:
         raise AssertionError(result.stderr)
-
-
-def add_account(root, name, secret, *flags):
-    """`squad-config account add` with the secret on stdin, as a user would. A subscription gets the models the
-    default profiles use and those profiles are turned on (a fresh board stores them off, accounts hold no models)."""
-    subscription = "api" not in flags
-    if subscription:
-        for p in DEFAULT_PROFILES:
-            _board(root, "profile", "edit", p, "--disable")
-    _board(root, "account", "add", name, *flags, "--secret", "-", stdin=secret)
-    if subscription:
-        _board(root, "account", "models", name, "--add", "sonnet", "--add", "opus", "--add", "haiku")
-        for p in DEFAULT_PROFILES:
-            _board(root, "profile", "edit", p, "--enable")
 
 
 def skill_line(name: str) -> str:
