@@ -405,6 +405,26 @@ class Exhausted(PipelineBase):
         self.assertEqual(len(self.fake.harness_argvs()), harness + 1)   # exactly one engineer round
         self.assertIn("--resume", self.fake.harness_argvs()[-1])        # the same session went on
 
+    def test_retry_ignored_outside_max_attempts(self):
+        # Catches: `--retry` after an ordinary findings stop quietly wiping the counter, so the limit never fires.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error",
+                                                       "shared.go:L1: risk: unchecked error", "No findings.")
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "findings")])
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"], start="fix",
+                                                 message_file="/runs/OMI-3/fix-1.md")), [("OMI-3", "findings")])
+        state = runs.load_state(self.sq.root, "OMI-3")
+        self.assertEqual((state["attempts"], state["last_stop"]), (1, "findings"))
+        (self.fake.runs("OMI-3") / "fix-2.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix",
+                             message_file="/runs/OMI-3/fix-2.md", retry=True)
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        state = runs.load_state(self.sq.root, "OMI-3")
+        self.assertEqual(state["attempts"], 2)   # a plain counted fix round, no reset
+        self.assertFalse(state.get("retries"))
+
     def test_run_at_limit_refused_without_counting(self):
         # Catches: `run` dispatching a task parked at max_attempts, or counting the refusal.
         attempts, run_files, harness = self._exhausted()

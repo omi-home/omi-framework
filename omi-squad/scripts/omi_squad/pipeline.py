@@ -424,12 +424,13 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
     reset = None
     if start == "fix" and retry:
         # Main's explicit decision after a max_attempts stop: the counter restarts, the session, the branch
-        # and the file locks stay. The summary line is appended after the round (its collect rewrites the file).
+        # and the file locks stay. Outside max_attempts `--retry` resets nothing.
         state = runs.load_state(sq.root, key)
-        reset = state["attempts"]
-        state["attempts"] = 0
-        runs.save_state(sq.root, key, state)
-        board.move_status(key, "in_progress")
+        if state.get("last_stop") == "max_attempts":
+            reset = state["attempts"]
+            state["attempts"] = 0
+            runs.save_state(sq.root, key, state)
+            board.move_status(key, "in_progress")
     if start == "review":
         stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
     elif start == "fix":
