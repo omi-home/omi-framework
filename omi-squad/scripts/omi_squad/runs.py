@@ -6,7 +6,6 @@ Each harness stdout is kept as runs/<KEY>/run-<n>.json until the task merges, so
 import json
 import os
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -282,8 +281,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                 try:
                     result = docker.exec_(sq, name, argv, workdir=workdir, check=False, env=env,
                                           timeout=AGENT_RUN_SECONDS)
-                except subprocess.TimeoutExpired:
-                    docker.stop(sq, name)
+                except docker.DockerTimeout:
                     stalled = Outcome("stalled", f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
                                                  f"see /runs/{key}")
                     board.agent_run(key, run=run["run_id"], outcome="error")

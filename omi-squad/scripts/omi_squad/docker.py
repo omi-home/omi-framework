@@ -31,6 +31,11 @@ LOCK_WAIT = 15 * 60    # seconds a command waits for another build before giving
 LOCK_STALE = 30 * 60   # a lock file older than this is abandoned
 
 
+class DockerTimeout(InfraError):
+    """A docker call that ran past its timeout: an InfraError like any other, told apart so a hung harness
+    run stops as `stalled` instead of `infra`."""
+
+
 def run(argv: list[str], *, input: str | None = None, check: bool = True,
         timeout: int | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """`env` (full process env) only when a docker call must carry values it names with `-e NAME`."""
@@ -40,7 +45,7 @@ def run(argv: list[str], *, input: str | None = None, check: bool = True,
     except FileNotFoundError:
         raise InfraError("docker not found: install Docker Desktop") from None
     except subprocess.TimeoutExpired:
-        raise InfraError(f"docker {argv[1]} timed out after {timeout} s") from None
+        raise DockerTimeout(f"docker {argv[1]} timed out after {timeout} s") from None
     if check and result.returncode != 0:
         last = (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
         raise InfraError(f"docker {argv[1]}: {last}")

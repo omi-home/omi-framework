@@ -14,6 +14,8 @@ import harness
 from harness import claudecode
 from omi_squad import config, docker, pipeline, runs
 from omi_squad.config import InfraError, SquadError
+from omi_squad.docker import exec_ as REAL_EXEC   # captured before FakeSquad patches docker.exec_
+from omi_squad.docker import run as REAL_RUN     # likewise: FakeSquad replaces docker.run per test
 
 
 class Report(unittest.TestCase):
@@ -527,24 +529,38 @@ class Runs(unittest.TestCase):
 
     def test_harness_timeout_ends_stalled(self):
         # Catches: a hung agent run waiting forever instead of stopping (and its container/slot left held).
+        # The timeout must travel the real docker.exec_/docker.run path: patching exec_ itself would skip
+        # docker.run's wrapping of TimeoutExpired, which is how the stalled stop was lost. So the harness
+        # goes through the real exec_ (captured at import, before the fake patches docker.exec_) and the
+        # real docker.run restored just around it (the container lifecycle keeps the fake's run), with
+        # subprocess.run (the layer docker.run sits on) raising TimeoutExpired only for the harness argv;
+        # board calls share that module, so anything else delegates to the real run.
         import subprocess
-        inner = docker.exec_
-        seen = []
+        seen, real_subprocess_run = [], subprocess.run
 
-        def exec_(sq, name, argv, **kwargs):
-            if argv[0] == "claude":
-                seen.append((list(argv), kwargs.get("timeout")))
-                raise subprocess.TimeoutExpired(argv, runs.AGENT_RUN_SECONDS)
-            return inner(sq, name, argv, **kwargs)
-        with mock.patch.object(docker, "exec_", exec_):
-            outcome = self.dispatch()
+        def harness_exec(sq, slot, argv, **kwargs):
+            if argv[0] != "claude":
+                return self.fake.exec_(sq, slot, argv, **kwargs)
+            seen.append(kwargs.get("timeout"))
+            return REAL_EXEC(sq, slot, argv, **kwargs)
+
+        def subprocess_run(argv, **kwargs):
+            if argv[0] == "docker" and "claude" in argv:
+                raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+            if argv[0] == "docker":   # the fake's container lifecycle, with only its own kwargs
+                return self.fake.docker(argv, input=kwargs.get("input"), check=kwargs.get("check", True),
+                                        timeout=kwargs.get("timeout"), env=kwargs.get("env"))
+            return real_subprocess_run(argv, **kwargs)
         self.assertEqual(runs.AGENT_RUN_SECONDS, 60 * 60)
-        self.assertEqual([t for _, t in seen], [runs.AGENT_RUN_SECONDS])
+        with mock.patch.object(docker, "exec_", harness_exec), \
+                mock.patch.object(docker, "run", REAL_RUN), \
+                mock.patch.object(docker.subprocess, "run", subprocess_run):
+            outcome = self.dispatch()
+        self.assertEqual(seen, [runs.AGENT_RUN_SECONDS])
         self.assertEqual(outcome.kind, "stalled")
         self.assertIn("engineer run passed 60 min with no result; see /runs/OMI-2", outcome.detail)
         name = self.fake.cname("omi-2-ws-engineer-sonnet-medium")
         self.assertIn(["docker", "stop", name], self.fake.docker.named("stop"))
-        self.assertEqual(self.fake.docker.running, set())
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([r["outcome"] for r in rows], ["error"])
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))

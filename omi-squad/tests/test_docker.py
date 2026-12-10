@@ -68,6 +68,17 @@ class Docker(unittest.TestCase):
                 docker.ensure_daemon()
         self.assertEqual(str(ctx.exception), "Docker daemon không chạy: mở Docker Desktop rồi chạy lại")
 
+    def test_exec_timeout_is_docker_timeout(self):
+        # Catches: a harness timeout surfacing only as a plain InfraError, so agent_run cannot tell a hung run
+        # (stalled) from a broken Docker (infra).
+        def fake_subprocess(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        with mock.patch.object(docker.subprocess, "run", fake_subprocess):
+            with self.assertRaises(docker.DockerTimeout) as ctx:
+                docker.exec_(self.sq, "omi-7-ws-engineer-x", ["claude", "-p", "x"], timeout=3600)
+        self.assertIsInstance(ctx.exception, InfraError)
+        self.assertEqual(str(ctx.exception), "docker exec timed out after 3600 s")
+
     def test_plugin_stack_has_no_layer(self):
         self.assertEqual(docker.stacks_of([{"path": "fw", "stack": "plugin"}]), [])
 

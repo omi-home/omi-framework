@@ -42,12 +42,14 @@ class Skill(unittest.TestCase):
         self.assertIn("fix OMI-n <file> --retry", row)
 
     def test_skill_documents_stalled(self):
-        # Catches: main not told a hung run stops parked, or the engineer template letting tests run in the background.
+        # Catches: main not told a hung run stops parked (or which role stalled), or the engineer template
+        # letting tests run in the background.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         row = next(line for line in body.splitlines() if "stalled" in line)
         self.assertIn("OMI-n stalled", row)
         self.assertIn("/runs/OMI-n", row)
-        self.assertIn("fix OMI-n", row)
+        self.assertIn("engineer stalled: `fix OMI-n <file>`", row)
+        self.assertIn("reviewer stalled: `gate OMI-n`", row)
         engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("foreground", engineer)
         self.assertIn("timeout", engineer)
