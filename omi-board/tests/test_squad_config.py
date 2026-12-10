@@ -69,6 +69,16 @@ class SquadConfig(unittest.TestCase):
             with self.assertRaises(BoardError, msg=(key, value)):
                 self.do(sc.set_setting, key, value, "t")
 
+    def test_gate_slots_setting(self):
+        # Catches: gate_slots missing from the defaults, accepting values outside 1..8, or a refusal text that differs.
+        self.assertEqual(sc.show(self.conn, NOW)["settings"]["gate_slots"], 2)
+        self.do(sc.set_setting, "gate_slots", "3", "t")
+        self.assertEqual(sc.show(self.conn, NOW)["settings"]["gate_slots"], 3)
+        for value in ("0", "9"):
+            with self.assertRaises(BoardError) as cm:
+                self.do(sc.set_setting, "gate_slots", value, "t")
+            self.assertEqual(str(cm.exception), f"gate_slots '{value}' must be a whole number 1..8")
+
     def test_secret_never_in_show_or_history(self):
         account = self.do(sc.add_account, "A", "subscription", "t", secret=SECRET)
         self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")

@@ -238,6 +238,36 @@ class ImportPlan(unittest.TestCase):
         self.assertEqual(run_cli(self.root, "import-plan", str(self.root / "nope.md"))[0], 1)
 
 
+class Unaffected(unittest.TestCase):
+    TASK = "### Task 1: A\n\n**Files:**\n- Modify: `a/m.py`\n{extra}\n"
+
+    def test_unaffected_is_not_a_file(self):
+        task = parse_plan(self.TASK.format(extra="- Unaffected: `a/t.py` (fixtures only)"))["tasks"][0]
+        self.assertEqual((task["files"], task["unaffected"]), ([("modify", "a/m.py")], ["a/t.py"]))
+
+    def test_unaffected_needs_a_reason(self):
+        with self.assertRaisesRegex(BoardError, r"plan: Task 1: Unaffected needs a reason in \(\.\.\.\)"):
+            parse_plan(self.TASK.format(extra="- Unaffected: `a/t.py`"))
+
+    def test_unaffected_in_fence_is_ignored(self):
+        task = parse_plan(self.TASK.format(extra="```\n- Unaffected: `a/t.py`\n```"))["tasks"][0]
+        self.assertEqual(task["unaffected"], [])
+
+    def test_import_plan_text_has_the_finding_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(tmp, "r")
+            (root / "r/tests").mkdir(parents=True)
+            (root / "r/scripts/pkg").mkdir(parents=True)
+            (root / "r/tests/test_x.py").write_text("from pkg import m\n", encoding="utf-8")
+            plan = root / "docs/plans/p.md"
+            plan.parent.mkdir(parents=True)
+            plan.write_text("# P Plan\n\n" + self.TASK.format(extra="").replace("a/m.py", "r/scripts/pkg/m.py")
+                            .replace("`r/", "`"), encoding="utf-8")
+            code, out, _ = run_cli(root, "import-plan", "docs/plans/p.md")
+        self.assertEqual(code, 0)
+        self.assertIn("Task 1: tests/test_x.py uses scripts/pkg/m.py: add it to Files or mark it Unaffected", out)
+
+
 class RepoAndFilesGuards(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -289,7 +319,7 @@ class RepoAndFilesGuards(unittest.TestCase):
         code, _, err = run_cli(root, "import-plan", str(self._plan(root, text)))
         self.assertEqual(code, 1)
         self.assertIn("docs/plans/shop.md: Task 1: Files line not understood: '- Modify (note): `b.py`'"
-                      " (use - Create:, - Modify: or - Test:)", err)
+                      " (use - Create:, - Modify:, - Test: or - Unaffected:)", err)
         self.assertEqual(run_cli_json(root, "list"), [])
 
     def test_indented_continuation_is_allowed(self):

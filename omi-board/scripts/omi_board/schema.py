@@ -5,7 +5,7 @@ _NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
 _STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NULL DEFAULT {_NOW}"
 
 # items rebuilt with `waiting` in the stage CHECK (SQLite cannot widen a CHECK) and the level column last, as
-# ALTER TABLE ADD COLUMN placed it. Used by migration 4 and by _widen_stage for a dev board that applied a draft of it.
+# ALTER TABLE ADD COLUMN placed it. Used by migration 4 and, with risk widened, migration 6, and by _widen_stage for a dev board that applied a draft of it.
 _ITEMS_REBUILD = f"""
 CREATE TABLE items_new (
     id INTEGER PRIMARY KEY,
@@ -334,6 +334,18 @@ ALTER TABLE squad_settings_new RENAME TO squad_settings;
 """,
     # 6: risk accepts medium (items rebuilt: SQLite cannot widen a CHECK); every row keeps its id and risk.
     _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").format(fill=""),
+    # 7: squad_settings accepts gate_slots (rebuilt: SQLite cannot alter a CHECK); every row is kept.
+    f"""
+CREATE TABLE squad_settings_new (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold','account_pick','gate_slots')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id, key, value, created_at, updated_at FROM squad_settings;
+DROP TABLE squad_settings;
+ALTER TABLE squad_settings_new RENAME TO squad_settings;
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

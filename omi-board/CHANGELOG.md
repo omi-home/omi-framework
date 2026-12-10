@@ -1,3 +1,18 @@
+## 0.8.0 (2026-12-10)
+
+### Features
+
+- files-check finds tests missing from a task's Files
+- gate_slots setting
+
+### Fixes
+
+- files-check src layouts, no board lock, per-repo findings
+- files-check prunes hidden and vendor folders, root scripts match any test, no second parse
+- schema doc lists gate_slots and migration 7 (F-44)
+- gate slots hint says at most max_parallel
+- name migration 6 as a user of _ITEMS_REBUILD (F-39)
+
 ## 0.7.0 (2026-12-10)
 
 ### Features

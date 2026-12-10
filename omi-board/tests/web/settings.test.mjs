@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES } from "../../scripts/omi_board/web/settings.js";
+import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -109,4 +109,10 @@ test("historyList keeps the newest 20, escapes, and has an empty state", () => {
 test("PICK_MODES", () => {
   assert.deepEqual(PICK_MODES.map((m) => m[0]), ["priority", "least_used", "round_robin"]);
   assert.ok(PICK_MODES.every((m) => m[1] && m[2]));
+});
+
+test("KEYS puts gate_slots right after max_parallel", () => {
+  const keys = KEYS.map(([k]) => k);
+  assert.equal(keys[keys.indexOf("max_parallel") + 1], "gate_slots");
+  assert.deepEqual(KEYS[keys.indexOf("gate_slots")], ["gate_slots", "Gate slots", "number", "gates at once, at most max_parallel; each uses 10 test workers"]);
 });

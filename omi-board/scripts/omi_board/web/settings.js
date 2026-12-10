@@ -108,7 +108,8 @@ const ICON = {
   plus: I("M12 5v14M5 12h14"), info: I("M12 8h.01M11 12h1v4h1M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"),
 };
 export const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--st-todo)" };
-const KEYS = [["base_branch", "Base branch", "text", ""], ["max_parallel", "Max parallel", "number", "engineer slots"],
+export const KEYS = [["base_branch", "Base branch", "text", ""], ["max_parallel", "Max parallel", "number", "engineer slots"],
+  ["gate_slots", "Gate slots", "number", "gates at once, at most max_parallel; each uses 10 test workers"],
   ["max_attempts", "Max attempts", "number", "usage limits never count"],
   ["quota_threshold", "Quota threshold %", "number", "skip a subscription above it; 100 = off"]];
 

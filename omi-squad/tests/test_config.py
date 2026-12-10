@@ -50,6 +50,7 @@ class Config(unittest.TestCase):
         sq = config.load(make_root(self.tmp, BASE))
         self.assertEqual(sq.max_parallel, 2)
         self.assertEqual(sq.max_attempts, 2)
+        self.assertEqual(sq.gate_slots, 2)
         self.assertEqual(sq.base_branch, "develop")
         self.assertEqual(sq.profiles["engineer-deep"], {"harness": "claudecode", "role": "engineer", "model": "opus",
                                                         "effort": "high", "account": None})
@@ -68,6 +69,10 @@ class Config(unittest.TestCase):
             sq = config.load(root)
         call.assert_called_once_with("squad-config", "show")
         self.assertEqual((sq.base_branch, sq.max_parallel, sq.max_attempts), ("main", 3, 4))
+        self.assertEqual(sq.gate_slots, 2)   # the board has no such key: default
+        payload["settings"]["gate_slots"] = 4
+        with mock.patch("omi_squad.board.Board.call", return_value=payload):
+            self.assertEqual(config.load(root).gate_slots, 4)
         self.assertEqual(sq.profiles, {"deep": {"harness": "claudecode", "role": "engineer", "model": "opus",
                                                 "effort": "max", "account": "team"}})
         self.assertEqual(sq.apps, [{"path": "sandbox/api"}])

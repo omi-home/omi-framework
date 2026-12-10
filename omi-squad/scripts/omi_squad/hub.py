@@ -78,11 +78,24 @@ def _check_repos(tasks: list[dict], plan_rel: str) -> None:
             raise SquadError(f"init: {task['key']} has no repo; run import-plan {plan_rel} --repo <repo>")
 
 
+def _check_tests(board: Board, plan_rel: str, tasks: list[dict]) -> None:
+    """Refuse a plan whose task modifies a module that a test uses, when the task's Files (or Unaffected) miss the test:
+    the test would break and the engineer may not edit it."""
+    files = {task["key"]: {f["path"] for f in board.show(task["key"])["files"]} for task in tasks}
+    missing = []
+    for repo in dict.fromkeys(task["repo"] for task in tasks):
+        mine = set().union(*(files[t["key"]] for t in tasks if t["repo"] == repo))   # a repo's findings name its own tasks' files
+        missing += [f for f in board.files_check(plan_rel, repo) if f["module"] in mine]
+    if missing:
+        raise SquadError("\n".join([f"plan {plan_rel} has tests missing from Files:", *(f["line"] for f in missing)]))
+
+
 def init(sq: Squad, board: Board, plan_rel: str) -> dict:
     board.require_approved("plan", plan_rel)
     tasks = board.tasks_of_plan(plan_rel)
     _check_repos(tasks, plan_rel)   # before any push
     _check_levels(board, tasks)   # before any push
+    _check_tests(board, plan_rel, tasks)   # before any push
     docker.ensure_daemon()
     names = repos(sq)
     for repo in names:

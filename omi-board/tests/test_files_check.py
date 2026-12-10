@@ -1,0 +1,136 @@
+"""omi_board.files_check: tests that use a modified module but are missing from a task's Files."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import make_root, run_cli_json
+from omi_board import files_check
+from omi_board.plan_import import parse_plan
+
+ITEMS = "omi-board/scripts/omi_board/items.py"
+PLAN = """# P Plan
+
+### Task 1: A
+
+**Files:**
+- Modify: `omi-board/scripts/omi_board/items.py`
+- Create: `omi-board/scripts/omi_board/new.py`
+- Test: `omi-board/tests/test_a.py`
+- Unaffected: `omi-board/tests/test_b.py` (fixtures only)
+"""
+
+
+def _repo(tmp):
+    repo = Path(tmp) / "r"
+    for rel, text in {"omi-board/tests/test_a.py": "from omi_board import items\n",
+                      "omi-board/tests/test_b.py": "from omi_board import items\n",
+                      "omi-board/tests/test_c.py": "from omi_board.items import x\n",
+                      "omi-board/scripts/omi_board/items.py": "",
+                      "omi-board/scripts/omi_board.py": ""}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+    return repo
+
+
+class Uses(unittest.TestCase):
+    def test_python_from_package_import(self):
+        t = "omi-board/tests/test_a.py"
+        self.assertTrue(files_check.uses(t, "from omi_board import items, quota\n", "omi-board/scripts/omi_board/quota.py"))
+        self.assertFalse(files_check.uses(t, "from omi_board import itemsx\n", ITEMS))
+
+    def test_python_parenthesised_and_dotted(self):
+        t = "omi-board/tests/test_a.py"
+        self.assertTrue(files_check.uses(t, "from omi_board import (\n    store,\n    items,\n)\n", ITEMS))
+        self.assertTrue(files_check.uses(t, "from omi_board.items import effective_level\n", ITEMS))
+
+    def test_js_import(self):
+        self.assertTrue(files_check.uses("omi-board/tests/web/a.mjs",
+                                         'import { a } from "../../scripts/omi_board/web/settings.js";',
+                                         "omi-board/scripts/omi_board/web/settings.js"))
+
+    def test_entry_script_same_plugin_only(self):
+        text, script = 'SCRIPT = "omi_board.py"', "omi-board/scripts/omi_board.py"
+        self.assertTrue(files_check.uses("omi-board/tests/helpers.py", text, script))
+        self.assertFalse(files_check.uses("omi-squad/tests/helpers.py", text, script))
+
+    def test_root_scripts_entry_matches_any_test(self):
+        self.assertTrue(files_check.uses("tests/test_run.py", 'RUN = "run.py"', "scripts/run.py"))
+
+
+class Check(unittest.TestCase):
+    def test_check_reports_missing_and_respects_files_and_unaffected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = files_check.check(parse_plan(PLAN), _repo(tmp))
+        self.assertEqual([{k: f[k] for k in ("task", "test", "module")} for f in found],
+                         [{"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS}])
+        self.assertEqual(files_check.line(found[0]), "Task 1: omi-board/tests/test_c.py uses "
+                         f"{ITEMS}: add it to Files or mark it Unaffected")
+
+    def test_tests_in_hidden_venv_and_node_modules_are_not_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            for rel in (".venv/lib/x/tests/test_v.py", "node_modules/y/tests/test_n.py"):
+                (repo / rel).parent.mkdir(parents=True)
+                (repo / rel).write_text("from omi_board import items\n", encoding="utf-8")
+            found = files_check.check(parse_plan(PLAN), repo)
+        self.assertEqual([f["test"] for f in found], ["omi-board/tests/test_c.py"])
+
+    def test_create_paths_are_not_checked(self):
+        plan = parse_plan(PLAN.replace("- Modify:", "- Create:"))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(files_check.check(plan, _repo(tmp)), [])
+
+    def test_missing_repo_dir_gives_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(files_check.check(parse_plan(PLAN), Path(tmp) / "nope"), [])
+
+    def test_src_layout(self):
+        t = "tests/test_models.py"
+        self.assertTrue(files_check.uses(t, "from app import models\n", "src/app/models.py"))
+        self.assertTrue(files_check.uses(t, "from app.models import X\n", "app/models.py"))
+        self.assertTrue(files_check.uses(t, "import app.sub.x\n", "app/sub/x.py"))
+
+    def test_skips_build_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            for rel in ("build/tests/test_b.py", "dist/tests/test_d.py", "target/tests/test_t.py"):
+                (repo / rel).parent.mkdir(parents=True)
+                (repo / rel).write_text("from omi_board import items\n", encoding="utf-8")
+            found = files_check.check(parse_plan(PLAN), repo)
+        self.assertEqual([f["test"] for f in found], ["omi-board/tests/test_c.py"])
+
+    def test_finding_has_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = files_check.check(parse_plan(PLAN), _repo(tmp))
+        self.assertEqual([f["line"] for f in found], [files_check.line(f) for f in found])
+        self.assertTrue(found)
+
+    def test_files_check_needs_no_board_lock(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            (root / "docs/plans/p.md").write_text(PLAN, encoding="utf-8")
+            run_cli_json(root, "list")   # creates the board
+            holder = sqlite3.connect(root / ".omi/board/board.db", isolation_level=None)
+            holder.execute("BEGIN IMMEDIATE")
+            try:
+                out = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r")
+            finally:
+                holder.execute("ROLLBACK"); holder.close()
+        self.assertEqual(len(out["missing"]), 1)
+
+    def test_cli_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            (root / "docs/plans/p.md").write_text(PLAN, encoding="utf-8")
+            out = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r")
+        self.assertEqual(out, {"missing": [{"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS,
+                                              "line": files_check.line({"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS})}]})
+
+
+if __name__ == "__main__":
+    unittest.main()

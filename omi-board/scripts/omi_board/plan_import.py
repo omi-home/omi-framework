@@ -16,7 +16,7 @@ from .store import BoardError, id_prefix, update_row
 _TITLE = re.compile(r"^# (.+?)(?:\s+(?:Implementation\s+)?Plan)?\s*$")
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
-_FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test):\s*(.*)$")
+_FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):\s*(.*)$")
 _DEPENDS = re.compile(r"\*\*Depends:\*\*\s*([^·]*)")
 _RISK = re.compile(r"\*\*Risk:\*\*\s*(\S+)")
 _LEVEL = re.compile(r"\*\*Level:\*\*\s*(\S+)")
@@ -73,7 +73,7 @@ def _depends(text: str) -> list[int]:
 
 
 def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "plan") -> dict:
-    task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "depends": [],
+    task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "unaffected": [], "depends": [],
             "risk": None, "level": None, "design": None}
     seen, in_files, got_depends = set(), False, False
     for line, fenced in _unfenced(lines):
@@ -87,9 +87,14 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
         bullet = _FILES_BULLET.match(stripped)
         if in_files and not bullet and re.match(r"[-*]\s", stripped) and not line[:1].isspace():
             raise BoardError(f"{plan_name}: Task {number}: Files line not understood: '{stripped}'"
-                             " (use - Create:, - Modify: or - Test:)")
+                             " (use - Create:, - Modify:, - Test: or - Unaffected:)")
         if in_files and line[:1].isspace() and not bullet:
             continue   # an indented continuation of a bullet
+        if in_files and bullet and bullet.group(1) == "Unaffected":
+            if not re.search(r"\([^)]+\)", bullet.group(2)):
+                raise BoardError(f"{plan_name}: Task {number}: Unaffected needs a reason in (...)")
+            task["unaffected"].extend(p for p in _paths(bullet.group(2)) if p not in task["unaffected"])
+            continue
         if in_files and bullet:
             for path in _paths(bullet.group(2)):
                 if path not in seen:
@@ -358,6 +363,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
     base_links = {("plan", plan_rel)} | ({("spec", spec)} if spec else set())
     record(feature, created, did | _sync_links(conn, feature, base_links, actor))
     result["feature"] = feature
+    result["repo"], result["tasks"] = repo, plan["tasks"]   # for the caller's files check; it removes them
 
     task_keys, wanted = {}, {}
     for task in plan["tasks"]:

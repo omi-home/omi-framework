@@ -1,4 +1,5 @@
 """Slot claims between processes: exclusive, stale locks reclaimed."""
+import dataclasses
 import tempfile
 import threading
 import unittest
@@ -39,27 +40,44 @@ class Slots(unittest.TestCase):
         self.assertEqual(sorted(taken), ["eng-1", "eng-2"])
         self.assertEqual(got.count(""), 6)
 
+    def test_gate_slots_capped_and_reviewers_follow_max_parallel(self):
+        sq = dataclasses.replace(self.sq, max_parallel=3, gate_slots=2)
+        keys = [self.item("gate") for _ in range(3)]
+        self.assertEqual([slots.claim(sq, self.board, "gate", k, wait=False) for k in keys], ["gate-1", "gate-2", ""])
+        keys = [self.item("review") for _ in range(3)]
+        self.assertEqual([slots.claim(sq, self.board, "rev", k, wait=False) for k in keys], ["rev-1", "rev-2", "rev-3"])
+        self.assertEqual(slots._names(dataclasses.replace(sq, gate_slots=5), "gate"), ["gate-1", "gate-2", "gate-3"])
+
+    def test_legacy_gate_lock_does_not_block(self):
+        lock = self.root / ".omi" / "squad" / "slots" / "gate.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text(self.item("gate"), encoding="utf-8")
+        self.assertEqual(slots.claim(self.sq, self.board, "gate", self.item("gate"), wait=False), "gate-1")
+
     def test_claim_reclaims_stale(self):
+        one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
         # Review Focus 1: a lock left by a crashed run (item no longer active) is taken over.
         stale = self.item("ready")
         lock = self.root / ".omi" / "squad" / "slots" / "rev-1.lock"
         lock.parent.mkdir(parents=True)
         lock.write_text(stale, encoding="utf-8")
         mine = self.item("review")
-        self.assertEqual(slots.claim(self.sq, self.board, "rev", mine, wait=False), "rev-1")
+        self.assertEqual(slots.claim(one, self.board, "rev", mine, wait=False), "rev-1")
         self.assertEqual(lock.read_text(encoding="utf-8"), mine)
 
     def test_active_lock_kept(self):
+        one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
         # Catches: a lock of an item still in an active stage being stolen.
         holder = self.item("gate")
-        self.assertEqual(slots.claim(self.sq, self.board, "gate", holder, wait=False), "gate")
-        self.assertEqual(slots.claim(self.sq, self.board, "gate", self.item("gate"), wait=False), "")
+        self.assertEqual(slots.claim(one, self.board, "gate", holder, wait=False), "gate-1")
+        self.assertEqual(slots.claim(one, self.board, "gate", self.item("gate"), wait=False), "")
 
     def test_waiting_holder_keeps_its_slot(self):
+        one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
         # Catches: the slot of an item waiting for main taken over as stale (its session is kept).
         holder = self.item("waiting")
-        self.assertEqual(slots.claim(self.sq, self.board, "rev", holder, wait=False), "rev-1")
-        self.assertEqual(slots.claim(self.sq, self.board, "rev", self.item("review"), wait=False), "")
+        self.assertEqual(slots.claim(one, self.board, "rev", holder, wait=False), "rev-1")
+        self.assertEqual(slots.claim(one, self.board, "rev", self.item("review"), wait=False), "")
 
     def test_release(self):
         key = self.item("running")

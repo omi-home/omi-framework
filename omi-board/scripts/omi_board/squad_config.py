@@ -12,9 +12,9 @@ from .store import BoardError, update_row
 KEEP = object()   # "leave this field as it is" for optional keyword arguments where None means "clear"
 
 DEFAULTS = {"runner": "docker", "base_branch": "develop", "max_parallel": 2, "max_attempts": 2, "quota_threshold": 90,
-            "account_pick": "priority"}
+            "account_pick": "priority", "gate_slots": 2}
 PICK_MODES = ("priority", "least_used", "round_robin")
-_INT_SETTINGS = {"max_parallel": (1, None), "max_attempts": (1, None), "quota_threshold": (1, 100)}
+_INT_SETTINGS = {"max_parallel": (1, None), "max_attempts": (1, None), "quota_threshold": (1, 100), "gate_slots": (1, 8)}
 DEFAULT_PROFILES = [
     {"name": "engineer", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
      "account": None, "level": "medium", "position": 1},

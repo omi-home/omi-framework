@@ -1,3 +1,21 @@
+## 0.6.0 (2026-12-10)
+
+### Features
+
+- init refuses a plan whose Files miss a test
+- reviewer slots follow max_parallel, gate slots follow gate_slots
+
+### Fixes
+
+- files-check src layouts, no board lock, per-repo findings
+- suite log per verify command
+- drop the test_release.py change, outside the task's Files (F-35)
+- log full_suite per owner so concurrent suites keep their own log (F-35)
+
+### Other
+
+- put back the per-owner full_suite log test (F-35)
+
 ## 0.5.0 (2026-12-10)
 
 ### Features
