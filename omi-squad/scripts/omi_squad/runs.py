@@ -20,7 +20,9 @@ from .hub import hub_path
 
 STATUSES = ("DONE", "BLOCKED", "NEEDS_DECISION")
 TEMPLATES = PLUGIN_DIR / "templates"
-EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None, "base_sha": None,
+# <role>_session_harness: the harness that keeps <role>_session (set and cleared with it; None = claudecode)
+EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None,
+               "engineer_session_harness": None, "reviewer_session_harness": None, "base_sha": None,
                "gated_sha": None, "reviewed_sha": None}
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")   # datetime.weekday() order
 REST_WITHOUT_RESET = timedelta(hours=1)   # a usage-limit text without a reset time
@@ -177,10 +179,10 @@ def _numbered_file(runs: Path, prefix: str, suffix: str) -> Path:
 
 
 def _resumable(answer: dict, model: str, old_model: str | None, old_harness: str | None) -> bool:
-    """A session goes on under a newly picked profile only on the same harness (None: a run file older than the
+    """A session goes on under a newly picked profile only on the same harness (None: a session older than the
     adapter split, Claude Code's) and model, through an account the harness can resume with; otherwise the step
     runs fresh."""
-    return ((old_model is None or old_model == model) and old_harness in (None, answer["harness"])
+    return ((old_model is None or old_model == model) and harness.adapter(old_harness).NAME == answer["harness"]
             and harness.adapter(answer["harness"]).can_resume(answer))
 
 
@@ -328,7 +330,8 @@ def resume(sq: Squad, board: Board, key: str, message_file: str, role: str = "en
     """Resume the role's session with a message file, on the role's last profile while it can run, else on a
     profile of the task's level; when the session is gone (none stored, the harness cannot find it, or the new
     profile cannot go on with it) run fresh on the task packet plus the message file."""
-    session = load_state(sq.root, key)[f"{role}_session"]
+    state = load_state(sq.root, key)
+    session = state[f"{role}_session"]
     last = last_run(sq, key, role) or {}
 
     def fresh(h, model: str, effort: str) -> list[str]:
@@ -340,7 +343,7 @@ def resume(sq: Squad, board: Board, key: str, message_file: str, role: str = "en
     return agent_run(sq, board, key, kind="eng" if role == "engineer" else "rev", role=role, fresh=fresh,
                      prefer=last.get("profile"), finish=role == "engineer",
                      session={"id": session, "message": message_file, "model": last.get("model"),
-                              "harness": last.get("harness")} if session else None) or collect(sq, board, key)
+                              "harness": state[f"{role}_session_harness"]} if session else None) or collect(sq, board, key)
 
 
 def _finish_row(board: Board, key: str, meta: dict, parsed: dict, outcome: str) -> None:
@@ -371,6 +374,7 @@ def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
         _finish_row(board, key, meta, parsed, "ok" if parsed["ok"] else "error")
         if parsed["session_id"]:
             state[f"{meta['role']}_session"] = parsed["session_id"]
+            state[f"{meta['role']}_session_harness"] = harness.adapter(meta.get("harness")).NAME
         state["recorded"].append(run_file.name)
     return {**parsed, "role": meta["role"]}
 

@@ -157,7 +157,7 @@ def review(sq: Squad, board: Board, key: str) -> Stop | None:
     if (folder / "review.md").exists():
         state["reviewed_sha"] = state["gated_sha"]
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
-        state["reviewed_sha"] = state["reviewer_session"] = None
+        state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
     runs.save_state(sq.root, key, state)
     return stop
 
@@ -182,11 +182,12 @@ def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str 
     findings or is missing. A session the picked profile cannot go on with, or one that is gone, runs fresh on
     `full` (the whole diff's request) when given. A resumed review tries the last reviewer's profile first."""
     last = (runs.last_run(sq, key, "reviewer") or {}) if session else {}
+    kept = runs.load_state(sq.root, key)["reviewer_session_harness"]
     outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", level=level, finish=False,
                              prefer=last.get("profile"),
                              fresh=lambda h, model, effort: h.build_cmd(full or request, "reviewer", model, effort),
                              session={"id": session, "message": request, "model": last.get("model"),
-                                      "harness": last.get("harness")} if session
+                                      "harness": kept} if session
                              else None) or runs.collect(sq, board, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
@@ -244,8 +245,8 @@ def _cleanup(sq: Squad, board: Board, key: str) -> None:
     """After a merge: sessions' transcripts, the task's containers and work volume, the run's temporary files."""
     state = runs.load_state(sq.root, key)
     for role, home in (("engineer", "eng"), ("reviewer", "rev")):
-        if state[f"{role}_session"]:   # the session is the role's last run's: its harness keeps the transcript
-            h = harness.adapter((runs.last_run(sq, key, role) or {}).get("harness"))
+        if state[f"{role}_session"]:   # the session's harness keeps its transcript
+            h = harness.adapter(state[f"{role}_session_harness"])
             docker.on_home(sq, home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
     docker.remove_group(sq, key)
     for path in packet.runs_dir(sq.root, key).iterdir():

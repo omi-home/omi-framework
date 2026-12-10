@@ -1,4 +1,5 @@
 """dispatch, resume and collect against the fake Docker: real git jobs, scripted agent, real board."""
+import contextlib
 import json
 import tempfile
 import types
@@ -11,7 +12,7 @@ from test_harness import STREAM_LIMIT
 from helpers import git
 import harness
 from harness import claudecode
-from omi_squad import config, docker, runs
+from omi_squad import config, docker, pipeline, runs
 from omi_squad.config import InfraError, SquadError
 
 
@@ -373,8 +374,10 @@ class Runs(unittest.TestCase):
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
 
-    def other_harness(self):
-        """A second adapter "other" (Claude Code's behaviour, its own fresh argv marker) and every pick on it."""
+    def other_harness(self, stack=None):
+        """A second adapter "other" (Claude Code's behaviour, its own fresh argv marker), registered until the test
+        ends, and every pick on it until `stack` closes when given, else until the test ends."""
+        enter = stack.enter_context if stack else self.enterContext
         other = types.SimpleNamespace(**{k: getattr(claudecode, k) for k in dir(claudecode) if not k.startswith("_")})
         other.NAME = "other"
         other.build_cmd = lambda packet, role, model, effort: [*claudecode.build_cmd(packet, role, model, effort),
@@ -384,8 +387,7 @@ class Runs(unittest.TestCase):
         self.enterContext(mock.patch.dict(harness.ADAPTERS, {"other": other}))
         for name in ("pick", "pick_for"):
             real = getattr(self.board, name)
-            self.enterContext(mock.patch.object(self.board, name,
-                                                lambda *a, real=real: {**real(*a), "harness": "other"}))
+            enter(mock.patch.object(self.board, name, lambda *a, real=real: {**real(*a), "harness": "other"}))
         return other
 
     def test_resume_not_across_harnesses(self):
@@ -402,6 +404,44 @@ class Runs(unittest.TestCase):
         self.assertIn("/runs/OMI-2/fix-1.md", " ".join(argv))
         other.resume_cmd.assert_not_called()
         self.assertEqual(runs.last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
+
+    def test_old_session_without_harness_not_resumed_on_other_harness(self):
+        # Catches: a session from a run file older than the adapter split (no harness: Claude Code's) resumed by
+        # another harness.
+        folder = self.fake.runs("OMI-2")
+        folder.mkdir(parents=True, exist_ok=True)
+        meta = {"profile": "engineer", "model": "sonnet", "effort": "medium", "slot": "engineer", "role": "engineer"}
+        from fake_squad import result_json
+        (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
+        runs.collect(self.sq, self.board, "OMI-2")
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
+        other = self.other_harness()
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="o-1")
+        self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "ok")
+        self.assertNotIn("--resume", self.fake.harness_argvs()[-1])
+        self.assertIn("--other", self.fake.harness_argvs()[-1])
+        other.resume_cmd.assert_not_called()
+
+    def test_session_harness_kept_with_the_session(self):
+        # Catches: a later run on another harness that left no session (the stored one stays Claude Code's) making
+        # the resume check and the transcript cleanup use that other harness.
+        self.dispatch()
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertEqual((state["engineer_session"], state["engineer_session_harness"]), ("s-1", "claudecode"))
+        with contextlib.ExitStack() as stack:
+            self.other_harness(stack)
+            self.fake.agent = lambda slot, argv, cwd: ""   # fails before any session exists
+            self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "infra")
+        self.assertEqual(runs.last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertEqual((state["engineer_session"], state["engineer_session_harness"]), ("s-1", "claudecode"))
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
+        self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-2.md").kind, "ok")
+        self.assertIn("--resume", self.fake.harness_argvs()[-1])   # the Claude Code session goes on
+        with mock.patch.object(docker, "on_home") as on_home:
+            pipeline._cleanup(self.sq, self.board, "OMI-2")
+        self.assertEqual(on_home.call_args.args[-1], "claudecode")
+        self.assertEqual(on_home.call_args.args[2][-1], f"rm -f {claudecode.transcript_glob('s-1')}")
 
     def test_record_old_run_without_harness(self):
         # Catches: a run file written before the adapter split (meta without harness) failing collect.
