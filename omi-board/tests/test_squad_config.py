@@ -88,7 +88,7 @@ class SquadConfig(unittest.TestCase):
             self.assertNotIn(SECRET, text); self.assertNotIn("sk-xyz98765", text)
         shown = sc.show(self.conn, NOW)["accounts"][0]
         self.assertEqual((shown["secret_hint"], shown["has_secret"]), ("…8765", True))
-        self.assertEqual(shown["models"], list(sc.SUBSCRIPTION_MODELS))
+        self.assertEqual(shown["models"], ["sonnet", "opus", "haiku"])
         self.assertEqual(shown["priority"], 1)
         self.assertIn(("secret", None, "changed"),
                       [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
@@ -152,7 +152,7 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["fast_model"], "claude-haiku-4-5")
         self.do(sc.set_models, "A", "t", remove=["claude-haiku-4-5"])
         shown = sc.show(self.conn, NOW)["accounts"][0]
-        self.assertEqual((shown["fast_model"], shown["models"]), (None, list(sc.SUBSCRIPTION_MODELS)))
+        self.assertEqual((shown["fast_model"], shown["models"]), (None, ["sonnet", "opus", "haiku"]))
 
     def test_remove_pinned_account_refused(self):
         self.sub("A")

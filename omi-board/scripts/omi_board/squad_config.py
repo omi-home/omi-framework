@@ -5,7 +5,7 @@ store.transaction(), so the change and its history commit together. A secret is 
 """
 from datetime import datetime, timezone
 
-from . import quota, secret_box
+from . import harnesses, providers, quota, secret_box
 from .items import LEVELS
 from .store import BoardError, update_row
 
@@ -27,11 +27,8 @@ DEFAULT_PROFILES = [
     {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
      "account": None, "level": "low", "position": 1},
 ]
-SUBSCRIPTION_MODELS = ("sonnet", "opus", "haiku")
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
 AUTH_HEADERS = ("bearer", "x-api-key")
-# What each harness can run on: "subscription" or an api account's protocol. Phases 2-3 add harnesses here.
-HARNESS_PROTOCOLS = {"claudecode": {"subscription", "anthropic-messages"}}
 KINDS = ("subscription", "api")
 ROLES = ("engineer", "reviewer")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -191,7 +188,7 @@ def add_account(conn, name: str, kind: str, actor: str, protocol=None, auth_head
         " price_input, price_output, price_cache_read, price_cache_write) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (name, kind, protocol, auth_header, base_url, *_secret_fields(secret).values(),
          None if last is None else last + 1, *(prices.get(p) for p in _PRICES)))
-    for model in _clean_models(SUBSCRIPTION_MODELS if models is None and kind == "subscription" else models or ()):
+    for model in _clean_models(harnesses.HARNESSES["claudecode"].MODELS["claude-subscription"] if models is None and kind == "subscription" else models or ()):
         conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (cur.lastrowid, model))
     _log(conn, actor, "account", name, "account", None, kind)
     if secret is not None:
@@ -418,7 +415,7 @@ def _place(conn, name: str, role: str, level: str, position: int) -> int:
 
 
 def _usable_by(account, harness: str) -> bool:
-    return (account["kind"] if account["kind"] == "subscription" else account["protocol"]) in HARNESS_PROTOCOLS[harness]
+    return providers.provider_of(account) in harnesses.HARNESSES[harness].ACCOUNTS
 
 
 def _check_profile(conn, p: dict) -> None:
@@ -430,8 +427,8 @@ def _check_profile(conn, p: dict) -> None:
         raise BoardError(f"profile {name}: level '{p['level']}' must be low, medium or high")
     if p["effort"] not in EFFORTS:
         raise BoardError(f"profile {name}: effort '{p['effort']}' must be one of {', '.join(EFFORTS)}")
-    if p["harness"] not in HARNESS_PROTOCOLS:
-        raise BoardError(f"profile {name}: unknown harness '{p['harness']}': use {', '.join(HARNESS_PROTOCOLS)}")
+    if p["harness"] not in harnesses.HARNESSES:
+        raise BoardError(f"profile {name}: unknown harness '{p['harness']}': use {', '.join(harnesses.HARNESSES)}")
     if not (p["model"] or "").strip():
         raise BoardError(f"profile {name}: model cannot be empty")
     if p["account"] is not None:

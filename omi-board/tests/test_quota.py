@@ -11,6 +11,8 @@ from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
 from omi_board import agent_runs, items, quota
+from omi_board.harnesses import claudecode
+from omi_board.providers import claude_subscription
 from omi_board import squad_config as sc
 from omi_board.store import BoardError, open_board, transaction
 
@@ -60,7 +62,7 @@ class _Response(io.BytesIO):
 class FakeHttp:
     """An opener answering the usage and messages URLs from factories; keeps every request and answer."""
     def __init__(self, usage, messages):
-        self.routes = {quota.USAGE_URL: usage, quota.MESSAGES_URL: messages}
+        self.routes = {claude_subscription.USAGE_URL: usage, claude_subscription.MESSAGES_URL: messages}
         self.calls, self.answers = [], []
 
     def __call__(self, req, timeout):
@@ -95,7 +97,7 @@ class Quota(unittest.TestCase):
 
     def test_parse_fixture_line(self):
         # Catches: a percent read as a fraction, epoch resets left as numbers, a window dropped.
-        self.assertEqual(quota.parse_event(EVENT), [
+        self.assertEqual(claudecode.parse_quota_event(EVENT), [
             {"window": "five_hour", "utilization": 0.2, "resets_at": FIVE_RESET, "status": "allowed"},
             {"window": "seven_day", "utilization": 0.7, "resets_at": SEVEN_RESET, "status": "allowed"}])
 
@@ -103,7 +105,7 @@ class Quota(unittest.TestCase):
         # Catches: an event without unifiedWindows ignored, so a hit limit is never seen.
         line = json.dumps({"type": "rate_limit_event", "rate_limit_info": {
             "status": "rate_limited", "resetsAt": 1796648400, "rateLimitType": "five_hour"}})
-        self.assertEqual(quota.parse_event(line), [
+        self.assertEqual(claudecode.parse_quota_event(line), [
             {"window": "five_hour", "utilization": 1.0, "resets_at": FIVE_RESET, "status": "rate_limited"}])
 
     def test_parse_garbage_is_empty(self):
@@ -112,7 +114,7 @@ class Quota(unittest.TestCase):
                      '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":3}}}',
                      '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":'
                      '{"utilization":"x","resetsAt":1e300,"status":"allowed"}}}}'):
-            self.assertEqual(quota.parse_event(line), [], line)
+            self.assertEqual(claudecode.parse_quota_event(line), [], line)
 
     def test_record_rate_limited_rests_account(self):
         # Catches: a hit limit recorded but the account left ready, or rested until the wrong window's reset.
@@ -198,7 +200,7 @@ class Quota(unittest.TestCase):
 
     def test_probe_429_stores_retry_then_reads_messages_headers(self):
         # Catches: the usage endpoint hammered despite Retry-After, a wrong messages request, or the headers misread.
-        http = FakeHttp(usage=lambda: _http_error(quota.USAGE_URL, 429, {"Retry-After": "3600"}),
+        http = FakeHttp(usage=lambda: _http_error(claude_subscription.USAGE_URL, 429, {"Retry-After": "3600"}),
                         messages=lambda: _Response(200, MESSAGES_HEADERS))
         result = quota.probe(self.conn, self.root, "A", "t", NOW, opener=http)
         (url, headers, timeout, _, _), (murl, mheaders, mtimeout, method, body) = http.calls
@@ -211,9 +213,9 @@ class Quota(unittest.TestCase):
         self.assertEqual(mheaders["Authorization"], f"Bearer {SECRET}")
         self.assertEqual(mheaders["Anthropic-version"], "2023-06-01")
         self.assertEqual(mheaders["Anthropic-beta"], "oauth-2025-04-20")
-        self.assertEqual(json.loads(body), {"model": "claude-haiku-4-5-20251001", "max_tokens": 1,
+        self.assertEqual(json.loads(body), {"model": "claude-haiku-4-5-20251001", "max_tokens": 0,
                                             "messages": [{"role": "user", "content": "ok"}]})
-        self.assertEqual(result["source"], "messages")
+        self.assertEqual(result["source"], "read")
         self.assertEqual(result["limited"], False)
         self.assertEqual(result["usage"]["five_hour"]["utilization"], 0.02)
         self.assertEqual(result["usage"]["five_hour"]["resets_at"], FIVE_RESET)
@@ -223,14 +225,14 @@ class Quota(unittest.TestCase):
         self.assertTrue(all(r.closed for r in http.answers))   # every response and HTTPError closed
 
         quota.probe(self.conn, self.root, "A", "t", "2026-12-07T10:30:00Z", opener=http)
-        self.assertEqual([c[0] for c in http.calls[2:]], [quota.MESSAGES_URL])   # inside the hour: no usage call
+        self.assertEqual([c[0] for c in http.calls[2:]], [claude_subscription.MESSAGES_URL])   # inside the hour: no usage call
 
     def test_probe_429_messages_rests_account(self):
         # Catches: a 429 answer treated as an error, so its rejected window never rests the account.
         headers = {**MESSAGES_HEADERS, "anthropic-ratelimit-unified-5h-status": "rejected",
                    "anthropic-ratelimit-unified-5h-utilization": "1.0"}
         http = FakeHttp(usage=lambda: _Response(500, {}),
-                        messages=lambda: _http_error(quota.MESSAGES_URL, 429, headers))
+                        messages=lambda: _http_error(claude_subscription.MESSAGES_URL, 429, headers))
         result = quota.probe(self.conn, self.root, "A", "t", NOW, opener=http)
         self.assertEqual((result["limited"], result["resets_at"]), (True, FIVE_RESET))
         self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["resting_until"], FIVE_RESET)
@@ -239,7 +241,7 @@ class Quota(unittest.TestCase):
     def test_probe_errors(self):
         # Catches: an answer without rate-limit headers or a network failure passing silently.
         http = FakeHttp(usage=lambda: urllib.error.URLError("offline"),
-                        messages=lambda: _http_error(quota.MESSAGES_URL, 401, {}))
+                        messages=lambda: _http_error(claude_subscription.MESSAGES_URL, 401, {}))
         with self.assertRaisesRegex(BoardError, r"no rate-limit headers in the probe answer \(HTTP 401\)"):
             quota.probe(self.conn, self.root, "A", "t", NOW, opener=http)
         http = FakeHttp(usage=lambda: urllib.error.URLError("offline"),
@@ -279,11 +281,11 @@ class QuotaCli(unittest.TestCase):
         self.assertIn("--event", err)
 
     def test_probe_command(self):
-        http = FakeHttp(usage=lambda: _http_error(quota.USAGE_URL, 429, {"Retry-After": "60"}),
+        http = FakeHttp(usage=lambda: _http_error(claude_subscription.USAGE_URL, 429, {"Retry-After": "60"}),
                         messages=lambda: _Response(200, MESSAGES_HEADERS))
         with mock.patch.object(quota.urllib.request, "urlopen", http):
             data = run_cli_json(self.root, "squad-config", "account", "probe", "A")
-        self.assertEqual(data["source"], "messages")
+        self.assertEqual(data["source"], "read")
         self.assertIn("five_hour", data["usage"])
 
 if __name__ == "__main__":

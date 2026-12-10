@@ -453,7 +453,8 @@ def _cmd_sc_account_rest(args, conn, root):
 def _cmd_sc_account_usage(args, conn, root):
     if args.event != "-":
         raise BoardError("--event takes only '-' (read the stream-json lines from stdin)")
-    data = quota.record(conn, args.name, sys.stdin.read(), args.actor, _now())
+    data = quota.record(conn, args.name, sys.stdin.read(), args.actor, _now(),
+                        harness=args.harness)
     return data, f"{args.name}: " + (f"limited until {data['resets_at']}" if data["limited"] else "not limited")
 
 
@@ -565,7 +566,7 @@ def _cmd_sc_import_setting(args, conn, root):
             sc.add_profile(conn, name, fields.pop("role"), fields.pop("model"), fields.pop("effort"), args.actor,
                            **fields)
     # Models the file's profiles use join the defaults, so every imported (unpinned) profile stays valid.
-    models = list(sc.SUBSCRIPTION_MODELS)
+    models = list(sc.harnesses.HARNESSES["claudecode"].MODELS["claude-subscription"])
     models += [m for m in dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()) if m not in models]
     account = sc.add_account(conn, "default", "subscription", args.actor,
                              secret=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), models=models)
@@ -755,8 +756,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name"); p.add_argument("--until", required=True); p.add_argument("--error", required=True)
     p = leaf(asub, "usage", _cmd_sc_account_usage, "record the rate_limit_event lines of a run (stdin)")
     p.add_argument("name"); p.add_argument("--event", required=True, help="only '-': stream-json lines on stdin")
+    p.add_argument("--harness", default="claudecode", help="the harness whose event lines these are")
     leaf(asub, "probe", _cmd_sc_account_probe,
-         "refresh a subscription's quota (usage endpoint, else a 1-token messages call)").add_argument("name")
+         "refresh a subscription's quota (usage endpoint, else a tiny messages call)").add_argument("name")
     p = leaf(asub, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
     p.add_argument("name")
     p.add_argument("--add", action="append", default=[]); p.add_argument("--remove", action="append", default=[])
