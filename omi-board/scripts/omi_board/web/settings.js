@@ -58,7 +58,7 @@ export function groupProfiles(profiles) {
     const ps = profiles.filter((p) => p.level === level)
       .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.position - b.position);
     const needed = level === "low" ? ["engineer"] : ROLES;
-    return { level, profiles: ps, missing: needed.filter((r) => !ps.some((p) => p.role === r)) };
+    return { level, profiles: ps, missing: needed.filter((r) => !ps.some((p) => p.role === r && p.enabled !== false)) };
   });
 }
 // The warning under a level's heading, "" when every role the level needs is there.
@@ -67,11 +67,12 @@ export function groupWarning({ level, missing }) {
   const why = missing.includes("engineer") ? `plans with ${level} tasks will not start` : `${level}-risk tasks cannot be reviewed`;
   return `no ${missing.join(" or ")}: ${why}`;
 }
-// Three columns low, medium, high: `on` by position, `off` holds profiles pinned to a disabled account.
+// Three columns low, medium, high: `on` by position, `off` holds profiles turned off or pinned to a disabled account.
+const isOff = (p, accounts) => p.enabled === false || pinState(p, accounts) === "off";
 export function profileColumns(profiles, accounts) {
   return ["low", "medium", "high"].map((level) => {
     const ps = profiles.filter((p) => p.level === level).sort((a, b) => a.position - b.position);
-    return { level, on: ps.filter((p) => pinState(p, accounts) !== "off"), off: ps.filter((p) => pinState(p, accounts) === "off") };
+    return { level, on: ps.filter((p) => !isOff(p, accounts)), off: ps.filter((p) => isOff(p, accounts)) };
   });
 }
 export const levelBadge = (level) => `<span class="badge${level === "low" ? "" : ` ${level}`}">${level}</span>`;
@@ -374,16 +375,17 @@ function profileCard(p, same, accounts, off) {
     { label: p.model, tone: "muted" }, { label: h && !h.efforts.length ? "effort —" : `effort ${p.effort}`, tone: "muted" },
     p.account ? { label: p.account, tone: "accent" } : { label: "any subscription", tone: "warn" },
     { label: costLabel(p, accounts), tone: "muted" },
-    ...(off ? [{ label: "account off", tone: "bad", dot: true }] : [])];
+    ...(off ? [p.enabled === false ? { label: "off", tone: "muted", dot: true } : { label: "account off", tone: "bad", dot: true }] : [])];
   const move = off ? "" : `<button class="icon-btn" aria-label="Move ${n} up" data-pmv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-pmv="${n}" data-d="1" ${i === same.length - 1 ? "disabled" : ""}>${ICON.down}</button>`;
   return `<article class="card ${off ? "off" : ""} ${flashName === p.name ? "flash" : ""}"><div class="top"><span class="pos">${off ? "–" : i + 1}</span><div class="title"><b>${n}</b></div>
-    <div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="profile" data-name="${n}">${ICON.del}</button></div></div>${chipRow(chips)}</article>`;
+    <div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="profile" data-name="${n}">${ICON.del}</button></div></div>${chipRow(chips)}
+    <div class="foot"><span class="sp">Use <label class="sw" title="${p.enabled === false ? "Off: the squad never picks it" : "On: the squad may pick it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-pen="${n}" ${p.enabled === false ? "" : "checked"}><span class="k"></span></label></span></div></article>`;
 }
 function profilesBoard(data) {
   const groups = groupProfiles(data.profiles);
   return `<div class="levels">${profileColumns(data.profiles, data.accounts).map(({ level, on, off }) => {
     const group = groups.find((g) => g.level === level), warn = groupWarning(group);
-    const same = (p) => group.profiles.filter((x) => x.role === p.role && pinState(x, data.accounts) !== "off");
+    const same = (p) => group.profiles.filter((x) => x.role === p.role && !isOff(x, data.accounts));
     const cards = on.map((p) => profileCard(p, same(p), data.accounts, false)).join("")
       + (off.length ? `<div class="divider">off: account disabled</div>${off.map((p) => profileCard(p, [], data.accounts, true)).join("")}` : "");
     return `<section class="pcol" aria-label="${level} profiles"><header>${levelBadge(level)}<span class="sp"><button class="btn sm" data-addp="${level}" aria-label="Add ${level} profile">${ICON.plus}Add</button></span></header>
@@ -639,6 +641,10 @@ async function onChange(e) {
       flashName = a.name; draw();
       if (last) toast("Turned off the last usable subscription: unpinned runs stop with quota", true);
       else toast(t.checked ? `${a.name} on` : `${a.name} off: the squad skips it`);
+    } else if (t?.dataset?.pen) {
+      await write("PUT", `/api/settings/profile/${enc(t.dataset.pen)}`, { enabled: t.checked });
+      flashName = t.dataset.pen; draw();
+      toast(t.checked ? `${t.dataset.pen} on` : `${t.dataset.pen} off: the squad skips it`);
     } else if (t.id === "w-pre") { wiz.name = $("#w-name").value; wizPickPreset(t.value); $("#w-url").value = wiz.url; }
     else if (t.id === "a-proto") syncAccountForm();
     else if (t.id === "p-acc") fillModels();

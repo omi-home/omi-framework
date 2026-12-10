@@ -33,6 +33,34 @@ class SquadConfig(unittest.TestCase):
     def sub(self, name, **kwargs):
         return self.do(sc.add_account, name, "subscription", "t", secret=f"tok-{name}-0000", **kwargs)
 
+    def two_medium(self):
+        self.sub("s")
+        self.do(sc.add_profile, "engineer2", "engineer", "sonnet", "medium", "t", level="medium")
+
+    def test_pick_skips_profile_that_is_off(self):
+        self.two_medium()
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW)["profile"], "engineer")
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW)["profile"], "engineer2")
+
+    def test_pick_forced_off_profile_refused(self):
+        self.sub("s")
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "profile engineer is off"):
+            sc.pick(self.conn, "engineer", NOW)
+
+    def test_last_profile_may_be_turned_off(self):
+        self.sub("s")
+        shown = self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        self.assertFalse(shown["enabled"])
+        with self.assertRaisesRegex(BoardError, "no engineer profile of level medium can run"):
+            sc.pick_for(self.conn, "engineer", "medium", NOW)
+
+    def test_profile_off_logged(self):
+        self.do(sc.edit_profile, "engineer", "t", enabled=False)
+        self.assertIn(("enabled", "True", "False"), [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
+        self.assertTrue(all(p["enabled"] for p in sc.show(self.conn, NOW)["profiles"] if p["name"] != "engineer"))
+
     def test_fresh_show_is_defaults(self):
         shown = sc.show(self.conn, NOW)
         self.assertEqual(shown["settings"], sc.DEFAULTS)

@@ -28,6 +28,8 @@ DEFAULT_PROFILES = [
     {"name": "engineer-low", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "low",
      "account": None, "level": "low", "position": 1},
 ]
+for _p in DEFAULT_PROFILES:
+    _p["enabled"] = True
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
 AUTH_HEADERS = ("bearer", "x-api-key")
 KINDS = ("subscription", "api")
@@ -348,7 +350,7 @@ def set_models(conn, name: str, actor: str, add=(), remove=(), fast=KEEP) -> dic
 
 # --- profiles ---------------------------------------------------------------------------------------------------
 
-_PROFILE_KEYS = ("name", "role", "harness", "model", "effort", "account", "level", "position")
+_PROFILE_KEYS = ("name", "role", "harness", "model", "effort", "account", "level", "position", "enabled")
 
 
 def _profile_order(p) -> tuple:
@@ -360,6 +362,8 @@ def _profiles(conn) -> list[dict]:
     rows = conn.execute("SELECT p.*, a.name AS account FROM profiles p LEFT JOIN accounts a ON a.id = p.account_id"
                         " ORDER BY p.id").fetchall()
     profiles = [dict(p) for p in DEFAULT_PROFILES] if not rows else [{k: r[k] for k in _PROFILE_KEYS} for r in rows]
+    for p in profiles:
+        p["enabled"] = bool(p["enabled"])
     return sorted(profiles, key=_profile_order)
 
 
@@ -489,7 +493,7 @@ def add_profile(conn, name: str, role: str, model: str, effort: str, actor: str,
 
 
 def edit_profile(conn, name: str, actor: str, **fields) -> dict:
-    allowed = {"role", "harness", "model", "effort", "account", "rename", "level"}
+    allowed = {"role", "harness", "model", "effort", "account", "rename", "level", "enabled"}
     unknown = set(fields) - allowed
     if unknown:
         raise BoardError(f"cannot edit profile field {', '.join(sorted(unknown))}")
@@ -502,6 +506,8 @@ def edit_profile(conn, name: str, actor: str, **fields) -> dict:
             new[key] = (fields[key] or "").strip()
     if "account" in fields:
         new["account"] = _blank(fields["account"])
+    if "enabled" in fields:
+        new["enabled"] = bool(fields["enabled"])
     if fields.get("rename") is not None and fields["rename"].strip() != name:
         new["name"] = fields["rename"].strip()
         if not new["name"]:
@@ -510,6 +516,8 @@ def edit_profile(conn, name: str, actor: str, **fields) -> dict:
             raise BoardError(f"profile '{new['name']}' already exists")
     _check_profile(conn, new)
     changes = {k: new[k] for k in ("role", "harness", "model", "effort", "level") if new[k] != old[k]}
+    if new["enabled"] != old["enabled"]:
+        changes["enabled"] = int(new["enabled"])
     if new["account"] != old["account"]:
         changes["account_id"] = _account(conn, new["account"])["id"] if new["account"] else None
     if new["name"] != name:
@@ -520,7 +528,7 @@ def edit_profile(conn, name: str, actor: str, **fields) -> dict:
         position = _default_position(conn, new["role"], new["level"], new["account"], without=new["name"])
         _place(conn, new["name"], new["role"], new["level"], position)
     new = _profile(conn, new["name"])
-    for key in ("role", "harness", "model", "effort", "account", "level", "position", "name"):
+    for key in ("role", "harness", "model", "effort", "account", "level", "position", "enabled", "name"):
         _log(conn, actor, "profile", name, key, old[key], new[key])
     _check_profiles(conn)
     return new
@@ -610,6 +618,8 @@ def pick(conn, profile: str, now: str, threshold_usage: dict[str, float] | None 
     p = next((p for p in _profiles(conn) if p["name"] == profile), None)
     if p is None:
         raise BoardError(f"unknown profile '{profile}'")
+    if not p["enabled"]:
+        raise BoardError(f"profile {profile} is off")
     now = utc_stamp(now)
     if p["account"] is not None:
         account = _account(conn, p["account"])
@@ -644,7 +654,7 @@ def pick_for(conn, role: str, level: str, now: str, threshold_usage: dict[str, f
     now = utc_stamp(now)
     subscriptions = _ready_subscriptions(conn, now)
     runnable, why = [], []   # (profile, accounts it can run on, in order)
-    for p in (p for p in _profiles(conn) if (p["role"], p["level"]) == (role, level)):
+    for p in (p for p in _profiles(conn) if (p["role"], p["level"]) == (role, level) and p["enabled"]):
         if p["account"] is None:
             accounts, reason = subscriptions, "no subscription ready"
         else:

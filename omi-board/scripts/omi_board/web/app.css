@@ -639,7 +639,7 @@ dialog .err { color: var(--st-blocked); font-size: 12.5px; margin: 0; }
 .set-wrap .logo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 14px; flex: none;
   background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--c); }
 .set-wrap .card .title { min-width: 0; flex: 1; }
-.set-wrap .card .title b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-wrap .card .title b { display: block; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
 .set-wrap .card .title small { display: block; color: var(--text-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .set-wrap .card .acts { display: flex; gap: 2px; margin: -4px -6px 0 0; }
 .set-wrap .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }

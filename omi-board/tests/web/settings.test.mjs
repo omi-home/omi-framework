@@ -258,6 +258,17 @@ test("profileColumns: low, medium, high; a profile on a disabled account goes to
   assert.deepEqual(cols[2].on.map((p) => p.name), ["h1"]);
 });
 
+test("profileColumns: a disabled profile goes to off though its account is on", () => {
+  const cols = profileColumns([prof({ name: "a", account: "sub-main", enabled: false }), prof({ name: "b", enabled: true })], [sub("sub-main")]);
+  assert.deepEqual(cols[1].off.map((p) => p.name), ["a"]);
+  assert.deepEqual(cols[1].on.map((p) => p.name), ["b"]);
+});
+
+test("groupWarning: a level whose only reviewer is off is missing a reviewer", () => {
+  const g = groupProfiles([prof({ name: "e", level: "high" }), prof({ name: "r", role: "reviewer", level: "high", enabled: false })]);
+  assert.equal(groupWarning(g[0]), "no reviewer: high-risk tasks cannot be reviewed");
+});
+
 test("levelBadge: plain badge for low, level class for medium and high", () => {
   assert.match(levelBadge("low"), /class="badge">low</);
   assert.match(levelBadge("medium"), /class="badge medium">medium</);

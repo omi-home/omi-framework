@@ -259,6 +259,21 @@ class Store(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_profiles_enabled_column(self):
+        # Catches: a board from before profiles.enabled opening without the column, or with a profile left off.
+        root = make_root(self.tmp)
+        conn = open_board(root)
+        conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position) VALUES ('a','engineer','claudecode','m','low','low',1)")
+        conn.execute("ALTER TABLE profiles DROP COLUMN enabled")
+        conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT name, enabled FROM profiles")], [("a", 1)])
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE profiles SET enabled=2")
+        finally:
+            conn.close()
+
     def test_migration_8_keeps_squad_settings(self):
         # Catches: the squad_settings rebuild for quota_refresh_minutes losing a stored setting.
         root = make_root(self.tmp)

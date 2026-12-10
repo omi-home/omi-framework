@@ -380,7 +380,7 @@ def _account_line(a):
 
 def _profile_line(p):
     return (f"{p['name']}  {p['role']}  {p['level']} #{p['position']}  {p['harness']}  {p['model']}  {p['effort']}  "
-            f"account {p['account'] or '-'}")
+            f"account {p['account'] or '-'}" + ("" if p["enabled"] else "  off"))
 
 
 def _account_out(a):
@@ -495,6 +495,8 @@ def _cmd_sc_profile_edit(args, conn, root):
         fields["account"] = _nullable(fields["account"])   # `--account none` unpins, like --no-account
     if args.no_account:
         fields["account"] = None
+    if args.disable or args.enable:
+        fields["enabled"] = args.enable
     p = sc.edit_profile(conn, args.name, args.actor, **fields)
     return p, _profile_line(p)
 
@@ -783,6 +785,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = leaf(psub, "edit", _cmd_sc_profile_edit, "change a profile")
     profile_fields(p, edit=True)
     p.add_argument("--rename")
+    onoff = p.add_mutually_exclusive_group()
+    onoff.add_argument("--disable", action="store_true", help="turn the profile off: runs never pick it")
+    onoff.add_argument("--enable", action="store_true", help="turn the profile back on")
     leaf(psub, "remove", _cmd_sc_profile_remove, "remove a profile").add_argument("name")
     p = leaf(psub, "move", _cmd_sc_profile_move, "set a profile's position inside its role + level (1 = tried first)")
     p.add_argument("name"); p.add_argument("position")

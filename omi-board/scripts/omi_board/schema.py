@@ -305,6 +305,7 @@ CREATE TABLE profiles (
     account_id INTEGER REFERENCES accounts(id),
     level TEXT NOT NULL CHECK (level IN ('low','medium','high')),
     position INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
     {_STAMPS}
 );
 CREATE INDEX profiles_account_id ON profiles(account_id);
@@ -376,6 +377,8 @@ _LATE_COLUMNS = [
     # Where a quota sample came from: a run's event (every sample before this column), a read, the usage endpoint.
     (4, "account_usage_samples", "source", "TEXT NOT NULL DEFAULT 'run' CHECK (source IN ('run','read','endpoint'))",
      None),
+    # A profile turned off keeps its place but is never picked.
+    (4, "profiles", "enabled", "INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1))", None),
 ]
 
 
