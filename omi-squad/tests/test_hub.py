@@ -293,8 +293,7 @@ class InitFilesCheck(unittest.TestCase):
     def write_plan(self, extra):
         self.plan.write_text(self.PLAN.format(extra=extra), encoding="utf-8")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
-        # approve against an empty repo: this class tests init's own per-task check, not doc approve's
-        self.board.call("doc", "approve", "docs/plans/p.md", "--repo", "sandbox/web")
+        self.board.call("doc", "approve", "docs/plans/p.md")
 
     def test_init_refuses_missing_tests_in_files(self):
         with self.assertRaises(SquadError) as ctx:
@@ -314,8 +313,7 @@ class InitFilesCheck(unittest.TestCase):
             "- Modify: `omi-board/scripts/omi_board/other.py`\n", encoding="utf-8")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("edit", "OMI-3", "--repo", "sandbox/web")
-        # approve against an empty repo: this test checks init's repo filtering, not doc approve's
-        self.board.call("doc", "approve", "docs/plans/p.md", "--repo", "sandbox/empty")
+        self.board.call("doc", "approve", "docs/plans/p.md")
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
         # test_y.py (repo web) uses Task 1's module, but Task 1 is in repo api: not reported
