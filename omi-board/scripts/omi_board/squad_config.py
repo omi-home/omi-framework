@@ -654,8 +654,10 @@ def pick_for(conn, role: str, level: str, now: str, threshold_usage: dict[str, f
     now = utc_stamp(now)
     subscriptions = _ready_subscriptions(conn, now)
     runnable, why = [], []   # (profile, accounts it can run on, in order)
-    for p in (p for p in _profiles(conn) if (p["role"], p["level"]) == (role, level) and p["enabled"]):
-        if p["account"] is None:
+    for p in (p for p in _profiles(conn) if (p["role"], p["level"]) == (role, level)):
+        if not p["enabled"]:
+            accounts, reason = [], "off"
+        elif p["account"] is None:
             accounts, reason = subscriptions, "no subscription ready"
         else:
             account = _account(conn, p["account"])

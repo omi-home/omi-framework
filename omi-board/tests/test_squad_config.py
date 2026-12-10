@@ -56,6 +56,16 @@ class SquadConfig(unittest.TestCase):
         with self.assertRaisesRegex(BoardError, "no engineer profile of level medium can run"):
             sc.pick_for(self.conn, "engineer", "medium", NOW)
 
+    def test_all_profiles_of_a_level_off_named_in_error(self):
+        self.sub("s")
+        self.do(sc.add_profile, "reviewer2", "reviewer", "opus", "high", "t", level="high")
+        for name in ("reviewer", "reviewer2"):
+            self.do(sc.edit_profile, name, "t", enabled=False)
+        with self.assertRaises(BoardError) as cm:
+            sc.pick_for(self.conn, "reviewer", "high", NOW)
+        for name in ("reviewer", "reviewer2"):
+            self.assertIn(f"; {name}: off", str(cm.exception))
+
     def test_profile_off_logged(self):
         self.do(sc.edit_profile, "engineer", "t", enabled=False)
         self.assertIn(("enabled", "True", "False"), [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])

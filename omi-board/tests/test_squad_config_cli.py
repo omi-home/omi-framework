@@ -145,9 +145,13 @@ class SquadConfigCli(unittest.TestCase):
     def test_profile_edit_disable_enable(self):
         out = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--disable")
         self.assertFalse(out["enabled"])
-        self.assertIn("off", run_cli(self.root, "squad-config", "profile", "list")[1])
+        lines = run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()
+        self.assertEqual([ln.startswith("engineer  ") for ln in lines if ln.endswith("  off")], [True])
+        self.assertEqual(sum(ln.endswith("  off") for ln in lines), 1)
         out = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
         self.assertTrue(out["enabled"])
+        self.assertFalse(any(ln.endswith("  off") for ln in run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()))
+
     def test_account_models_add_and_fast(self):
         run_cli_json(self.root, "squad-config", "account", "add", "x", "--kind", "api", "--protocol",
                      "anthropic-messages", "--auth-header", "x-api-key")
