@@ -230,6 +230,16 @@ test("stepTip: waiting item shows blocked heading and reason", () => {
   assert.deepEqual(t.rows.at(-1), ["Reason", "waiting for main"]);
 });
 
+test("flowSteps: a waiting item that is not blocked waits, it does not run", () => {
+  const item = it("W", { status: "in_review", stage: "waiting", stage_before: "review", stage_since: "2026-12-10T10:00:00Z" });
+  const now = Date.parse("2026-12-10T10:12:00Z");
+  const step = flowSteps(item, now).find((s) => s.id === "review");
+  assert.equal(step.state, "wait");
+  const t = stepTip(item, step, now);
+  assert.match(t.heading, / · waiting$/);
+  assert.deepEqual(t.rows.filter((r) => r[0] === "Elapsed" || r[0] === "Reason"), [["Elapsed", "12m"], ["Reason", "waiting for main"]]);
+});
+
 test("the squad footer does not reuse the Settings .squad class", async () => {
   const { readFile } = await import("node:fs/promises");
   const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");

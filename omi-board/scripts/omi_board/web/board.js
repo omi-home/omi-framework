@@ -147,7 +147,7 @@ export function flowSteps(item, nowMs) {
   return STEPS.map(([id, label], i) => {
     const step = {
       id, label, agent: "", model: "", harness: "", account: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
-      state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : "now",
+      state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : isWaiting(item) ? "wait" : "now",
     };
     if (id === "running" && item.stage === "fixing") step.label = "Fixing";
     const a = id === "running" ? ag.engineer : id === "review" ? ag.review : null;
@@ -168,7 +168,7 @@ export function flowSteps(item, nowMs) {
 
 // The model, harness and account shown under a step: only while it runs or has failed, and never the script's "model".
 export function stepDetail(step) {
-  if (step.state !== "now" && step.state !== "fail") return { model: "", harness: "", account: "" };
+  if (!["now", "fail", "wait"].includes(step.state)) return { model: "", harness: "", account: "" };
   return {
     model: step.model && step.model !== "script" ? step.model : "",
     harness: step.harness || "",
@@ -183,10 +183,11 @@ export function stepTip(item, step, nowMs) {
     ["Agent", script ? "script (no model)" : step.agent],
     ...(script ? [] : [["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),
     ["Elapsed", elapsed(item.stage_since, nowMs)],
-    ["Reason", isWaiting(item) ? waitingLabel(item, nowMs) : ""],
+    ["Reason", isWaiting(item) ? "waiting for main" : ""],
   ].filter((r) => r[1]);
+  const suffix = step.state === "fail" ? " · blocked" : step.state === "wait" ? " · waiting" : "";
   return {
-    heading: `${item.key} · ${step.label}${step.state === "fail" ? " · blocked" : ""}`,
+    heading: `${item.key} · ${step.label}${suffix}`,
     title: item.title,
     rows,
     rework: reworkSummary(item).parts.map((p) => `${p.n}× ${p.why}`).join(" · "),
