@@ -190,12 +190,15 @@ def add_account(conn, name: str, kind: str, actor: str, protocol=None, auth_head
     auth_header = _check_account(kind, protocol, auth_header, base_url, priority if kind == "api" else None)
     prices = _check_prices(prices)
     last = len(_subscription_names(conn)) if kind == "subscription" else None
+    models = _clean_models(models or ())
+    # A subscription with no models is off until its models are set: an enabled profile needs its model on it.
+    enabled = 0 if kind == "subscription" and not models else 1
     cur = conn.execute(
         "INSERT INTO accounts(name, kind, protocol, auth_header, base_url, secret, secret_hint, priority,"
-        " price_input, price_output, price_cache_read, price_cache_write) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        " price_input, price_output, price_cache_read, price_cache_write, enabled) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (name, kind, protocol, auth_header, base_url, *_secret_fields(secret).values(),
-         None if last is None else last + 1, *(prices.get(p) for p in _PRICES)))
-    for model in _clean_models(models or ()):
+         None if last is None else last + 1, *(prices.get(p) for p in _PRICES), enabled))
+    for model in models:
         conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (cur.lastrowid, model))
     _log(conn, actor, "account", name, "account", None, kind)
     if secret is not None:

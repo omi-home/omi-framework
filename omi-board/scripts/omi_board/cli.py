@@ -407,9 +407,13 @@ def _cmd_sc_set(args, conn, root):
 
 
 def _cmd_sc_account_add(args, conn, root):
-    return _account_out(sc.add_account(conn, args.name, args.kind, args.actor, protocol=args.protocol,
-                                       auth_header=args.auth_header, base_url=args.base_url,
-                                       secret=_stdin_secret(args.secret), prices=_prices(args)))
+    data, text = _account_out(sc.add_account(conn, args.name, args.kind, args.actor, protocol=args.protocol,
+                                             auth_header=args.auth_header, base_url=args.base_url,
+                                             secret=_stdin_secret(args.secret), prices=_prices(args)))
+    if args.kind == "subscription":
+        text += (f"\n{args.name} is off until it has models and is enabled: "
+                 f"account models {args.name} --add <model>, then account edit {args.name} --enable")
+    return data, text
 
 
 def _cmd_sc_account_edit(args, conn, root):

@@ -556,7 +556,7 @@ function wizPaint() {
 }
 function openWizard(provider) {
   const sup = data.subscriptions.find((s) => s.id === provider);
-  wiz = { step: 1, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", fast: null, models: [], fetchErr: "", created: null };
+  wiz = { step: 1, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", models: [], fetchErr: "", created: null };
   wizPaint(); $("#dlg-add").showModal();
 }
 function wizPickPreset(p) {
@@ -590,7 +590,8 @@ async function wizNext() {
     const keep = wiz.models.filter((m) => m.on).map((m) => m.n), have = acc(wiz.created)?.models || [];
     const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
     try {
-      if (add.length || remove.length || wiz.fast) await write("PUT", `/api/settings/account/${enc(wiz.created)}/models`, { add, remove, fast: keep.includes(wiz.fast) ? wiz.fast : null });
+      if (add.length || remove.length) await write("PUT", `/api/settings/account/${enc(wiz.created)}/models`, { add, remove });
+      if (!acc(wiz.created)?.enabled) await write("PUT", `/api/settings/account/${enc(wiz.created)}`, { enabled: true });
     } catch (e) { return err(e.message); }
     $("#dlg-add").close(); flashName = wiz.created; draw(); toast("Connection added");
   }

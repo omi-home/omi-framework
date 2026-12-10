@@ -83,9 +83,16 @@ class SquadConfigCli(unittest.TestCase):
         out = with_stdin(SECRET + "\n", run_cli_json, self.root, "squad-config", "account", "add", "x",
                          "--kind", "subscription", "--secret", "-")
         run_cli_json(self.root, "squad-config", "account", "models", "x", "--add", "sonnet", "--add", "opus", "--add", "haiku")
+        run_cli_json(self.root, "squad-config", "account", "edit", "x", "--enable")
         for p in (("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low") if on else ()):
             run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
         return out
+
+    def test_add_subscription_says_it_is_off_until_it_has_models(self):
+        code, out, err = with_stdin(SECRET + "\n", run_cli, self.root, "squad-config", "account", "add", "x",
+                                    "--kind", "subscription", "--secret", "-")
+        self.assertEqual(code, 0, err)
+        self.assertIn("x is off until it has models and is enabled", out)
 
     def test_add_with_stdin_secret_shows_only_hint(self):
         # Catches: the secret echoed by add/show, or not read from stdin at all.
@@ -172,6 +179,7 @@ class SquadConfigCli(unittest.TestCase):
         self.add_x(on=False)
         run_cli_json(self.root, "squad-config", "account", "add", "y", "--kind", "subscription")
         run_cli_json(self.root, "squad-config", "account", "models", "y", "--add", "sonnet", "--add", "opus", "--add", "haiku")
+        run_cli_json(self.root, "squad-config", "account", "edit", "y", "--enable")
         for p in ("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low"):
             run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
         run_cli_json(self.root, "squad-config", "account", "move", "y", "1")

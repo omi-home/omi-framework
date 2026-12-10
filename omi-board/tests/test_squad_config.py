@@ -45,6 +45,19 @@ class SquadConfig(unittest.TestCase):
         self.sub("s")
         self.do(sc.add_profile, "engineer2", "engineer", "sonnet", "medium", "t", level="medium")
 
+    def test_second_subscription_without_models_is_added_off(self):
+        # Catches: a second subscription refused because the unpinned profile's model is not on it yet.
+        self.do(sc.add_account, "a", "subscription", "t", secret="tok-a-0000", models=["claude-sonnet-5-5"])
+        self.do(sc.edit_account, "a", "t", enabled=True)
+        self.do(sc.edit_profile, "engineer", "t", model="claude-sonnet-5-5", enabled=True)
+        b = self.do(sc.add_account, "b", "subscription", "t", secret="tok-b-0000")
+        self.assertFalse(b["enabled"])
+        with self.assertRaises(BoardError):
+            self.do(sc.edit_account, "b", "t", enabled=True)
+        self.assertFalse(sc._account_dict(self.conn, sc._account(self.conn, "b"))["enabled"])
+        self.do(sc.set_models, "b", "t", add=["claude-sonnet-5-5"])
+        self.assertTrue(self.do(sc.edit_account, "b", "t", enabled=True)["enabled"])
+
     def test_pick_skips_profile_that_is_off(self):
         self.two_medium()
         self.assertEqual(sc.pick_for(self.conn, "engineer", "medium", NOW)["profile"], "engineer")

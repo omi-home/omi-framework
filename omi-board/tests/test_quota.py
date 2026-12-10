@@ -80,8 +80,8 @@ class Quota(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(self._tmp.name)
         self.conn = open_board(self.root)
-        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET)
-        self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-secret-0000")
+        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET, models=["sonnet"])
+        self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-secret-0000", models=["sonnet"])
 
     def tearDown(self):
         self.conn.close()
@@ -326,6 +326,7 @@ class QuotaCli(unittest.TestCase):
                 run_cli_json(self.root, "squad-config", "account", "add", name, "--kind", "subscription",
                              "--secret", "-")
             run_cli_json(self.root, "squad-config", "account", "models", name, "--add", "sonnet", "--add", "opus", "--add", "haiku")
+            run_cli_json(self.root, "squad-config", "account", "edit", name, "--enable")
         for p in ("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low"):
             run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
 

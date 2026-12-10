@@ -633,7 +633,7 @@ class SettingsApi(unittest.TestCase):
         status, data = self.request("GET", "/api/settings")
         self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
         self.assertEqual(data["accounts"][0]["models"], [])
-        self.assertTrue(data["accounts"][0]["enabled"])
+        self.assertFalse(data["accounts"][0]["enabled"])   # no models: stored off; the bad "false" did not change it
         self.assertEqual(data["settings"]["max_parallel"], 2)
 
     def test_unexpected_error_is_500_json(self):
