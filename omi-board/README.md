@@ -57,7 +57,7 @@ Secrets go only by stdin (`--secret -`), never in argv; `account secret <name>` 
 | `squad-config account secret <name>` | print the account's secret |
 | `squad-config account rest <name> --until <time> --error <text>` | mark an account resting until a time (`none` clears) |
 | `squad-config account usage <name> --event -` | record the `rate_limit_event` lines of a run (stream-json on stdin) |
-| `squad-config account probe <name>` | refresh a subscription's quota: the usage endpoint, else one 1-token messages request |
+| `squad-config account refresh <name>` | refresh a subscription's quota: the usage endpoint, else one 1-token messages request |
 | `squad-config account models <name> [--add --remove --fast --no-fast --fetch]` | an account's models and fast model; `--fetch` prints the provider's model names and saves nothing |
 | `squad-config profile add\|edit\|remove\|move <name> <n>\|list` | agent profiles: role, harness, model, effort, pinned account (`--account none` unpins; `--level low\|medium\|high`); `move <name> <n>` sets the position inside its role + level (1 = tried first). One profile per role is required; omi-squad picks by role + level |
 
