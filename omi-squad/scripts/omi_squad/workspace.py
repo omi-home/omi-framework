@@ -12,7 +12,8 @@ from .hub import hub_path
 from .pipeline import TASK_KINDS
 
 MAIN_DENY = ["omi-skills:execute", "omi-skills:lean", "omi-skills:debug", "omi-skills:backend",
-             "omi-skills:database", "omi-skills:e2e", "omi-skills:commit", "omi-skills:review", "omi-skills:audit"]
+             "omi-skills:database", "omi-skills:e2e", "omi-skills:commit", "omi-skills:review", "omi-skills:audit",
+             "omi-skills:quality-control"]
 
 
 def _omi_setup(root: Path):

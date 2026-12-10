@@ -24,6 +24,7 @@ DATABASE_LAYERS = ("postgres",)
 ROLE_SKILLS = {
     "engineer": ("execute", "lean", "debug", "backend", "database", "ui-design", "e2e", "commit"),
     "reviewer": ("review", "audit"),
+    "quality-control-engineer": ("quality-control", "e2e"),
 }
 DAEMON_DOWN = "Docker daemon không chạy: mở Docker Desktop rồi chạy lại"
 LOCK_WAIT = 15 * 60    # seconds a command waits for another build before giving up
@@ -76,11 +77,12 @@ def _layer(name: str | None) -> str:
     return adapter(name).IMAGE_LAYER if name else ""
 
 
-def dockerfile(stacks: list[str], harness: str | None = None) -> str:
+def dockerfile(stacks: list[str], harness: str | None = None, extra: tuple[str, ...] = ()) -> str:
     """Base + stack layers, then the harness's own layer when it has one (only its image carries it)."""
     parts = [(DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")]
     parts += [(DOCKER_DIR / "stacks" / f"{s}.Dockerfile").read_text(encoding="utf-8") for s in stacks]
     parts += [_layer(harness)] if _layer(harness) else []
+    parts += [(DOCKER_DIR / "stacks" / f"{layer}.Dockerfile").read_text(encoding="utf-8") for layer in extra]
     return "\n".join(p.rstrip() + "\n" for p in parts) + "USER node\nWORKDIR /ws\n"
 
 
@@ -93,16 +95,17 @@ def versions(sq: Squad) -> tuple[str, str]:
     return _version(locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")), _version(PLUGIN_DIR)
 
 
-def image_name(sq: Squad, skills_version: str, squad_version: str, harness: str | None = None) -> str:
+def image_name(sq: Squad, skills_version: str, squad_version: str, harness: str | None = None,
+               extra: tuple[str, ...] = ()) -> str:
     """A harness with its own layer gets its own repository (`-<harness>`); the others share the base image."""
     stacks = stacks_of(sq.apps)
-    text = dockerfile(stacks, harness)
+    text = dockerfile(stacks, harness, extra)
     digest = hashlib.sha1((text + skills_version + squad_version).encode("utf-8")).hexdigest()[:12]
-    suffix = f"-{harness}" if _layer(harness) else ""
+    suffix = f"{'-' + harness if _layer(harness) else ''}{'-' + '-'.join(extra) if extra else ''}"
     return f"omi-agent-{'-'.join(stacks) or 'base'}{suffix}:{digest}"
 
 
-def build_context(sq: Squad, dest: Path, harness: str | None = None) -> Path:
+def build_context(sq: Squad, dest: Path, harness: str | None = None, extra: tuple[str, ...] = ()) -> Path:
     """Skills, each role's skills laid out by every registered harness, jobs, and the harness's Dockerfile."""
     skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
     if dest.exists():
@@ -119,7 +122,7 @@ def build_context(sq: Squad, dest: Path, harness: str | None = None) -> Path:
             for h in ADAPTERS.values():
                 h.pack_skills(role_dir, role, dest)
     shutil.copytree(JOBS_DIR, dest / "omi" / "jobs", ignore=ignore)
-    (dest / "Dockerfile").write_text(dockerfile(stacks_of(sq.apps), harness), encoding="utf-8", newline="\n")
+    (dest / "Dockerfile").write_text(dockerfile(stacks_of(sq.apps), harness, extra), encoding="utf-8", newline="\n")
     return dest
 
 
@@ -220,12 +223,12 @@ def _take_lock(lock: Path, image: str) -> bool:
             return False
 
 
-def ensure_image(sq: Squad, harness: str | None = None) -> str:
+def ensure_image(sq: Squad, harness: str | None = None, extra: tuple[str, ...] = ()) -> str:
     """Build the harness's image if missing; a rebuild removes the workspace's containers on other images and older
     images (every harness's current image stays). Returns its name.
     A lock file serialises builds: a command that waited finds the image built and does nothing more."""
     ensure_daemon()
-    image = image_name(sq, *versions(sq), harness)
+    image = image_name(sq, *versions(sq), harness, extra)
     if _image_present(image):
         return image
     lock = squad_dir(sq) / "build.lock"
@@ -235,9 +238,10 @@ def ensure_image(sq: Squad, harness: str | None = None) -> str:
     try:
         if _image_present(image):   # another command finished between our check and the lock
             return image
-        build_context(sq, context, harness)
+        build_context(sq, context, harness, extra)
         run(["docker", "build", "-t", image, "--label", _label(sq), str(context)])
         current = {image_name(sq, *versions(sq), h) for h in (None, *ADAPTERS)}
+        current.add(image)
         listed = [c.split() for c in _lines(run(["docker", "ps", "-a", "--filter", f"label={_label(sq)}",
                                                  "--format", "{{.Names}} {{.Image}}"]))]
         stale = [c[0] for c in listed if (c[1:] or [""])[0] not in current]   # another harness's runs go on

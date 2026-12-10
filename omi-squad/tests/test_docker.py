@@ -107,11 +107,22 @@ class Docker(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(dest / "omi/engineer/skills")),
                          ["backend", "commit", "database", "debug", "e2e", "execute", "lean", "ui-design"])
         self.assertEqual(sorted(os.listdir(dest / "omi/reviewer/skills")), ["audit", "review"])
-        self.assertEqual(len(os.listdir(dest / "omi/skills/skills")), 15)
+        self.assertEqual(sorted(os.listdir(dest / "omi/quality-control-engineer/skills")), ["e2e", "quality-control"])
+        self.assertEqual(len(os.listdir(dest / "omi/skills/skills")), 16)
         self.assertTrue((dest / "omi/engineer/hooks").is_dir())
         self.assertTrue((dest / "omi/jobs/gate_job.py").exists())
         self.assertTrue((dest / "Dockerfile").exists())
         self.assertFalse(any("__pycache__" in str(p) or "/tests/" in p.as_posix() for p in dest.rglob("*")))
+
+    def test_browser_variant(self):
+        self.assertEqual(docker.image_name(self.sq, "0.5.0", "0.1.0"),
+                         "omi-agent-go-postgres:629ced2bd630")
+        self.assertNotEqual(docker.image_name(self.sq, "0.5.0", "0.1.0"),
+                            docker.image_name(self.sq, "0.5.0", "0.1.0", extra=("browser",)))
+        text = docker.dockerfile([], extra=("browser",))
+        self.assertIn("playwright", text.lower())
+        self.assertLess(text.lower().index("playwright"), text.rindex("USER node"))
+        self.assertNotIn("playwright", docker.dockerfile([]).lower())
 
     def test_rebuild_removes_old_images_and_containers(self):
         # Catches: an image rebuild leaving the old multi-GB image behind, or pruning outside our label.
@@ -158,7 +169,8 @@ class Docker(unittest.TestCase):
         other = other_harness(self)
         with self._fake_jobs():
             docker.build_context(self.sq, self.tmp / "ctx", "other")
-        self.assertEqual(sorted(c.args[1] for c in other.pack_skills.call_args_list), ["engineer", "reviewer"])
+        self.assertEqual(sorted(c.args[1] for c in other.pack_skills.call_args_list),
+                         ["engineer", "quality-control-engineer", "reviewer"])
         self.assertIn(LAYER, (self.tmp / "ctx" / "Dockerfile").read_text(encoding="utf-8"))
         self.assertTrue((self.tmp / "ctx" / "omi" / "engineer" / "skills" / "execute").is_dir())   # claudecode's
 

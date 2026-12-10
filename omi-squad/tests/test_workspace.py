@@ -62,6 +62,7 @@ class Setup(unittest.TestCase):
     def test_main_keeps_its_skills(self):
         kept = {"brainstorm", "plan", "review-feedback", "ui-design", "setup", "brief"}
         denied = {s.split(":")[1] for s in workspace.MAIN_DENY}
+        self.assertIn("quality-control", denied)
         self.assertEqual(kept & denied, set())
         self.assertEqual(kept | denied, {p.name for p in (SKILLS / "skills").iterdir() if p.is_dir()})
 
