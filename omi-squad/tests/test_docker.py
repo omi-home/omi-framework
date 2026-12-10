@@ -160,6 +160,32 @@ class Docker(unittest.TestCase):
         self.assertEqual(len(fake.named("build")), 1)
         self.assertFalse(lock.exists())
 
+    def test_stale_takeover_loses_to_fresh_lock(self):
+        # Catches: deleting a lock another command created after our mtime check, so two builds run.
+        lock = docker.squad_dir(self.sq) / "build.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("")
+        old = lock.stat().st_mtime - 31 * 60
+        os.utime(lock, (old, old))
+        real_rename, swapped = os.rename, []
+
+        def rename(src, dst):
+            if not swapped:   # between the mtime check and the takeover another command replaces the lock
+                swapped.append(1)
+                lock.unlink()
+                lock.write_text("")
+            real_rename(src, dst)
+
+        def sleep(_):
+            lock.unlink(missing_ok=True)   # the other command finishes
+
+        fake = FakeDocker({("docker", "image", "inspect"): (1, "")})
+        with mock.patch.object(docker, "run", fake), self._fake_jobs(), \
+                mock.patch.object(docker.time, "sleep", sleep), mock.patch.object(docker.os, "rename", rename):
+            docker.ensure_image(self.sq)
+        self.assertEqual(len(fake.named("build")), 1)
+        self.assertEqual(list(lock.parent.glob("build.lock*")), [])
+
     def test_lock_wait_limit(self):
         lock = docker.squad_dir(self.sq) / "build.lock"
         lock.parent.mkdir(parents=True)

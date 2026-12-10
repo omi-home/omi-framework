@@ -158,6 +158,24 @@ def _image_present(image: str) -> bool:
     return run(["docker", "image", "inspect", image], check=False).returncode == 0
 
 
+def _take_stale(lock: Path) -> bool:
+    """Remove a stale lock atomically: rename it away first, so only one command takes it over.
+    True when it was removed or already gone; False when it turned out to be fresh (put back)."""
+    mine = lock.with_name(f"{lock.name}.stale-{os.getpid()}")
+    try:
+        os.rename(lock, mine)
+    except FileNotFoundError:
+        return True   # another command took it
+    if time.time() - mine.stat().st_mtime > LOCK_STALE:
+        mine.unlink(missing_ok=True)
+        return True
+    try:
+        os.rename(mine, lock)   # a fresh lock created after our mtime check: give it back
+    except OSError:
+        mine.unlink(missing_ok=True)
+    return False
+
+
 def _take_lock(lock: Path, image: str) -> bool:
     """Create the lock file, waiting for another build. False when the image appeared while waiting."""
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -171,8 +189,8 @@ def _take_lock(lock: Path, image: str) -> bool:
         try:
             # shortcut: mtime-based stale lock, upgrade to pid check if builds ever take longer
             if time.time() - lock.stat().st_mtime > LOCK_STALE:
-                lock.unlink(missing_ok=True)
-                continue
+                if _take_stale(lock):
+                    continue
         except FileNotFoundError:
             continue   # released between our attempt and the stat
         if waited >= LOCK_WAIT:
@@ -209,6 +227,7 @@ def ensure_image(sq: Squad) -> str:
         run(["docker", "builder", "prune", "-f", "--filter", f"label={_label(sq)}"])
     finally:
         shutil.rmtree(context, ignore_errors=True)
+        shutil.rmtree(squad_dir(sq) / "build", ignore_errors=True)   # pre-digest folder of older versions
         lock.unlink(missing_ok=True)
     return image
 
