@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS } from "../../scripts/omi_board/web/settings.js";
+import { groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, historyList, PICK_MODES, KEYS, accountsByProvider, deleteCheck, tabCounts } from "../../scripts/omi_board/web/settings.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -122,4 +122,57 @@ test("KEYS puts gate_slots right after max_parallel", () => {
   const keys = KEYS.map(([k]) => k);
   assert.equal(keys[keys.indexOf("max_parallel") + 1], "gate_slots");
   assert.deepEqual(KEYS[keys.indexOf("gate_slots")], ["gate_slots", "Gate slots", "number", "gates at once, at most max_parallel; each uses 10 test workers"]);
+});
+
+const SUBS = [
+  { id: "claude-subscription", label: "Claude Pro / Max", harness: "claudecode", supported: true },
+  { id: "chatgpt-subscription", label: "ChatGPT Plus / Pro", harness: "codex", supported: false },
+  { id: "google-ai-pro", label: "Google AI Pro", harness: "gemini-cli", supported: false },
+  { id: "glm-coding-plan", label: "GLM Coding Plan", harness: "claudecode", supported: false },
+  { id: "kimi-subscription", label: "Kimi", harness: "claudecode", supported: false }];
+const HARN = { claudecode: { accounts: ["claude-subscription", "api:anthropic-messages"] } };
+const api = (name, protocol) => acct({ name, kind: "api", protocol, provider: `api:${protocol}` });
+const sub = (name, o = {}) => acct({ name, provider: "claude-subscription", ...o });
+const dataOf = (o = {}) => ({ accounts: [sub("sub-main"), sub("sub-backup")], profiles: [], harnesses: HARN, subscriptions: SUBS, ...o });
+
+test("deleteCheck blocks an account a profile pins", () => {
+  const d = dataOf({ profiles: [prof({ name: "engineer-deep", account: "sub-main" })] });
+  const c = deleteCheck("account", "sub-main", d);
+  assert.equal(c.blocked, true);
+  assert.equal(c.title, "Cannot delete account sub-main yet");
+  assert.ok(c.lines.some((l) => l.includes("engineer-deep")));
+});
+
+test("deleteCheck warns when the last usable subscription goes", () => {
+  const d = dataOf({ accounts: [sub("sub-main", { enabled: false }), sub("sub-backup")] });
+  const c = deleteCheck("account", "sub-backup", d);
+  assert.equal(c.blocked, false);
+  assert.equal(c.title, "Delete account sub-backup?");
+  assert.ok(c.lines.includes("No subscription will be left: the squad stops with quota."));
+  assert.ok(!deleteCheck("account", "sub-backup", dataOf()).lines.some((l) => l.includes("No subscription will be left")));
+});
+
+test("deleteCheck warns on the last engineer of a level, not on the last low reviewer", () => {
+  const d = dataOf({ profiles: [prof({ name: "engineer-low", level: "low" }), prof({ name: "rev-low", role: "reviewer", level: "low" })] });
+  const e = deleteCheck("profile", "engineer-low", d);
+  assert.equal(e.blocked, false);
+  assert.ok(e.lines.some((l) => l.includes("plans with low tasks will not start")));
+  assert.ok(!deleteCheck("profile", "rev-low", d).lines.some((l) => l.includes("cannot be reviewed")));
+  const m = dataOf({ profiles: [prof({ name: "rev-m", role: "reviewer" })] });
+  assert.ok(deleteCheck("profile", "rev-m", m).lines.some((l) => l.includes("medium-risk tasks cannot be reviewed")));
+});
+
+test("accountsByProvider groups subscriptions, then API by protocol, with runnable", () => {
+  const accounts = [sub("s1", { priority: 2 }), sub("s0", { priority: 1 }), api("ds", "anthropic-messages"), api("oa1", "openai-chat"), api("oa2", "openai-chat")];
+  const g = accountsByProvider(accounts, SUBS, HARN);
+  assert.deepEqual(g.map((x) => x.provider), ["claude-subscription", "api:anthropic-messages", "api:openai-chat"]);
+  assert.deepEqual(g.map((x) => x.label), ["Claude Pro / Max", "Anthropic-compatible API", "OpenAI-compatible API"]);
+  assert.deepEqual(g[0].accounts.map((a) => a.name), ["s0", "s1"]);
+  assert.deepEqual(g.map((x) => x.runnable), [true, true, false]);
+  assert.deepEqual(g[2].accounts.map((a) => a.name), ["oa1", "oa2"]);
+});
+
+test("tabCounts counts every registry entry", () => {
+  const d = dataOf({ profiles: [prof(), prof({ name: "q" })] });
+  assert.deepEqual(tabCounts(d), { providers: 7, accounts: 2, harnesses: 4, profiles: 2 });
 });

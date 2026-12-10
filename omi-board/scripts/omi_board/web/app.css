@@ -570,3 +570,51 @@ tr.grp td { background: var(--surface-2); font-size: 11.5px; text-transform: upp
 tr.grp .lv { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 6px; }
 tr.grp .warn { text-transform: none; letter-spacing: 0; color: var(--st-progress); margin-left: 10px; }
 .price { font: 12px var(--mono); color: var(--text-faint); }
+
+/* ---------- settings tabs, provider boxes, cards, confirm and wizard dialogs ---------- */
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
+.tabs button { cursor: pointer; border: 0; background: none; padding: 9px 14px; color: var(--text-muted); border-bottom: 2px solid transparent; margin-bottom: -1px; display: flex; gap: 8px; align-items: center; transition: color var(--fast) var(--ease); }
+.tabs button:hover, .tabs button[aria-selected=true] { color: var(--text); }
+.tabs button[aria-selected=true] { border-bottom-color: var(--accent); }
+.tabs .n { font-size: 10.5px; line-height: 16px; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 99px; background: var(--surface-3); color: var(--text-muted); text-align: center; font-weight: 600; margin: -8px 0 0 -4px; }
+.tabs button[aria-selected=true] .n { background: var(--accent-soft); color: var(--accent); }
+[role=tabpanel] { display: flex; flex-direction: column; gap: 16px; }
+[role=tabpanel][hidden] { display: none; }
+.mlist { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.mlist span, .tags span { font: 12px var(--mono); color: var(--text-muted); background: var(--surface-3); border-radius: 5px; padding: 0 7px; }
+.tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.pbox .warnrow { border-top: 0; border-bottom: 1px solid var(--border); color: var(--st-progress); }
+.pbox .warnrow svg { color: var(--st-progress); }
+.set-wrap .empty { color: var(--text-faint); padding: 16px; }
+.set-wrap td .bar { min-width: 180px; }
+.set-wrap td .bar + .bar { margin-top: 4px; }
+.soon { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; }
+.soon span { border: 1px dashed var(--border-strong); border-radius: 6px; padding: 5px 12px; color: var(--text-faint); font-size: 13px; }
+.soon span i { font-style: normal; font-size: 11px; margin-left: 6px; }
+.soonh { color: var(--text-muted); }
+.banner { display: flex; gap: 10px; align-items: center; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: var(--radius); padding: 10px 14px; font-size: 13px; color: var(--text-muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.card.off { opacity: .55; }
+.card .hd { display: flex; gap: 10px; align-items: center; }
+.card .hd b { font-size: 14.5px; }
+.card .hd .chip:last-child { margin-left: auto; }
+.kv { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; font-size: 13px; margin: 0; }
+.kv dt { color: var(--text-faint); }
+.kv dd { margin: 0; }
+.kv a { color: var(--accent); }
+.icon-btn.del:hover { background: color-mix(in srgb, var(--st-blocked) 16%, transparent); color: var(--st-blocked); }
+.btn.danger:not(.left):not(:disabled) { background: var(--st-blocked); border-color: var(--st-blocked); color: #fff; }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+dialog .dbody { display: block; color: var(--text-muted); font-size: 13.5px; }
+dialog .dbody ul { margin: 0 0 8px; padding-left: 18px; }
+dialog .wbody { min-height: 220px; align-content: start; }
+.steps { display: flex; gap: 6px; padding: 12px 20px 0; font-size: 12px; color: var(--text-faint); }
+.steps span { flex: 1; border-top: 3px solid var(--surface-3); padding-top: 5px; }
+.steps span.on { border-color: var(--accent); color: var(--text); }
+.pick { display: grid; gap: 6px; }
+.pick label { display: flex; gap: 10px; align-items: center; border: 1px solid var(--border-strong); border-radius: 8px; padding: 9px 12px; cursor: pointer; }
+.pick label.dis { opacity: .5; cursor: not-allowed; }
+.pick label small { margin-left: auto; color: var(--text-faint); font-size: 12px; }
+.pick input { width: auto; }
+dialog .err { color: var(--st-blocked); font-size: 12.5px; margin: 0; }

@@ -102,12 +102,62 @@ export function validateAccount(f) {
   return null;
 }
 
+
+// ---------- registry views (settings redesign) ----------
+const API_GROUPS = [["api:anthropic-messages", "Anthropic-compatible API"], ["api:openai-chat", "OpenAI-compatible API"]];
+const runnable = (provider, harnesses) => Object.values(harnesses || {}).some((h) => (h.accounts || []).includes(provider));
+
+// Supported providers in registry order (subscriptions, then API keys by protocol), each with its accounts by priority.
+export function accountsByProvider(accounts, subscriptions, harnesses = {}) {
+  const groups = [...subscriptions.filter((s) => s.supported).map((s) => [s.id, s.label]), ...API_GROUPS];
+  return groups.map(([provider, label]) => ({ provider, label, runnable: runnable(provider, harnesses),
+    accounts: accounts.filter((a) => providerOf(a) === provider).sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0)) }));
+}
+
+export const HARNESS_LABELS = { claudecode: "Claude Code", opencode: "OpenCode", codex: "Codex", "gemini-cli": "Gemini CLI" };
+const PLANNED = ["opencode"];   // shown on the Harnesses tab, not installed
+// Installed harnesses, then those a subscription type names, then the planned ones.
+export function harnessEntries(data) {
+  const installed = Object.keys(data.harnesses || {});
+  const named = (data.subscriptions || []).map((s) => s.harness);
+  return [...new Set([...installed, ...named, ...PLANNED])].map((id) => ({ id, label: HARNESS_LABELS[id] || id,
+    state: installed.includes(id) ? "installed" : PLANNED.includes(id) ? "planned" : "unsupported" }));
+}
+
+export function tabCounts(data) {
+  return { providers: (data.subscriptions || []).length + API_GROUPS.length, accounts: data.accounts.length,
+    harnesses: harnessEntries(data).length, profiles: data.profiles.length };
+}
+
+// What the confirmation dialog says before a delete. A pinned account is blocked.
+export function deleteCheck(kind, name, data) {
+  if (kind === "account") {
+    const pinned = data.profiles.filter((p) => p.account === name).map((p) => p.name);
+    if (pinned.length) return { blocked: true, title: `Cannot delete account ${name} yet`,
+      lines: [`Pinned by profile ${pinned.join(", ")}. Unpin or delete ${pinned.length > 1 ? "them" : "it"} on the Profiles tab first.`] };
+    const a = data.accounts.find((x) => x.name === name);
+    const left = a?.kind === "subscription" && !data.accounts.some((x) => x.name !== name && x.kind === "subscription" && x.enabled);
+    return { blocked: false, title: `Delete account ${name}?`, lines: ["No profile pins it.",
+      ...(left ? ["No subscription will be left: the squad stops with quota."] : []),
+      "Its token is deleted from the board. Quota history stays in Settings history."] };
+  }
+  const p = data.profiles.find((x) => x.name === name);
+  const same = data.profiles.filter((x) => p && x.level === p.level && x.role === p.role).length;
+  let first;
+  if (same > 1) first = `Other ${p.level} ${p.role}s keep running tasks.`;
+  else if (p?.role === "engineer") first = `Last ${p.level} engineer: plans with ${p.level} tasks will not start.`;
+  else if (p?.level === "low") first = "Low-risk tasks are not reviewed, so nothing changes for them.";
+  else first = `Last ${p?.level} reviewer: ${p?.level}-risk tasks cannot be reviewed.`;
+  return { blocked: false, title: `Delete profile ${name}?`, lines: [first, "Runs already started keep their profile."] };
+}
+
 // ---------- DOM part ----------
 const pickMode = (s) => { const m = PICK_MODES.find((x) => x[0] === s.account_pick) || PICK_MODES[0]; return { value: m[0], hint: m[2] }; };
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const I = (d, extra = "") => `<svg class="i" viewBox="0 0 24 24" ${extra}><path d="${d}"/></svg>`;
 const ICON = {
   up: I("m6 15 6-6 6 6"), down: I("m6 9 6 6 6-6"), edit: I("M4 20h4L19 9l-4-4L4 16z"),
+  del: I("M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"),
   pin: I("M9 4h6l-1 6 4 4H6l4-4zM12 14v7", 'style="width:13px;height:13px"'),
   any: I("M4 8h15l-3.5-3.5M20 16H5l3.5 3.5", 'style="width:13px;height:13px"'),
   plus: I("M12 5v14M5 12h14"), info: I("M12 8h.01M11 12h1v4h1M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"),
@@ -122,7 +172,9 @@ export const KEYS = [["base_branch", "Base branch", "text", ""], ["max_parallel"
 // Mirrors squad_config.PICK_MODES: how the squad orders subscriptions and accounts for a run.
 export const PICK_MODES = [["priority", "Priority", "first by order"], ["least_used", "Least used", "lowest quota use"], ["round_robin", "Round robin", "take turns"]];
 
+const TABS = [["prov", "Providers"], ["acc", "Accounts"], ["har", "Harnesses"], ["prof", "Profiles"], ["squad", "Squad"]];
 let data = null, csrf = "", host = null, flashName = null, editing = null, editingProf = null, kind = "subscription";
+let tab = "acc", pendingDel = null, wiz = null;
 let mlist = [], mfast = null;
 const $ = (s) => document.querySelector(s);
 
@@ -149,19 +201,99 @@ async function write(method, path, body) {   // answers the new show; the page k
 }
 const acc = (n) => data.accounts.find((a) => a.name === n);
 const enc = encodeURIComponent;
+const label = (id) => data.subscriptions.find((s) => s.id === id)?.label || API_GROUPS.find((g) => g[0] === id)?.[1] || id;
+
+function quotaCell(a, now) {
+  if (a.kind === "subscription") {
+    const u = a.usage || {};
+    const bars = [["5h", u.five_hour], ["7d", u.seven_day]].map(([l, s]) => { const b = usageBar(s, now); return b && { l, ...b }; }).filter(Boolean)
+      .map((b) => `<div class="bar" title="resets ${esc(b.resetLabel)}"><span>${b.l}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b></div>`).join("");
+    return `${bars}<div class="used">${u.observed_at ? `updated ${esc(ago(u.observed_at, now))}` : "unknown"}</div>`;
+  }
+  if (a.balance) return `<b>${esc(a.balance.label)}</b>${a.balance.note ? `<div class="used">${esc(a.balance.note)}</div>` : ""}`;
+  const { input, output } = a.prices || {};
+  return `<span class="muted">${input == null || output == null ? "per token" : `$${esc(input)} / $${esc(output)} per M`}</span>`;
+}
 
 function accountRow(a, subs, now) {
   const st = accountStatus(a, now), i = subs.indexOf(a), n = esc(a.name);
-  const order = a.kind === "subscription"
-    ? `<span class="prio"><b>${i + 1}</b><button class="icon-btn" aria-label="Move ${n} up" data-mv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-mv="${n}" data-d="1" ${i === subs.length - 1 ? "disabled" : ""}>${ICON.down}</button></span>`
-    : `<span class="faint" title="used only when pinned">pin</span>`;
-  const dshOnly = a.kind === "api" && !usable(a, new Set(data.harnesses?.claudecode?.accounts));
+  const move = a.kind === "subscription"
+    ? `<button class="icon-btn" aria-label="Move ${n} up" data-mv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-mv="${n}" data-d="1" ${i === subs.length - 1 ? "disabled" : ""}>${ICON.down}</button>` : "";
+  const where = a.kind === "subscription" ? "setup-token" : a.base_url ? a.base_url.replace(/^https?:\/\//, "") : "api.anthropic.com";
   return `<tr class="${a.enabled ? "" : "off"} ${flashName === a.name ? "flash" : ""}">
-    <td>${order}</td>
-    <td class="name">${n}<small>${a.base_url ? esc(a.base_url.replace(/^https?:\/\//, "")) : a.kind === "api" ? "api.anthropic.com" : "claude.ai login"}</small><small>key ${a.has_secret ? esc(a.secret_hint || "set") : "missing"} · ${a.models.length} models</small></td>
-    <td><span class="kind ${a.kind === "api" ? "api" : ""}">${a.kind === "api" ? SHORT[a.protocol] : "subscription"}</span>${dshOnly ? `<div class="used" title="usable from phase 2 (dsh)">dsh only</div>` : ""}</td>
+    <td class="name"><b>${n}</b><small>${esc(where)}</small><small>key ${a.has_secret ? esc(a.secret_hint || "set") : "missing"}</small></td>
     <td><span class="chip" style="--c:${TONE[st.tone]}" ${a.last_error && st.tone === "warn" ? `title="${esc(a.last_error)}"` : ""}>${esc(st.label)}</span></td>
-    <td class="act"><span class="act-in"><label class="sw" title="${a.enabled ? "On: the squad may use it" : "Off: the squad never uses it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-en="${n}" ${a.enabled ? "checked" : ""}><span class="k"></span></label><button class="icon-btn" aria-label="Edit ${n}" data-ea="${n}">${ICON.edit}</button></span></td></tr>`;
+    <td>${quotaCell(a, now)}</td>
+    <td><div class="mlist">${a.models.map((m) => `<span>${esc(m)}</span>`).join("")}</div></td>
+    <td><label class="sw" title="${a.enabled ? "On: the squad may use it" : "Off: the squad never uses it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-en="${n}" ${a.enabled ? "checked" : ""}><span class="k"></span></label></td>
+    <td class="act">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ea="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="account" data-name="${n}">${ICON.del}</button></td></tr>`;
+}
+
+function providerBox(g, subs, now) {
+  const isSub = !g.provider.startsWith("api:");
+  const sub = isSub ? `subscription · runs on ${esc(data.subscriptions.find((s) => s.id === g.provider)?.harness)} · fails over top to bottom`
+    : "API key · used only by profiles that pin it";
+  const warn = g.runnable ? "" : `<div class="note warnrow">${ICON.info}<span>No installed harness runs these yet: profiles can pin them once the <b>OpenCode</b> harness lands.</span></div>`;
+  const rows = g.accounts.map((a) => accountRow(a, subs, now)).join("") || `<tr><td colspan="6" class="empty">No connections yet.</td></tr>`;
+  return `<section class="box pbox" aria-label="${esc(g.label)}"><header><div><h2>${esc(g.label)}</h2><span class="sub">${sub}</span></div>
+    <div class="sp"><button class="btn" data-add="${esc(g.provider)}">${ICON.plus}Add connection</button></div></header>${warn}
+    <div class="tw"><table><thead><tr><th>Connection</th><th>Status</th><th>${isSub ? "Quota" : "Balance / cost"}</th><th>Models</th><th>Use</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function accountsPanel(now) {
+  const subs = data.accounts.filter((a) => a.kind === "subscription");
+  const soon = data.subscriptions.filter((s) => !s.supported).map((s) => `<span>${esc(s.label)}<i>${esc(s.harness)}</i></span>`).join("");
+  return accountsByProvider(data.accounts, data.subscriptions, data.harnesses).map((g) => providerBox(g, subs, now)).join("")
+    + `<section class="box"><header><h2 class="soonh">Coming later</h2><span class="sub">not supported yet</span></header><div class="soon">${soon}</div></section>`
+    + `<p class="note">${ICON.info}<span>Unpinned runs skip subscriptions above the quota threshold; when every subscription is resting the squad stops with <span class="mono">quota</span>. Turn a connection off with its <b>Use</b> switch to keep the squad away from it.</span></p>`;
+}
+
+const tags = (xs) => `<div class="tags">${xs.map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
+const kv = (rows) => `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+const stateChip = (on, text) => `<span class="chip" style="--c:${on ? "var(--st-done)" : "var(--text-faint)"}">${text}</span>`;
+const goto = (t, text) => `<a href="#" data-go="${t}">${text}</a>`;
+
+function providersPanel() {
+  const count = (p) => data.accounts.filter((a) => providerOf(a) === p).length;
+  const hs = (p) => Object.entries(data.harnesses).filter(([, h]) => h.accounts.includes(p)).map(([id]) => id);
+  const subCards = data.subscriptions.map((s) => s.supported
+    ? `<div class="card"><div class="hd"><b>${esc(s.label)}</b>${stateChip(true, "supported")}</div>${kv([["Kind", "subscription (setup-token)"],
+      ["Quota windows", "5 hours · 7 days"], ["Quota read", esc(data.accounts.find((a) => a.provider === s.id)?.read_cost || "—")],
+      ["Harnesses", tags(hs(s.id))], ["Connections", `${count(s.id)} ${goto("acc", "view")}`]])}</div>`
+    : `<div class="card off"><div class="hd"><b>${esc(s.label)}</b>${stateChip(false, "not supported yet")}</div>${kv([["Harnesses", tags([s.harness])]])}</div>`);
+  const apiCards = API_GROUPS.map(([p, l]) => {
+    const proto = p.slice(4), presets = Object.entries(PRESETS).filter(([, v]) => v && v.protocol === proto).map(([k]) => k);
+    return `<div class="card"><div class="hd"><b>${esc(l)}</b>${stateChip(true, "supported")}</div>${kv([["Kind", `API key · ${esc(PROTOCOLS[proto])} · any base URL`],
+      ["Presets", tags([...presets, "Custom"])], ["Quota", "per token"],
+      ["Harnesses", hs(p).length ? tags(hs(p)) : `<span class="faint">none yet · OpenCode planned</span>`], ["Connections", `${count(p)} ${goto("acc", "view")}`]])}</div>`;
+  });
+  const [first, ...rest] = subCards;
+  return `<div class="banner">${ICON.info}Providers are built into omi-board. A new one comes with an update; add your connections on the Accounts tab.</div>
+    <div class="cards">${first}${apiCards.join("")}${rest.join("")}</div>`;
+}
+
+function harnessesPanel() {
+  const cards = harnessEntries(data).map((h) => {
+    const head = (chip) => `<div class="hd"><b>${esc(h.label)}</b><span class="mono faint">${esc(h.id)}</span>${chip}</div>`;
+    if (h.state === "installed") {
+      const d = data.harnesses[h.id], used = data.profiles.filter((p) => p.harness === h.id).length;
+      return `<div class="card">${head(stateChip(true, "installed"))}${kv([["Runs on", esc(d.accounts.map(label).join(" · "))],
+        ["Models", tags([...new Set(Object.values(d.models).flat())])], ["Efforts", tags(d.efforts)],
+        ["Used by", `${used} profile${used === 1 ? "" : "s"} ${goto("prof", "view")}`]])}</div>`;
+    }
+    return h.state === "planned"
+      ? `<div class="card off">${head(`<span class="chip" style="--c:var(--st-progress)">planned</span>`)}${kv([["Runs on", "OpenAI-compatible API"]])}</div>`
+      : `<div class="card off">${head(stateChip(false, "not supported yet"))}</div>`;
+  });
+  return `<div class="banner">${ICON.info}A harness is the agent program that runs a task in its container. Pick one per profile.</div><div class="cards">${cards.join("")}</div>`;
+}
+
+function squadPanel(s) {
+  const keys = KEYS.filter(([k]) => k !== "gate_slots" || s.gate_slots != null);
+  return `<section class="box" aria-labelledby="h-squad"><header><h2 id="h-squad">Squad</h2><span class="sub">applies from the next agent run</span></header>
+    <div class="grid4"><div class="field"><label for="s-runner">Runner</label><select id="s-runner" disabled><option>${esc(s.runner)}</option></select><span class="hint">only docker for now</span></div>
+    ${keys.map(([k, l, t, h]) => `<div class="field"><label for="s-${k}">${l}</label><input id="s-${k}" data-setting="${k}" type="${t}" ${t === "number" ? `min="${k === "quota_refresh_minutes" ? 0 : 1}"` : ""} value="${esc(s[k])}">${h ? `<span class="hint">${h}</span>` : ""}</div>`).join("")}
+    <div class="field"><label for="s-account_pick">Account pick</label><select id="s-account_pick" data-setting="account_pick">${PICK_MODES.map((m) => `<option value="${m[0]}" ${m[0] === pickMode(s).value ? "selected" : ""}>${m[1]}</option>`).join("")}</select><span class="hint" id="s-account_pick-hint">${pickMode(s).hint}</span></div></div></section>`;
 }
 
 function historyText(h) {
@@ -172,6 +304,14 @@ function historyText(h) {
   if (h.field === "enabled") return `${h.entity} ${b(h.name)} turned ${h.new === "true" || h.new === "1" ? "on" : "off"}`;
   return `${h.entity} ${b(h.name)} ${esc(h.field)}${h.new != null && h.field !== "secret" ? ` → ${esc(h.new)}` : " changed"}`;
 }
+export function historyList(history, nowMs) {
+  const rows = history.slice(0, 20).map((h) => `<li><span class="who">${esc(h.actor)}</span><span class="when">${esc(ago(h.at, nowMs))}</span><div class="what">${historyText(h)}</div></li>`).join("");
+  return `<ul class="hist">${rows || '<li class="faint">No changes yet</li>'}</ul>`;
+}
+function paintHistory() {
+  const el = $("#rail-hist");
+  if (el && data) el.innerHTML = historyList(data.history, Date.now());
+}
 
 function profileRow(p, same, accounts) {
   const i = same.indexOf(p), n = esc(p.name);
@@ -181,7 +321,7 @@ function profileRow(p, same, accounts) {
     <td class="mono">${esc(p.model)} · ${esc(p.effort)}</td>
     <td>${p.account ? `<span class="pin">${ICON.pin}${esc(p.account)}</span>${pinState(p, accounts) === "off" ? ` <span class="chip" style="--c:${TONE.warn}" title="this profile is skipped until ${esc(p.account)} is turned on">account off</span>` : ""}` : `<span class="pin none">${ICON.any}any subscription</span>`}</td>
     <td><span class="price">${esc(costLabel(p, accounts))}</span></td>
-    <td class="act"><button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button></td></tr>`;
+    <td class="act"><button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="profile" data-name="${n}">${ICON.del}</button></td></tr>`;
 }
 function profileRows(data) {
   return groupProfiles(data.profiles).map((group) => {
@@ -194,46 +334,31 @@ function profileRows(data) {
   }).join("");
 }
 
-export function historyList(history, nowMs) {
-  const rows = history.slice(0, 20).map((h) => `<li><span class="who">${esc(h.actor)}</span><span class="when">${esc(ago(h.at, nowMs))}</span><div class="what">${historyText(h)}</div></li>`).join("");
-  return `<ul class="hist">${rows || '<li class="faint">No changes yet</li>'}</ul>`;
-}
-function paintHistory() {
-  const el = $("#rail-hist");
-  if (el && data) el.innerHTML = historyList(data.history, Date.now());
-}
-
 function draw() {
   if (!host || !data) return;
-  const now = Date.now(), s = data.settings, subs = data.accounts.filter((a) => a.kind === "subscription");
-  host.innerHTML = `<div class="set-wrap">
-  <div class="col">
-    <section class="box" aria-labelledby="h-squad"><header><h2 id="h-squad">Squad</h2><span class="sub">applies from the next agent run</span></header>
-      <div class="grid4"><div class="field"><label for="s-runner">Runner</label><select id="s-runner" disabled><option>${esc(s.runner)}</option></select><span class="hint">only docker for now</span></div>
-      ${KEYS.map(([k, l, t, h]) => `<div class="field"><label for="s-${k}">${l}</label><input id="s-${k}" data-setting="${k}" type="${t}" ${t === "number" ? `min="${k === "quota_refresh_minutes" ? 0 : 1}"` : ""} value="${esc(s[k])}">${h ? `<span class="hint">${h}</span>` : ""}</div>`).join("")}
-      <div class="field"><label for="s-account_pick">Account pick</label><select id="s-account_pick" data-setting="account_pick">${PICK_MODES.map((m) => `<option value="${m[0]}" ${m[0] === pickMode(s).value ? "selected" : ""}>${m[1]}</option>`).join("")}</select><span class="hint" id="s-account_pick-hint">${pickMode(s).hint}</span></div></div></section>
-    <section class="box" aria-labelledby="h-acc"><header><h2 id="h-acc">Accounts</h2><span class="sub">subscriptions fail over top to bottom</span>
-      <div class="sp"><button class="btn primary" id="add-acc">${ICON.plus}Add account</button></div></header>
-      <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Account</th><th>Kind</th><th>Status</th><th style="text-align:right">Use</th></tr></thead>
-      <tbody>${data.accounts.map((a) => accountRow(a, subs, now)).join("")}</tbody></table></div>
-      <p class="note">${ICON.info}<span>API accounts are used only by a profile that pins them. Unpinned runs skip subscriptions above the quota threshold; when every subscription is resting the squad stops with <span class="mono">quota</span>. Quota per account is shown in the right rail; ⟳ there asks now. Turn an account off with its <b>Use</b> switch to keep the squad away from it; it stays off until you turn it on.</span></p></section>
-    <section class="box" aria-labelledby="h-prof"><header><h2 id="h-prof">Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span>
+  const now = Date.now(), c = tabCounts(data);
+  const panels = { prov: providersPanel(), acc: accountsPanel(now), har: harnessesPanel(), squad: squadPanel(data.settings),
+    prof: `<section class="box"><header><div><h2>Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span></div>
       <div class="sp"><button class="btn primary" id="add-prof">${ICON.plus}Add profile</button></div></header>
       <div class="tw"><table><thead><tr><th style="width:70px">Order</th><th>Profile</th><th>Role</th><th>Model · effort</th><th>Account</th><th>Cost</th><th></th></tr></thead>
-      <tbody>${profileRows(data)}</tbody></table></div></section>
+      <tbody>${profileRows(data)}</tbody></table></div></section>` };
+  host.innerHTML = `<div class="set-wrap"><div class="col">
+    <div class="tabs" role="tablist" aria-label="Settings sections">${TABS.map(([id, l]) => `<button role="tab" id="t-${id}" aria-controls="p-${id}" aria-selected="${id === tab}" tabindex="${id === tab ? 0 : -1}" data-tab="${id}">${l}${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]] != null ? ` <span class="n">${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]]}</span>` : ""}</button>`).join("")}</div>
+    ${TABS.map(([id]) => `<section role="tabpanel" id="p-${id}" aria-labelledby="t-${id}" ${id === tab ? "" : "hidden"}>${panels[id]}</section>`).join("")}
     <section class="box set-hist-narrow"><header><h2>History</h2><span class="sub">last 20</span></header>${historyList(data.history, now)}</section>
-  </div>
-</div>`;
+  </div></div>`;
   paintHistory();
   flashName = null;
+}
+function selectTab(id, focus) {
+  tab = id; draw();
+  if (focus) $(`#t-${id}`)?.focus();
 }
 
 // ---------- dialogs ----------
 const DIALOGS = `
-<dialog id="dlg-acc" aria-labelledby="dlg-acc-t"><form method="dialog" id="f-acc"><header><h3 id="dlg-acc-t">Add account</h3></header><div class="body">
-  <div class="field full"><label>Kind</label><div class="seg" role="group"><button type="button" data-kind="subscription" aria-pressed="true">Subscription</button><button type="button" data-kind="api" aria-pressed="false">API key</button></div></div>
-  <div class="field full"><label for="a-name">Name</label><input id="a-name" placeholder="work-max" autocomplete="off"></div>
-  <div class="field api-only"><label for="a-prov">Provider</label><select id="a-prov">${Object.keys(PRESETS).map((k) => `<option>${esc(k)}</option>`).join("")}</select><span class="hint">fills the fields below</span></div>
+<dialog id="dlg-acc" aria-labelledby="dlg-acc-t"><form method="dialog" id="f-acc"><header><h3 id="dlg-acc-t">Edit account</h3></header><div class="body">
+  <div class="field full"><label for="a-name">Name</label><input id="a-name" autocomplete="off"></div>
   <div class="field api-only"><label for="a-proto">API protocol</label><select id="a-proto">${Object.entries(PROTOCOLS).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
   <div class="field api-only anth-only"><label for="a-auth">Key header</label><select id="a-auth"><option value="bearer">Bearer (AUTH_TOKEN)</option><option value="x-api-key">x-api-key (API_KEY)</option></select></div>
   <div class="field full api-only"><label for="a-url">Base URL</label><input id="a-url" placeholder="empty = api.anthropic.com (x-api-key only)"></div>
@@ -244,7 +369,7 @@ const DIALOGS = `
   <div class="mhead"><input id="a-madd" placeholder="add a model name" aria-label="Model name" style="flex:1"><button type="button" class="btn" id="a-maddb">Add</button></div>
   <span class="hint full">Untick to drop a model. ★ = fast model (used where Claude Code would call haiku).</span>
   <p class="err" id="a-err" role="alert"></p></div>
-  <footer><button type="button" class="btn danger left" id="a-del" hidden>Delete</button><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="a-save">Save</button></footer></form></dialog>
+  <footer><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="a-save">Save</button></footer></form></dialog>
 <dialog id="dlg-prof" aria-labelledby="dlg-prof-t"><form method="dialog" id="f-prof"><header><h3 id="dlg-prof-t">Add profile</h3></header><div class="body">
   <div class="field"><label for="p-name">Name</label><input id="p-name" autocomplete="off"></div>
   <div class="field"><label for="p-role">Role</label><select id="p-role"><option>engineer</option><option>reviewer</option></select></div>
@@ -254,7 +379,14 @@ const DIALOGS = `
   <div class="field full"><label for="p-acc">Account</label><select id="p-acc"></select><span class="hint">“Any subscription” fails over between subscriptions. Pinned: waits when that account rests.</span></div>
   <div class="field full"><label for="p-model">Model</label><select id="p-model"></select><span class="hint">models on the chosen account; unpinned: models every enabled subscription has</span></div>
   <p class="err" id="p-err" role="alert"></p></div>
-  <footer><button type="button" class="btn danger left" id="p-del" hidden>Delete</button><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></footer></form></dialog>
+  <footer><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></footer></form></dialog>
+<dialog id="dlg-del" aria-labelledby="del-t"><form method="dialog"><header><h3 id="del-t"></h3></header>
+  <div class="body dbody" id="del-b"></div>
+  <footer><button type="button" class="btn" data-close autofocus>Cancel</button><button type="button" class="btn danger" id="del-ok">Delete</button></footer></form></dialog>
+<dialog id="dlg-add" aria-labelledby="add-t"><form method="dialog" id="f-add"><header><h3 id="add-t">Add connection</h3></header>
+  <div class="steps" id="add-steps"><span data-s="1">1 · Provider</span><span data-s="2">2 · Token</span><span data-s="3">3 · Models</span></div>
+  <div class="body wbody" id="add-b"></div>
+  <footer><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="add-back" hidden>Back</button><button type="button" class="btn primary" id="add-next">Next</button></footer></form></dialog>
 <div class="toast" id="toast" role="status"></div>`;
 
 function drawModels() {
@@ -263,32 +395,19 @@ function drawModels() {
 }
 function syncAccountForm() {
   const api = kind === "api";
-  for (const b of document.querySelectorAll("#dlg-acc .seg button")) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
   for (const el of document.querySelectorAll("#dlg-acc .api-only")) el.hidden = !api;
   for (const el of document.querySelectorAll("#dlg-acc .anth-only")) el.hidden = !api || $("#a-proto").value !== "anthropic-messages";
   $("#a-sec-l").textContent = api ? "API key" : "Token";
-  $("#a-sec").placeholder = editing ? "leave empty to keep the current key" : api ? "sk-…" : "paste from claude setup-token";
+  $("#a-sec").placeholder = "leave empty to keep the current key";
   $("#a-fmsg").textContent = "";
 }
-function setKind(k) {
-  kind = k;
-  if (!editing) { mlist = k === "subscription" ? ["sonnet", "opus", "haiku"].map((n) => ({ n, on: true })) : []; mfast = null; if (k === "api") applyPreset(); }
-  syncAccountForm(); drawModels();
-}
-function applyPreset() {
-  const p = PRESETS[$("#a-prov").value]; if (!p) return;
-  $("#a-url").value = p.url; $("#a-proto").value = p.protocol; $("#a-auth").value = p.auth;
-  mlist = p.models.map((n) => ({ n, on: true })); mfast = p.fast;
-  syncAccountForm(); drawModels();
-}
 function openAccount(a) {
-  editing = a || null; kind = a?.kind || "subscription";
-  $("#dlg-acc-t").textContent = a ? `Edit ${a.name}` : "Add account";
-  $("#a-name").value = a?.name || ""; $("#a-url").value = a?.base_url || ""; $("#a-sec").value = ""; $("#a-err").textContent = "";
-  $("#a-proto").value = a?.protocol || "anthropic-messages"; $("#a-auth").value = a?.auth_header || "bearer";
-  for (const p of ["input", "output", "cache_read", "cache_write"]) $(`#a-p-${p}`).value = a?.prices?.[p] ?? "";
-  $("#a-del").hidden = !a;
-  if (a) { mlist = a.models.map((n) => ({ n, on: true })); mfast = a.fast_model; syncAccountForm(); drawModels(); } else setKind(kind);
+  editing = a; kind = a.kind;
+  $("#dlg-acc-t").textContent = `Edit ${a.name}`;
+  $("#a-name").value = a.name; $("#a-url").value = a.base_url || ""; $("#a-sec").value = ""; $("#a-err").textContent = "";
+  $("#a-proto").value = a.protocol || "anthropic-messages"; $("#a-auth").value = a.auth_header || "bearer";
+  for (const p of ["input", "output", "cache_read", "cache_write"]) $(`#a-p-${p}`).value = a.prices?.[p] ?? "";
+  mlist = a.models.map((n) => ({ n, on: true })); mfast = a.fast_model; syncAccountForm(); drawModels();
   $("#dlg-acc").showModal(); $("#a-name").focus();
 }
 function accountForm() {
@@ -305,21 +424,14 @@ async function saveAccount() {
   const f = accountForm(), err = validateAccount(f), out = $("#a-err");
   if (err) { out.textContent = err; return; }
   const keep = mlist.filter((m) => m.on).map((m) => m.n);
-  let name = f.name;
+  const name = f.name;
   try {
-    if (editing) {
-      const body = { base_url: f.base_url, protocol: f.protocol, auth_header: f.auth_header };
-      if (kind === "subscription") for (const k of ["base_url", "protocol", "auth_header"]) delete body[k];
-      else body.prices = pricesForm();
-      if (f.secret) body.secret = f.secret;
-      if (f.name !== editing.name) body.rename = f.name;
-      await write("PUT", `/api/settings/account/${enc(editing.name)}`, body);
-    } else {
-      const body = { name: f.name, kind };
-      if (kind === "api") Object.assign(body, { protocol: f.protocol, auth_header: f.auth_header, base_url: f.base_url || null, prices: pricesForm() });
-      if (f.secret) body.secret = f.secret;
-      await write("POST", "/api/settings/account", body);
-    }
+    const body = { base_url: f.base_url, protocol: f.protocol, auth_header: f.auth_header };
+    if (kind === "subscription") for (const k of ["base_url", "protocol", "auth_header"]) delete body[k];
+    else body.prices = pricesForm();
+    if (f.secret) body.secret = f.secret;
+    if (f.name !== editing.name) body.rename = f.name;
+    await write("PUT", `/api/settings/account/${enc(editing.name)}`, body);
     const have = acc(name)?.models || [];
     const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
     if (add.length || remove.length || mfast !== (acc(name)?.fast_model ?? null)) {
@@ -328,20 +440,93 @@ async function saveAccount() {
   } catch (e) { out.textContent = e.message; return; }
   $("#dlg-acc").close(); flashName = name; draw(); toast("Saved");
 }
-async function deleteAccount() {
-  try { await write("DELETE", `/api/settings/account/${enc(editing.name)}`); } catch (e) { $("#a-err").textContent = e.message; return; }
-  $("#dlg-acc").close(); toast("Deleted");
-}
 async function fetchModels() {
   const msg = $("#a-fmsg");
   const f = accountForm();
-  if (!editing) { msg.textContent = "save the account first, then fetch"; return; }
   if (f.secret || f.base_url !== (editing.base_url || "") && kind === "api") msg.textContent = "fetching with the saved settings…"; else msg.textContent = "fetching…";
   try {
     const { models } = await call("POST", `/api/settings/account/${enc(editing.name)}/fetch-models`);
     for (const n of models) if (!mlist.some((m) => m.n === n)) mlist.push({ n, on: false });
     msg.textContent = `${models.length} models found: tick the ones to keep`; drawModels();
   } catch (e) { msg.textContent = e.message; }
+}
+
+// ---------- delete with confirmation ----------
+function askDelete(kindOf, name) {
+  const c = deleteCheck(kindOf, name, data);
+  pendingDel = { kind: kindOf, name };
+  $("#del-t").textContent = c.title;
+  $("#del-b").innerHTML = `<ul>${c.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>${c.blocked ? "" : "<p>This cannot be undone.</p>"}`;
+  $("#del-ok").disabled = c.blocked;
+  $("#dlg-del").showModal();
+}
+async function confirmDelete() {
+  const { kind: k, name } = pendingDel; pendingDel = null;
+  $("#dlg-del").close();
+  try { await write("DELETE", `/api/settings/${k}/${enc(name)}`); toast(`Deleted ${k} ${name}`); }
+  catch (e) { toast(e.message, true); }
+}
+
+// ---------- add connection wizard ----------
+const wizPresets = (provider) => [...Object.entries(PRESETS).filter(([, v]) => v && `api:${v.protocol}` === provider).map(([k]) => k), "Custom"];
+function wizPaint() {
+  const { step, provider } = wiz, isApi = provider.startsWith("api:"), body = $("#add-b");
+  for (const s of document.querySelectorAll("#add-steps span")) s.classList.toggle("on", Number(s.dataset.s) <= step);
+  $("#add-back").hidden = step !== 2; $("#add-next").textContent = step === 3 ? "Add connection" : "Next";
+  $("#add-t").textContent = "Add connection";
+  if (step === 1) body.innerHTML = `<p class="full">Which provider is this connection for?</p><div class="pick full">${[
+    ...data.subscriptions.map((s) => ({ id: s.id, label: s.label, hint: s.supported ? `subscription · runs on ${s.harness}` : "not supported yet", dis: !s.supported })),
+    ...API_GROUPS.map(([id, l]) => ({ id, label: l, hint: "API key", dis: false }))].map((o) =>
+    `<label class="${o.dis ? "dis" : ""}"><input type="radio" name="w-prov" value="${esc(o.id)}" ${o.id === provider ? "checked" : ""} ${o.dis ? "disabled" : ""}> ${esc(o.label)}<small>${esc(o.hint)}</small></label>`).join("")}</div>`;
+  if (step === 2) body.innerHTML = `<div class="field full"><label for="w-name">Name</label><input id="w-name" autocomplete="off" value="${esc(wiz.name)}"></div>
+    ${isApi ? `<div class="field"><label for="w-pre">Preset</label><select id="w-pre">${wizPresets(provider).map((x) => `<option ${x === wiz.preset ? "selected" : ""}>${esc(x)}</option>`).join("")}</select><span class="hint">fills the base URL</span></div>
+    <div class="field"><label for="w-url">Base URL</label><input id="w-url" value="${esc(wiz.url)}" placeholder="empty = api.anthropic.com (x-api-key only)"></div>` : ""}
+    <div class="field full"><label for="w-tok">${isApi ? "API key" : "Setup-token"}</label><input id="w-tok" type="password" autocomplete="new-password" placeholder="${isApi ? "sk-…" : "paste from claude setup-token"}"><span class="hint">Stored on the board, never shown again.</span></div>
+    <p class="err full" id="w-err" role="alert"></p>`;
+  if (step === 3) body.innerHTML = `<p class="full">Models this connection may run: tick the ones to keep.</p><div class="pick full">${wiz.models.map((m) =>
+    `<label><input type="checkbox" data-wm="${esc(m.n)}" ${m.on ? "checked" : ""}> <span class="mono">${esc(m.n)}</span></label>`).join("") || `<span class="faint">No models found: add them later with Edit.</span>`}</div>
+    <p class="err full" id="w-err" role="alert"></p>`;
+}
+function openWizard(provider) {
+  const sup = data.subscriptions.find((s) => s.id === provider);
+  wiz = { step: 1, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", fast: null, models: [], created: null };
+  wizPaint(); $("#dlg-add").showModal();
+}
+function wizPickPreset(p) {
+  wiz.preset = p;
+  const v = PRESETS[p]; if (v) { wiz.url = v.url; wiz.auth = v.auth; wiz.fast = v.fast; wiz.presetModels = v.models; }
+}
+async function wizNext() {
+  const err = (m) => { $("#w-err").textContent = m; };
+  if (wiz.step === 1) {
+    wiz.provider = document.querySelector("input[name=w-prov]:checked")?.value || wiz.provider;
+    if (wiz.provider.startsWith("api:")) wizPickPreset(wizPresets(wiz.provider)[0]);
+    wiz.step = 2; wizPaint();
+  } else if (wiz.step === 2) {
+    const isApi = wiz.provider.startsWith("api:");
+    wiz.name = $("#w-name").value.trim(); if (isApi) wiz.url = $("#w-url").value.trim();
+    const f = { kind: isApi ? "api" : "subscription", name: wiz.name, protocol: isApi ? wiz.provider.slice(4) : null, auth_header: wiz.auth, base_url: wiz.url };
+    const bad = validateAccount(f); if (bad) return err(bad);
+    const body = { name: wiz.name, kind: f.kind };
+    if (isApi) Object.assign(body, { protocol: f.protocol, auth_header: f.protocol === "anthropic-messages" ? wiz.auth : null, base_url: wiz.url || null, prices: {} });
+    const secret = $("#w-tok").value; if (secret) body.secret = secret;
+    try {
+      await write("POST", "/api/settings/account", body);
+      wiz.created = wiz.name;
+      const have = acc(wiz.name)?.models || [];
+      const names = isApi ? [...(wiz.presetModels || [])] : [...(data.subscriptions.find((s) => s.id === wiz.provider)?.models || [])];
+      if (isApi && secret) { try { for (const n of (await call("POST", `/api/settings/account/${enc(wiz.name)}/fetch-models`)).models) if (!names.includes(n)) names.push(n); } catch { /* the preset's models stay */ } }
+      wiz.models = [...new Set([...have, ...names])].map((n) => ({ n, on: true }));
+    } catch (e) { return err(e.message); }
+    wiz.step = 3; wizPaint();
+  } else {
+    const keep = wiz.models.filter((m) => m.on).map((m) => m.n), have = acc(wiz.created)?.models || [];
+    const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
+    try {
+      if (add.length || remove.length || wiz.fast) await write("PUT", `/api/settings/account/${enc(wiz.created)}/models`, { add, remove, fast: keep.includes(wiz.fast) ? wiz.fast : null });
+    } catch (e) { return err(e.message); }
+    $("#dlg-add").close(); flashName = wiz.created; draw(); toast("Connection added");
+  }
 }
 
 function fillModels(selected) {
@@ -360,7 +545,7 @@ function openProfile(p) {
   $("#p-acc").innerHTML = opts.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")
     + left.map((a) => `<option disabled>${esc(a.name)} · needs dsh (phase 2)</option>`).join("");
   $("#p-acc").value = p?.account || ""; fillModels(p?.model);
-  $("#p-err").textContent = ""; $("#p-del").hidden = !p; $("#dlg-prof").showModal(); $("#p-name").focus();
+  $("#p-err").textContent = ""; $("#dlg-prof").showModal(); $("#p-name").focus();
 }
 async function saveProfile() {
   const v = { name: $("#p-name").value.trim(), role: $("#p-role").value, harness: $("#p-h").value, model: $("#p-model").value, effort: $("#p-eff").value, level: $("#p-lv").value, account: $("#p-acc").value || null };
@@ -373,10 +558,6 @@ async function saveProfile() {
   } catch (e) { $("#p-err").textContent = e.message; return; }
   $("#dlg-prof").close(); flashName = v.name; draw(); toast("Saved");
 }
-async function deleteProfile() {
-  try { await write("DELETE", `/api/settings/profile/${enc(editingProf.name)}`); } catch (e) { $("#p-err").textContent = e.message; return; }
-  $("#dlg-prof").close(); toast("Deleted");
-}
 
 // ---------- events ----------
 async function onChange(e) {
@@ -384,7 +565,8 @@ async function onChange(e) {
   try {
     if (t.dataset?.setting) {
       const num = t.type === "number";
-      if (num && !(Number(t.value) >= 1)) t.value = 1;
+      const min = t.id === "s-quota_refresh_minutes" ? 0 : 1;
+      if (num && !(Number(t.value) >= min)) t.value = min;
       if (t.id === "s-account_pick") $("#s-account_pick-hint").textContent = PICK_MODES.find((m) => m[0] === t.value)?.[2] ?? "";
       await write("PUT", `/api/settings/setting/${enc(t.dataset.setting)}`, { value: num ? Number(t.value) : t.value });
       toast("Saved");
@@ -395,9 +577,10 @@ async function onChange(e) {
       flashName = a.name; draw();
       if (last) toast("Turned off the last usable subscription: unpinned runs stop with quota", true);
       else toast(t.checked ? `${a.name} on` : `${a.name} off: the squad skips it`);
-    } else if (t.id === "a-prov") applyPreset();
+    } else if (t.id === "w-pre") { wiz.name = $("#w-name").value; wizPickPreset(t.value); $("#w-url").value = wiz.url; }
     else if (t.id === "a-proto") syncAccountForm();
     else if (t.id === "p-acc") fillModels();
+    else if (t.dataset?.wm) wiz.models.find((x) => x.n === t.dataset.wm).on = t.checked;
     else if (t.dataset?.m) {
       const m = mlist.find((x) => x.n === t.dataset.m); m.on = t.checked;
       if (!m.on && mfast === m.n) { mfast = null; drawModels(); }
@@ -405,21 +588,25 @@ async function onChange(e) {
   } catch (err) { toast(err.message, true); await load(); }
 }
 async function onClick(e) {
+  const go = e.target.closest("a[data-go]");
+  if (go) { e.preventDefault(); selectTab(go.dataset.go, true); return; }
   const b = e.target.closest("button"); if (!b) return;
   try {
-    if (b.id === "add-acc") openAccount(null);
+    if (b.dataset.tab) selectTab(b.dataset.tab);
+    else if (b.dataset.add) openWizard(b.dataset.add);
+    else if (b.id === "add-next") await wizNext();
+    else if (b.id === "add-back") { wiz.step = 1; wizPaint(); }
+    else if (b.dataset.del) askDelete(b.dataset.del, b.dataset.name);
+    else if (b.id === "del-ok") await confirmDelete();
     else if (b.id === "add-prof") openProfile(null);
     else if (b.dataset.ea) openAccount(acc(b.dataset.ea));
     else if (b.dataset.ep) openProfile(data.profiles.find((p) => p.name === b.dataset.ep));
-    else if (b.dataset.kind) setKind(b.dataset.kind);
     else if (b.dataset.close !== undefined) b.closest("dialog").close();
     else if (b.dataset.star) { mfast = mfast === b.dataset.star ? null : b.dataset.star; drawModels(); }
     else if (b.id === "a-maddb") {
       const n = $("#a-madd").value.trim();
       if (n && !mlist.some((m) => m.n === n)) { mlist.push({ n, on: true }); $("#a-madd").value = ""; drawModels(); }
     } else if (b.id === "a-fetch") await fetchModels();
-    else if (b.id === "a-del") await deleteAccount();
-    else if (b.id === "p-del") await deleteProfile();
     else if (b.dataset.pmv) {
       const p = data.profiles.find((x) => x.name === b.dataset.pmv);
       const same = groupProfiles(data.profiles).find((g) => g.level === p.level).profiles.filter((x) => x.role === p.role);
@@ -432,6 +619,13 @@ async function onClick(e) {
     }
   } catch (err) { toast(err.message, true); }
 }
+function onKey(e) {
+  const t = e.target.closest?.("[role=tab]");
+  if (!t) return;
+  const ids = TABS.map(([id]) => id), i = ids.indexOf(t.dataset.tab);
+  const to = { ArrowRight: ids[(i + 1) % ids.length], ArrowLeft: ids[(i + ids.length - 1) % ids.length], Home: ids[0], End: ids[ids.length - 1] }[e.key];
+  if (to) { e.preventDefault(); selectTab(to, true); }
+}
 
 let wired = false;
 function wire() {
@@ -440,8 +634,10 @@ function wire() {
   document.body.insertAdjacentHTML("beforeend", DIALOGS);
   document.addEventListener("change", onChange);
   document.addEventListener("click", onClick);
+  document.addEventListener("keydown", onKey);
   $("#f-acc").addEventListener("submit", (e) => { e.preventDefault(); saveAccount(); });
   $("#f-prof").addEventListener("submit", (e) => { e.preventDefault(); saveProfile(); });
+  $("#f-add").addEventListener("submit", (e) => { e.preventDefault(); wizNext(); });
 }
 
 export async function load() {
