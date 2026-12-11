@@ -252,7 +252,8 @@ def _cleanup(sq: Squad, board: Board, key: str) -> None:
             h = harness.adapter(state[f"{role}_session_harness"])
             docker.on_home(sq, home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
     docker.remove_group(sq, key)
-    for path in packet.runs_dir(sq.root, key).iterdir():
+    folder = packet.runs_dir(sq.root, key)
+    for path in folder.iterdir() if folder.exists() else ():
         if path.name not in KEEP:
             shutil.rmtree(path) if path.is_dir() else path.unlink()
 
@@ -565,6 +566,16 @@ def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
     tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
     if not any(i["stage"] in ACTIVE and i not in waiting for i in tasks):
+        held = docker.owners(sq)
+        for item in tasks:
+            if item["stage"] == "done" and item["key"] in held:
+                try:
+                    _cleanup(sq, board, item["key"])
+                except InfraError as exc:   # the work is done: a cleanup failure must not fail this run
+                    folder = packet.runs_dir(sq.root, item["key"])
+                    folder.mkdir(parents=True, exist_ok=True)
+                    with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+                        f.write(f"\n## Cleanup\n\nfailed (clean removes what is left): {exc}\n")
         for repo in hub.repos(sq):
             try:
                 hub.sync(sq, repo)

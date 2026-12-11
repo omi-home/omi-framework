@@ -319,6 +319,18 @@ def stop_all(sq: Squad, keep: Collection[str] = frozenset()) -> None:
         run(["docker", "stop", *names], check=False)
 
 
+def owners(sq: Squad) -> set[str]:
+    """Owners (`omi.task` labels) that still hold a container or a work volume in this workspace."""
+    found = set()
+    for row in _lines(run(["docker", "ps", "-a", "--filter", f"label={_label(sq)}",
+                           "--format", '{{.Names}} {{.Label "omi.task"}}'])):
+        found.add(row.partition(" ")[2])
+    for row in _lines(run(["docker", "volume", "ls", "--filter", f"label={_label(sq)}",
+                           "--format", '{{.Name}} {{.Label "omi.task"}}'])):
+        found.add(row.partition(" ")[2])
+    return {owner for owner in found if owner}
+
+
 def remove_group(sq: Squad, owner: str) -> None:
     """Remove the owner's containers and work volume; the shared session volumes stay."""
     names = _lines(run(["docker", "ps", "-a", "--filter", f"label={_label(sq)}", "--filter", f"label=omi.task={owner}",

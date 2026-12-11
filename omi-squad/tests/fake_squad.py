@@ -83,6 +83,7 @@ class FakeHost:
 
     def __init__(self):
         self.calls, self.running, self.stopped, self.work, self.labels = [], set(), set(), {}, {}
+        self.volumes = {}   # volume name -> its --label values
 
     def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
         self.calls.append(list(argv))
@@ -92,6 +93,18 @@ class FakeHost:
             names = self.running | (self.stopped if "-a" in rest else set())
             shown = sorted(n for n in names if not wanted - self.labels.get(n, wanted))
             out = "\n".join(self._row(n, rest) for n in shown)
+        elif verb == "volume":
+            sub = rest[0] if rest else ""
+            if sub == "ls":
+                wanted = {rest[i + 1].removeprefix("label=") for i, a in enumerate(rest) if a == "--filter"}
+                names = sorted(n for n, labels in self.volumes.items() if not wanted - labels)
+                out = "\n".join(self._volume_row(n, rest) for n in names)
+            elif sub == "create":
+                labels = {rest[i + 1] for i, a in enumerate(rest) if a == "--label"}
+                self.volumes[rest[-1]] = labels
+            elif sub == "rm":
+                for name in rest[1:]:
+                    self.volumes.pop(name, None)
         elif verb == "run" and "--name" in rest:
             name = rest[rest.index("--name") + 1]
             self.running.add(name)
@@ -113,6 +126,14 @@ class FakeHost:
         if "--format" not in rest or "omi.task" not in rest[rest.index("--format") + 1]:
             return name
         owners = [label.partition("=")[2] for label in self.labels.get(name, ()) if label.startswith("omi.task=")]
+        return f"{name} {owners[0]}" if owners else name
+
+    def _volume_row(self, name, rest):
+        """`volume ls --format` naming `omi.task`: `{{.Name}} {{.Label "omi.task"}}` is name and owner;
+        `-q` (or no format) is the name alone."""
+        if "--format" not in rest or "omi.task" not in rest[rest.index("--format") + 1]:
+            return name
+        owners = [label.partition("=")[2] for label in self.volumes.get(name, ()) if label.startswith("omi.task=")]
         return f"{name} {owners[0]}" if owners else name
 
     def named(self, verb):

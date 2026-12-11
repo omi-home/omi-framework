@@ -1156,6 +1156,58 @@ class TaskGroups(PipelineBase):
         self.assertEqual(self.fake.docker.running, set())
         self.assertTrue(any(n.startswith("omi-2-ws-engineer") for n in self.fake.docker.stopped))
 
+    def test_hand_closed_task_leaves_no_containers_or_volumes(self):
+        # Catches: a task closed by hand (stage done with no merge) leaving its containers, work volume and
+        # run files behind in Docker (OMI-148/150 still there 11 hours later).
+        # The group is seeded on the fake host directly: `docker.ensure(work=True)` would mount the shared
+        # fake workspace and its a.go would trip the next task's scope check.
+        name = docker.container_name(self.sq, "OMI-2", "engineer-x")
+        self.fake.docker.running.add(name)
+        self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
+        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-2")] = \
+            {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
+        runs_dir = self.fake.runs("OMI-2")
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["engineer_session"] = "s-1"
+        runs.save_state(self.sq.root, "OMI-2", state)
+        for filename in ("report.md", "summary.md", "run-1.json", "task.md"):
+            (runs_dir / filename).write_text("x\n", encoding="utf-8")
+        self.board.move_status("OMI-2", "done")   # closed by hand: stage done without a merge
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+        pipeline._finish(self.sq, self.board, [])
+        self.assertEqual(sorted(p.name for p in runs_dir.iterdir()), ["report.md", "state.json", "summary.md"])
+        self.assertEqual(docker.owners(self.sq), set())
+        self.assertFalse(any(n.startswith("omi-2-ws-") for n in self.fake.docker.running | self.fake.docker.stopped))
+        self.assertNotIn(docker._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
+
+    def test_waiting_task_keeps_group_at_finish(self):
+        # Catches: the idle cleanup removing the group of a task parked at waiting/blocked, whose sessions
+        # and uncommitted work must survive for `fix`.
+        name = docker.container_name(self.sq, "OMI-2", "engineer-x")
+        self.fake.docker.running.add(name)
+        self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
+        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-2")] = \
+            {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
+        self.board.move_stage("OMI-2", "waiting")
+        self.board.move_status("OMI-2", "blocked")
+        pipeline._finish(self.sq, self.board, [])
+        self.assertIn("OMI-2", docker.owners(self.sq))
+        self.assertIn(docker._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
+        self.assertTrue(any(n.startswith("omi-2-ws-") for n in self.fake.docker.stopped))
+
+    def test_review_plan_owner_keeps_group_at_finish(self):
+        # Catches: the idle cleanup removing a plan-level owner's group (review-plan runs in the feature
+        # item's group), which is not a task at stage done.
+        name = docker.container_name(self.sq, "OMI-1", "reviewer-x")
+        self.fake.docker.running.add(name)
+        self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-1"}
+        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-1")] = \
+            {f"omi.squad={self.sq.label}", "omi.task=OMI-1"}
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertIn("OMI-1", docker.owners(self.sq))
+        self.assertIn(docker._work_volume(self.sq, "OMI-1"), self.fake.docker.volumes)
+
     def test_gate_runs_in_task_gate_container(self):
         # Catches: the gate still exec'ing in a shared slot container, or left running after the step.
         stopped = []

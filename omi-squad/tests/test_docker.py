@@ -505,6 +505,24 @@ class TaskContainers(unittest.TestCase):
             docker.remove_group(self.sq, "OMI-104")   # no work volume: not an error
         self.assertEqual(fake.named("rm"), [])
 
+    def test_owners_merges_container_and_volume_labels(self):
+        # Catches: a hand-closed task whose containers were removed but whose work volume stayed (or the reverse)
+        # never being offered for cleanup, or one owner listed twice.
+        fake = FakeDocker({("docker", "ps"): (0, "c1 OMI-7\nc2 OMI-8\nc3\n"),
+                           ("docker", "volume", "ls"): (0, f"v1 OMI-8\nv2 OMI-9\nv3 \n")})
+        with mock.patch.object(docker, "run", fake):
+            self.assertEqual(docker.owners(self.sq), {"OMI-7", "OMI-8", "OMI-9"})
+        ps = fake.named("ps")[0]
+        self.assertIn("-a", ps)
+        self.assertIn(f"label=omi.squad={self.sq.label}", ps)
+        ls = fake.named("volume ls")[0]
+        self.assertIn(f"label=omi.squad={self.sq.label}", ls)
+
+    def test_owners_empty(self):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "volume", "ls"): (0, "")})
+        with mock.patch.object(docker, "run", fake):
+            self.assertEqual(docker.owners(self.sq), set())
+
     def test_on_home(self):
         fake = FakeDocker()
         with mock.patch.object(docker, "run", fake):
