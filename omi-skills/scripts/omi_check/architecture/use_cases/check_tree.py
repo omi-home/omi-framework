@@ -1,6 +1,4 @@
 """check_tree: rules layers/flat/mirror/sections over each plugin/python app's tree."""
-from pathlib import Path
-
 from ...model import Violation
 from ...walk import iter_files
 from ..adapters.js_imports import JsImports
@@ -13,71 +11,63 @@ PY_FIX = "{domain,use_cases,adapters}/"
 JS_FIX = "{model,use-cases,api,components}/"
 
 
-def _packages(cfg, app, rels: list[str]) -> dict[str, str]:
-    """Package name -> app-relative folder, for every folder (plugin) with `__init__.py`."""
+def _packages(stack: str, rels: list[str]) -> dict[str, str]:
+    """Package name -> folder (app-relative for python, project-relative for plugin),
+    for every folder with `__init__.py` under `src/` (python) or after `scripts/` (plugin).
+    The plugin form is `<plugin>/scripts/<pkg>/...`, so find `scripts` anywhere."""
     packages: dict[str, str] = {}
     folders = sorted({rel.rsplit("/", 1)[0] if "/" in rel else "" for rel in rels
                       if rel.rsplit("/", 1)[-1] == "__init__.py"})
     for folder in folders:
         parts = folder.split("/") if folder else []
-        if app.stack == "python":
-            # src/<pkg>/... (features/... below it): pkg is the folder under src/.
-            if len(parts) >= 2 and parts[0] == "src" and "features" not in parts:
+        if stack == "python":
+            if len(parts) >= 2 and parts[0] == "src":
                 packages.setdefault(parts[1], f"src/{parts[1]}")
-            elif len(parts) >= 4 and parts[0] == "src" and parts[2] == "features":
-                packages.setdefault(parts[1], f"src/{parts[1]}")
-        else:
-            # scripts/<pkg>/... directly under scripts/.
-            if len(parts) >= 2 and parts[0] == "scripts" and not parts[1].endswith(".py"):
-                packages.setdefault(parts[1], f"scripts/{parts[1]}")
+        elif "scripts" in parts:
+            i = parts.index("scripts")
+            if i + 1 < len(parts) and not parts[i + 1].endswith(".py"):
+                packages.setdefault(parts[i + 1], "/".join(parts[: i + 2]))
     return packages
 
 
-def _flat_fix(app, p: Place) -> str:
-    fix = JS_FIX if p.layer in ("model", "use-cases", "api", "components") else PY_FIX
+def _flat_fix(rel: str, p: Place) -> str:
+    fix = JS_FIX if rel.endswith((".js", ".mjs")) else PY_FIX
     if p.feature is None:
-        return f"move into shared/{fix}" if p.package else f"move into {fix}"
+        return f"move into shared/{fix}"
     return f"move into {p.feature}/{fix}"
 
 
-def _is_flat(app, rel: str, p: Place) -> bool:
-    """A package code file with no layer. Package-root `__init__`/`__main__` are allowed, and
-    `__init__.py` only marks a folder (feature/shared/entry/layer packages) — it carries no
-    responsibility to move. Entry scripts run by path are not in a package (place is None)."""
+def _is_flat(stack: str, rel: str, p: Place) -> bool:
+    """A package code file with no layer. Package-root `__main__` is allowed, and `__init__.py`
+    only marks a folder (feature/shared/entry/layer packages) — it carries no responsibility
+    to move. Entry scripts run by path are not in a package (place is None)."""
     if p.layer is not None:
         return False
     name = rel.rsplit("/", 1)[-1]
     if name == "__init__.py":
         return False
     parts = rel.split("/")
-    if app.stack == "plugin" and len(parts) == 3 and parts[0] == "scripts" and name == "__main__.py":
-        return False
-    if app.stack == "python" and len(parts) == 3 and parts[0] == "src" and name == "__main__.py":
-        return False
+    # Package root: src/<pkg>/__main__.py (python) or .../scripts/<pkg>/__main__.py (plugin).
+    if name == "__main__.py":
+        if stack == "python" and len(parts) == 3 and parts[0] == "src":
+            return False
+        if stack == "plugin" and "scripts" in parts and len(parts) - parts.index("scripts") == 3:
+            return False
     return True
 
 
-def _python_module(rel: str, app, packages: dict[str, str]) -> str:
-    """Dotted module of a .py file; a package `__init__` keeps its `.__init__` suffix (F4)."""
+def _python_module(stack: str, rel: str) -> str:
+    """Dotted module of a .py file; a package `__init__` keeps its `.__init__` suffix (F4).
+    Dotted from the package folder: after `src/` (python) or after `scripts/` (plugin)."""
     parts = rel.split("/")
-    if app.stack == "python":
-        # src/<pkg>/... -> dotted from <pkg>.
-        if len(parts) >= 2 and parts[0] == "src":
-            mods = parts[1:-1] + [parts[-1][:-3]]
-            return ".".join(mods)
-        return ".".join(parts[:-1] + [parts[-1][:-3]])
-    # plugin: scripts/<pkg>/... -> dotted from <pkg>.
-    if len(parts) >= 3 and parts[0] == "scripts":
+    if stack == "python" and len(parts) >= 2 and parts[0] == "src":
         mods = parts[1:-1] + [parts[-1][:-3]]
-        return ".".join(mods)
-    return ".".join(parts[:-1] + [parts[-1][:-3]])
-
-
-def _js_module(rel: str, app) -> str:
-    """Import-resolution base for a JS file: its folder path minus the plugin prefix is not
-    needed — relative specifiers resolve against the file's own folder, so pass the file's
-    app-relative path and let JsImports resolve `../x.js` against it."""
-    return rel
+    elif stack == "plugin" and "scripts" in parts:
+        i = parts.index("scripts")
+        mods = parts[i + 1:-1] + [parts[-1][:-3]]
+    else:
+        mods = parts[:-1] + [parts[-1][:-3]]
+    return ".".join(mods)
 
 
 def check_tree(cfg) -> list[Violation]:
@@ -88,18 +78,15 @@ def check_tree(cfg) -> list[Violation]:
         if app.stack not in ("plugin", "python"):
             continue
         rels = sorted(iter_files(cfg, app, EXTS))
+        rel_set = set(rels)
         # Project-relative paths, for mirror/domain functions and Violation paths.
         proj_rels = [app.project_path(r) for r in rels]
         proj_set = set(proj_rels)
-        packages_app = _packages(cfg, app, rels)
-        # packages for domain functions, in the form each domain function expects:
-        # - plugin: project-relative folders (mirror picks a plugin's own package by prefix).
-        # - python: app-relative `src/<pkg>` folders (mirror._pkg_folder matches `src/...`).
-        if app.stack == "python":
-            packages = dict(packages_app)
-        else:
-            packages = {name: (app.project_path(folder) if app.path != "." else folder)
-                        for name, folder in packages_app.items()}
+        packages = _packages(app.stack, rels)
+        if app.stack == "plugin":
+            # mirror picks a plugin's own package by project-relative prefix; module_place
+            # accepts either form. `project_path` already handles app path ".".
+            packages = {name: app.project_path(folder) for name, folder in packages.items()}
         # Stem -> project-relative sources, for the mirror fix suggestion.
         by_stem: dict[str, list[str]] = {}
         for prel in proj_rels:
@@ -110,10 +97,10 @@ def check_tree(cfg) -> list[Violation]:
         for rel, prel in zip(rels, proj_rels):
             p = place_of(rel, app.stack)
             # --- flat: a package file whose Place.layer is None (package-root files allowed).
-            if p is not None and _is_flat(app, rel, p):
+            if p is not None and _is_flat(app.stack, rel, p):
                 out.append(Violation("flat", prel, None,
                                      f"{p.feature or 'package'} file outside a layer folder",
-                                     _flat_fix(app, p)))
+                                     _flat_fix(rel, p)))
             text_path = cfg.root / prel
             try:
                 text = text_path.read_text(encoding="utf-8", errors="replace")
@@ -128,16 +115,16 @@ def check_tree(cfg) -> list[Violation]:
             if p is None:
                 continue
             if rel.endswith(".py"):
-                module = _python_module(rel, app, packages)
-                imports = py_reader.imports(text, module)
+                imports = py_reader.imports(text, _python_module(app.stack, rel))
                 is_js = False
             else:
-                imports = js_reader.imports(text, _js_module(rel, app))
+                imports = js_reader.imports(text, rel)
                 is_js = True
             seen: set[tuple[int, str]] = set()
             for line, mod in imports:
                 if is_js:
-                    dst = _js_place(mod, p, app, packages, packages_app, rel)
+                    dst = None if (not mod or mod.startswith("node:")) else place_of(
+                        mod if mod.endswith((".js", ".mjs")) else f"{mod}.js", app.stack)
                 else:
                     dst = module_place(mod, packages, app.stack)
                 problem = dependency.problem(p, mod, dst)
@@ -162,7 +149,7 @@ def check_tree(cfg) -> list[Violation]:
             expected = mirror.expected_source(probe, app.stack, packages)
             if expected is None:
                 continue
-            exists = expected in proj_set if app.stack == "plugin" else (expected in set(rels))
+            exists = expected in proj_set if app.stack == "plugin" else (expected in rel_set)
             if exists:
                 continue
             stem = _test_stem(rel)
@@ -200,31 +187,10 @@ def _test_stem(rel: str) -> str:
     return name.rsplit(".", 1)[0]
 
 
-def _js_place(mod: str, src: Place, app, packages: dict, packages_app: dict, rel: str) -> Place | None:
-    """Place of a resolved JS import. Relative imports resolve to a path under the file's
-    folder (app-relative, e.g. `scripts/pkg/web/items/model/item` or `web/items/model/item`
-    for python); place_of on that path (with a `.js` suffix) gives the layer. Bare
-    specifiers (node:*, fs, ...) have no place."""
-    if not mod or mod.startswith("node:"):
-        return None
-    if mod.startswith("."):
-        return None
-    # Relative resolution already happened in JsImports against the file's folder, so a
-    # resolved path containing the package/web structure places directly; anything else
-    # is a bare specifier (returned as-is).
-    candidate = mod if mod.endswith((".js", ".mjs")) else f"{mod}.js"
-    placed = place_of(candidate, app.stack)
-    if placed is not None:
-        return placed
-    # The resolved path may lack the `scripts/<pkg>/` prefix when the importing file is
-    # passed app-relative without it — rebuild it from the importing file's place.
-    return None
-
-
 def _layers_fix(src: Place, dst: Place | None, mod: str, is_js: bool) -> str:
     if dst is not None and dst.layer is not None:
         if src.layer in ("domain", "model"):
-            return f"depend on domain only; move I/O and cross-layer use behind ports"
+            return "depend on domain only; move I/O and cross-layer use behind ports"
         return f"depend on {src.layer}'s allowed layers (domain/ports), not {dst.layer}"
     top = mod.split("/", 1)[0].split(".", 1)[0] if is_js else mod.split(".", 1)[0]
     return f"move I/O ({top}) behind a port in ports.py, implemented in adapters/"

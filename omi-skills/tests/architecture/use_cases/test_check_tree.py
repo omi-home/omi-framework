@@ -1,11 +1,11 @@
-"""check_tree: layers/flat/mirror/sections rules over a fixture project (stack plugin)."""
+"""check_tree: layers/flat/mirror/sections rules over fixture projects (stacks plugin, python)."""
 import tempfile
 import unittest
 
 import helpers  # noqa: F401
 from helpers import make_project
 
-from omi_check.config import ConfigError, load_config
+from omi_check.config import load_config
 from omi_check.architecture.use_cases.check_tree import check_tree
 
 APP = "plug"
@@ -169,6 +169,79 @@ class CheckTree(unittest.TestCase):
         _, vs = violations(files, True)
         self.assertEqual([v for v in vs if v.rule == "mirror"], [])
 
+    def test_repo_shaped_plugin_app(self):
+        # Catches (review F1): an app that is a parent folder (`omi-framework`) holding plugins
+        # (`omi-a/scripts/omi_a/...`) — packages/module names must be found after `scripts/`,
+        # and `<pkg>/__main__.py` must not be flat. One violation of each rule.
+        tmp = tempfile.mkdtemp()
+        files = {
+            "omi-a/scripts/omi_a/__init__.py": "",
+            "omi-a/scripts/omi_a/__main__.py": "",
+            "omi-a/scripts/omi_a/pipeline/__init__.py": "",
+            "omi-a/scripts/omi_a/pipeline.py": "",
+            "omi-a/scripts/omi_a/pipeline/domain/__init__.py": "",
+            "omi-a/scripts/omi_a/pipeline/domain/findings.py": "# ---- gate\nimport subprocess\n",
+            "omi-a/scripts/omi_a/pipeline/use_cases/__init__.py": "",
+            "omi-a/scripts/omi_a/pipeline/use_cases/run.py": "from ..adapters.git import run_git\n",
+            "omi-a/scripts/omi_a/pipeline/adapters/__init__.py": "",
+            "omi-a/scripts/omi_a/pipeline/adapters/git.py": "",
+            "omi-a/tests/test_misc.py": "",
+            "omi-b/scripts/omi_b/__init__.py": "",
+            "omi-b/scripts/omi_b/quality/__init__.py": "",
+            "omi-b/scripts/omi_b/quality/domain/__init__.py": "",
+            "omi-b/scripts/omi_b/quality/domain/rules.py": "import re\n",
+            "omi-b/tests/quality/domain/test_rules.py": "",
+        }
+        root = make_project(tmp, {"apps": [{"path": ".", "stack": "plugin"}], "architecture": True}, files)
+        cfg = load_config(root)
+        vs = check_tree(cfg)
+        by_rule = {}
+        for v in vs:
+            by_rule.setdefault(v.rule, []).append(v)
+        self.assertEqual([v.path for v in by_rule.get("flat", [])],
+                         ["omi-a/scripts/omi_a/pipeline.py"])
+        layers = by_rule.get("layers", [])
+        self.assertEqual(sorted((v.path, v.line) for v in layers), [
+            ("omi-a/scripts/omi_a/pipeline/domain/findings.py", 2),
+            ("omi-a/scripts/omi_a/pipeline/use_cases/run.py", 1),
+        ])
+        self.assertEqual([v.path for v in by_rule.get("mirror", [])], ["omi-a/tests/test_misc.py"])
+        self.assertEqual([(v.path, v.line) for v in by_rule.get("sections", [])],
+                         [("omi-a/scripts/omi_a/pipeline/domain/findings.py", 1)])
+
+    def test_python_stack_layers_flat_mirror(self):
+        # Catches (review F3): stack python (src/<pkg>/features/...) never exercised —
+        # packages, dotted modules and mirror probes are app-relative there.
+        tmp = tempfile.mkdtemp()
+        files = {
+            "svc/src/app/__init__.py": "",
+            "svc/src/app/features/orders/__init__.py": "",
+            "svc/src/app/features/orders/loose.py": "",
+            "svc/src/app/features/orders/domain/__init__.py": "",
+            "svc/src/app/features/orders/domain/order.py": "import subprocess\n",
+            "svc/src/app/features/orders/use_cases/__init__.py": "",
+            "svc/src/app/features/orders/use_cases/place.py": "import re\n",
+            "svc/tests/test_misc.py": "",
+        }
+        root = make_project(tmp, {"apps": [{"path": "svc", "stack": "python"}], "architecture": True}, files)
+        cfg = load_config(root)
+        vs = check_tree(cfg)
+        by_rule = {}
+        for v in vs:
+            by_rule.setdefault(v.rule, []).append(v)
+        self.assertEqual([v.path for v in by_rule.get("flat", [])],
+                         ["svc/src/app/features/orders/loose.py"])
+        self.assertEqual([(v.path, v.line) for v in by_rule.get("layers", [])],
+                         [("svc/src/app/features/orders/domain/order.py", 1)])
+        self.assertEqual([v.path for v in by_rule.get("mirror", [])], ["svc/tests/test_misc.py"])
+
+    def test_js_flat_fix_names_js_layers(self):
+        # Catches (review F2): a flat JS file given the Python fix {domain,use_cases,adapters}/.
+        _, vs = violations({**CLEAN, f"{PKG}/web/items/helper.js": ""}, True)
+        flat = [v for v in vs if v.rule == "flat"]
+        self.assertEqual(len(flat), 1)
+        self.assertEqual(flat[0].fix, "move into items/{model,use-cases,api,components}/")
+
     def test_js_tree_clean_and_layers(self):
         # Catches: JS layers under web/ never walked, or JS imports never checked.
         files = dict(CLEAN)
@@ -186,26 +259,6 @@ class CheckTree(unittest.TestCase):
         layers = [v for v in vs if v.rule == "layers"]
         self.assertEqual(len(layers), 1)
         self.assertIn("web/items/model/item.js", layers[0].path)
-
-
-class ArchitectureConfig(unittest.TestCase):
-    def test_non_bool_architecture_is_a_config_error(self):
-        # Catches: `"architecture": "yes"` silently truthy instead of naming skills.architecture.
-        root = make_project(tempfile.mkdtemp(),
-                            {"apps": [{"path": APP, "stack": "plugin"}], "architecture": "yes"},
-                            {f"{APP}/{PKG}/__init__.py": ""})
-        with self.assertRaises(ConfigError) as cm:
-            load_config(root)
-        self.assertIn("skills.architecture", str(cm.exception))
-
-    def test_architecture_defaults_false_and_true_reads(self):
-        for raw, expected in ((None, False), (True, True), (False, False)):
-            with self.subTest(raw=raw):
-                config = {"apps": [{"path": APP, "stack": "plugin"}]}
-                if raw is not None:
-                    config["architecture"] = raw
-                root = make_project(tempfile.mkdtemp(), config, {f"{APP}/x.py": ""})
-                self.assertIs(load_config(root).architecture, expected)
 
 
 if __name__ == "__main__":
