@@ -161,7 +161,6 @@ class Docker(unittest.TestCase):
                        if "npm install" in line and "-g" in line and "playwright" in line)
         self.assertIn("playwright@1.66.0-alpha-2026-11-18", install)
         self.assertIn("@playwright/cli@0.1.25", install)
-        self.assertIn("/ms-playwright", text)
         self.assertTrue(any("chmod" in line and "/ms-playwright" in line or
                             "chown" in line and "/ms-playwright" in line
                             for line in text.splitlines()), text)
