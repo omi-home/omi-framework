@@ -290,6 +290,18 @@ class Runs(unittest.TestCase):
         self.assertEqual(code, 10)
         self.assertEqual(json.loads(out), {"key": "OMI-2", "kind": "blocked", "detail": "no db"})
 
+    def test_cli_collect_no_report_prints_blocked_and_blocks(self):
+        # Catches: `collect OMI-n` (a caller other than the pipeline) printing no_report and leaving the item
+        # in-progress/running, so _finish never stops its containers or syncs the hubs.
+        from helpers import run_cli
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status=None)
+        outcome = self.dispatch()
+        self.assertEqual(outcome.kind, "no_report")
+        self.assertNotEqual(self.board.show("OMI-2")["status"], "blocked")   # collect itself does not move it
+        code, out, err = run_cli(self.sq.root, "collect", "OMI-2")
+        self.assertEqual((code, out.strip()), (10, "OMI-2 blocked: engineer wrote no valid report.md"), err)
+        self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
+
     def test_collect_idempotent(self):
         self.dispatch()
         self.assertEqual(runs.collect(self.sq, self.board, "OMI-2").kind, "ok")

@@ -104,7 +104,13 @@ def _outcome_out(key, kind, detail):
 
 
 def _cmd_collect(args, root):
-    outcome = runs.collect(config.load(root), Board(root), args.key)
+    board = Board(root)
+    outcome = runs.collect(config.load(root), board, args.key)
+    if outcome.kind == "no_report":
+        # Outside the pipeline a missing report is the blocked stop it was before no_report existed: move the
+        # item and print blocked, so _finish/_waits_for_main park it instead of treating it as still active.
+        board.move_status(args.key, "blocked")
+        outcome = runs.Outcome("blocked", outcome.detail)
     return _outcome_out(args.key, outcome.kind, outcome.detail)
 
 

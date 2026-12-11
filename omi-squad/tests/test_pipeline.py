@@ -412,6 +412,21 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
 
+    def test_fix_infra_error_raised_is_not_counted(self):
+        # Catches: a counted fix round whose resume raises InfraError (Docker/board down) spending the attempt:
+        # _safe turns the exception into an infra stop, but the count taken before the raise was never refunded.
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
+        (self.fake.runs("OMI-2") / "run-1.json").write_text("{}", encoding="utf-8")   # a started round: _safe parks it
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["attempts"] = 1
+        state["last_stop"] = "findings"
+        runs.save_state(self.sq.root, "OMI-2", state)
+        with mock.patch.object(runs, "resume", mock.Mock(side_effect=InfraError("docker down"))):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+
     def test_stalled_dispatch_parks_and_fix_resumes(self):
         # Catches: a hung run stopping somewhere other than `waiting`, or a stalled fix round not counting.
         detail = "engineer run passed 60 min with no result; see /runs/OMI-2"
@@ -687,7 +702,7 @@ class Exhausted(PipelineBase):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
                                  message_file="/runs/OMI-2/fix-1.md", retry=True)
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)   # the counted round happened
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # reset, and the infra round refunds
         self.assertIn(f"retry: attempts reset by main (was {attempts})",
                       (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2").get("retries"), [attempts])
