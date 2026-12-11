@@ -1,13 +1,15 @@
 """omi_board.squad_config: defaults, account and profile rules, secrets kept out of show/history, pick."""
 import json
+import sqlite3
 import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import make_root
 from omi_board import squad_config as sc
 from omi_board.agent_runs import start_run
 from omi_board.items import add_item
-from omi_board.store import BoardError, open_board, transaction
+from omi_board.store import BoardError, RootError, open_board, transaction
 
 NOW = "2026-12-07T10:00:00Z"
 PAST = "2026-12-07T09:00:00Z"
@@ -638,6 +640,17 @@ class SquadConfig(unittest.TestCase):
         self.do(sc.rest_account, "ds", LATER, "limit", "t")
         with self.assertRaisesRegex(BoardError, f"quota: ds resting until {LATER_STORED}"):
             sc.pick(self.conn, "cheap", NOW)
+
+    def test_newer_board_squad_config_refuses_to_open(self):
+        # Catches: reading squad config off a newer board crashing on an unknown role instead of refusing at open.
+        from omi_board import schema
+        self.conn.close()
+        newer = len(schema.MIGRATIONS) + 1
+        raw = sqlite3.connect(Path(self._tmp.name) / ".omi/board/board.db")
+        raw.execute("INSERT INTO schema_version(version) VALUES (?)", (newer,))
+        raw.commit(); raw.close()
+        with self.assertRaisesRegex(RootError, rf"board\.db is at schema v{newer}, this omi-board knows v{len(schema.MIGRATIONS)}: update omi-board"):
+            open_board(Path(self._tmp.name))
 
 
 if __name__ == "__main__":

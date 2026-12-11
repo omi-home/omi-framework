@@ -10,7 +10,7 @@ from unittest import mock
 
 from helpers import PLUGIN, make_root, run_cli, run_cli_json
 from omi_board import schema, store
-from omi_board.store import open_board
+from omi_board.store import RootError, open_board
 
 
 def _columns(conn, tables):
@@ -68,6 +68,54 @@ class Store(unittest.TestCase):
                          list(range(1, len(schema.MIGRATIONS) + 1)))
         self.assertEqual(conn.execute("SELECT count(*) FROM projects").fetchone()[0], 2)
         conn.close()
+
+    def test_newer_board_refuses_to_open(self):
+        # Catches: an older omi-board opening a newer board.db and crashing later on an unknown value.
+        root = make_root(self.tmp)
+        conn = open_board(root)
+        conn.execute("INSERT INTO projects(name) VALUES ('keep')")
+        newer = len(schema.MIGRATIONS) + 1
+        conn.execute("INSERT INTO schema_version(version) VALUES (?)", (newer,))
+        conn.commit(); conn.close()
+        expected = f"board.db is at schema v{newer}, this omi-board knows v{len(schema.MIGRATIONS)}: update omi-board"
+        with self.assertRaisesRegex(RootError, r"^" + re.escape(expected) + r"$") as caught:
+            open_board(root)
+        self.assertEqual(str(caught.exception), expected)
+        raw = sqlite3.connect(root / ".omi/board/board.db")
+        try:
+            self.assertEqual([r[0] for r in raw.execute("SELECT version FROM schema_version ORDER BY version")],
+                             [*range(1, len(schema.MIGRATIONS) + 1), newer])
+            self.assertEqual([r[0] for r in raw.execute("SELECT name FROM projects ORDER BY id")],
+                             [root.resolve().name, "keep"])
+        finally:
+            raw.close()
+        code, _, err = run_cli(root, "list")
+        self.assertEqual(code, 2)
+        self.assertEqual(err, f"omi-board: {expected}\n")
+
+    def test_board_at_current_version_opens(self):
+        # Catches: a board at the code's version being refused.
+        root = make_root(self.tmp)
+        conn = open_board(root); conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+        finally:
+            conn.close()
+
+    def test_older_board_migrates_on_open(self):
+        # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
+            conn = open_board(root); conn.close()
+        # restore schema.MIGRATIONS (patch exits); simulate too: re-open applies rest
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+        finally:
+            conn.close()
 
     def _board_at_8(self, with_account, with_profile=False):
         root = make_root(self.tmp)

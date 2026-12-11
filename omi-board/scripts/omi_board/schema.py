@@ -445,6 +445,7 @@ def migrate(conn) -> list[int]:
 
     Foreign keys are off while a migration runs (a table rebuild drops a referenced table; the pragma is a no-op
     inside a transaction) and `PRAGMA foreign_key_check` must be empty before its COMMIT."""
+    _check_not_newer(conn)
     fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
     conn.execute("PRAGMA foreign_keys=OFF")
     try:
@@ -497,6 +498,17 @@ def _widen_stage(conn) -> None:
     except BaseException:
         conn.execute("ROLLBACK")
         raise
+
+
+def _check_not_newer(conn) -> None:
+    # Local import: store imports this module, so a top-level import would be circular.
+    from .store import RootError
+    applied = _applied(conn)
+    if applied:
+        db_version = max(applied)
+        code_version = len(MIGRATIONS)
+        if db_version > code_version:
+            raise RootError(f"board.db is at schema v{db_version}, this omi-board knows v{code_version}: update omi-board")
 
 
 def _migrate(conn) -> list[int]:
