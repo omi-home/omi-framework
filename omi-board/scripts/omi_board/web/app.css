@@ -18,6 +18,7 @@
   --st-done: #3fb950;
   --st-blocked: #f85149;
   --st-waiting: #d29922;
+  --st-cancelled: #6b7686;
 
   --risk-high: #ff7b72;
   --risk-medium: #d29922;
@@ -281,7 +282,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .pill .d { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
 .pill.active .d { animation: pulse 1.4s var(--ease) infinite; }
 .s-todo { --c: var(--st-todo); } .s-in_progress { --c: var(--st-progress); } .s-in_review { --c: var(--st-review); }
-.s-done { --c: var(--st-done); } .s-blocked { --c: var(--st-blocked); } .s-waiting { --c: var(--st-waiting); }
+.s-done { --c: var(--st-done); } .s-blocked { --c: var(--st-blocked); } .s-waiting { --c: var(--st-waiting); } .s-cancelled { --c: var(--st-cancelled); }
 .badge { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-strong); color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
 .badge.high { color: var(--risk-high); border-color: color-mix(in srgb, var(--risk-high) 45%, transparent); }
 .badge.medium { color: var(--risk-medium); border-color: color-mix(in srgb, var(--risk-medium) 45%, transparent); }
@@ -344,6 +345,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
   transition: border-color var(--fast), background var(--fast), box-shadow var(--mid);
 }
 .card:hover { border-color: var(--border-strong); background: var(--surface-3); }
+.card.cancelled { opacity: .55; }
 .card.active { border-color: color-mix(in srgb, var(--c) 50%, var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 20%, transparent), 0 6px 24px -10px color-mix(in srgb, var(--c) 60%, transparent); }
 .card.active::before { content: ""; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--c); animation: glow 1.6s var(--ease) infinite; }
 .card .top { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }

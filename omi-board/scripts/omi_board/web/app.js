@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips, TASK_KINDS,
-  isWaiting, modelLabel, money, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
+  isClosed, isWaiting, modelLabel, money, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
 } from "./board.js";
 import { showSettings, historyList } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -38,8 +38,8 @@ const STEP_ICON = {
 // Kinds in display order with their tags (titles are stored without one). Containers group work; leaves are worked.
 const KIND_TAG = { epic: "Epic", feature: "FR", nfr: "NFR", change: "CR", task: "Task", bug: "Bug", chore: "Chore" };
 export const isLeaf = (x) => TASK_KINDS.includes(x.kind);
-const STATUS_LABEL = { todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done", blocked: "Blocked" };
-const STATUS_VAR = { todo: "todo", in_progress: "progress", in_review: "review", done: "done", blocked: "blocked" };
+const STATUS_LABEL = { todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done", blocked: "Blocked", cancelled: "Cancelled" };
+const STATUS_VAR = { todo: "todo", in_progress: "progress", in_review: "review", done: "done", blocked: "blocked", cancelled: "cancelled" };
 const STAGE_STATUS = { ready: "todo", running: "in_progress", fixing: "in_progress", gate: "in_review", review: "in_review", merging: "in_review", done: "done" };
 const STEP_COLOR = { running: "var(--st-progress)", gate: "var(--accent)", review: "var(--st-review)", merging: "var(--st-done)" };
 
@@ -219,7 +219,8 @@ function renderStrip() {
     : '<span class="chip faint">idle</span>').join("");
   const q = snap.queue.map((e) => e.key);
   const t = snap.totals;
-  const pct = tasks.length ? (100 * counts.done) / tasks.length : 0;
+  const counted = tasks.filter((x) => !isClosed(x) || x.status === "done");
+  const pct = counted.length ? (100 * counts.done) / counted.length : 0;
   const closed = squadClosed();
   const strip = $("#strip");
   strip.classList.toggle("closed", closed);
@@ -237,7 +238,7 @@ function renderStrip() {
       <span class="agents">${agents}</span>
       <span class="faint">queue ${q.length ? q.map(esc).join(", ") : "—"}</span>
       <span class="faint">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</span>
-      <span class="progress"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span>`;
+      <span class="progress"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${counted.length} done</span></span>`;
   bodyEl.innerHTML = pipes || '<div class="idle">Squad is idle</div>';
   if (was && !was.id) {
     const el = [...strip.querySelectorAll("[data-tip]")].find((n) => n.dataset.tip === was.tip && n.classList.contains("k") === was.key);
@@ -315,7 +316,7 @@ function filterOptions(view) {
   return {
     milestone: (snap.milestones || []).map((m) => m.name),
     kind: kinds.map((k) => [k, KIND_TAG[k]]),
-    status: ["todo", "in_progress", "in_review", "blocked", "done"].map((s) => [s, STATUS_LABEL[s]]),
+    status: ["todo", "in_progress", "in_review", "blocked", "done", "cancelled"].map((s) => [s, STATUS_LABEL[s]]),
     priority: ["p0", "p1", "p2", "p3"], risk: ["high", "medium", "low"],
     storage: localStorage,
   };
@@ -353,7 +354,7 @@ function renderHierarchy(items) {
     <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
   const fold = (k, done) => { const v = choice.has(k) ? choice.get(k) : done(); shown.set(k, v); return v; };
   const container = (f, depth) => {
-    const under = leavesUnder(f.key, allKids), n = under.filter((c) => c.status === "done").length;
+    const under = leavesUnder(f.key, allKids).filter((c) => c.status !== "cancelled"), n = under.filter((c) => c.status === "done").length;
     const pct = under.length ? (100 * n) / under.length : 0;
     const folded = fold(f.key, () => containerDone(f, snap.items));
     let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${folded ? "collapsed" : ""}" data-key="${esc(f.key)}">
@@ -383,9 +384,10 @@ function renderKanban(items) {
   const cols = columns(items);
   const card = (c) => {
     const active = ACTIVE_STAGES.includes(c.stage), parent = byKey.get(c.parent);
+    const cancelled = c.status === "cancelled";
     const color = { in_progress: "var(--st-progress)", in_review: "var(--st-review)" }[c.status] || "var(--accent)";
-    const showStage = (c.stage && c.stage !== "done" && c.stage !== "ready") || c.status === "blocked";
-    return `<article class="card ${active ? "active" : ""}" style="--c:${color}" data-key="${esc(c.key)}" tabindex="0">
+    const showStage = cancelled || (c.stage && c.stage !== "done" && c.stage !== "ready") || c.status === "blocked";
+    return `<article class="card ${active ? "active" : ""} ${cancelled ? "cancelled" : ""}" style="--c:${color}" data-key="${esc(c.key)}" tabindex="0">
       <div class="top">${kindIcon(c.kind)}<span class="mono">${esc(c.key)}</span>${c.risk === "high" || c.risk === "medium" ? `<span class="badge ${c.risk}">${c.risk}</span>` : ""}</div>
       <div class="ttl">${titled(c)}</div>
       ${parent ? `<div class="parent">${ICON[parent.kind] || ICON.feature}${esc(parent.title)}</div>` : ""}
@@ -396,7 +398,7 @@ function renderKanban(items) {
         <span>${money(costOf(c))}</span></span></div></article>`;
   };
   const shownN = COLUMNS.reduce((a, c) => a + cols[c].length, 0);
-  const totalN = snap.items.filter((x) => isLeaf(x) && x.status !== "done").length;
+  const totalN = snap.items.filter((x) => isLeaf(x) && x.status !== "done" && x.status !== "cancelled").length;
   paint("kanban", `<div class="board">${COLUMNS.map((col) => `
     <section class="col ${col}" style="--c:var(--st-${STATUS_VAR[col]})">
       <header><span class="d"></span>${STATUS_LABEL[col]}<span class="count">${cols[col].length}</span></header>
@@ -481,7 +483,7 @@ async function refreshDoc() {
 function progressText(key) {
   const kids = new Map();
   for (const x of snap?.items || []) if (x.parent) kids.set(x.parent, [...(kids.get(x.parent) || []), x]);
-  const all = leavesUnder(key, kids);
+  const all = leavesUnder(key, kids).filter((c) => c.status !== "cancelled");
   return `${all.filter((c) => c.status === "done").length} / ${all.length} tasks done`;
 }
 async function openPanel(key) {

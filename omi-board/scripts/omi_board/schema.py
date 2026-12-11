@@ -5,7 +5,8 @@ _NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
 _STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NULL DEFAULT {_NOW}"
 
 # items rebuilt with `waiting` in the stage CHECK (SQLite cannot widen a CHECK) and the level column last, as
-# ALTER TABLE ADD COLUMN placed it. Used by migration 4 and, with risk widened, migration 6, and by _widen_stage for a dev board that applied a draft of it.
+# ALTER TABLE ADD COLUMN placed it. Used by migration 4, with risk widened by migration 6, with status widened by
+# migration 12, and by _widen_stage for a dev board that applied a draft of it.
 _ITEMS_REBUILD = f"""
 CREATE TABLE items_new (
     id INTEGER PRIMARY KEY,
@@ -400,6 +401,10 @@ SELECT 'quality-control-engineer', 'quality-control-engineer', 'claudecode', 'op
 WHERE EXISTS (SELECT 1 FROM profiles)
   AND NOT EXISTS (SELECT 1 FROM profiles WHERE role='quality-control-engineer');
 """,
+    # 12: status accepts cancelled (items rebuilt: SQLite cannot widen a CHECK); every row, key and index is kept.
+    _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").replace(
+        "status IN ('todo','in_progress','in_review','done','blocked')",
+        "status IN ('todo','in_progress','in_review','done','blocked','cancelled')").format(fill=""),
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

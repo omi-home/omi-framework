@@ -10,7 +10,7 @@ from .store import BoardError, update_row
 KINDS = ("epic", "feature", "nfr", "change", "task", "bug", "chore")
 KIND_TAG = {"epic": "Epic", "feature": "FR", "nfr": "NFR", "change": "CR", "task": "Task", "bug": "Bug", "chore": "Chore"}
 EPIC_CHILD_KINDS = ("feature", "nfr", "change")
-STATUSES = ("todo", "in_progress", "in_review", "done", "blocked")
+STATUSES = ("todo", "in_progress", "in_review", "done", "blocked", "cancelled")
 STAGES = ("ready", "running", "gate", "review", "merging", "done", "fixing", "waiting")
 PRIORITIES = ("p0", "p1", "p2", "p3")
 RISKS = ("low", "medium", "high")
@@ -132,8 +132,12 @@ def add_item(conn, prefix: str, kind: str, title: str, *, body="", priority="p2"
     return key
 
 
-def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
-    """Change fields by CLI name; log each real change; a stage change also sets the derived status."""
+def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) -> list[str]:
+    """Change fields by CLI name; log each real change; a stage change also sets the derived status.
+
+    `reason` is required with status `cancelled` (and refused with any other change): it goes into the
+    item's history as a `cancelled` event. Cancelling clears the stage and is refused while an item in
+    an open status depends on this one."""
     item = get_item(conn, key)
     if fields.get("stage") is not None and "status" not in fields:
         check_value("stage", fields["stage"], STAGES)
@@ -141,6 +145,22 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
             fields["status"] = STAGE_STATUS[fields["stage"]]
     if fields.get("status") == "done" and "stage" not in fields and item["stage"] is not None:
         fields["stage"] = "done"
+    cancelling = fields.get("status") == "cancelled"
+    if reason is not None and not cancelling:
+        raise BoardError("a cancel reason needs --status cancelled")
+    if cancelling:
+        if not reason or not str(reason).strip():
+            raise BoardError(f"{key}: cancelled needs a reason (--reason <text>)")
+        dependents = [r[0] for r in conn.execute(
+            "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.item_id"
+            " WHERE d.depends_on_item_id=? AND i.status NOT IN ('done','cancelled') ORDER BY i.number",
+            (item["id"],))]
+        if dependents:
+            raise BoardError(f"{key}: cannot cancel, {', '.join(dependents)} depend on it; "
+                             "remove the dependency in the plan first")
+        if "stage" not in fields:
+            fields["stage"] = None
+    cancelled_reason = str(reason).strip() if cancelling else None
     changes, shown = {}, []
     for name, value in fields.items():
         if name not in _FIELDS:
@@ -168,7 +188,10 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
         log_event(conn, item["id"], actor, name, old_shown, new_shown)
     if changes:
         update_row(conn, "items", item["id"], **changes)
-    if changes.get("stage") == "done" or changes.get("status") == "done":
+    if cancelling:
+        log_event(conn, item["id"], actor, "cancelled", None, cancelled_reason)
+        shown.append("cancelled")
+    if changes.get("stage") == "done" or changes.get("status") in ("done", "cancelled"):
         from .coordination import unlock
 
         unlock(conn, key, actor)

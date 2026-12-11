@@ -336,6 +336,13 @@ class InitFilesCheck(unittest.TestCase):
         self.board.move_status("OMI-2", "done")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], [])
 
+    def test_init_skips_a_cancelled_tasks_findings(self):
+        # Catches: `init` refused by a cancelled task's missing Test line.
+        self.assertEqual(self.board.show("OMI-2")["status"], "todo")
+        self.board.call("move", "OMI-2", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(self.board.show("OMI-2")["status"], "cancelled")
+        self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], [])
+
     def test_init_passes_when_marked_unaffected(self):
         self.write_plan("- Unaffected: `omi-board/tests/test_x.py` (fixtures only)\n")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2"])

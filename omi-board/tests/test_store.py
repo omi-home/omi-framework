@@ -108,8 +108,7 @@ class Store(unittest.TestCase):
         # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
-            conn = open_board(root); conn.close()
-        # the patch has exited: reopening applies the remaining migrations
+            conn = open_board(root); conn.close()        # the patch has exited: reopening applies the remaining migrations
         conn = open_board(root)
         try:
             self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
@@ -212,6 +211,47 @@ class Store(unittest.TestCase):
         conn.close()
         self.assertEqual(run_cli_json(root, "add", "epic", "E")["key"], "OMI-6")
         self.assertEqual(run_cli_json(root, "show", "OMI-3")["depends_on"], ["OMI-2"])
+
+    def test_cancelled_migration_keeps_every_row_and_accepts_cancelled(self):
+        # Catches: the items rebuild for the wider status CHECK losing rows, keys, indexes or foreign keys,
+        # or the migrated board still refusing `cancelled`.
+        root = make_root(self.tmp)
+        previous = len(schema.MIGRATIONS) - 1
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:previous]):
+            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
+            run_cli(root, "move", "OMI-3", "--stage", "running"); run_cli(root, "lock", "OMI-3")
+            run_cli(root, "queue", "add", "OMI-2")
+            run_cli(root, "finding", "add", "--item", "OMI-3", "--file", "b.py", "--line", "3", "--severity", "nit",
+                    "--text", "x")
+            conn = open_board(root)
+            try:
+                self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                                 list(range(1, previous + 1)))
+                tables = [r[0] for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
+                columns = _columns(conn, tables)
+                before = _rows(conn, columns)
+                indexes = sorted(r[0] for r in conn.execute(
+                    "SELECT sql, tbl_name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL") if r[1] in tables)
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("UPDATE items SET status='cancelled' WHERE key='OMI-2'")
+            finally:
+                conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            self.assertEqual(_rows(conn, columns), before)
+            self.assertEqual(sorted(r[0] for r in conn.execute(
+                "SELECT sql, tbl_name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL") if r[1] in tables), indexes)
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertIn("'cancelled'", conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='items'").fetchone()[0])
+            conn.execute("UPDATE items SET status='cancelled' WHERE key='OMI-2'")
+            self.assertEqual(conn.execute("SELECT status FROM items WHERE key='OMI-2'").fetchone()[0], "cancelled")
+        finally:
+            conn.close()
 
     def test_documents_migration_keeps_a_020_board(self):
         # Catches: the documents migration losing items, links or runs of a board created by omi-board 0.2.0.

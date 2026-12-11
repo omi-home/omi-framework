@@ -699,16 +699,16 @@ def merge_queued(sq: Squad, board: Board) -> list[Stop]:
 
 
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
-    """When nothing runs any more: clean up a task closed by hand at `done` (its group still in Docker), sync
-    every host repo, then stop every container (a waiting task's group and volumes stay, so it resumes in
-    them; a merged one already removed its own)."""
+    """When nothing runs any more: clean up a task closed by hand at `done` or `cancelled` (its group
+    still in Docker), sync every host repo, then stop every container (a waiting task's group and volumes
+    stay, so it resumes in them; a merged one already removed its own)."""
     items = board.call("list")
     tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
     if not any(i["stage"] in ACTIVE and i not in waiting for i in tasks):
         held = docker.owners(sq)
         for item in tasks:
-            if item["stage"] == "done" and item["key"] in held:
+            if (item["stage"] == "done" or item["status"] == "cancelled") and item["key"] in held:
                 _cleanup(sq, board, item["key"], note="at finish")
         for repo in hub.repos(sq):
             try:

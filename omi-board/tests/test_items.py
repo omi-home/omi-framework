@@ -104,6 +104,70 @@ class Items(unittest.TestCase):
         fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-2")]
         self.assertIn(("lock", "a.py, b.py", None, "squad"), fields)
 
+    def test_cancel_with_reason_clears_stage_and_logs_reason(self):
+        # Catches: a cancelled task keeping its stage (still queued/ready) or losing its reason.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "ready")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled",
+                               "--reason", "superseded by OMI-2", "--actor", "main")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("cancelled", None))
+        fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("status", "todo", "cancelled", "main"), fields)
+        self.assertIn(("stage", "ready", None, "main"), fields)
+        self.assertIn(("cancelled", None, "superseded by OMI-2", "main"), fields)
+
+    def test_cancel_without_reason_is_refused(self):
+        # Catches: a task cancelled with no recorded reason, via CLI or set_fields.
+        run_cli(self.root, "add", "task", "T")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled")
+        self.assertEqual(code, 1)
+        self.assertIn("cancelled", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        conn = open_board(self.root)
+        try:
+            with self.assertRaises(BoardError):
+                with transaction(conn):
+                    items.set_fields(conn, "OMI-1", "main", status="cancelled")
+        finally:
+            conn.close()
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+
+    def test_cancel_refused_while_open_task_depends_on_it(self):
+        # Catches: cancelling a task an open task still needs, stranding the dependent.
+        run_cli(self.root, "add", "task", "A")          # OMI-1
+        run_cli(self.root, "add", "task", "B")          # OMI-2
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "no longer needed")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-1: cannot cancel, OMI-2 depend on it; remove the dependency in the plan first", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        # Once the dependent is done, the cancel is allowed.
+        run_cli(self.root, "move", "OMI-2", "--status", "done")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "no longer needed")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_cancel_allowed_when_dependent_is_cancelled(self):
+        # Catches: a cancelled dependent still blocking the cancel of the task it depended on.
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        run_cli(self.root, "move", "OMI-2", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_cancel_releases_locks(self):
+        # Catches: a cancelled task keeping its file locks.
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "move", "OMI-4", "--stage", "ready")
+        run_cli(self.root, "lock", "OMI-4")
+        self.assertEqual({l["path"] for l in run_cli_json(self.root, "locks")}, {"c.py"})
+        self.assertEqual(run_cli(self.root, "move", "OMI-4", "--status", "cancelled", "--reason", "dropped")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "locks"), [])
+
     def test_busy_database_exit_3_one_line(self):
         # Catches (review 3): a lock held past busy_timeout printing a traceback with exit 1, like a user error.
         run_cli(self.root, "add", "task", "T")

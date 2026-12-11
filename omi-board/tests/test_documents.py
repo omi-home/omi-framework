@@ -272,6 +272,22 @@ class Documents(unittest.TestCase):
                       " run only the task's test files (the gate runs the suites) (done task)", out)
         self.assertEqual(documents.get_doc(self.conn, PLAN)["status"], "approved")
 
+    def test_approve_plan_ignores_findings_of_cancelled_task_and_warns(self):
+        # Catches: editing a plan after its task is cancelled refused by that task's own old Run step.
+        make_plan_repo(self.root, PLAN, self.plan_two_tasks())
+        self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
+                          " VALUES ('OMI-1', 1, 1, 'feature', 'P', '', 'p2', 'r', ?, 0, 'done')", (PLAN,))
+        self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
+                          " VALUES ('OMI-2', 1, 2, 'task', 'A', '', 'p2', 'r', ?, 1, 'cancelled')", (PLAN,))
+        self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
+                          " VALUES ('OMI-3', 1, 3, 'task', 'B', '', 'p2', 'r', ?, 2, 'todo')", (PLAN,))
+        self.conn.commit()
+        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r")
+        self.assertEqual(code, 0, err)
+        self.assertIn("warning: Task 1: Step 2 runs the whole folder omi-board/tests:"
+                      " run only the task's test files (the gate runs the suites) (cancelled task)", out)
+        self.assertEqual(documents.get_doc(self.conn, PLAN)["status"], "approved")
+
     def test_approve_plan_refused_for_findings_of_todo_task(self):
         # Catches: a done-status filter that also lets an open task's folder step through.
         make_plan_repo(self.root, PLAN, self.plan_two_tasks())

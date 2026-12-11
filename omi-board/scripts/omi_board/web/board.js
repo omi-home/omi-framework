@@ -79,6 +79,7 @@ export function pipelineItems(items) {
 }
 
 export const isWaiting = (item) => item.stage === "waiting";
+export const isClosed = (item) => item.status === "done" || item.status === "cancelled";
 
 // The text of the amber pill: an item stopped where main must act, with the time since it stopped.
 export function waitingLabel(item, nowMs) {

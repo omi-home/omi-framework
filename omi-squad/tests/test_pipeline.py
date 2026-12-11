@@ -1454,6 +1454,30 @@ class TaskGroups(PipelineBase):
         self.assertIn("daemon busy", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
         self.assertIn("OMI-2", docker.owners(self.sq))   # nothing was removed: `clean` still finds it
 
+    def test_finish_cleans_a_cancelled_tasks_group(self):
+        # Catches: a cancelled task's containers, work volume and run files left behind because _finish
+        # only cleans tasks at stage done.
+        name = docker.container_name(self.sq, "OMI-2", "engineer-x")
+        self.fake.docker.running.add(name)
+        self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
+        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-2")] = \
+            {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
+        runs_dir = self.fake.runs("OMI-2")
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["engineer_session"] = "s-1"
+        runs.save_state(self.sq.root, "OMI-2", state)
+        for filename in ("report.md", "summary.md", "run-1.json", "task.md"):
+            (runs_dir / filename).write_text("x\n", encoding="utf-8")
+        self.board.call("depend", "OMI-3", "OMI-2", "--remove")   # OMI-3 depends on OMI-2 in the fixture
+        self.board.call("move", "OMI-2", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual((self.board.show("OMI-2")["status"], self.board.show("OMI-2")["stage"]), ("cancelled", None))
+        pipeline._finish(self.sq, self.board, [])
+        self.assertEqual(sorted(p.name for p in runs_dir.iterdir()), ["report.md", "state.json", "summary.md"])
+        self.assertEqual(docker.owners(self.sq), set())
+        self.assertFalse(any(n.startswith("omi-2-ws-") for n in self.fake.docker.running | self.fake.docker.stopped))
+        self.assertNotIn(docker._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
+
     def test_cleanup_tolerates_a_concurrent_cleanup(self):
         # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `_finish` cleans the same
         # key) where the second loses the unlink/rmtree race and errors. Delete the paths after `iterdir` has

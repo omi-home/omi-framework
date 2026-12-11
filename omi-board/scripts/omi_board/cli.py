@@ -132,7 +132,7 @@ def _cmd_edit(args, conn, root):
 
 def _cmd_move(args, conn, root):
     fields = {"status": args.status} if args.status is not None else {"stage": args.stage}
-    return _changed(args.key, items.set_fields(conn, args.key, args.actor, **fields))
+    return _changed(args.key, items.set_fields(conn, args.key, args.actor, reason=args.reason, **fields))
 
 
 def _cmd_assign(args, conn, root):
@@ -366,18 +366,19 @@ def _cmd_doc_diff(args, conn, root):
 
 def _cmd_doc_approve(args, conn, root):
     warning = ""
-    done_tasks = set()
+    closed_tasks = {}
     snap = documents.snapshot(root, args.path)   # a bad path raises here, as approve would
     if snap and snap[0] == "plan":
-        done_tasks = {r[0] for r in conn.execute(
-            "SELECT plan_task_number FROM items WHERE plan_path=? AND status='done'", (args.path,))}
+        closed_tasks = {r[0]: r[1] for r in conn.execute(
+            "SELECT plan_task_number, status FROM items WHERE plan_path=? AND status IN ('done','cancelled')",
+            (args.path,))}
         if args.repo is None:
             warning = "\nwarning: Files not checked: pass --repo <repo>"
         elif found := files_check.check(plan_import.parse_plan(snap[2], args.path), root / args.repo):
-            stale = [f for f in found if f["task"] not in done_tasks]
+            stale = [f for f in found if f["task"] not in closed_tasks]
             if stale:
                 raise BoardError("\n".join(files_check.line(f) for f in stale))
-            warning = "".join(f"\nwarning: {files_check.line(f)} (done task)" for f in found)
+            warning = "".join(f"\nwarning: {files_check.line(f)} ({closed_tasks[f['task']]} task)" for f in found)
     data = documents.approve(conn, root, args.path, by=args.by, actor=args.actor)
     return data, f"{data['path']}: approved v{data['approved_number']} by {args.by}{warning}"
 
@@ -678,6 +679,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("key")
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--status"); group.add_argument("--stage")
+    p.add_argument("--reason", help="required with --status cancelled")
 
     p = command("assign", _cmd_assign, "set the assignee ('none' clears)")
     p.add_argument("key"); p.add_argument("who")

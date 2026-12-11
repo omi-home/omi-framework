@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -157,6 +157,14 @@ test("findingRows orders risk, nit, q, unknown last; oldest first; filters", () 
 test("findingCounts", () => {
   assert.deepEqual(findingCounts([fd("A"), fd("B", { status: "planned" }), fd("C")]), { open: 2, planned: 1 });
   assert.deepEqual(findingCounts([]), { open: 0, planned: 0 });
+});
+
+test("isClosed for done and cancelled, not for open statuses", () => {
+  assert.equal(isClosed(it("A", { status: "done" })), true);
+  assert.equal(isClosed(it("B", { status: "cancelled" })), true);
+  assert.equal(isClosed(it("C", { status: "todo" })), false);
+  assert.equal(isClosed(it("D", { status: "blocked" })), false);
+  assert.equal(isClosed(it("E", { status: "in_progress", stage: "running" })), false);
 });
 
 test("isWaiting and the waiting pill", () => {
