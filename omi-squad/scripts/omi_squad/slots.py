@@ -70,3 +70,16 @@ def claim(sq: Squad, board: Board, kind: str, key: str, wait: bool = True) -> st
 
 def release(sq: Squad, slot: str) -> None:
     _lock(sq, slot).unlink(missing_ok=True)
+
+
+def release_held(sq: Squad, kind: str, key: str) -> None:
+    """Release every slot of `kind` whose lock names `key` (a killed holder's slot, e.g. a dead drainer's
+    gate slot that `_stale` never frees while its stage is still active)."""
+    for slot in _names(sq, kind):
+        lock = _lock(sq, slot)
+        try:
+            holder = lock.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            continue
+        if holder == key:
+            release(sq, slot)
