@@ -75,9 +75,19 @@ def _verify_commands(sq: Squad, repo: str, files: list[str] | None = None) -> tu
 
 # ---- gate ---------------------------------------------------------------------------------------------------
 
-def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str, list[str]]:
-    """Scope, each app's verify, omi-check, in the task's gate container. Returns (ok, text for the engineer when
-    not ok, paths outside Files — empty when scope passed; a caller that only needs `ok, text` unpacks the first two)."""
+class _GateResult(tuple):
+    """`gate`'s result: `(ok, text)` storage, so every existing `ok, text = gate(...)` unpack keeps working,
+    plus `.outside` — the paths outside Files (empty when scope passed) — for `pipeline` alone."""
+
+    def __new__(cls, ok: bool, text: str, outside: list[str]):
+        self = tuple.__new__(cls, (ok, text))
+        self.outside = outside
+        return self
+
+
+def gate(sq: Squad, board: Board, key: str) -> _GateResult:
+    """Scope, each app's verify, omi-check, in the task's gate container. Returns a `_GateResult`: `ok, text`
+    (text for the engineer when not ok) plus `.outside`, the paths outside Files."""
     board.move_stage(key, "gate")
     item = board.show(key)
     repo = item["repo"] or ""
@@ -94,7 +104,7 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str, list[str]]:
                     + "\n".join(f"- {p}" for p in scope["outside"])
                     + "\n\nUndo those changes (or move them out of this task) and commit.")
             results.append("scope: FAIL " + ", ".join(scope["outside"]))
-            return False, text, list(scope["outside"])
+            return _GateResult(False, text, list(scope["outside"]))
         results.append("scope: ok")
         selected, skipped = _verify_commands(sq, repo, [f["path"] for f in item["files"]])
         results.extend(f"skipped: {cmd}" for cmd in skipped)
@@ -104,12 +114,12 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str, list[str]]:
             done = runs.job(sq, name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
             results.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}\n{done['tail']}")
             if not done["ok"]:
-                return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
-                               f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), []
+                return _GateResult(False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
+                                           f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), [])
         state = runs.load_state(sq.root, key)
         state["gated_sha"] = prepared["head_sha"]
         runs.save_state(sq.root, key, state)
-        return True, "", []
+        return _GateResult(True, "", [])
     finally:
         _stop_gate(sq, key)
         slots.release(sq, slot)
@@ -285,7 +295,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
         _stop_gate(sq, key)
         slots.release(sq, slot)
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
-        ok, text = gate(sq, board, key)[:2]
+        ok, text = gate(sq, board, key)
         board.move_stage(key, "merging")
         if not ok:
             board.queue("done", key)
@@ -465,7 +475,9 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
         return _stop(sq, board, key, stop)
     gated = start == "review"
     while True:
-        ok, text, outside = (True, "", []) if gated else gate(sq, board, key)
+        result = _GateResult(True, "", []) if gated else gate(sq, board, key)
+        ok, text = result[0], result[1]
+        outside = result[2] if len(result) > 2 else getattr(result, "outside", [])
         gated = False
         if not ok:
             if outside:   # outside Files: main decides (extend Files, or undo) — never a counted round
