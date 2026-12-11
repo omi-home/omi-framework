@@ -157,6 +157,32 @@ class Items(unittest.TestCase):
         self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")[0], 0)
         self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
 
+    def test_cancel_refused_while_stage_is_active(self):
+        # Catches: cancelling a task the squad is still working on: the pipeline's next stage move would
+        # silently un-cancel it, and _finish would clean up a still-running engineer's group.
+        run_cli(self.root, "add", "task", "T")
+        for stage in ("running", "fixing", "gate", "review", "merging"):
+            run_cli(self.root, "move", "OMI-1", "--stage", stage)
+            code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+            self.assertEqual(code, 1, stage)
+            self.assertIn(f"OMI-1: cannot cancel while the squad works on it (stage {stage}); wait for it to stop", err)
+            self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+        # A waiting task is stopped where main must act, not working: cancelling it is allowed.
+        run_cli(self.root, "move", "OMI-1", "--stage", "ready")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_cancel_already_cancelled_logs_no_second_event(self):
+        # Catches: re-cancelling a cancelled item logging a second `cancelled` event and reporting a change.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped again")
+        self.assertEqual(code, 0, err)
+        self.assertIn("no change", out)
+        fields = [e["field"] for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertEqual(fields.count("cancelled"), 1)
+
     def test_cancel_releases_locks(self):
         # Catches: a cancelled task keeping its file locks.
         plan = self.root / "plan.md"

@@ -345,7 +345,6 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
   transition: border-color var(--fast), background var(--fast), box-shadow var(--mid);
 }
 .card:hover { border-color: var(--border-strong); background: var(--surface-3); }
-.card.cancelled { opacity: .55; }
 .card.active { border-color: color-mix(in srgb, var(--c) 50%, var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 20%, transparent), 0 6px 24px -10px color-mix(in srgb, var(--c) 60%, transparent); }
 .card.active::before { content: ""; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--c); animation: glow 1.6s var(--ease) infinite; }
 .card .top { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }

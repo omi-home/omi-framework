@@ -343,6 +343,24 @@ class InitFilesCheck(unittest.TestCase):
         self.assertEqual(self.board.show("OMI-2")["status"], "cancelled")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], [])
 
+    def test_init_skips_levels_of_a_cancelled_task(self):
+        # Catches: `init` refused because a cancelled task's level has no engineer profile, though it never runs.
+        self.board.call("edit", "OMI-2", "--level", "low", "--risk", "low")
+        self.board.call("move", "OMI-2", "--status", "cancelled", "--reason", "dropped")
+        self.board.call("squad-config", "profile", "remove", "engineer-low")
+        self.assertEqual(self.board.show("OMI-2")["status"], "cancelled")
+        self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], [])
+
+    def test_init_skips_risk_of_a_cancelled_task(self):
+        # Catches: a cancelled high-risk task still demanding a high reviewer profile in _check_levels.
+        self.board.call("edit", "OMI-2", "--level", "low", "--risk", "high")
+        self.board.call("move", "OMI-2", "--status", "cancelled", "--reason", "dropped")
+        self.board.call("squad-config", "profile", "remove", "reviewer")
+        with self.assertRaises(SquadError) as ctx:
+            hub.init(self.sq, self.board, "docs/plans/p.md")   # only the plan review may still refuse
+        self.assertIn("the plan review needs a reviewer profile of level high", str(ctx.exception))
+        self.assertNotIn("OMI-2 needs", str(ctx.exception))
+
     def test_init_passes_when_marked_unaffected(self):
         self.write_plan("- Unaffected: `omi-board/tests/test_x.py` (fixtures only)\n")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2"])

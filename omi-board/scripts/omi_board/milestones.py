@@ -12,8 +12,9 @@ def _row(conn, name: str):
 
 
 def _dict(conn, row) -> dict:
-    done, total = conn.execute("SELECT coalesce(sum(status='done'), 0), count(*) FROM items WHERE milestone_id=?",
-                               (row["id"],)).fetchone()
+    done, total = conn.execute(
+        "SELECT coalesce(sum(status IN ('done','cancelled')), 0), count(*) FROM items WHERE milestone_id=?",
+        (row["id"],)).fetchone()
     return {"name": row["name"], "due_date": row["due_date"], "state": row["state"],
             "open_items": total - done, "done_items": done}
 

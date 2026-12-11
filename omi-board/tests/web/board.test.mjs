@@ -140,6 +140,20 @@ test("containerDone", () => {
   const e = it("E", { kind: "epic" }), fr = { ...f, parent: "E" };
   assert.equal(containerDone(e, [e, fr, t("A", "done"), t("B", "todo")]), false);
   assert.equal(containerDone(e, [e, fr, t("A", "done")]), true);
+  // Done plus cancelled (no open leaf) folds too; cancelled alone does not count as done work.
+  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "cancelled")]), true);
+  assert.equal(containerDone(f, [f, t("A", "cancelled"), t("B", "cancelled")]), false);
+  assert.equal(containerDone(f, [f, t("A", "cancelled"), t("B", "todo")]), false);
+});
+
+test("filterItems hideDone hides cancelled leaves too", () => {
+  const items = [it("F", { kind: "feature" }), it("A", { parent: "F", status: "done" }),
+    it("B", { parent: "F", status: "cancelled" }), it("C", { parent: "F", status: "todo" })];
+  const f = { milestone: [], kind: [], status: [], priority: [], risk: [], hideDone: true };
+  assert.deepEqual(filterItems(items, { filter: f }).map((x) => x.key), ["F", "C"]);
+  const allClosed = [it("F", { kind: "feature" }), it("A", { parent: "F", status: "done" }),
+    it("B", { parent: "F", status: "cancelled" })];
+  assert.deepEqual(filterItems(allClosed, { filter: f }).map((x) => x.key), []);
 });
 
 const fd = (key, o = {}) => ({ key, status: "open", severity: "nit", repo: "r", file: "a.py", line_start: 1, line_end: null,

@@ -44,7 +44,7 @@ def _check_levels(board: Board, tasks: list[dict]) -> None:
     when medium or high risk; the plan review (review-plan) has a reviewer of level high."""
     have = {(p["role"], p["level"]) for p in board.profiles()}
     for task in tasks:
-        if task["status"] == "done":
+        if task["status"] in ("done", "cancelled"):
             continue
         for role, article, level in (("engineer", "an", task["effective_level"]),
                                      ("reviewer", "a", task["risk"])):
@@ -57,7 +57,7 @@ def _check_levels(board: Board, tasks: list[dict]) -> None:
     # the profiles exist; each (role, level) must also be able to run now (account enabled, secret present, quota)
     needed = {}
     for task in tasks:
-        if task["status"] != "done":
+        if task["status"] not in ("done", "cancelled"):
             needed.setdefault(("engineer", task["effective_level"]), task["key"])
             if task["risk"] in ("medium", "high"):
                 needed.setdefault(("reviewer", task["risk"]), task["key"])

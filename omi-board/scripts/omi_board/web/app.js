@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips, TASK_KINDS,
-  isClosed, isWaiting, modelLabel, money, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
+  isWaiting, modelLabel, money, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
 } from "./board.js";
 import { showSettings, historyList } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -219,7 +219,7 @@ function renderStrip() {
     : '<span class="chip faint">idle</span>').join("");
   const q = snap.queue.map((e) => e.key);
   const t = snap.totals;
-  const counted = tasks.filter((x) => !isClosed(x) || x.status === "done");
+  const counted = tasks.filter((x) => x.status !== "cancelled");
   const pct = counted.length ? (100 * counts.done) / counted.length : 0;
   const closed = squadClosed();
   const strip = $("#strip");
@@ -384,10 +384,9 @@ function renderKanban(items) {
   const cols = columns(items);
   const card = (c) => {
     const active = ACTIVE_STAGES.includes(c.stage), parent = byKey.get(c.parent);
-    const cancelled = c.status === "cancelled";
     const color = { in_progress: "var(--st-progress)", in_review: "var(--st-review)" }[c.status] || "var(--accent)";
-    const showStage = cancelled || (c.stage && c.stage !== "done" && c.stage !== "ready") || c.status === "blocked";
-    return `<article class="card ${active ? "active" : ""} ${cancelled ? "cancelled" : ""}" style="--c:${color}" data-key="${esc(c.key)}" tabindex="0">
+    const showStage = (c.stage && c.stage !== "done" && c.stage !== "ready") || c.status === "blocked";
+    return `<article class="card ${active ? "active" : ""}" style="--c:${color}" data-key="${esc(c.key)}" tabindex="0">
       <div class="top">${kindIcon(c.kind)}<span class="mono">${esc(c.key)}</span>${c.risk === "high" || c.risk === "medium" ? `<span class="badge ${c.risk}">${c.risk}</span>` : ""}</div>
       <div class="ttl">${titled(c)}</div>
       ${parent ? `<div class="parent">${ICON[parent.kind] || ICON.feature}${esc(parent.title)}</div>` : ""}

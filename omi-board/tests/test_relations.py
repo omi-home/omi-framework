@@ -39,6 +39,18 @@ class Relations(unittest.TestCase):
         run_cli(self.root, "depend", "OMI-1", "OMI-2", "--remove")
         self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["depends_on"], [])
 
+    def test_milestone_counts_cancelled_as_closed(self):
+        # Catches: a milestone with only cancelled items never showing 0 open.
+        run_cli(self.root, "milestone", "add", "v0.2.0")
+        run_cli(self.root, "edit", "OMI-1", "--milestone", "v0.2.0")
+        run_cli(self.root, "edit", "OMI-2", "--milestone", "v0.2.0")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        (ms,) = [m for m in run_cli_json(self.root, "milestone", "list") if m["name"] == "v0.2.0"]
+        self.assertEqual((ms["open_items"], ms["done_items"]), (1, 1))
+        run_cli(self.root, "move", "OMI-2", "--stage", "done")
+        (ms,) = [m for m in run_cli_json(self.root, "milestone", "list") if m["name"] == "v0.2.0"]
+        self.assertEqual((ms["open_items"], ms["done_items"]), (0, 2))
+
     def test_milestone_counts_and_close(self):
         run_cli(self.root, "milestone", "add", "v0.1.0", "--due", "2026-12-31")
         run_cli(self.root, "edit", "OMI-1", "--milestone", "v0.1.0")
