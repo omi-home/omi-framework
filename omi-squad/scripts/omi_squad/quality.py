@@ -330,15 +330,28 @@ def run(sq, board, repo: str) -> "object":
     folder = runs_dir(sq.root, key)
     folder.mkdir(parents=True, exist_ok=True)
     carried, check_ids = _carried_rows(sq, board, key, criteria, sha)
-    write_criteria(folder / "criteria.md", [r for r in criteria if r["id"] in check_ids] or criteria)
+    path = folder / "acceptance.md"
+    write_criteria(folder / "criteria.md", [r for r in criteria if r["id"] in check_ids])
+    if not check_ids:
+        # F8: everything carries over; no agent run, just refresh the sha.
+        rows = sorted(carried, key=lambda r: [c["id"] for c in criteria].index(r["id"]))
+        path.write_text(_render_report(sha, rows), encoding="utf-8", newline="\n")
+        return Stop(key, "passed", "passed")
+    # F1: the previous report must not survive into this run (carried rows are already read above).
+    path.unlink(missing_ok=True)
     docker.ensure_image(sq, extra=("browser",))
-    outcome = runs.agent_run(
-        sq, board, key, kind="rev", role=ROLE, level="high", finish=False,
-        fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e))
-    if outcome is not None and outcome.kind != "ok":
+    # F7: stage review while the rev slot is held, so slots._stale sees the lock as live.
+    before = board.show(key)["stage"]
+    board.move_stage(key, "review")
+    try:
+        outcome = runs.agent_run(
+            sq, board, key, kind="rev", role=ROLE, level="high", finish=False,
+            fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or runs.collect(sq, board, key)
+    finally:
+        board.move_stage(key, before or "ready")
+    if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
     # The agent wrote acceptance.md for the ids it checked; merge carried PASS rows back in criteria order.
-    path = folder / "acceptance.md"
     if not path.exists():
         return Stop(key, "blocked", "quality control agent wrote no acceptance.md")
     checked = {row["id"]: row for row in parse_report(path)}

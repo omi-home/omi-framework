@@ -228,17 +228,47 @@ class QualityControlRun(unittest.TestCase):
         # A merge touching a file no OMI-1 task owns: the PASS rows carry over, nothing is re-checked.
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
         new_sha = git(self.fake.hub(), "rev-parse", "develop")
+        before = len(self.fake.qc_argvs())
 
         def rerun(key_, sha):
-            return "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+            raise AssertionError("agent must not run when every criterion carries over")
 
         self.fake.quality_control = self.fake.quality_control_writes(rerun)
         second = quality.run(self.sq, self.board, "sandbox/api")
         self.assertEqual(second.kind, "passed")
+        self.assertEqual(len(self.fake.qc_argvs()), before)   # F8: no agent run happened
         text = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
         self.assertTrue(text.startswith(f"develop: {new_sha}"))
         self.assertIn("OMI-1.1", text)
         self.assertIn("OMI-1.2", text)
+
+    def test_second_run_agent_writes_nothing_is_blocked_not_stale_pass(self):
+        # F1: a stale acceptance.md from the previous run must not be reused when the agent writes nothing.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+
+        # The scripted agent returns success but writes no acceptance.md at all.
+        from fake_squad import result_json
+        self.fake.quality_control = lambda slot, argv, cwd: result_json(session="qc-1")
+        second = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(second.kind, "blocked")
+
+    def test_chore_stage_is_review_while_agent_runs(self):
+        # F7: slots._stale must see the rev slot lock as live, so the chore sits at stage review during the run.
+        seen = []
+
+        def probe(key_, sha):
+            seen.append(self.board.show(key_)["stage"])
+            return "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS
+
+        self.fake.quality_control = self.fake.quality_control_writes(probe)
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        self.assertEqual(seen, ["review"])
+        # Moved back afterwards (stage_before_wait parking is the pipeline's job; here it returns to ready-ish).
+        self.assertNotEqual(self.board.show(stop.key)["stage"], "review")
 
     def test_cli_lines(self):
         self.fake.quality_control = self.fake.quality_control_writes(
