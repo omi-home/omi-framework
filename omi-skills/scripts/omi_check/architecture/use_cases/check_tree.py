@@ -1,57 +1,13 @@
 """check_tree: rules layers/flat/mirror/sections over each plugin/python app's tree."""
 from ...model import Violation
 from ..domain import dependency, divider, mirror
-from ..domain.place import Place, place_of, module_place, packages_of
+from ..domain.layout import (
+    flat_fix, is_flat, is_test_file, layers_fix, mirror_fix, packages, test_stem,
+)
+from ..domain.place import place_of, module_place, packages_of
 from ..ports import FileSource, ImportReader
 
 EXTS = (".py", ".js", ".mjs")
-PY_FIX = "{domain,use_cases,adapters}/"
-JS_FIX = "{model,use-cases,api,components}/"
-
-
-def _packages(stack: str, rels: list[str]) -> dict[str, str]:
-    """Package name -> folder (app-relative for python, project-relative for plugin),
-    for every folder with `__init__.py` under `src/` (python) or after `scripts/` (plugin).
-    The plugin form is `<plugin>/scripts/<pkg>/...`, so find `scripts` anywhere."""
-    packages: dict[str, str] = {}
-    folders = sorted({rel.rsplit("/", 1)[0] if "/" in rel else "" for rel in rels
-                      if rel.rsplit("/", 1)[-1] == "__init__.py"})
-    for folder in folders:
-        parts = folder.split("/") if folder else []
-        if stack == "python":
-            if len(parts) >= 2 and parts[0] == "src":
-                packages.setdefault(parts[1], f"src/{parts[1]}")
-        elif "scripts" in parts:
-            i = parts.index("scripts")
-            if i + 1 < len(parts) and not parts[i + 1].endswith(".py"):
-                packages.setdefault(parts[i + 1], "/".join(parts[: i + 2]))
-    return packages
-
-
-def _flat_fix(rel: str, p: Place) -> str:
-    fix = JS_FIX if rel.endswith((".js", ".mjs")) else PY_FIX
-    if p.feature is None:
-        return f"move into shared/{fix}"
-    return f"move into {p.feature}/{fix}"
-
-
-def _is_flat(stack: str, rel: str, p: Place) -> bool:
-    """A package code file with no layer. Package-root `__main__` is allowed, and `__init__.py`
-    only marks a folder (feature/shared/entry/layer packages) — it carries no responsibility
-    to move. Entry scripts run by path are not in a package (place is None)."""
-    if p.layer is not None:
-        return False
-    name = rel.rsplit("/", 1)[-1]
-    if name == "__init__.py":
-        return False
-    parts = rel.split("/")
-    # Package root: src/<pkg>/__main__.py (python) or .../scripts/<pkg>/__main__.py (plugin).
-    if name == "__main__.py":
-        if stack == "python" and len(parts) == 3 and parts[0] == "src":
-            return False
-        if stack == "plugin" and "scripts" in parts and len(parts) - parts.index("scripts") == 3:
-            return False
-    return True
 
 
 def _python_module(stack: str, rel: str) -> str:
@@ -80,11 +36,11 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
         rels = [p[len(prefix):] if prefix and p.startswith(prefix) else p for p in proj_rels]
         rel_set = set(rels)
         proj_set = set(proj_rels)
-        packages = _packages(app.stack, rels)
+        pkg_map = packages(app.stack, rels)
         if app.stack == "plugin":
             # mirror picks a plugin's own package by project-relative prefix; module_place
             # accepts either form. `project_path` already handles app path ".".
-            packages = {name: app.project_path(folder) for name, folder in packages.items()}
+            pkg_map = {name: app.project_path(folder) for name, folder in pkg_map.items()}
         # Package names from this walk (a folder under scripts/ with __init__.py):
         # a path under scripts/<dir> that is not one of them is not a package file.
         pkg_names = packages_of(rels)
@@ -100,10 +56,10 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
         for rel, prel in zip(rels, proj_rels):
             p = place_of(rel, app.stack, pkg_names)
             # flat: a package file whose Place.layer is None (package-root files allowed).
-            if p is not None and _is_flat(app.stack, rel, p):
+            if p is not None and is_flat(app.stack, rel, p):
                 out.append(Violation("flat", prel, None,
                                      f"{p.feature or 'package'} file outside a layer folder",
-                                     _flat_fix(rel, p)))
+                                     flat_fix(rel, p)))
             try:
                 text = files.read(cfg.root / prel)
             except OSError:
@@ -128,7 +84,7 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
                     dst = None if (not mod or mod.startswith("node:")) else place_of(
                         mod if mod.endswith((".js", ".mjs")) else f"{mod}.js", app.stack, pkg_names)
                 else:
-                    dst = module_place(mod, packages, app.stack)
+                    dst = module_place(mod, pkg_map, app.stack)
                 problem = dependency.problem(p, mod, dst)
                 if problem is None:
                     continue
@@ -140,62 +96,24 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
                     continue
                 seen.add(key)
                 out.append(Violation("layers", prel, line, problem,
-                                     _layers_fix(p, dst, mod, is_js)))
+                                     layers_fix(p, dst, mod, is_js)))
         # mirror: a test file whose expected source does not exist.
         # domain.mirror expects app-relative paths for the python stack and
         # project-relative paths for plugin (it picks the plugin by prefix).
         for rel, prel in zip(rels, proj_rels):
-            if not _is_test_file(rel):
+            if not is_test_file(rel):
                 continue
             probe = prel if app.stack == "plugin" else rel
-            expecteds = mirror.expected_sources(probe, app.stack, packages)
+            expecteds = mirror.expected_sources(probe, app.stack, pkg_map)
             if not expecteds:
                 continue
             existing = proj_set if app.stack == "plugin" else rel_set
             if any(e in existing for e in expecteds):
                 continue
-            stem = _test_stem(rel)
-            candidates = [s for s in by_stem.get(stem, []) if not _is_test_file(s)]
-            fix = _mirror_fix(stem, candidates, app, packages)
+            stem = test_stem(rel)
+            candidates = [s for s in by_stem.get(stem, []) if not is_test_file(s)]
+            fix = mirror_fix(stem, candidates, app, pkg_map)
             out.append(Violation("mirror", prel, None,
                                  f"test does not mirror an existing module (expected {', '.join(expecteds)})",
                                  fix))
     return out
-
-
-def _mirror_fix(stem: str, candidates: list[str], app, packages: dict[str, str]) -> str:
-    """One distinct existing source module of `stem` -> name its mirrored test; else generic."""
-    distinct = sorted(set(candidates))
-    if len(distinct) != 1:
-        return "test one module per file"
-    if app.stack == "plugin":
-        return f"rename to {mirror.expected_test(distinct[0], app.stack, packages)}"
-    src_app_rel = distinct[0]
-    if app.path != "." and src_app_rel.startswith(app.path + "/"):
-        src_app_rel = src_app_rel[len(app.path) + 1:]
-    return "rename to " + app.project_path(mirror.expected_test(src_app_rel, app.stack, packages))
-
-
-def _is_test_file(rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
-    return name.startswith("test_") and name.endswith(".py") or name.endswith(".test.js") or name.endswith(".test.mjs")
-
-
-def _test_stem(rel: str) -> str:
-    name = rel.rsplit("/", 1)[-1]
-    if name.endswith(".test.mjs"):
-        return name[: -len(".test.mjs")]
-    if name.endswith(".test.js"):
-        return name[: -len(".test.js")]
-    if name.startswith("test_") and name.endswith(".py"):
-        return name[len("test_"):-3]
-    return name.rsplit(".", 1)[0]
-
-
-def _layers_fix(src: Place, dst: Place | None, mod: str, is_js: bool) -> str:
-    if dst is not None and dst.layer is not None:
-        if src.layer in ("domain", "model"):
-            return "depend on domain only; move I/O and cross-layer use behind ports"
-        return f"depend on {src.layer}'s allowed layers (domain/ports), not {dst.layer}"
-    top = mod.split("/", 1)[0].split(".", 1)[0] if is_js else mod.split(".", 1)[0]
-    return f"move I/O ({top}) behind a port in ports.py, implemented in adapters/"

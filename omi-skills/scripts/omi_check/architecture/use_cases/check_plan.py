@@ -12,9 +12,9 @@ import re
 
 from ...config import App
 from ..domain import mirror
+from ..domain.layout import flat_fix, is_flat, is_test_file, mirror_fix, packages, test_stem
 from ..domain.place import packages_of, place_of, script_dirs_of
 from ..ports import FileSource
-from .check_tree import _flat_fix, _is_flat, _is_test_file, _mirror_fix, _packages, _test_stem
 
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
@@ -105,14 +105,14 @@ def _synth_apps(cfg, created_paths: list[str], repo: str | None) -> list:
 
 
 def _walks_for(cfg, created_paths: list[str], files: FileSource, repo: str | None = None, apps=None):
-    """(packages, walk of each app): one file walk per app, hoisted out of the finding loop.
+    """(pkg_map, walk of each app): one file walk per app, hoisted out of the finding loop.
 
-    packages maps a package name to its project-relative folder (from walked files,
+    pkg_map maps a package name to its project-relative folder (from walked files,
     cfg.ignore honoured, plus packages the plan itself creates). Walks are keyed by
     (app.path, app.stack); `apps` (configured + synthetic) is built once by the caller.
     Walks are project-relative paths from the injected FileSource.
     """
-    packages: dict[str, str] = {}
+    pkg_map: dict[str, str] = {}
     walks = {}
     if apps is None:
         apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
@@ -123,17 +123,17 @@ def _walks_for(cfg, created_paths: list[str], files: FileSource, repo: str | Non
         prefix = "" if app.path == "." else app.path + "/"
         rels = [p[len(prefix):] if prefix and p.startswith(prefix) else p for p in proj]
         walks[(app.path, app.stack)] = rels
-        found = _packages(app.stack, rels)
+        found = packages(app.stack, rels)
         if app.stack == "plugin":
             found = {name: app.project_path(folder) for name, folder in found.items()}
-        packages.update(found)
+        pkg_map.update(found)
     for proj in created_paths:
         parts = [p for p in proj.split("/") if p]
         if "scripts" in parts:
             i = parts.index("scripts")
             if i + 1 < len(parts) and not parts[i + 1].endswith(".py"):
-                packages.setdefault(parts[i + 1], "/".join(parts[: i + 2]))
-    return packages, walks
+                pkg_map.setdefault(parts[i + 1], "/".join(parts[: i + 2]))
+    return pkg_map, walks
 
 
 def _app_for(cfg, proj_path: str, repo: str | None = None):
@@ -186,7 +186,7 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
     created_paths = [proj for _, _, proj in joined]
     # Configured + synthetic apps built once; one file walk per app, hoisted out of the loop.
     apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
-    packages, walks = _walks_for(cfg, created_paths, files, repo, apps)
+    pkg_map, walks = _walks_for(cfg, created_paths, files, repo, apps)
     # Per-app package and script dirs by project path (`<plugin>/scripts/<dir>`), keyed
     # by (path, stack): a package folder holds __init__.py; a script folder (jobs/) does
     # not. A folder the plan creates under scripts/ counts as a package for its own
@@ -228,13 +228,13 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
                     known.add(folder)   # plan-created folder: a package for its own files
         place = place_of(rel, app.stack, known)
         if place is not None:
-            if _is_flat(app.stack, rel, place):
+            if is_flat(app.stack, rel, place):
                 out.append((task, path,
                             f"{place.feature or 'package'} file outside a layer folder: flat",
-                            _flat_fix(rel, place)))
+                            flat_fix(rel, place)))
             continue
         probe = proj if app.stack == "plugin" else rel
-        expecteds = mirror.expected_sources(probe, app.stack, packages)
+        expecteds = mirror.expected_sources(probe, app.stack, pkg_map)
         if not expecteds:
             continue
         if any(e in created_proj for e in expecteds):
@@ -247,14 +247,14 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             if any(files.exists(cfg.root / app.project_path(e)) for e in expecteds):
                 continue
             expected_proj = ", ".join(app.project_path(e) for e in expecteds)
-        stem = _test_stem(rel)
+        stem = test_stem(rel)
         existing = walks.get((app.path, app.stack), [])
         existing_proj = [app.project_path(r) for r in existing]
         candidates = [c for c in (created_proj | set(existing_proj))
-                      if not _is_test_file(c)
+                      if not is_test_file(c)
                       and (c.rsplit("/", 1)[-1][:-3] if c.endswith(".py")
                            else c.rsplit("/", 1)[-1].rsplit(".", 1)[0]) == stem]
         out.append((task, path,
                     f"test does not mirror an existing module (expected {expected_proj}): mirror",
-                    _mirror_fix(stem, candidates, app, packages)))
+                    mirror_fix(stem, candidates, app, pkg_map)))
     return out
