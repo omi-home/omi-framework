@@ -287,9 +287,21 @@ def _bug_files(board, feature_key: str) -> list[dict] | None:
     return tasks[0]["files"]
 
 
+def _open_bug(board, repo: str, feature: str, title: str) -> str | None:
+    """An open (not done) bug with this title under the feature, if one exists (F9: reuse, do not duplicate)."""
+    for item in board.call("list", "--repo", repo):
+        if item.get("kind") == "bug" and item.get("title") == title and item.get("parent") == feature \
+                and item.get("status") != "done":
+            return item["key"]
+    return None
+
+
 def _create_bug(board, repo: str, row: dict, files: list[dict] | None) -> str | None:
     feature = row["id"].rsplit(".", 1)[0]
     title = f"Quality control {row['id']} failed"
+    existing = _open_bug(board, repo, feature, title)
+    if existing:
+        return existing
     body = (f"## Observed\n\nCriterion {row['id']} failed: {row.get('expected_vs_seen') or row.get('evidence')}\n\n"
             f"## Expected\n\n{row.get('text', '')}\n\n## Repro\n\n1. Run the product as criteria.md describes.\n\n"
             f"## Where\n\n{repo}: {row.get('files', '')}\n")

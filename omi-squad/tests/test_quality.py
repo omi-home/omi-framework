@@ -143,6 +143,19 @@ class QualityControlRun(unittest.TestCase):
         criteria = (self.fake.runs(item["key"]) / "criteria.md").read_text(encoding="utf-8")
         self.assertIn("OMI-1.1", criteria)
 
+    def test_two_runs_same_fail_reuse_one_bug(self):
+        # F9: re-running quality control with the same FAIL must not add a duplicate bug.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "failed")
+        second = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(second.kind, "failed")
+        bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
+        self.assertEqual(len(bugs), 1)
+
     def test_one_fail_gives_failed_and_a_bug_with_files(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
