@@ -232,11 +232,27 @@ class LowRisk(PipelineBase):
         import json
         self._infra_at_gate()
         self.board.move_status("OMI-2", "blocked")
-        code, out, err = run_cli(self.sq.root, "gate", "OMI-2", "--json")
-        self.assertEqual(code, 0, err)
+        # A dead-drainer row at merging, so `gate`'s idle drain produces one stop to check
+        # the keys of (its rebase conflicts, via the mocked merge_one below).
+        self._queued_at_merging("OMI-3")
+
+        def conflict(sq, board, key):
+            if key == "OMI-3":
+                board.move_stage(key, "merging")
+                board.queue("done", key)
+                pipeline._set_result(sq, key, "conflict", "rebase conflicts")
+                return pipeline.Stop(key, "conflict", "rebase conflicts")
+            return pipeline.Stop(key, "merged", "deadbeef")
+
+        with mock.patch.object(pipeline, "merge_one", conflict):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2", "--json")
+        self.assertEqual(code, 10, err + out)
         data = json.loads(out)
-        self.assertEqual(data["stops"], [])   # nothing drained or synced at idle: the shape still parses
         self.assertEqual(set(data), {"key", "ok", "detail", "stops"})
+        self.assertEqual(len(data["stops"]), 1)
+        self.assertEqual(set(data["stops"][0]), {"key", "kind", "detail"})
+        self.assertEqual(data["stops"][0]["key"], "OMI-3")
+        self.assertEqual(data["stops"][0]["kind"], "conflict")
 
     def test_manual_gate_keeps_a_blocked_item_blocked(self):
         # Catches: a manual gate on a blocked item clearing `blocked`, so main's open question is lost.
