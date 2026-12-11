@@ -135,6 +135,24 @@ class Docker(unittest.TestCase):
         self.assertLess(text.lower().index("playwright"), text.rindex("USER node"))
         self.assertNotIn("playwright", docker.dockerfile([]).lower())
 
+    def test_browser_layer_installs_for_all_users(self):
+        # Catches: the layer installing browsers as root into /root/.cache/ms-playwright, so the
+        # container's `node` user (the agent) cannot launch them; or an unpinned/*latest playwright
+        # whose browser build does not match @playwright/cli's bundled playwright-core.
+        text = docker.dockerfile([], extra=("browser",))
+        env_at = text.index("ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright")
+        install_at = text.index("playwright install")
+        self.assertLess(env_at, install_at)
+        install = next(line for line in text.splitlines()
+                       if "npm install" in line and "-g" in line and "playwright" in line)
+        self.assertIn("playwright@1.66.0-alpha-2026-11-18", install)
+        self.assertIn("@playwright/cli@0.1.25", install)
+        self.assertIn("/ms-playwright", text)
+        self.assertTrue(any("chmod" in line and "/ms-playwright" in line or
+                            "chown" in line and "/ms-playwright" in line
+                            for line in text.splitlines()), text)
+        self.assertNotIn("npx --yes playwright", text)
+
     def test_rebuild_removes_old_images_and_containers(self):
         # Catches: an image rebuild leaving the old multi-GB image behind, or pruning outside our label.
         h = self.sq.label
