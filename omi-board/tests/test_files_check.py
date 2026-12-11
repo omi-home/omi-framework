@@ -141,6 +141,40 @@ class Check(unittest.TestCase):
         folder = [f for f in found if "folder" in f]
         self.assertEqual([f["folder"] for f in folder], ["omi-squad/tests"])
 
+    def test_serial_pytest_file_step_reports_serial(self):
+        for command in ("python3 -m pytest -q omi-squad/tests/test_pipeline.py",
+                        "pytest -q omi-squad/tests/test_pipeline.py"):
+            with self.subTest(command=command):
+                plan = parse_plan(_plan_with_step(command))
+                with tempfile.TemporaryDirectory() as tmp:
+                    found = files_check.check(plan, _repo(tmp))
+                serial = [f for f in found if f.get("serial")]
+                self.assertEqual(len(serial), 1)
+                self.assertEqual(serial[0]["task"], 1)
+                self.assertEqual(serial[0]["step"], "4")
+                self.assertEqual(files_check.line(serial[0]),
+                                 "Task 1: Step 4 runs test files serially:"
+                                 " add -n 10 --dist worksteal, or name test ids")
+
+    def test_pytest_file_step_with_parallel_or_test_id_gives_no_serial_finding(self):
+        for command in ("python3 -m pytest -q -n 10 --dist worksteal omi-squad/tests/test_pipeline.py",
+                        "python3 -m pytest -q omi-squad/tests/test_pipeline.py::Pipeline::test_x",
+                        "python3 -m pytest -q -k name omi-squad/tests/test_pipeline.py"):
+            with self.subTest(command=command):
+                plan = parse_plan(_plan_with_step(command))
+                with tempfile.TemporaryDirectory() as tmp:
+                    found = files_check.check(plan, _repo(tmp))
+                self.assertEqual([f for f in found if f.get("serial")], [])
+
+    def test_non_pytest_file_step_gives_no_serial_finding(self):
+        for command in ("python3 -m unittest omi-squad.tests.test_pipeline",
+                        "npm test -- omi-squad/tests/test_pipeline.py"):
+            with self.subTest(command=command):
+                plan = parse_plan(_plan_with_step(command))
+                with tempfile.TemporaryDirectory() as tmp:
+                    found = files_check.check(plan, _repo(tmp))
+                self.assertEqual([f for f in found if f.get("serial")], [])
+
     def test_files_check_needs_no_board_lock(self):
         import sqlite3
         with tempfile.TemporaryDirectory() as tmp:

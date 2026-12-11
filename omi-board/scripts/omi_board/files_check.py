@@ -92,6 +92,21 @@ def _runs_whole_folder(command: str) -> str | None:
     return None
 
 
+_PYTEST_FILE = re.compile(r"(?<![\w.-])(?:test_\S+\.py|(?<![\w.-])\S+_test\.py)(?:::\S+)?")
+_PYTEST = re.compile(r"(?<![\w.-])pytest(?![\w.-])")
+
+
+def _runs_serially(command: str) -> bool:
+    """A pytest Run naming a whole test file (no `::` id, no `-k`) with no `-n` parallel flag."""
+    if not _PYTEST.search(command):
+        return False
+    if re.search(r"(?<![\w.-])-n(?:\s|=|\d)", command):
+        return False
+    if "::" in command or re.search(r"(?<![\w.-])-k(?:\s|=|\S)", command):
+        return False
+    return _PYTEST_FILE.search(command) is not None
+
+
 def check(plan: dict, repo_dir: Path) -> list[dict]:
     repo_dir = Path(repo_dir)
     if not repo_dir.is_dir():
@@ -118,10 +133,16 @@ def check(plan: dict, repo_dir: Path) -> list[dict]:
             if folder:
                 finding = {"task": task["number"], "step": step, "folder": folder}
                 out.append({**finding, "line": line(finding)})
+            elif _runs_serially(command):   # at most one Run-step finding per step: folder first
+                finding = {"task": task["number"], "step": step, "serial": True}
+                out.append({**finding, "line": line(finding)})
     return sorted(out, key=lambda f: (f["task"], f.get("test", ""), f.get("folder", ""), f.get("module", "")))
 
 
 def line(finding: dict) -> str:
+    if finding.get("serial"):
+        return (f"Task {finding['task']}: Step {finding['step']} runs test files serially:"
+                " add -n 10 --dist worksteal, or name test ids")
     if "folder" in finding:
         return (f"Task {finding['task']}: Step {finding['step']} runs the whole folder {finding['folder']}:"
                 " run only the task's test files (the gate runs the suites)")

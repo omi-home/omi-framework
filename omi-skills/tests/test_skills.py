@@ -135,6 +135,11 @@ class SkillLint(unittest.TestCase):
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("Run steps name only the task's own test files", text)
 
+    def test_plan_pytest_files_use_parallel_xdist(self):
+        # Catches: a plan step running whole pytest files serially instead of in parallel.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("-n 10 --dist worksteal", text)
+
     def test_plan_level_below_risk_needs_a_reason(self):
         # Catches: a plan handing a risky task to a low engineer with no written reason.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
