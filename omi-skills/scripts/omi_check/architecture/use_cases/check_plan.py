@@ -119,9 +119,7 @@ def _packages_for(cfg, created_paths: list[str], repo: str | None = None) -> dic
         packages.update(found)
     for proj in created_paths:
         parts = [p for p in proj.split("/") if p]
-        if len(parts) >= 3 and parts[-2] == "scripts":
-            packages.setdefault(parts[-1], "/".join(parts[:-1]))
-        elif "scripts" in parts:
+        if "scripts" in parts:
             i = parts.index("scripts")
             if i + 1 < len(parts) and not parts[i + 1].endswith(".py"):
                 packages.setdefault(parts[i + 1], "/".join(parts[: i + 2]))

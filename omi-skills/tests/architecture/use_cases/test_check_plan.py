@@ -6,7 +6,7 @@ import helpers  # noqa: F401
 from helpers import make_project
 
 from omi_check.config import load_config
-from omi_check.architecture.use_cases.check_plan import check_plan
+from omi_check.architecture.use_cases.check_plan import _packages_for, check_plan
 
 BASE = {
     "omi-squad/scripts/omi_squad/__init__.py": "",
@@ -148,6 +148,12 @@ class CheckPlan(unittest.TestCase):
             plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`", task=2)
         found = check_plan(cfg_for(files), text, repo=None, tasks={2})
         self.assertEqual([f[0] for f in found], [2])
+
+    def test_entry_script_under_scripts_is_not_a_package(self):
+        # Catches (fix-2 F2): an entry script run by path (scripts/omi-check.py) registered as a
+        # package named by the file, with the scripts/ folder as its package folder.
+        packages = _packages_for(cfg_for(BASE), ["omi-skills/scripts/omi-check.py"])
+        self.assertNotIn("omi-check.py", packages)
 
     def test_mirror_fix_names_renamed_test(self):
         # Catches: a candidate source existing for the stem not suggested as the rename target

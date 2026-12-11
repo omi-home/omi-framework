@@ -106,8 +106,14 @@ def _check_plan(sq: Squad, plan_rel: str, tasks: list[dict]) -> None:
         return
     script = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR") / "scripts" / "omi-check.py"
     for repo in dict.fromkeys(t["repo"] for t in tasks if t.get("repo")):
-        numbers = ",".join(str(t["plan_task_number"]) for t in tasks if t.get("repo") == repo
-                           and t.get("plan_task_number") is not None)
+        # A closed task never refuses init (as in _check_tests): its number is left out,
+        # and a repo whose tasks are all closed is not checked at all.
+        open_tasks = [t for t in tasks if t.get("repo") == repo
+                      and t.get("status") not in ("done", "cancelled")]
+        if not open_tasks:
+            continue
+        numbers = ",".join(str(t["plan_task_number"]) for t in open_tasks
+                           if t.get("plan_task_number") is not None)
         argv = [sys.executable, str(script), "--root", str(sq.root), "--plan", str(plan), "--repo", repo]
         if numbers:
             argv += ["--tasks", numbers]

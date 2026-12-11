@@ -383,6 +383,13 @@ class InitFilesCheck(unittest.TestCase):
         self._write_flat_plan(None)
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2"])
 
+    def test_init_ignores_flat_create_of_done_task(self):
+        # Catches (fix-2 F1): a done task's flat Create: refusing init, although a closed task
+        # never refuses init (_check_tests skips it); also covers a repo with all tasks closed.
+        self._write_flat_plan(True)
+        self.board.move_status("OMI-2", "done")
+        self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], [])
+
     def test_init_refuses_plan_creating_unmirrored_test(self):
         # Catches (fix-1 F1): init passing a plan creating an unmirrored test, because plan paths
         # are joined with the task's repo only when the repo reaches omi-check --repo.
