@@ -284,13 +284,11 @@ class Runs(unittest.TestCase):
 
         def resume_cmd(session_id, message_file, role, *args):
             seen["resume"] = args
-            return real_resume(session_id, message_file, role, *args) if args else \
-                real_resume(session_id, message_file, role)
+            return real_resume(session_id, message_file, role, *args)
 
         def files_for(role, account, rules, model, *args):
             seen["files"] = args
-            return real_files(role, account, rules, model, *args) if args else \
-                real_files(role, account, rules, model)
+            return real_files(role, account, rules, model, *args)
 
         with mock.patch.object(claudecode, "resume_cmd", resume_cmd), \
                 mock.patch.object(claudecode, "files_for", files_for):
