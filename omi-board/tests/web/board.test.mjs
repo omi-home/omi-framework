@@ -321,3 +321,45 @@ test("footer rows do not clip focus and labels have their own span", async () =>
   assert.match(js, /class="lbl"/);
   assert.doesNotMatch(js, /histAt/);
 });
+
+test("collapsed selectors stay scoped to the sidebar or the hierarchy chevron", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = (await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8"))
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([ , sel, body]) => {
+    const parts = [];
+    let depth = 0, cur = "";
+    for (const ch of sel) {
+      if (ch === "(") depth++;
+      if (ch === ")") depth--;
+      if (ch === "," && depth === 0) { parts.push(cur.trim()); cur = ""; }
+      else cur += ch;
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    return { selectors: parts, body };
+  });
+  for (const { selectors } of rules) {
+    for (const s of selectors) {
+      if (/\.collapsed[\s>]/.test(s)) {
+        assert.ok(
+          s.startsWith(".shell.collapsed .side ") || s.startsWith(".hrow.collapsed > "),
+          `unscoped collapsed selector: ${s}`,
+        );
+      }
+    }
+  }
+  const hidden = new Set();
+  for (const { selectors, body } of rules) {
+    if (!/display:\s*none/.test(body)) continue;
+    for (const s of selectors) {
+      for (const cls of [".lbl", ".txt"]) {
+        if (s.includes(cls)) {
+          assert.ok(s.startsWith(".shell.collapsed .side "), `${cls} hidden outside sidebar: ${s}`);
+          hidden.add(cls);
+        }
+      }
+    }
+  }
+  assert.deepEqual([...hidden].sort(), [".lbl", ".txt"]);
+  assert.match(css, /\.shell\.collapsed\s*\{[^}]*grid-template-columns/);
+});
