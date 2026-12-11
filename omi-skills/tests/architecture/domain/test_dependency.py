@@ -1,0 +1,123 @@
+"""dependency.problem: the Clean Architecture dependency rule (task Step 1 cases)."""
+import unittest
+
+import helpers  # noqa: F401
+
+from omi_check.architecture.domain import dependency
+from omi_check.architecture.domain.place import Place
+
+DOMAIN = Place("omi_squad", "pipeline", "domain")
+USE_CASES = Place("omi_squad", "pipeline", "use_cases")
+PORTS = Place("omi_squad", "pipeline", "ports")
+ADAPTERS = Place("omi_squad", "pipeline", "adapters")
+ENTRY = Place("omi_squad", None, "entry")
+SHARED_DOMAIN = Place("omi_squad", None, "domain")
+SHARED_ADAPTERS = Place("omi_squad", None, "adapters")
+
+QUALITY_DOMAIN = Place("omi_squad", "quality", "domain")
+QUALITY_USE_CASES = Place("omi_squad", "quality", "use_cases")
+QUALITY_PORTS = Place("omi_squad", "quality", "ports")
+QUALITY_ADAPTERS = Place("omi_squad", "quality", "adapters")
+
+JS_MODEL = Place("omi_board", "items", "model")
+JS_USE_CASES = Place("omi_board", "items", "use-cases")
+JS_API = Place("omi_board", "items", "api")
+JS_COMPONENTS = Place("omi_board", "items", "components")
+
+
+def problem(src, module, dst=None):
+    return dependency.problem(src, module, dst)
+
+
+class DomainRule(unittest.TestCase):
+    def test_domain_imports_io_is_a_problem(self):
+        # Catches: domain doing I/O (subprocess/os) slipping past the purity rule.
+        self.assertEqual(problem(DOMAIN, "subprocess"), "domain imports subprocess (I/O)")
+        self.assertEqual(problem(DOMAIN, "os.path"), "domain imports os.path (I/O)")
+        self.assertEqual(problem(DOMAIN, "os"), "domain imports os (I/O)")
+
+    def test_domain_imports_pure_stdlib_is_ok(self):
+        # Catches: every stdlib import banned in domain, breaking pure rules code.
+        for module in ("dataclasses", "re", "typing", "pathlib.PurePosixPath"):
+            with self.subTest(module=module):
+                self.assertIsNone(problem(DOMAIN, module))
+
+    def test_domain_imports_own_domain_is_ok(self):
+        # Catches: domain importing its own layer (domain -> domain) flagged.
+        self.assertIsNone(problem(DOMAIN, "omi_squad.pipeline.domain.findings", DOMAIN))
+
+
+class UseCasesRule(unittest.TestCase):
+    def test_use_cases_imports_io_is_a_problem(self):
+        # Catches: a use case reaching os/subprocess directly instead of via a port.
+        self.assertEqual(problem(USE_CASES, "subprocess"), "use_cases imports subprocess (I/O)")
+
+    def test_use_cases_imports_own_domain_is_ok(self):
+        # Catches: the normal use_cases -> own domain flow blocked.
+        self.assertIsNone(problem(USE_CASES, "omi_squad.pipeline.domain.findings", DOMAIN))
+
+    def test_use_cases_imports_own_adapters_is_a_problem(self):
+        # Catches: use_cases building/calling its own adapters directly (no DIP).
+        self.assertEqual(problem(USE_CASES, "omi_squad.pipeline.adapters.git", ADAPTERS),
+                         "use_cases imports adapters")
+
+    def test_use_cases_imports_other_feature_ports_is_ok(self):
+        # Catches: a feature's port interface (allowed cross-feature) flagged.
+        self.assertIsNone(problem(USE_CASES, "omi_squad.quality.ports", QUALITY_PORTS))
+
+
+class CrossFeatureRule(unittest.TestCase):
+    def test_other_feature_use_cases_is_a_problem(self):
+        # Catches: pipeline using quality's use cases (feature coupling).
+        self.assertEqual(problem(USE_CASES, "omi_squad.quality.use_cases.review", QUALITY_USE_CASES),
+                         "pipeline imports quality.use_cases")
+
+    def test_other_feature_adapters_is_a_problem(self):
+        # Catches: pipeline using quality's adapters directly.
+        self.assertEqual(problem(USE_CASES, "omi_squad.quality.adapters.git", QUALITY_ADAPTERS),
+                         "pipeline imports quality.adapters")
+
+    def test_other_feature_domain_is_ok(self):
+        # Catches: allowed cross-feature domain reuse flagged.
+        self.assertIsNone(problem(USE_CASES, "omi_squad.quality.domain.rules", QUALITY_DOMAIN))
+
+    def test_shared_is_ok_from_any_feature_layer(self):
+        # Catches: shared/domain or shared adapters imports flagged from a feature.
+        self.assertIsNone(problem(USE_CASES, "omi_squad.shared.domain.rules", SHARED_DOMAIN))
+        self.assertIsNone(problem(USE_CASES, "omi_squad.shared.adapters.docker", SHARED_ADAPTERS))
+        self.assertIsNone(problem(DOMAIN, "omi_squad.shared.domain.rules", SHARED_DOMAIN))
+
+
+class AdaptersAndEntryRule(unittest.TestCase):
+    def test_adapters_imports_entry_is_a_problem(self):
+        # Catches: an adapter wired to the CLI/entry instead of implementing a port.
+        self.assertEqual(problem(ADAPTERS, "omi_squad.entry.cli.run", ENTRY),
+                         "adapters imports entry")
+
+    def test_entry_imports_anything_is_ok(self):
+        # Catches: entry (wiring) blocked from importing adapters/use_cases/domain.
+        for dst, module in ((ADAPTERS, "omi_squad.pipeline.adapters.git"),
+                            (USE_CASES, "omi_squad.pipeline.use_cases.gate"),
+                            (None, "subprocess")):
+            with self.subTest(module=module):
+                self.assertIsNone(problem(ENTRY, module, dst))
+
+
+class JsRule(unittest.TestCase):
+    def test_components_imports_api_is_a_problem(self):
+        # Catches: a UI component calling the API layer directly (skips use-cases).
+        self.assertEqual(problem(JS_COMPONENTS, "../api/client", JS_API),
+                         "components imports api")
+
+    def test_use_cases_imports_api_is_ok(self):
+        # Catches: the JS use-cases -> api flow (its port) blocked.
+        self.assertIsNone(problem(JS_USE_CASES, "../api/client", JS_API))
+
+    def test_model_imports_anything_internal_is_checked(self):
+        # Catches: JS model (domain equivalent) importing components/api unflagged.
+        self.assertEqual(problem(JS_MODEL, "../components/List", JS_COMPONENTS),
+                         "model imports components")
+
+
+if __name__ == "__main__":
+    unittest.main()
