@@ -8,8 +8,9 @@ from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root, run_cli, write_acceptance
 from omi_squad import docker, hub, quality, release
+from omi_squad.shared.adapters.git import Git
 from omi_squad.shared.adapters import settings_file
-from omi_squad.board import Board
+from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.domain.errors import SquadError
 
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
@@ -54,10 +55,10 @@ class Release(unittest.TestCase):
         hub_dir = hub.hub_path(self.root, "sandbox/api")
         hub_dir.parent.mkdir(parents=True)
         subprocess.run(["git", "clone", "-q", "--bare", str(self.host), str(hub_dir)], check=True)
-        self.board = Board(self.root, SCRIPT)
+        self.board = BoardClient(self.root, SCRIPT)
         self.done = self.board.call("add", "task", "B", "--repo", "sandbox/api")["key"]
         self.board.move_stage(self.done, "done")
-        self.gh = mock.patch.object(release, "run_gh", side_effect=self.fake_gh)
+        self.gh = mock.patch.object(Git, "gh", side_effect=self.fake_gh)
         self.suite = mock.patch.object(release, "full_suite", return_value=(True, "go test ./...: ok"))
         self.gh_calls = []
         self.removed = []
@@ -225,7 +226,7 @@ class Release(unittest.TestCase):
 
     def test_slots_stopped_on_error(self):
         self.accepted()
-        with mock.patch.object(release, "run_gh", side_effect=SquadError("boom")):
+        with mock.patch.object(Git, "gh", side_effect=SquadError("boom")):
             with self.assertRaises(SquadError):
                 release.start(self.sq, self.board, "sandbox/api")
         self.assertEqual(self.removed, ["release"] * 2)   # start (before and after)
@@ -307,11 +308,11 @@ class PluginRelease(unittest.TestCase):
         hub_dir = hub.hub_path(self.root, "fw")
         hub_dir.parent.mkdir(parents=True)
         subprocess.run(["git", "clone", "-q", "--bare", str(self.host), str(hub_dir)], check=True)
-        self.board = Board(self.root, SCRIPT)
+        self.board = BoardClient(self.root, SCRIPT)
         self.done = self.board.call("add", "task", "B", "--repo", "fw")["key"]
         self.board.move_stage(self.done, "done")
         self.gh_calls = []
-        self.gh = mock.patch.object(release, "run_gh", side_effect=self.fake_gh)
+        self.gh = mock.patch.object(Git, "gh", side_effect=self.fake_gh)
         self.suite = mock.patch.object(release, "full_suite", return_value=(True, "suite: ok"))
         self.remove = mock.patch.object(release.docker, "remove_group")
         self.gh.start(); self.suite.start(); self.remove.start()

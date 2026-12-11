@@ -4,22 +4,16 @@ import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
-import harness
-from harness import claudecode
-from omi_squad.shared.domain.errors import ConfigError
+from helpers import STREAM_LIMIT
+from omi_squad.shared.adapters.harness import claudecode
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[3] / "fixtures"
 # stream-json captures (shape observed 2026-12-07): init, rate_limit_event, ..., result.
 STREAM_OK = """\
 {"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-sonnet-5-5"}
 {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 0.2, "resetsAt": 4102444800, "status": "allowed"}, "seven_day": {"utilization": 0.7, "resetsAt": 4102444800, "status": "allowed"}}}, "session_id": "s-1"}
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}, "session_id": "s-1"}
 {"type": "result", "subtype": "success", "is_error": false, "duration_ms": 10000, "duration_api_ms": 9000, "num_turns": 5, "result": "Done. Report written.", "session_id": "s-1", "total_cost_usd": 0.055, "usage": {"input_tokens": 12, "cache_creation_input_tokens": 10400, "cache_read_input_tokens": 77000, "output_tokens": 559}, "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 12, "outputTokens": 559}}}
-"""
-STREAM_LIMIT = """\
-{"type": "system", "subtype": "init", "session_id": "s-9", "model": "claude-sonnet-5-5"}
-{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 0.99, "resetsAt": 4102444800, "status": "allowed_warning"}, "seven_day": {"utilization": 0.8, "resetsAt": 4102444800, "status": "allowed"}}}, "session_id": "s-9"}
-{"type": "result", "subtype": "success", "is_error": true, "duration_ms": 2000, "num_turns": 1, "result": "You've hit your session limit · resets 3:45pm", "session_id": "s-9", "total_cost_usd": 0.001, "usage": {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}
 """
 
 
@@ -146,12 +140,6 @@ class ClaudeCode(unittest.TestCase):
 
     def test_transcript_glob(self):
         self.assertEqual(claudecode.transcript_glob("s-1"), "/home/node/.claude/projects/*/s-1.jsonl")
-
-    def test_adapter_registry(self):
-        self.assertIs(harness.adapter("claudecode"), claudecode)
-        self.assertIs(harness.adapter(None), claudecode)   # run files older than the adapter split
-        with self.assertRaisesRegex(ConfigError, "unknown harness 'nope'"):
-            harness.adapter("nope")
 
     def test_claudecode_interface(self):
         self.assertEqual(claudecode.files_for("engineer", {"kind": "subscription"}, "rules", "sonnet", "high"),

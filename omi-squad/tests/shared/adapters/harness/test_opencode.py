@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
-from harness import opencode
+from omi_squad.shared.adapters.harness import opencode
 
-FIXTURE = Path(__file__).resolve().parent / "fixtures" / "opencode-ok.jsonl"
+FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "opencode-ok.jsonl"
 
 
 class OpenCode(unittest.TestCase):

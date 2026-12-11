@@ -14,7 +14,7 @@ from unittest import mock
 from helpers import PLUGIN, git, make_repo, make_root
 from omi_squad import docker, hub
 from omi_squad.shared.adapters import settings_file
-from omi_squad.board import Board
+from omi_squad.shared.adapters.board_client import BoardClient
 
 REAL_STOP_ALL = docker.stop_all   # the real one runs on the fake host
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -159,7 +159,7 @@ class FakeSquad:
         self.host = make_repo(self.root / "sandbox" / "api", {"a.go": "package a\n", "shared.go": "package a\n"})
         (self.root / "docs" / "plans").mkdir(parents=True)
         shutil.copy(FIXTURES / plan, self.root / "docs" / "plans" / "p.md")
-        self.board = Board(self.root, SCRIPT)
+        self.board = BoardClient(self.root, SCRIPT)
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("doc", "approve", "docs/plans/p.md")
         add_account(self.root, "A", "tok-A", "--kind", "subscription")   # every run picks an account

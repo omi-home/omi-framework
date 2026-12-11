@@ -14,32 +14,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import docker, hub, runs
-from .board import Board
+from .shared.adapters.board_client import BoardClient
+from .shared.adapters.git import Git
 from .shared.adapters.settings_file import repo_of
 from .shared.domain.errors import InfraError, SquadError
 from .shared.domain.squad import Squad, verify_entries
 
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 TYPE = re.compile(r"^(\w+)(\([^)]*\))?(!)?:\s*(.*)$")
-
-
-def run_git(repo: Path, *args: str) -> str:
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
-                            errors="replace")
-    if result.returncode != 0:
-        last = (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
-        raise SquadError(f"git {args[0]}: {last}")
-    return result.stdout.strip()
-
-
-def run_gh(repo: Path, *args: str) -> str:
-    try:
-        result = subprocess.run(["gh", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8")
-    except FileNotFoundError:
-        raise InfraError("gh not found: install the GitHub CLI and run 'gh auth login'") from None
-    if result.returncode != 0:
-        raise InfraError(f"gh {args[0]} {args[1]}: {(result.stderr.strip().splitlines() or ['failed'])[-1]}")
-    return result.stdout.strip()
 
 
 def next_version(last_tag: str | None, subjects: list[str], bodies: list[str]) -> str:
@@ -92,7 +74,7 @@ def full_suite(sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]
 
 
 def _commits(host: Path, since: str | None, folder: str | None = None) -> tuple[list[str], list[str]]:
-    log = run_git(host, "log", "--format=%s%x1f%b%x1e", *([f"{since}..HEAD"] if since else []),
+    log = Git().run(host, "log", "--format=%s%x1f%b%x1e", *([f"{since}..HEAD"] if since else []),
                   *(["--", folder] if folder else []))
     pairs = [entry.strip().split("\x1f", 1) for entry in log.split("\x1e") if entry.strip()]
     return [p[0] for p in pairs], [p[1] if len(p) > 1 else "" for p in pairs]
@@ -158,7 +140,7 @@ def _set_version(path: Path, version: str) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
-def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dict:
+def _start_plugins(sq: Squad, board: BoardClient, repo: str, units: list[dict]) -> dict:
     host, base = sq.root / repo, sq.base_branch
     changed = []
     for unit in units:
@@ -168,7 +150,7 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
     if not changed:
         raise SquadError(f"{repo}: nothing to release")
     from .quality import not_verified, require_accepted
-    rows = require_accepted(sq, repo, run_git(host, "rev-parse", "HEAD"))
+    rows = require_accepted(sq, repo, Git().run(host, "rev-parse", "HEAD"))
 
     # folder -> features whose done tasks touch it (the board list is read once for every unit).
     folder_features: dict[str, set[str]] = {}
@@ -206,11 +188,11 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
         notes.append(f"# {unit['name']}\n\n{text}")
         released.append({"name": unit["name"], "version": version, "tag": f"{unit['prefix']}{version}"})
     names = [f"{u['name']} {u['version']}" for u in released]
-    run_git(host, "add", *paths)
-    run_git(host, "commit", "-q", "-m", f"chore(release): {', '.join(names)}")
-    run_git(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
-    run_git(host, "push", "-q", "origin", base)
-    url = run_gh(host, "pr", "create", "--base", "main", "--head", base, "--title", f"release {' + '.join(names)}",
+    Git().run(host, "add", *paths)
+    Git().run(host, "commit", "-q", "-m", f"chore(release): {', '.join(names)}")
+    Git().run(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
+    Git().run(host, "push", "-q", "origin", base)
+    url = Git().gh(host, "pr", "create", "--base", "main", "--head", base, "--title", f"release {' + '.join(names)}",
                  "--body", "\n".join(notes) + f"\n## Full suite\n\n{suite}\n")
     pr = int(url.rstrip("/").rsplit("/", 1)[-1])
     milestones = {m["name"] for m in board.call("milestone", "list")}
@@ -233,7 +215,7 @@ def _removes_release_group(fn):
 
 
 @_removes_release_group
-def start(sq: Squad, board: Board, repo: str) -> dict:
+def start(sq: Squad, board: BoardClient, repo: str) -> dict:
     items = board.call("list")
     busy = [i["key"] for i in items if i["stage"] in ACTIVE]
     if busy:
@@ -243,7 +225,7 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
         raise SquadError(f"tasks waiting for main: {', '.join(waiting)}; fix, merge or drop them, then release")
     host, base = sq.root / repo, sq.base_branch
     hub.sync(sq, repo)
-    if run_git(host, "branch", "--show-current") != base:
+    if Git().run(host, "branch", "--show-current") != base:
         raise SquadError(f"{repo}: check out '{base}' first")
     docker.remove_group(sq, "release")   # a stale group of a release killed before its finally goes first
     units = _plugins(host)
@@ -254,7 +236,7 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
     if not subjects:
         raise SquadError(f"{repo}: nothing to release")
     from .quality import not_verified, require_accepted
-    rows = require_accepted(sq, repo, run_git(host, "rev-parse", "HEAD"))
+    rows = require_accepted(sq, repo, Git().run(host, "rev-parse", "HEAD"))
     ok, suite = full_suite(sq, repo)
     if not ok:
         raise SquadError(f"{repo}: full suite failed, nothing released: {'; '.join(suite.splitlines())}")
@@ -267,11 +249,11 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
     package = host / "package.json"
     if package.exists():
         _set_version(package, version.lstrip("v"))
-    run_git(host, "add", "CHANGELOG.md", *(["package.json"] if package.exists() else []))
-    run_git(host, "commit", "-q", "-m", f"chore(release): {version}")
-    run_git(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
-    run_git(host, "push", "-q", "origin", base)
-    url = run_gh(host, "pr", "create", "--base", "main", "--head", base, "--title", f"release {version}",
+    Git().run(host, "add", "CHANGELOG.md", *(["package.json"] if package.exists() else []))
+    Git().run(host, "commit", "-q", "-m", f"chore(release): {version}")
+    Git().run(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
+    Git().run(host, "push", "-q", "origin", base)
+    url = Git().gh(host, "pr", "create", "--base", "main", "--head", base, "--title", f"release {version}",
                  "--body", f"{notes}\n## Full suite\n\n{suite}\n")
     pr = int(url.rstrip("/").rsplit("/", 1)[-1])
     board.call("milestone", "add", version)
@@ -283,7 +265,7 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
 
 
 @_removes_release_group
-def finish(sq: Squad, board: Board, repo: str) -> dict:
+def finish(sq: Squad, board: BoardClient, repo: str) -> dict:
     pending = _pending(sq, repo)
     if not pending.exists():
         raise SquadError(f"{repo}: no release in progress")
@@ -292,21 +274,21 @@ def finish(sq: Squad, board: Board, repo: str) -> dict:
     units = data.get("units")
     tags = [u["tag"] for u in units] if units else [data["version"]]
     milestones = [f"{u['name']} {u['version']}" for u in units] if units else [data["version"]]
-    state = json.loads(run_gh(host, "pr", "view", str(data["pr"]), "--json", "state"))["state"]
+    state = json.loads(Git().gh(host, "pr", "view", str(data["pr"]), "--json", "state"))["state"]
     if state != "MERGED":
         raise SquadError(f"{repo}: release PR #{data['pr']} is not merged yet")
-    run_git(host, "fetch", "-q", "origin")
+    Git().run(host, "fetch", "-q", "origin")
     for tag in tags:
         if subprocess.run(["git", "-C", str(host), "rev-parse", "-q", "--verify", f"refs/tags/{tag}"],
                           capture_output=True).returncode != 0:   # a re-run after a stop below keeps the first tag
-            run_git(host, "tag", tag, "origin/main")
-    run_git(host, "push", "-q", "origin", *tags)
-    if run_git(host, "branch", "--show-current") != base:
+            Git().run(host, "tag", tag, "origin/main")
+    Git().run(host, "push", "-q", "origin", *tags)
+    if Git().run(host, "branch", "--show-current") != base:
         raise SquadError(f"{repo}: tagged {', '.join(tags)}; check out '{base}' and run finish again to sync it")
     if subprocess.run(["git", "-C", str(host), "merge", "-q", "--ff-only", "origin/main"]).returncode != 0:
-        run_git(host, "merge", "-q", "--no-edit", "origin/main")
-    run_git(host, "push", "-q", "origin", base)
-    run_git(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
+        Git().run(host, "merge", "-q", "--no-edit", "origin/main")
+    Git().run(host, "push", "-q", "origin", base)
+    Git().run(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
     for milestone in milestones:
         board.call("milestone", "close", milestone)
     pending.unlink()

@@ -8,10 +8,10 @@ from pathlib import Path
 from unittest import mock
 
 from fake_squad import FakeSquad, add_account
-from test_harness import STREAM_LIMIT
+from helpers import STREAM_LIMIT
 from helpers import git
-import harness
-from harness import claudecode
+from omi_squad.shared.adapters.harness import claudecode
+from omi_squad.shared.adapters.harness import registry as harness
 from omi_squad import docker, pipeline, runs
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.domain.errors import InfraError, SquadError

@@ -11,7 +11,7 @@ from fake_squad import add_account
 from helpers import PLUGIN, git, make_repo, make_root, run_cli
 from omi_squad import docker, hub
 from omi_squad.shared.adapters import settings_file
-from omi_squad.board import Board
+from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.domain.errors import InfraError, SquadError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -25,7 +25,7 @@ class Hub(unittest.TestCase):
         self.root = make_root(Path(self._tmp.name) / "ws", SETTING)
         self.host = make_repo(self.root / "sandbox" / "api", {"a.go": "package a\n", "shared.go": "package a\n"})
         self.sq = settings_file.load(self.root)
-        self.board = Board(self.root, SCRIPT)
+        self.board = BoardClient(self.root, SCRIPT)
         (self.root / "docs" / "plans").mkdir(parents=True)
         shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
@@ -263,7 +263,7 @@ class Hub(unittest.TestCase):
         self.assertIn("cannot fast-forward host develop from the hub", str(ctx.exception))
 
     def test_cli_init_next_sync(self):
-        with mock.patch("omi_squad.board.locate_plugin", return_value=SCRIPT.parent.parent):
+        with mock.patch("omi_squad.shared.adapters.board_client.locate_plugin", return_value=SCRIPT.parent.parent):
             code, out, err = run_cli(self.root, "init", "docs/plans/p.md")
             self.assertEqual(code, 0, err)
             code, out, err = run_cli(self.root, "next")
@@ -300,7 +300,7 @@ class InitFilesCheck(unittest.TestCase):
             "omi-board/tests/test_x.py": "from omi_board import items\n",
         })
         self.sq = settings_file.load(self.root)
-        self.board = Board(self.root, SCRIPT)
+        self.board = BoardClient(self.root, SCRIPT)
         (self.root / "docs" / "plans").mkdir(parents=True)
         self.plan = self.root / "docs" / "plans" / "p.md"
         self.write_plan("")

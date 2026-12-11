@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from . import docker, hub, release, runs
+from .shared.adapters.git import Git
 from .shared.domain.errors import InfraError, SquadError
 from .packet import plan_sections, runs_dir
 
@@ -156,13 +157,8 @@ def write_criteria(path: Path, rows: list[dict]) -> None:
                           encoding="utf-8", newline="\n")
 
 
-def _git_text(repo: Path, *args: str) -> str | None:
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8")
-    return result.stdout.strip() if result.returncode == 0 else None
-
-
 def _hub_sha(sq, repo: str) -> str:
-    sha = _git_text(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}")
+    sha = Git().run(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
     if not sha:
         raise SquadError(f"{repo}: no hub {sq.base_branch}")
     return sha
@@ -250,8 +246,9 @@ def _touched(hb: Path, old_sha: str, new_sha: str, files: set[str]) -> bool:
     """True when a commit in old..new touched any of `files` (empty set: touched)."""
     if not files or old_sha == new_sha:
         return old_sha != new_sha and not files
-    changed = _git_text(hb, "diff", "--name-only", f"{old_sha}..{new_sha}")
-    if changed is None:
+    try:
+        changed = Git().run(hb, "diff", "--name-only", f"{old_sha}..{new_sha}")
+    except SquadError:   # a bad sha range: treat as touched, as the old None did
         return True
     touched = set(changed.splitlines())
     return bool(touched & files)
@@ -493,8 +490,8 @@ def require_accepted(sq, repo: str, sha: str) -> list[dict]:
     """The gate: the newest report matches `sha` and every row is PASS or accepted. Returns its rows (with
     criterion texts) for the release notes; raises SquadError naming the quality-control command otherwise."""
     # repo here is the release repo; the chore is found by title. Board is needed to find it: use sq.root board.
-    from .board import Board
-    board = Board(sq.root)
+    from .shared.adapters.board_client import BoardClient
+    board = BoardClient(sq.root)
     def refuse():
         raise SquadError(f"{repo}: no accepted quality control for develop {sha[:7]}; "
                          f"run 'omi_squad.py quality-control {repo}'")

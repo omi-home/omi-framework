@@ -13,7 +13,7 @@ import shutil
 
 from . import docker, hub, packet, pipeline, quality, release, runs, workspace
 from .shared.adapters import settings_file
-from .board import Board
+from .shared.adapters.board_client import BoardClient
 from .shared.domain.errors import ConfigError, InfraError, SquadError
 
 EXIT_NEEDS_MAIN = 10
@@ -51,7 +51,7 @@ def _cmd_down(args, root):
 def _cmd_clean(args, root):
     """A task waiting for main with a stored session keeps the session volumes; --all removes them anyway and
     clears those sessions, so the task's next fix or review starts fresh instead of resuming a lost one."""
-    sq, board = settings_file.load(root), Board(root)
+    sq, board = settings_file.load(root), BoardClient(root)
     holders = [i["key"] for i in board.call("list") if i["kind"] in pipeline.TASK_KINDS and pipeline._waits_for_main(sq, i)
                and any(runs.load_state(root, i["key"])[f"{r}_session"] for r in ("engineer", "reviewer"))]
     if args.all:   # before the volumes go: a stopped clean never leaves a session id that points nowhere
@@ -74,18 +74,18 @@ def _cmd_setup(args, root):
 
 
 def _cmd_status(args, root):
-    data = workspace.status(settings_file.load(root), Board(root))
+    data = workspace.status(settings_file.load(root), BoardClient(root))
     return data, workspace.status_text(data)
 
 
 def _cmd_init(args, root):
-    board = Board(root)
+    board = BoardClient(root)
     data = hub.init(settings_file.load(root), board, Path(args.plan).as_posix())
     return data, f"repos {', '.join(data['repos'])}; ready {', '.join(data['ready']) or '-'}"
 
 
 def _cmd_next(args, root):
-    data = hub.next_tasks(settings_file.load(root), Board(root))
+    data = hub.next_tasks(settings_file.load(root), BoardClient(root))
     return data, "\n".join(f"{t['key']}  {t['level']}  {t['title']}" for t in data) or "(nothing ready)"
 
 
@@ -105,7 +105,7 @@ def _outcome_out(key, kind, detail):
 
 
 def _cmd_collect(args, root):
-    board = Board(root)
+    board = BoardClient(root)
     outcome = runs.collect(settings_file.load(root), board, args.key)
     if outcome.kind == "no_report":
         # Outside the pipeline a missing report is the blocked stop it was before no_report existed: move the
@@ -146,7 +146,7 @@ def _run_out(args, run, *a, **kw):
 
 
 def _cmd_run(args, root):
-    sq, board = settings_file.load(root), Board(root)
+    sq, board = settings_file.load(root), BoardClient(root)
     if args.wave:
         keys = [t["key"] for t in hub.next_tasks(sq, board)][:sq.max_parallel]
     elif args.keys:
@@ -161,7 +161,7 @@ def _cmd_run(args, root):
 
 
 def _cmd_fix(args, root):
-    sq, board = settings_file.load(root), Board(root)
+    sq, board = settings_file.load(root), BoardClient(root)
     source = Path(args.file)
     source = source if source.is_absolute() or source.exists() else root / source
     if not source.is_file():
@@ -180,7 +180,7 @@ def _cmd_fix(args, root):
 
 
 def _cmd_quality_control(args, root):
-    sq, board = settings_file.load(root), Board(root)
+    sq, board = settings_file.load(root), BoardClient(root)
     if args.first == "accept":
         if not args.repo:
             raise SquadError("quality-control accept needs the repo path")
@@ -199,7 +199,7 @@ def _cmd_quality_control(args, root):
 
 
 def _cmd_review_plan(args, root):
-    data, text, code = _stops_out(pipeline.run_plan_review(settings_file.load(root), Board(root), Path(args.plan).as_posix()))
+    data, text, code = _stops_out(pipeline.run_plan_review(settings_file.load(root), BoardClient(root), Path(args.plan).as_posix()))
     return data, text if data else "no findings", code
 
 
@@ -208,7 +208,7 @@ def _units(data: dict) -> str:
 
 
 def _cmd_release(args, root):
-    sq, board = settings_file.load(root), Board(root)
+    sq, board = settings_file.load(root), BoardClient(root)
     if args.first == "finish":
         if not args.repo:
             raise SquadError("release finish needs the repo path, e.g. sandbox/api")
@@ -228,7 +228,7 @@ def _cmd_release(args, root):
 
 def _cmd_gate(args, root):
     """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, go on like `run`."""
-    sq, board = settings_file.load(root), Board(root)
+    sq, board = settings_file.load(root), BoardClient(root)
     if any(r["key"] == args.key for r in board.queue("list")):
         raise SquadError(f"{args.key} is in the merge queue: run merge")
     item = board.show(args.key)
@@ -265,7 +265,7 @@ def _cmd_gate(args, root):
 
 
 def _cmd_merge(args, root):
-    return _stops_out(pipeline.merge_queued(settings_file.load(root), Board(root)))
+    return _stops_out(pipeline.merge_queued(settings_file.load(root), BoardClient(root)))
 
 
 # ---- parser -----------------------------------------------------------------------------------------------

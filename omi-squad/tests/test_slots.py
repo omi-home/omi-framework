@@ -8,7 +8,7 @@ from pathlib import Path
 from helpers import PLUGIN, make_root
 from omi_squad import slots
 from omi_squad.shared.adapters import settings_file
-from omi_squad.board import Board
+from omi_squad.shared.adapters.board_client import BoardClient
 
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 
@@ -18,7 +18,7 @@ class Slots(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1})
         self.sq = settings_file.load(self.root)
-        self.board = Board(self.root, SCRIPT)
+        self.board = BoardClient(self.root, SCRIPT)
 
     def tearDown(self):
         self._tmp.cleanup()

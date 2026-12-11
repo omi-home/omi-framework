@@ -8,7 +8,7 @@ from unittest import mock
 
 from helpers import PLUGIN, make_repo, make_root
 from omi_squad import cli
-from omi_squad.board import Board
+from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.domain.errors import ConfigError, SquadError
 
@@ -43,13 +43,13 @@ class SettingsFile(unittest.TestCase):
                    "profiles": [{"name": "deep", "role": "engineer", "harness": "claudecode", "model": "opus",
                                  "effort": "max", "account": "team"}]}
         root = make_root(self.tmp, {**BASE, "skills": {"apps": [{"path": "sandbox/api"}]}})
-        with mock.patch("omi_squad.board.Board.call", return_value=payload) as call:
+        with mock.patch("omi_squad.shared.adapters.board_client.BoardClient.call", return_value=payload) as call:
             sq = settings_file.load(root)
         call.assert_called_once_with("squad-config", "show")
         self.assertEqual((sq.base_branch, sq.max_parallel, sq.max_attempts), ("main", 3, 4))
         self.assertEqual(sq.gate_slots, 2)   # the board has no such key: default
         payload["settings"]["gate_slots"] = 4
-        with mock.patch("omi_squad.board.Board.call", return_value=payload):
+        with mock.patch("omi_squad.shared.adapters.board_client.BoardClient.call", return_value=payload):
             self.assertEqual(settings_file.load(root).gate_slots, 4)
         self.assertEqual(sq.profiles, {"deep": {"harness": "claudecode", "role": "engineer", "model": "opus",
                                                 "effort": "max", "account": "team"}})
@@ -58,7 +58,7 @@ class SettingsFile(unittest.TestCase):
     def test_board_edits_reach_the_squad(self):
         # Catches: a value set with omi_board.py squad-config not reaching settings_file.load (real board CLI).
         root = make_root(self.tmp, BASE)
-        board = Board(root)
+        board = BoardClient(root)
         board.call("squad-config", "set", "max_parallel", "3")
         board.call("squad-config", "profile", "add", "quick", "--role", "engineer", "--model", "haiku",
                    "--effort", "low")
@@ -70,7 +70,7 @@ class SettingsFile(unittest.TestCase):
     def test_leftover_squad_section_refused_before_board(self):
         # Catches: a workspace not yet migrated silently running on board defaults instead of its own settings.
         root = make_root(self.tmp, {**BASE, "squad": {"maxParallel": 3}})
-        with mock.patch("omi_squad.board.Board.call") as call, self.assertRaises(ConfigError) as ctx:
+        with mock.patch("omi_squad.shared.adapters.board_client.BoardClient.call") as call, self.assertRaises(ConfigError) as ctx:
             settings_file.load(root)
         call.assert_not_called()
         self.assertEqual(str(ctx.exception), ".omi/omi-setting.json still has a squad section: "
@@ -95,7 +95,7 @@ class SettingsFile(unittest.TestCase):
                      ("profile", "add", "x", "--role", "tester", "--model", "m", "--effort", "low"),
                      ("profile", "add", "x", "--role", "engineer", "--model", "sonnet", "--effort", "ultra")):
             with self.subTest(args=args), self.assertRaises(SquadError) as ctx:
-                Board(root).call("squad-config", *args)
+                BoardClient(root).call("squad-config", *args)
             self.assertNotIn("\n", str(ctx.exception))
         self.assertEqual(settings_file.load(root).max_parallel, 2)
 

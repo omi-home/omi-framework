@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from helpers import PLUGIN, make_root
 from omi_squad import packet
-from omi_squad.board import Board
+from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.domain.errors import SquadError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -24,7 +24,7 @@ class Packet(unittest.TestCase):
         shutil.copy(FIXTURES / "plan-design.md", self.root / "docs" / "plans" / "shop.md")
         (self.root / "docs" / "specs" / "shop.md").write_text("# Shop spec\n", encoding="utf-8")
         shutil.copytree(FIXTURES / "design", self.root / "docs" / "design")
-        self.board = Board(self.root, SCRIPT)
+        self.board = BoardClient(self.root, SCRIPT)
         self.board.call("import-plan", "docs/plans/shop.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
 
     def tearDown(self):

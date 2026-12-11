@@ -6,7 +6,7 @@ import re
 import shutil
 from pathlib import Path, PurePosixPath
 
-from .board import Board
+from .shared.adapters.board_client import BoardClient
 from .shared.adapters.settings_file import PLUGIN_DIR
 from .shared.domain.errors import SquadError
 
@@ -43,7 +43,7 @@ def _design_feature(path: str) -> PurePosixPath:
     return PurePosixPath(*parts[:3])
 
 
-def check_design(root: Path, item: dict, board: Board) -> None:
+def check_design(root: Path, item: dict, board: BoardClient) -> None:
     """Each design folder of the item must be approved on the board and unchanged since."""
     for feature in dict.fromkeys(_design_feature(path).as_posix() for path in design_paths(item)):
         try:
@@ -77,7 +77,7 @@ def _copy_context(root: Path, items: list[dict], context: Path) -> list[str]:
     return copied
 
 
-def _findings(board: Board, key: str) -> list[dict]:
+def _findings(board: BoardClient, key: str) -> list[dict]:
     """Findings already planned for this item (a rebuild), else open matches on its own files, now planned."""
     planned = [f for f in board.finding("list", "--item", key, "--status", "planned") if f["fixed_by"] == key]
     if planned:
@@ -94,7 +94,7 @@ def _finding_line(f: dict) -> str:
     return f"- {f['key']} {where}:{lines} {f['severity']}: {f['text']}"
 
 
-def build(root: Path, board: Board, key: str, branch: str) -> Path:
+def build(root: Path, board: BoardClient, key: str, branch: str) -> Path:
     item = board.show(key)   # dispatch has already run check_design
     parent = board.show(item["parent"]) if item["parent"] else None
     runs = runs_dir(root, key)

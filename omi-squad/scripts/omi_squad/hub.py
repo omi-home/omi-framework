@@ -7,17 +7,13 @@ import sys
 from pathlib import Path
 
 from . import docker
-from .board import Board
+from .shared.adapters.board_client import BoardClient
+from .shared.adapters.git import Git
 from .shared.adapters.settings_file import locate_plugin, repo_of
 from .shared.domain.errors import SquadError
 from .shared.domain.squad import Squad
 
 TASK_KINDS = ("task", "bug", "chore")   # the kinds that run as tasks; any other item (epic, feature, nfr, change) keeps its group
-
-
-def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace")
 
 
 def hub_path(root: Path, repo: str) -> Path:
@@ -30,7 +26,7 @@ def repos(sq: Squad) -> list[str]:
 
 def push_base(sq: Squad, repo: str) -> None:
     host, hub, base = sq.root / repo, hub_path(sq.root, repo), sq.base_branch
-    if _git(host, "rev-parse", "--verify", "-q", f"refs/heads/{base}").returncode != 0:
+    if not Git().run(host, "rev-parse", "--verify", "-q", f"refs/heads/{base}", check=False):
         raise SquadError(f"{repo}: no '{base}' branch; create it from main first")
     if not hub.exists():
         hub.parent.mkdir(parents=True, exist_ok=True)
@@ -38,11 +34,13 @@ def push_base(sq: Squad, repo: str) -> None:
         if result.returncode != 0:
             raise SquadError(f"{repo}: cannot create the hub: {result.stderr.strip()[-200:]}")
         return
-    if _git(host, "push", "-q", str(hub), f"refs/heads/{base}:refs/heads/{base}").returncode != 0:
-        raise SquadError(f"{repo}: hub {base} is ahead of the host; run 'omi_squad.py sync' first")
+    try:
+        Git().run(host, "push", "-q", str(hub), f"refs/heads/{base}:refs/heads/{base}")
+    except SquadError:
+        raise SquadError(f"{repo}: hub {base} is ahead of the host; run 'omi_squad.py sync' first") from None
 
 
-def _check_levels(board: Board, tasks: list[dict]) -> None:
+def _check_levels(board: BoardClient, tasks: list[dict]) -> None:
     """Every task that will still run has an engineer profile of its level, and a reviewer one of its risk's level
     when medium or high risk; the plan review (review-plan) has a reviewer of level high."""
     have = {(p["role"], p["level"]) for p in board.profiles()}
@@ -69,7 +67,7 @@ def _check_levels(board: Board, tasks: list[dict]) -> None:
     _pick_or_refuse(board, "reviewer", "high", "cannot run the plan review")
 
 
-def _pick_or_refuse(board: Board, role: str, level: str, prefix: str) -> None:
+def _pick_or_refuse(board: BoardClient, role: str, level: str, prefix: str) -> None:
     try:
         board.pick_for(role, level)
     except SquadError as exc:
@@ -83,7 +81,7 @@ def _check_repos(tasks: list[dict], plan_rel: str) -> None:
             raise SquadError(f"init: {task['key']} has no repo; run import-plan {plan_rel} --repo <repo>")
 
 
-def _check_tests(board: Board, plan_rel: str, tasks: list[dict]) -> None:
+def _check_tests(board: BoardClient, plan_rel: str, tasks: list[dict]) -> None:
     """Refuse a plan whose task modifies a module that a test uses, when the task's Files (or Unaffected) miss the test:
     the test would break and the engineer may not edit it. A done or cancelled task's findings are skipped."""
     closed = {task["plan_task_number"] for task in tasks if task["status"] in ("done", "cancelled")}   # a closed task never refuses init
@@ -127,7 +125,7 @@ def _check_plan(sq: Squad, plan_rel: str, tasks: list[dict]) -> None:
             raise SquadError(f"plan check failed: {(result.stderr.strip().splitlines() or ['?'])[-1]}")
 
 
-def init(sq: Squad, board: Board, plan_rel: str) -> dict:
+def init(sq: Squad, board: BoardClient, plan_rel: str) -> dict:
     board.require_approved("plan", plan_rel)
     tasks = board.tasks_of_plan(plan_rel)
     _check_repos(tasks, plan_rel)   # before any push
@@ -144,7 +142,7 @@ def init(sq: Squad, board: Board, plan_rel: str) -> dict:
         feature, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
         state = runs.load_state(sq.root, feature)
         if state["base_sha"] is None:   # develop when the plan started: the end-of-plan review diffs from here
-            state["base_sha"] = _git(hub_path(sq.root, repo), "rev-parse", sq.base_branch).stdout.strip()
+            state["base_sha"] = Git().run(hub_path(sq.root, repo), "rev-parse", sq.base_branch)
             runs.save_state(sq.root, feature, state)
     for task in tasks:
         if task["stage"] is None and task["status"] == "todo":
@@ -153,7 +151,7 @@ def init(sq: Squad, board: Board, plan_rel: str) -> dict:
     return {"repos": names, "ready": ready}
 
 
-def next_tasks(sq: Squad, board: Board) -> list[dict]:
+def next_tasks(sq: Squad, board: BoardClient) -> list[dict]:
     items = board.call("list")
     status = {i["key"]: i["status"] for i in items}
     held = {(lock["repo"] or "", lock["path"]): lock["key"] for lock in board.call("locks")}
@@ -171,15 +169,17 @@ def next_tasks(sq: Squad, board: Board) -> list[dict]:
 
 def sync(sq: Squad, repo: str) -> str:
     host, hub, base = sq.root / repo, hub_path(sq.root, repo), sq.base_branch
-    if _git(host, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+    if Git().run(host, "status", "--porcelain", "--untracked-files=no"):
         raise SquadError(f"{repo}: uncommitted changes; commit or stash them first")
-    current = _git(host, "branch", "--show-current").stdout.strip()
-    if current == base:
-        result = _git(host, "pull", "-q", "--ff-only", str(hub), base)
-    else:
-        result = _git(host, "fetch", "-q", str(hub), f"refs/heads/{base}:refs/heads/{base}")
-    if result.returncode != 0:
-        detail = (result.stderr.strip().splitlines() or ["?"])[-1]
+    current = Git().run(host, "branch", "--show-current")
+    try:
+        if current == base:
+            Git().run(host, "pull", "-q", "--ff-only", str(hub), base)
+        else:
+            Git().run(host, "fetch", "-q", str(hub), f"refs/heads/{base}:refs/heads/{base}")
+    except SquadError as exc:
+        detail = str(exc).removeprefix("git pull: ")
+        detail = detail.removeprefix("git fetch: ")
         raise SquadError(f"{repo}: cannot fast-forward host {base} from the hub ({detail}); "
-                         f"do not edit {base} by hand while the squad runs")
-    return _git(host, "rev-parse", base).stdout.strip()
+                         f"do not edit {base} by hand while the squad runs") from None
+    return Git().run(host, "rev-parse", base)

@@ -12,9 +12,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import harness
+from .shared.adapters.harness import registry
 from . import docker, packet, slots
-from .board import Board
+from .shared.adapters.board_client import BoardClient
 from .shared.adapters.settings_file import PLUGIN_DIR
 from .shared.domain.errors import InfraError, SquadError
 from .shared.domain.squad import Squad
@@ -148,12 +148,12 @@ def reset_stamp(resets: str | None, now: datetime | None = None) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _forward_usage(board: Board, account: str, parsed: dict) -> dict | None:
+def _forward_usage(board: BoardClient, account: str, parsed: dict) -> dict | None:
     """Send the run's rate_limit_event lines to the board (it records them and rests a limited account)."""
     return board.usage(account, "\n".join(parsed["rate_limit_events"])) if parsed["rate_limit_events"] else None
 
 
-def _forward_usage_of_finished(board: Board, key: str, account: str, parsed: dict) -> None:
+def _forward_usage_of_finished(board: BoardClient, key: str, account: str, parsed: dict) -> None:
     """For a finished run: a board error only costs the quota samples, never the run (logged, not raised)."""
     try:
         _forward_usage(board, account, parsed)
@@ -161,7 +161,7 @@ def _forward_usage_of_finished(board: Board, key: str, account: str, parsed: dic
         print(f"omi-squad: {key}: usage events of {account} not recorded: {exc}", file=sys.stderr)
 
 
-def _usage_limited(board: Board, account: str, parsed: dict) -> bool:
+def _usage_limited(board: BoardClient, account: str, parsed: dict) -> bool:
     """For a failed run: forward its rate_limit_event lines; True when it hit a usage limit (the board's answer,
     or the usage-limit text, which rests the account here)."""
     answer = _forward_usage(board, account, parsed)
@@ -185,8 +185,8 @@ def _resumable(answer: dict, model: str, old_model: str | None, old_harness: str
     """A session goes on under a newly picked profile only on the same harness (None: a session older than the
     adapter split, Claude Code's) and model, through an account the harness can resume with; otherwise the step
     runs fresh."""
-    return ((old_model is None or old_model == model) and harness.adapter(old_harness).NAME == answer["harness"]
-            and harness.adapter(answer["harness"]).can_resume(answer))
+    return ((old_model is None or old_model == model) and registry.adapter(old_harness).NAME == answer["harness"]
+            and registry.adapter(answer["harness"]).can_resume(answer))
 
 
 def last_run(sq: Squad, key: str, role: str) -> dict | None:
@@ -197,7 +197,7 @@ def last_run(sq: Squad, key: str, role: str) -> dict | None:
     return next((m for m in reversed(metas) if m.get("role") == role), None)
 
 
-def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh, finish: bool,
+def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, fresh, finish: bool,
               level: str | None = None, profile: str | None = None, prefer: str | None = None,
               model: str | None = None, effort: str | None = None, session: dict | None = None,
               extra: tuple[str, ...] = ()) -> Outcome | None:
@@ -243,7 +243,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                 if answer["account"] in tried:
                     return Outcome("quota", f"{answer['account']} hit its usage limit again in this step")
                 tried.append(answer["account"])
-            h = harness.adapter(answer["harness"])
+            h = registry.adapter(answer["harness"])
             run_model, run_effort = model or answer["model"], effort or answer["effort"]
             meta = {"profile": answer["profile"], "level": answer.get("level"), "harness": answer["harness"],
                     "model": run_model, "effort": run_effort, "account": answer["account"]}
@@ -329,7 +329,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
         slots.release(sq, slot)
 
 
-def dispatch(sq: Squad, board: Board, key: str, profile: str | None, model: str | None,
+def dispatch(sq: Squad, board: BoardClient, key: str, profile: str | None, model: str | None,
              effort: str | None) -> Outcome:
     """The task's first run: on `profile` when given (`run --profile`), else on a profile of the task's level."""
     packet.check_design(sq.root, board.show(key), board)
@@ -340,7 +340,7 @@ def dispatch(sq: Squad, board: Board, key: str, profile: str | None, model: str 
                      finish=True) or collect(sq, board, key)
 
 
-def resume(sq: Squad, board: Board, key: str, message_file: str, role: str = "engineer") -> Outcome:
+def resume(sq: Squad, board: BoardClient, key: str, message_file: str, role: str = "engineer") -> Outcome:
     """Resume the role's session with a message file, on the role's last profile while it can run, else on a
     profile of the task's level; when the session is gone (none stored, the harness cannot find it, or the new
     profile cannot go on with it) run fresh on the task packet plus the message file."""
@@ -360,9 +360,9 @@ def resume(sq: Squad, board: Board, key: str, message_file: str, role: str = "en
                               "harness": state[f"{role}_session_harness"]} if session else None) or collect(sq, board, key)
 
 
-def _finish_row(board: Board, key: str, meta: dict, parsed: dict, outcome: str) -> None:
+def _finish_row(board: BoardClient, key: str, meta: dict, parsed: dict, outcome: str) -> None:
     board.agent_run(key, run=meta.get("run_id"), slot=meta["slot"], profile=meta["profile"],
-                    harness=harness.adapter(meta.get("harness")).NAME,
+                    harness=registry.adapter(meta.get("harness")).NAME,
                     model=parsed["model"] or meta["model"], effort=meta["effort"], account=meta.get("account"),
                     session=parsed["session_id"],
                     input_tokens=parsed["input_tokens"], output_tokens=parsed["output_tokens"],
@@ -371,24 +371,24 @@ def _finish_row(board: Board, key: str, meta: dict, parsed: dict, outcome: str) 
                     duration_ms=parsed["duration_ms"], outcome=outcome, skills=json.dumps(parsed["skills"]))
 
 
-def _record_usage_limit(board: Board, key: str, meta: dict, parsed: dict, path: Path, stdout: str) -> None:
+def _record_usage_limit(board: BoardClient, key: str, meta: dict, parsed: dict, path: Path, stdout: str) -> None:
     """A run stopped by a usage limit: its row ends `usage_limit` and its stdout goes to limited-<n>.json, out of
     `collect`'s way (it never counts and never sets the session)."""
     path.write_text(json.dumps({"meta": meta, "stdout": stdout}), encoding="utf-8")
     _finish_row(board, key, meta, parsed, "usage_limit")
 
 
-def _record(board: Board, key: str, state: dict, run_file: Path) -> dict:
+def _record(board: BoardClient, key: str, state: dict, run_file: Path) -> dict:
     data = json.loads(run_file.read_text(encoding="utf-8"))
     meta = data["meta"]
-    parsed = harness.adapter(meta.get("harness")).parse_result(data["stdout"])
+    parsed = registry.adapter(meta.get("harness")).parse_result(data["stdout"])
     if data.get("stderr"):
         parsed["error"] = f"{parsed['error']}; stderr: {' '.join(data['stderr'].split())}"   # one stop line
     if run_file.name not in state["recorded"]:
         _finish_row(board, key, meta, parsed, "ok" if parsed["ok"] else "error")
         if parsed["session_id"]:
             state[f"{meta['role']}_session"] = parsed["session_id"]
-            state[f"{meta['role']}_session_harness"] = harness.adapter(meta.get("harness")).NAME
+            state[f"{meta['role']}_session_harness"] = registry.adapter(meta.get("harness")).NAME
         state["recorded"].append(run_file.name)
     return {**parsed, "role": meta["role"]}
 
@@ -402,7 +402,7 @@ def _summary(sq: Squad, key: str, report: dict) -> None:
     (runs / "summary.md").write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
-def collect(sq: Squad, board: Board, key: str) -> Outcome:
+def collect(sq: Squad, board: BoardClient, key: str) -> Outcome:
     """Record unrecorded runs, then read the latest one and the report. Safe to run again."""
     runs = packet.runs_dir(sq.root, key)
     state = load_state(sq.root, key)

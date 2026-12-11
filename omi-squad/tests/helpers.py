@@ -71,3 +71,11 @@ def run_cli(root, *args):
     with redirect_stdout(out), redirect_stderr(err):
         code = cli.main(["--root", str(root), *args])
     return code, out.getvalue(), err.getvalue()
+
+
+# stream-json capture (shape observed 2026-12-07): init, rate_limit_event, ..., result.
+STREAM_LIMIT = """\
+{"type": "system", "subtype": "init", "session_id": "s-9", "model": "claude-sonnet-5-5"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 0.99, "resetsAt": 4102444800, "status": "allowed_warning"}, "seven_day": {"utilization": 0.8, "resetsAt": 4102444800, "status": "allowed"}}}, "session_id": "s-9"}
+{"type": "result", "subtype": "success", "is_error": true, "duration_ms": 2000, "num_turns": 1, "result": "You've hit your session limit · resets 3:45pm", "session_id": "s-9", "total_cost_usd": 0.001, "usage": {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}
+"""

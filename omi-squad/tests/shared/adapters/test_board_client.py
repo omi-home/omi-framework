@@ -7,19 +7,19 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, make_root
-from omi_squad import board as board_mod
-from omi_squad.board import Board
+from omi_squad.shared.adapters import board_client as board_mod
+from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.domain.errors import ConfigError, InfraError, SquadError
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 
 
-class BoardClient(unittest.TestCase):
+class BoardClientTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(Path(self._tmp.name) / "ws")
-        self.board = Board(self.root, SCRIPT)
+        self.board = BoardClient(self.root, SCRIPT)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -107,7 +107,7 @@ class BoardClient(unittest.TestCase):
 
     def test_default_script_located(self):
         with mock.patch.dict("os.environ", {"OMI_BOARD_DIR": str(SCRIPT.parent.parent)}):
-            self.assertEqual(Board(self.root).script, SCRIPT)
+            self.assertEqual(BoardClient(self.root).script, SCRIPT)
 
 
 if __name__ == "__main__":

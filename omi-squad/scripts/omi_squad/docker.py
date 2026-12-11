@@ -13,7 +13,7 @@ import time
 from collections.abc import Collection
 from pathlib import Path
 
-from harness import ADAPTERS, adapter
+from .shared.adapters.harness.registry import ADAPTERS, adapter
 from .shared.adapters.settings_file import PLUGIN_DIR, locate_plugin
 from .shared.domain.errors import ConfigError, InfraError
 from .shared.domain.squad import Squad

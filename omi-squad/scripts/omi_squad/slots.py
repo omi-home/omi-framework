@@ -6,7 +6,7 @@ stage (its run crashed or was stopped). `clean` removes every lock.
 import os
 import time
 
-from .board import Board
+from .shared.adapters.board_client import BoardClient
 from .shared.domain.squad import Squad
 
 ACTIVE_STAGES = ("running", "fixing", "review", "gate", "merging", "waiting")   # waiting: its session is kept
@@ -39,7 +39,7 @@ def _try(sq: Squad, slot: str, key: str) -> bool:
     return True
 
 
-def _stale(sq: Squad, board: Board, slot: str) -> bool:
+def _stale(sq: Squad, board: BoardClient, slot: str) -> bool:
     try:
         holder = _lock(sq, slot).read_text(encoding="utf-8").strip()
     except FileNotFoundError:
@@ -52,7 +52,7 @@ def _stale(sq: Squad, board: Board, slot: str) -> bool:
         return True
 
 
-def claim(sq: Squad, board: Board, kind: str, key: str, wait: bool = True) -> str:
+def claim(sq: Squad, board: BoardClient, kind: str, key: str, wait: bool = True) -> str:
     """The first free slot of `kind` (eng, rev or gate) for item `key`; "" when none is free and not waiting."""
     while True:
         for slot in _names(sq, kind):

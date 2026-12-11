@@ -16,7 +16,7 @@ def _err(message: str) -> ConfigError:
 
 def load(root: Path) -> Squad:
     """`skills.apps` from omi-setting.json; settings and profiles from omi-board (it validates them on write)."""
-    from ...board import Board   # board.py imports locate_plugin from this module; the lazy import breaks the cycle
+    from .board_client import BoardClient   # board_client imports locate_plugin from this module; lazy breaks the cycle
     root = Path(root).resolve()   # git -C <repo> reads a relative hub path against the repo
     path = root / ".omi" / "omi-setting.json"
     try:
@@ -29,7 +29,7 @@ def load(root: Path) -> Squad:
         raise ConfigError(".omi/omi-setting.json still has a squad section: "
                           "run omi_board.py squad-config import-setting")
     apps = setting.get("skills", {}).get("apps", []) if isinstance(setting.get("skills"), dict) else []
-    config = Board(root).call("squad-config", "show")
+    config = BoardClient(root).call("squad-config", "show")
     settings = config["settings"]
     profiles = {p["name"]: {k: p[k] for k in ("harness", "role", "model", "effort", "account")}
                 for p in config["profiles"]}

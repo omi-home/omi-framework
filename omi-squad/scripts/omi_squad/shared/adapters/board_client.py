@@ -6,14 +6,14 @@ import sys
 import time
 from pathlib import Path
 
-from .shared.adapters.settings_file import locate_plugin
-from .shared.domain.errors import ConfigError, InfraError, SquadError
+from .settings_file import locate_plugin
+from ..domain.errors import ConfigError, InfraError, SquadError
 
 BUSY_RETRIES = 3
 BUSY_WAIT_SECONDS = 2
 
 
-class Board:
+class BoardClient:
     def __init__(self, root: Path, script: Path | None = None):
         self.root = Path(root)
         self.script = Path(script) if script else (

@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from . import docker, runs
-from .board import Board
+from .shared.adapters.board_client import BoardClient
 from .shared.adapters.settings_file import PLUGIN_DIR, locate_plugin
 from .shared.domain.errors import InfraError
 from .shared.domain.squad import Squad
@@ -56,7 +56,7 @@ def _branch_on_hub(root: Path, repo: str, key: str) -> bool:
                                            capture_output=True).returncode == 0
 
 
-def status(sq: Squad, board: Board) -> dict:
+def status(sq: Squad, board: BoardClient) -> dict:
     tasks = [i for i in board.call("list") if i["kind"] in TASK_KINDS and i["stage"] is not None]
     agent = board.call("agent-run", "list")
     per_item = {}

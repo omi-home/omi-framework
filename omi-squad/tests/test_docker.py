@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, make_root  # first: puts scripts/ on sys.path
-import harness
-from harness import claudecode
+from omi_squad.shared.adapters.harness import claudecode
+from omi_squad.shared.adapters.harness import registry as harness
 from omi_squad import docker, runs
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.domain.errors import ConfigError, InfraError

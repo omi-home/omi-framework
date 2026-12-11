@@ -11,9 +11,10 @@ import threading
 import time
 from dataclasses import dataclass
 
-import harness
+from .shared.adapters.harness import registry
 from . import docker, hub, packet, release, runs, slots
-from .board import Board
+from .shared.adapters.board_client import BoardClient
+from .shared.adapters.git import Git
 from .shared.adapters.settings_file import repo_of
 from .shared.domain.errors import InfraError, SquadError
 from .shared.domain.squad import Squad, covers, verify_entries
@@ -79,7 +80,7 @@ def _verify_commands(sq: Squad, repo: str, files: list[str] | None = None) -> tu
 
 # ---- gate ---------------------------------------------------------------------------------------------------
 
-def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str, list[str]]:
+def gate(sq: Squad, board: BoardClient, key: str) -> tuple[bool, str, list[str]]:
     """Scope, each app's verify, omi-check, in the task's gate container. Returns (ok, text for the engineer when
     not ok, paths outside Files — empty when scope passed)."""
     board.move_stage(key, "gate")
@@ -123,7 +124,7 @@ def gate(sq: Squad, board: Board, key: str) -> tuple[bool, str, list[str]]:
 
 # ---- review -------------------------------------------------------------------------------------------------
 
-def review(sq: Squad, board: Board, key: str) -> Stop | None:
+def review(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     item = board.show(key)
     if item["risk"] not in ("medium", "high"):
         return None
@@ -182,7 +183,7 @@ def has_findings(text: str, previous: str = "") -> bool:
     return False
 
 
-def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str | None,
+def _run_reviewer(sq: Squad, board: BoardClient, key: str, request: str, session: str | None,
                   level: str | None = None, full: str | None = None) -> Stop | None:
     """Run (or resume) a reviewer of `level` (default the item's) on a request file; a Stop when review.md has
     findings or is missing. A session the picked profile cannot go on with, or one that is gone, runs fresh on
@@ -206,7 +207,7 @@ def _run_reviewer(sq: Squad, board: Board, key: str, request: str, session: str 
     return None
 
 
-def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
+def review_plan(sq: Squad, board: BoardClient, plan_rel: str) -> Stop | None:
     """Spec 6.7 step 7: one quick review of the whole plan's diff, from develop at `init` to develop now."""
     tasks = board.tasks_of_plan(plan_rel)
     if not tasks or not tasks[0]["parent"]:
@@ -252,7 +253,7 @@ def _stop_gate(sq: Squad, key: str) -> None:
     docker.stop(sq, docker.container_name(sq, key, "gate"))
 
 
-def _cleanup(sq: Squad, board: Board, key: str, note: str = "after the merge") -> None:
+def _cleanup(sq: Squad, board: BoardClient, key: str, note: str = "after the merge") -> None:
     """After a merge, or for a task closed by hand at `done`: sessions' transcripts, the task's containers
     and work volume, the run's temporary files. A cleanup failure is logged in summary.md, never raised:
     the merge (or the finished run that called `_finish`) must not turn into a stop for it."""
@@ -260,7 +261,7 @@ def _cleanup(sq: Squad, board: Board, key: str, note: str = "after the merge") -
         state = runs.load_state(sq.root, key)
         for role, home in (("engineer", "eng"), ("reviewer", "rev")):
             if state[f"{role}_session"]:   # the session's harness keeps its transcript
-                h = harness.adapter(state[f"{role}_session_harness"])
+                h = registry.adapter(state[f"{role}_session_harness"])
                 docker.on_home(sq, home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
         docker.remove_group(sq, key)
         folder = packet.runs_dir(sq.root, key)
@@ -274,7 +275,7 @@ def _cleanup(sq: Squad, board: Board, key: str, note: str = "after the merge") -
             f.write(f"\n## Cleanup\n\nfailed {note} (clean removes what is left): {exc}\n")
 
 
-def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
+def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     """Rebase on develop, re-gate unless nothing changed, fast-forward develop. Result also goes to state.json.
     A conflict or failed re-gate returns Stop `conflict`/`gate_fail`; a pipeline waiting on the item sends it
     back to the engineer instead (`_merge` reads state.json)."""
@@ -304,7 +305,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
     # range, not just the tip commit). Read it on the host hub before the ff moves develop (the gate
     # container is already stopped above, so no exec_ there).
-    before_sha = hub._git(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}").stdout.strip()
+    before_sha = Git().run(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}")
     before_sha = before_sha if len(before_sha) == 40 else None
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
         ok, text, _ = gate(sq, board, key)
@@ -375,7 +376,7 @@ def _os_unlock(handle) -> None:
         handle.close()
 
 
-def drain_queue(sq: Squad, board: Board, all_merged: bool = False) -> list[Stop]:
+def drain_queue(sq: Squad, board: BoardClient, all_merged: bool = False) -> list[Stop]:
     """Merge every queued key. No pipeline waits on a key main queued from `waiting`: whoever drains it, its
     non-merged stop (conflict or failed re-gate included, under its own kind, so the next `fix` counts as an
     attempt) parks it again. Every other key belongs to a `run` that reads its result from state.json.
@@ -453,7 +454,7 @@ def _clear_hand_queued(sq: Squad, key: str) -> None:
         runs.save_state(sq.root, key, state)
 
 
-def _merge(sq: Squad, board: Board, key: str) -> dict:
+def _merge(sq: Squad, board: BoardClient, key: str) -> dict:
     """Queue the item, help drain the queue, and wait until the item's merge result appears."""
     state = runs.load_state(sq.root, key)
     state.pop("merge_result", None)
@@ -482,7 +483,7 @@ def _outcome_stop(key: str, outcome: runs.Outcome) -> Stop | None:
     return None if outcome.kind == "ok" else Stop(key, outcome.kind, outcome.detail)
 
 
-def _nudge_no_report(sq: Squad, board: Board, key: str, stop: Stop | None) -> Stop | None:
+def _nudge_no_report(sq: Squad, board: BoardClient, key: str, stop: Stop | None) -> Stop | None:
     """One free resume asking the engineer to write its missing report. A second miss in the same round is
     the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed."""
     if stop is None or stop.kind != "no_report":
@@ -511,7 +512,7 @@ def _max_attempts(key: str, attempts: int, limit: int) -> Stop:
                 f"attempts {attempts}/{limit}: retry with 'omi_squad.py fix {key} <file> --retry'")
 
 
-def fix_round(sq: Squad, board: Board, key: str, message_file: str, count: bool = True) -> Stop | None:
+def fix_round(sq: Squad, board: BoardClient, key: str, message_file: str, count: bool = True) -> Stop | None:
     state = runs.load_state(sq.root, key)
     if count and state["attempts"] >= sq.max_attempts:
         # A refused round is not an attempt: no count, no resume (main retries explicitly with --retry).
@@ -537,7 +538,7 @@ def fix_round(sq: Squad, board: Board, key: str, message_file: str, count: bool 
     return stop
 
 
-def _stop(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
+def _stop(sq: Squad, board: BoardClient, key: str, stop: Stop) -> Stop:
     """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was."""
     state = runs.load_state(sq.root, key)
     state["last_stop"] = stop.kind
@@ -571,7 +572,7 @@ def _scope_stop(sq: Squad, key: str, outside: list[str]) -> Stop:
     return Stop(key, "scope", f"{', '.join(outside)}; engineer's reason: {reason}")
 
 
-def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile: str | None = None,
+def pipeline(sq: Squad, board: BoardClient, key: str, start: str = "dispatch", profile: str | None = None,
              model: str | None = None, effort: str | None = None, message_file: str | None = None,
              retry: bool = False) -> Stop:
     reset = None
@@ -659,7 +660,7 @@ def _log_nudge(sq: Squad, key: str, nudges_before: int) -> None:
             f.write("\nreport nudge\n")
 
 
-def _free(board: Board, key: str, stop: Stop) -> Stop:
+def _free(board: BoardClient, key: str, stop: Stop) -> Stop:
     """Release the locks and put the item back to ready/todo, so a later `run` picks it up again."""
     board.unlock(key)
     board.move_stage(key, "ready")
@@ -667,14 +668,14 @@ def _free(board: Board, key: str, stop: Stop) -> Stop:
     return stop
 
 
-def _free_unstarted(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
+def _free_unstarted(sq: Squad, board: BoardClient, key: str, stop: Stop) -> Stop:
     """A refused/infra stop before any engineer run started (no run file): release locks, back to ready/todo."""
     if not any(packet.runs_dir(sq.root, key).glob("run-*.json")):
         _free(board, key, stop)
     return stop
 
 
-def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
+def _safe(sq: Squad, board: BoardClient, key: str, opts: dict) -> Stop:
     # A retry round that errors out (InfraError from resume) never reaches `done()`: its reset was recorded in
     # state at reset time, and this finally writes the summary line from that record when `done()` did not.
     # The count compare says "this run reset" without a second source; the absence check is the same guard
@@ -707,7 +708,7 @@ def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
     return stop
 
 
-def run(sq: Squad, board: Board, keys: list[str], on_stop=None, **opts) -> list[Stop]:
+def run(sq: Squad, board: BoardClient, keys: list[str], on_stop=None, **opts) -> list[Stop]:
     """One pipeline per key in parallel; returns when every one has stopped. Then sync and stop if idle.
     `on_stop(stop)` is called from the task's thread the moment it stops, one call at a time."""
     docker.ensure_image(sq)
@@ -729,7 +730,7 @@ def run(sq: Squad, board: Board, keys: list[str], on_stop=None, **opts) -> list[
     return _finish(sq, board, [stops[k] for k in keys])
 
 
-def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
+def run_plan_review(sq: Squad, board: BoardClient, plan_rel: str) -> list[Stop]:
     docker.ensure_image(sq)
     try:
         stop = review_plan(sq, board, plan_rel)
@@ -738,14 +739,14 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
     return _finish(sq, board, [stop] if stop else [])
 
 
-def merge_queued(sq: Squad, board: Board) -> list[Stop]:
+def merge_queued(sq: Squad, board: BoardClient) -> list[Stop]:
     """The `merge` recovery: image ready, then `_finish` drains the queue with `all_merged` (reporting every
     key it merges) and stops the containers if idle."""
     docker.ensure_image(sq)
     return _finish(sq, board, [], all_merged=True)
 
 
-def _finish(sq: Squad, board: Board, result: list[Stop], all_merged: bool = False) -> list[Stop]:
+def _finish(sq: Squad, board: BoardClient, result: list[Stop], all_merged: bool = False) -> list[Stop]:
     """A run drains the merge queue before it ends: an item main queued from `waiting` while the run was
     live merges here, its stop joining the result. Then, when nothing runs any more: clean up a task closed
     by hand at `done` or `cancelled` (its group still in Docker), sync every host repo, then stop every
