@@ -185,16 +185,22 @@ def report_sha(path: Path) -> str | None:
     return m.group(1) if m else None
 
 
-def _report_path(sq, board, repo: str) -> tuple[str, Path] | None:
-    """(chore key, acceptance.md) of the newest report; the chore is found by title+repo, newest mtime wins."""
-    best = None
+def _reports(sq, board, repo: str) -> list[tuple[str, Path]]:
+    """All (chore key, acceptance.md) for the repo, newest first by (mtime, board order)."""
+    found = []
     for item in board.call("list", "--repo", repo):
         if item.get("kind") != "chore" or item.get("title") != f"Quality control before release of {repo}":
             continue
         path = runs_dir(sq.root, item["key"]) / "acceptance.md"
-        if path.exists() and (best is None or path.stat().st_mtime >= best[1].stat().st_mtime):
-            best = (item["key"], path)
-    return best
+        if path.exists():
+            found.append((path.stat().st_mtime_ns, item["key"], path))
+    return [(key, path) for _, key, path in sorted(found, reverse=True)]
+
+
+def _report_path(sq, board, repo: str) -> tuple[str, Path] | None:
+    """(chore key, acceptance.md) of the newest report; the chore is found by title+repo, newest mtime wins."""
+    reports = _reports(sq, board, repo)
+    return reports[0] if reports else None
 
 
 def _feature_files(board, feature_key: str) -> set[str]:
@@ -392,15 +398,14 @@ def require_accepted(sq, repo: str, sha: str) -> list[dict]:
     # repo here is the release repo; the chore is found by title. Board is needed to find it: use sq.root board.
     from .board import Board
     board = Board(sq.root)
-    found = _report_path(sq, board, repo)
     def refuse():
         raise SquadError(f"{repo}: no accepted quality control for develop {sha[:7]}; "
                          f"run 'omi_squad.py quality-control {repo}'")
+    # A report for this sha wins over any newer-mtime stale report (duplicate chores, coarse mtimes).
+    found = next((r for r in _reports(sq, board, repo) if report_sha(r[1]) == sha), None)
     if not found:
         refuse()
     key, path = found
-    if report_sha(path) != sha:
-        refuse()
     rows = _with_texts(sq, key, parse_report(path))
     if not rows or any(r["result"] == "FAIL" for r in rows) or \
             any(r["result"] == "CANNOT_CHECK" and not r.get("accepted") for r in rows):

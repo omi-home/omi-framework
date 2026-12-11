@@ -133,6 +133,21 @@ class Release(unittest.TestCase):
         self.assertIn("### Not verified", changelog)
         self.assertIn("- OMI-1.2: Settings list works (skipped by hand)", changelog)
 
+    def test_start_accepts_newest_matching_report_when_an_older_one_exists(self):
+        # Catches: the gate picking an older report (mtime tie / stale chore) over the current sha's report.
+        _, sha = self.accepted(sha="0" * 40)
+        _, sha = self.accepted()
+        # Force the stale report's mtime newer (coarse filesystems tie; either way sha must win).
+        import os
+        stale = next(p for p in (self.root / ".omi" / "squad" / "runs").glob("*/acceptance.md"))
+        fresh_key = self.board.call("list", "--repo", "sandbox/api")[-1]["key"]
+        fresh = self.root / ".omi" / "squad" / "runs" / fresh_key / "acceptance.md"
+        if stale != fresh:
+            t = fresh.stat().st_mtime + 100
+            os.utime(stale, (t, t))
+        rows = quality.require_accepted(self.sq, "sandbox/api", sha)
+        self.assertEqual([r["id"] for r in rows], ["OMI-1.1"])
+
     def test_start_and_finish(self):
         self.accepted()
         data = release.start(self.sq, self.board, "sandbox/api")
