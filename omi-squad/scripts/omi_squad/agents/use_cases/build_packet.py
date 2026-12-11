@@ -24,9 +24,8 @@ def check_design(p: Ports, sq: Squad, item: dict) -> None:
 
 def _copy_context(p: Ports, root, items: list[dict], context) -> list:
     """Spec, plan and design of the task and its feature; returns container paths of what was copied."""
-    from pathlib import Path as _Path
-    root = _Path(root)
-    context = _Path(context)
+    root = Path(root)
+    context = Path(context)
     if p.files.exists(context):
         p.files.remove_tree(context)
     copied = []

@@ -58,7 +58,7 @@ class AgentRunFakes(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def test_usage_limit_first_pick_second_runs_slot_freed_rows_closed(self):
+    def test_usage_limit_first_pick_second_runs_row_left_for_collect(self):
         picks = [
             {"profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "A"},
             {"profile": "eng-b", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "B"},
@@ -78,6 +78,7 @@ class AgentRunFakes(unittest.TestCase):
                             fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
         self.assertIsNone(outcome)   # the second pick ran to completion
         self.assertEqual(slot_lock.holders, {})   # slot released
+        self.assertIn(("call", ("squad-config", "account", "rest", "A", "--until", "2026-12-07T17:00:00Z", "--error", "usage limit: resets 5pm"), None), board.calls)   # A rested
         self.assertEqual([r["outcome"] for r in board.run_rows], ["usage_limit", "running"])
         runs = runs_dir(self.sq, "OMI-2")
         self.assertEqual([p.name for p in runs.glob("run-*.json")], ["run-1.json"])

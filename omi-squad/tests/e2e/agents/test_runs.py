@@ -14,7 +14,6 @@ from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases.agent_run import AGENT_RUN_SECONDS
 from omi_squad.agents.use_cases.collect import collect
 from omi_squad.agents.use_cases.dispatch import dispatch, last_run, resume
-from omi_squad.agents.use_cases import agent_run as agent_run_module
 from omi_squad.agents.use_cases import dispatch as dispatch_use
 from omi_squad.entry import wiring
 from omi_squad.shared.adapters.harness import claudecode

@@ -1,31 +1,18 @@
 """The agent run, dispatch, resume and collect against the fake Docker: real git jobs, scripted agent, real board."""
-import contextlib
-import json
-import tempfile
-import types
 import unittest
-from pathlib import Path
 from unittest import mock
 
-from fake_squad import FakeSquad, add_account
+from fake_squad import add_account
 from helpers import STREAM_LIMIT
-from helpers import git
-from omi_squad.agents.domain.report import Outcome
-from omi_squad.agents.use_cases.agent_run import AGENT_RUN_SECONDS
-from omi_squad.agents.use_cases.collect import collect
-from omi_squad.agents.use_cases.dispatch import dispatch, last_run, resume
-from omi_squad.agents.use_cases import agent_run as agent_run_module
-from omi_squad.agents.use_cases import dispatch as dispatch_use
+from omi_squad.agents.use_cases.dispatch import dispatch, resume
 from omi_squad.entry import wiring
 from omi_squad.shared.adapters.harness import claudecode
 from omi_squad.shared.adapters.harness import registry as harness
-from omi_squad import pipeline
-from omi_squad.shared.adapters.container_jobs import ContainerJobs
 from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters.docker.containers import DockerContainers
-from omi_squad.shared.domain.errors import DockerTimeout, InfraError, SquadError
+from omi_squad.shared.domain.errors import SquadError
 REAL_EXEC = DockerContainers.exec_   # captured before FakeSquad patches DockerContainers.exec_
 REAL_RUN = docker_cli.run     # likewise: FakeSquad replaces cli.run per test
 
@@ -34,13 +21,13 @@ EVENT = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", 
          '{"utilization": %s, "resetsAt": 4102444800, "status": "%s"}}}}')
 
 
-from e2e.agents.test_runs import Runs
+from e2e.agents import test_runs
 
 
 class UsageLimit(unittest.TestCase):
     """A usage limit on one subscription moves the step to the next one, without counting an attempt."""
-    setUp, tearDown, add_account = Runs.setUp, Runs.tearDown, Runs.add_account
-    harness_env, dispatch = Runs.harness_env, Runs.dispatch
+    setUp, tearDown, add_account = test_runs.Runs.setUp, test_runs.Runs.tearDown, test_runs.Runs.add_account
+    harness_env, dispatch = test_runs.Runs.harness_env, test_runs.Runs.dispatch
 
     def limited_on(self, *tokens, stdout=LIMITED, ok_event=EVENT % (0.3, "allowed")):
         """The harness hits the usage limit under these tokens; under any other it works, printing ok_event."""
