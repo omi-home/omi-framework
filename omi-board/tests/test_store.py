@@ -109,7 +109,7 @@ class Store(unittest.TestCase):
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
             conn = open_board(root); conn.close()
-        # restore schema.MIGRATIONS (patch exits); simulate too: re-open applies rest
+        # the patch has exited: reopening applies the remaining migrations
         conn = open_board(root)
         try:
             self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
