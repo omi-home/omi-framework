@@ -13,7 +13,10 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import docker, hub, runs
+from . import hub, runs
+from .shared.adapters.docker import images as docker_images
+from .shared.adapters.docker import volumes as docker_volumes
+from .shared.adapters.docker.containers import DockerContainers
 from .shared.adapters.board_client import BoardClient
 from .shared.adapters.git import Git
 from .shared.adapters.settings_file import repo_of
@@ -55,10 +58,10 @@ def _pending(sq: Squad, repo: str) -> Path:
 
 def full_suite(sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]:
     """Every app's verify on hub develop, in `owner`'s gate container (the caller removes the owner's group)."""
-    docker.ensure_image(sq)
-    name = docker.ensure(sq, owner, "gate", home=None, work=False)
+    docker_images.ensure_image(sq)
+    name = DockerContainers(sq).ensure(owner, "gate", home=None, work=False)
     for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),):
-        docker.write_file(sq, name, target, host.read_text(encoding="utf-8"))
+        DockerContainers(sq).write_file(name, target, host.read_text(encoding="utf-8"))
     runs.job(sq, name, "slot_job", "prepare", "--repo", f"/ws/{repo}", "--hub",
              f"/hub/{hub.hub_path(sq.root, repo).name}", "--branch", sq.base_branch, "--base", sq.base_branch)
     lines, ok = [], True
@@ -210,7 +213,7 @@ def _removes_release_group(fn):
         try:
             return fn(sq, *args, **kwargs)
         finally:
-            docker.remove_group(sq, "release")
+            docker_volumes.remove_group(sq, "release")
     return wrapper
 
 
@@ -227,7 +230,7 @@ def start(sq: Squad, board: BoardClient, repo: str) -> dict:
     hub.sync(sq, repo)
     if Git().run(host, "branch", "--show-current") != base:
         raise SquadError(f"{repo}: check out '{base}' first")
-    docker.remove_group(sq, "release")   # a stale group of a release killed before its finally goes first
+    docker_volumes.remove_group(sq, "release")   # a stale group of a release killed before its finally goes first
     units = _plugins(host)
     if units is not None:
         return _start_plugins(sq, board, repo, units)

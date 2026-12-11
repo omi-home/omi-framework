@@ -11,6 +11,8 @@ SCRIPTS = PLUGIN / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+from omi_squad.shared.domain.errors import InfraError
+
 
 def make_root(tmp, setting=None):
     """A workspace root under tmp; writes `.omi/omi-setting.json` when setting is given (a str is the raw file)."""
@@ -79,3 +81,25 @@ STREAM_LIMIT = """\
 {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4102444800, "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 0.99, "resetsAt": 4102444800, "status": "allowed_warning"}, "seven_day": {"utilization": 0.8, "resetsAt": 4102444800, "status": "allowed"}}}, "session_id": "s-9"}
 {"type": "result", "subtype": "success", "is_error": true, "duration_ms": 2000, "num_turns": 1, "result": "You've hit your session limit · resets 3:45pm", "session_id": "s-9", "total_cost_usd": 0.001, "usage": {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}
 """
+
+
+class FakeDocker:
+    """Records argv; `answers` maps an argv prefix (tuple) to (returncode, stdout)."""
+
+    def __init__(self, answers=None):
+        self.calls, self.inputs, self.answers = [], [], answers or {}
+
+    def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
+        self.calls.append(list(argv))
+        self.inputs.append(input)
+        code, out = 0, ""
+        for prefix, answer in self.answers.items():
+            if tuple(argv[:len(prefix)]) == prefix:
+                code, out = answer
+                break
+        if code and check:
+            raise InfraError(f"docker {argv[1]} failed")
+        return subprocess.CompletedProcess(argv, code, out, "")
+
+    def named(self, verb):
+        return [c for c in self.calls if c[1:2] == [verb] or c[1:3] == verb.split()]

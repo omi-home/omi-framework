@@ -8,7 +8,12 @@ from unittest import mock
 from fake_squad import FakeSquad, add_account, result_json
 from helpers import STREAM_LIMIT
 from helpers import git, run_cli
-from omi_squad import docker, hub, pipeline, release, runs
+from omi_squad import hub, pipeline, release, runs
+from omi_squad.shared.adapters.docker import cli as docker_cli
+from omi_squad.shared.adapters.docker import images as docker_images
+from omi_squad.shared.adapters.docker import volumes as docker_volumes
+from omi_squad.shared.adapters.docker.containers import DockerContainers
+from omi_squad.shared.domain import naming as docker_naming
 from omi_squad.shared.domain.errors import InfraError
 
 HUB_LOG = ("log", "--format=%s", "develop")
@@ -74,7 +79,7 @@ class LowRisk(PipelineBase):
         self.assertEqual(result["before_sha"], before)
         # The read must not go through the stopped gate container's exec_ (the fake docker runs git
         # regardless of stopped state, so assert the call never happened on that container).
-        gate = docker.container_name(self.sq, "OMI-2", "gate")
+        gate = docker_naming.container_name(self.sq, "OMI-2", "gate")
         self.assertFalse(any(slot == gate and argv[:3] == ["git", "-C", f"/hub/{hub.hub_path(self.sq.root, 'sandbox/api').name}"]
                              for slot, argv in self.fake.calls))
 
@@ -710,13 +715,13 @@ class Quota(PipelineBase):
         super().setUp()
         add_account(self.sq.root, "B", "tok-B", "--kind", "subscription")
         limited = STREAM_LIMIT
-        fake_exec, self.limited = docker.exec_, set()
+        fake_exec, self.limited = DockerContainers.exec_, set()
 
-        def exec_(sq, slot, argv, *, env=None, **kwargs):
+        def exec_(_c, slot, argv, *, env=None, **kwargs):
             if argv[0] == "claude" and env and env["CLAUDE_CODE_OAUTH_TOKEN"] in self.limited:
                 return mock.Mock(stdout=limited)
-            return fake_exec(sq, slot, argv, **kwargs)
-        self._exec = mock.patch.object(docker, "exec_", exec_)
+            return fake_exec(_c, slot, argv, **kwargs)
+        self._exec = mock.patch.object(DockerContainers, "exec_", exec_)
         self._exec.start()
 
     def tearDown(self):
@@ -1022,14 +1027,14 @@ class HighRisk(PipelineBase):
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
         write = self.fake.reviewer_writes("No findings.")
         self.fake.reviewer = lambda slot, argv, cwd: "" if "--resume" in argv else write(slot, argv, cwd)
-        fake_exec = docker.exec_
+        fake_exec = DockerContainers.exec_
 
-        def exec_(sq, slot, argv, **kwargs):
-            done = fake_exec(sq, slot, argv, **kwargs)
+        def exec_(_c, slot, argv, **kwargs):
+            done = fake_exec(_c, slot, argv, **kwargs)
             if argv[0] == "claude" and "--resume" in argv and "/opt/omi/reviewer" in argv:
                 done.stderr = "No conversation found with session ID: r-1"
             return done
-        with mock.patch.object(docker, "exec_", exec_):
+        with mock.patch.object(DockerContainers, "exec_", exec_):
             stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
         reviews = self.fake.harness_argvs("reviewer")
@@ -1233,15 +1238,15 @@ class HighRisk(PipelineBase):
             requests["fresh"] = (self.fake.runs("OMI-3") / Path(path.rstrip(".,")).name).read_text(encoding="utf-8")
             return write(slot, argv, cwd)
         self.fake.reviewer = review
-        fake_exec = docker.exec_
+        fake_exec = DockerContainers.exec_
 
-        def exec_(sq, slot, argv, **kwargs):
-            done = fake_exec(sq, slot, argv, **kwargs)
+        def exec_(_c, slot, argv, **kwargs):
+            done = fake_exec(_c, slot, argv, **kwargs)
             if argv[0] == "claude" and "--resume" in argv and "/opt/omi/reviewer" in argv:
                 done.stderr = "No conversation found with session ID: r-1"
             return done
         self.board.pick = mock.Mock(wraps=self.board.pick)
-        with mock.patch.object(docker, "exec_", exec_):
+        with mock.patch.object(DockerContainers, "exec_", exec_):
             stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
         self.assertIn("git diff origin/develop...HEAD", requests["fresh"])
@@ -1344,7 +1349,7 @@ class PlanReview(PipelineBase):
         order = []
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")
         with mock.patch.object(release, "full_suite", side_effect=lambda *a, **k: order.append("suite") or (True, "ok")), \
-                mock.patch.object(docker, "remove_group", side_effect=lambda sq, key: order.append(("rm", key))):
+                mock.patch.object(docker_volumes, "remove_group", side_effect=lambda sq, key: order.append(("rm", key))):
             self.assertIsNone(pipeline.review_plan(self.sq, self.board, "docs/plans/p.md"))
         self.assertEqual(order[0], ("rm", "OMI-1"))
 
@@ -1382,7 +1387,7 @@ class PlanReview(PipelineBase):
         # Catches: review-plan's suite using the release group, or leaking its own container when the suite raises.
         pipeline.run(self.sq, self.board, ["OMI-2"])
         with mock.patch.object(release, "full_suite", side_effect=InfraError("docker down")) as suite, \
-                mock.patch.object(docker, "remove_group") as rm:
+                mock.patch.object(docker_volumes, "remove_group") as rm:
             with self.assertRaises(InfraError):
                 pipeline.review_plan(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(suite.call_args.kwargs["owner"], "OMI-1")
@@ -1526,9 +1531,9 @@ class Parallel(PipelineBase):
         self.fake.agent = self.fake.agent_writes({"b.go": "x\n"}, status="BLOCKED", question="no db")
         code, out, err = run_cli(self.sq.root, "run", "--wave")
         self.assertEqual((code, out.strip()), (10, "OMI-3 blocked: no db"), err)
-        with mock.patch.object(docker, "ensure_image", side_effect=InfraError(docker.DAEMON_DOWN)):
+        with mock.patch.object(docker_images, "ensure_image", side_effect=InfraError(docker_cli.DAEMON_DOWN)):
             code, out, err = run_cli(self.sq.root, "run", "OMI-3")
-        self.assertEqual((code, err.strip()), (3, docker.DAEMON_DOWN))
+        self.assertEqual((code, err.strip()), (3, docker_cli.DAEMON_DOWN))
 
     def test_cli_fix_copies_message(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="q")
@@ -1557,7 +1562,7 @@ class TaskGroups(PipelineBase):
     def test_merge_removes_task_group(self):
         # Catches: a merge leaving the task's containers or work volume behind, removing another task's group,
         # or leaving the session transcript on the shared home volume.
-        other = docker.ensure(self.sq, "OMI-3", "gate", home=None, work=False)   # a waiting task's group
+        other = DockerContainers(self.sq).ensure("OMI-3", "gate", home=None, work=False)   # a waiting task's group
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
         rms = self.fake.docker.named("rm")
         self.assertEqual(len(rms), 1)
@@ -1565,7 +1570,7 @@ class TaskGroups(PipelineBase):
         self.assertIn(other, self.fake.docker.stopped)
         listed = [c for c in self.fake.docker.named("ps") if "label=omi.task=OMI-2" in c]
         self.assertTrue(listed and all(f"label=omi.squad={self.sq.label}" in c for c in listed))
-        self.assertIn(["docker", "volume", "rm", docker._work_volume(self.sq, "OMI-2")], self.fake.docker.calls)
+        self.assertIn(["docker", "volume", "rm", docker_volumes._work_volume(self.sq, "OMI-2")], self.fake.docker.calls)
         on_home = [c for c in self.fake.docker.named("run") if "--rm" in c]
         self.assertTrue(any(f"omi-{self.sq.label}-eng-home:/home/node/.claude" in c and "s-1.jsonl" in " ".join(c)
                             for c in on_home), on_home)
@@ -1586,7 +1591,7 @@ class TaskGroups(PipelineBase):
 
     def test_cleanup_docker_failure_still_merged(self):
         # Catches: a Docker hiccup after develop was fast-forwarded reporting the merged key as infra, or parking it.
-        with mock.patch.object(docker, "remove_group", side_effect=InfraError("docker rm: daemon busy")):
+        with mock.patch.object(docker_volumes, "remove_group", side_effect=InfraError("docker rm: daemon busy")):
             self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
         item = self.board.show("OMI-2")
         self.assertEqual((item["status"], item["stage"]), ("done", "done"))
@@ -1596,24 +1601,24 @@ class TaskGroups(PipelineBase):
     def test_hand_closed_cleanup_failure_does_not_fail_finish(self):
         # Catches: a Docker hiccup cleaning a hand-closed task failing the run/merge that reached idle, instead
         # of leaving a summary.md note for `clean`.
-        name = docker.container_name(self.sq, "OMI-2", "engineer-x")
+        name = docker_naming.container_name(self.sq, "OMI-2", "engineer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
-        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-2")] = \
+        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-2")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         self.board.move_status("OMI-2", "done")
-        with mock.patch.object(docker, "remove_group", side_effect=InfraError("docker rm: daemon busy")):
+        with mock.patch.object(docker_volumes, "remove_group", side_effect=InfraError("docker rm: daemon busy")):
             self.assertEqual(pipeline._finish(self.sq, self.board, []), [])
         self.assertIn("daemon busy", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
-        self.assertIn("OMI-2", docker.owners(self.sq))   # nothing was removed: `clean` still finds it
+        self.assertIn("OMI-2", DockerContainers(self.sq).owners())   # nothing was removed: `clean` still finds it
 
     def test_finish_cleans_a_cancelled_tasks_group(self):
         # Catches: a cancelled task's containers, work volume and run files left behind because _finish
         # only cleans tasks at stage done.
-        name = docker.container_name(self.sq, "OMI-2", "engineer-x")
+        name = docker_naming.container_name(self.sq, "OMI-2", "engineer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
-        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-2")] = \
+        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-2")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         runs_dir = self.fake.runs("OMI-2")
         runs_dir.mkdir(parents=True, exist_ok=True)
@@ -1627,9 +1632,9 @@ class TaskGroups(PipelineBase):
         self.assertEqual((self.board.show("OMI-2")["status"], self.board.show("OMI-2")["stage"]), ("cancelled", None))
         pipeline._finish(self.sq, self.board, [])
         self.assertEqual(sorted(p.name for p in runs_dir.iterdir()), ["report.md", "state.json", "summary.md"])
-        self.assertEqual(docker.owners(self.sq), set())
+        self.assertEqual(DockerContainers(self.sq).owners(), set())
         self.assertFalse(any(n.startswith("omi-2-ws-") for n in self.fake.docker.running | self.fake.docker.stopped))
-        self.assertNotIn(docker._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
+        self.assertNotIn(docker_volumes._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
 
     def test_cleanup_tolerates_a_concurrent_cleanup(self):
         # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `_finish` cleans the same
@@ -1802,12 +1807,12 @@ class TaskGroups(PipelineBase):
     def test_hand_closed_task_leaves_no_containers_or_volumes(self):
         # Catches: a task closed by hand (stage done with no merge) leaving its containers, work volume and
         # run files behind in Docker (OMI-148/150 still there 11 hours later).
-        # The group is seeded on the fake host directly: `docker.ensure(work=True)` would mount the shared
+        # The group is seeded on the fake host directly: `DockerContainers.ensure(work=True)` would mount the shared
         # fake workspace and its a.go would trip the next task's scope check.
-        name = docker.container_name(self.sq, "OMI-2", "engineer-x")
+        name = docker_naming.container_name(self.sq, "OMI-2", "engineer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
-        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-2")] = \
+        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-2")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         runs_dir = self.fake.runs("OMI-2")
         runs_dir.mkdir(parents=True, exist_ok=True)
@@ -1820,29 +1825,29 @@ class TaskGroups(PipelineBase):
         self.assertEqual(self.board.show("OMI-2")["stage"], "done")
         pipeline._finish(self.sq, self.board, [])
         self.assertEqual(sorted(p.name for p in runs_dir.iterdir()), ["report.md", "state.json", "summary.md"])
-        self.assertEqual(docker.owners(self.sq), set())
+        self.assertEqual(DockerContainers(self.sq).owners(), set())
         self.assertFalse(any(n.startswith("omi-2-ws-") for n in self.fake.docker.running | self.fake.docker.stopped))
-        self.assertNotIn(docker._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
+        self.assertNotIn(docker_volumes._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
 
     def test_waiting_task_keeps_group_at_finish(self):
         # Catches: the idle cleanup removing the group of a task parked at waiting/blocked, whose sessions
         # and uncommitted work must survive for `fix`.
-        name = docker.container_name(self.sq, "OMI-2", "engineer-x")
+        name = docker_naming.container_name(self.sq, "OMI-2", "engineer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
-        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-2")] = \
+        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-2")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         self.board.move_stage("OMI-2", "waiting")
         self.board.move_status("OMI-2", "blocked")
         pipeline._finish(self.sq, self.board, [])
-        self.assertIn("OMI-2", docker.owners(self.sq))
-        self.assertIn(docker._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
+        self.assertIn("OMI-2", DockerContainers(self.sq).owners())
+        self.assertIn(docker_volumes._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
         self.assertTrue(any(n.startswith("omi-2-ws-") for n in self.fake.docker.stopped))
 
     def test_finish_keeps_a_re_review_in_progress(self):
         # Catches: an item in a re-review (stage review, last_stop still findings from the round before) taken
         # for a parked item, so another run's _finish stops every container and kills its reviewer (OMI-288).
-        reviewer = docker.container_name(self.sq, "OMI-3", "reviewer")
+        reviewer = docker_naming.container_name(self.sq, "OMI-3", "reviewer")
         self.fake.docker.running.add(reviewer)
         self.fake.docker.labels[reviewer] = {f"omi.squad={self.sq.label}", "omi.task=OMI-3"}
         self.board.move_stage("OMI-3", "review")
@@ -1857,20 +1862,20 @@ class TaskGroups(PipelineBase):
     def test_review_plan_owner_keeps_group_at_finish(self):
         # Catches: the idle cleanup removing a plan-level owner's group (review-plan runs in the feature
         # item's group), which is not a task at stage done.
-        name = docker.container_name(self.sq, "OMI-1", "reviewer-x")
+        name = docker_naming.container_name(self.sq, "OMI-1", "reviewer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-1"}
-        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-1")] = \
+        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-1")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-1"}
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
-        self.assertIn("OMI-1", docker.owners(self.sq))
-        self.assertIn(docker._work_volume(self.sq, "OMI-1"), self.fake.docker.volumes)
+        self.assertIn("OMI-1", DockerContainers(self.sq).owners())
+        self.assertIn(docker_volumes._work_volume(self.sq, "OMI-1"), self.fake.docker.volumes)
 
     def test_gate_runs_in_task_gate_container(self):
         # Catches: the gate still exec'ing in a shared slot container, or left running after the step.
         stopped = []
-        real = docker.stop
-        with mock.patch.object(docker, "stop", lambda sq, name: stopped.append(name) or real(sq, name)):
+        real = DockerContainers.stop
+        with mock.patch.object(DockerContainers, "stop", lambda _c, name: stopped.append(name) or real(_c, name)):
             self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
         gate = [name for name, argv in self.fake.calls if "/opt/omi/jobs/gate_job.py" in argv]
         self.assertTrue(gate)

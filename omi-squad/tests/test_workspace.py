@@ -8,7 +8,9 @@ from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import PLUGIN, make_root, run_cli
-from omi_squad import docker, workspace
+from omi_squad import workspace
+from omi_squad.shared.adapters.docker import cli as docker_cli
+from omi_squad.shared.adapters.docker.containers import DockerContainers
 from omi_squad.shared.domain.errors import InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
@@ -81,7 +83,7 @@ class Status(unittest.TestCase):
         board.agent_run("OMI-2", slot="eng-1", input_tokens=10, output_tokens=5, cost=0.5)
         board.agent_run("OMI-2", slot="eng-1", input_tokens=1, output_tokens=1, cost=0.25)
         board.agent_run("OMI-3", slot="eng-2", input_tokens=100, output_tokens=50, cost=1.0)
-        with mock.patch.object(docker, "ensure_daemon", side_effect=InfraError(docker.DAEMON_DOWN)):
+        with mock.patch.object(docker_cli, "ensure_daemon", side_effect=InfraError(docker_cli.DAEMON_DOWN)):
             data = workspace.status(sq, board)
         items = {i["key"]: i for i in data["items"]}
         self.assertEqual(sorted(items), ["OMI-2", "OMI-3"])
@@ -101,7 +103,7 @@ class Status(unittest.TestCase):
             key = board.call("add", kind, kind.title(), "--repo", "sandbox/api")["key"]
             board.move_stage(key, "running")
             others.append(key)
-        with mock.patch.object(docker, "ensure_daemon", side_effect=InfraError(docker.DAEMON_DOWN)):
+        with mock.patch.object(docker_cli, "ensure_daemon", side_effect=InfraError(docker_cli.DAEMON_DOWN)):
             data = workspace.status(sq, board)
         keys = {i["key"] for i in data["items"]}
         self.assertIn(task, keys)
@@ -113,7 +115,7 @@ class Status(unittest.TestCase):
         board.agent_run("OMI-2", slot="eng-1", skills=json.dumps({"omi-skills:execute": 1}))
         board.agent_run("OMI-2", slot="eng-1", skills=json.dumps({"omi-skills:execute": 2, "omi-skills:debug": 1}))
         board.agent_run("OMI-3", slot="eng-2")
-        with mock.patch.object(docker, "ensure_daemon", side_effect=InfraError(docker.DAEMON_DOWN)):
+        with mock.patch.object(docker_cli, "ensure_daemon", side_effect=InfraError(docker_cli.DAEMON_DOWN)):
             data = workspace.status(sq, board)
         items = {i["key"]: i for i in data["items"]}
         self.assertEqual(items["OMI-2"]["skills"], {"omi-skills:execute": 3, "omi-skills:debug": 1})
@@ -137,7 +139,7 @@ class Status(unittest.TestCase):
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status="BLOCKED", question="no db")
         from omi_squad import runs
         runs.dispatch(sq, board, "OMI-2", "engineer", None, None)
-        with mock.patch.object(docker, "resources", return_value={"containers": 4, "volumes": 2, "image_bytes": 9}):
+        with mock.patch.object(DockerContainers, "resources", return_value={"containers": 4, "volumes": 2, "image_bytes": 9}):
             data = workspace.status(sq, board)
         self.assertEqual(data["kept"], [{"key": "OMI-2", "reason": "blocked: branch task/OMI-2 and its session kept"}])
         self.assertEqual(data["docker"], {"containers": 4, "volumes": 2, "image_bytes": 9})

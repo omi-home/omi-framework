@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import docker
+from .shared.adapters.docker import cli as docker_cli
 from .shared.adapters.board_client import BoardClient
 from .shared.adapters.git import Git
 from .shared.adapters.settings_file import locate_plugin, repo_of
@@ -132,7 +132,7 @@ def init(sq: Squad, board: BoardClient, plan_rel: str) -> dict:
     _check_levels(board, tasks)   # before any push
     _check_tests(board, plan_rel, tasks)   # before any push
     _check_plan(sq, plan_rel, tasks)   # before any push
-    docker.ensure_daemon()
+    docker_cli.ensure_daemon()
     names = repos(sq)
     for repo in names:
         push_base(sq, repo)

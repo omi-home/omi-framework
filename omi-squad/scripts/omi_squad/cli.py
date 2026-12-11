@@ -11,7 +11,11 @@ from pathlib import Path
 
 import shutil
 
-from . import docker, hub, packet, pipeline, quality, release, runs, workspace
+from . import hub, packet, pipeline, quality, release, runs, workspace
+from .shared.adapters.docker import cli as docker_cli
+from .shared.adapters.docker import images as docker_images
+from .shared.adapters.docker import volumes as docker_volumes
+from .shared.adapters.docker.containers import DockerContainers
 from .shared.adapters import settings_file
 from .shared.adapters.board_client import BoardClient
 from .shared.domain.errors import ConfigError, InfraError, SquadError
@@ -38,13 +42,13 @@ def check_root(root: Path) -> None:
 
 def _cmd_up(args, root):
     """Containers start with their step; `up` only makes sure the image is built."""
-    image = docker.ensure_image(settings_file.load(root))
+    image = docker_images.ensure_image(settings_file.load(root))
     return {"image": image}, f"image {image} ready"
 
 
 def _cmd_down(args, root):
     """Stop every container of the workspace; groups and volumes stay (`clean` removes them)."""
-    docker.stop_all(settings_file.load(root))
+    DockerContainers(settings_file.load(root)).stop_all()
     return {"down": True}, "containers stopped"
 
 
@@ -62,7 +66,7 @@ def _cmd_clean(args, root):
         notes = [f"{key}: sessions cleared; its next fix or review starts fresh" for key in holders]
     else:
         notes = [f"{key}: session volumes kept (it waits for main); clean --all removes them" for key in holders]
-    removed = docker.clean(sq, args.all, keep_tasks=set(holders))
+    removed = docker_volumes.clean(sq, args.all, keep_tasks=set(holders))
     kept = workspace.status(sq, board)["kept"]
     text = "\n".join(removed + notes + [f"kept {k['key']}: {k['reason']}" for k in kept]) or "nothing to remove"
     return {"removed": removed, "waiting": holders, "sessions_cleared": bool(args.all and holders), "kept": kept}, text
@@ -238,7 +242,7 @@ def _cmd_gate(args, root):
     last_stop = runs.load_state(root, args.key).get("last_stop")
     stuck = item["status"] != "blocked" and (
         stage == "gate" or (stage == "review" and not (item["stage"] == "waiting" and last_stop == "findings")))
-    docker.ensure_image(sq)
+    docker_images.ensure_image(sq)
 
     def restore():   # put back the stage and status gate() changed (a blocked item stays blocked)
         if item["stage"]:
@@ -335,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"omi-squad: {exc}", file=sys.stderr)
         return 2
     except InfraError as exc:
-        print(str(exc) if str(exc) == docker.DAEMON_DOWN else f"omi-squad: {exc}", file=sys.stderr)
+        print(str(exc) if str(exc) == docker_cli.DAEMON_DOWN else f"omi-squad: {exc}", file=sys.stderr)
         return 3
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))

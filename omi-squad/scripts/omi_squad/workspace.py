@@ -5,7 +5,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import docker, runs
+from . import runs
+from .shared.adapters.docker import cli as docker_cli
+from .shared.adapters.docker.containers import DockerContainers
 from .shared.adapters.board_client import BoardClient
 from .shared.adapters.settings_file import PLUGIN_DIR, locate_plugin
 from .shared.domain.errors import InfraError
@@ -73,8 +75,8 @@ def status(sq: Squad, board: BoardClient) -> dict:
               **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})}
              for i in tasks]
     try:
-        docker.ensure_daemon()
-        resources = docker.resources(sq)
+        docker_cli.ensure_daemon()
+        resources = DockerContainers(sq).resources()
     except InfraError:
         resources = None
     kept = [{"key": i["key"], "reason": f"blocked: branch task/{i['key']} and its session kept"}

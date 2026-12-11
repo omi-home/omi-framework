@@ -12,7 +12,11 @@ import time
 from dataclasses import dataclass
 
 from .shared.adapters.harness import registry
-from . import docker, hub, packet, release, runs, slots
+from . import hub, packet, release, runs, slots
+from .shared.adapters.docker import images as docker_images
+from .shared.adapters.docker import volumes as docker_volumes
+from .shared.adapters.docker.containers import DockerContainers
+from .shared.domain import naming as docker_naming
 from .shared.adapters.board_client import BoardClient
 from .shared.adapters.git import Git
 from .shared.adapters.settings_file import repo_of
@@ -90,7 +94,7 @@ def gate(sq: Squad, board: BoardClient, key: str) -> tuple[bool, str, list[str]]
     slot = slots.claim(sq, board, "gate", key)
     results = []
     try:
-        name = docker.ensure(sq, key, "gate", home=None, work=False)
+        name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
         prepared = runs.prepare_slot(sq, name, repo, key)
         scope = runs.job(sq, name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                          "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
@@ -216,7 +220,7 @@ def review_plan(sq: Squad, board: BoardClient, plan_rel: str) -> Stop | None:
     start = runs.load_state(sq.root, key)["base_sha"]
     if not start:
         raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
-    docker.remove_group(sq, key)   # a stale group of an earlier interrupted review-plan goes first
+    docker_volumes.remove_group(sq, key)   # a stale group of an earlier interrupted review-plan goes first
     folder = packet.runs_dir(sq.root, key)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "review.md").unlink(missing_ok=True)
@@ -234,7 +238,7 @@ def review_plan(sq: Squad, board: BoardClient, plan_rel: str) -> Stop | None:
             return Stop(key, "suite_fail", f"{key}: full suite fails on develop:\n{suite}")
         return _run_reviewer(sq, board, key, request, None, level="high")
     finally:
-        docker.remove_group(sq, key)   # the plan's own group: nothing waits on it
+        docker_volumes.remove_group(sq, key)   # the plan's own group: nothing waits on it
 
 
 # ---- merge --------------------------------------------------------------------------------------------------
@@ -250,7 +254,7 @@ def _set_result(sq: Squad, key: str, kind: str, detail: str, before_sha: str | N
 
 
 def _stop_gate(sq: Squad, key: str) -> None:
-    docker.stop(sq, docker.container_name(sq, key, "gate"))
+    DockerContainers(sq).stop(docker_naming.container_name(sq, key, "gate"))
 
 
 def _cleanup(sq: Squad, board: BoardClient, key: str, note: str = "after the merge") -> None:
@@ -262,8 +266,8 @@ def _cleanup(sq: Squad, board: BoardClient, key: str, note: str = "after the mer
         for role, home in (("engineer", "eng"), ("reviewer", "rev")):
             if state[f"{role}_session"]:   # the session's harness keeps its transcript
                 h = registry.adapter(state[f"{role}_session_harness"])
-                docker.on_home(sq, home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
-        docker.remove_group(sq, key)
+                DockerContainers(sq).on_home(home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
+        docker_volumes.remove_group(sq, key)
         folder = packet.runs_dir(sq.root, key)
         for path in folder.iterdir() if folder.exists() else ():
             if path.name not in KEEP:
@@ -285,12 +289,12 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     state = runs.load_state(sq.root, key)
     slot = slots.claim(sq, board, "gate", key)
     try:
-        name = docker.ensure(sq, key, "gate", home=None, work=False)
+        name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
         runs.prepare_slot(sq, name, repo, key)
         rebased = runs.job(sq, name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch)
         if not rebased["ok"]:
-            log = docker.exec_(sq, name, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
+            log = DockerContainers(sq).exec_(name, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
                                workdir=f"/ws/{repo}", check=False).stdout.strip()
             text = ("Rebasing your branch on the latest develop conflicts in:\n"
                     + "\n".join(f"- {p}" for p in rebased["conflicts"])
@@ -316,7 +320,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
             return Stop(key, "gate_fail", text)
     slot = slots.claim(sq, board, "gate", key)
     try:
-        name = docker.ensure(sq, key, "gate", home=None, work=False)
+        name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
         done = runs.job(sq, name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                         "--base", sq.base_branch)
         if not done["ok"]:
@@ -711,7 +715,7 @@ def _safe(sq: Squad, board: BoardClient, key: str, opts: dict) -> Stop:
 def run(sq: Squad, board: BoardClient, keys: list[str], on_stop=None, **opts) -> list[Stop]:
     """One pipeline per key in parallel; returns when every one has stopped. Then sync and stop if idle.
     `on_stop(stop)` is called from the task's thread the moment it stops, one call at a time."""
-    docker.ensure_image(sq)
+    docker_images.ensure_image(sq)
     stops: dict[str, Stop] = {}
     lock = threading.Lock()
 
@@ -731,7 +735,7 @@ def run(sq: Squad, board: BoardClient, keys: list[str], on_stop=None, **opts) ->
 
 
 def run_plan_review(sq: Squad, board: BoardClient, plan_rel: str) -> list[Stop]:
-    docker.ensure_image(sq)
+    docker_images.ensure_image(sq)
     try:
         stop = review_plan(sq, board, plan_rel)
     except InfraError as exc:
@@ -742,7 +746,7 @@ def run_plan_review(sq: Squad, board: BoardClient, plan_rel: str) -> list[Stop]:
 def merge_queued(sq: Squad, board: BoardClient) -> list[Stop]:
     """The `merge` recovery: image ready, then `_finish` drains the queue with `all_merged` (reporting every
     key it merges) and stops the containers if idle."""
-    docker.ensure_image(sq)
+    docker_images.ensure_image(sq)
     return _finish(sq, board, [], all_merged=True)
 
 
@@ -764,7 +768,7 @@ def _finish(sq: Squad, board: BoardClient, result: list[Stop], all_merged: bool 
     tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
     if not any(i["stage"] in ACTIVE and i not in waiting for i in tasks):
-        held = docker.owners(sq)
+        held = DockerContainers(sq).owners()
         for item in tasks:
             if (item["stage"] == "done" or item["status"] == "cancelled") and item["key"] in held:
                 _cleanup(sq, board, item["key"], note="at finish")
@@ -777,7 +781,7 @@ def _finish(sq: Squad, board: BoardClient, result: list[Stop], all_merged: bool 
             except SquadError as exc:
                 result.append(Stop(repo, "sync", str(exc)))
         # A plan-level item's group still running is a review-plan in progress (it removes its group when done).
-        docker.stop_all(sq, keep={i["key"] for i in items if i["kind"] not in TASK_KINDS} | {"release"})
+        DockerContainers(sq).stop_all(keep={i["key"] for i in items if i["kind"] not in TASK_KINDS} | {"release"})
     return result
 
 

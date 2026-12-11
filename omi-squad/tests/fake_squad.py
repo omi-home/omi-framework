@@ -1,6 +1,6 @@
 """A fake Docker for pipeline tests: container paths map to temp folders, jobs and git run for real on the host,
-`claude` runs a scripted engineer or reviewer. Patches omi_squad.docker (exec_, write_file, ensure_image, daemon,
-run) and counts stop_all calls (the real one runs on the fake host)."""
+`claude` runs a scripted engineer or reviewer. Patches DockerContainers (exec_, write_file, stop_all) and
+images.ensure_image / cli (daemon, run) and counts stop_all calls (the real one runs on the fake host)."""
 import json
 import os
 import re
@@ -12,11 +12,14 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root
-from omi_squad import docker, hub
+from omi_squad import hub
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
+from omi_squad.shared.adapters.docker import cli as docker_cli
+from omi_squad.shared.adapters.docker import images as docker_images
+from omi_squad.shared.adapters.docker.containers import DockerContainers
 
-REAL_STOP_ALL = docker.stop_all   # the real one runs on the fake host
+REAL_STOP_ALL = DockerContainers.stop_all   # the real one runs on the fake host
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 JOBS = PLUGIN / "scripts" / "jobs"
@@ -177,28 +180,35 @@ class FakeSquad:
     # ---- context ----
     def __enter__(self):
         self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
-        for name, value in (("exec_", self.exec_), ("write_file", self.write_file), ("ensure_daemon", lambda: None),
-                             ("run", self.docker),
-                             ("image_name", lambda sq, *versions, extra=(), **kwargs:
-                              f"omi-agent-fake{'-' + '-'.join(extra) if extra else ''}:0"),
-                             ("ensure_image", lambda sq, harness=None, extra=():
-                              self.ups.append(extra) or f"omi-agent-fake{'-' + '-'.join(extra) if extra else ''}:0"),
-                            ("stop_all", self.stop_all)):
-            self._stack.enter_context(mock.patch.object(docker, name, value))
+        fake_image = lambda sq, *versions, extra=(), **kwargs: \
+            f"omi-agent-fake{'-' + '-'.join(extra) if extra else ''}:0"
+        patches = [
+            (DockerContainers, "exec_", lambda _c, slot, argv, **kw: self.exec_(slot, argv, **kw)),
+            (DockerContainers, "write_file", lambda _c, slot, path, text: self.write_file(slot, path, text)),
+            (DockerContainers, "stop_all", lambda _c, keep=frozenset(): self.stop_all(_c, keep)),
+            (docker_cli, "ensure_daemon", lambda: None),
+            (docker_cli, "run", self.docker),
+            (docker_images, "image_name", fake_image),
+            (docker_images, "ensure_image", lambda sq, harness=None, extra=():
+             self.ups.append(extra) or f"omi-agent-fake{'-' + '-'.join(extra) if extra else ''}:0"),
+        ]
+        for target, name, value in patches:
+            self._stack.enter_context(mock.patch.object(target, name, value))
         hub.init(self.sq, self.board, "docs/plans/p.md")
         return self
 
     def __exit__(self, *exc):
         self._stack.close()
 
-    def stop_all(self, sq, keep=frozenset()):
+    def stop_all(self, containers, keep=frozenset()):
+        """Patched as DockerContainers.stop_all: `containers` is the DockerContainers instance."""
         self.stop_alls.append(1)
         self.stop_keeps.append(set(keep))
-        return REAL_STOP_ALL(sq, keep)
+        return REAL_STOP_ALL(containers, keep)
 
     # ---- path mapping ----
     def cname(self, stem: str) -> str:
-        """The container name `docker.ensure` gives `stem` (group-display): the workspace label is appended."""
+        """The container name `DockerContainers.ensure` gives `stem` (group-display): the workspace label is appended."""
         return f"{stem}-{self.sq.label[:6]}"
 
     def slot_dir(self, slot) -> Path:
@@ -226,7 +236,7 @@ class FakeSquad:
         return " ".join(words)
 
     # ---- fake docker ----
-    def exec_(self, sq, slot, argv, *, workdir="/ws", timeout=None, check=True, env=None):
+    def exec_(self, slot, argv, *, workdir="/ws", timeout=None, check=True, env=None):
         self.calls.append((slot, list(argv)))
         cwd = Path(self.host_path(slot, workdir))
         cwd.mkdir(parents=True, exist_ok=True)
@@ -247,7 +257,7 @@ class FakeSquad:
             return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
         return subprocess.CompletedProcess(argv, 0, "", "")   # rm of transcripts and the like: recorded only
 
-    def write_file(self, sq, slot, path, text):
+    def write_file(self, slot, path, text):
         target = Path(self.host_path(slot, path))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")

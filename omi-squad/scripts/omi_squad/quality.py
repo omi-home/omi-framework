@@ -4,7 +4,8 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import docker, hub, release, runs
+from . import hub, release, runs
+from .shared.adapters.docker import volumes as docker_volumes
 from .shared.adapters.git import Git
 from .shared.domain.errors import InfraError, SquadError
 from .packet import plan_sections, runs_dir
@@ -404,7 +405,7 @@ def run(sq, board, repo: str) -> "object":
         # acceptance.md/criteria.md that accept/require_accepted still need); a dead daemon must never
         # abort the run before acceptance.md is rewritten (F-70), so the InfraError is swallowed here.
         try:
-            docker.remove_group(sq, key)
+            docker_volumes.remove_group(sq, key)
         except InfraError:
             pass
 

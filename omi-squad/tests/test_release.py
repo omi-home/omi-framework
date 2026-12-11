@@ -7,7 +7,8 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root, run_cli, write_acceptance
-from omi_squad import docker, hub, quality, release
+from omi_squad import hub, quality, release
+from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.adapters.git import Git
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
@@ -62,7 +63,7 @@ class Release(unittest.TestCase):
         self.suite = mock.patch.object(release, "full_suite", return_value=(True, "go test ./...: ok"))
         self.gh_calls = []
         self.removed = []
-        self.remove = mock.patch.object(release.docker, "remove_group",
+        self.remove = mock.patch.object(docker_volumes, "remove_group",
                                         side_effect=lambda sq, owner: self.removed.append(owner))
         self.gh.start(); self.suite.start(); self.remove.start()
 
@@ -314,7 +315,7 @@ class PluginRelease(unittest.TestCase):
         self.gh_calls = []
         self.gh = mock.patch.object(Git, "gh", side_effect=self.fake_gh)
         self.suite = mock.patch.object(release, "full_suite", return_value=(True, "suite: ok"))
-        self.remove = mock.patch.object(release.docker, "remove_group")
+        self.remove = mock.patch.object(docker_volumes, "remove_group")
         self.gh.start(); self.suite.start(); self.remove.start()
 
     def tearDown(self):
@@ -524,7 +525,7 @@ class ReleaseGroup(unittest.TestCase):
         with self.assertRaises(SquadError):
             release.start(self.fake.sq, self.fake.board, "sandbox/api")
         calls = self.fake.docker.calls
-        volume = ["docker", "volume", "rm", docker._work_volume(self.fake.sq, "release")]
+        volume = ["docker", "volume", "rm", docker_volumes._work_volume(self.fake.sq, "release")]
         first_clear = calls.index(volume)
         first_gate = next(i for i, c in enumerate(calls) if c[1] == "run" and "--name" in c)
         self.assertLess(first_clear, first_gate)

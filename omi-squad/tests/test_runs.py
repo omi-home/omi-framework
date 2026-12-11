@@ -12,11 +12,13 @@ from helpers import STREAM_LIMIT
 from helpers import git
 from omi_squad.shared.adapters.harness import claudecode
 from omi_squad.shared.adapters.harness import registry as harness
-from omi_squad import docker, pipeline, runs
+from omi_squad import pipeline, runs
 from omi_squad.shared.adapters import settings_file
+from omi_squad.shared.adapters.docker import cli as docker_cli
+from omi_squad.shared.adapters.docker.containers import DockerContainers
 from omi_squad.shared.domain.errors import InfraError, SquadError
-from omi_squad.docker import exec_ as REAL_EXEC   # captured before FakeSquad patches docker.exec_
-from omi_squad.docker import run as REAL_RUN     # likewise: FakeSquad replaces docker.run per test
+REAL_EXEC = DockerContainers.exec_   # captured before FakeSquad patches DockerContainers.exec_
+REAL_RUN = docker_cli.run     # likewise: FakeSquad replaces cli.run per test
 
 
 class Report(unittest.TestCase):
@@ -52,12 +54,12 @@ class Runs(unittest.TestCase):
         self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
         self.board, self.sq = self.fake.board, self.fake.sq
         self.envs = []   # (argv, env) of every exec_
-        fake_exec = docker.exec_
+        fake_exec = DockerContainers.exec_
 
-        def exec_(sq, slot, argv, *, env=None, **kwargs):
+        def exec_(_c, slot, argv, *, env=None, **kwargs):
             self.envs.append((list(argv), env))
-            return fake_exec(sq, slot, argv, **kwargs)
-        self._exec = mock.patch.object(docker, "exec_", exec_)
+            return fake_exec(_c, slot, argv, **kwargs)
+        self._exec = mock.patch.object(DockerContainers, "exec_", exec_)
         self._exec.start()
 
     def tearDown(self):
@@ -170,14 +172,14 @@ class Runs(unittest.TestCase):
 
     def harness_stderr(self, stderr):
         """Every harness exec_ from now on also prints `stderr` (a function of argv, or text)."""
-        inner = docker.exec_
+        inner = DockerContainers.exec_
 
-        def exec_(sq, slot, argv, **kwargs):
-            result = inner(sq, slot, argv, **kwargs)
+        def exec_(_c, slot, argv, **kwargs):
+            result = inner(_c, slot, argv, **kwargs)
             if argv[0] == "claude":
                 result.stderr = stderr(argv) if callable(stderr) else stderr
             return result
-        patch = mock.patch.object(docker, "exec_", exec_)
+        patch = mock.patch.object(DockerContainers, "exec_", exec_)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -457,7 +459,7 @@ class Runs(unittest.TestCase):
                         "--effort", "medium", "--account", "gw", "--harness", "opencode")
         self.sq = settings_file.load(self.sq.root)
         written = []
-        with mock.patch.object(docker, "write_file", lambda sq, name, path, text: written.append(path)):
+        with mock.patch.object(DockerContainers, "write_file", lambda _c, name, path, text: written.append(path)):
             outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer-oc", None, None)
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         argv, env = [(a, e) for a, e in self.envs if a[0] == "opencode"][-1]
@@ -474,12 +476,12 @@ class Runs(unittest.TestCase):
         self.board.call("squad-config", "profile", "add", "engineer-x", "--role", "engineer", "--model", "sonnet",
                         "--effort", "medium", "--account", "A")
         names = []
-        real = docker.ensure
+        real = DockerContainers.ensure
 
-        def ensure(sq, owner, display, **kwargs):
+        def ensure(_c, owner, display, **kwargs):
             names.append(display)
-            return real(sq, owner, display, **kwargs)
-        with mock.patch.object(docker, "ensure", ensure):
+            return real(_c, owner, display, **kwargs)
+        with mock.patch.object(DockerContainers, "ensure", ensure):
             self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", "engineer-x", None, None).kind, "ok")
             self.board.call("squad-config", "profile", "remove", "engineer-x")
             self.board.call("squad-config", "profile", "add", "engineer-x", "--role", "engineer", "--model", "m1",
@@ -523,10 +525,10 @@ class Runs(unittest.TestCase):
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
         self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-2.md").kind, "ok")
         self.assertIn("--resume", self.fake.harness_argvs()[-1])   # the Claude Code session goes on
-        with mock.patch.object(docker, "on_home") as on_home:
+        with mock.patch.object(DockerContainers, "on_home") as on_home:
             pipeline._cleanup(self.sq, self.board, "OMI-2")
         self.assertEqual(on_home.call_args.args[-1], "claudecode")
-        self.assertEqual(on_home.call_args.args[2][-1], f"rm -f {claudecode.transcript_glob('s-1')}")
+        self.assertEqual(on_home.call_args.args[1][-1], f"rm -f {claudecode.transcript_glob('s-1')}")
 
     def test_record_old_run_without_harness(self):
         # Catches: a run file written before the adapter split (meta without harness) failing collect.
@@ -548,12 +550,12 @@ class Runs(unittest.TestCase):
         works = self.fake.agent
         self.fake.agent = lambda slot, argv, cwd: (STREAM_LIMIT if self.harness_env()["CLAUDE_CODE_OAUTH_TOKEN"] == "tok-A"
                                                    else works(slot, argv, cwd))
-        written, real = [], docker.write_file
+        written, real = [], DockerContainers.write_file
 
-        def write_file(sq, name, path, text):
+        def write_file(_c, name, path, text):
             written.append(path)
-            return real(sq, name, path, text)
-        with mock.patch.object(docker, "write_file", write_file):
+            return real(_c, name, path, text)
+        with mock.patch.object(DockerContainers, "write_file", write_file):
             self.assertEqual(self.dispatch().kind, "ok")
         self.assertEqual(len(self.fake.harness_argvs()), 2)
         self.assertIn("--resume", self.fake.harness_argvs()[1])   # went on without a new prepare
@@ -571,20 +573,20 @@ class Runs(unittest.TestCase):
 
     def test_harness_timeout_ends_stalled(self):
         # Catches: a hung agent run waiting forever instead of stopping (and its container/slot left held).
-        # The timeout must travel the real docker.exec_/docker.run path: patching exec_ itself would skip
-        # docker.run's wrapping of TimeoutExpired, which is how the stalled stop was lost. So the harness
-        # goes through the real exec_ (captured at import, before the fake patches docker.exec_) and the
-        # real docker.run restored just around it (the container lifecycle keeps the fake's run), with
-        # subprocess.run (the layer docker.run sits on) raising TimeoutExpired only for the harness argv;
+        # The timeout must travel the real DockerContainers.exec_/cli.run path: patching exec_ itself would skip
+        # cli.run's wrapping of TimeoutExpired, which is how the stalled stop was lost. So the harness
+        # goes through the real exec_ (captured at import, before the fake patches DockerContainers.exec_) and the
+        # real cli.run restored just around it (the container lifecycle keeps the fake's run), with
+        # subprocess.run (the layer cli.run sits on) raising TimeoutExpired only for the harness argv;
         # board calls share that module, so anything else delegates to the real run.
         import subprocess
         seen, real_subprocess_run = [], subprocess.run
 
-        def harness_exec(sq, slot, argv, **kwargs):
+        def harness_exec(_c, slot, argv, **kwargs):
             if argv[0] != "claude":
-                return self.fake.exec_(sq, slot, argv, **kwargs)
+                return self.fake.exec_(slot, argv, **kwargs)
             seen.append(kwargs.get("timeout"))
-            return REAL_EXEC(sq, slot, argv, **kwargs)
+            return REAL_EXEC(_c, slot, argv, **kwargs)
 
         def subprocess_run(argv, **kwargs):
             if argv[0] == "docker" and "claude" in argv:
@@ -594,9 +596,9 @@ class Runs(unittest.TestCase):
                                         timeout=kwargs.get("timeout"), env=kwargs.get("env"))
             return real_subprocess_run(argv, **kwargs)
         self.assertEqual(runs.AGENT_RUN_SECONDS, 60 * 60)
-        with mock.patch.object(docker, "exec_", harness_exec), \
-                mock.patch.object(docker, "run", REAL_RUN), \
-                mock.patch.object(docker.subprocess, "run", subprocess_run):
+        with mock.patch.object(DockerContainers, "exec_", harness_exec), \
+                mock.patch.object(docker_cli, "run", REAL_RUN), \
+                mock.patch.object(docker_cli.subprocess, "run", subprocess_run):
             outcome = self.dispatch()
         self.assertEqual(seen, [runs.AGENT_RUN_SECONDS])
         self.assertEqual(outcome.kind, "stalled")
@@ -610,14 +612,14 @@ class Runs(unittest.TestCase):
     def test_stalled_run_writes_its_last_output(self):
         # Catches: the stalled stop telling main to read the run's last output in /runs/<key> while nothing is
         # written there (the partial stdout/stderr of the timed-out call was dropped).
-        inner = docker.exec_
+        inner = DockerContainers.exec_
 
-        def exec_(sq, slot, argv, **kwargs):
+        def exec_(_c, slot, argv, **kwargs):
             if argv[0] == "claude":
-                raise docker.DockerTimeout("docker exec timed out after 3600 s",
+                raise docker_cli.DockerTimeout("docker exec timed out after 3600 s",
                                            stdout='{"type": "assistant"}\n', stderr="still running\n")
-            return inner(sq, slot, argv, **kwargs)
-        with mock.patch.object(docker, "exec_", exec_):
+            return inner(_c, slot, argv, **kwargs)
+        with mock.patch.object(DockerContainers, "exec_", exec_):
             outcome = self.dispatch()
             second = self.dispatch()
         self.assertEqual(outcome.kind, "stalled")
@@ -707,18 +709,18 @@ class Levels(unittest.TestCase):
     def test_run_row_exists_before_the_container(self):
         # Catches: the account looking idle (no running row) while its container starts, so a parallel pick reuses it.
         seen = []
-        real = docker.ensure
+        real = DockerContainers.ensure
 
         def ensure(*args, **kwargs):
             seen.append([r["outcome"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]])
             return real(*args, **kwargs)
-        with mock.patch.object(docker, "ensure", ensure):
+        with mock.patch.object(DockerContainers, "ensure", ensure):
             runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
         self.assertEqual(seen[0], ["running"])
 
     def test_failed_container_start_closes_the_row(self):
         # Catches: a failed docker.ensure leaving the run row "running" for good.
-        with mock.patch.object(docker, "ensure", side_effect=InfraError("docker run: boom")):
+        with mock.patch.object(DockerContainers, "ensure", side_effect=InfraError("docker run: boom")):
             with self.assertRaises(InfraError):
                 runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
         self.assertEqual([r["outcome"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["error"])

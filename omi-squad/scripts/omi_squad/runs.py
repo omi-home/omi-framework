@@ -13,7 +13,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .shared.adapters.harness import registry
-from . import docker, packet, slots
+from . import packet, slots
+from .shared.adapters.docker import cli as docker_cli
+from .shared.adapters.docker.containers import DockerContainers
+from .shared.domain import naming as docker_naming
 from .shared.adapters.board_client import BoardClient
 from .shared.adapters.settings_file import PLUGIN_DIR
 from .shared.domain.errors import InfraError, SquadError
@@ -71,7 +74,7 @@ def read_report(path: Path) -> dict:
 
 def job(sq: Squad, name: str, job_name: str, *args: str) -> dict:
     """Run /opt/omi/jobs/<job_name>.py in container `name`; its JSON, or InfraError with the job's error."""
-    result = docker.exec_(sq, name, ["python3", f"/opt/omi/jobs/{job_name}.py", *args], check=False)
+    result = DockerContainers(sq).exec_(name, ["python3", f"/opt/omi/jobs/{job_name}.py", *args], check=False)
     try:
         data = json.loads(result.stdout)
     except ValueError:
@@ -115,7 +118,7 @@ def prepare_slot(sq: Squad, name: str, repo: str, key: str) -> dict:
         if text is not None:
             if host.name == "omi-setting.json":
                 text = _setting_for_repo(text, sq.root, repo)
-            docker.write_file(sq, name, target, text)
+            DockerContainers(sq).write_file(name, target, text)
     return job(sq, name, "slot_job", "prepare", "--repo", f"/ws/{repo}",
                "--hub", f"/hub/{hub_path(sq.root, repo).name}", "--branch", f"task/{key}", "--base", sq.base_branch)
 
@@ -251,11 +254,11 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
                 key, slot=role, **{k: meta[k] for k in ("account", "profile", "harness", "model", "effort")})}
             n += 1
             try:
-                picked = docker.ensure(sq, key, docker.display_name(answer["profile"], run_model, run_effort, answer["harness"]),
+                picked = DockerContainers(sq).ensure(key, docker_naming.display_name(answer["profile"], run_model, run_effort, answer["harness"]),
                                        home=kind, work=kind == "eng", harness=answer["harness"], extra=extra)
                 if picked != name:
                     if name:
-                        docker.stop(sq, name)   # the limited profile's container stays in the group, stopped
+                        DockerContainers(sq).stop(name)   # the limited profile's container stays in the group, stopped
                         if kind != "eng":
                             continued = False   # no shared work volume: the new container's workspace is prepared
                     name = picked
@@ -267,8 +270,8 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
                     board.assign(key, role)
                 if not (resuming and continued):   # a limited session goes on in the workspace as it is
                     if n > 1:   # start the rerun from the pushed branch, not the earlier run's leftovers
-                        docker.exec_(sq, name, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
-                        docker.exec_(sq, name, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
+                        DockerContainers(sq).exec_(name, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
+                        DockerContainers(sq).exec_(name, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
                     prepared = prepare_slot(sq, name, repo, key)
                     state = load_state(sq.root, key)
                     if state["base_sha"] is None:
@@ -279,12 +282,12 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
                         packet.build(sq.root, board, key, f"task/{key}")
                 rules = (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8")
                 for path, text in h.files_for(role, answer, rules, run_model, run_effort).items():
-                    docker.write_file(sq, name, path, text)
+                    DockerContainers(sq).write_file(name, path, text)
                 env = h.env_for(answer, board.secret(answer["account"]), role)
                 try:
-                    result = docker.exec_(sq, name, argv, workdir=workdir, check=False, env=env,
+                    result = DockerContainers(sq).exec_(name, argv, workdir=workdir, check=False, env=env,
                                           timeout=AGENT_RUN_SECONDS)
-                except docker.DockerTimeout as timed_out:
+                except docker_cli.DockerTimeout as timed_out:
                     log = _numbered_file(runs, "stalled", ".log")
                     log.write_text((timed_out.stdout or "") + (timed_out.stderr or ""),
                                    encoding="utf-8", newline="\n")
@@ -325,7 +328,7 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
             return None
     finally:
         if name:
-            docker.stop(sq, name)
+            DockerContainers(sq).stop(name)
         slots.release(sq, slot)
 
 

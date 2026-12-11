@@ -9,7 +9,8 @@ from unittest import mock
 
 from fake_squad import add_account
 from helpers import PLUGIN, git, make_repo, make_root, run_cli
-from omi_squad import docker, hub
+from omi_squad import hub
+from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.domain.errors import InfraError, SquadError
@@ -31,7 +32,7 @@ class Hub(unittest.TestCase):
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
         self.board.call("doc", "approve", "docs/plans/p.md")
         add_account(self.root, "A", "tok-A", "--kind", "subscription")   # init picks an engineer account
-        self._daemon = mock.patch.object(docker, "ensure_daemon")
+        self._daemon = mock.patch.object(docker_cli, "ensure_daemon")
         self._daemon.start()
 
     def tearDown(self):
@@ -192,7 +193,7 @@ class Hub(unittest.TestCase):
 
     def test_init_needs_docker(self):
         self._daemon.stop()
-        with mock.patch.object(docker, "run", side_effect=InfraError(docker.DAEMON_DOWN)):
+        with mock.patch.object(docker_cli, "run", side_effect=InfraError(docker_cli.DAEMON_DOWN)):
             with self.assertRaises(InfraError):
                 hub.init(self.sq, self.board, "docs/plans/p.md")
         self._daemon.start()
@@ -305,7 +306,7 @@ class InitFilesCheck(unittest.TestCase):
         self.plan = self.root / "docs" / "plans" / "p.md"
         self.write_plan("")
         add_account(self.root, "A", "tok-A", "--kind", "subscription")
-        self._daemon = mock.patch.object(docker, "ensure_daemon")
+        self._daemon = mock.patch.object(docker_cli, "ensure_daemon")
         self._daemon.start()
 
     def tearDown(self):
