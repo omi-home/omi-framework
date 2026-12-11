@@ -1594,6 +1594,26 @@ class TaskGroups(PipelineBase):
         self.assertIn("OMI-3 merged:", out)
         self.assertEqual(self.board.show("OMI-3")["stage"], "done")
 
+    def test_finish_reports_a_key_queued_while_the_drain_runs(self):
+        # Catches: a key main queues while this run's drain is already merging another hand-queued key
+        # being merged but left out of the result (a snapshot taken before the drain misses it).
+        self._parked_a_and_b()
+        self.board.move_stage("OMI-2", "gate")   # not parked yet when the drain starts
+        self.board.queue("add", "OMI-3")
+        real_merge_one = pipeline.merge_one
+
+        def merge_one(sq, board, key):
+            if key == "OMI-3":
+                # OMI-2's run stops and parks it, then main queues it, while OMI-3 is merging.
+                self.board.move_stage("OMI-2", "waiting")
+                self.board.queue("add", "OMI-2")
+            return real_merge_one(sq, board, key)
+        with mock.patch.object(pipeline, "merge_one", merge_one):
+            result = pipeline._finish(self.sq, self.board, [])
+        self.assertEqual(self.kinds(result), [("OMI-3", "merged"), ("OMI-2", "merged")])
+        self.assertEqual(self.board.queue("list"), [])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+
     def test_finish_does_not_report_a_key_queued_by_a_live_run(self):
         # Catches: two runs ending at once each reporting the other's queued merge (a stop printed twice).
         # OMI-3 is queued by a live run (stage merging), not hand-queued from waiting: it belongs to that

@@ -365,7 +365,8 @@ def drain_queue(sq: Squad, board: Board) -> list[Stop]:
     """Merge every queued key. No pipeline waits on a key main queued from `waiting`: whoever drains it, its
     non-merged stop (conflict or failed re-gate included, under its own kind, so the next `fix` counts as an
     attempt) parks it again. Every other key belongs to a `run` that reads its result from state.json.
-    Returns the stops of hand-queued keys and every `merged` one.
+    Returns only the stops of hand-queued keys and of the dead-drainer rows requeued below: `_finish` is
+    the only caller that uses them, and a run must not report a merge another live run owns.
 
     Holds `.omi/squad/merge.lock` (an OS lock the OS frees when this process dies) for the whole drain, so
     two live drainers never merge at once: the second returns `[]`, as when `queue next` returns None. With
@@ -375,6 +376,7 @@ def drain_queue(sq: Squad, board: Board) -> list[Stop]:
         return []
     try:
         stops = []
+        requeued = {r["key"] for r in board.queue("list") if r["state"] == "merging"}
         for row in [r for r in board.queue("list") if r["state"] == "merging"]:
             key = row["key"]
             # A drainer killed inside merge_one also left its claimed gate slot (and gate container) behind:
@@ -405,7 +407,7 @@ def drain_queue(sq: Squad, board: Board) -> list[Stop]:
                 stop = _stop(sq, board, key, stop)
             elif stop and hand_queued:
                 _clear_hand_queued(sq, key)
-            if stop and (hand_queued or stop.kind == "merged"):
+            if stop and (hand_queued or key in requeued):
                 stops.append(stop)
         return stops
     finally:
@@ -705,13 +707,9 @@ def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
     by hand at `done` or `cancelled` (its group still in Docker), sync every host repo, then stop every
     container (a waiting task's group and volumes stay, so it resumes in them; a merged one already removed
     its own)."""
-    rows = board.queue("list")
-    # Only a key no live run owns is reported here: parked at `waiting` (hand-queued by main), or a row left
-    # at `merging` by a dead drainer (the lock invariant `drain_queue` requeues on). A key another live run
-    # queued reports its own merge, so no stop is printed twice.
-    hand = {i["key"] for i in board.call("list") if i["stage"] == "waiting"}
-    hand |= {r["key"] for r in rows if r["state"] == "merging"}
-    result.extend(s for s in drain_queue(sq, board) if s.key in hand)
+    # drain_queue decides which stops are this run's to report: hand-queued keys (decided per key when it
+    # pops one, so a key queued while the drain runs is included) and dead-drainer rows it requeues.
+    result.extend(drain_queue(sq, board))
     items = board.call("list")
     tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
