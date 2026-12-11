@@ -145,7 +145,8 @@ class Config(unittest.TestCase):
         self.assertIn("plain: not inside a git repository", str(ctx.exception))
 
     def test_locate_plugin_order(self):
-        # Catches: picking another project's install of the plugin, or ignoring the override.
+        # Catches: a checkout's squad using an installed plugin instead of the checkout's sibling
+        # (mixed versions crash on a newer board.db), picking another project's install, or ignoring the override.
         root = make_root(self.tmp / "ws", BASE)
         home = self.tmp / "home"
         mine, other = self.tmp / "mine", self.tmp / "other"
@@ -158,12 +159,23 @@ class Config(unittest.TestCase):
         ]}}), encoding="utf-8")
         override = self.tmp / "override"
         override.mkdir()
-        with mock.patch.dict(os.environ, {"OMI_BOARD_DIR": str(override)}):
+        with mock.patch.dict(os.environ, {"OMI_BOARD_DIR": ""}), \
+                mock.patch.object(config, "PLUGIN_DIR", self.tmp / "nowhere" / "omi-squad"):
+            self.assertEqual(config.locate_plugin("omi-board", root, "OMI_BOARD_DIR", home), mine)   # installed, no sibling
+        with mock.patch.dict(os.environ, {"OMI_BOARD_DIR": str(override)}), \
+                mock.patch.object(config, "PLUGIN_DIR", self.tmp / "checkout" / "omi-squad"):
             self.assertEqual(config.locate_plugin("omi-board", root, "OMI_BOARD_DIR", home), override)
         with mock.patch.dict(os.environ, {"OMI_BOARD_DIR": ""}):
-            self.assertEqual(config.locate_plugin("omi-board", root, "OMI_BOARD_DIR", home), mine)
             self.assertEqual(config.locate_plugin("omi-board", root, "OMI_BOARD_DIR", self.tmp / "nohome"),
                              PLUGIN.parent / "omi-board")
+        # sibling present + installed here: sibling wins; without sibling: installed wins
+        sibling = self.tmp / "checkout" / "omi-board"
+        sibling.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"OMI_BOARD_DIR": ""}), \
+                mock.patch.object(config, "PLUGIN_DIR", self.tmp / "checkout" / "omi-squad"):
+            self.assertEqual(config.locate_plugin("omi-board", root, "OMI_BOARD_DIR", home), sibling)
+            sibling.rmdir()
+            self.assertEqual(config.locate_plugin("omi-board", root, "OMI_BOARD_DIR", home), mine)
 
     def test_locate_plugin_missing(self):
         with mock.patch.object(config, "PLUGIN_DIR", self.tmp / "nowhere" / "omi-squad"), \

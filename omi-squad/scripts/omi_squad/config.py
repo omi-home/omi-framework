@@ -115,10 +115,14 @@ def covers(app_path: str, repo: str, paths: list[str], files: list[str]) -> bool
 
 
 def locate_plugin(name: str, root: Path, env_var: str, home: Path = Path.home()) -> Path:
-    """Plugin root folder: env override, else this workspace's install, else the dev sibling folder."""
+    """Plugin root folder: env override, else the sibling folder of this checkout's omi-squad (an installed
+    omi-squad has none in the plugin cache), else this workspace's install."""
     override = os.environ.get(env_var)
     if override:
         return Path(override)
+    sibling = PLUGIN_DIR.parent / name
+    if sibling.is_dir():
+        return sibling
     installed = Path(home) / ".claude" / "plugins" / "installed_plugins.json"
     try:
         entries = json.loads(installed.read_text(encoding="utf-8")).get("plugins", {}).get(f"{name}@omi-framework", [])
@@ -127,8 +131,5 @@ def locate_plugin(name: str, root: Path, env_var: str, home: Path = Path.home())
     for entry in entries:
         if isinstance(entry, dict) and entry.get("projectPath") and _same(entry["projectPath"], Path(root).resolve()):
             return Path(entry["installPath"])
-    sibling = PLUGIN_DIR.parent / name
-    if sibling.is_dir():
-        return sibling
     raise ConfigError(f"{name} not found: install it in this workspace "
                       f"(claude plugin install {name}@omi-framework --scope project) or set {env_var}")
