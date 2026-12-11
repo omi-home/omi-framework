@@ -390,6 +390,28 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.fake.calls, calls_before)
         self.assertEqual(self.fake.harness_argvs(), [])
 
+    def test_requeued_row_whose_rebase_conflicts_parks(self):
+        # Catches: a requeued dead-drainer row whose rebase conflicts left at stage merging
+        # with no queue row, blocking every later `_finish` cleanup; it parks via `_stop`
+        # like a hand-queued one.
+        self._queued_at_merging("OMI-2")
+
+        def conflict(sq, board, key):
+            board.move_stage(key, "merging")
+            board.queue("done", key)
+            pipeline._set_result(sq, key, "conflict", "rebase conflicts")
+            return pipeline.Stop(key, "conflict", "rebase conflicts")
+
+        with mock.patch.object(pipeline, "merge_one", conflict):
+            stops = pipeline.drain_queue(self.sq, self.board)
+        self.assertEqual(self.kinds(stops), [("OMI-2", "conflict")])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
+        self.assertEqual(self.board.queue("list"), [])
+        self.assertIn("requeued after an interrupted merge",
+                      (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
     def test_manual_gate_fail_still_reports(self):
         self._infra_at_gate()
         self.fake.verify_plan.write_text("1")

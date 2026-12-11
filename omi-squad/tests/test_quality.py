@@ -324,6 +324,28 @@ class QualityControlRun(unittest.TestCase):
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
         self.assertEqual(len(bugs), 1)
 
+    def test_cancelled_quality_bug_is_not_reused(self):
+        # Catches: a quality FAIL reusing a cancelled bug, which never runs again, instead of
+        # opening a new one with the same title.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "failed")
+        bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
+        self.assertEqual(len(bugs), 1)
+        cancelled = bugs[0]
+        self.board.call("move", cancelled["key"], "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(self.board.show(cancelled["key"])["status"], "cancelled")
+        second = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(second.kind, "failed")
+        bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
+        self.assertEqual(len(bugs), 2)
+        self.assertIn(cancelled["key"], [b["key"] for b in bugs if b["status"] == "cancelled"])
+        self.assertIn("OMI-1.2 -> ", second.detail)
+        self.assertNotIn(cancelled["key"], second.detail)
+
     def test_fail_without_owning_task_needs_plan(self):
         # F11: no owning plan task -> `needs plan`, never the agent's files cell as Files.
         # Remove OMI-2's Files by giving OMI-1 a task with no files (via a fresh feature-less setup is

@@ -352,7 +352,7 @@ def _open_bug(board, repo: str, feature: str, title: str) -> str | None:
     """An open (not done) bug with this title under the feature, if one exists (F9: reuse, do not duplicate)."""
     for item in board.call("list", "--repo", repo):
         if item.get("kind") == "bug" and item.get("title") == title and item.get("parent") == feature \
-                and item.get("status") != "done":
+                and item.get("status") not in ("done", "cancelled"):
             return item["key"]
     return None
 

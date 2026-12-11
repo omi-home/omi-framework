@@ -418,7 +418,7 @@ def drain_queue(sq: Squad, board: Board, all_merged: bool = False) -> list[Stop]
                 board.queue("done", key)   # never leave the queue blocked behind a broken item
                 _set_result(sq, key, "infra", str(exc))
                 stop = Stop(key, "infra", str(exc))
-            if stop and stop.kind != "merged" and hand_queued:
+            if stop and stop.kind != "merged" and (hand_queued or key in requeued):
                 stop = _stop(sq, board, key, stop)
             elif stop and hand_queued:
                 _clear_hand_queued(sq, key)

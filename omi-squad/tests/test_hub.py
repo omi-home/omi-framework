@@ -362,6 +362,18 @@ class InitFilesCheck(unittest.TestCase):
         self.assertIn("the plan review needs a reviewer profile of level high", str(ctx.exception))
         self.assertNotIn("OMI-2 needs", str(ctx.exception))
 
+    def test_init_with_a_folder_run_step_does_not_crash(self):
+        # Catches: `init` crashing with a KeyError on a plan whose Run step runs a whole
+        # test folder: the finding `{"task","step","folder"}` has no `module`.
+        self.plan.write_text(self.PLAN.format(
+            extra="- Test: `omi-board/tests/test_x.py`\n").rstrip("\n").removesuffix(
+            "- [ ] **Step 1: Write the failing test.**").rstrip("\n") + "\n\n"
+            "- [ ] **Step 2: Run**\n\nRun: `python3 -m pytest -q sandbox/api/tests`\nExpected: FAIL\n",
+            encoding="utf-8")
+        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2"])
+
     def test_init_passes_when_marked_unaffected(self):
         self.write_plan("- Unaffected: `omi-board/tests/test_x.py` (fixtures only)\n")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2"])

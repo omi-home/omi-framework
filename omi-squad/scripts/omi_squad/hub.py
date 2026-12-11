@@ -92,7 +92,7 @@ def _check_tests(board: Board, plan_rel: str, tasks: list[dict]) -> None:
         mine = set().union(*(files[t["key"]] for t in tasks if t["repo"] == repo
                              and t["status"] not in ("done", "cancelled")))
         missing += [f for f in board.files_check(plan_rel, repo)
-                    if f["module"] in mine and f["task"] not in closed]
+                    if f.get("module") in mine and f["task"] not in closed]
     if missing:
         raise SquadError("\n".join([f"plan {plan_rel} has tests missing from Files:", *(f["line"] for f in missing)]))
 
