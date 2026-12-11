@@ -34,6 +34,11 @@ class JsImportsTest(unittest.TestCase):
         # Catches: bare package specifiers resolved away or dropped.
         self.assertEqual(imports('import "x"\n'), [(1, "x")])
 
+    def test_import_line_is_its_own_line_without_semicolons(self):
+        # Catches (F2): an earlier `export` capturing a later `from` across lines.
+        text = 'export function f() {\n  return 1\n}\nimport { z } from "./z.js"\n'
+        self.assertEqual(imports(text), [(4, "web/items/components/z")])
+
     def test_dynamic_import_is_found(self):
         # Catches: `import("…")` missing while static imports are caught.
         self.assertEqual(imports('const m = await import("./y.js")\n'),
