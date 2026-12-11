@@ -326,8 +326,21 @@ class QualityControlRun(unittest.TestCase):
         stop = quality.run(self.sq, self.board, "sandbox/api")
         self.assertEqual(stop.kind, "passed")
         self.assertEqual(seen, ["review"])
-        # Moved back afterwards (stage_before_wait parking is the pipeline's job; here it returns to ready-ish).
-        self.assertNotEqual(self.board.show(stop.key)["stage"], "review")
+        # Fix round 2: the chore always ends done, never back to its prior stage (ready would
+        # list it as a task to run), and _chore_key/_reports find it whatever its stage.
+        from omi_squad import hub
+        self.assertEqual(self.board.show(stop.key)["stage"], "done")
+        self.assertNotIn(stop.key, [t["key"] for t in hub.next_tasks(self.sq, self.board)])
+
+    def test_chore_left_at_review_by_killed_run_ends_done(self):
+        # Fix round 2: a chore parked at review by a killed run still ends done after a fresh run.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.board.move_stage(first.key, "review")
+        second = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(second.key, first.key)
+        self.assertEqual(self.board.show(first.key)["stage"], "done")
 
     def test_no_features_passes_without_agent(self):
         # F5: no finished feature since the last tag -> passed, empty report with the sha, no agent run.
