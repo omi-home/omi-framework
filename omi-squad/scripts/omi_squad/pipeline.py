@@ -473,8 +473,8 @@ def fix_round(sq: Squad, board: Board, key: str, message_file: str, count: bool 
     if count:
         state["attempts"] += 1
         runs.save_state(sq.root, key, state)
-    board.move_stage(key, "fixing")
     try:
+        board.move_stage(key, "fixing")
         stop = _outcome_stop(key, runs.resume(sq, board, key, message_file))
     except InfraError:
         if count:   # an infra failure raised before any outcome is no more an attempt than an infra stop
