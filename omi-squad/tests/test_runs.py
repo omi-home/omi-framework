@@ -238,11 +238,12 @@ class Runs(unittest.TestCase):
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         self.assertNotIn("--resume", self.fake.harness_argvs()[-1])
 
-    def test_missing_report_blocks(self):
-        # Review Focus 5
+    def test_missing_report_is_no_report_not_blocked(self):
+        # Catches: collect moving the item to blocked before the pipeline gets its one nudge to write the report.
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status=None)
         outcome = self.dispatch()
-        self.assertEqual(outcome, runs.Outcome("blocked", "engineer wrote no valid report.md"))
+        self.assertEqual(outcome, runs.Outcome("no_report", "engineer wrote no valid report.md"))
+        self.assertNotEqual(self.board.show("OMI-2")["status"], "blocked")
 
     def test_needs_decision(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
@@ -277,7 +278,7 @@ class Runs(unittest.TestCase):
         self.dispatch()
         self.fake.agent = self.fake.agent_writes({}, status=None)
         outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
-        self.assertEqual(outcome.kind, "blocked")
+        self.assertEqual(outcome.kind, "no_report")
 
     def test_cli_collect_exit_codes(self):
         from helpers import run_cli

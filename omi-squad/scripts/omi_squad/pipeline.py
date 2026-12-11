@@ -21,7 +21,7 @@ POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 # stops that park the item; conflict/gate_fail only come from a `merge` of an item main queued from `waiting`
 WAIT_FOR_MAIN = ("findings", "needs_decision", "blocked", "max_attempts", "infra", "conflict", "gate_fail", "stalled",
-                 "scope")
+                 "scope", "no_report")
 FINDING = re.compile(r"^[-*]?\s*`?(\S+):L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
 # A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
 HEADING = re.compile(r"^\s*#+\s")
@@ -33,7 +33,7 @@ KEEP = ("report.md", "review.md", "summary.md", "state.json")
 class Stop:
     key: str
     kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync | quota
-    #               | conflict | gate_fail | suite_fail | stalled | scope
+    #               | conflict | gate_fail | suite_fail | stalled | scope | no_report
     detail: str
 
 
@@ -441,6 +441,30 @@ def _outcome_stop(key: str, outcome: runs.Outcome) -> Stop | None:
     return None if outcome.kind == "ok" else Stop(key, outcome.kind, outcome.detail)
 
 
+def _nudge_no_report(sq: Squad, board: Board, key: str, stop: Stop | None) -> Stop | None:
+    """One free resume asking the engineer to write its missing report. A second miss in the same round is
+    the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed."""
+    if stop is None or stop.kind != "no_report":
+        return stop
+    folder = packet.runs_dir(sq.root, key)
+    folder.mkdir(parents=True, exist_ok=True)
+    message = _write(sq, key, "report-nudge.md",
+                     f"Your run ended without /runs/{key}/report.md. Do not change code unless the task is "
+                     f"unfinished; write the report in the format task.md gives, then finish.\n")
+    # summary.md is rewritten wholesale by the next valid report's collect: count the nudge in state now,
+    # and `pipeline` appends the "report nudge" line next to the retry line once the round is over.
+    state = runs.load_state(sq.root, key)
+    state["report_nudges"] = state.get("report_nudges", 0) + 1
+    runs.save_state(sq.root, key, state)
+    second = fix_round(sq, board, key, message, count=False)
+    if second is None:
+        return None
+    if second.kind == "no_report":
+        board.move_status(key, "blocked")
+        return Stop(key, "blocked", "engineer wrote no valid report.md")
+    return second
+
+
 def _max_attempts(key: str, attempts: int, limit: int) -> Stop:
     return Stop(key, "max_attempts",
                 f"attempts {attempts}/{limit}: retry with 'omi_squad.py fix {key} <file> --retry'")
@@ -458,7 +482,7 @@ def fix_round(sq: Squad, board: Board, key: str, message_file: str, count: bool 
         runs.save_state(sq.root, key, state)
     board.move_stage(key, "fixing")
     stop = _outcome_stop(key, runs.resume(sq, board, key, message_file))
-    if count and stop and stop.kind == "quota":   # a usage limit is never an attempt
+    if count and stop and stop.kind in ("quota", "infra"):   # a usage limit / infra failure is never an attempt
         state = runs.load_state(sq.root, key)
         state["attempts"] -= 1
         runs.save_state(sq.root, key, state)
@@ -503,11 +527,12 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
              model: str | None = None, effort: str | None = None, message_file: str | None = None,
              retry: bool = False) -> Stop:
     reset = None
+    nudges_before = runs.load_state(sq.root, key).get("report_nudges", 0)
     if start == "fix" and retry:
-        # Main's explicit decision after a max_attempts stop: the counter restarts, the session, the branch
-        # and the file locks stay. Outside max_attempts `--retry` resets nothing.
+        # Main's explicit decision at the attempt limit: the counter restarts, the session, the branch
+        # and the file locks stay. Outside the limit `--retry` resets nothing, whatever the last stop was.
         state = runs.load_state(sq.root, key)
-        if state.get("last_stop") == "max_attempts":
+        if state["attempts"] >= sq.max_attempts:
             reset = state["attempts"]
             # Recorded in state (survives summary.md rewrites) at reset time, so even a round that errors out
             # (InfraError from resume) leaves its trace; the summary line still lands in the finally below.
@@ -521,39 +546,57 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
         elif start == "fix":
             # Answering a question is not a failed round; fixing findings is.
             counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
-            stop = fix_round(sq, board, key, message_file, count=counted)
+            stop = _nudge_no_report(sq, board, key, fix_round(sq, board, key, message_file, count=counted))
         elif start == "dispatch" and runs.load_state(sq.root, key).get("last_stop") == "max_attempts" \
                 and runs.load_state(sq.root, key)["attempts"] >= sq.max_attempts:
             attempts = runs.load_state(sq.root, key)["attempts"]
             stop = _max_attempts(key, attempts, sq.max_attempts)
         else:
-            stop = _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort))
+            stop = _nudge_no_report(sq, board, key,
+                                     _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort)))
     finally:
         if reset is not None:
             with (packet.runs_dir(sq.root, key) / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
                 f.write(f"\nretry: attempts reset by main (was {reset})\n")
-    if stop:
+    def done(stop: Stop) -> Stop:
+        _log_nudge(sq, key, nudges_before)
         return _stop(sq, board, key, stop)
+
+    if stop:
+        return done(stop)
     gated = start == "review"
     while True:
         ok, text, outside = (True, "", []) if gated else gate(sq, board, key)
         gated = False
         if not ok:
             if outside:   # outside Files: main decides (extend Files, or undo) — never a counted round
-                return _stop(sq, board, key, _scope_stop(sq, key, outside))
-            stop = fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "gate-fail"), text))
+                return done(_scope_stop(sq, key, outside))
+            stop = _nudge_no_report(sq, board, key,
+                                     fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "gate-fail"), text)))
             if stop:
-                return _stop(sq, board, key, stop)
+                return done(stop)
             continue
         stop = review(sq, board, key)
         if stop:
-            return _stop(sq, board, key, stop)
+            return done(stop)
         result = _merge(sq, board, key)
         if result["kind"] in ("merged", "infra"):
-            return _stop(sq, board, key, Stop(key, result["kind"], result["detail"]))
-        stop = fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "conflict"), result["detail"]))
+            return done(Stop(key, result["kind"], result["detail"]))
+        stop = _nudge_no_report(sq, board, key,
+                                 fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "conflict"),
+                                                                  result["detail"])))
         if stop:
-            return _stop(sq, board, key, stop)
+            return done(stop)
+
+
+def _log_nudge(sq: Squad, key: str, nudges_before: int) -> None:
+    """Append `report nudge` to summary.md when this pipeline nudged. Called at every stop return, after the
+    last summary.md rewrite of the round (a valid report's collect rewrites the file wholesale)."""
+    if runs.load_state(sq.root, key).get("report_nudges", 0) > nudges_before:
+        folder = packet.runs_dir(sq.root, key)
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+            f.write("\nreport nudge\n")
 
 
 def _free(board: Board, key: str, stop: Stop) -> Stop:

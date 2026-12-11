@@ -32,7 +32,7 @@ AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a bo
 
 @dataclass
 class Outcome:
-    kind: str     # ok | blocked | needs_decision | infra | quota | stalled
+    kind: str     # ok | blocked | needs_decision | infra | quota | stalled | no_report (engineer only)
     detail: str
 
 
@@ -411,8 +411,9 @@ def collect(sq: Squad, board: Board, key: str) -> Outcome:
         return Outcome("ok", "")
     report = read_report(runs / "report.md")
     if report["status"] is None:
-        board.move_status(key, "blocked")
-        return Outcome("blocked", "engineer wrote no valid report.md")
+        # No valid report: the caller (the pipeline) asks the engineer once to write it; other callers treat
+        # this like blocked. The item is not moved to blocked here.
+        return Outcome("no_report", "engineer wrote no valid report.md")
     if report["status"] != "DONE":
         board.move_status(key, "blocked")
         return Outcome(report["status"].lower(), report["question"])

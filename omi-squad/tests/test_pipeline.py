@@ -342,6 +342,76 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # an answer is not a failed round
 
+    def _sequence_agent(self, first, rest):
+        """The first engineer call runs `first`; every later one runs `rest`."""
+        calls = []
+
+        def agent(slot, argv, cwd):
+            calls.append(argv)
+            return (first if len(calls) == 1 else rest)(slot, argv, cwd)
+        return agent, calls
+
+    def test_missing_report_nudged_once_then_merges(self):
+        # Catches: an engineer ending without a valid report being stopped for main at once, instead of one free
+        # nudge to write it; or the nudge counting as an attempt.
+        agent, calls = self._sequence_agent(
+            self.fake.agent_writes({"a.go": "package a // mine\n"}, status=None),
+            self.fake.agent_writes({"a.go": "package a // mine\n"}))
+        self.fake.agent = agent
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # the nudge is not an attempt
+        self.assertEqual(len(self.fake.harness_argvs()), 2)                       # dispatch + one resume
+        # The merge cleanup removes report-nudge.md (only report/review/summary/state stay); the resume's
+        # argv names it and summary.md records the nudge.
+        self.assertIn("/runs/OMI-2/report-nudge.md", " ".join(self.fake.harness_argvs()[1]))
+        self.assertIn("report nudge", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_missing_report_twice_blocks_after_one_nudge(self):
+        # Catches: a second missing report being nudged again (or counting), instead of the blocked stop for main.
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"}, status=None)
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual([(s.key, s.kind, s.detail) for s in stops],
+                         [("OMI-2", "blocked", "engineer wrote no valid report.md")])
+        self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(len(self.fake.harness_argvs()), 2)   # exactly one resume (the nudge)
+        self.assertTrue((self.fake.runs("OMI-2") / "report-nudge.md").exists())
+
+    def test_missing_report_after_fix_round_nudged_once(self):
+        # Catches: a fix round ending without a report skipping the nudge (only the dispatch path nudging).
+        self.fake.verify_plan.write_text("1")   # the gate fails once: a fix round runs
+        # dispatch ok -> gate fail -> fix1 no report -> nudge writes valid -> gate ok -> merge
+        rest = self.fake.agent_writes({"a.go": "package a // nudged\n"})
+        seen = []
+
+        def seq(slot, argv, cwd):
+            seen.append(argv)
+            if len(seen) == 1:
+                return self.fake.agent_writes({"a.go": "package a // mine\n"})(slot, argv, cwd)
+            if len(seen) == 2:
+                return self.fake.agent_writes({"a.go": "package a // mine\n"}, status=None)(slot, argv, cwd)
+            return rest(slot, argv, cwd)
+        self.fake.agent = seq
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)   # the gate-fail round counts; the nudge does not
+        self.assertEqual(len(self.fake.harness_argvs()), 3)
+        self.assertIn("report nudge", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_fix_infra_failure_is_not_counted(self):
+        # Catches: a fix round that fails on infrastructure (provider/Docker down) spending one of max_attempts.
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["attempts"] = 1
+        state["last_stop"] = "findings"
+        runs.save_state(self.sq.root, "OMI-2", state)
+        self.fake.agent = lambda slot, argv, cwd: result_json(session="s-1", ok=False)
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+
     def test_stalled_dispatch_parks_and_fix_resumes(self):
         # Catches: a hung run stopping somewhere other than `waiting`, or a stalled fix round not counting.
         detail = "engineer run passed 60 min with no result; see /runs/OMI-2"
@@ -564,6 +634,30 @@ class Exhausted(PipelineBase):
                       (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
         self.assertEqual(len(self.fake.harness_argvs()), harness + 1)   # exactly one engineer round
         self.assertIn("--resume", self.fake.harness_argvs()[-1])        # the same session went on
+
+    def _retry_after_last_stop(self, last_stop):
+        self._exhausted()
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["last_stop"] = last_stop
+        runs.save_state(self.sq.root, "OMI-2", state)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("develop is fixed now\n", encoding="utf-8")
+        self.fake.verify_plan.write_text("0")
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // retried\n"})
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
+                             message_file="/runs/OMI-2/fix-1.md", retry=True)
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        # the retry reset, then this counted round ran: attempts == 1, not 3
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+        self.assertIn("retry: attempts reset by main (was 2)",
+                      (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_retry_resets_at_limit_after_infra_stop(self):
+        # Catches: `fix --retry` refusing to reset a task at the limit because its last stop was infra.
+        self._retry_after_last_stop("infra")
+
+    def test_retry_resets_at_limit_after_quota_stop(self):
+        # Catches: `fix --retry` refusing to reset a task at the limit because its last stop was quota.
+        self._retry_after_last_stop("quota")
 
     def test_retry_ignored_outside_max_attempts(self):
         # Catches: `--retry` after an ordinary findings stop quietly wiping the counter, so the limit never fires.
