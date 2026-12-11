@@ -135,6 +135,12 @@ class SkillLint(unittest.TestCase):
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("Run steps name only the task's own test files", text)
 
+    def test_plan_level_below_risk_needs_a_reason(self):
+        # Catches: a plan handing a risky task to a low engineer with no written reason.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("a lower Level needs a reason", text)
+        self.assertIn("**Level:** low (cherry-pick only)", text)
+
     def test_database_references_cover_conventions(self):
         # Catches: the database skill drifting from spec 6.6 / 6.9 (PostgreSQL projects in 0.4.0).
         pg = (SKILLS / "database/references/postgres.md").read_text(encoding="utf-8")

@@ -136,6 +136,33 @@ class ImportPlan(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Task 1: level 'huge' must be low, medium or high", err)
 
+    def test_level_below_risk_needs_a_reason(self):
+        # Catches: a low engineer handed a risky task with no written decision.
+        self.plan.write_text(self.plan.read_text(encoding="utf-8").replace(
+            "**Depends:** none · **Risk:** low\n", "**Depends:** none · **Risk:** high · **Level:** low\n", 1),
+            encoding="utf-8")
+        code, _, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 1)
+        self.assertIn("docs/plans/shop.md: Task 1: Level low is below Risk high: raise it or give the reason,"
+                      " e.g. **Level:** low (cherry-pick only)", err)
+        self.assertEqual(run_cli_json(self.root, "list"), [])        # all or nothing
+
+    def test_level_below_risk_with_reason_imports_low(self):
+        self.plan.write_text(self.plan.read_text(encoding="utf-8").replace(
+            "**Depends:** none · **Risk:** low\n", "**Depends:** none · **Risk:** high · **Level:** low (cherry-pick only)\n", 1),
+            encoding="utf-8")
+        self.assertEqual(run_cli(self.root, "import-plan", str(self.plan))[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["level"], "low")
+
+    def test_level_equal_to_risk_and_no_level_import_as_today(self):
+        self.plan.write_text(self.plan.read_text(encoding="utf-8").replace(
+            "**Depends:** none · **Risk:** low\n", "**Depends:** none · **Risk:** medium · **Level:** medium\n", 1),
+            encoding="utf-8")
+        self.assertEqual(run_cli(self.root, "import-plan", str(self.plan))[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["level"], "medium")
+        self.assertEqual(run_cli(self.root, "import-plan", str(self.plan))[0], 0)   # no Level: as today
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-3")["level"])
+
     def test_import_reads_risk_medium(self):
         # Catches: the parser refusing medium, the value the plan skill now writes for shared-code changes.
         self.plan.write_text(self.plan.read_text(encoding="utf-8").replace(

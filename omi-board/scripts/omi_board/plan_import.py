@@ -19,7 +19,7 @@ _HEADING = re.compile(r"^#{1,3} ")
 _FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):\s*(.*)$")
 _DEPENDS = re.compile(r"\*\*Depends:\*\*\s*([^·]*)")
 _RISK = re.compile(r"\*\*Risk:\*\*\s*(\S+)")
-_LEVEL = re.compile(r"\*\*Level:\*\*\s*(\S+)")
+_LEVEL = re.compile(r"\*\*Level:\*\*\s*(\S+)(\s*\([^)]+\))?")
 _DESIGN = re.compile(r"\*\*Design:\*\*\s*`([^`]+)`")
 _TASK_REF = re.compile(r"Task\s+(\d+)(?:\s*[–-]\s*(?:Task\s+)?(\d+))?")
 _LINE_SUFFIX = re.compile(r":[0-9][0-9,\-–]*$")
@@ -75,7 +75,7 @@ def _depends(text: str) -> list[int]:
 def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "plan") -> dict:
     task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "unaffected": [], "depends": [],
             "risk": None, "level": None, "design": None}
-    seen, in_files, got_depends = set(), False, False
+    seen, in_files, got_depends, reason = set(), False, False, ""
     for line, fenced in _unfenced(lines):
         if fenced:
             in_files = False
@@ -114,8 +114,13 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
             if level not in items.LEVELS:
                 raise BoardError(f"Task {number}: level '{level}' must be low, medium or high")
             task["level"] = level
+            reason = (m.group(2) or "").strip()
         if task["design"] is None and (m := _DESIGN.search(line)):
             task["design"] = m.group(1)
+    if task["level"] and task["risk"] and items.LEVELS.index(task["level"]) < items.RISKS.index(task["risk"]):
+        if not reason:
+            raise BoardError(f"{plan_name}: Task {number}: Level {task['level']} is below Risk {task['risk']}:"
+                             f" raise it or give the reason, e.g. **Level:** {task['level']} (cherry-pick only)")
     return task
 
 
