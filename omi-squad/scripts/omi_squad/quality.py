@@ -152,14 +152,9 @@ def _parse_row(line: str) -> dict | None:
     if result not in RESULTS:
         # F3: anything else (FAILED, Fail ❌, N/A) is not a pass; it is unverified.
         result = "CANNOT_CHECK"
-    accepted = None
+    # F4: accepted is read from the evidence cell only (accept() writes it there).
     evidence = cells[2]
-    for cell in cells[2:]:
-        if cell.startswith("accepted:"):
-            accepted = cell.removeprefix("accepted:").strip()
-            # The accepted reason lives in evidence; keep the cell as evidence too.
-            if cell is not evidence:
-                evidence = cell
+    accepted = evidence.removeprefix("accepted:").strip() if evidence.startswith("accepted:") else None
     return {"id": cells[0], "feature": cells[0].rsplit(".", 1)[0] if "." in cells[0] else cells[0],
             "result": result, "evidence": evidence, "expected_vs_seen": cells[3] if len(cells) > 3 else "",
             "files": cells[4] if len(cells) > 4 else "", "accepted": accepted, "text": ""}
@@ -360,7 +355,11 @@ def run(sq, board, repo: str) -> "object":
     rows = []
     for crit in criteria:
         if crit["id"] in checked:
-            rows.append({**checked[crit["id"]], "text": crit["text"]})
+            # F4: only `quality-control accept` sets accepted; clear whatever the agent wrote.
+            row = {**checked[crit["id"]], "accepted": None, "text": crit["text"]}
+            if row.get("evidence", "").startswith("accepted:"):
+                row["evidence"] = row["evidence"].removeprefix("accepted:").strip()
+            rows.append(row)
         elif crit["id"] in carried_by_id:
             rows.append(carried_by_id[crit["id"]])
         else:

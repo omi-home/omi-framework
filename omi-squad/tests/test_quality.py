@@ -179,6 +179,17 @@ class QualityControlRun(unittest.TestCase):
         with self.assertRaises(SquadError):
             quality.require_accepted(self.sq, "sandbox/api", self.sha)
 
+    def test_agent_written_accepted_does_not_pass(self):
+        # F4: only `quality-control accept` may set accepted; the agent writing it must not open the gate.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | CANNOT_CHECK | accepted: ok |  |  |\n")
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "cannot_check")
+        with self.assertRaises(SquadError):
+            quality.require_accepted(self.sq, "sandbox/api", self.sha)
+
     def test_one_cannot_check_gives_cannot_check(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
