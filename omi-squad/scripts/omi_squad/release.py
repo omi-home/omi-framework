@@ -185,7 +185,7 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
 
     def unit_rows(unit):
         features = folder_features.get(unit["folder"], set())
-        return [r for r in rows if r.get("feature") in features] if features else unclaimed
+        return [r for r in rows if r.get("feature") in features] + unclaimed
 
     ok, suite = full_suite(sq, repo)
     if not ok:

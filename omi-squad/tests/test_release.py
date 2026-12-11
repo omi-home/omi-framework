@@ -393,8 +393,19 @@ class PluginRelease(unittest.TestCase):
         self.assertNotIn(f"{fb}.1", c_notes)
 
     def test_not_verified_unclaimed_rows_in_every_unit(self):
-        # Catches (fix-1 #2): an accepted row whose feature no unit claims (no done task with Files
-        # under a unit folder) silently dropped from every CHANGELOG instead of disclosed.
+        # Catches (fix-1 #2 / fix-2 #2): an accepted row whose feature no unit claims (no done task
+        # with Files under a unit folder) silently dropped from every CHANGELOG -- including when
+        # every changed unit also has a claimed feature of its own.
+        def feature_with(folder, title):
+            key = self.board.call("add", "feature", title, "--repo", "fw")["key"]
+            task = self.board.call("add", "task", title + " task", "--repo", "fw", "--parent", key)["key"]
+            self.board.call("edit", task, "--file", f"modify:{folder}/x.py")
+            self.board.move_status(key, "done")
+            self.board.move_status(task, "done")
+            return key
+
+        fb = feature_with("b", "B feature")
+        fc = feature_with("c", "C feature")
         fos = self.board.call("add", "feature", "Orphan", "--repo", "fw")["key"]
         self.board.move_status(fos, "done")
         key = self.board.call("add", "chore", "Quality control before release of fw",
@@ -402,13 +413,18 @@ class PluginRelease(unittest.TestCase):
         self.board.call("label", key, "quality-control")
         sha = git(hub.hub_path(self.root, "fw"), "rev-parse", "develop")
         write_acceptance(self.root, key, sha, [
+            (f"{fb}.1", "CANNOT_CHECK", "accepted: b reason", "", "", "B works"),
+            (f"{fc}.1", "CANNOT_CHECK", "accepted: c reason", "", "", "C works"),
             (f"{fos}.1", "CANNOT_CHECK", "accepted: no files reason", "", "", "Orphan works"),
         ])
         release.start(self.sq, self.board, "fw")
+        expected = {"b": (fb, fc), "c": (fc, fb)}
         for unit in ("b", "c"):
             notes = (self.host / unit / "CHANGELOG.md").read_text(encoding="utf-8")
             self.assertIn("### Not verified", notes)
-            self.assertIn(f"{fos}.1", notes)
+            self.assertIn(f"{fos}.1", notes)          # unclaimed: in every changed unit
+            self.assertIn(f"{expected[unit][0]}.1", notes)
+            self.assertNotIn(f"{expected[unit][1]}.1", notes)   # claimed by the other unit only
 
     def test_base_is_plugin_json_when_ahead_of_tag(self):
         git(self.host, "tag", "-d", "b-v0.2.0"); git(self.host, "tag", "b-v0.1.2")

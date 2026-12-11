@@ -295,10 +295,9 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
         _stop_gate(sq, key)
         slots.release(sq, slot)
     # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
-    # range, not just the tip commit). Read it before the ff moves develop.
-    before_sha = docker.exec_(sq, name, ["git", "-C", f"/hub/{hub.hub_path(sq.root, repo).name}",
-                                         "rev-parse", f"refs/heads/{sq.base_branch}"],
-                              check=False).stdout.strip()
+    # range, not just the tip commit). Read it on the host hub before the ff moves develop (the gate
+    # container is already stopped above, so no exec_ there).
+    before_sha = hub._git(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}").stdout.strip()
     before_sha = before_sha if len(before_sha) == 40 else None
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
         ok, text, _ = gate(sq, board, key)

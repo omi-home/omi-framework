@@ -69,32 +69,22 @@ def criteria_for(root: Path, feature: dict) -> list[dict]:
             for index, (text, source) in enumerate(entries, 1)]
 
 
-def _merge_sha(root: Path, task: dict) -> str | None:
-    """The task's merge sha from its state; None when it has no recorded squad merge.
+def _merge_sha(root: Path, task: dict) -> tuple[str | None, str | None]:
+    """(merge sha, develop-before-ff sha) from the task's state; (None, None) with no recorded merge.
 
+    `before_sha` is None for merges recorded before pipeline recorded it (then `sha^..sha` is the fallback).
     shortcut: tasks finished outside the squad are not seen, record their merge sha if that becomes common.
     """
     state_path = runs_dir(root, task["key"]) / "state.json"
     if not state_path.is_file():
-        return None
+        return None, None
     try:
         merge = json.loads(state_path.read_text(encoding="utf-8")).get("merge_result", {})
     except (OSError, ValueError):
-        return None
-    return merge.get("detail") if merge.get("kind") == "merged" else None
-
-
-def _before_recorded_sha(root: Path, task: dict) -> str | None:
-    """Develop's sha before the task's ff (`merge_result.before_sha`, recorded by pipeline.merge_one);
-    None for merges recorded before it (then `sha^..sha` is the fallback)."""
-    state_path = runs_dir(root, task["key"]) / "state.json"
-    if not state_path.is_file():
-        return None
-    try:
-        merge = json.loads(state_path.read_text(encoding="utf-8")).get("merge_result", {})
-    except (OSError, ValueError):
-        return None
-    return merge.get("before_sha") if merge.get("kind") == "merged" else None
+        return None, None
+    if merge.get("kind") != "merged":
+        return None, None
+    return merge.get("detail"), merge.get("before_sha")
 
 
 def _before(host: Path, sha: str, tag: str | None) -> bool:
@@ -139,7 +129,7 @@ def features_since(sq, board, repo: str) -> list[dict]:
     for feature in features:
         linked_tasks = [task for task in tasks if task.get("parent") == feature["key"]]
         for task in linked_tasks:
-            sha = _merge_sha(root, task)
+            sha, before_sha = _merge_sha(root, task)
             if not sha:
                 continue
             if units is None:
@@ -148,7 +138,7 @@ def features_since(sq, board, repo: str) -> list[dict]:
                     continue
                 result.append(feature)
                 break
-            touched = _touched_folders(host, sha, units, _before_recorded_sha(root, task))
+            touched = _touched_folders(host, sha, units, before_sha)
             # Released only when every touched unit's tag contains it (a merge shipping both
             # plugins stays listed until both have tagged it); a root-only merge (no folder
             # touched) is released by any unit tag that contains it.

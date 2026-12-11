@@ -62,6 +62,22 @@ class LowRisk(PipelineBase):
         self.assertTrue(transcript_rm)
         self.assertEqual(self.fake.harness_argvs("reviewer"), [])   # low risk: no reviewer
 
+    def test_merge_records_before_sha(self):
+        # Catches (fix-2 #1): develop's sha before the ff read by exec'ing the already-stopped gate
+        # container, so before_sha was always None and quality kept the sha^..sha fallback.
+        before = git(self.fake.hub(), "rev-parse", "develop")
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        result = runs.load_state(self.sq.root, "OMI-2")["merge_result"]
+        self.assertEqual(result["kind"], "merged")
+        self.assertEqual(len(result.get("before_sha", "")), 40)
+        self.assertEqual(result["before_sha"], before)
+        # The read must not go through the stopped gate container's exec_ (the fake docker runs git
+        # regardless of stopped state, so assert the call never happened on that container).
+        gate = docker.container_name(self.sq, "OMI-2", "gate")
+        self.assertFalse(any(slot == gate and argv[:3] == ["git", "-C", f"/hub/{hub.hub_path(self.sq.root, 'sandbox/api').name}"]
+                             for slot, argv in self.fake.calls))
+
     def test_gate_fail_resends_then_passes(self):
         self.fake.verify_plan.write_text("1")
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
