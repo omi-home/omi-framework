@@ -355,12 +355,18 @@ def run(sq, board, repo: str) -> "object":
     if not path.exists():
         return Stop(key, "blocked", "quality control agent wrote no acceptance.md")
     checked = {row["id"]: row for row in parse_report(path)}
+    carried_by_id = {r["id"]: r for r in carried}
     rows = []
     for crit in criteria:
         if crit["id"] in checked:
             rows.append({**checked[crit["id"]], "text": crit["text"]})
-        elif crit["id"] in {r["id"] for r in carried}:
-            rows.append(next(r for r in carried if r["id"] == crit["id"]))
+        elif crit["id"] in carried_by_id:
+            rows.append(carried_by_id[crit["id"]])
+        else:
+            # F2: the agent was asked to check this criterion and did not report it.
+            rows.append({"id": crit["id"], "feature": crit["feature"], "result": "CANNOT_CHECK",
+                         "evidence": "not reported by the quality control agent", "expected_vs_seen": "",
+                         "files": "", "accepted": None, "text": crit["text"]})
     path.write_text(_render_report(sha, rows), encoding="utf-8", newline="\n")
     failed = [r for r in rows if r["result"] == "FAIL"]
     cannot = [r for r in rows if r["result"] == "CANNOT_CHECK" and not r.get("accepted")]

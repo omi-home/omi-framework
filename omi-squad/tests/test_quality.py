@@ -158,6 +158,16 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual([f["path"] for f in bugs[0]["files"]], ["a.go", "shared.go"])
         self.assertEqual(bugs[0]["files"][0]["action"], "create")
 
+    def test_unreported_criterion_is_cannot_check_not_passed(self):
+        # F2: criteria OMI-1.1 and OMI-1.2, agent reports only OMI-1.1 -> not passed.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n")
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "cannot_check")
+        self.assertIn("OMI-1.2", stop.detail)
+        self.assertIn("not reported", stop.detail)
+
     def test_one_cannot_check_gives_cannot_check(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
