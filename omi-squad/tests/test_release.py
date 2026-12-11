@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import PLUGIN, git, make_repo, make_root, run_cli
-from omi_squad import config, docker, hub, release
+from helpers import PLUGIN, git, make_repo, make_root, run_cli, write_acceptance
+from omi_squad import config, docker, hub, quality, release
 from omi_squad.board import Board
 from omi_squad.config import SquadError
 
@@ -76,6 +76,19 @@ class Release(unittest.TestCase):
             return json.dumps({"state": self.pr_state})
         raise AssertionError(args)
 
+    def qc_item(self):
+        key = self.board.call("add", "chore", "Quality control before release of sandbox/api",
+                              "--repo", "sandbox/api", "--level", "high")["key"]
+        self.board.call("label", key, "quality-control")
+        return key
+
+    def accepted(self, rows=None, sha=None):
+        """Create the chore and an accepted report for `sha` (default hub develop)."""
+        key = self.qc_item()
+        sha = sha or git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop")
+        write_acceptance(self.root, key, sha, rows or [("OMI-1.1", "PASS", "ran it", "", "")])
+        return key, sha
+
     def user_merges(self):
         """The user merges the release PR on GitHub: a merge commit of develop into main on origin."""
         scratch = Path(self._tmp.name) / "scratch"
@@ -84,7 +97,44 @@ class Release(unittest.TestCase):
         git(scratch, "merge", "-q", "--no-ff", "-m", "Merge pull request #7", "origin/develop")
         git(scratch, "push", "-q", "origin", "main")
 
+    def test_start_refuses_without_report(self):
+        with self.assertRaises(SquadError) as ctx:
+            release.start(self.sq, self.board, "sandbox/api")
+        self.assertIn("quality-control sandbox/api", str(ctx.exception))
+
+    def test_start_refuses_with_older_sha(self):
+        _, sha = self.accepted()
+        (self.host / "c.go").write_text("package a\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix: c")
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "sandbox/api")),
+                        "develop"], check=True)
+        with self.assertRaises(SquadError) as ctx:
+            release.start(self.sq, self.board, "sandbox/api")
+        self.assertIn("quality-control omi-framework", str(ctx.exception).replace("sandbox/api", "omi-framework"))
+        self.assertIn("quality-control sandbox/api", str(ctx.exception))
+
+    def test_start_refuses_with_unaccepted_cannot_check(self):
+        key, sha = self.accepted([("OMI-1.1", "PASS", "ran it", "", ""),
+                                  ("OMI-1.2", "CANNOT_CHECK", "no browser", "", "")])
+        with self.assertRaises(SquadError) as ctx:
+            release.start(self.sq, self.board, "sandbox/api")
+        self.assertIn("quality-control sandbox/api", str(ctx.exception))
+
+    def test_start_proceeds_when_accepted_and_notes_not_verified(self):
+        key, sha = self.accepted([("OMI-1.1", "PASS", "ran it", "", ""),
+                                  ("OMI-1.2", "CANNOT_CHECK", "accepted: skipped by hand", "", "")])
+        # The criterion text for the notes comes from criteria.md next to the report.
+        folder = self.root / ".omi" / "squad" / "runs" / key
+        (folder / "criteria.md").write_text("- OMI-1.2: Settings list works (from docs/specs/s.md:Acceptance criteria)\n",
+                                             encoding="utf-8")
+        data = release.start(self.sq, self.board, "sandbox/api")
+        self.assertEqual(data, {"version": "v0.1.0", "pr": 7})
+        changelog = (self.host / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("### Not verified", changelog)
+        self.assertIn("- OMI-1.2: Settings list works (skipped by hand)", changelog)
+
     def test_start_and_finish(self):
+        self.accepted()
         data = release.start(self.sq, self.board, "sandbox/api")
         self.assertEqual(data, {"version": "v0.1.0", "pr": 7})
         self.assertEqual(git(self.origin, "log", "-1", "--format=%s", "develop"), "chore(release): v0.1.0")
@@ -123,6 +173,7 @@ class Release(unittest.TestCase):
         self.assertIn("wait", str(ctx.exception))
 
     def test_slots_stopped_when_suite_fails(self):
+        self.accepted()
         self.suite.stop()
         with mock.patch.object(release, "full_suite", return_value=(False, "FAIL")):
             with self.assertRaises(SquadError):
@@ -131,6 +182,7 @@ class Release(unittest.TestCase):
         self.assertEqual(self.removed, ["release"] * 2)   # start (before and after)
 
     def test_slots_stopped_on_error(self):
+        self.accepted()
         with mock.patch.object(release, "run_gh", side_effect=SquadError("boom")):
             with self.assertRaises(SquadError):
                 release.start(self.sq, self.board, "sandbox/api")
@@ -141,6 +193,7 @@ class Release(unittest.TestCase):
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix: pkg")
         subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "sandbox/api")),
                         "develop"], check=True)
+        self.accepted()
         release.start(self.sq, self.board, "sandbox/api")
         self.assertEqual(json.loads((self.host / "package.json").read_text(encoding="utf-8"))["version"], "0.1.0")
 
@@ -150,6 +203,9 @@ class Release(unittest.TestCase):
         (self.host / ".claude-plugin" / "marketplace.json").write_text(json.dumps(market), encoding="utf-8")
         (self.host / ".claude-plugin" / "plugin.json").write_text('{"name": "api"}', encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix: market")
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "sandbox/api")),
+                        "develop"], check=True)
+        self.accepted()
         self.assertEqual(release.start(self.sq, self.board, "sandbox/api"), {"version": "v0.1.0", "pr": 7})
 
     def test_finish_refuses_without_release(self):
@@ -158,12 +214,14 @@ class Release(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "sandbox/api: no release in progress")
 
     def test_nothing_to_release(self):
+        self.accepted()
         git(self.host, "tag", "v0.1.0")
         with self.assertRaises(SquadError) as ctx:
             release.start(self.sq, self.board, "sandbox/api")
         self.assertEqual(str(ctx.exception), "sandbox/api: nothing to release")
 
     def test_suite_fail_stops_before_any_push(self):
+        self.accepted()
         self.suite.stop()
         with mock.patch.object(release, "full_suite", return_value=(False, "go test ./...: FAIL")):
             with self.assertRaises(SquadError) as ctx:
@@ -174,6 +232,7 @@ class Release(unittest.TestCase):
         self.assertNotIn("release", git(self.host, "log", "-1", "--format=%s"))
 
     def test_cli(self):
+        self.accepted()
         code, out, err = run_cli(self.root, "release", "sandbox/api")
         self.assertEqual((code, out.strip()), (0, "sandbox/api v0.1.0: PR #7 open; merge it on GitHub, then "
                                                   "'omi_squad.py release finish sandbox/api'"), err)
@@ -230,7 +289,16 @@ class PluginRelease(unittest.TestCase):
     def version(self, name):
         return json.loads((self.host / name / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
 
+    def accepted(self):
+        key = self.board.call("add", "chore", "Quality control before release of fw",
+                              "--repo", "fw", "--level", "high")["key"]
+        self.board.call("label", key, "quality-control")
+        sha = git(hub.hub_path(self.root, "fw"), "rev-parse", "develop")
+        write_acceptance(self.root, key, sha, [("OMI-1.1", "PASS", "ran it", "", "")])
+        return key
+
     def test_start_and_finish(self):
+        self.accepted()
         data = release.start(self.sq, self.board, "fw")
         self.assertEqual(data, {"units": [{"name": "b", "version": "0.3.0", "tag": "b-v0.3.0"},
                                           {"name": "c", "version": "0.0.1", "tag": "c-v0.0.1"}], "pr": 9})
@@ -261,10 +329,14 @@ class PluginRelease(unittest.TestCase):
 
         (self.host / "a" / "z.py").write_text("z\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix(a): z")
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "fw")), "develop"],
+                       check=True)
+        self.accepted()
         self.assertEqual(release.start(self.sq, self.board, "fw")["units"],
                          [{"name": "a", "version": "0.5.2", "tag": "v0.5.2"}])
 
     def test_nothing_to_release(self):
+        self.accepted()
         git(self.host, "tag", "b-v0.3.0"); git(self.host, "tag", "c-v0.0.1")
         with self.assertRaises(SquadError) as ctx:
             release.start(self.sq, self.board, "fw")
@@ -275,6 +347,9 @@ class PluginRelease(unittest.TestCase):
         git(self.host, "tag", "c-v0.0.1")
         (self.host / "b" / "w.py").write_text("w\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix(b): w")
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "fw")), "develop"],
+                       check=True)
+        self.accepted()
         self.assertEqual(release.start(self.sq, self.board, "fw")["units"],
                          [{"name": "b", "version": "0.2.1", "tag": "b-v0.2.1"}])
 
@@ -283,12 +358,16 @@ class PluginRelease(unittest.TestCase):
         (self.host / ".claude-plugin" / "marketplace.json").write_text(json.dumps(market), encoding="utf-8")
         (self.host / "a" / "z.py").write_text("z\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix(a): z")
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "fw")), "develop"],
+                       check=True)
+        self.accepted()
         self.assertEqual(release.start(self.sq, self.board, "fw")["units"],
                          [{"name": "c", "version": "0.0.1", "tag": "c-v0.0.1"},
                           {"name": "a", "version": "0.5.2", "tag": "v0.5.2"},
                           {"name": "b", "version": "0.3.0", "tag": "b-v0.3.0"}])
 
     def test_cli(self):
+        self.accepted()
         code, out, err = run_cli(self.root, "release", "fw")
         self.assertEqual((code, out.strip()), (0, "fw: b 0.3.0, c 0.0.1: PR #9 open; merge it on GitHub, then "
                                                   "'omi_squad.py release finish fw'"), err)
@@ -309,6 +388,11 @@ class ReleaseGroup(unittest.TestCase):
         from fake_squad import FakeSquad
         self._tmp = tempfile.TemporaryDirectory()
         self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
+        key = self.fake.board.call("add", "chore", "Quality control before release of sandbox/api",
+                                   "--repo", "sandbox/api", "--level", "high")["key"]
+        self.fake.board.call("label", key, "quality-control")
+        write_acceptance(self.fake.sq.root, key, git(self.fake.hub(), "rev-parse", "develop"),
+                         [("OMI-1.1", "PASS", "ran it", "", "")])
 
     def tearDown(self):
         self.fake.__exit__(None, None, None)

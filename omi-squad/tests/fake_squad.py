@@ -170,6 +170,7 @@ class FakeSquad:
         self.docker = FakeHost()
         self.agent = self.agent_writes({"a.go": "package a // done\n"})
         self.reviewer = self.reviewer_writes("No findings.")
+        self.quality_control = self.quality_control_writes(lambda key, sha: "")
         self._stack = ExitStack()
 
     # ---- context ----
@@ -177,7 +178,7 @@ class FakeSquad:
         self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
         for name, value in (("exec_", self.exec_), ("write_file", self.write_file), ("ensure_daemon", lambda: None),
                             ("run", self.docker), ("image_name", lambda sq, *versions, **kwargs: "omi-agent-fake:0"),
-                            ("ensure_image", lambda sq, harness=None, extra=(): self.ups.append(1) or "omi-agent-fake:0"),
+                             ("ensure_image", lambda sq, harness=None, extra=(): self.ups.append(extra) or "omi-agent-fake:0"),
                             ("stop_all", self.stop_all)):
             self._stack.enter_context(mock.patch.object(docker, name, value))
         hub.init(self.sq, self.board, "docs/plans/p.md")
@@ -226,7 +227,12 @@ class FakeSquad:
         cwd = Path(self.host_path(slot, workdir))
         cwd.mkdir(parents=True, exist_ok=True)
         if argv[0] == "claude":
-            agent = self.reviewer if "/opt/omi/reviewer" in argv else self.agent
+            if "/opt/omi/quality-control-engineer" in argv:
+                agent = self.quality_control
+            elif "/opt/omi/reviewer" in argv:
+                agent = self.reviewer
+            else:
+                agent = self.agent
             return subprocess.CompletedProcess(argv, 0, agent(slot, list(argv), cwd), "")
         if argv[0] == "opencode":
             self.agent(slot, list(argv), cwd)   # the scripted agent still writes its files; its stdout is the fixture
@@ -278,8 +284,26 @@ class FakeSquad:
             return result_json(session=session)
         return reviewer
 
+    def quality_control_writes(self, render):
+        """A scripted quality control agent: `render(key, sha)` returns the acceptance.md body rows (or a full
+        document starting with 'develop:'). It reads the hub develop sha itself, like a real agent would, and
+        writes /runs/<key>/acceptance.md. Never edits repo files."""
+        def agent(slot, argv, cwd):
+            key = key_of(argv)
+            sha = git(self.hub(), "rev-parse", "develop")
+            body = render(key, sha)
+            text = body if body.startswith("develop:") else f"develop: {sha}\n\n{body}"
+            folder = self.runs(key)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "acceptance.md").write_text(text.rstrip() + "\n", encoding="utf-8")
+            return result_json(session="qc-1")
+        return agent
+
     def harness_argvs(self, role="engineer"):
         return [argv for _, argv in self.calls if argv[0] == "claude" and f"/opt/omi/{role}" in argv]
+
+    def qc_argvs(self):
+        return self.harness_argvs("quality-control-engineer")
 
     def opencode_argvs(self):
         return [argv for _, argv in self.calls if argv[0] == "opencode"]

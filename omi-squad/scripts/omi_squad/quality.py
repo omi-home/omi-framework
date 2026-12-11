@@ -1,11 +1,19 @@
-"""Build written acceptance criteria for features included in a release."""
+"""Quality control before release: build written acceptance criteria, run the checked agent, gate the release."""
 import re
 import json
 import subprocess
 from pathlib import Path
 
-from . import release
+from . import docker, hub, packet, release, runs
+from .config import SquadError
 from .packet import plan_sections, runs_dir
+from .runs import Outcome
+
+# Stop is pipeline.Stop; imported lazily in run() to avoid a cycle (pipeline imports release imports quality).
+
+ROLE = "quality-control-engineer"
+LABEL = "quality-control"
+RESULTS = ("PASS", "FAIL", "CANNOT_CHECK")
 
 
 def _section(text: str, name: str) -> str:
@@ -111,3 +119,295 @@ def features_since(sq, board, repo: str) -> list[dict]:
 def write_criteria(path: Path, rows: list[dict]) -> None:
     Path(path).write_text("".join(f"- {row['id']}: {row['text']} (from {row['source']})\n" for row in rows),
                           encoding="utf-8", newline="\n")
+
+
+def _git_text(repo: Path, *args: str) -> str | None:
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8")
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _hub_sha(sq, repo: str) -> str:
+    sha = _git_text(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}")
+    if not sha:
+        raise SquadError(f"{repo}: no hub {sq.base_branch}")
+    return sha
+
+
+def _chore_key(board, repo: str) -> str:
+    """Find or create the chore `Quality control before release of <repo>` (label quality-control, level high)."""
+    title = f"Quality control before release of {repo}"
+    for item in board.call("list", "--repo", repo):
+        if item.get("kind") == "chore" and item.get("title") == title:
+            return item["key"]
+    key = board.call("add", "chore", title, "--repo", repo, "--level", "high")["key"]
+    board.call("label", key, LABEL)
+    return key
+
+
+def _parse_row(line: str) -> dict | None:
+    cells = [c.strip().replace("\\|", "|") for c in line.strip().strip("|").split("|")]
+    if len(cells) < 5 or cells[0] == "id" or set(cells[0]) <= {"-", " "}:
+        return None
+    result = cells[1].strip().upper()
+    if result not in RESULTS:
+        result = "CANNOT_CHECK" if result.startswith("CANNOT") else result
+    accepted = None
+    evidence = cells[2]
+    for cell in cells[2:]:
+        if cell.startswith("accepted:"):
+            accepted = cell.removeprefix("accepted:").strip()
+            # The accepted reason lives in evidence; keep the cell as evidence too.
+            if cell is not evidence:
+                evidence = cell
+    return {"id": cells[0], "feature": cells[0].rsplit(".", 1)[0] if "." in cells[0] else cells[0],
+            "result": result, "evidence": evidence, "expected_vs_seen": cells[3] if len(cells) > 3 else "",
+            "files": cells[4] if len(cells) > 4 else "", "accepted": accepted, "text": ""}
+
+
+def parse_report(path: Path) -> list[dict]:
+    """Parse acceptance.md: optional `develop: <sha>` header line, then the table rows."""
+    text = Path(path).read_text(encoding="utf-8")
+    rows = []
+    for line in text.splitlines():
+        if line.strip().startswith("|"):
+            row = _parse_row(line)
+            if row:
+                rows.append(row)
+    return rows
+
+
+def report_sha(path: Path) -> str | None:
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r"^develop:\s*(\S+)", text, re.M)
+    return m.group(1) if m else None
+
+
+def _report_path(sq, board, repo: str) -> tuple[str, Path] | None:
+    """(chore key, acceptance.md) of the newest report; the chore is found by title+repo, newest mtime wins."""
+    best = None
+    for item in board.call("list", "--repo", repo):
+        if item.get("kind") != "chore" or item.get("title") != f"Quality control before release of {repo}":
+            continue
+        path = runs_dir(sq.root, item["key"]) / "acceptance.md"
+        if path.exists() and (best is None or path.stat().st_mtime >= best[1].stat().st_mtime):
+            best = (item["key"], path)
+    return best
+
+
+def _feature_files(board, feature_key: str) -> set[str]:
+    """Repo-relative files of the done tasks under a feature (its task files)."""
+    files = set()
+    for item in board.call("list", "--repo", _repo_of(board, feature_key)):
+        if item.get("parent") == feature_key and item.get("kind") in ("task", "bug", "chore"):
+            for f in item.get("files", []):
+                files.add(f["path"] if isinstance(f, dict) else str(f))
+    return files
+
+
+def _repo_of(board, key: str) -> str:
+    return board.show(key).get("repo") or ""
+
+
+def _touched(hb: Path, old_sha: str, new_sha: str, files: set[str]) -> bool:
+    """True when a commit in old..new touched any of `files` (empty set: touched)."""
+    if not files or old_sha == new_sha:
+        return old_sha != new_sha and not files
+    changed = _git_text(hb, "diff", "--name-only", f"{old_sha}..{new_sha}")
+    if changed is None:
+        return True
+    touched = set(changed.splitlines())
+    return bool(touched & files)
+
+
+def _carried_rows(sq, board, key: str, criteria: list[dict], new_sha: str) -> tuple[list[dict], set[str]]:
+    """PASS rows from the previous report whose feature saw no merge touching its task files since.
+    Returns (carried rows, ids the agent must check)."""
+    prev_path = runs_dir(sq.root, key) / "acceptance.md"
+    if not prev_path.exists():
+        return [], {row["id"] for row in criteria}
+    prev_sha = report_sha(prev_path)
+    if not prev_sha or prev_sha == new_sha:
+        return [], {row["id"] for row in criteria}
+    hb = hub.hub_path(sq.root, board.show(key).get("repo") or "")
+    prev = {row["id"]: row for row in parse_report(prev_path)}
+    feature_files: dict[str, set[str]] = {}
+    carried, check = [], set()
+    for row in criteria:
+        feature = row["id"].rsplit(".", 1)[0]
+        old = prev.get(row["id"])
+        if old and old["result"] == "PASS":
+            if feature not in feature_files:
+                feature_files[feature] = _feature_files(board, feature)
+            if not _touched(hb, prev_sha, new_sha, feature_files[feature]):
+                carried.append({**old, "text": row["text"]})
+                continue
+        check.add(row["id"])
+    return carried, check
+
+
+def _render_report(sha: str, rows: list[dict]) -> str:
+    lines = [f"develop: {sha}", "", "| id | result | evidence | expected vs seen | files |", "|---|---|---|---|---|"]
+    for row in rows:
+        ev = row.get("evidence", "")
+        if row.get("accepted"):
+            ev = f"accepted: {row['accepted']}"
+        cells = [row["id"], row["result"], ev, row.get("expected_vs_seen", ""), row.get("files", "")]
+        lines.append("| " + " | ".join(str(c).replace("|", "\\|") for c in cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def _criterion_texts(sq, key: str) -> dict[str, str]:
+    path = runs_dir(sq.root, key) / "criteria.md"
+    texts = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^-\s+(\S+):\s+(.*?)(?:\s+\(from .*\))?$", line.strip())
+            if m:
+                texts[m.group(1)] = m.group(2)
+    return texts
+
+
+def _with_texts(sq, key: str, rows: list[dict]) -> list[dict]:
+    texts = _criterion_texts(sq, key)
+    return [{**row, "text": texts.get(row["id"], row.get("text", ""))} for row in rows]
+
+
+def _bug_files(board, feature_key: str) -> list[dict] | None:
+    """Files of the plan task owning the feature: its first done task's Files, else None."""
+    repo = _repo_of(board, feature_key)
+    tasks = [i for i in board.call("list", "--repo", repo)
+             if i.get("parent") == feature_key and i.get("kind") in ("task", "bug", "chore") and i.get("files")]
+    if not tasks:
+        return None
+    return tasks[0]["files"]
+
+
+def _create_bug(board, repo: str, row: dict, files: list[dict] | None) -> str | None:
+    feature = row["id"].rsplit(".", 1)[0]
+    title = f"Quality control {row['id']} failed"
+    body = (f"## Observed\n\nCriterion {row['id']} failed: {row.get('expected_vs_seen') or row.get('evidence')}\n\n"
+            f"## Expected\n\n{row.get('text', '')}\n\n## Repro\n\n1. Run the product as criteria.md describes.\n\n"
+            f"## Where\n\n{repo}: {row.get('files', '')}\n")
+    key = board.call("add", "bug", title, "--body", body, "--repo", repo, "--parent", feature)["key"]
+    if files:
+        # Files live in item_files, only import-plan writes them; the body names them so main can plan it.
+        names = ", ".join(f["path"] for f in files)
+        board.call("edit", key, "--body", body + f"\nFiles: {names}\n")
+    return key
+
+
+def _sync_bug_files(db_path: Path, bug_key: str, files: list[dict]) -> None:
+    """Write the bug's Files into item_files (no board CLI sets them outside import-plan)."""
+    import sqlite3
+    conn = sqlite3.connect(str(db_path))
+    try:
+        row = conn.execute("SELECT id FROM items WHERE key=?", (bug_key,)).fetchone()
+        if not row:
+            return
+        conn.execute("DELETE FROM item_files WHERE item_id=?", (row[0],))
+        conn.executemany("INSERT INTO item_files(item_id, path, action) VALUES (?,?,?)",
+                         [(row[0], f["path"], f.get("action", "modify")) for f in files])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def run(sq, board, repo: str) -> "object":
+    from .pipeline import Stop
+    key = _chore_key(board, repo)
+    sha = _hub_sha(sq, repo)
+    features = features_since(sq, board, repo)
+    criteria = [row for feature in features for row in criteria_for(sq.root, feature)]
+    folder = runs_dir(sq.root, key)
+    folder.mkdir(parents=True, exist_ok=True)
+    carried, check_ids = _carried_rows(sq, board, key, criteria, sha)
+    write_criteria(folder / "criteria.md", [r for r in criteria if r["id"] in check_ids] or criteria)
+    docker.ensure_image(sq, extra=("browser",))
+    outcome = runs.agent_run(
+        sq, board, key, kind="rev", role=ROLE, level="high", finish=False,
+        fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e))
+    if outcome is not None and outcome.kind != "ok":
+        return Stop(key, outcome.kind, outcome.detail)
+    # The agent wrote acceptance.md for the ids it checked; merge carried PASS rows back in criteria order.
+    path = folder / "acceptance.md"
+    if not path.exists():
+        return Stop(key, "blocked", "quality control agent wrote no acceptance.md")
+    checked = {row["id"]: row for row in parse_report(path)}
+    rows = []
+    for crit in criteria:
+        if crit["id"] in checked:
+            rows.append({**checked[crit["id"]], "text": crit["text"]})
+        elif crit["id"] in {r["id"] for r in carried}:
+            rows.append(next(r for r in carried if r["id"] == crit["id"]))
+    path.write_text(_render_report(sha, rows), encoding="utf-8", newline="\n")
+    failed = [r for r in rows if r["result"] == "FAIL"]
+    cannot = [r for r in rows if r["result"] == "CANNOT_CHECK" and not r.get("accepted")]
+    if failed:
+        detail_parts = []
+        for row in failed:
+            files = _bug_files(board, row["id"].rsplit(".", 1)[0])
+            # The report's files cell may name the likely file; prefer the plan task's Files when found.
+            if files is None and row.get("files"):
+                files = [{"action": "modify", "path": p.strip()} for p in row["files"].split(",") if p.strip()]
+            bug = _create_bug(board, repo, row, files)
+            if files:
+                _sync_bug_files(sq.root / ".omi" / "board" / "board.db", bug, files)
+                detail_parts.append(f"{row['id']} -> {bug}")
+            else:
+                detail_parts.append(f"{row['id']} needs plan")
+        ids = ", ".join(r["id"] for r in failed)
+        return Stop(key, "failed", f"{ids}: " + "; ".join(detail_parts))
+    if cannot:
+        detail = ", ".join(f"{r['id']}: {r.get('evidence', '')}" for r in cannot)
+        return Stop(key, "cannot_check", detail)
+    return Stop(key, "passed", "passed")
+
+
+def accept(sq, board, repo: str, ids: list[str] | None, reason: str) -> dict:
+    found = _report_path(sq, board, repo)
+    if not found:
+        raise SquadError(f"{repo}: no quality control report to accept")
+    key, path = found
+    rows = parse_report(path)
+    wanted = set(ids) if ids else None
+    accepted = []
+    for row in rows:
+        if row["result"] == "CANNOT_CHECK" and (wanted is None or row["id"] in wanted):
+            row["accepted"] = reason
+            row["evidence"] = f"accepted: {reason}"
+            accepted.append(row["id"])
+    if ids and not accepted:
+        raise SquadError(f"{repo}: no CANNOT_CHECK row for {', '.join(ids)}")
+    sha = report_sha(path) or ""
+    path.write_text(_render_report(sha, rows), encoding="utf-8", newline="\n")
+    return {"repo": repo, "key": key, "sha": sha, "accepted": accepted, "reason": reason, "rows": _with_texts(sq, key, rows)}
+
+
+def require_accepted(sq, repo: str, sha: str) -> list[dict]:
+    """The gate: the newest report matches `sha` and every row is PASS or accepted. Returns its rows (with
+    criterion texts) for the release notes; raises SquadError naming the quality-control command otherwise."""
+    # repo here is the release repo; the chore is found by title. Board is needed to find it: use sq.root board.
+    from .board import Board
+    board = Board(sq.root)
+    found = _report_path(sq, board, repo)
+    def refuse():
+        raise SquadError(f"{repo}: no accepted quality control for develop {sha[:7]}; "
+                         f"run 'omi_squad.py quality-control {repo}'")
+    if not found:
+        refuse()
+    key, path = found
+    if report_sha(path) != sha:
+        refuse()
+    rows = _with_texts(sq, key, parse_report(path))
+    if not rows or any(r["result"] == "FAIL" for r in rows) or \
+            any(r["result"] == "CANNOT_CHECK" and not r.get("accepted") for r in rows):
+        refuse()
+    return rows
+
+
+def not_verified(rows: list[dict]) -> list[str]:
+    """Release-notes lines for accepted rows: `- <id>: <text> (<reason>)`."""
+    return [f"- {r['id']}: {r.get('text', '')} ({r['accepted']})" for r in rows if r.get("accepted")]

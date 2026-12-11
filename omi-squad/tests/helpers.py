@@ -44,6 +44,26 @@ def make_repo(path, files=None):
     return path
 
 
+def write_acceptance(root, key, sha, rows):
+    """Write runs/<key>/acceptance.md for `root`: header `develop: <sha>` plus one table row per
+    (id, result, evidence, expected-vs-seen, files) tuple. Returns the path."""
+    folder = Path(root) / ".omi" / "squad" / "runs" / key
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [f"develop: {sha}", "", "| id | result | evidence | expected vs seen | files |",
+             "|---|---|---|---|---|"]
+    for row in rows:
+        cells = [str(c).replace("|", "\\|") for c in row]
+        lines.append("| " + " | ".join(cells) + " |")
+    path = folder / "acceptance.md"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return path
+
+
+def enable_quality_control(board):
+    """Turn on the seeded quality-control-engineer profile so a run can pick it."""
+    board.call("squad-config", "profile", "edit", "quality-control-engineer", "--enable")
+
+
 def run_cli(root, *args):
     """Run cli.main in-process with --root; return (exit code, stdout, stderr)."""
     from omi_squad import cli

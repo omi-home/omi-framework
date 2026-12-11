@@ -4,7 +4,10 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from helpers import git, make_repo
+from fake_squad import FakeSquad
+from helpers import enable_quality_control, git, make_repo, run_cli, write_acceptance
+from omi_squad import quality
+from omi_squad.config import SquadError
 from omi_squad.quality import criteria_for, features_since, write_criteria
 
 
@@ -90,6 +93,160 @@ class FeaturesSinceTests(unittest.TestCase):
             board = SimpleNamespace(call=lambda *args, **kwargs: features + tasks)
             squad = SimpleNamespace(root=root)
             self.assertEqual(features_since(squad, board, "repo"), [features[1]])
+
+
+PASS_ROWS = "| OMI-1.1 | PASS | ran the CLI, saw the output |  |  |\n| OMI-1.2 | PASS | ran the check |  |  |\n"
+
+
+class QualityControlRun(unittest.TestCase):
+    """quality-control: run the finished feature (OMI-1, plan goals give OMI-1.1/OMI-1.2) through a scripted
+    quality control agent and read acceptance.md back as a Stop."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
+        self.board, self.sq = self.fake.board, self.fake.sq
+        enable_quality_control(self.board)
+        self.sha = git(self.fake.hub(), "rev-parse", "develop")
+        # OMI-1 done via its task OMI-2, merged at hub sha (so features_since qualifies it).
+        runs = self.fake.runs("OMI-2")
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
+        self.board.move_status("OMI-1", "done")
+        self.board.move_status("OMI-2", "done")
+
+    def tearDown(self):
+        self.fake.__exit__(None, None, None)
+        self._tmp.cleanup()
+
+    def qc_item(self):
+        items = [i for i in self.board.call("list") if i["title"] == "Quality control before release of sandbox/api"]
+        self.assertEqual(len(items), 1)
+        return items[0]
+
+    def test_all_pass_gives_passed(self):
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        item = self.qc_item()
+        self.assertEqual((item["kind"], item["level"], "quality-control" in item["labels"]), ("chore", "high", True))
+        self.assertEqual(stop.key, item["key"])
+        self.assertEqual(stop.kind, "passed")
+        self.assertIn("passed", stop.detail)
+        text = (self.fake.runs(item["key"]) / "acceptance.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(f"develop: {self.sha}"))
+        self.assertIn("OMI-1.1", text)
+        self.assertIn("browser", repr(self.fake.ups))
+        self.assertIn(("browser",), self.fake.ups)
+        self.assertEqual(len(self.fake.qc_argvs()), 1)
+        self.assertIn(f"/runs/{item['key']}/criteria.md", " ".join(self.fake.qc_argvs()[0]))
+        criteria = (self.fake.runs(item["key"]) / "criteria.md").read_text(encoding="utf-8")
+        self.assertIn("OMI-1.1", criteria)
+
+    def test_one_fail_gives_failed_and_a_bug_with_files(self):
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "failed")
+        self.assertIn("OMI-1.2", stop.detail)
+        bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
+        self.assertEqual(len(bugs), 1)
+        self.assertEqual(bugs[0]["repo"], "sandbox/api")
+        self.assertIn("OMI-1.2", bugs[0]["title"] + bugs[0].get("body", ""))
+        self.assertEqual([f["path"] for f in bugs[0]["files"]], ["a.go", "shared.go"])
+        self.assertEqual(bugs[0]["files"][0]["action"], "create")
+
+    def test_one_cannot_check_gives_cannot_check(self):
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | CANNOT_CHECK | no browser in this env |  |  |\n")
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "cannot_check")
+        self.assertIn("OMI-1.2", stop.detail)
+        self.assertIn("no browser", stop.detail)
+
+    def test_accept_with_reason_makes_require_accepted_pass(self):
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | evidence2 | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "cannot_check")
+        with self.assertRaises(SquadError):
+            quality.require_accepted(self.sq, "sandbox/api", self.sha)
+        result = quality.accept(self.sq, self.board, "sandbox/api", None, "checked by hand")
+        self.assertEqual(result["accepted"], ["OMI-1.2"])
+        self.assertEqual(result["reason"], "checked by hand")
+        # require_accepted passes now, and the accepted row is readable for the release notes.
+        rows = quality.require_accepted(self.sq, "sandbox/api", self.sha)
+        self.assertEqual([r["id"] for r in rows], ["OMI-1.1", "OMI-1.2"])
+        self.assertEqual(rows[1]["accepted"], "checked by hand")
+        self.assertEqual(rows[1]["result"], "CANNOT_CHECK")
+        text = (self.fake.runs(self.qc_item()["key"]) / "acceptance.md").read_text(encoding="utf-8")
+        self.assertIn("accepted: checked by hand", text)
+
+    def test_rerun_carries_over_untouched_pass_and_rechecks_merged(self):
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+        key = first.key
+        # A later merge touching a.go (OMI-2's file) lands on hub develop.
+        self.fake.push_to_develop({"a.go": "package a // touched\n"})
+        new_sha = git(self.fake.hub(), "rev-parse", "develop")
+        seen = []
+
+        def rerun(key_, sha):
+            seen.append(sha)
+            return ("| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                    "| OMI-1.1 | PASS | rechecked |  |  |\n| OMI-1.2 | PASS | rechecked too |  |  |\n")
+
+        self.fake.quality_control = self.fake.quality_control_writes(rerun)
+        second = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(second.key, key)
+        self.assertEqual(seen, [new_sha])
+        # The merge touched a.go (OMI-2's file), so the whole feature OMI-1 is re-checked:
+        # the agent saw both criteria and reported both.
+        criteria = (self.fake.runs(key) / "criteria.md").read_text(encoding="utf-8")
+        self.assertIn("OMI-1.1", criteria)
+        self.assertIn("OMI-1.2", criteria)
+        text = (self.fake.runs(key) / "acceptance.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(f"develop: {new_sha}"))
+        self.assertIn("rechecked", text)
+        rows = quality.parse_report(self.fake.runs(key) / "acceptance.md")
+        self.assertEqual([r["id"] for r in rows], ["OMI-1.1", "OMI-1.2"])
+        self.assertEqual(second.kind, "passed")
+
+    def test_rerun_carries_over_pass_when_merge_touches_other_feature(self):
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+        # A merge touching a file no OMI-1 task owns: the PASS rows carry over, nothing is re-checked.
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        new_sha = git(self.fake.hub(), "rev-parse", "develop")
+
+        def rerun(key_, sha):
+            return "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+
+        self.fake.quality_control = self.fake.quality_control_writes(rerun)
+        second = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(second.kind, "passed")
+        text = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(f"develop: {new_sha}"))
+        self.assertIn("OMI-1.1", text)
+        self.assertIn("OMI-1.2", text)
+
+    def test_cli_lines(self):
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        code, out, err = run_cli(self.sq.root, "quality-control", "sandbox/api")
+        self.assertEqual(code, 10, err)
+        self.assertIn("passed", out)
+        self.assertIn("quality-control sandbox/api passed", out)
 
 
 if __name__ == "__main__":

@@ -165,6 +165,8 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
             changed.append((unit, subjects, bodies))
     if not changed:
         raise SquadError(f"{repo}: nothing to release")
+    from .quality import not_verified, require_accepted
+    rows = require_accepted(sq, repo, run_git(host, "rev-parse", "HEAD"))
     ok, suite = full_suite(sq, repo)
     if not ok:
         raise SquadError(f"{repo}: full suite failed, nothing released: {'; '.join(suite.splitlines())}")
@@ -172,6 +174,9 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
     for unit, subjects, bodies in changed:
         version = next_version(unit["base"], subjects, bodies).lstrip("v")
         text = changelog(version, subjects, date)
+        extra = not_verified(rows)
+        if extra:
+            text += "\n### Not verified\n\n" + "\n".join(extra) + "\n"
         folder = unit["folder"]
         _prepend(host / folder / "CHANGELOG.md", text)
         _set_version(host / folder / ".claude-plugin" / "plugin.json", version)
@@ -226,11 +231,16 @@ def start(sq: Squad, board: Board, repo: str) -> dict:
     subjects, bodies = _commits(host, last)
     if not subjects:
         raise SquadError(f"{repo}: nothing to release")
+    from .quality import not_verified, require_accepted
+    rows = require_accepted(sq, repo, run_git(host, "rev-parse", "HEAD"))
     ok, suite = full_suite(sq, repo)
     if not ok:
         raise SquadError(f"{repo}: full suite failed, nothing released: {'; '.join(suite.splitlines())}")
     version = next_version(last, subjects, bodies)
     notes = changelog(version, subjects, datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    extra = not_verified(rows)
+    if extra:
+        notes += "\n### Not verified\n\n" + "\n".join(extra) + "\n"
     _prepend(host / "CHANGELOG.md", notes)
     package = host / "package.json"
     if package.exists():

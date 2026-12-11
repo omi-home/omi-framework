@@ -26,9 +26,9 @@ class Skill(unittest.TestCase):
         front, body = _split(SKILL.read_text(encoding="utf-8"))
         self.assertRegex(front, r"(?m)^name: squad$")
         self.assertIn("Use when", front); self.assertIn("Not for:", front); self.assertIn("Từ khoá:", front)
-        self.assertLessEqual(len(body.strip().splitlines()), 80)
+        self.assertLessEqual(len(body.strip().splitlines()), 95)
         known = _commands()
-        for needed in ("init", "next", "run", "fix", "status", "release", "review-plan"):
+        for needed in ("init", "next", "run", "fix", "status", "release", "review-plan", "quality-control"):
             self.assertIn(needed, known)
             self.assertIn(f"<omi-squad> {needed}", body)
         for used in re.findall(r"<omi-squad> ([a-z-]+)", body):
@@ -74,6 +74,17 @@ class Skill(unittest.TestCase):
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         self.assertIn("interrupted merge", body)
         self.assertIn("<omi-squad> merge", body)
+
+    def test_skill_documents_quality_control(self):
+        # Catches: main not told that a failed criterion becomes a bug to run and re-check, a cannot_check
+        # needs the user's acceptance, and release refuses without an accepted report.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("## Quality control", body)
+        for row in ("quality-control <repo> passed", "quality-control <repo> failed", "quality-control <repo> cannot_check"):
+            self.assertIn(row, body)
+        self.assertIn("<omi-squad> release <repo>", body)
+        for text in ("bug", "quality-control accept", "--reason", "Not verified"):
+            self.assertIn(text, body)
 
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):

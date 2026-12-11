@@ -11,7 +11,7 @@ from pathlib import Path
 
 import shutil
 
-from . import config, docker, hub, packet, pipeline, release, runs, workspace
+from . import config, docker, hub, packet, pipeline, quality, release, runs, workspace
 from .board import Board
 from .config import ConfigError, InfraError, SquadError
 
@@ -171,6 +171,25 @@ def _cmd_fix(args, root):
                     message_file=f"/runs/{args.key}/{source.name}")
 
 
+def _cmd_quality_control(args, root):
+    sq, board = config.load(root), Board(root)
+    if args.first == "accept":
+        if not args.repo:
+            raise SquadError("quality-control accept needs the repo path")
+        if not args.reason:
+            raise SquadError("quality-control accept needs --reason TEXT")
+        data = quality.accept(sq, board, args.repo, args.criterion or None, args.reason)
+        accepted = ", ".join(data["accepted"]) or "(none)"
+        return data, f"quality-control {args.repo} accepted: {accepted} ({args.reason})", 0
+    if args.repo or args.rest:
+        raise SquadError("usage: quality-control <repo> | "
+                         "quality-control accept <repo> [--criterion ID ...] --reason TEXT")
+    stop = quality.run(sq, board, args.first)
+    data, _, code = _stops_out([stop])
+    line = f"quality-control {args.first} {stop.kind}" + (f": {stop.detail}" if stop.detail else "")
+    return data, line, code
+
+
 def _cmd_review_plan(args, root):
     data, text, code = _stops_out(pipeline.run_plan_review(config.load(root), Board(root), Path(args.plan).as_posix()))
     return data, text if data else "no findings", code
@@ -268,6 +287,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a task stopped at max_attempts: reset its attempts and resume the engineer")
     command("review-plan", _cmd_review_plan, "one quick review of a finished plan's whole diff (background)") \
         .add_argument("plan")
+    p = command("quality-control", _cmd_quality_control,
+                "quality-control <repo>: check finished features against their criteria (background); "
+                "quality-control accept <repo> [--criterion ID ...] --reason TEXT: accept CANNOT_CHECK rows")
+    p.add_argument("first", metavar="repo|accept"); p.add_argument("repo", nargs="?")
+    p.add_argument("rest", nargs="*")
+    p.add_argument("--criterion", action="append", default=[])
+    p.add_argument("--reason")
     p = command("release", _cmd_release, "release <repo>: version, CHANGELOG, PR develop -> main; "
                                          "release finish <repo>: after the user merged it, tag and sync")
     p.add_argument("first", metavar="repo|finish"); p.add_argument("repo", nargs="?")
