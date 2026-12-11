@@ -46,7 +46,7 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 | `OMI-n findings: runs/OMI-n/review.md` | filter with `review-feedback` |
 | `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
 | `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently; reviewer stalled: `gate OMI-n` to run the review again |
-| `OMI-n scope: <paths>; engineer's reason: ...` | the change is needed → add the path to the task's Files in the plan, `doc approve`, `import-plan`, then `gate OMI-n`; not needed → `fix OMI-n <file>` telling the engineer to undo it |
+| `OMI-n scope: <paths>; engineer's reason: ...` | the change is needed → add the path to the task's Files in the plan, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, then `gate OMI-n`; not needed → `fix OMI-n <file>` telling the engineer to undo it |
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
 | `OMI-n conflict: ...` / `gate_fail: ...` | an item you hand-queued (drained by `merge` or a live `run`): send the text to the engineer with `fix` (it counts as an attempt) |
 | `OMI-n suite_fail: ...` | the plan broke a suite the gates skipped: add a plan task with the failing files, run it, then `review-plan` again |

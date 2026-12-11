@@ -694,6 +694,19 @@ class Exhausted(PipelineBase):
         self.assertEqual(state["attempts"], 2)   # a plain counted fix round, no reset
         self.assertFalse(state.get("retries"))
 
+    def test_retry_line_survives_gate_fail_then_done(self):
+        # Catches: the retry line written before the gate loop, wiped by the next valid report's collect
+        # (which rewrites summary.md wholesale), so a retry whose first gate fails leaves no trace.
+        self._exhausted()
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("develop is fixed now\n", encoding="utf-8")
+        self.fake.verify_plan.write_text("1 0")   # the retry round's first gate fails; the engineer's next passes
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // retried\n"})
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
+                             message_file="/runs/OMI-2/fix-1.md", retry=True)
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        summary = (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8")
+        self.assertEqual(summary.count("retry: attempts reset by main (was 2)"), 1)
+
     def test_retry_infra_error_keeps_trace(self):
         # Catches: a retry round dying with InfraError leaving attempts reset with no trace in summary.md/state.
         attempts, _, _ = self._exhausted()

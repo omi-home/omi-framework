@@ -535,30 +535,27 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
         if state["attempts"] >= sq.max_attempts:
             reset = state["attempts"]
             # Recorded in state (survives summary.md rewrites) at reset time, so even a round that errors out
-            # (InfraError from resume) leaves its trace; the summary line still lands in the finally below.
+            # (InfraError from resume) leaves its trace; the summary line lands once at the end (see _log_retry).
             state["retries"] = [*state.get("retries", []), reset]
             state["attempts"] = 0
             runs.save_state(sq.root, key, state)
             board.move_status(key, "in_progress")
-    try:
-        if start == "review":
-            stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
-        elif start == "fix":
-            # Answering a question is not a failed round; fixing findings is.
-            counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
-            stop = _nudge_no_report(sq, board, key, fix_round(sq, board, key, message_file, count=counted))
-        elif start == "dispatch" and runs.load_state(sq.root, key).get("last_stop") == "max_attempts" \
-                and runs.load_state(sq.root, key)["attempts"] >= sq.max_attempts:
-            attempts = runs.load_state(sq.root, key)["attempts"]
-            stop = _max_attempts(key, attempts, sq.max_attempts)
-        else:
-            stop = _nudge_no_report(sq, board, key,
-                                     _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort)))
-    finally:
-        if reset is not None:
-            with (packet.runs_dir(sq.root, key) / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-                f.write(f"\nretry: attempts reset by main (was {reset})\n")
+    if start == "review":
+        stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
+    elif start == "fix":
+        # Answering a question is not a failed round; fixing findings is.
+        counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
+        stop = _nudge_no_report(sq, board, key, fix_round(sq, board, key, message_file, count=counted))
+    elif start == "dispatch" and runs.load_state(sq.root, key).get("last_stop") == "max_attempts" \
+            and runs.load_state(sq.root, key)["attempts"] >= sq.max_attempts:
+        attempts = runs.load_state(sq.root, key)["attempts"]
+        stop = _max_attempts(key, attempts, sq.max_attempts)
+    else:
+        stop = _nudge_no_report(sq, board, key,
+                                 _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort)))
+
     def done(stop: Stop) -> Stop:
+        _log_retry(sq, key, reset)
         _log_nudge(sq, key, nudges_before)
         return _stop(sq, board, key, stop)
 
@@ -589,6 +586,18 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
             return done(stop)
 
 
+def _log_retry(sq: Squad, key: str, reset: int | None) -> None:
+    """Append the retry line to summary.md when this pipeline reset attempts. Called at every stop return
+    (via `done`), after the last summary.md rewrite of the round, so the line survives a valid report's
+    wholesale rewrite of summary.md; `_safe`'s finally writes it when the round errored out as well."""
+    if reset is None:
+        return
+    folder = packet.runs_dir(sq.root, key)
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+        f.write(f"\nretry: attempts reset by main (was {reset})\n")
+
+
 def _log_nudge(sq: Squad, key: str, nudges_before: int) -> None:
     """Append `report nudge` to summary.md when this pipeline nudged. Called at every stop return, after the
     last summary.md rewrite of the round (a valid report's collect rewrites the file wholesale)."""
@@ -615,6 +624,11 @@ def _free_unstarted(sq: Squad, board: Board, key: str, stop: Stop) -> Stop:
 
 
 def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
+    # A retry round that errors out (InfraError from resume) never reaches `done()`: its reset was recorded in
+    # state at reset time, and this finally writes the summary line from that record when `done()` did not.
+    # The count compare says "this run reset" without a second source; the absence check is the same guard
+    # `_log_nudge`'s count gives: a line `done()` wrote is already in the file.
+    retries_before = len(runs.load_state(sq.root, key).get("retries") or [])
     try:
         stop = pipeline(sq, board, key, **opts)
     except InfraError as exc:
@@ -627,6 +641,14 @@ def _safe(sq: Squad, board: Board, key: str, opts: dict) -> Stop:
         return _free_unstarted(sq, board, key, stop)
     except SquadError as exc:
         return _free_unstarted(sq, board, key, Stop(key, "refused", str(exc)))
+    finally:
+        retries = runs.load_state(sq.root, key).get("retries") or []
+        if len(retries) > retries_before:
+            line = f"retry: attempts reset by main (was {retries[-1]})"
+            summary = packet.runs_dir(sq.root, key) / "summary.md"
+            text = summary.read_text(encoding="utf-8") if summary.exists() else ""
+            if line not in text:
+                _log_retry(sq, key, retries[-1])
     if stop.kind in ("infra", "refused"):
         return _free_unstarted(sq, board, key, stop)
     if stop.kind == "quota":   # every subscription resting: back to ready even mid-pipeline, `run` again later

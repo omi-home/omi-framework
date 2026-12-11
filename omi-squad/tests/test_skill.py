@@ -63,6 +63,7 @@ class Skill(unittest.TestCase):
         self.assertIn("add the path to the task's Files", row)
         self.assertIn("doc approve", row)
         self.assertIn("import-plan", row)
+        self.assertIn("--repo <repo>", row)
         self.assertIn("gate OMI-n", row)
         self.assertIn("undo", row)
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
