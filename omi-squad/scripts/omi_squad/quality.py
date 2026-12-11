@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 from . import docker, hub, packet, release, runs
-from .config import SquadError
+from .config import InfraError, SquadError
 from .packet import plan_sections, runs_dir
 
 # Stop is pipeline.Stop; imported lazily in run() to avoid a cycle (pipeline imports release imports quality).
@@ -344,6 +344,16 @@ def run(sq, board, repo: str) -> "object":
     # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
     # _chore_key/_reports find the chore whatever its stage.
     board.move_stage(key, "review")
+
+    def remove_group() -> None:
+        # hold no group, so pipeline._finish never _cleanups this chore (which would delete
+        # acceptance.md/criteria.md that accept/require_accepted still need); a dead daemon must never
+        # abort the run before acceptance.md is rewritten (F-70), so the InfraError is swallowed here.
+        try:
+            docker.remove_group(sq, key)
+        except InfraError:
+            pass
+
     try:
         # extra=("browser",): the container is created from the browser image, not the base one (F-68).
         outcome = runs.agent_run(
@@ -351,13 +361,12 @@ def run(sq, board, repo: str) -> "object":
             fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or runs.collect(sq, board, key)
     finally:
         board.move_stage(key, "done")
-        # Fix round 3: hold no group, so pipeline._finish never _cleanups this chore (which would
-        # delete acceptance.md/criteria.md that accept/require_accepted still need).
-        docker.remove_group(sq, key)
     if outcome.kind != "ok":
+        remove_group()
         return Stop(key, outcome.kind, outcome.detail)
     # The agent wrote acceptance.md for the ids it checked; merge carried PASS rows back in criteria order.
     if not path.exists():
+        remove_group()
         return Stop(key, "blocked", "quality control agent wrote no acceptance.md")
     checked = {row["id"]: row for row in parse_report(path)}
     carried_by_id = {r["id"]: r for r in carried}
@@ -377,6 +386,7 @@ def run(sq, board, repo: str) -> "object":
                          "evidence": "not reported by the quality control agent", "expected_vs_seen": "",
                          "files": "", "accepted": None, "text": crit["text"]})
     path.write_text(_render_report(sha, rows), encoding="utf-8", newline="\n")
+    remove_group()   # only after the rewrite: a dead daemon cannot leave the agent's raw file trusted
     failed = [r for r in rows if r["result"] == "FAIL"]
     cannot = [r for r in rows if r["result"] == "CANNOT_CHECK" and not r.get("accepted")]
     if failed:
