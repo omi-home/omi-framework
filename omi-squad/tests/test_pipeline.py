@@ -73,15 +73,6 @@ class LowRisk(PipelineBase):
         self.assertTrue(message)
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
 
-    def test_scope_fail_names_file(self):
-        # Catches: a scope failure being sent to the engineer (who is told to undo a possibly needed file)
-        # instead of stopping for main naming the path.
-        self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"})
-        self.fake.verify_plan.write_text("0")
-        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
-        self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
-        self.assertIn("extra.go", stops[0].detail)
-
     def test_scope_stop_then_gate_after_files_extended_merges(self):
         # Catches: a change outside Files costing the engineer a round (or being told to undo a needed file),
         # instead of stopping for main with attempts unchanged; and `gate` not continuing after Files grow.

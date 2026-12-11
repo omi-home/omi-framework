@@ -210,7 +210,7 @@ def _cmd_gate(args, root):
             board.move_status(args.key, item["status"])
 
     try:
-        ok, text = pipeline.gate(sq, board, args.key)
+        ok, text, _ = pipeline.gate(sq, board, args.key)
     except InfraError:
         restore()
         raise
