@@ -45,8 +45,9 @@ Long output stays in your context: redirect it to a file and read the tail.
 
 1. **Re-read the task's text** before starting it; your memory is a summary, the plan has
    the exact values, signatures and test cases.
-2. **Work the steps in order, test first** (TDD below). Every command has an expected
-   result: run it, read it, compare.
+2. **Work the steps in order, test first** (TDD below). Never add a second responsibility
+   to a file; split first if a step needs it. Every command has an expected result:
+   run it, read it, compare.
    - **Matches:** tick the step (`- [x]`) in the same edit cycle as the work.
    - **Code is wrong:** switch to `debug`; never patch the symptom to match the output.
    - **Plan is wrong** (contradicts the spec, mismatched interface, a command that cannot

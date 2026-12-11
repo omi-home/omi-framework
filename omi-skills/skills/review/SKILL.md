@@ -64,7 +64,24 @@ Modes:
    test, not coverage.
 5. **Speed:** big slowdowns are problems. Small wins (work repeated in a hot
    loop) are suggestions; some software counts every millisecond.
-6. **Lean:** code that should not exist or should be smaller.
+6. **Architecture** (fixed check, every change): SOLID and Clean Architecture, rules
+   1-6. Any violation is `risk`, **never nit** — in quick format `risk`, in the full
+   report a Must fix group; it always stops the change.
+   1. Single responsibility: one reason to change per file; a new responsibility is a
+      new file in its layer.
+   2. Dependency rule: `domain` imports only `domain` and pure stdlib; `use_cases`
+      imports `domain` and ports, never `adapters`/`entry` or any I/O module;
+      `adapters` never import `entry`; a feature never imports another feature's
+      `use_cases` or `adapters` (only its `domain`/`ports`, or `shared`).
+   3. No flat feature files: inside a feature, code lives only in `domain/`,
+      `use_cases/`, `adapters/` or `ports.py`.
+   4. Tests mirror modules one to one, at the mirrored path.
+   5. No section dividers (`# ---- name`, `// ===== name`, `#region`).
+   6. Open/closed, Liskov, interface segregation, dependency inversion: a port has
+      only the methods its use cases call; a use case receives its ports, never
+      builds an adapter; a new harness/provider/quota source is a new adapter file,
+      never an `if` chain in a use case.
+7. **Lean:** code that should not exist or should be smaller.
    - delete: dead code, unused options, speculative features
    - reuse: the repo already has this helper (name the path)
    - stdlib / native: the standard library or platform already does it; a
@@ -127,8 +144,9 @@ One line per finding: location, problem, fix. No throat-clearing.
 Format: `L<line>: <severity>: <problem>. <fix>.` — or `<file>:L<line>: ...`
 when the change spans several files. Severity:
 - `🔴 bug` — broken behavior, will cause an incident
-- `🟡 risk` — works but fragile (race, missing null check, swallowed error)
-- `🔵 nit` — a small lean or speed suggestion (section 2, items 5-6); author can ignore
+- `🟡 risk` — works but fragile (race, missing null check, swallowed error); an
+  Architecture violation (section 2, item 6) is always `risk`, never nit
+- `🔵 nit` — a small lean or speed suggestion (section 2, items 5 and 7); author can ignore
 - `❓ q` — a genuine question, not a suggestion
 
 Drop: "I noticed that...", "It seems like...", "You might want to

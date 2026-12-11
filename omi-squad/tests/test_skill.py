@@ -88,6 +88,12 @@ class Skill(unittest.TestCase):
         for text in ("bug", "quality-control accept", "--reason", "Not verified"):
             self.assertIn(text, body)
 
+    def test_reviewer_runs_architecture_check(self):
+        # Catches: the reviewer role template no longer running the review skill's Architecture check.
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Architecture check", reviewer)
+        self.assertIn("risk", reviewer)
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):

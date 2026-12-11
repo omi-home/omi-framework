@@ -62,6 +62,8 @@ Take the first option that fully works:
   layers, interfaces and conventions.
 - The shortest working diff wins, once you know everything it must touch. A
   one-liner that needs decoding is not short.
+- A new responsibility is a new file in its layer, never an addition to a file with
+  another job. One responsibility per file; split first if the step needs it.
 - Comment only the why the code cannot show, in one line.
 - **Bug fix:** before you edit, grep every caller of the function you touch,
   then fix the root cause once in the shared code.

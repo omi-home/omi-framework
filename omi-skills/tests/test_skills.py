@@ -146,6 +146,39 @@ class SkillLint(unittest.TestCase):
         self.assertIn("a lower Level needs a reason", text)
         self.assertIn("**Level:** low (cherry-pick only)", text)
 
+    def test_core_names_solid_clean_architecture(self):
+        # Catches: the always-on conventions losing the one-responsibility rules every session starts with.
+        core = (PLUGIN / "core" / "core.md").read_text(encoding="utf-8")
+        self.assertIn("SOLID and Clean Architecture", core)
+        self.assertIn("domain never does I/O", core)
+
+    def test_backend_names_clean_layers(self):
+        # Catches: the backend skill teaching flat handler/service/repository files again.
+        text = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("use_cases/", text)
+        self.assertIn("ports.py", text)
+
+    def test_review_names_architecture_check(self):
+        # Catches: an architecture violation downgraded to a nit, which never blocks a task.
+        text = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Architecture", text)
+        self.assertIn("never nit", text)
+
+    def test_plan_names_mirrored_test(self):
+        # Catches: a plan creating a module without its mirrored test.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("mirrored test", text)
+
+    def test_lean_execute_audit_carry_single_responsibility(self):
+        # Catches: a skill telling the engineer to grow a file with another job instead of splitting it.
+        lean = (SKILLS / "lean/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("new file in its layer", lean)
+        execute = (SKILLS / "execute/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("second responsibility", execute)
+        audit = (SKILLS / "audit/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("several responsibilities", audit)
+        self.assertIn("plan tasks", audit)
+
     def test_database_references_cover_conventions(self):
         # Catches: the database skill drifting from spec 6.6 / 6.9 (PostgreSQL projects in 0.4.0).
         pg = (SKILLS / "database/references/postgres.md").read_text(encoding="utf-8")

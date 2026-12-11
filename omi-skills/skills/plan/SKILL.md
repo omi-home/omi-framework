@@ -25,9 +25,11 @@ subsystem, each producing working, testable software on its own. Suggest the spl
 ## Files first
 
 Before tasks, list each file to create or modify and its one responsibility; this locks
-the decomposition. Small focused files, split by feature, not by layer; files that change
-together live together. In an existing codebase follow its patterns; a split of a file
-you touch that has grown unwieldy is fine.
+the decomposition. Small focused files, split by feature outside, layers inside
+(`domain/`, `use_cases/`, `ports.py`, `adapters/`); one responsibility per file. Every
+created path names its layer folder; each created module has its mirrored test as
+`Create:`. In an existing codebase follow its patterns; a split of a file you touch
+that has grown unwieldy is fine.
 
 For each file a task modifies, list every test that uses it (imports the module) as `Test:` in
 that task. A test you judge unaffected by the change goes on the task's Unaffected line instead,
