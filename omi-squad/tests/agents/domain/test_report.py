@@ -1,7 +1,11 @@
 """Report parsing of an engineer run (agents/domain/report)."""
+import sys
+from pathlib import Path
+
+if str(Path(__file__).resolve().parents[3] / "scripts") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 import tempfile
 import unittest
-from pathlib import Path
 
 from omi_squad.agents.domain import report
 

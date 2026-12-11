@@ -1,4 +1,9 @@
 """Packet text rules (agents/domain/packet_text): plan sections, design features, finding lines."""
+import sys
+from pathlib import Path
+
+if str(Path(__file__).resolve().parents[3] / "scripts") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 import unittest
 from pathlib import Path, PurePosixPath
 
