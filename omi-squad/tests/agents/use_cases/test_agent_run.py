@@ -1,4 +1,4 @@
-"""dispatch, resume and collect against the fake Docker: real git jobs, scripted agent, real board."""
+"""The agent run, dispatch, resume and collect against the fake Docker: real git jobs, scripted agent, real board."""
 import contextlib
 import json
 import tempfile
@@ -10,9 +10,15 @@ from unittest import mock
 from fake_squad import FakeSquad, add_account
 from helpers import STREAM_LIMIT
 from helpers import git
+from omi_squad.agents.domain.report import Outcome
+from omi_squad.agents.use_cases.agent_run import AGENT_RUN_SECONDS
+from omi_squad.agents.use_cases.collect import collect
+from omi_squad.agents.use_cases.dispatch import dispatch, last_run, resume
+from omi_squad.agents.use_cases import agent_run as agent_run_module
+from omi_squad.entry import wiring
 from omi_squad.shared.adapters.harness import claudecode
 from omi_squad.shared.adapters.harness import registry as harness
-from omi_squad import pipeline, runs
+from omi_squad import pipeline
 from omi_squad.shared.adapters.container_jobs import ContainerJobs
 from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.adapters import settings_file
@@ -21,34 +27,6 @@ from omi_squad.shared.adapters.docker.containers import DockerContainers
 from omi_squad.shared.domain.errors import InfraError, SquadError
 REAL_EXEC = DockerContainers.exec_   # captured before FakeSquad patches DockerContainers.exec_
 REAL_RUN = docker_cli.run     # likewise: FakeSquad replaces cli.run per test
-
-
-class Report(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.path = Path(self._tmp.name) / "report.md"
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    def test_report_parsing(self):
-        cases = {
-            "done": ("Status: DONE\nRulings: Ruling: used a map — simpler — none\nRuling: skip F-3 too wide\n",
-                     {"status": "DONE", "rulings": ["Ruling: used a map — simpler — none", "Ruling: skip F-3 too wide"],
-                      "skips": ["F-3"], "question": ""}),
-            "decision": ("Status: NEEDS_DECISION\nRulings: none\nQuestion: which table? I suggest orders.\n",
-                         {"status": "NEEDS_DECISION", "rulings": [], "skips": [],
-                          "question": "which table? I suggest orders."}),
-            "empty": ("", {"status": None, "rulings": [], "skips": [], "question": ""}),
-            "bad status": ("Status: FINISHED\n", {"status": None, "rulings": [], "skips": [], "question": ""}),
-        }
-        for name, (text, expected) in cases.items():
-            with self.subTest(name):
-                self.path.write_text(text, encoding="utf-8")
-                self.assertEqual(runs.read_report(self.path), expected)
-        self.path.unlink()
-        self.assertIsNone(runs.read_report(self.path)["status"])
-
 
 class Runs(unittest.TestCase):
     def setUp(self):
@@ -76,11 +54,11 @@ class Runs(unittest.TestCase):
         return [env for argv, env in self.envs if argv[0] == "claude"][-1]
 
     def dispatch(self, key="OMI-2"):
-        return runs.dispatch(self.sq, self.board, key, "engineer", None, None)
+        return dispatch(wiring.agents_ports(self.sq, self.board), self.sq, key, "engineer", None, None)
 
     def test_dispatch_happy_path(self):
         outcome = self.dispatch()
-        self.assertEqual(outcome, runs.Outcome("ok", ""))
+        self.assertEqual(outcome, Outcome("ok", ""))
         item = self.board.show("OMI-2")
         self.assertEqual((item["stage"], item["assignee"]), ("running", "engineer"))
         runs_list = self.board.call("agent-run", "list", "OMI-2")
@@ -104,7 +82,7 @@ class Runs(unittest.TestCase):
 
     def test_agent_step_runs_in_profile_container(self):
         # Catches: a step run in a slot container, left running, or recorded under a seat number.
-        runs.dispatch(self.sq, self.board, "OMI-2", "engineer", "claude-sonnet-5-5", None)
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer", "claude-sonnet-5-5", None)
         name = self.fake.cname("omi-2-ws-engineer-sonnet-5-5-medium")
         self.assertEqual({slot for slot, argv in self.fake.calls if argv[0] == "claude"}, {name})
         self.assertEqual(self.fake.docker.named("stop"), [["docker", "stop", name]])
@@ -113,7 +91,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.board.show("OMI-2")["assignee"], "engineer")
 
     def test_overrides_model_and_effort(self):
-        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", "haiku", "low")
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-deep", "haiku", "low")
         argv = self.fake.harness_argvs()[0]
         self.assertEqual(argv[argv.index("--model") + 1], "haiku")
         self.assertEqual(argv[argv.index("--effort") + 1], "low")
@@ -131,12 +109,12 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.board.show("OMI-2")["stage"], "ready")
         self.assertEqual(self.fake.harness_argvs(), [])
         self.board.call("doc", "approve", "docs/design/users")
-        self.assertEqual(self.dispatch("OMI-2"), runs.Outcome("ok", ""))
+        self.assertEqual(self.dispatch("OMI-2"), Outcome("ok", ""))
         self.assertTrue((self.fake.runs("OMI-2") / "context" / "design" / "users" / "list.html").exists())
 
     def test_dispatch_checks_design_once(self):
         # Catches: a UI dispatch running the design check (doc sync + doc show) twice.
-        with mock.patch.object(runs.packet, "check_design") as check:
+        with mock.patch.object(__import__("omi_squad.agents.use_cases.dispatch", fromlist=["build_packet"]).build_packet, "check_design") as check:
             self.dispatch("OMI-2")
         self.assertEqual(check.call_count, 1)
 
@@ -156,7 +134,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(outcome.kind, "infra")
         self.assertIn("no JSON", outcome.detail)
         self.assertTrue(list(self.fake.runs("OMI-2").glob("run-*.json")))
-        self.assertEqual(runs.collect(self.sq, self.board, "OMI-2").kind, "infra")
+        self.assertEqual(collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2").kind, "infra")
         self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
 
     def harness_stderr(self, stderr):
@@ -182,7 +160,7 @@ class Runs(unittest.TestCase):
         run_file = json.loads(next(self.fake.runs("OMI-2").glob("run-*.json")).read_text(encoding="utf-8"))
         self.assertEqual(len(run_file["stderr"]), 2000)
         self.assertTrue(run_file["stderr"].endswith("Invalid API key"))
-        self.assertIn("Invalid API key", runs.collect(self.sq, self.board, "OMI-2").detail)
+        self.assertIn("Invalid API key", collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2").detail)
 
     def test_stderr_on_the_stop_line_is_one_line(self):
         # Catches: a multi-line stderr breaking the one-line-per-stop output main reads.
@@ -201,7 +179,7 @@ class Runs(unittest.TestCase):
         works = self.fake.agent_writes({"b.go": "package a\n"}, session="s-2")
         self.fake.agent = lambda slot, argv, cwd: "" if "--resume" in argv else works(slot, argv, cwd)
         self.harness_stderr(lambda argv: "No conversation found with session ID: s-1" if "--resume" in argv else "")
-        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         fresh = self.fake.harness_argvs()[-1]
         self.assertNotIn("--resume", fresh)
@@ -215,7 +193,7 @@ class Runs(unittest.TestCase):
         self.dispatch()
         self.fake.agent = lambda slot, argv, cwd: ""
         self.harness_stderr("No conversation found with session ID: s-1")
-        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(outcome.kind, "infra")
         self.assertEqual(len(self.fake.harness_argvs()), 3)   # dispatch, resume, one fresh run
 
@@ -226,7 +204,7 @@ class Runs(unittest.TestCase):
         state["engineer_session"] = None
         RunState(self.sq).save("OMI-2", state)
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="s-2")
-        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         self.assertNotIn("--resume", self.fake.harness_argvs()[-1])
 
@@ -234,13 +212,13 @@ class Runs(unittest.TestCase):
         # Catches: collect moving the item to blocked before the pipeline gets its one nudge to write the report.
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status=None)
         outcome = self.dispatch()
-        self.assertEqual(outcome, runs.Outcome("no_report", "engineer wrote no valid report.md"))
+        self.assertEqual(outcome, Outcome("no_report", "engineer wrote no valid report.md"))
         self.assertNotEqual(self.board.show("OMI-2")["status"], "blocked")
 
     def test_needs_decision(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
         outcome = self.dispatch()
-        self.assertEqual(outcome, runs.Outcome("needs_decision", "which table?"))
+        self.assertEqual(outcome, Outcome("needs_decision", "which table?"))
         self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
 
     def test_skip_releases_finding(self):
@@ -255,7 +233,7 @@ class Runs(unittest.TestCase):
         message = self.fake.runs("OMI-2") / "fix-1.md"
         message.write_text("rename x\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
-        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         argv = self.fake.harness_argvs()[-1]
         self.assertIn("--resume", argv)
@@ -269,7 +247,7 @@ class Runs(unittest.TestCase):
         # Catches: a resumed round carrying the previous round's effort (or the CLI default) instead of the
         # picked profile's, in the resume argv or in the files written before the run. `engineer-deep` is high;
         # the recorded argv is the real adapter's.
-        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", None, None)
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-deep", None, None)
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
         seen = {}
         real_resume, real_files = claudecode.resume_cmd, claudecode.files_for
@@ -284,7 +262,7 @@ class Runs(unittest.TestCase):
 
         with mock.patch.object(claudecode, "resume_cmd", resume_cmd), \
                 mock.patch.object(claudecode, "files_for", files_for):
-            outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+            outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         self.assertEqual(seen["resume"], ("high",))
         self.assertEqual(seen["files"], ("high",))
@@ -297,7 +275,7 @@ class Runs(unittest.TestCase):
         # Catches: an old DONE report read again after a resume that wrote none.
         self.dispatch()
         self.fake.agent = self.fake.agent_writes({}, status=None)
-        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(outcome.kind, "no_report")
 
     def test_cli_collect_exit_codes(self):
@@ -324,7 +302,7 @@ class Runs(unittest.TestCase):
 
     def test_collect_idempotent(self):
         self.dispatch()
-        self.assertEqual(runs.collect(self.sq, self.board, "OMI-2").kind, "ok")
+        self.assertEqual(collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2").kind, "ok")
         self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
         state = json.loads((self.fake.runs("OMI-2") / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(len(state["recorded"]), 1)
@@ -357,7 +335,7 @@ class Runs(unittest.TestCase):
         self.dispatch()
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.board.call("squad-config", "account", "rest", "A", "--until", "2999-01-01T00:00:00Z", "--error", "limit")
-        runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual([r["account"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["A", "B"])
         self.assertEqual(self.harness_env(), {"CLAUDE_CODE_OAUTH_TOKEN": "tok-B"})
 
@@ -368,7 +346,7 @@ class Runs(unittest.TestCase):
         self.board.call("squad-config", "profile", "add", "engineer-ds", "--role", "engineer", "--model",
                         "deepseek-chat", "--effort", "medium", "--account", "ds")
         self.sq = settings_file.load(self.sq.root)
-        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-ds", None, None)
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-ds", None, None)
         env = self.harness_env()
         self.assertEqual(env["ANTHROPIC_BASE_URL"], "https://api.deepseek.com/anthropic")
         self.assertEqual((env["ANTHROPIC_AUTH_TOKEN"], env["CLAUDE_CODE_OAUTH_TOKEN"]), ("sk-ds", ""))
@@ -392,8 +370,8 @@ class Runs(unittest.TestCase):
     def test_run_finished_in_same_row(self):
         self.dispatch()
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
-        runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
-        runs.collect(self.sq, self.board, "OMI-2")
+        resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
+        collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2")
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual(len(rows), 2)
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055), ("ok", 0.055)])
@@ -405,7 +383,7 @@ class Runs(unittest.TestCase):
                 "slot": "eng-1", "role": "engineer"}
         from fake_squad import result_json
         (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
-        runs.collect(self.sq, self.board, "OMI-2")
+        collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2")
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
 
@@ -428,17 +406,17 @@ class Runs(unittest.TestCase):
     def test_resume_not_across_harnesses(self):
         # Catches: a fix round on another harness resuming with the last harness's session id.
         self.dispatch()
-        self.assertEqual(runs.last_run(self.sq, "OMI-2", "engineer")["harness"], "claudecode")
+        self.assertEqual(last_run(self.sq, "OMI-2", "engineer")["harness"], "claudecode")
         other = self.other_harness()
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="o-1")
-        outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         argv = self.fake.harness_argvs()[-1]
         self.assertIn("--other", argv)
         self.assertNotIn("--resume", argv)
         self.assertIn("/runs/OMI-2/fix-1.md", " ".join(argv))
         other.resume_cmd.assert_not_called()
-        self.assertEqual(runs.last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
+        self.assertEqual(last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
 
     def test_engineer_on_opencode(self):
         # Catches: an OpenCode pick run with Claude Code's argv, stdin, env or files.
@@ -449,7 +427,7 @@ class Runs(unittest.TestCase):
         self.sq = settings_file.load(self.sq.root)
         written = []
         with mock.patch.object(DockerContainers, "write_file", lambda _c, name, path, text: written.append(path)):
-            outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer-oc", None, None)
+            outcome = dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-oc", None, None)
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         argv, env = [(a, e) for a, e in self.envs if a[0] == "opencode"][-1]
         self.assertNotIn("-i", argv)
@@ -471,12 +449,12 @@ class Runs(unittest.TestCase):
             names.append(display)
             return real(_c, owner, display, **kwargs)
         with mock.patch.object(DockerContainers, "ensure", ensure):
-            self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", "engineer-x", None, None).kind, "ok")
+            self.assertEqual(dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-x", None, None).kind, "ok")
             self.board.call("squad-config", "profile", "remove", "engineer-x")
             self.board.call("squad-config", "profile", "add", "engineer-x", "--role", "engineer", "--model", "m1",
                             "--effort", "medium", "--account", "gw", "--harness", "opencode")
             self.sq = settings_file.load(self.sq.root)
-            self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", "engineer-x", None, None).kind, "ok")
+            self.assertEqual(dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-x", None, None).kind, "ok")
         self.assertEqual(len(names), 2)
         self.assertNotEqual(names[0], names[1])
         self.assertEqual(names[1], "engineer-x-m1-medium-opencode")
@@ -489,11 +467,11 @@ class Runs(unittest.TestCase):
         meta = {"profile": "engineer", "model": "sonnet", "effort": "medium", "slot": "engineer", "role": "engineer"}
         from fake_squad import result_json
         (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
-        runs.collect(self.sq, self.board, "OMI-2")
+        collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2")
         self.assertEqual(RunState(self.sq).load("OMI-2")["engineer_session"], "s-1")
         other = self.other_harness()
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="o-1")
-        self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "ok")
+        self.assertEqual(resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "ok")
         self.assertNotIn("--resume", self.fake.harness_argvs()[-1])
         self.assertIn("--other", self.fake.harness_argvs()[-1])
         other.resume_cmd.assert_not_called()
@@ -507,12 +485,12 @@ class Runs(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             self.other_harness(stack)
             self.fake.agent = lambda slot, argv, cwd: ""   # fails before any session exists
-            self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "infra")
-        self.assertEqual(runs.last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
+            self.assertEqual(resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "infra")
+        self.assertEqual(last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
         state = RunState(self.sq).load("OMI-2")
         self.assertEqual((state["engineer_session"], state["engineer_session_harness"]), ("s-1", "claudecode"))
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
-        self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-2.md").kind, "ok")
+        self.assertEqual(resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-2.md").kind, "ok")
         self.assertIn("--resume", self.fake.harness_argvs()[-1])   # the Claude Code session goes on
         with mock.patch.object(DockerContainers, "on_home") as on_home:
             pipeline._cleanup(self.sq, self.board, "OMI-2")
@@ -527,7 +505,7 @@ class Runs(unittest.TestCase):
         from fake_squad import result_json
         (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
         with mock.patch.object(claudecode, "parse_result", wraps=claudecode.parse_result) as parse:
-            runs.collect(self.sq, self.board, "OMI-2")
+            collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2")
         parse.assert_called()
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
@@ -584,12 +562,12 @@ class Runs(unittest.TestCase):
                 return self.fake.docker(argv, input=kwargs.get("input"), check=kwargs.get("check", True),
                                         timeout=kwargs.get("timeout"), env=kwargs.get("env"))
             return real_subprocess_run(argv, **kwargs)
-        self.assertEqual(runs.AGENT_RUN_SECONDS, 60 * 60)
+        self.assertEqual(AGENT_RUN_SECONDS, 60 * 60)
         with mock.patch.object(DockerContainers, "exec_", harness_exec), \
                 mock.patch.object(docker_cli, "run", REAL_RUN), \
                 mock.patch.object(docker_cli.subprocess, "run", subprocess_run):
             outcome = self.dispatch()
-        self.assertEqual(seen, [runs.AGENT_RUN_SECONDS])
+        self.assertEqual(seen, [AGENT_RUN_SECONDS])
         self.assertEqual(outcome.kind, "stalled")
         self.assertIn("engineer run passed 60 min with no result; see /runs/OMI-2", outcome.detail)
         name = self.fake.cname("omi-2-ws-engineer-sonnet-medium")
@@ -641,7 +619,7 @@ class Levels(unittest.TestCase):
         # Catches: a low task dispatched on the medium default profile, or the run not naming the profile it used.
         self.profile("engineer-low", "low", model="haiku")
         self.board.call("edit", "OMI-2", "--level", "low")
-        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        self.assertEqual(dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None).kind, "ok")
         self.assertEqual(self.model(self.fake.harness_argvs()[0]), "haiku")
         self.assertEqual(self.rows(), [("engineer-low", "A")])
         meta = json.loads((self.fake.runs("OMI-2") / "run-1.json").read_text(encoding="utf-8"))["meta"]
@@ -651,7 +629,7 @@ class Levels(unittest.TestCase):
         # Catches: `run --profile P` ignored for a task whose level picks another profile.
         self.profile("engineer-low", "low", model="haiku")
         self.board.call("edit", "OMI-2", "--level", "low")
-        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", None, None)
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-deep", None, None)
         self.assertEqual(self.model(self.fake.harness_argvs()[0]), "opus")
         self.assertEqual(self.rows(), [("engineer-deep", "A")])
 
@@ -661,8 +639,8 @@ class Levels(unittest.TestCase):
         self.profile("engineer-low", "low", model="haiku", account="B")
         self.board.call("squad-config", "account", "edit", "B", "--disable")
         self.board.call("edit", "OMI-2", "--level", "low")
-        outcome = runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
-        self.assertEqual(outcome, runs.Outcome("quota", "no engineer profile of level low can run; "
+        outcome = dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None)
+        self.assertEqual(outcome, Outcome("quota", "no engineer profile of level low can run; "
                                                         "engineer-low: account off"))
         self.assertEqual(self.rows(), [])
 
@@ -672,10 +650,10 @@ class Levels(unittest.TestCase):
         self.profile("engineer-b", "medium", account="B")
         self.board.call("squad-config", "profile", "move", "engineer-b", "1")
         self.board.call("edit", "OMI-2", "--level", "medium")
-        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        self.assertEqual(dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None).kind, "ok")
         self.board.call("squad-config", "account", "edit", "B", "--disable")
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
-        self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "ok")
+        self.assertEqual(resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "ok")
         self.assertEqual(self.rows(), [("engineer-b", "B"), ("engineer", "A")])
         self.assertIn("--resume", self.fake.harness_argvs()[-1])   # same model: the session goes on
 
@@ -683,15 +661,15 @@ class Levels(unittest.TestCase):
         # Catches: a fix round moving to the first profile of the level while the task's own one can run.
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.profile("engineer-b", "medium", account="B")
-        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-b", None, None)
-        runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-b", None, None)
+        resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(self.rows(), [("engineer-b", "B"), ("engineer-b", "B")])
 
     def test_finish_carries_the_skills_used(self):
         # Catches: the skills a run used never reaching its agent_runs row.
         self.fake.agent = self.fake.agent_writes({"a.go": "package a // x\n"},
                                                  skills=["omi-skills:execute", "omi-skills:debug"])
-        runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None)
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual(rows[0]["skills"], {"omi-skills:execute": 1, "omi-skills:debug": 1})
 
@@ -704,14 +682,14 @@ class Levels(unittest.TestCase):
             seen.append([r["outcome"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]])
             return real(*args, **kwargs)
         with mock.patch.object(DockerContainers, "ensure", ensure):
-            runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+            dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None)
         self.assertEqual(seen[0], ["running"])
 
     def test_failed_container_start_closes_the_row(self):
         # Catches: a failed docker.ensure leaving the run row "running" for good.
         with mock.patch.object(DockerContainers, "ensure", side_effect=InfraError("docker run: boom")):
             with self.assertRaises(InfraError):
-                runs.dispatch(self.sq, self.board, "OMI-2", None, None, None)
+                dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None)
         self.assertEqual([r["outcome"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["error"])
 
 
@@ -816,7 +794,7 @@ class UsageLimit(unittest.TestCase):
                         "--effort", "medium", "--account", "A")
         self.sq = settings_file.load(self.sq.root)
         self.limited_on("tok-A")
-        outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer-a", None, None)
+        outcome = dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-a", None, None)
         self.assertEqual(outcome.kind, "quota")
         self.assertTrue(outcome.detail.startswith("A resting until "), outcome.detail)
         self.assertEqual([r["account"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]], ["A"])
@@ -840,7 +818,7 @@ class UsageLimit(unittest.TestCase):
                             "--effort", "low", "--level", "low", "--account", account)
         self.board.call("edit", "OMI-2", "--level", "low")
         self.limited_on("tok-B")
-        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        self.assertEqual(dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None).kind, "ok")
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["profile"], r["account"], r["outcome"]) for r in rows],
                          [("low-b", "B", "usage_limit"), ("low-a", "A", "ok")])
@@ -864,7 +842,7 @@ class UsageLimit(unittest.TestCase):
                             "--effort", "medium", "--level", "low", "--account", account)
         self.board.call("edit", "OMI-2", "--level", "low")
         self.limited_on("tok-A")
-        self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", None, None, None).kind, "ok")
+        self.assertEqual(dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None).kind, "ok")
         first, second = (self.fake.cname("omi-2-ws-engineer-a-sonnet-medium"),
                          self.fake.cname("omi-2-ws-engineer-alt-kimi-k2-medium"))
         self.assertEqual(self.harness_containers(), [first, second])
@@ -879,7 +857,7 @@ class UsageLimit(unittest.TestCase):
         # Catches: a new container (and a lost workspace) for the same profile on another account.
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.limited_on("tok-A")
-        outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer", "claude-sonnet-5-5", None)
+        outcome = dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer", "claude-sonnet-5-5", None)
         self.assertEqual(outcome.kind, "ok")
         name = self.fake.cname("omi-2-ws-engineer-sonnet-5-5-medium")
         self.assertEqual(self.harness_containers(), [name, name])
@@ -901,7 +879,7 @@ class UsageLimit(unittest.TestCase):
             LIMITED if self.harness_env()["CLAUDE_CODE_OAUTH_TOKEN"] == "tok-A" else reviews(slot, argv, cwd))
         start = len(self.fake.calls)
         with mock.patch.object(claudecode, "RESUME_ACROSS_ACCOUNTS", True):
-            outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/review-request.md", role="reviewer")
+            outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/review-request.md", role="reviewer")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
         second = self.fake.cname("omi-2-ws-reviewer-b-sonnet-medium")
         calls = [argv for slot, argv in self.fake.calls[start:] if slot == second]
@@ -910,38 +888,6 @@ class UsageLimit(unittest.TestCase):
         self.assertEqual(len(harness), 1)
         self.assertIn("--resume", calls[harness[0]])   # the limited session goes on
         self.assertTrue(prepare and prepare[0] < harness[0], calls)
-
-    def test_reset_time_is_local_and_ahead(self):
-        from datetime import datetime, timedelta, timezone
-        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))
-        self.assertEqual(runs.reset_stamp("3:45pm", now), "2026-12-08T14:45:00Z")   # 15:45 local passed: tomorrow
-        self.assertEqual(runs.reset_stamp("6pm", now), "2026-12-07T17:00:00Z")
-        self.assertEqual(runs.reset_stamp("17:30", now), "2026-12-07T16:30:00Z")
-        self.assertEqual(runs.reset_stamp("7pm (UTC)", now), "2026-12-07T19:00:00Z")
-        self.assertEqual(runs.reset_stamp(None, now), "2026-12-07T16:00:00Z")      # none: +1 h
-        self.assertEqual(runs.reset_stamp("soon", now), "2026-12-07T16:00:00Z")
-
-    def test_reset_with_weekday_is_that_weekday(self):
-        # Catches: a weekly limit ("resets Mon 12:00am") resting the account only until the next midnight.
-        from datetime import datetime, timedelta, timezone
-        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))   # Monday
-        self.assertEqual(runs.reset_stamp("Thu 12:00am", now), "2026-12-09T23:00:00Z")   # Thursday 00:00 local
-        self.assertEqual(runs.reset_stamp("Wed 9am (UTC)", now), "2026-12-09T09:00:00Z")
-        self.assertEqual(runs.reset_stamp("Mon 12:00am", now), "2026-12-13T23:00:00Z")   # today's passed: next Monday
-        self.assertEqual(runs.reset_stamp("Monday 6pm", now), "2026-12-07T17:00:00Z")    # today, still ahead
-
-    def test_reset_zone_name_is_not_a_weekday(self):
-        # Catches: "Monaco" or "Montreal" in the zone read as Monday, resting the account a week instead of a day.
-        from datetime import datetime, timedelta, timezone
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-        try:
-            ZoneInfo("America/Montreal")
-        except ZoneInfoNotFoundError:
-            self.skipTest("no zone data on this host (install tzdata); reset_stamp falls back to local time")
-        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))   # Monday
-        self.assertEqual(runs.reset_stamp("3pm (Europe/Monaco)", now), "2026-12-08T14:00:00Z")   # passed: tomorrow
-        self.assertEqual(runs.reset_stamp("Mon 12:00am (America/Montreal)", now), "2026-12-14T05:00:00Z")
-
 
 if __name__ == "__main__":
     unittest.main()

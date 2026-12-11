@@ -12,7 +12,14 @@ import time
 from dataclasses import dataclass
 
 from .shared.adapters.harness import registry
-from . import hub, release, runs, slots
+from . import hub, release
+from .agents.domain.report import Outcome, read_report
+from .agents.use_cases import dispatch as dispatch_use
+from .agents.use_cases.collect import collect as agents_collect
+from .agents.use_cases.agent_run import agent_run as agents_agent_run
+from .agents.use_cases.dispatch import last_run as agents_last_run, resume as agents_resume
+from .agents.use_cases.slots import claim as slots_claim, release as slots_release, release_held as slots_release_held
+from .entry import wiring
 from .shared.adapters.docker import images as docker_images
 from .shared.adapters.docker import volumes as docker_volumes
 from .shared.adapters.docker.containers import DockerContainers
@@ -94,7 +101,7 @@ def gate(sq: Squad, board: BoardClient, key: str) -> tuple[bool, str, list[str]]
     item = board.show(key)
     repo = item["repo"] or ""
     folder = runs_dir(sq, key)
-    slot = slots.claim(sq, board, "gate", key)
+    slot = slots_claim(wiring.agents_ports(sq, board), sq, "gate", key)
     results = []
     try:
         name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
@@ -125,7 +132,7 @@ def gate(sq: Squad, board: BoardClient, key: str) -> tuple[bool, str, list[str]]
         return True, "", []
     finally:
         _stop_gate(sq, key)
-        slots.release(sq, slot)
+        slots_release(wiring.agents_ports(sq, board), sq, slot)
         with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
             f.write("\n## Gate\n\n" + "\n".join(results) + "\n")
 
@@ -196,14 +203,14 @@ def _run_reviewer(sq: Squad, board: BoardClient, key: str, request: str, session
     """Run (or resume) a reviewer of `level` (default the item's) on a request file; a Stop when review.md has
     findings or is missing. A session the picked profile cannot go on with, or one that is gone, runs fresh on
     `full` (the whole diff's request) when given. A resumed review tries the last reviewer's profile first."""
-    last = (runs.last_run(sq, key, "reviewer") or {}) if session else {}
+    last = (agents_last_run(sq, key, "reviewer") or {}) if session else {}
     kept = RunState(sq).load(key)["reviewer_session_harness"]
-    outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", level=level, finish=False,
+    outcome = agents_agent_run(wiring.agents_ports(sq, board), sq, key, kind="rev", role="reviewer", level=level, finish=False,
                              prefer=last.get("profile"),
                              fresh=lambda h, model, effort: h.build_cmd(full or request, "reviewer", model, effort),
                              session={"id": session, "message": request, "model": last.get("model"),
                                       "harness": kept} if session
-                             else None) or runs.collect(sq, board, key)
+                             else None) or agents_collect(wiring.agents_ports(sq, board), sq, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
     written = runs_dir(sq, key) / "review.md"
@@ -292,7 +299,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     repo = item["repo"] or ""
     state = RunState(sq).load(key)
     jobs = ContainerJobs(sq, DockerContainers(sq))
-    slot = slots.claim(sq, board, "gate", key)
+    slot = slots_claim(wiring.agents_ports(sq, board), sq, "gate", key)
     try:
         name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
         jobs.prepare_slot(name, repo, key)
@@ -310,7 +317,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
             return Stop(key, "conflict", text)
     finally:
         _stop_gate(sq, key)
-        slots.release(sq, slot)
+        slots_release(wiring.agents_ports(sq, board), sq, slot)
     # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
     # range, not just the tip commit). Read it on the host hub before the ff moves develop (the gate
     # container is already stopped above, so no exec_ there).
@@ -323,7 +330,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
             board.queue("done", key)
             _set_result(sq, key, "gate_fail", text)
             return Stop(key, "gate_fail", text)
-    slot = slots.claim(sq, board, "gate", key)
+    slot = slots_claim(wiring.agents_ports(sq, board), sq, "gate", key)
     try:
         name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
         done = jobs.job(name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
@@ -337,7 +344,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
         board.move_stage(key, "done")
     finally:
         _stop_gate(sq, key)
-        slots.release(sq, slot)
+        slots_release(wiring.agents_ports(sq, board), sq, slot)
     _cleanup(sq, board, key)   # the merge has landed: a cleanup failure is logged there, never a stop
     # The host follows every merge at once, not only at idle: overlapping runs would otherwise leave it behind
     # the hub for as long as they overlap. A refused sync (uncommitted changes, not a fast-forward) is a `sync`
@@ -412,7 +419,7 @@ def drain_queue(sq: Squad, board: BoardClient, all_merged: bool = False) -> list
             # A drainer killed inside merge_one also left its claimed gate slot (and gate container) behind:
             # stage merging is active, so slots._stale never frees that lock and merge_one would wait on it
             # forever. Release every gate slot naming this key and stop its gate container first.
-            slots.release_held(sq, "gate", key)
+            slots_release_held(wiring.agents_ports(sq, board), sq, "gate", key)
             _stop_gate(sq, key)
             board.queue("requeue", key)
             folder = runs_dir(sq, key)
@@ -488,7 +495,7 @@ def _merge(sq: Squad, board: BoardClient, key: str) -> dict:
 
 # ---- fix rounds and the pipeline ----------------------------------------------------------------------------
 
-def _outcome_stop(key: str, outcome: runs.Outcome) -> Stop | None:
+def _outcome_stop(key: str, outcome: Outcome) -> Stop | None:
     return None if outcome.kind == "ok" else Stop(key, outcome.kind, outcome.detail)
 
 
@@ -533,7 +540,7 @@ def fix_round(sq: Squad, board: BoardClient, key: str, message_file: str, count:
         RunState(sq).save(key, state)
     try:
         board.move_stage(key, "fixing")
-        stop = _outcome_stop(key, runs.resume(sq, board, key, message_file))
+        stop = _outcome_stop(key, agents_resume(wiring.agents_ports(sq, board), sq, key, message_file))
     except InfraError:
         if count:   # an infra failure raised before any outcome is no more an attempt than an infra stop
             state = RunState(sq).load(key)
@@ -574,7 +581,7 @@ def stage_before_wait(sq: Squad, item: dict) -> str | None:
 def _scope_stop(sq: Squad, key: str, outside: list[str]) -> Stop:
     """The change is outside Files: stop for main (not an attempt), naming the paths and the engineer's reason
     from its report's Ruling lines that name one of them whole (`none` when it gave none)."""
-    report = runs.read_report(runs_dir(sq, key) / "report.md")
+    report = read_report(runs_dir(sq, key) / "report.md")
     reasons = [r for r in report["rulings"]
                if any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", r) for p in outside)]
     reason = "; ".join(reasons) if reasons else "none"
@@ -610,7 +617,7 @@ def pipeline(sq: Squad, board: BoardClient, key: str, start: str = "dispatch", p
         stop = _max_attempts(key, attempts, sq.max_attempts)
     else:
         stop = _nudge_no_report(sq, board, key,
-                                 _outcome_stop(key, runs.dispatch(sq, board, key, profile, model, effort)))
+                                 _outcome_stop(key, dispatch_use.dispatch(wiring.agents_ports(sq, board), sq, key, profile, model, effort)))
 
     def done(stop: Stop) -> Stop:
         _log_retry(sq, key, reset)

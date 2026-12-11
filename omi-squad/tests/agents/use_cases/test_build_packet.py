@@ -1,17 +1,18 @@
-"""Task packet: sections in order, context copies, design approval gate, findings to fix along the way."""
+"""Task packet building (agents/use_cases/build_packet): sections in order, context copies, design gate, findings."""
 import shutil
 import tempfile
 import unittest
 from unittest import mock
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from helpers import PLUGIN, make_root
-from omi_squad import packet
+from omi_squad.agents.use_cases import build_packet
+from omi_squad.entry import wiring
 from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.domain.errors import SquadError
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 HEADINGS = ["# OMI-2: Orders list", "## Task", "## Global Constraints", "## Also fix", "## Context", "## Report"]
 
@@ -38,16 +39,10 @@ class Packet(unittest.TestCase):
         return self.board.finding("add", "--repo", "sandbox/api", "--file", file, "--line", "3",
                                   "--severity", severity, "--text", text)["keys"][0]
 
-    def test_plan_sections(self):
-        sections = packet.plan_sections((FIXTURES / "plan-design.md").read_text(encoding="utf-8"))
-        self.assertEqual(sections["Global Constraints"], "- Go 1.25; no new dependency.\n- Copy is English.")
-        self.assertEqual(sections["Review Focus"], "1. Empty list shows the empty state.")
-        self.assertEqual(packet.plan_sections("# x\n")["Global Constraints"], "")
-
     def test_packet_sections_in_order(self):
         # Catches: the engineer missing the constraints, the branch, or where to write the report.
         self.add_finding("web/orders.go")
-        path = packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2")
+        path = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")
         self.assertEqual(path, self.runs("OMI-2") / "task.md")
         text = path.read_text(encoding="utf-8")
         positions = [text.index(h + "\n") for h in HEADINGS]
@@ -62,46 +57,40 @@ class Packet(unittest.TestCase):
         self.assertTrue((self.runs("OMI-2") / "context" / "spec" / "shop.md").exists())
 
     def test_no_findings_no_also_fix(self):
-        text = packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        text = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
         self.assertNotIn("## Also fix", text)
 
     def test_design_not_approved_refused(self):
         item = self.board.show("OMI-3")
         with self.assertRaises(SquadError) as ctx:
-            packet.check_design(self.root, item, self.board)
+            build_packet.check_design(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), item)
         self.assertEqual(str(ctx.exception),
                          "OMI-3: design not approved: omi_board.py doc approve docs/design/users")
 
     def test_build_does_not_repeat_the_design_check(self):
         # Catches: doc sync + doc show run twice per dispatch (dispatch already checks).
-        with mock.patch.object(packet, "check_design") as check:
-            packet.build(settings_file.load(self.root), self.board, "OMI-3", "task/OMI-3")
+        with mock.patch.object(build_packet, "check_design") as check:
+            build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-3", "task/OMI-3")
         check.assert_not_called()
 
     def test_design_approved_on_the_board(self):
         self.board.call("doc", "approve", "docs/design/users")
-        packet.check_design(self.root, self.board.show("OMI-3"), self.board)
-        packet.build(settings_file.load(self.root), self.board, "OMI-3", "task/OMI-3")
+        build_packet.check_design(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), self.board.show("OMI-3"))
+        build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-3", "task/OMI-3")
         self.assertTrue((self.runs("OMI-3") / "context" / "design" / "users" / "list.html").exists())
 
     def test_design_changed_since_approval_refused(self):
         self.board.call("doc", "approve", "docs/design/users")
         (self.root / "docs" / "design" / "users" / "list.html").write_text("<p>new</p>\n", encoding="utf-8")
         with self.assertRaises(SquadError) as ctx:
-            packet.check_design(self.root, self.board.show("OMI-3"), self.board)
+            build_packet.check_design(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), self.board.show("OMI-3"))
         self.assertEqual(str(ctx.exception), "OMI-3: design changed since approval: omi_board.py doc diff "
                                              "docs/design/users, then doc approve docs/design/users")
 
-    def test_design_folder_and_screen_file_both_resolve(self):
-        self.assertEqual(packet._design_feature("docs/design/orders"), PurePosixPath("docs/design/orders"))
-        self.assertEqual(packet._design_feature("docs/design/orders/list.html"), PurePosixPath("docs/design/orders"))
-        with self.assertRaises(SquadError):
-            packet._design_feature("docs/design")
-
     def test_design_copied_when_approved(self):
         # orders holds a legacy 'approved' file: the board's first sync takes it as approved.
-        packet.check_design(self.root, self.board.show("OMI-2"), self.board)
-        packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2")
+        build_packet.check_design(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), self.board.show("OMI-2"))
+        build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")
         design = self.runs("OMI-2") / "context" / "design"
         self.assertTrue((design / "design-system.md").exists())
         self.assertTrue((design / "orders" / "list.html").exists())
@@ -115,7 +104,7 @@ class Packet(unittest.TestCase):
         f1 = self.add_finding("web/orders.go")
         risk = self.add_finding("web/routes.go", "risk", "unchecked error")
         other = self.add_finding("web/users.go")
-        text = packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        text = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
         self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
         self.assertNotIn(risk, text)
         self.assertNotIn(other, text)
@@ -126,8 +115,8 @@ class Packet(unittest.TestCase):
 
     def test_rebuild_keeps_findings(self):
         f1 = self.add_finding("web/orders.go")
-        packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2")
-        text = packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")
+        text = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
         self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
         self.assertEqual(self.board.finding("show", f1)["fixed_by"], "OMI-2")
 

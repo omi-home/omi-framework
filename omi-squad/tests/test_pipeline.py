@@ -8,7 +8,11 @@ from unittest import mock
 from fake_squad import FakeSquad, add_account, result_json
 from helpers import STREAM_LIMIT
 from helpers import git, run_cli
-from omi_squad import hub, pipeline, release, runs
+from omi_squad import hub, pipeline, release
+from omi_squad.agents.domain.report import Outcome
+from omi_squad.agents.use_cases import dispatch as agents_dispatch_mod
+from omi_squad.agents.use_cases.collect import collect as agents_collect
+from omi_squad.agents.use_cases.dispatch import dispatch as agents_dispatch, resume as agents_resume
 from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters.docker import cli as docker_cli
@@ -401,7 +405,7 @@ class LowRisk(PipelineBase):
         gate_lock.parent.mkdir(parents=True, exist_ok=True)
         gate_lock.write_text("OMI-2", encoding="utf-8")
         sq = _dc.replace(self.sq, gate_slots=1, max_parallel=1)
-        from omi_squad import slots as _slots
+        from omi_squad.agents.use_cases import slots as _slots
         result = {}
 
         def drain():
@@ -598,7 +602,7 @@ class LowRisk(PipelineBase):
         state["attempts"] = 1
         state["last_stop"] = "findings"
         RunState(self.sq).save("OMI-2", state)
-        with mock.patch.object(runs, "resume", mock.Mock(side_effect=InfraError("docker down"))):
+        with mock.patch.object(pipeline, "agents_resume", mock.Mock(side_effect=InfraError("docker down"))):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
@@ -606,7 +610,7 @@ class LowRisk(PipelineBase):
     def test_stalled_dispatch_parks_and_fix_resumes(self):
         # Catches: a hung run stopping somewhere other than `waiting`, or a stalled fix round not counting.
         detail = "engineer run passed 60 min with no result; see /runs/OMI-2"
-        with mock.patch.object(runs, "dispatch", mock.Mock(return_value=runs.Outcome("stalled", detail))):
+        with mock.patch.object(pipeline.dispatch_use, "dispatch", mock.Mock(return_value=Outcome("stalled", detail))):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual([(s.key, s.kind, s.detail) for s in stops], [("OMI-2", "stalled", detail)])
         from omi_squad.cli import _stop_line
@@ -633,15 +637,15 @@ class LowRisk(PipelineBase):
             (cwd / "a.go").write_text("package a // both\n", encoding="utf-8")
 
         self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"}, also=elsewhere)
-        real_resume = runs.resume
+        real_resume = agents_resume
         seen = {}
 
-        def resume(sq, board, key, message_file, role="engineer"):
+        def resume(ports, sq, key, message_file, role="engineer"):
             seen["text"] = (self.fake.runs(key) / Path(message_file).name).read_text(encoding="utf-8")
             self.fake.agent = self.fake.agent_writes({}, also=resolve)
-            return real_resume(sq, board, key, message_file, role)
+            return real_resume(ports, sq, key, message_file, role)
 
-        with mock.patch.object(runs, "resume", resume):
+        with mock.patch.object(pipeline, "agents_resume", resume):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
         self.assertIn("a.go", seen["text"])
@@ -667,7 +671,7 @@ class RefusedDispatch(PipelineBase):
 
     def test_infra_before_any_run_does_not_park(self):
         # Catches: F-25, a waiting hop and a stale stage_before_wait for an item that goes straight back to ready.
-        with mock.patch.object(runs, "dispatch", mock.Mock(return_value=runs.Outcome("infra", "slot gone"))):
+        with mock.patch.object(pipeline.dispatch_use, "dispatch", mock.Mock(return_value=Outcome("infra", "slot gone"))):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
         self.assertEqual(self.board.show("OMI-2")["stage"], "ready")
@@ -675,7 +679,7 @@ class RefusedDispatch(PipelineBase):
 
     def test_infra_after_engineer_ran_keeps_item(self):
         # Catches: started work freed for another run because the session id was not saved yet.
-        with mock.patch.object(runs, "collect", mock.Mock(side_effect=InfraError("board gone"))):
+        with mock.patch.object(pipeline.dispatch_use, "collect", mock.Mock(side_effect=InfraError("board gone"))):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
         self.assertTrue((self.fake.runs("OMI-2") / "run-1.json").exists())
@@ -753,12 +757,12 @@ class Quota(PipelineBase):
     def test_quota_in_a_fix_round_is_not_counted(self):
         # Catches: a usage limit spending one of max_attempts.
         self.fake.verify_plan.write_text("1")   # the gate fails once: the fix round hits the limit
-        real = runs.resume
+        real = agents_resume
 
         def resume(*args, **kwargs):
             self.limited = {"tok-A", "tok-B"}
             return real(*args, **kwargs)
-        with mock.patch.object(runs, "resume", resume):
+        with mock.patch.object(pipeline, "agents_resume", resume):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
@@ -887,7 +891,7 @@ class Exhausted(PipelineBase):
         # Catches: a retry round dying with InfraError leaving attempts reset with no trace in summary.md/state.
         attempts, _, _ = self._exhausted()
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("develop is fixed now\n", encoding="utf-8")
-        with mock.patch.object(runs, "resume", mock.Mock(side_effect=InfraError("slot gone"))):
+        with mock.patch.object(pipeline, "agents_resume", mock.Mock(side_effect=InfraError("slot gone"))):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
                                  message_file="/runs/OMI-2/fix-1.md", retry=True)
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
@@ -901,7 +905,7 @@ class Exhausted(PipelineBase):
         # retry that then errored (SquadError -> _free_unstarted leaves last_stop, attempts == 1).
         attempts, _, harness = self._exhausted()
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("develop is fixed now\n", encoding="utf-8")
-        with mock.patch.object(runs, "resume", mock.Mock(side_effect=pipeline.SquadError("resume refused"))):
+        with mock.patch.object(pipeline, "agents_resume", mock.Mock(side_effect=pipeline.SquadError("resume refused"))):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
                                  message_file="/runs/OMI-2/fix-1.md", retry=True)
         self.assertEqual(self.kinds(stops), [("OMI-2", "refused")])
@@ -1228,7 +1232,7 @@ class HighRisk(PipelineBase):
         # Catches: a re-review that cannot resume running fresh on the since-last-review diff only, on whichever
         # reviewer profile comes first (OMI-77 risk 1).
         self._findings_stop()
-        reviewer = runs.last_run(self.sq, "OMI-3", "reviewer")["profile"]
+        reviewer = agents_dispatch_mod.last_run(self.sq, "OMI-3", "reviewer")["profile"]
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
         requests, write = {}, self.fake.reviewer_writes("No findings.")

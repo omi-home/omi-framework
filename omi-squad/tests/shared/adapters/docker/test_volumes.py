@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, FakeDocker, make_root, run_cli
-from omi_squad import runs
+from omi_squad.agents.use_cases.dispatch import dispatch
+from omi_squad.entry import wiring
 from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.docker import cli as docker_cli
@@ -102,7 +103,7 @@ class CleanWaiting(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.fake = FakeSquad(Path(self._tmp.name)).__enter__()
         self.board, self.sq = self.fake.board, self.fake.sq
-        runs.dispatch(self.sq, self.board, "OMI-2", "engineer", None, None)
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer", None, None)
         self.board.move_status("OMI-2", "blocked")
         state = RunState(self.sq).load("OMI-2")
         state["reviewer_session"] = "r-1"

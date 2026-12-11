@@ -137,8 +137,9 @@ class Status(unittest.TestCase):
     def test_kept_blocked_branch(self):
         board, sq = self.fake.board, self.fake.sq
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status="BLOCKED", question="no db")
-        from omi_squad import runs
-        runs.dispatch(sq, board, "OMI-2", "engineer", None, None)
+        from omi_squad.agents.use_cases.dispatch import dispatch
+        from omi_squad.entry import wiring
+        dispatch(wiring.agents_ports(sq, board), sq, "OMI-2", "engineer", None, None)
         with mock.patch.object(DockerContainers, "resources", return_value={"containers": 4, "volumes": 2, "image_bytes": 9}):
             data = workspace.status(sq, board)
         self.assertEqual(data["kept"], [{"key": "OMI-2", "reason": "blocked: branch task/OMI-2 and its session kept"}])

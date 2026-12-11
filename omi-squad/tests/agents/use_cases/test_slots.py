@@ -1,4 +1,4 @@
-"""Slot claims between processes: exclusive, stale locks reclaimed."""
+"""Slot claims between processes: exclusive, stale locks reclaimed (agents/use_cases/slots)."""
 import dataclasses
 import tempfile
 import threading
@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 
 from helpers import PLUGIN, make_root
-from omi_squad import slots
+from omi_squad.agents.use_cases import slots as slots_use
+from omi_squad.agents.domain.slot_names import _names
+from omi_squad.entry import wiring
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
 
@@ -33,7 +35,7 @@ class Slots(unittest.TestCase):
         keys = [self.item("running") for _ in range(8)]
         got, threads = [], []
         for key in keys:
-            t = threading.Thread(target=lambda k=key: got.append(slots.claim(self.sq, self.board, "eng", k, wait=False)))
+            t = threading.Thread(target=lambda k=key: got.append(slots_use.claim(wiring.agents_ports(self.sq, self.board), self.sq, "eng", k, wait=False)))
             threads.append(t); t.start()
         for t in threads:
             t.join()
@@ -44,16 +46,16 @@ class Slots(unittest.TestCase):
     def test_gate_slots_capped_and_reviewers_follow_max_parallel(self):
         sq = dataclasses.replace(self.sq, max_parallel=3, gate_slots=2)
         keys = [self.item("gate") for _ in range(3)]
-        self.assertEqual([slots.claim(sq, self.board, "gate", k, wait=False) for k in keys], ["gate-1", "gate-2", ""])
+        self.assertEqual([slots_use.claim(wiring.agents_ports(sq, self.board), sq, "gate", k, wait=False) for k in keys], ["gate-1", "gate-2", ""])
         keys = [self.item("review") for _ in range(3)]
-        self.assertEqual([slots.claim(sq, self.board, "rev", k, wait=False) for k in keys], ["rev-1", "rev-2", "rev-3"])
-        self.assertEqual(slots._names(dataclasses.replace(sq, gate_slots=5), "gate"), ["gate-1", "gate-2", "gate-3"])
+        self.assertEqual([slots_use.claim(wiring.agents_ports(sq, self.board), sq, "rev", k, wait=False) for k in keys], ["rev-1", "rev-2", "rev-3"])
+        self.assertEqual(_names(dataclasses.replace(sq, gate_slots=5), "gate"), ["gate-1", "gate-2", "gate-3"])
 
     def test_legacy_gate_lock_does_not_block(self):
         lock = self.root / ".omi" / "squad" / "slots" / "gate.lock"
         lock.parent.mkdir(parents=True)
         lock.write_text(self.item("gate"), encoding="utf-8")
-        self.assertEqual(slots.claim(self.sq, self.board, "gate", self.item("gate"), wait=False), "gate-1")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(self.sq, self.board), self.sq, "gate", self.item("gate"), wait=False), "gate-1")
 
     def test_claim_reclaims_stale(self):
         one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
@@ -63,31 +65,31 @@ class Slots(unittest.TestCase):
         lock.parent.mkdir(parents=True)
         lock.write_text(stale, encoding="utf-8")
         mine = self.item("review")
-        self.assertEqual(slots.claim(one, self.board, "rev", mine, wait=False), "rev-1")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "rev", mine, wait=False), "rev-1")
         self.assertEqual(lock.read_text(encoding="utf-8"), mine)
 
     def test_active_lock_kept(self):
         one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
         # Catches: a lock of an item still in an active stage being stolen.
         holder = self.item("gate")
-        self.assertEqual(slots.claim(one, self.board, "gate", holder, wait=False), "gate-1")
-        self.assertEqual(slots.claim(one, self.board, "gate", self.item("gate"), wait=False), "")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "gate", holder, wait=False), "gate-1")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "gate", self.item("gate"), wait=False), "")
 
     def test_waiting_holder_keeps_its_slot(self):
         one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
         # Catches: the slot of an item waiting for main taken over as stale (its session is kept).
         holder = self.item("waiting")
-        self.assertEqual(slots.claim(one, self.board, "rev", holder, wait=False), "rev-1")
-        self.assertEqual(slots.claim(one, self.board, "rev", self.item("review"), wait=False), "")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "rev", holder, wait=False), "rev-1")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "rev", self.item("review"), wait=False), "")
 
     def test_release(self):
         key = self.item("running")
-        slot = slots.claim(self.sq, self.board, "eng", key, wait=False)
+        slot = slots_use.claim(wiring.agents_ports(self.sq, self.board), self.sq, "eng", key, wait=False)
         other = self.item("running")
-        self.assertEqual(slots.claim(self.sq, self.board, "eng", other, wait=False), "eng-2")
-        self.assertEqual(slots.claim(self.sq, self.board, "eng", self.item("running"), wait=False), "")
-        slots.release(self.sq, slot)
-        self.assertEqual(slots.claim(self.sq, self.board, "eng", self.item("running"), wait=False), slot)
+        self.assertEqual(slots_use.claim(wiring.agents_ports(self.sq, self.board), self.sq, "eng", other, wait=False), "eng-2")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(self.sq, self.board), self.sq, "eng", self.item("running"), wait=False), "")
+        slots_use.release(wiring.agents_ports(self.sq, self.board), self.sq, slot)
+        self.assertEqual(slots_use.claim(wiring.agents_ports(self.sq, self.board), self.sq, "eng", self.item("running"), wait=False), slot)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import enable_quality_control, git, make_repo, run_cli, write_acceptance
-from omi_squad import hub, quality, runs
+from omi_squad import hub, quality
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.domain.errors import InfraError, SquadError
 from omi_squad.quality import criteria_for, features_since, write_criteria
@@ -717,7 +717,7 @@ class QualityControlRun(unittest.TestCase):
         # Catches: remove_group() moved out of the finally leaving the chore's group behind when
         # the run raises (e.g. the browser image build fails); _finish then _cleanups the chore
         # and deletes criteria.md/acceptance.md.
-        with mock.patch.object(runs, "agent_run", side_effect=InfraError("docker run: boom")), \
+        with mock.patch.object(quality, "agents_agent_run", side_effect=InfraError("docker run: boom")), \
                 mock.patch.object(docker_volumes, "remove_group") as remove:
             with self.assertRaises(InfraError) as ctx:
                 quality.run(self.sq, self.board, "sandbox/api")

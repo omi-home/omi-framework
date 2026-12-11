@@ -11,7 +11,10 @@ from pathlib import Path
 
 import shutil
 
-from . import hub, pipeline, quality, release, runs, workspace
+from . import hub, pipeline, quality, release, workspace
+from .agents.domain.report import Outcome
+from .agents.use_cases.collect import collect as agents_collect
+from .entry import wiring
 from .shared.adapters.run_state import RunState
 from .shared.domain.kinds import TASK_KINDS
 from .shared.domain.paths import runs_dir
@@ -113,12 +116,12 @@ def _outcome_out(key, kind, detail):
 
 def _cmd_collect(args, root):
     board = BoardClient(root)
-    outcome = runs.collect(settings_file.load(root), board, args.key)
+    outcome = agents_collect(wiring.agents_ports(settings_file.load(root), board), settings_file.load(root), args.key)
     if outcome.kind == "no_report":
         # Outside the pipeline a missing report is the blocked stop it was before no_report existed: move the
         # item and print blocked, so _finish/_waits_for_main park it instead of treating it as still active.
         board.move_status(args.key, "blocked")
-        outcome = runs.Outcome("blocked", outcome.detail)
+        outcome = Outcome("blocked", outcome.detail)
     return _outcome_out(args.key, outcome.kind, outcome.detail)
 
 

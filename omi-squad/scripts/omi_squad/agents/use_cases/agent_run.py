@@ -1,0 +1,167 @@
+"""One agent run of a task: claim a slot, pick a profile, run the harness in its container, keep the stdout."""
+import json
+import re
+from pathlib import Path
+
+from ...shared.domain.naming import display_name
+from ...shared.domain.paths import runs_dir
+from ...shared.domain.squad import Squad
+from ...shared.domain.errors import SquadError
+from ..domain.report import Outcome
+from ..domain.usage_limit import _usage_limited
+from ..ports import Ports
+from . import build_packet
+from . import slots as slots_use
+from .collect import _finish_row, _forward_usage_of_finished, _record_usage_limit
+
+
+def _dispatch_resumable(*args):
+    from .dispatch import _resumable   # dispatch imports this module; lazy breaks the cycle
+    return _resumable(*args)
+
+TEMPLATES = Path(__file__).resolve().parents[4] / "templates"
+STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
+AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
+
+
+def _numbered_file(runs: Path, prefix: str, suffix: str) -> Path:
+    numbers = [int(m.group(1)) for p in runs.glob(f"{prefix}-*{suffix}")
+               if (m := re.fullmatch(rf"{prefix}-(\d+){re.escape(suffix)}", p.name))]
+    return runs / f"{prefix}-{max(numbers, default=0) + 1}{suffix}"
+
+
+def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, finish: bool,
+              level: str | None = None, profile: str | None = None, prefer: str | None = None,
+              model: str | None = None, effort: str | None = None, session: dict | None = None,
+              extra: tuple[str, ...] = ()) -> Outcome | None:
+    """Claim a slot, pick a profile and its account, run in the pick's container of the task (created or started,
+    stopped after), prepare it, run the harness with the account's secret in its env, push (engineer), keep the
+    stdout; always frees the slot.
+
+    Picking: `profile` forces one (`run --profile`); else `prefer` (the task's profile in a fix round) while it can
+    run; else the first profile of role + `level` (default the item's effective level) that can run. None → Outcome
+    ("quota"). `fresh(h, model, effort)` is the argv of a run from the start on the pick's harness adapter
+    `h`; `session` ({"id", "message", "model", "harness"}) is resumed instead when the picked profile can go on with
+    it, and run fresh once when the harness no longer has it (`h.session_gone`). A usage limit rests the account and moves the step to the next pick in the same
+    step (at most once per account), in the new pick's container (the engineer's share the task's work volume),
+    resuming the limited session when the new profile can, else rerunning from the pushed branch. `model`/`effort`
+    override the profile's."""
+    item = p.board.show(key)
+    repo = item["repo"] or ""
+    level = level or item["effective_level"]
+    workdir = f"/ws/{repo}" if repo else "/ws"
+    runs = runs_dir(sq, key)
+    jobs = p.jobs
+
+    def pick(first: bool) -> dict:
+        if profile:
+            return p.board.pick(profile)
+        if first and prefer:
+            try:
+                return p.board.pick(prefer)
+            except SquadError:   # off, resting, gone or renamed: the task's level decides
+                pass
+        return p.board.pick_for(role, level)
+
+    slot = slots_use.claim(p, sq, kind, key)
+    tried, answer, continued, n, name = [], None, False, 0, None
+    try:
+        while True:
+            if answer is None:
+                try:
+                    answer = pick(not tried)   # before the run row: no profile ready starts nothing
+                except SquadError as exc:
+                    if str(exc).startswith("quota:"):
+                        return Outcome("quota", str(exc).removeprefix("quota:").strip())
+                    raise
+                if answer["account"] in tried:
+                    return Outcome("quota", f"{answer['account']} hit its usage limit again in this step")
+                tried.append(answer["account"])
+            h = p.harnesses.adapter(answer["harness"])
+            run_model, run_effort = model or answer["model"], effort or answer["effort"]
+            meta = {"profile": answer["profile"], "level": answer.get("level"), "harness": answer["harness"],
+                    "model": run_model, "effort": run_effort, "account": answer["account"]}
+            run = {**meta, "run_id": p.board.agent_run_start(
+                key, slot=role, **{k: meta[k] for k in ("account", "profile", "harness", "model", "effort")})}
+            n += 1
+            try:
+                picked = p.containers.ensure(key, display_name(answer["profile"], run_model, run_effort, answer["harness"]),
+                                       home=kind, work=kind == "eng", harness=answer["harness"], extra=extra)
+                if picked != name:
+                    if name:
+                        p.containers.stop(name)   # the limited profile's container stays in the group, stopped
+                        if kind != "eng":
+                            continued = False   # no shared work volume: the new container's workspace is prepared
+                    name = picked
+                resuming = session is not None and _dispatch_resumable(p, answer, run_model, session["model"],
+                                                              session.get("harness"))
+                argv = (h.resume_cmd(session["id"], session["message"], role, run_effort) if resuming
+                        else fresh(h, run_model, run_effort))
+                if kind == "eng" and n == 1:
+                    p.board.assign(key, role)
+                if not (resuming and continued):   # a limited session goes on in the workspace as it is
+                    if n > 1:   # start the rerun from the pushed branch, not the earlier run's leftovers
+                        p.containers.exec_(name, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
+                        p.containers.exec_(name, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
+                    prepared = p.jobs.prepare_slot(name, repo, key)
+                    state = p.state.load(key)
+                    if state["base_sha"] is None:
+                        state["base_sha"] = prepared["base_sha"]
+                        p.state.save(key, state)
+                    if role == "engineer":
+                        (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
+                        build_packet.build(p, sq, key, f"task/{key}")
+                rules = (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8")
+                for path, text in h.files_for(role, answer, rules, run_model, run_effort).items():
+                    p.containers.write_file(name, path, text)
+                env = h.env_for(answer, p.board.secret(answer["account"]), role)
+                try:
+                    result = p.containers.exec_(name, argv, workdir=workdir, check=False, env=env,
+                                          timeout=AGENT_RUN_SECONDS)
+                except Exception as timed_out:
+                    if type(timed_out).__name__ != "DockerTimeout":
+                        raise
+                    log = _numbered_file(runs, "stalled", ".log")
+                    log.write_text((timed_out.stdout or "") + (timed_out.stderr or ""),
+                                   encoding="utf-8", newline="\n")
+                    stalled = Outcome("stalled", f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
+                                                 f"see /runs/{key}/{log.name}")
+                    p.board.agent_run(key, run=run["run_id"], outcome="error")
+                    return stalled
+                parsed = h.parse_result(result.stdout)
+                if resuming and not parsed["session_id"] and h.session_gone(result.stdout, result.stderr):
+                    _finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
+                    session, continued = None, False   # once fresh, on the same pick: its account was not used up
+                    continue
+                if not parsed["ok"] and _usage_limited(p.board, answer["account"], parsed, p.clock.now()):
+                    _record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
+                                        _numbered_file(runs, "limited", ".json"), result.stdout)
+                    if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
+                        message = _numbered_file(runs, "usage-limit", ".md")
+                        message.write_text("Your previous run stopped at a usage limit. Continue the task where "
+                                           "you left off.\n", encoding="utf-8", newline="\n")
+                        session = {"id": parsed["session_id"], "message": f"/runs/{key}/{message.name}",
+                                   "model": run_model, "harness": answer["harness"]}
+                        continued = True
+                    answer = None   # the limited account now rests: the next pick passes it by
+                    continue
+                record = {"meta": {**run, "slot": role, "role": role}, "stdout": result.stdout}
+                if not parsed["session_id"]:   # no JSON result: the harness stderr is the only hint why
+                    record["stderr"] = (result.stderr or "")[-STDERR_KEPT:]
+                _numbered_file(runs, "run", ".json").write_text(json.dumps(record), encoding="utf-8")
+                if finish:
+                    done = p.jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                                    "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
+                    (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
+            except BaseException:
+                p.board.agent_run(key, run=run["run_id"], outcome="error")   # never leave the row "running"
+                raise
+            if parsed["ok"]:   # after the run file and the push: nothing here can lose the finished run
+                _forward_usage_of_finished(p, key, answer["account"], parsed)
+            return None
+    finally:
+        if name:
+            p.containers.stop(name)
+        slots_use.release(p, sq, slot)
+
+

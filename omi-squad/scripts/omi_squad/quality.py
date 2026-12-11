@@ -4,11 +4,14 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import hub, release, runs
+from . import hub, release
 from .shared.adapters.docker import volumes as docker_volumes
 from .shared.adapters.git import Git
 from .shared.domain.errors import InfraError, SquadError
-from .packet import plan_sections
+from .agents.domain.packet_text import plan_sections
+from .agents.use_cases.agent_run import agent_run as agents_agent_run
+from .agents.use_cases.collect import collect as agents_collect
+from .entry import wiring
 from .shared.domain.paths import hub_path, runs_dir
 
 # Stop is pipeline.Stop; imported lazily in run() to avoid a cycle (pipeline imports release imports quality).
@@ -412,9 +415,9 @@ def run(sq, board, repo: str) -> "object":
 
     try:
         # extra=("browser",): the container is created from the browser image, not the base one (F-68).
-        outcome = runs.agent_run(
-            sq, board, key, kind="rev", role=ROLE, level="high", finish=False, extra=("browser",),
-            fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or runs.collect(sq, board, key)
+        outcome = agents_agent_run(
+            wiring.agents_ports(sq, board), sq, key, kind="rev", role=ROLE, level="high", finish=False, extra=("browser",),
+            fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or agents_collect(wiring.agents_ports(sq, board), sq, key)
     except BaseException:
         remove_group()   # hold no group even when the run raises, so _finish never _cleanups this chore
         raise
