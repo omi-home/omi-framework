@@ -102,6 +102,27 @@ class Release(unittest.TestCase):
             release.start(self.sq, self.board, "sandbox/api")
         self.assertIn("quality-control sandbox/api", str(ctx.exception))
 
+    def test_quality_control_pushes_first_then_release_start_passes(self):
+        # Catches: a host commit after the last init leaving the hub behind, so
+        # quality-control reports the hub sha, release start compares it with
+        # the host HEAD and refuses, and every rerun reports the old sha.
+        # Empty-feature path (no done feature, so no agent run): quality.run must
+        # still push_base first, so its report sha is the host HEAD and
+        # release.start's gate (host HEAD) accepts it. Without the push the
+        # report carries the hub sha and the gate refuses forever.
+        (self.host / "c.go").write_text("package a\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix: c")
+        host_sha = git(self.host, "rev-parse", "HEAD")
+        hub_sha = git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop")
+        self.assertNotEqual(host_sha, hub_sha)
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        folder = self.root / ".omi" / "squad" / "runs" / stop.key
+        self.assertTrue((folder / "acceptance.md").read_text(encoding="utf-8").startswith(f"develop: {host_sha}"))
+        self.assertEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"), host_sha)
+        data = release.start(self.sq, self.board, "sandbox/api")
+        self.assertEqual(data, {"version": "v0.1.0", "pr": 7})
+
     def test_start_refuses_with_older_sha(self):
         _, sha = self.accepted()
         (self.host / "c.go").write_text("package a\n", encoding="utf-8")

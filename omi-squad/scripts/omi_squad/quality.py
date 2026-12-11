@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import docker, hub, packet, release, runs
+from . import docker, hub, release, runs
 from .config import InfraError, SquadError
 from .packet import plan_sections, runs_dir
 
@@ -379,6 +379,7 @@ def _sync_bug_files(board, bug_key: str, files: list[dict]) -> None:
 def run(sq, board, repo: str) -> "object":
     from .pipeline import Stop
     key = _chore_key(board, repo)
+    hub.push_base(sq, repo)
     sha = _hub_sha(sq, repo)
     features = features_since(sq, board, repo)
     criteria = [row for feature in features for row in criteria_for(sq.root, feature)]
@@ -391,7 +392,7 @@ def run(sq, board, repo: str) -> "object":
         # F8: everything carries over; no agent run, just refresh the sha.
         rows = sorted(carried, key=lambda r: [c["id"] for c in criteria].index(r["id"]))
         path.write_text(_render_report(sha, rows), encoding="utf-8", newline="\n")
-        return Stop(key, "passed", "passed")
+        return Stop(key, "passed", "")
     # F1: the previous report must not survive into this run (carried rows are already read above).
     path.unlink(missing_ok=True)
     # F7: stage review while the rev slot is held, so slots._stale sees the lock as live.
@@ -462,7 +463,7 @@ def run(sq, board, repo: str) -> "object":
     if cannot:
         detail = ", ".join(f"{r['id']}: {r.get('evidence', '')}" for r in cannot)
         return Stop(key, "cannot_check", detail)
-    return Stop(key, "passed", "passed")
+    return Stop(key, "passed", "")
 
 
 def accept(sq, board, repo: str, ids: list[str] | None, reason: str) -> dict:

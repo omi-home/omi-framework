@@ -168,6 +168,21 @@ class Hub(unittest.TestCase):
             hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "sandbox/api: no 'develop' branch; create it from main first")
 
+    def test_push_base_is_public_and_pushes_a_host_commit(self):
+        # Catches: _push_base staying private, so quality-control cannot push the
+        # host's develop before reading the hub sha; and a host commit made after
+        # init never reaching the hub until the next init.
+        self.assertTrue(hasattr(hub, "push_base"))
+        self.assertFalse(hasattr(hub, "_push_base"))
+        hub.init(self.sq, self.board, "docs/plans/p.md")
+        (self.host / "a.go").write_text("package a // host ahead\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: host ahead")
+        self.assertNotEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"),
+                            git(self.host, "rev-parse", "develop"))
+        hub.push_base(self.sq, "sandbox/api")
+        self.assertEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"),
+                         git(self.host, "rev-parse", "develop"))
+
     def test_init_refuses_hub_ahead(self):
         hub.init(self.sq, self.board, "docs/plans/p.md")
         self.hub_commit({"x.go": "package a\n"})

@@ -8,7 +8,7 @@ from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import enable_quality_control, git, make_repo, run_cli, write_acceptance
-from omi_squad import docker, quality, runs
+from omi_squad import docker, hub, quality, runs
 from omi_squad.config import InfraError, SquadError
 from omi_squad.quality import criteria_for, features_since, write_criteria
 
@@ -285,7 +285,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual((item["kind"], item["level"], "quality-control" in item["labels"]), ("chore", "high", True))
         self.assertEqual(stop.key, item["key"])
         self.assertEqual(stop.kind, "passed")
-        self.assertIn("passed", stop.detail)
+        self.assertEqual(stop.detail, "")
         text = (self.fake.runs(item["key"]) / "acceptance.md").read_text(encoding="utf-8")
         self.assertTrue(text.startswith(f"develop: {self.sha}"))
         self.assertIn("OMI-1.1", text)
@@ -448,6 +448,7 @@ class QualityControlRun(unittest.TestCase):
         key = first.key
         # A later merge touching a.go (OMI-2's file) lands on hub develop.
         self.fake.push_to_develop({"a.go": "package a // touched\n"})
+        hub.sync(self.sq, "sandbox/api")
         new_sha = git(self.fake.hub(), "rev-parse", "develop")
         seen = []
 
@@ -479,6 +480,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(first.kind, "passed")
         # A merge touching a file no OMI-1 task owns: the PASS rows carry over, nothing is re-checked.
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        hub.sync(self.sq, "sandbox/api")
         new_sha = git(self.fake.hub(), "rev-parse", "develop")
         before = len(self.fake.qc_argvs())
 
@@ -519,6 +521,7 @@ class QualityControlRun(unittest.TestCase):
         plan_path.write_text(plan_path.read_text(encoding="utf-8").replace(
             "Two tasks that share a file.", "Two tasks that share more now."), encoding="utf-8")
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        hub.sync(self.sq, "sandbox/api")
         seen = []
 
         def rerun(key_, sha):
@@ -552,6 +555,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn(pipe_text.replace("|", "\\|"), rendered)
         # An unrelated merge moves develop; with the text unchanged every PASS must carry over.
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        hub.sync(self.sq, "sandbox/api")
 
         def rerun(key_, sha):
             raise AssertionError("agent must not run when every criterion carries over")
@@ -574,6 +578,7 @@ class QualityControlRun(unittest.TestCase):
         first = quality.run(self.sq, self.board, "sandbox/api")
         self.assertEqual(first.kind, "passed")
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        hub.sync(self.sq, "sandbox/api")
 
         def rerun(key_, sha):
             raise AssertionError("agent must not run when every criterion carries over")
@@ -597,6 +602,7 @@ class QualityControlRun(unittest.TestCase):
         rendered = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
         self.assertEqual(len([l for l in rendered.splitlines() if l.startswith("| OMI-1.1")]), 1)
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        hub.sync(self.sq, "sandbox/api")
 
         def rerun(key_, sha):
             raise AssertionError("agent must not run when every criterion carries over")
@@ -715,6 +721,45 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(len(self.fake.qc_argvs()), before)
         rows = quality.require_accepted(self.sq, "sandbox/api", self.sha)
         self.assertEqual(rows, [])
+
+    def test_run_checks_a_host_commit_ahead_of_the_hub(self):
+        # Catches: a host commit after the last init leaves the hub one commit behind, so
+        # run reports the hub sha, release start compares it with the host HEAD and
+        # refuses, and every rerun reports the same old sha: the release can never pass.
+        host = self.sq.root / "sandbox" / "api"
+        self.assertEqual(git(host, "branch", "--show-current"), "develop")
+        self.assertEqual(git(host, "rev-parse", "HEAD"), self.sha)
+        self.assertEqual(git(self.fake.hub(), "rev-parse", "develop"), self.sha)
+        (host / "host-only.txt").write_text("host commit\n", encoding="utf-8")
+        git(host, "add", "host-only.txt")
+        git(host, "commit", "-q", "-m", "feat: host ahead")
+        host_sha = git(host, "rev-parse", "HEAD")
+        self.assertNotEqual(host_sha, self.sha)
+        self.assertEqual(git(self.fake.hub(), "rev-parse", "develop"), self.sha)
+
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        text = (self.fake.runs(stop.key) / "acceptance.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(f"develop: {host_sha}"), text)
+        self.assertEqual(git(self.fake.hub(), "rev-parse", "develop"), host_sha)
+
+    def test_passed_stop_has_no_detail(self):
+        # Catches: a carried-over pass (no agent run) and an agent pass both
+        # returning Stop(key, "passed", "passed"), so the CLI line reads
+        # "quality-control <repo> passed: passed" instead of "passed".
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+        self.assertEqual(first.detail, "")
+        # An unrelated merge moves develop; the PASS rows carry over, no agent run.
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        hub.sync(self.sq, "sandbox/api")
+        second = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(second.kind, "passed")
+        self.assertEqual(second.detail, "")
 
     def test_cli_lines(self):
         self.fake.quality_control = self.fake.quality_control_writes(

@@ -26,7 +26,7 @@ def repos(sq: Squad) -> list[str]:
     return list(dict.fromkeys(repo_of(sq.root, app["path"]) for app in sq.apps))
 
 
-def _push_base(sq: Squad, repo: str) -> None:
+def push_base(sq: Squad, repo: str) -> None:
     host, hub, base = sq.root / repo, hub_path(sq.root, repo), sq.base_branch
     if _git(host, "rev-parse", "--verify", "-q", f"refs/heads/{base}").returncode != 0:
         raise SquadError(f"{repo}: no '{base}' branch; create it from main first")
@@ -135,7 +135,7 @@ def init(sq: Squad, board: Board, plan_rel: str) -> dict:
     docker.ensure_daemon()
     names = repos(sq)
     for repo in names:
-        _push_base(sq, repo)
+        push_base(sq, repo)
     from . import runs   # runs imports hub: import here, not at module level
     ready = []
     if tasks and tasks[0]["parent"]:
