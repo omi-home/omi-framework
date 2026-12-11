@@ -52,6 +52,8 @@ class Skill(unittest.TestCase):
         self.assertIn("reviewer stalled: `gate OMI-n`", row)
         engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("foreground", engineer)
+        self.assertIn("test ids", engineer)
+        self.assertIn("once at the end", engineer)
         self.assertIn("timeout", engineer)
         self.assertIn("background", engineer)
 
