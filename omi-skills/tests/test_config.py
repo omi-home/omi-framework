@@ -65,6 +65,23 @@ class Config(unittest.TestCase):
                             {"api/go.mod": ""})
         self.assertEqual(load_config(root).verify, ["make test", "make lint"])
 
+    def test_architecture_defaults_false_and_true_reads(self):
+        # Catches: skills.architecture ignored, or a non-bool accepted as a flag.
+        for raw, expected in ((None, False), (True, True), (False, False)):
+            with self.subTest(raw=raw):
+                config = {"apps": [{"path": ".", "stack": "go"}]}
+                if raw is not None:
+                    config["architecture"] = raw
+                root = make_project(tempfile.mkdtemp(dir=self.tmp), config, {})
+                self.assertIs(load_config(root).architecture, expected)
+
+    def test_non_bool_architecture_is_a_config_error(self):
+        # Catches: `"architecture": "yes"` truthy-checked instead of refused by name.
+        root = make_project(tempfile.mkdtemp(dir=self.tmp),
+                            {"apps": [{"path": ".", "stack": "go"}], "architecture": "yes"}, {})
+        with self.assertRaisesRegex(ConfigError, r"skills\.architecture"):
+            load_config(root)
+
     def test_verify_object_errors(self):
         cases = [
             ({"paths": ["a"]}, r"skills\.apps\[0\]: 'verify' entry 1 needs a non-empty 'run'"),

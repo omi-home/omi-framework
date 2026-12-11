@@ -43,6 +43,7 @@ class Config:
     verify: list[str] = field(default_factory=list)
     ignore: list[str] = field(default_factory=list)
     mode: str = "block"
+    architecture: bool = False
     source: str = SETTINGS_PATH
 
 
@@ -167,11 +168,15 @@ def load_config(root: Path) -> Config | None:
     mode = data.get("mode", "block")
     if mode not in MODES:
         raise ConfigError(f"{top}: mode '{mode}' is not one of {', '.join(MODES)}")
+    architecture = data.get("architecture", False)
+    if not isinstance(architecture, bool):
+        raise ConfigError(f"{top}: 'architecture' must be a boolean (skills.architecture)")
     return Config(
         root=root,
         apps=[_app(root, i, a, prefix) for i, a in enumerate(apps)],
         verify=_verify_list(data, "verify", top),
         ignore=_str_list(data, "ignore", top),
         mode=mode,
+        architecture=architecture,
         source=source,
     )

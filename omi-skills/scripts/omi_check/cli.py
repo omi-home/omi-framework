@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import store
+from .architecture.use_cases.check_tree import check_tree
 from .config import SETTINGS_PATH, ConfigError, load_config
 from .dbproject import check_dbproject
 from .layout import check_layout
@@ -31,6 +32,8 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
     if cfg is None:
         return None
     found = check_layout(cfg) + check_dbproject(cfg) + check_migrations(cfg, update_state)
+    if cfg.architecture:
+        found += check_tree(cfg)
     found = sorted(found, key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
     new, baselined = store.filter_new(cfg.root, found)
     return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode)
