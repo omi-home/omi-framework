@@ -2,6 +2,8 @@
 import subprocess
 
 from ...domain.errors import InfraError
+from ...domain.naming import label
+from ...domain.squad import Squad
 
 DAEMON_DOWN = "Docker daemon không chạy: mở Docker Desktop rồi chạy lại"
 
@@ -35,7 +37,7 @@ def run(argv: list[str], *, input: str | None = None, check: bool = True,
     return result
 
 
-def _lines(result: subprocess.CompletedProcess) -> list[str]:
+def lines(result: subprocess.CompletedProcess) -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
@@ -46,3 +48,9 @@ def ensure_daemon() -> None:
         down = True
     if down:
         raise InfraError(DAEMON_DOWN)
+
+
+def containers(sq: Squad, all_: bool) -> list[str]:
+    """Names of the workspace's containers (running only, or all with `all_`), by label."""
+    return lines(run(["docker", "ps", *(["-a"] if all_ else []), "--filter", f"label={label(sq)}",
+                      "--format", "{{.Names}}"]))

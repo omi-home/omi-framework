@@ -260,14 +260,14 @@ class Images(unittest.TestCase):
         # Catches: a third command's lock, created while ours was moved aside, overwritten by the put-back (F-43).
         lock = self._lock()
         lock.parent.mkdir(parents=True)
-        lock.write_text("first")   # fresh: _take_stale gives it back
+        lock.write_text("first")   # fresh: take_stale gives it back
         real_link = os.link
 
         def link(src, dst):
             lock.write_text("third")   # a third command creates the lock in the gap
             return real_link(src, dst)
         with mock.patch.object(images_mod.os, "link", link):
-            self.assertFalse(images_mod._take_stale(lock))
+            self.assertFalse(images_mod.take_stale(lock))
         self.assertEqual(lock.read_text(), "third")
         self.assertEqual(list(lock.parent.glob("build.lock.stale-*")), [])
 

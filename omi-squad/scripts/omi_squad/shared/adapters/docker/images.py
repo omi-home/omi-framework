@@ -10,7 +10,7 @@ from pathlib import Path
 from ..harness.registry import ADAPTERS, adapter
 from ..settings_file import PLUGIN_DIR, locate_plugin
 from ...domain.errors import InfraError
-from ...domain.naming import _label, squad_dir
+from ...domain.naming import label, squad_dir
 from ...domain.squad import Squad
 from ...domain.stacks import ROLE_SKILLS, stacks_of
 from . import cli as docker_cli
@@ -21,7 +21,7 @@ LOCK_WAIT = 15 * 60    # seconds a command waits for another build before giving
 LOCK_STALE = 30 * 60   # a lock file older than this is abandoned
 
 
-def _layer(name: str | None) -> str:
+def layer(name: str | None) -> str:
     return adapter(name).IMAGE_LAYER if name else ""
 
 
@@ -29,7 +29,7 @@ def dockerfile(stacks: list[str], harness: str | None = None, extra: tuple[str, 
     """Base + stack layers, then the harness's own layer when it has one (only its image carries it)."""
     parts = [(DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")]
     parts += [(DOCKER_DIR / "stacks" / f"{s}.Dockerfile").read_text(encoding="utf-8") for s in stacks]
-    parts += [_layer(harness)] if _layer(harness) else []
+    parts += [layer(harness)] if layer(harness) else []
     parts += [(DOCKER_DIR / "stacks" / f"{layer}.Dockerfile").read_text(encoding="utf-8") for layer in extra]
     return "\n".join(p.rstrip() + "\n" for p in parts) + "USER node\nWORKDIR /ws\n"
 
@@ -49,7 +49,7 @@ def image_name(sq: Squad, skills_version: str, squad_version: str, harness: str 
     stacks = stacks_of(sq.apps)
     text = dockerfile(stacks, harness, extra)
     digest = hashlib.sha1((text + skills_version + squad_version).encode("utf-8")).hexdigest()[:12]
-    suffix = f"{'-' + harness if _layer(harness) else ''}{'-' + '-'.join(extra) if extra else ''}"
+    suffix = f"{'-' + harness if layer(harness) else ''}{'-' + '-'.join(extra) if extra else ''}"
     return f"omi-agent-{'-'.join(stacks) or 'base'}{suffix}:{digest}"
 
 
@@ -78,7 +78,7 @@ def _image_present(image: str) -> bool:
     return docker_cli.run(["docker", "image", "inspect", image], check=False).returncode == 0
 
 
-def _take_stale(lock: Path) -> bool:
+def take_stale(lock: Path) -> bool:
     """Remove a stale lock atomically: rename it away first, so only one command takes it over.
     True when it was removed or already gone; False when it turned out to be fresh (put back)."""
     mine = lock.with_name(f"{lock.name}.stale-{os.getpid()}")
@@ -110,7 +110,7 @@ def _take_lock(lock: Path, image: str) -> bool:
         try:
             # shortcut: mtime-based stale lock, upgrade to pid check if builds ever take longer
             if time.time() - lock.stat().st_mtime > LOCK_STALE:
-                if _take_stale(lock):
+                if take_stale(lock):
                     continue
         except FileNotFoundError:
             continue   # released between our attempt and the stat
@@ -138,21 +138,21 @@ def ensure_image(sq: Squad, harness: str | None = None, extra: tuple[str, ...] =
         if _image_present(image):   # another command finished between our check and the lock
             return image
         build_context(sq, context, harness, extra)
-        docker_cli.run(["docker", "build", "-t", image, "--label", _label(sq), str(context)])
+        docker_cli.run(["docker", "build", "-t", image, "--label", label(sq), str(context)])
         current = {image_name(sq, *versions(sq), h) for h in (None, *ADAPTERS)}
         current |= {image_name(sq, *versions(sq), h, ("browser",)) for h in (None, *ADAPTERS)}
         current.add(image)
-        listed = [c.split() for c in docker_cli._lines(docker_cli.run(
-            ["docker", "ps", "-a", "--filter", f"label={_label(sq)}", "--format", "{{.Names}} {{.Image}}"]))]
+        listed = [c.split() for c in docker_cli.lines(docker_cli.run(
+            ["docker", "ps", "-a", "--filter", f"label={label(sq)}", "--format", "{{.Names}} {{.Image}}"]))]
         stale = [c[0] for c in listed if (c[1:] or [""])[0] not in current]   # another harness's runs go on
         if stale:
             docker_cli.run(["docker", "rm", "-f", *stale])   # they run an old image
-        old = [i for i in docker_cli._lines(docker_cli.run(
-            ["docker", "image", "ls", "--filter", f"label={_label(sq)}",
+        old = [i for i in docker_cli.lines(docker_cli.run(
+            ["docker", "image", "ls", "--filter", f"label={label(sq)}",
              "--format", "{{.Repository}}:{{.Tag}}"])) if i not in current]
         if old:
             docker_cli.run(["docker", "rmi", *old])
-        docker_cli.run(["docker", "builder", "prune", "-f", "--filter", f"label={_label(sq)}"])
+        docker_cli.run(["docker", "builder", "prune", "-f", "--filter", f"label={label(sq)}"])
     finally:
         shutil.rmtree(context, ignore_errors=True)
         shutil.rmtree(squad_dir(sq) / "build", ignore_errors=True)   # pre-digest folder of older versions

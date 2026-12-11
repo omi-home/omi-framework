@@ -29,7 +29,7 @@ def container_name(sq: Squad, owner: str, display: str) -> str:
     return f"{group(sq, owner)}-{display}-{sq.label[:6]}"
 
 
-def _label(sq: Squad) -> str:
+def label(sq: Squad) -> str:
     return f"omi.squad={sq.label}"
 
 

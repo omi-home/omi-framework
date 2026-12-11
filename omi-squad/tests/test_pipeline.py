@@ -1570,7 +1570,7 @@ class TaskGroups(PipelineBase):
         self.assertIn(other, self.fake.docker.stopped)
         listed = [c for c in self.fake.docker.named("ps") if "label=omi.task=OMI-2" in c]
         self.assertTrue(listed and all(f"label=omi.squad={self.sq.label}" in c for c in listed))
-        self.assertIn(["docker", "volume", "rm", docker_volumes._work_volume(self.sq, "OMI-2")], self.fake.docker.calls)
+        self.assertIn(["docker", "volume", "rm", docker_volumes.work_volume(self.sq, "OMI-2")], self.fake.docker.calls)
         on_home = [c for c in self.fake.docker.named("run") if "--rm" in c]
         self.assertTrue(any(f"omi-{self.sq.label}-eng-home:/home/node/.claude" in c and "s-1.jsonl" in " ".join(c)
                             for c in on_home), on_home)
@@ -1604,7 +1604,7 @@ class TaskGroups(PipelineBase):
         name = docker_naming.container_name(self.sq, "OMI-2", "engineer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
-        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-2")] = \
+        self.fake.docker.volumes[docker_volumes.work_volume(self.sq, "OMI-2")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         self.board.move_status("OMI-2", "done")
         with mock.patch.object(docker_volumes, "remove_group", side_effect=InfraError("docker rm: daemon busy")):
@@ -1618,7 +1618,7 @@ class TaskGroups(PipelineBase):
         name = docker_naming.container_name(self.sq, "OMI-2", "engineer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
-        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-2")] = \
+        self.fake.docker.volumes[docker_volumes.work_volume(self.sq, "OMI-2")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         runs_dir = self.fake.runs("OMI-2")
         runs_dir.mkdir(parents=True, exist_ok=True)
@@ -1634,7 +1634,7 @@ class TaskGroups(PipelineBase):
         self.assertEqual(sorted(p.name for p in runs_dir.iterdir()), ["report.md", "state.json", "summary.md"])
         self.assertEqual(DockerContainers(self.sq).owners(), set())
         self.assertFalse(any(n.startswith("omi-2-ws-") for n in self.fake.docker.running | self.fake.docker.stopped))
-        self.assertNotIn(docker_volumes._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
+        self.assertNotIn(docker_volumes.work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
 
     def test_cleanup_tolerates_a_concurrent_cleanup(self):
         # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `_finish` cleans the same
@@ -1812,7 +1812,7 @@ class TaskGroups(PipelineBase):
         name = docker_naming.container_name(self.sq, "OMI-2", "engineer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
-        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-2")] = \
+        self.fake.docker.volumes[docker_volumes.work_volume(self.sq, "OMI-2")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         runs_dir = self.fake.runs("OMI-2")
         runs_dir.mkdir(parents=True, exist_ok=True)
@@ -1827,7 +1827,7 @@ class TaskGroups(PipelineBase):
         self.assertEqual(sorted(p.name for p in runs_dir.iterdir()), ["report.md", "state.json", "summary.md"])
         self.assertEqual(DockerContainers(self.sq).owners(), set())
         self.assertFalse(any(n.startswith("omi-2-ws-") for n in self.fake.docker.running | self.fake.docker.stopped))
-        self.assertNotIn(docker_volumes._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
+        self.assertNotIn(docker_volumes.work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
 
     def test_waiting_task_keeps_group_at_finish(self):
         # Catches: the idle cleanup removing the group of a task parked at waiting/blocked, whose sessions
@@ -1835,13 +1835,13 @@ class TaskGroups(PipelineBase):
         name = docker_naming.container_name(self.sq, "OMI-2", "engineer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
-        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-2")] = \
+        self.fake.docker.volumes[docker_volumes.work_volume(self.sq, "OMI-2")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         self.board.move_stage("OMI-2", "waiting")
         self.board.move_status("OMI-2", "blocked")
         pipeline._finish(self.sq, self.board, [])
         self.assertIn("OMI-2", DockerContainers(self.sq).owners())
-        self.assertIn(docker_volumes._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
+        self.assertIn(docker_volumes.work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
         self.assertTrue(any(n.startswith("omi-2-ws-") for n in self.fake.docker.stopped))
 
     def test_finish_keeps_a_re_review_in_progress(self):
@@ -1865,11 +1865,11 @@ class TaskGroups(PipelineBase):
         name = docker_naming.container_name(self.sq, "OMI-1", "reviewer-x")
         self.fake.docker.running.add(name)
         self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-1"}
-        self.fake.docker.volumes[docker_volumes._work_volume(self.sq, "OMI-1")] = \
+        self.fake.docker.volumes[docker_volumes.work_volume(self.sq, "OMI-1")] = \
             {f"omi.squad={self.sq.label}", "omi.task=OMI-1"}
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
         self.assertIn("OMI-1", DockerContainers(self.sq).owners())
-        self.assertIn(docker_volumes._work_volume(self.sq, "OMI-1"), self.fake.docker.volumes)
+        self.assertIn(docker_volumes.work_volume(self.sq, "OMI-1"), self.fake.docker.volumes)
 
     def test_gate_runs_in_task_gate_container(self):
         # Catches: the gate still exec'ing in a shared slot container, or left running after the step.

@@ -525,7 +525,7 @@ class ReleaseGroup(unittest.TestCase):
         with self.assertRaises(SquadError):
             release.start(self.fake.sq, self.fake.board, "sandbox/api")
         calls = self.fake.docker.calls
-        volume = ["docker", "volume", "rm", docker_volumes._work_volume(self.fake.sq, "release")]
+        volume = ["docker", "volume", "rm", docker_volumes.work_volume(self.fake.sq, "release")]
         first_clear = calls.index(volume)
         first_gate = next(i for i, c in enumerate(calls) if c[1] == "run" and "--name" in c)
         self.assertLess(first_clear, first_gate)

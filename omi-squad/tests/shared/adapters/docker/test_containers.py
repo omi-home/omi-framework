@@ -81,6 +81,12 @@ class Containers(unittest.TestCase):
                 names.append(DockerContainers(sq).ensure("OMI-104", "engineer-sonnet-5-5-medium", home=None, work=False))
         self.assertNotEqual(names[0], names[1])
 
+    def test_container_name_is_what_ensure_creates(self):
+        # Catches: callers (stop, rm) building a name by hand that drifts from the one `ensure` creates.
+        with mock.patch.object(docker_cli, "run", FakeDocker({("docker", "ps"): (0, "")})):
+            name = self.containers().ensure("OMI-104", "gate", home=None, work=False)
+        self.assertEqual(name, naming.container_name(self.sq, "OMI-104", "gate"))
+
     def test_ensure_creates_with_labels_and_work_volume(self):
         fake = FakeDocker({("docker", "ps"): (0, "")})
         with mock.patch.object(docker_cli, "run", fake):
@@ -202,9 +208,9 @@ class Containers(unittest.TestCase):
     def test_home_volume_names(self):
         # Catches: Claude Code session volumes renamed (sessions lost) or two harnesses sharing one session store.
         other_harness(self)
-        self.assertEqual(volumes_mod._home_volume(self.sq, "eng"), f"omi-{self.sq.label}-eng-home")
-        self.assertEqual(volumes_mod._home_volume(self.sq, "eng", "claudecode"), f"omi-{self.sq.label}-eng-home")
-        self.assertEqual(volumes_mod._home_volume(self.sq, "eng", "other"), f"omi-{self.sq.label}-other-eng-home")
+        self.assertEqual(volumes_mod.home_volume(self.sq, "eng"), f"omi-{self.sq.label}-eng-home")
+        self.assertEqual(volumes_mod.home_volume(self.sq, "eng", "claudecode"), f"omi-{self.sq.label}-eng-home")
+        self.assertEqual(volumes_mod.home_volume(self.sq, "eng", "other"), f"omi-{self.sq.label}-other-eng-home")
 
     def test_ensure_mounts_the_harness_home(self):
         other_harness(self)

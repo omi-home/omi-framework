@@ -1,15 +1,12 @@
 """Naming: slugs, groups, display and container names, labels."""
 import os
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import PLUGIN, FakeDocker, make_root
+from helpers import PLUGIN, make_root
 from omi_squad.shared.adapters import settings_file
-from omi_squad.shared.adapters.docker import cli as docker_cli
-from omi_squad.shared.adapters.docker.containers import DockerContainers
 from omi_squad.shared.domain import naming
 
 SKILLS = PLUGIN.parent / "omi-skills"
@@ -42,12 +39,6 @@ class Naming(unittest.TestCase):
         # Catches: a profile switched to another harness reusing the old harness's container name.
         self.assertEqual(naming.display_name("eng-x", "m1", "medium"), "eng-x-m1-medium")
         self.assertEqual(naming.display_name("eng-x", "m1", "medium", "opencode"), "eng-x-m1-medium-opencode")
-
-    def test_container_name_is_what_ensure_creates(self):
-        # Catches: callers (stop, rm) building a name by hand that drifts from the one `ensure` creates.
-        with mock.patch.object(docker_cli, "run", FakeDocker({("docker", "ps"): (0, "")})):
-            name = DockerContainers(self.sq).ensure("OMI-104", "gate", home=None, work=False)
-        self.assertEqual(name, naming.container_name(self.sq, "OMI-104", "gate"))
 
 
 if __name__ == "__main__":

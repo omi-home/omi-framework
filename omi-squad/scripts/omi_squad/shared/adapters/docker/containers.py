@@ -4,7 +4,7 @@ import subprocess
 from collections.abc import Collection
 
 from ..harness.registry import adapter
-from ...domain.naming import _label, container_name, group, squad_dir
+from ...domain.naming import label, container_name, group, squad_dir
 from ...domain.squad import Squad
 from . import cli as docker_cli
 from . import images as images_mod
@@ -18,9 +18,7 @@ class DockerContainers:
         self.sq = sq
 
     def _containers(self, all_: bool) -> list[str]:
-        return docker_cli._lines(docker_cli.run(
-            ["docker", "ps", *(["-a"] if all_ else []), "--filter", f"label={_label(self.sq)}",
-             "--format", "{{.Names}}"]))
+        return docker_cli.containers(self.sq, all_)
 
     def _mounts(self) -> list[str]:
         hub, runs = squad_dir(self.sq) / "hub", squad_dir(self.sq) / "runs"
@@ -30,7 +28,7 @@ class DockerContainers:
 
     def _image(self, harness: str) -> str:
         """The harness's image; one with its own layer is built on first need (the base image is built up front)."""
-        return images_mod.ensure_image(self.sq, harness) if images_mod._layer(harness) else \
+        return images_mod.ensure_image(self.sq, harness) if images_mod.layer(harness) else \
             images_mod.image_name(self.sq, *images_mod.versions(self.sq), harness)
 
     def ensure(self, owner: str, display: str, *, home: str | None, work: bool, harness: str = "claudecode",
@@ -48,16 +46,16 @@ class DockerContainers:
             return name
         volumes = []
         if home:
-            volumes.append((volumes_mod._create_home(sq, home, harness), adapter(harness).HOME))
+            volumes.append((volumes_mod.create_home(sq, home, harness), adapter(harness).HOME))
         if work:
-            volume = volumes_mod._work_volume(sq, owner)
-            docker_cli.run(["docker", "volume", "create", "--label", _label(sq), "--label", f"omi.task={owner}",
+            volume = volumes_mod.work_volume(sq, owner)
+            docker_cli.run(["docker", "volume", "create", "--label", label(sq), "--label", f"omi.task={owner}",
                             volume])
             volumes.append((volume, "/ws"))
-        labels = [_label(sq), f"omi.task={owner}", f"com.docker.compose.project={grp}",
+        labels = [label(sq), f"omi.task={owner}", f"com.docker.compose.project={grp}",
                   f"com.docker.compose.service={display}"]
         docker_cli.run(["docker", "run", "-d", "--name", name, "--init",
-                        *[x for label in labels for x in ("--label", label)],
+                        *[x for entry in labels for x in ("--label", entry)],
                         *self._mounts(), *[x for volume, mount in volumes for x in ("-v", f"{volume}:{mount}")],
                         images_mod.ensure_image(sq, harness, extra) if extra else self._image(harness),
                         "sleep", "infinity"])
@@ -69,8 +67,8 @@ class DockerContainers:
     def stop_all(self, keep: Collection[str] = frozenset()) -> None:
         """Stop the running containers of the workspace, except those whose `omi.task` owner is in `keep`."""
         sq = self.sq
-        rows = docker_cli._lines(docker_cli.run(
-            ["docker", "ps", "--filter", f"label={_label(sq)}", "--format", '{{.Names}} {{.Label "omi.task"}}']))
+        rows = docker_cli.lines(docker_cli.run(
+            ["docker", "ps", "--filter", f"label={label(sq)}", "--format", '{{.Names}} {{.Label "omi.task"}}']))
         names = [row.partition(" ")[0] for row in rows if row.partition(" ")[2] not in keep]
         if names:
             docker_cli.run(["docker", "stop", *names], check=False)
@@ -79,12 +77,12 @@ class DockerContainers:
         """Owners (`omi.task` labels) that still hold a container or a work volume in this workspace."""
         sq = self.sq
         found = set()
-        for row in docker_cli._lines(docker_cli.run(
-                ["docker", "ps", "-a", "--filter", f"label={_label(sq)}",
+        for row in docker_cli.lines(docker_cli.run(
+                ["docker", "ps", "-a", "--filter", f"label={label(sq)}",
                  "--format", '{{.Names}} {{.Label "omi.task"}}'])):
             found.add(row.partition(" ")[2])
-        for row in docker_cli._lines(docker_cli.run(
-                ["docker", "volume", "ls", "--filter", f"label={_label(sq)}",
+        for row in docker_cli.lines(docker_cli.run(
+                ["docker", "volume", "ls", "--filter", f"label={label(sq)}",
                  "--format", '{{.Name}} {{.Label "omi.task"}}'])):
             found.add(row.partition(" ")[2])
         return {owner for owner in found if owner}
@@ -94,7 +92,7 @@ class DockerContainers:
         Runs on the base image: a harness's own image is never built for this."""
         sq = self.sq
         docker_cli.run(["docker", "run", "--rm", "-u", "node", "-v",
-                        f"{volumes_mod._create_home(sq, home, harness)}:{adapter(harness).HOME}",
+                        f"{volumes_mod.create_home(sq, home, harness)}:{adapter(harness).HOME}",
                         images_mod.image_name(sq, *images_mod.versions(sq)), *argv])
 
     def exec_(self, name: str, argv: list[str], *, workdir: str = "/ws", timeout: int | None = None,
@@ -111,11 +109,11 @@ class DockerContainers:
 
     def resources(self) -> dict:
         sq = self.sq
-        images = docker_cli._lines(docker_cli.run(
-            ["docker", "image", "ls", "-q", "--filter", f"label={_label(sq)}"]))
-        sizes = docker_cli._lines(docker_cli.run(
+        images = docker_cli.lines(docker_cli.run(
+            ["docker", "image", "ls", "-q", "--filter", f"label={label(sq)}"]))
+        sizes = docker_cli.lines(docker_cli.run(
             ["docker", "image", "inspect", "--format", "{{.Size}}", *images])) if images else []
         return {"containers": len(self._containers(all_=True)),
-                "volumes": len(docker_cli._lines(docker_cli.run(
-                    ["docker", "volume", "ls", "-q", "--filter", f"label={_label(sq)}"]))),
+                "volumes": len(docker_cli.lines(docker_cli.run(
+                    ["docker", "volume", "ls", "-q", "--filter", f"label={label(sq)}"]))),
                 "image_bytes": sum(int(s) for s in sizes)}
