@@ -3,11 +3,12 @@
 Host repo branches only move here, and only by fast-forward (spec 6.10 "Host repo").
 """
 import subprocess
+import sys
 from pathlib import Path
 
 from . import docker
 from .board import Board
-from .config import Squad, SquadError, repo_of
+from .config import Squad, SquadError, locate_plugin, repo_of
 
 TASK_KINDS = ("task", "bug", "chore")   # the kinds that run as tasks; any other item (epic, feature, nfr, change) keeps its group
 
@@ -96,12 +97,28 @@ def _check_tests(board: Board, plan_rel: str, tasks: list[dict]) -> None:
         raise SquadError("\n".join([f"plan {plan_rel} has tests missing from Files:", *(f["line"] for f in missing)]))
 
 
+def _check_plan(sq: Squad, plan_rel: str) -> None:
+    """Refuse (before any push) a plan creating a file outside the layout, when the
+    architecture rules are on; omi-check --plan exits 1 with one line per finding."""
+    plan = sq.root / plan_rel
+    if not plan.is_file():
+        return
+    script = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR") / "scripts" / "omi-check.py"
+    result = subprocess.run([sys.executable, str(script), "--root", str(sq.root), "--plan", str(plan)],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode == 1:
+        raise SquadError(result.stdout.strip() or result.stderr.strip() or "plan check failed")
+    if result.returncode != 0:
+        raise SquadError(f"plan check failed: {(result.stderr.strip().splitlines() or ['?'])[-1]}")
+
+
 def init(sq: Squad, board: Board, plan_rel: str) -> dict:
     board.require_approved("plan", plan_rel)
     tasks = board.tasks_of_plan(plan_rel)
     _check_repos(tasks, plan_rel)   # before any push
     _check_levels(board, tasks)   # before any push
     _check_tests(board, plan_rel, tasks)   # before any push
+    _check_plan(sq, plan_rel)   # before any push
     docker.ensure_daemon()
     names = repos(sq)
     for repo in names:

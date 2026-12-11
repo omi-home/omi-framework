@@ -1,4 +1,4 @@
-"""Command line: python omi-check.py [--root DIR] [--warn] [--json] [--summary] [--write-baseline]
+"""Command line: python omi-check.py [--root DIR] [--warn] [--json] [--summary] [--write-baseline] [--plan PATH]
 
 Exit codes: 0 clean (or warn mode / --warn), 1 new violations, 2 invalid config.
 """
@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import store
+from .architecture.use_cases.check_plan import check_plan
 from .architecture.use_cases.check_tree import check_tree
 from .config import SETTINGS_PATH, ConfigError, load_config
 from .dbproject import check_dbproject
@@ -46,6 +47,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--summary", action="store_true", help="count new violations per rule, with examples")
     p.add_argument("--write-baseline", action="store_true", help="accept all current violations")
+    p.add_argument("--plan", metavar="PATH", help="check a plan's Create: paths against the layout")
     return p
 
 
@@ -60,8 +62,31 @@ def _print_summary(result: CheckResult, examples: int = 3) -> None:
     print(f"omi-check: {len(result.new)} new violation(s) ({result.baselined} in baseline)")
 
 
+def _run_plan(root: Path, plan_path: str) -> int:
+    """`--plan PATH`: print one line per finding; exit 1 when any, 0 when the rules are off."""
+    cfg = load_config(root)
+    if cfg is None or not cfg.architecture:
+        print("architecture rules off")
+        return 0
+    try:
+        text = Path(plan_path).read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"omi-check: cannot read plan {plan_path}: {e.strerror or e}", file=sys.stderr)
+        return 2
+    findings = check_plan(cfg, text)
+    for task, path, problem, fix in findings:
+        print(f"Task {task}: {path}: {problem} → {fix}")
+    return 1 if findings else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.plan:
+        try:
+            return _run_plan(Path(args.root), args.plan)
+        except ConfigError as e:
+            print(f"omi-check: {e}", file=sys.stderr)
+            return 2
     try:
         result = run_check(Path(args.root))
     except ConfigError as e:
