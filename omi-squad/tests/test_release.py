@@ -110,7 +110,6 @@ class Release(unittest.TestCase):
                         "develop"], check=True)
         with self.assertRaises(SquadError) as ctx:
             release.start(self.sq, self.board, "sandbox/api")
-        self.assertIn("quality-control omi-framework", str(ctx.exception).replace("sandbox/api", "omi-framework"))
         self.assertIn("quality-control sandbox/api", str(ctx.exception))
 
     def test_start_refuses_with_unaccepted_cannot_check(self):

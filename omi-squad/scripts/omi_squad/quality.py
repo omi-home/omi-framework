@@ -7,7 +7,6 @@ from pathlib import Path
 from . import docker, hub, packet, release, runs
 from .config import SquadError
 from .packet import plan_sections, runs_dir
-from .runs import Outcome
 
 # Stop is pipeline.Stop; imported lazily in run() to avoid a cycle (pipeline imports release imports quality).
 
@@ -191,12 +190,6 @@ def _reports(sq, board, repo: str) -> list[tuple[str, Path]]:
         if path.exists():
             found.append((path.stat().st_mtime_ns, item["key"], path))
     return [(key, path) for _, key, path in sorted(found, reverse=True)]
-
-
-def _report_path(sq, board, repo: str) -> tuple[str, Path] | None:
-    """(chore key, acceptance.md) of the newest report; the chore is found by title+repo, newest mtime wins."""
-    reports = _reports(sq, board, repo)
-    return reports[0] if reports else None
 
 
 def _feature_files(board, feature_key: str) -> set[str]:
@@ -385,10 +378,8 @@ def run(sq, board, repo: str) -> "object":
     if failed:
         detail_parts = []
         for row in failed:
+            # F11: Files come from the owning plan task only; none found -> `needs plan` below.
             files = _bug_files(board, row["id"].rsplit(".", 1)[0])
-            # The report's files cell may name the likely file; prefer the plan task's Files when found.
-            if files is None and row.get("files"):
-                files = [{"action": "modify", "path": p.strip()} for p in row["files"].split(",") if p.strip()]
             bug = _create_bug(board, repo, row, files)
             if files:
                 _sync_bug_files(sq.root / ".omi" / "board" / "board.db", bug, files)
@@ -404,7 +395,8 @@ def run(sq, board, repo: str) -> "object":
 
 
 def accept(sq, board, repo: str, ids: list[str] | None, reason: str) -> dict:
-    found = _report_path(sq, board, repo)
+    reports = _reports(sq, board, repo)
+    found = reports[0] if reports else None
     if not found:
         raise SquadError(f"{repo}: no quality control report to accept")
     key, path = found

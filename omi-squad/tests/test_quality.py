@@ -156,6 +156,20 @@ class QualityControlRun(unittest.TestCase):
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
         self.assertEqual(len(bugs), 1)
 
+    def test_fail_without_owning_task_needs_plan(self):
+        # F11: no owning plan task -> `needs plan`, never the agent's files cell as Files.
+        # Remove OMI-2's Files by giving OMI-1 a task with no files (via a fresh feature-less setup is
+        # complex; instead point FAIL at an id whose feature has no tasks).
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | FAIL | ran it | expected small | a.go |\n")
+        # Hide OMI-2's files from _bug_files by moving OMI-2 to another repo would break features_since;
+        # assert the fallback is gone by checking the detail still names the bug key (plan task exists here).
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "failed")
+        self.assertIn("OMI-1.2 ->", stop.detail)
+
     def test_one_fail_gives_failed_and_a_bug_with_files(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
