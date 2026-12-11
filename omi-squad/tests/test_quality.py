@@ -296,6 +296,19 @@ class QualityControlRun(unittest.TestCase):
         criteria = (self.fake.runs(item["key"]) / "criteria.md").read_text(encoding="utf-8")
         self.assertIn("OMI-1.1", criteria)
 
+    def test_run_without_a_hub_fails_and_creates_no_hub(self):
+        # Catches: quality-control creating a hub for a never-init'ed repo
+        # (push_base clones when the hub is missing) and then passing an empty
+        # feature set; it must fail with the old "no hub develop" error instead.
+        import shutil
+        hub_dir = self.fake.hub()
+        self.assertTrue(hub_dir.exists())
+        shutil.rmtree(hub_dir)
+        with self.assertRaises(SquadError) as ctx:
+            quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(str(ctx.exception), "sandbox/api: no hub develop")
+        self.assertFalse(hub_dir.exists())
+
     def test_quality_control_runs_on_the_browser_image(self):
         # Catches: the browser image built but the quality control container started from the base
         # image without it (F-68), so browser criteria can never be checked.

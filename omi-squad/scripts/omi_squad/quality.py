@@ -379,6 +379,8 @@ def _sync_bug_files(board, bug_key: str, files: list[dict]) -> None:
 def run(sq, board, repo: str) -> "object":
     from .pipeline import Stop
     key = _chore_key(board, repo)
+    if not hub.hub_path(sq.root, repo).exists():
+        raise SquadError(f"{repo}: no hub {sq.base_branch}")
     hub.push_base(sq, repo)
     sha = _hub_sha(sq, repo)
     features = features_since(sq, board, repo)

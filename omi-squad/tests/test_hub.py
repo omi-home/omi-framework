@@ -168,12 +168,9 @@ class Hub(unittest.TestCase):
             hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "sandbox/api: no 'develop' branch; create it from main first")
 
-    def test_push_base_is_public_and_pushes_a_host_commit(self):
-        # Catches: _push_base staying private, so quality-control cannot push the
-        # host's develop before reading the hub sha; and a host commit made after
-        # init never reaching the hub until the next init.
-        self.assertTrue(hasattr(hub, "push_base"))
-        self.assertFalse(hasattr(hub, "_push_base"))
+    def test_push_base_pushes_a_host_commit(self):
+        # Catches: a host commit made after init never reaching the hub until the
+        # next init, so quality-control (which pushes first) would check a stale sha.
         hub.init(self.sq, self.board, "docs/plans/p.md")
         (self.host / "a.go").write_text("package a // host ahead\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: host ahead")
