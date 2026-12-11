@@ -244,18 +244,26 @@ def _stop_gate(sq: Squad, key: str) -> None:
     docker.stop(sq, docker.container_name(sq, key, "gate"))
 
 
-def _cleanup(sq: Squad, board: Board, key: str) -> None:
-    """After a merge: sessions' transcripts, the task's containers and work volume, the run's temporary files."""
-    state = runs.load_state(sq.root, key)
-    for role, home in (("engineer", "eng"), ("reviewer", "rev")):
-        if state[f"{role}_session"]:   # the session's harness keeps its transcript
-            h = harness.adapter(state[f"{role}_session_harness"])
-            docker.on_home(sq, home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
-    docker.remove_group(sq, key)
-    folder = packet.runs_dir(sq.root, key)
-    for path in folder.iterdir() if folder.exists() else ():
-        if path.name not in KEEP:
-            shutil.rmtree(path) if path.is_dir() else path.unlink()
+def _cleanup(sq: Squad, board: Board, key: str, note: str = "after the merge") -> None:
+    """After a merge, or for a task closed by hand at `done`: sessions' transcripts, the task's containers
+    and work volume, the run's temporary files. A cleanup failure is logged in summary.md, never raised:
+    the merge (or the finished run that called `_finish`) must not turn into a stop for it."""
+    try:
+        state = runs.load_state(sq.root, key)
+        for role, home in (("engineer", "eng"), ("reviewer", "rev")):
+            if state[f"{role}_session"]:   # the session's harness keeps its transcript
+                h = harness.adapter(state[f"{role}_session_harness"])
+                docker.on_home(sq, home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
+        docker.remove_group(sq, key)
+        folder = packet.runs_dir(sq.root, key)
+        for path in folder.iterdir() if folder.exists() else ():
+            if path.name not in KEEP:
+                shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
+    except InfraError as exc:
+        folder = packet.runs_dir(sq.root, key)
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f"\n## Cleanup\n\nfailed {note} (clean removes what is left): {exc}\n")
 
 
 def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
@@ -307,11 +315,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     finally:
         _stop_gate(sq, key)
         slots.release(sq, slot)
-    try:
-        _cleanup(sq, board, key)
-    except InfraError as exc:   # the merge has landed: a cleanup failure must not turn it into a stop
-        with (packet.runs_dir(sq.root, key) / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-            f.write(f"\n## Cleanup\n\nfailed after the merge (clean removes what is left): {exc}\n")
+    _cleanup(sq, board, key)   # the merge has landed: a cleanup failure is logged there, never a stop
     _set_result(sq, key, "merged", done["develop_sha"])
     return Stop(key, "merged", done["develop_sha"])
 
@@ -560,8 +564,9 @@ def merge_queued(sq: Squad, board: Board) -> list[Stop]:
 
 
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
-    """When nothing runs any more: sync every host repo, then stop every container (groups and volumes stay: a
-    waiting task resumes in them, a merged one already removed its own)."""
+    """When nothing runs any more: clean up a task closed by hand at `done` (its group still in Docker), sync
+    every host repo, then stop every container (a waiting task's group and volumes stay, so it resumes in
+    them; a merged one already removed its own)."""
     items = board.call("list")
     tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
@@ -569,13 +574,7 @@ def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
         held = docker.owners(sq)
         for item in tasks:
             if item["stage"] == "done" and item["key"] in held:
-                try:
-                    _cleanup(sq, board, item["key"])
-                except InfraError as exc:   # the work is done: a cleanup failure must not fail this run
-                    folder = packet.runs_dir(sq.root, item["key"])
-                    folder.mkdir(parents=True, exist_ok=True)
-                    with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-                        f.write(f"\n## Cleanup\n\nfailed (clean removes what is left): {exc}\n")
+                _cleanup(sq, board, item["key"], note="at finish")
         for repo in hub.repos(sq):
             try:
                 hub.sync(sq, repo)

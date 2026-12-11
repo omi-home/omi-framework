@@ -1146,6 +1146,42 @@ class TaskGroups(PipelineBase):
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["merge_result"]["kind"], "merged")
         self.assertIn("daemon busy", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
+    def test_hand_closed_cleanup_failure_does_not_fail_finish(self):
+        # Catches: a Docker hiccup cleaning a hand-closed task failing the run/merge that reached idle, instead
+        # of leaving a summary.md note for `clean`.
+        name = docker.container_name(self.sq, "OMI-2", "engineer-x")
+        self.fake.docker.running.add(name)
+        self.fake.docker.labels[name] = {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
+        self.fake.docker.volumes[docker._work_volume(self.sq, "OMI-2")] = \
+            {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
+        self.board.move_status("OMI-2", "done")
+        with mock.patch.object(docker, "remove_group", side_effect=InfraError("docker rm: daemon busy")):
+            self.assertEqual(pipeline._finish(self.sq, self.board, []), [])
+        self.assertIn("daemon busy", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+        self.assertIn("OMI-2", docker.owners(self.sq))   # nothing was removed: `clean` still finds it
+
+    def test_cleanup_tolerates_a_concurrent_cleanup(self):
+        # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `_finish` cleans the same
+        # key) where the second loses the unlink/rmtree race and errors.
+        runs_dir = self.fake.runs("OMI-2")
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        (runs_dir / "sub").mkdir()
+        (runs_dir / "sub" / "x.md").write_text("x\n", encoding="utf-8")
+        (runs_dir / "run-1.json").write_text("{}\n", encoding="utf-8")
+        remove_group, real_rmtree = docker.remove_group, pipeline.shutil.rmtree
+        gone = []
+
+        def raced(sq, key):
+            remove_group(sq, key)
+            gone.append(1)
+            real_rmtree(runs_dir / "sub", ignore_errors=True)   # the other cleanup wins the folder/file race
+            (runs_dir / "run-1.json").unlink(missing_ok=True)
+        with mock.patch.object(docker, "remove_group", raced):
+            pipeline._cleanup(self.sq, self.board, "OMI-2")
+            pipeline._cleanup(self.sq, self.board, "OMI-2")
+        self.assertEqual(len(gone), 2)
+        self.assertEqual(sorted(p.name for p in runs_dir.iterdir() if p.name != "state.json"), [])
+
     def test_blocked_task_keeps_group(self):
         # Catches: a stopped task losing its containers or its uncommitted work when the run ends.
         self.fake.agent = self.fake.agent_writes({}, status="BLOCKED", question="no db")
