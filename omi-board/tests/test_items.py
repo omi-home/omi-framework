@@ -323,6 +323,12 @@ class Items(unittest.TestCase):
             self.assertIn("--file", err)
         self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"], [])
 
+    def test_finding_file_without_value_exits_1(self):
+        # Catches: cli.py _Parser.error matching any message containing --file (so `finding add
+        # --file` with no value, or an unrecognized --file, exits 2/ConfigError instead of 1).
+        self.assertEqual(run_cli(self.root, "finding", "add", "--file")[0], 1)
+        self.assertEqual(run_cli(self.root, "add", "task", "T", "--file", "x")[0], 1)
+
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(self.root), "add", "task", f"t{i}", "--json"],

@@ -23,8 +23,11 @@ class _Parser(argparse.ArgumentParser):
     value is the one exception: argparse type errors on it exit 2 (see _file_arg)."""
 
     def error(self, message):
-        # A malformed --file is a usage error (exit 2); every other bad value exits 1.
-        raise RootError(message) if "--file" in message else BoardError(message)
+        # Only _file_arg's own error (edit --file) is a usage error (exit 2); every other bad
+        # value exits 1 -- including `finding add --file` with no value and unrecognized --file.
+        if "argument --file: '" in message and "must be <create|modify|test>" in message:
+            raise RootError(message)
+        raise BoardError(message)
 
 
 def _nullable(value):
