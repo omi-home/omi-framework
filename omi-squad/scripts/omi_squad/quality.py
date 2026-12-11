@@ -351,6 +351,9 @@ def run(sq, board, repo: str) -> "object":
             fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or runs.collect(sq, board, key)
     finally:
         board.move_stage(key, "done")
+        # Fix round 3: hold no group, so pipeline._finish never _cleanups this chore (which would
+        # delete acceptance.md/criteria.md that accept/require_accepted still need).
+        docker.remove_group(sq, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
     # The agent wrote acceptance.md for the ids it checked; merge carried PASS rows back in criteria order.
