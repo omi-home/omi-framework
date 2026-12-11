@@ -1240,25 +1240,52 @@ class TaskGroups(PipelineBase):
 
     def test_cleanup_tolerates_a_concurrent_cleanup(self):
         # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `_finish` cleans the same
-        # key) where the second loses the unlink/rmtree race and errors.
+        # key) where the second loses the unlink/rmtree race and errors. Delete the paths after `iterdir` has
+        # listed them (F-63): patch `packet.runs_dir` so `iterdir` yields a path that no longer exists.
+        import shutil as _shutil
+        from omi_squad import packet as _packet
         runs_dir = self.fake.runs("OMI-2")
         runs_dir.mkdir(parents=True, exist_ok=True)
-        (runs_dir / "sub").mkdir()
+        (runs_dir / "sub").mkdir(exist_ok=True)
         (runs_dir / "sub" / "x.md").write_text("x\n", encoding="utf-8")
         (runs_dir / "run-1.json").write_text("{}\n", encoding="utf-8")
-        remove_group, real_rmtree = docker.remove_group, pipeline.shutil.rmtree
-        gone = []
+        real_runs_dir = _packet.runs_dir
 
-        def raced(sq, key):
-            remove_group(sq, key)
-            gone.append(1)
-            real_rmtree(runs_dir / "sub", ignore_errors=True)   # the other cleanup wins the folder/file race
-            (runs_dir / "run-1.json").unlink(missing_ok=True)
-        with mock.patch.object(docker, "remove_group", raced):
-            pipeline._cleanup(self.sq, self.board, "OMI-2")
-            pipeline._cleanup(self.sq, self.board, "OMI-2")
-        self.assertEqual(len(gone), 2)
-        self.assertEqual(sorted(p.name for p in runs_dir.iterdir() if p.name != "state.json"), [])
+        class StaleFolder:
+            """Stands in for the runs folder: `exists` is true, `iterdir` lists entries already deleted."""
+
+            def __init__(self, real):
+                self._real = real
+                self._stale = [real / "sub", real / "run-1.json",
+                               real / "phantom-dir", real / "phantom-file"]
+
+            def exists(self):
+                return True
+
+            def iterdir(self):
+                _shutil.rmtree(self._real / "sub", ignore_errors=True)
+                (self._real / "run-1.json").unlink(missing_ok=True)
+                return iter(list(self._stale))
+
+            def __truediv__(self, name):
+                return self._real / name
+
+            def mkdir(self, *a, **kw):
+                return self._real.mkdir(*a, **kw)
+
+        state = {"patched": 0}
+
+        def stale_runs_dir(root, key):
+            state["patched"] += 1
+            if state["patched"] == 1:
+                return real_runs_dir(root, key)   # load_state's state.json read: the real folder
+            return StaleFolder(real_runs_dir(root, key))
+
+        with mock.patch.object(_packet, "runs_dir", stale_runs_dir), \
+                mock.patch.object(pipeline.packet, "runs_dir", stale_runs_dir):
+            pipeline._cleanup(self.sq, self.board, "OMI-2")   # must not raise on the vanished paths
+        self.assertFalse((runs_dir / "sub").exists())
+        self.assertFalse((runs_dir / "run-1.json").exists())
 
     def test_blocked_task_keeps_group(self):
         # Catches: a stopped task losing its containers or its uncommitted work when the run ends.
