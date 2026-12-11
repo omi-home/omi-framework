@@ -101,7 +101,7 @@ def check_tree(cfg) -> list[Violation]:
 
         for rel, prel in zip(rels, proj_rels):
             p = place_of(rel, app.stack, pkg_names)
-            # --- flat: a package file whose Place.layer is None (package-root files allowed).
+            # flat: a package file whose Place.layer is None (package-root files allowed).
             if p is not None and _is_flat(app.stack, rel, p):
                 out.append(Violation("flat", prel, None,
                                      f"{p.feature or 'package'} file outside a layer folder",
@@ -111,12 +111,12 @@ def check_tree(cfg) -> list[Violation]:
                 text = text_path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            # --- sections: one violation per divider line.
+            # sections: one violation per divider line.
             for ln in divider.lines(text):
                 out.append(Violation("sections", prel, ln,
                                      "section divider in a single-responsibility file",
                                      "split the file at each divider"))
-            # --- layers: per forbidden import, one per (file, line, top-level/destination).
+            # layers: per forbidden import, one per (file, line, top-level/destination).
             if p is None:
                 continue
             if rel.endswith(".py"):
@@ -144,7 +144,7 @@ def check_tree(cfg) -> list[Violation]:
                 seen.add(key)
                 out.append(Violation("layers", prel, line, problem,
                                      _layers_fix(p, dst, mod, is_js)))
-        # --- mirror: a test file whose expected source does not exist.
+        # mirror: a test file whose expected source does not exist.
         # domain.mirror expects app-relative paths for the python stack and
         # project-relative paths for plugin (it picks the plugin by prefix).
         for rel, prel in zip(rels, proj_rels):
