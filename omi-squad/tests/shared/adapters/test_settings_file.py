@@ -105,6 +105,17 @@ class SettingsFile(unittest.TestCase):
             settings_file.load(root)
         self.assertIn("omi-setting.json", str(ctx.exception))
 
+    def test_repo_of(self):
+        root = make_root(self.tmp, BASE)
+        make_repo(root / "sandbox" / "api")
+        (root / "sandbox" / "api" / "cmd").mkdir()
+        self.assertEqual(settings_file.repo_of(root, "sandbox/api"), "sandbox/api")
+        self.assertEqual(settings_file.repo_of(root, "sandbox/api/cmd"), "sandbox/api")
+        (root / "plain").mkdir()
+        with self.assertRaises(SquadError) as ctx:
+            settings_file.repo_of(root, "plain")
+        self.assertIn("plain: not inside a git repository", str(ctx.exception))
+
     def test_locate_plugin_order(self):
         # Catches: a checkout's squad using an installed plugin instead of the checkout's sibling
         # (mixed versions crash on a newer board.db), picking another project's install, or ignoring the override.

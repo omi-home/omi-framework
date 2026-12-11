@@ -16,7 +16,7 @@ def _err(message: str) -> ConfigError:
 
 def load(root: Path) -> Squad:
     """`skills.apps` from omi-setting.json; settings and profiles from omi-board (it validates them on write)."""
-    from ...board import Board   # board.py imports errors from shared.domain, not this adapter
+    from ...board import Board   # board.py imports locate_plugin from this module; the lazy import breaks the cycle
     root = Path(root).resolve()   # git -C <repo> reads a relative hub path against the repo
     path = root / ".omi" / "omi-setting.json"
     try:
