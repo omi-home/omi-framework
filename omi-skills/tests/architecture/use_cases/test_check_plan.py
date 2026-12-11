@@ -188,12 +188,26 @@ class CheckPlan(unittest.TestCase):
                          "rename to omi-squad/tests/pipeline/domain/test_misc.py")
 
     def test_synthetic_app_existing_script_folder_create_is_clean(self):
-        # Catches (fix-1 #2): with no configured app, the synthetic app's walk must see
-        # scripts/jobs/ already on disk without __init__.py, so creating a script there
-        # is not flat (the walk is built once and reused, keyed by (path, stack)).
+        # Catches (fix-1 #2, fix-2 #1): the configured app (omi-squad) does not cover
+        # repo/, so the synthetic app for repo/ must be built, its walk must see
+        # scripts/jobs/ already on disk without __init__.py, and creating a script
+        # there is not flat (the walk is built once and reused, keyed by (path, stack)).
         files = {**BASE, "repo/scripts/jobs/gate_job.py": ""}
-        found = findings(plan("- Create: `scripts/jobs/slot_job.py`"), files=files, repo="repo")
+        found = findings(plan("- Create: `scripts/jobs/slot_job.py`"), files=files,
+                         repo="repo", app_path="omi-squad")
         self.assertEqual(found, [])
+
+    def test_script_folder_of_another_plugin_is_a_package_here(self):
+        # Catches (fix-2 #2): script folders recorded by bare name made omi-board's
+        # scripts/jobs/ look like omi-squad's script folder. With project paths,
+        # omi-board/scripts/jobs/x.py (a plan-created folder) is flat.
+        files = {
+            **BASE,
+            "omi-squad/scripts/jobs/gate_job.py": "",
+        }
+        found = findings(plan("- Create: `omi-board/scripts/jobs/x.py`"), files=files)
+        self.assertEqual(len(found), 1)
+        self.assertIn("flat", found[0][2])
 
     def test_plan_created_folder_counts_as_package(self):
         # Catches (fix-1 #3): a folder the plan creates under scripts/ is a package even

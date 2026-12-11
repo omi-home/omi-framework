@@ -45,6 +45,23 @@ def packages_of(rels) -> set[str]:
     return out
 
 
+def script_dirs_of(rels) -> set[str]:
+    """Project paths of every folder directly under `scripts/` in `rels`
+    (`<plugin>/scripts/<dir>`), whether or not it holds `__init__.py`.
+
+    The full prefix (not the bare folder name) keeps two plugins apart:
+    `omi-squad/scripts/jobs` is a script folder, `omi-board/scripts/jobs` is not.
+    """
+    out: set[str] = set()
+    for rel in rels:
+        parts = [p for p in str(rel).split("/") if p]
+        if "scripts" in parts:
+            i = parts.index("scripts")
+            if i + 1 < len(parts) and not parts[i + 1].endswith(".py"):
+                out.add("/".join(parts[: i + 2]))
+    return out
+
+
 def _from_feature(pkg: str, rest: list[str]) -> Place | None:
     """rest = parts after the package folder; rest[0] is the feature/shared/entry."""
     if not rest:

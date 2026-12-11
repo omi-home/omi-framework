@@ -70,6 +70,18 @@ class PlaceOfPlugin(unittest.TestCase):
         self.assertEqual(place.place_of("scripts/omi_squad/pipeline/use_cases/gate.py", "plugin"),
                          Place("omi_squad", "pipeline", "use_cases"))
 
+    def test_script_dirs_of_gives_project_paths(self):
+        # Catches (fix-2 #4): script folders recorded by bare name, so jobs/ under one
+        # plugin was confused with jobs/ under another.
+        rels = ["omi-squad/scripts/jobs/gate_job.py",
+                "omi-board/scripts/jobs/x.py",
+                "omi-squad/scripts/omi_squad/__init__.py",
+                "scripts/pkg/__init__.py",
+                "scripts/run.py"]
+        self.assertEqual(place.script_dirs_of(rels),
+                         {"omi-squad/scripts/jobs", "omi-board/scripts/jobs",
+                          "omi-squad/scripts/omi_squad", "scripts/pkg"})
+
     def test_script_folder_without_init_is_not_a_package(self):
         # Catches (OMI-319): scripts/jobs/ (entry scripts run by path, no __init__.py)
         # read as package `jobs`, so scripts/jobs/gate_job.py was reported flat.

@@ -13,7 +13,7 @@ import re
 from ...config import App
 from ...walk import iter_files
 from ..domain import mirror
-from ..domain.place import packages_of, place_of
+from ..domain.place import packages_of, place_of, script_dirs_of
 from .check_tree import _flat_fix, _is_flat, _is_test_file, _mirror_fix, _packages, _test_stem
 
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
@@ -110,8 +110,6 @@ def _walks_for(cfg, created_paths: list[str], repo: str | None = None, apps=None
     packages maps a package name to its project-relative folder (from walked files,
     cfg.ignore honoured, plus packages the plan itself creates). Walks are keyed by
     (app.path, app.stack); `apps` (configured + synthetic) is built once by the caller.
-    A folder under scripts/ that a walk sees but never marks with __init__.py (jobs/)
-    is a script folder, not a package — it is not added from created paths either.
     """
     packages: dict[str, str] = {}
     walks = {}
@@ -185,35 +183,25 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
     # Configured + synthetic apps built once; one file walk per app, hoisted out of the loop.
     apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
     packages, walks = _walks_for(cfg, created_paths, repo, apps)
-    # Package names from each app's walk (a folder under scripts/ with __init__.py), keyed
-    # by (path, stack). A folder the plan creates under scripts/ counts as a package for
-    # its own files (fix-1 #3) — recognised in the loop below, not via the global
-    # `packages` map, which also carries disk folders (a script folder such as jobs/
-    # already on disk without __init__.py is never a package).
-    pkg_by_app: dict[tuple[str, str], set[str]] = {}
+    # Per-app package and script dirs by project path (`<plugin>/scripts/<dir>`), keyed
+    # by (path, stack): a package folder holds __init__.py; a script folder (jobs/) does
+    # not. A folder the plan creates under scripts/ counts as a package for its own
+    # files (fix-1 #3) — recognised in the loop below, not via the global `packages`
+    # map, which also carries disk folders.
+    pkg_dirs: dict[tuple[str, str], set[str]] = {}
+    script_dirs: dict[tuple[str, str], set[str]] = {}
     for a in apps:
         if a.stack != "plugin":
             continue
         rels = walks.get((a.path, a.stack), [])
-        names = packages_of(rels) | packages_of([a.project_path(r) for r in rels])
-        # A package the plan creates (its __init__.py is a created path) counts too.
-        names |= packages_of(created_paths)
-        pkg_by_app[(a.path, a.stack)] = names
-    # Folders under scripts/ the walks saw on disk, per app: an existing folder the
-    # walk never marked with __init__.py is a script folder (jobs/), not a package.
-    script_folders: dict[tuple[str, str], set[str]] = {}
-    for a in apps:
-        if a.stack != "plugin":
-            continue
-        rels = walks.get((a.path, a.stack), [])
-        seen: set[str] = set()
-        for r in rels:
-            pp = r.split("/")
-            if "scripts" in pp:
-                si = pp.index("scripts")
-                if si + 1 < len(pp):
-                    seen.add(pp[si + 1])
-        script_folders[(a.path, a.stack)] = seen - pkg_by_app.get((a.path, a.stack), set())
+        proj_rels = [a.project_path(r) for r in rels]
+        pkg_names = packages_of(rels) | packages_of(proj_rels) | packages_of(created_paths)
+        all_dirs = script_dirs_of(proj_rels) | script_dirs_of(created_paths)
+        pkg_dirs[(a.path, a.stack)] = {d for d in all_dirs if d.rsplit("/", 1)[-1] in pkg_names}
+        # Script dirs are the folders under scripts/ the walk saw on disk that are not
+        # packages. A created folder not on disk is not a script dir (fix-1 #3);
+        # one the plan also creates __init__.py for is a package (in pkg_dirs).
+        script_dirs[(a.path, a.stack)] = script_dirs_of(proj_rels) - pkg_dirs[(a.path, a.stack)]
     out: list[tuple[int, str, str, str]] = []
     for task, path, proj in joined:
         if tasks is not None and task not in tasks:
@@ -222,14 +210,17 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
         if app is None:
             continue
         rel = _app_rel(app, proj)
-        known = set(pkg_by_app.get((app.path, app.stack), set()))
+        known = set(packages_of(walks.get((app.path, app.stack), []))) \
+            | set(packages_of([app.project_path(r) for r in walks.get((app.path, app.stack), [])]))
         sp = rel.split("/")
         if "scripts" in sp:
             si = sp.index("scripts")
             if si + 1 < len(sp):
                 folder = sp[si + 1]
+                prefix = "/".join(proj.split("/")[: proj.split("/").index("scripts") + 2]) \
+                    if "scripts" in proj.split("/") else None
                 direct = len(sp) == si + 3   # scripts/<folder>/<file>: a script run by path
-                if folder not in script_folders.get((app.path, app.stack), set()) or not direct:
+                if prefix not in script_dirs.get((app.path, app.stack), set()) or not direct:
                     known.add(folder)   # plan-created folder: a package for its own files
         place = place_of(rel, app.stack, known)
         if place is not None:
