@@ -142,6 +142,111 @@ class FeaturesSinceTests(unittest.TestCase):
             self.assertEqual([f["key"] for f in features_since(squad, board, "repo")],
                              ["OMI-board", "OMI-squad"])
 
+    def _marketplace(self, root):
+        host = make_repo(root / "repo", {
+            ".claude-plugin/marketplace.json": json.dumps({"name": "m", "plugins": [
+                {"name": "omi-board", "source": "./omi-board"},
+                {"name": "omi-squad", "source": "./omi-squad"}]}),
+            "omi-board/.claude-plugin/plugin.json": json.dumps({"name": "omi-board", "version": "1.0.0"}),
+            "omi-squad/.claude-plugin/plugin.json": json.dumps({"name": "omi-squad", "version": "1.0.0"}),
+        })
+
+        def commit(path, text, tag=None):
+            target = host / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            git(host, "add", "-A")
+            git(host, "commit", "-q", "-m", f"feat: {path}")
+            sha = git(host, "rev-parse", "HEAD")
+            if tag:
+                git(host, "tag", tag)
+            return sha
+
+        return host, commit
+
+    def _merged(self, root, task_key, sha, before=None):
+        state = root / ".omi" / "squad" / "runs" / task_key / "state.json"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        merge = {"kind": "merged", "detail": sha}
+        if before:
+            merge["before_sha"] = before
+        state.write_text(json.dumps({"merge_result": merge}), encoding="utf-8")
+
+    def test_features_since_root_only_merge_released_by_any_tag(self):
+        # Catches (fix-1 #3): a merge touching no plugin folder (root files only) listed forever
+        # because no unit tag could ever release it.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            host, commit = self._marketplace(root)
+            root_sha = commit("README.md", "root only\n")
+            commit("omi-board/x.py", "x\n", "omi-board-v1.0.0")
+            commit("omi-squad/y.py", "y\n", "omi-squad-v1.0.0")
+            after_sha = commit("README.md", "root again\n")
+            features = [{"key": k, "kind": "feature", "repo": "repo", "status": "done", "links": []}
+                        for k in ("OMI-root", "OMI-root-after")]
+            tasks = [{"key": f"T-{n}", "kind": "task", "repo": "repo", "parent": f"OMI-{n}",
+                      "status": "done", "stage": "done"} for n in ("root", "root-after")]
+            self._merged(root, "T-root", root_sha)
+            self._merged(root, "T-root-after", after_sha)
+            board = SimpleNamespace(call=lambda *a, **k: features + tasks)
+            self.assertEqual([f["key"] for f in features_since(SimpleNamespace(root=root), board, "repo")],
+                             ["OMI-root-after"])
+
+    def test_features_since_uses_whole_task_range(self):
+        # Catches (fix-1 #4): a task whose earlier commit touched omi-squad and whose tip commit
+        # touches only omi-board. The `sha^` fallback sees one folder (omi-board), so omi-board's
+        # tag (on the tip) releases the whole merge — the omi-squad part included. With the
+        # recorded develop-before-ff the whole range is diffed (both folders touched): the
+        # omi-squad part is unreleased (no omi-squad tag), so the feature stays listed.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            host, commit = self._marketplace(root)
+            base_sha = git(host, "rev-parse", "HEAD")
+            commit("omi-squad/first.py", "first\n")
+            tip_sha = commit("omi-board/fix.py", "fix\n", "omi-board-v1.0.0")
+            features = [{"key": k, "kind": "feature", "repo": "repo", "status": "done", "links": []}
+                        for k in ("OMI-range", "OMI-fallback")]
+            tasks = [{"key": f"T-{n}", "kind": "task", "repo": "repo", "parent": f"OMI-{n}",
+                      "status": "done", "stage": "done"} for n in ("range", "fallback")]
+            self._merged(root, "T-range", tip_sha, before=base_sha)
+            self._merged(root, "T-fallback", tip_sha)
+            board = SimpleNamespace(call=lambda *a, **k: features + tasks)
+            self.assertEqual([f["key"] for f in features_since(SimpleNamespace(root=root), board, "repo")],
+                             ["OMI-range"])
+
+class ReportRoundTripTests(unittest.TestCase):
+    def _roundtrip(self, rows):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "acceptance.md"
+            path.write_text(quality._render_report("abc123", rows), encoding="utf-8")
+            return quality.parse_report(path), path.read_text(encoding="utf-8")
+
+    def _row(self, text):
+        return {"id": "OMI-1.1", "result": "PASS", "evidence": "ran it", "expected_vs_seen": "",
+                "files": "", "accepted": None, "text": text}
+
+    def test_pipe_text_round_trips(self):
+        # Catches (fix-1 #1): a criterion containing `|` (this plan's own table bullet becomes one
+        # through the plan fallback) parsed back cut off, so its PASS never carried over and the
+        # release notes printed the truncated text.
+        text = "a table `| id | result |` here"
+        rows, _ = self._roundtrip([self._row(text)])
+        self.assertEqual(rows[0]["text"], text)
+        self.assertEqual(rows[0]["result"], "PASS")
+
+    def test_text_named_text_round_trips(self):
+        # Catches (fix-1 #8): a criterion whose text is literally "text" blanked by the header check.
+        rows, _ = self._roundtrip([self._row("text")])
+        self.assertEqual(rows[0]["text"], "text")
+
+    def test_multiline_text_stays_one_line(self):
+        # Catches (fix-1 #5): a multi-line Success paragraph written raw broke the table row across
+        # lines, so the parsed text was only its first line.
+        rows, rendered = self._roundtrip([self._row("first line\nsecond line")])
+        row_lines = [line for line in rendered.splitlines() if line.startswith("| OMI-1.1")]
+        self.assertEqual(len(row_lines), 1)
+        self.assertEqual(" ".join(rows[0]["text"].split()), "first line second line")
+
 
 PASS_ROWS = "| OMI-1.1 | PASS | ran the CLI, saw the output |  |  |\n| OMI-1.2 | PASS | ran the check |  |  |\n"
 
@@ -409,6 +514,75 @@ class QualityControlRun(unittest.TestCase):
         self.assertNotIn("OMI-1.2", criteria)   # the other criterion carried over untouched
         text = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
         self.assertIn("rechecked new text", text)
+
+    def test_pipe_criterion_text_carries_over(self):
+        # Catches (fix-1 #1): a PASS whose criterion text contains `|` never carrying over (and the
+        # release notes printing the truncated text), because the rendered cell did not round-trip.
+        pipe_text = "a table `| id | result |` here"
+        plan_path = self.sq.root / "docs" / "plans" / "p.md"
+        plan_path.write_text(plan_path.read_text(encoding="utf-8").replace(
+            "Two tasks that share a file.", pipe_text), encoding="utf-8")
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+        rendered = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
+        self.assertIn(pipe_text.replace("|", "\\|"), rendered)
+        # An unrelated merge moves develop; with the text unchanged every PASS must carry over.
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+
+        def rerun(key_, sha):
+            raise AssertionError("agent must not run when every criterion carries over")
+
+        self.fake.quality_control = self.fake.quality_control_writes(rerun)
+        before = len(self.fake.qc_argvs())
+        second = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(second.kind, "passed")
+        self.assertEqual(len(self.fake.qc_argvs()), before)
+        rows = quality.parse_report(self.fake.runs(first.key) / "acceptance.md")
+        self.assertEqual(rows[0]["text"], pipe_text)
+
+    def test_text_named_text_carries_over(self):
+        # Catches (fix-1 #8): a criterion whose text is literally "text" never carrying over.
+        plan_path = self.sq.root / "docs" / "plans" / "p.md"
+        plan_path.write_text(plan_path.read_text(encoding="utf-8").replace(
+            "Two tasks that share a file.", "text"), encoding="utf-8")
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+
+        def rerun(key_, sha):
+            raise AssertionError("agent must not run when every criterion carries over")
+
+        self.fake.quality_control = self.fake.quality_control_writes(rerun)
+        before = len(self.fake.qc_argvs())
+        self.assertEqual(quality.run(self.sq, self.board, "sandbox/api").kind, "passed")
+        self.assertEqual(len(self.fake.qc_argvs()), before)
+
+    def test_multiline_criterion_text_carries_over(self):
+        # Catches (fix-1 #5): a multi-line Success paragraph breaking the table row, so its PASS
+        # never carried over.
+        spec = self.sq.root / "docs" / "specs" / "s.md"
+        spec.parent.mkdir(parents=True, exist_ok=True)
+        spec.write_text("# Spec\n\n## Success\nThe product works\nenough as one paragraph.\n",
+                        encoding="utf-8")
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+        rendered = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
+        self.assertEqual(len([l for l in rendered.splitlines() if l.startswith("| OMI-1.1")]), 1)
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+
+        def rerun(key_, sha):
+            raise AssertionError("agent must not run when every criterion carries over")
+
+        self.fake.quality_control = self.fake.quality_control_writes(rerun)
+        before = len(self.fake.qc_argvs())
+        self.assertEqual(quality.run(self.sq, self.board, "sandbox/api").kind, "passed")
+        self.assertEqual(len(self.fake.qc_argvs()), before)
 
     def test_bug_files_from_done_task_matching_row(self):
         # Catches: bug Files taken from the feature's first task (a superseded first task with other

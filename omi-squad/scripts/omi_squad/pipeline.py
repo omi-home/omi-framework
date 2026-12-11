@@ -235,9 +235,9 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
 
 # ---- merge --------------------------------------------------------------------------------------------------
 
-def _set_result(sq: Squad, key: str, kind: str, detail: str) -> None:
+def _set_result(sq: Squad, key: str, kind: str, detail: str, before_sha: str | None = None) -> None:
     state = runs.load_state(sq.root, key)
-    state["merge_result"] = {"kind": kind, "detail": detail}
+    state["merge_result"] = {"kind": kind, "detail": detail, **({"before_sha": before_sha} if before_sha else {})}
     runs.save_state(sq.root, key, state)
 
 
@@ -294,6 +294,12 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     finally:
         _stop_gate(sq, key)
         slots.release(sq, slot)
+    # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
+    # range, not just the tip commit). Read it before the ff moves develop.
+    before_sha = docker.exec_(sq, name, ["git", "-C", f"/hub/{hub.hub_path(sq.root, repo).name}",
+                                         "rev-parse", f"refs/heads/{sq.base_branch}"],
+                              check=False).stdout.strip()
+    before_sha = before_sha if len(before_sha) == 40 else None
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
         ok, text, _ = gate(sq, board, key)
         board.move_stage(key, "merging")
@@ -317,7 +323,7 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
         _stop_gate(sq, key)
         slots.release(sq, slot)
     _cleanup(sq, board, key)   # the merge has landed: a cleanup failure is logged there, never a stop
-    _set_result(sq, key, "merged", done["develop_sha"])
+    _set_result(sq, key, "merged", done["develop_sha"], before_sha)
     return Stop(key, "merged", done["develop_sha"])
 
 

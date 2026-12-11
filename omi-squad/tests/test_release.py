@@ -392,6 +392,24 @@ class PluginRelease(unittest.TestCase):
         self.assertIn(f"{fc}.1", c_notes)
         self.assertNotIn(f"{fb}.1", c_notes)
 
+    def test_not_verified_unclaimed_rows_in_every_unit(self):
+        # Catches (fix-1 #2): an accepted row whose feature no unit claims (no done task with Files
+        # under a unit folder) silently dropped from every CHANGELOG instead of disclosed.
+        fos = self.board.call("add", "feature", "Orphan", "--repo", "fw")["key"]
+        self.board.move_status(fos, "done")
+        key = self.board.call("add", "chore", "Quality control before release of fw",
+                              "--repo", "fw", "--level", "high")["key"]
+        self.board.call("label", key, "quality-control")
+        sha = git(hub.hub_path(self.root, "fw"), "rev-parse", "develop")
+        write_acceptance(self.root, key, sha, [
+            (f"{fos}.1", "CANNOT_CHECK", "accepted: no files reason", "", "", "Orphan works"),
+        ])
+        release.start(self.sq, self.board, "fw")
+        for unit in ("b", "c"):
+            notes = (self.host / unit / "CHANGELOG.md").read_text(encoding="utf-8")
+            self.assertIn("### Not verified", notes)
+            self.assertIn(f"{fos}.1", notes)
+
     def test_base_is_plugin_json_when_ahead_of_tag(self):
         git(self.host, "tag", "-d", "b-v0.2.0"); git(self.host, "tag", "b-v0.1.2")
         git(self.host, "tag", "c-v0.0.1")

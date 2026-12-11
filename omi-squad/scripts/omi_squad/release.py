@@ -168,17 +168,24 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
     from .quality import not_verified, require_accepted
     rows = require_accepted(sq, repo, run_git(host, "rev-parse", "HEAD"))
 
+    # folder -> features whose done tasks touch it (the board list is read once for every unit).
+    folder_features: dict[str, set[str]] = {}
+    for item in board.call("list", "--repo", repo):
+        if item.get("kind") in ("task", "bug", "chore") and item.get("status") == "done" and item.get("parent"):
+            for f in item.get("files", []):
+                path = f["path"] if isinstance(f, dict) else str(f)
+                for unit in units:
+                    folder = unit["folder"]
+                    if path == folder or path.startswith(folder + "/"):
+                        folder_features.setdefault(folder, set()).add(item["parent"])
+    claimed = set().union(*folder_features.values()) if folder_features else set()
+    # Rows no unit claims (no done task under a unit folder): disclose them in every changed unit,
+    # never silently drop the accepted CANNOT_CHECK disclosure from the release.
+    unclaimed = [r for r in rows if r.get("feature") not in claimed]
+
     def unit_rows(unit):
-        """Accepted rows of `unit`: a row belongs to the unit its feature's done tasks touched."""
-        folder = unit["folder"]
-        features = set()
-        for item in board.call("list", "--repo", repo):
-            if item.get("kind") in ("task", "bug", "chore") and item.get("status") == "done" and item.get("parent"):
-                files = [f["path"] if isinstance(f, dict) else str(f) for f in item.get("files", [])]
-                if any(p == folder or p.startswith(folder + "/") for p in files):
-                    features.add(item["parent"])
-        return [r for r in rows if r.get("feature") in features
-                or r["id"].rsplit(".", 1)[0] in features]
+        features = folder_features.get(unit["folder"], set())
+        return [r for r in rows if r.get("feature") in features] if features else unclaimed
 
     ok, suite = full_suite(sq, repo)
     if not ok:

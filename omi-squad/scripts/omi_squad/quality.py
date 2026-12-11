@@ -84,20 +84,35 @@ def _merge_sha(root: Path, task: dict) -> str | None:
     return merge.get("detail") if merge.get("kind") == "merged" else None
 
 
+def _before_recorded_sha(root: Path, task: dict) -> str | None:
+    """Develop's sha before the task's ff (`merge_result.before_sha`, recorded by pipeline.merge_one);
+    None for merges recorded before it (then `sha^..sha` is the fallback)."""
+    state_path = runs_dir(root, task["key"]) / "state.json"
+    if not state_path.is_file():
+        return None
+    try:
+        merge = json.loads(state_path.read_text(encoding="utf-8")).get("merge_result", {})
+    except (OSError, ValueError):
+        return None
+    return merge.get("before_sha") if merge.get("kind") == "merged" else None
+
+
 def _before(host: Path, sha: str, tag: str | None) -> bool:
     """True when the merge is already in a release: contained by `tag`."""
     return tag is None or subprocess.run(["git", "-C", str(host), "merge-base", "--is-ancestor", sha, tag],
                                          capture_output=True).returncode == 0
 
 
-def _touched_folders(host: Path, sha: str) -> set[str]:
-    """Folders of the plugin units the merge commit `sha` touched (`git diff --name-only <sha>^ <sha>`)."""
-    units = release._plugins(host) or []
+def _touched_folders(host: Path, sha: str, units: list[dict], before_sha: str | None = None) -> set[str]:
+    """Folders of the plugin `units` the merge `sha` touched: `git diff --name-only <before>..<sha>`
+    (the whole task range; `before` is develop before the ff), falling back to `<sha>^ <sha>`."""
     folders = {unit["folder"] for unit in units}
     if not folders:
         return set()
-    result = subprocess.run(["git", "-C", str(host), "diff", "--name-only", f"{sha}^", sha],
-                            capture_output=True, text=True, encoding="utf-8")
+    # `<before>..<sha>` when recorded (the whole rebased task range), else the last commit only.
+    argv = (["git", "-C", str(host), "diff", "--name-only", f"{before_sha}..{sha}"] if before_sha
+            else ["git", "-C", str(host), "diff", "--name-only", f"{sha}^", sha])
+    result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8")
     if result.returncode != 0:
         return folders   # no parent / bad sha: treat every unit as touched (never skip a feature)
     touched = set()
@@ -133,10 +148,13 @@ def features_since(sq, board, repo: str) -> list[dict]:
                     continue
                 result.append(feature)
                 break
-            touched = _touched_folders(host, sha)
-            released = any(unit["last"] and unit["folder"] in touched and _before(host, sha, unit["last"])
-                           for unit in units)
-            # A merge touching no plugin folder is released by no unit tag: it is still listed.
+            touched = _touched_folders(host, sha, units, _before_recorded_sha(root, task))
+            # Released only when every touched unit's tag contains it (a merge shipping both
+            # plugins stays listed until both have tagged it); a root-only merge (no folder
+            # touched) is released by any unit tag that contains it.
+            touched_units = [u for u in units if u["folder"] in touched]
+            released = (any(u["last"] and _before(host, sha, u["last"]) for u in units) if not touched_units
+                        else all(u["last"] and _before(host, sha, u["last"]) for u in touched_units))
             if not released:
                 result.append(feature)
                 break
@@ -172,7 +190,9 @@ def _chore_key(board, repo: str) -> str:
 
 
 def _parse_row(line: str) -> dict | None:
-    cells = [c.strip().replace("\\|", "|") for c in line.strip().strip("|").split("|")]
+    # Split on unescaped pipes only: a rendered cell escapes its own `|` as `\|`, so the raw
+    # `line.split("|")` would cut a criterion containing `|` apart before unescaping.
+    cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
     if len(cells) < 5 or cells[0] == "id" or set(cells[0]) <= {"-", " "}:
         return None
     result = cells[1].strip().upper()
@@ -183,7 +203,7 @@ def _parse_row(line: str) -> dict | None:
     evidence = cells[2]
     accepted = evidence.removeprefix("accepted:").strip() if evidence.startswith("accepted:") else None
     # A 6th cell, when the rendered report stores it, is the criterion text the row was checked under.
-    text = cells[5] if len(cells) > 5 and cells[5] != "text" else ""
+    text = cells[5] if len(cells) > 5 else ""
     return {"id": cells[0], "feature": cells[0].rsplit(".", 1)[0] if "." in cells[0] else cells[0],
             "result": result, "evidence": evidence, "expected_vs_seen": cells[3] if len(cells) > 3 else "",
             "files": cells[4] if len(cells) > 4 else "", "accepted": accepted, "text": text}
@@ -268,7 +288,7 @@ def _carried_rows(sq, board, key: str, criteria: list[dict], new_sha: str) -> tu
     for row in criteria:
         feature = row["id"].rsplit(".", 1)[0]
         old = prev.get(row["id"])
-        if old and old["result"] == "PASS" and old.get("text") == row["text"]:
+        if old and old["result"] == "PASS" and " ".join(old.get("text", "").split()) == " ".join(row["text"].split()):
             if feature not in feature_files:
                 feature_files[feature] = _feature_files(board, feature)
             if not _touched(hb, prev_sha, new_sha, feature_files[feature]):
@@ -289,7 +309,9 @@ def _render_report(sha: str, rows: list[dict]) -> str:
             ev = f"accepted: {row['accepted']}"
         cells = [row["id"], row["result"], ev, row.get("expected_vs_seen", ""), row.get("files", ""),
                  row.get("text", "")]
-        lines.append("| " + " | ".join(str(c).replace("|", "\\|") for c in cells) + " |")
+        # Newlines become spaces: a raw newline would break the row across lines and the parsed
+        # text would be only its first line (whitespace-normalised on compare in _carried_rows).
+        lines.append("| " + " | ".join(str(c).replace("\n", " ").replace("|", "\\|") for c in cells) + " |")
     return "\n".join(lines) + "\n"
 
 
