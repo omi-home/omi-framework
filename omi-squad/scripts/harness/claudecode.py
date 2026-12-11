@@ -30,10 +30,11 @@ def build_cmd(packet: str, role: str, model: str, effort: str) -> list[str]:
     return ["claude", "-p", prompt, *OUTPUT, "--model", model, "--effort", effort, *_flags(role)]
 
 
-def resume_cmd(session_id: str, message_file: str, role: str) -> list[str]:
+def resume_cmd(session_id: str, message_file: str, role: str, effort: str) -> list[str]:
+    """No `--model`: the session keeps it. `--effort`: a resume without it would run at the default (medium)."""
     prompt = (f"Read {message_file} and act on it. "
               "Update the report file named in the task packet before you finish.")
-    return ["claude", "-p", prompt, *OUTPUT, "--resume", session_id, *_flags(role)]
+    return ["claude", "-p", prompt, *OUTPUT, "--resume", session_id, "--effort", effort, *_flags(role)]
 
 
 def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
@@ -50,8 +51,9 @@ def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
     return env
 
 
-def files_for(role: str, account: dict, rules: str, model: str) -> dict[str, str]:
-    """Container path -> text, written before every run: the role's rules."""
+def files_for(role: str, account: dict, rules: str, model: str, effort: str) -> dict[str, str]:
+    """Container path -> text, written before every run: the role's rules. `effort` is unused: the flag carries
+    it."""
     return {RULES_FILE: rules}
 
 

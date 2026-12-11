@@ -61,19 +61,26 @@ class OpenCode(unittest.TestCase):
     def test_cmds(self):
         self.assertEqual(opencode.build_cmd("/runs/K/task.md", "engineer", "vendor/m1", "high")[:6],
                          ["opencode", "run", "--format", "json", "-m", "omi/vendor/m1"])
-        self.assertIn("--session", opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer"))
+        # `effort` is accepted; the argv is unchanged (the config `files_for` writes carries it).
+        self.assertEqual(opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "xhigh"),
+                         ["opencode", "run", "--format", "json", "--session", "ses_abc",
+                          "Read /runs/K/fix-1.md and act on it. "
+                          "Update the report file named in the task packet before you finish."])
 
     def test_env_and_files(self):
+        # Catches: the effort reaching OpenCode only via `--variant` (which sends nothing) instead of the
+        # model entry's `options.reasoningEffort`.
         acc = {"kind": "api", "protocol": "openai-chat", "base_url": "https://gw.example/v1"}
         env = opencode.env_for(acc, "sk-1", "reviewer")
         self.assertEqual(env["OPENCODE_API_KEY"], "sk-1")
         self.assertEqual(env["XDG_CONFIG_HOME"], "/opt/omi/opencode/reviewer")
-        files = opencode.files_for("reviewer", acc, "rules", "m1")
-        cfg = json.loads(files["/opt/omi/opencode/reviewer/opencode/opencode.json"])
+        files = opencode.files_for("engineer", acc, "rules", "m1", "xhigh")
+        cfg = json.loads(files["/opt/omi/opencode/engineer/opencode/opencode.json"])
         self.assertEqual(cfg["provider"]["omi"]["options"],
                          {"baseURL": "https://gw.example/v1", "apiKey": "{env:OPENCODE_API_KEY}"})
+        self.assertEqual(cfg["provider"]["omi"]["models"], {"m1": {"options": {"reasoningEffort": "xhigh"}}})
         self.assertEqual(cfg["model"], "omi/m1")
-        self.assertEqual(files["/opt/omi/opencode/reviewer/opencode/AGENTS.md"], "rules")
+        self.assertEqual(files["/opt/omi/opencode/engineer/opencode/AGENTS.md"], "rules")
         self.assertNotIn("sk-1", json.dumps(files))
         self.assertEqual(cfg["permission"], {"edit": "allow", "bash": "allow", "external_directory": "allow",
                                              "webfetch": "deny"})

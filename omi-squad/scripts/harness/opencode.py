@@ -1,5 +1,9 @@
 """OpenCode adapter: the argv for a headless run or a resume, its per-role config, and the parsed `--format json`
-event stream. Everything that depends on OpenCode's flags or JSON shape lives here (spike, OpenCode 1.19.6)."""
+event stream. Everything that depends on OpenCode's flags or JSON shape lives here (spike, OpenCode 1.19.6).
+
+shortcut: the effort goes to the provider as is; a provider that rejects a value (e.g. max) fails the run as
+infra, map values per provider when one does. It rides in the config `files_for` writes before every run and
+resume (the model entry's `options.reasoningEffort`); `--variant` alone sends nothing."""
 import json
 import re
 import shutil
@@ -20,12 +24,14 @@ RUN mkdir -p /home/node/.local/share/opencode /opt/omi/opencode \\
 
 
 def build_cmd(packet: str, role: str, model: str, effort: str) -> list[str]:
-    """`effort` is accepted and ignored in v1."""
+    """`effort` rides in the config `files_for` writes before every run and resume; the argv is unchanged."""
     prompt = f"Read {packet} and do the task it describes. Write the report file it names before you finish."
     return ["opencode", "run", "--format", "json", "-m", f"omi/{model}", prompt]
 
 
-def resume_cmd(session_id: str, message_file: str, role: str) -> list[str]:
+def resume_cmd(session_id: str, message_file: str, role: str, effort: str) -> list[str]:
+    """`effort` is accepted for the shared adapter contract; the resume reads the config `files_for` rewrote
+    before it, which carries the new effort (and keeps the model)."""
     prompt = (f"Read {message_file} and act on it. "
               "Update the report file named in the task packet before you finish.")
     return ["opencode", "run", "--format", "json", "--session", session_id, prompt]
@@ -38,13 +44,13 @@ def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
             "XDG_CACHE_HOME": "/home/node/.cache"}
 
 
-def files_for(role: str, account: dict, rules: str, model: str) -> dict[str, str]:
+def files_for(role: str, account: dict, rules: str, model: str, effort: str) -> dict[str, str]:
     config = {"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled",
               "instructions": ["/opt/omi/skills/core/core.md"],
               "permission": {"edit": "allow", "bash": "allow", "external_directory": "allow", "webfetch": "deny"},
               "provider": {"omi": {"npm": "@ai-sdk/openai-compatible", "name": "omi",
                                    "options": {"baseURL": account["base_url"], "apiKey": "{env:" + KEY_ENV + "}"},
-                                   "models": {model: {}}}},
+                                   "models": {model: {"options": {"reasoningEffort": effort}}}}},
               "model": f"omi/{model}"}
     base = f"{CONFIG}/{role}/opencode"
     return {f"{base}/AGENTS.md": rules, f"{base}/opencode.json": json.dumps(config, indent=2) + "\n"}

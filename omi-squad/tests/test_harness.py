@@ -106,10 +106,13 @@ class ClaudeCode(unittest.TestCase):
         self.assertNotIn(claudecode.TOKEN_ENV, " ".join(argv))
 
     def test_resume_cmd(self):
-        argv = claudecode.resume_cmd("s-1", "/runs/OMI-1/fix-1.md", "reviewer")
+        # Catches: a resume dropping the profile's effort to Claude Code's default (medium), or pinning a model
+        # the session must keep.
+        argv = claudecode.resume_cmd("s-1", "/runs/OMI-1/fix-1.md", "reviewer", "high")
         self.assertIn("/runs/OMI-1/fix-1.md", argv[2])
         joined = " ".join(argv)
         self.assertIn("--resume s-1", joined)
+        self.assertIn("--effort high", joined)
         self.assertIn("--plugin-dir /opt/omi/reviewer", joined)
         self.assertNotIn("--model", argv)
         self.assertIn("--output-format stream-json --verbose", joined)
@@ -151,7 +154,7 @@ class ClaudeCode(unittest.TestCase):
             harness.adapter("nope")
 
     def test_claudecode_interface(self):
-        self.assertEqual(claudecode.files_for("engineer", {"kind": "subscription"}, "rules", "sonnet"),
+        self.assertEqual(claudecode.files_for("engineer", {"kind": "subscription"}, "rules", "sonnet", "high"),
                          {"/ws/.claude/AGENTS.md": "rules"})
         self.assertTrue(claudecode.can_resume({"kind": "subscription"}))
         self.assertTrue(claudecode.can_resume({"kind": "api", "protocol": "anthropic-messages"}))

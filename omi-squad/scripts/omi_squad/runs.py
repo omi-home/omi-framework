@@ -258,7 +258,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                     name = picked
                 resuming = session is not None and _resumable(answer, run_model, session["model"],
                                                               session.get("harness"))
-                argv = (h.resume_cmd(session["id"], session["message"], role) if resuming
+                argv = (h.resume_cmd(session["id"], session["message"], role, run_effort) if resuming
                         else fresh(h, run_model, run_effort))
                 if kind == "eng" and n == 1:
                     board.assign(key, role)
@@ -275,7 +275,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                         (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
                         packet.build(sq.root, board, key, f"task/{key}")
                 rules = (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8")
-                for path, text in h.files_for(role, answer, rules, run_model).items():
+                for path, text in h.files_for(role, answer, rules, run_model, run_effort).items():
                     docker.write_file(sq, name, path, text)
                 env = h.env_for(answer, board.secret(answer["account"]), role)
                 try:

@@ -273,6 +273,36 @@ class Runs(unittest.TestCase):
         self.assertEqual(git(hub, "log", "--format=%s", "develop..task/OMI-2").splitlines(),
                          ["feat: OMI-2", "feat: OMI-2"])
 
+    def test_resume_passes_the_picked_effort(self):
+        # Catches: a resumed round carrying the previous round's effort (or the CLI default) instead of the
+        # picked profile's, in the resume argv or in the files written before the run. `engineer-deep` is high;
+        # the recorded argv is the real adapter's.
+        runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", None, None)
+        self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
+        seen = {}
+        real_resume, real_files = claudecode.resume_cmd, claudecode.files_for
+
+        def resume_cmd(session_id, message_file, role, *args):
+            seen["resume"] = args
+            return real_resume(session_id, message_file, role, *args) if args else \
+                real_resume(session_id, message_file, role)
+
+        def files_for(role, account, rules, model, *args):
+            seen["files"] = args
+            return real_files(role, account, rules, model, *args) if args else \
+                real_files(role, account, rules, model)
+
+        with mock.patch.object(claudecode, "resume_cmd", resume_cmd), \
+                mock.patch.object(claudecode, "files_for", files_for):
+            outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        self.assertEqual(seen["resume"], ("high",))
+        self.assertEqual(seen["files"], ("high",))
+        argv = self.fake.harness_argvs()[-1]
+        self.assertIn("--resume", argv)
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
+        self.assertNotIn("--model", argv)
+
     def test_report_is_fresh_each_run(self):
         # Catches: an old DONE report read again after a resume that wrote none.
         self.dispatch()
@@ -528,7 +558,7 @@ class Runs(unittest.TestCase):
             self.assertEqual(self.dispatch().kind, "ok")
         self.assertEqual(len(self.fake.harness_argvs()), 2)
         self.assertIn("--resume", self.fake.harness_argvs()[1])   # went on without a new prepare
-        rules = list(claudecode.files_for("engineer", {}, "", "sonnet"))
+        rules = list(claudecode.files_for("engineer", {}, "", "sonnet", "medium"))
         self.assertEqual([p for p in written if p in rules], rules * 2)
 
     def test_failed_run_ends_error(self):
