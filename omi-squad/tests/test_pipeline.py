@@ -1673,16 +1673,10 @@ class TaskGroups(PipelineBase):
             def mkdir(self, *a, **kw):
                 return self._real.mkdir(*a, **kw)
 
-        state = {"patched": 0}
-
         def stale_runs_dir(sq, key=None):
-            state["patched"] += 1
-            if state["patched"] == 1:
-                return real_runs_dir(sq, key)   # load's state.json read: the real folder
             return StaleFolder(real_runs_dir(sq, key))
 
-        with mock.patch.object(_packet, "runs_dir", stale_runs_dir), \
-                mock.patch.object(pipeline, "runs_dir", stale_runs_dir):
+        with mock.patch.object(pipeline, "runs_dir", stale_runs_dir):
             pipeline._cleanup(self.sq, self.board, "OMI-2")   # must not raise on the vanished paths
         self.assertFalse((runs_dir / "sub").exists())
         self.assertFalse((runs_dir / "run-1.json").exists())

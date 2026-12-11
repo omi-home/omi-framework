@@ -4,7 +4,6 @@ Host repo branches only move here, and only by fast-forward (spec 6.10 "Host rep
 """
 import subprocess
 import sys
-from pathlib import Path
 
 from .shared.adapters.docker import cli as docker_cli
 from .shared.adapters.board_client import BoardClient

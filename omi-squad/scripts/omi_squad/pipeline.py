@@ -98,8 +98,9 @@ def gate(sq: Squad, board: BoardClient, key: str) -> tuple[bool, str, list[str]]
     results = []
     try:
         name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
-        prepared = ContainerJobs(sq, DockerContainers(sq)).prepare_slot(name, repo, key)
-        scope = ContainerJobs(sq, DockerContainers(sq)).job(name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+        jobs = ContainerJobs(sq, DockerContainers(sq))
+        prepared = jobs.prepare_slot(name, repo, key)
+        scope = jobs.job(name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                          "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
         if not scope["ok"]:
             text = ("The gate refused the change: these files are outside the task's Files list:\n"
@@ -113,7 +114,7 @@ def gate(sq: Squad, board: BoardClient, key: str) -> tuple[bool, str, list[str]]
         checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]
         checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/skills/scripts/omi-check.py --root /ws"))
         for log, cwd, cmd in checks:
-            done = ContainerJobs(sq, DockerContainers(sq)).job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
+            done = jobs.job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
             results.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}\n{done['tail']}")
             if not done["ok"]:
                 return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
@@ -290,11 +291,12 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     item = board.show(key)
     repo = item["repo"] or ""
     state = RunState(sq).load(key)
+    jobs = ContainerJobs(sq, DockerContainers(sq))
     slot = slots.claim(sq, board, "gate", key)
     try:
         name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
-        ContainerJobs(sq, DockerContainers(sq)).prepare_slot(name, repo, key)
-        rebased = ContainerJobs(sq, DockerContainers(sq)).job(name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+        jobs.prepare_slot(name, repo, key)
+        rebased = jobs.job(name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch)
         if not rebased["ok"]:
             log = DockerContainers(sq).exec_(name, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
@@ -324,7 +326,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     slot = slots.claim(sq, board, "gate", key)
     try:
         name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
-        done = ContainerJobs(sq, DockerContainers(sq)).job(name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+        done = jobs.job(name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                         "--base", sq.base_branch)
         if not done["ok"]:
             board.queue("requeue", key)   # develop moved since the rebase: try again from the end of the queue

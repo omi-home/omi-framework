@@ -173,7 +173,7 @@ def _cmd_fix(args, root):
     source = source if source.is_absolute() or source.exists() else root / source
     if not source.is_file():
         raise SquadError(f"{args.file}: no such file")
-    folder = runs_dir(settings_file.load(root), args.key)
+    folder = runs_dir(sq, args.key)
     folder.mkdir(parents=True, exist_ok=True)
     if source.resolve().parent != folder.resolve():
         n = 1

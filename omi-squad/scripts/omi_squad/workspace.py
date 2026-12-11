@@ -5,7 +5,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import runs
 from .shared.adapters.docker import cli as docker_cli
 from .shared.adapters.docker.containers import DockerContainers
 from .shared.adapters.board_client import BoardClient

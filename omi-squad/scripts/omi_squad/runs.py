@@ -153,6 +153,7 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
     level = level or item["effective_level"]
     workdir = f"/ws/{repo}" if repo else "/ws"
     runs = runs_dir(sq, key)
+    jobs = ContainerJobs(sq, DockerContainers(sq))
 
     def pick(first: bool) -> dict:
         if profile:
@@ -204,7 +205,7 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
                     if n > 1:   # start the rerun from the pushed branch, not the earlier run's leftovers
                         DockerContainers(sq).exec_(name, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
                         DockerContainers(sq).exec_(name, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
-                    prepared = ContainerJobs(sq, DockerContainers(sq)).prepare_slot(name, repo, key)
+                    prepared = jobs.prepare_slot(name, repo, key)
                     state = RunState(sq).load(key)
                     if state["base_sha"] is None:
                         state["base_sha"] = prepared["base_sha"]
@@ -249,8 +250,8 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
                     record["stderr"] = (result.stderr or "")[-STDERR_KEPT:]
                 _numbered_file(runs, "run", ".json").write_text(json.dumps(record), encoding="utf-8")
                 if finish:
-                    done = ContainerJobs(sq, DockerContainers(sq)).job(name, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
-                               "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
+                    done = jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                                    "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
                     (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
             except BaseException:
                 board.agent_run(key, run=run["run_id"], outcome="error")   # never leave the row "running"

@@ -1,6 +1,5 @@
 """Naming: slugs and the docker names derived from a workspace, a task and a profile."""
 import re
-from pathlib import Path
 
 from .squad import Squad
 
