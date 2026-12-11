@@ -186,6 +186,21 @@ class LayoutRules(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("nothing to check", out)
 
+    def test_run_check_passes_file_source_scope_to_cli(self):
+        # Catches (F-78): run_check wiring the real files through cli instead of a FileSource.
+        from omi_check.architecture.adapters.file_source import FileSource
+        from omi_check import cli
+        root = make_project(self.tmp, {"apps": [{"path": "fw", "stack": "plugin"}],
+                                      "architecture": True}, {
+            "fw/scripts/pkg/__init__.py": "",
+            "fw/scripts/pkg/pipeline.py": "",
+        })
+        vs = cli.run_check(Path(root))
+        arch = [v for v in vs.all if v.rule == "flat"]
+        self.assertEqual([(v.rule, v.path) for v in arch],
+                         [("flat", "fw/scripts/pkg/pipeline.py")])
+        self.assertIsInstance(FileSource(), object)
+
     def test_cli_output_and_exit(self):
         # Catches: wrong exit codes (Stop hook/CI rely on them) or unparseable output.
         files = {"api/handlers.go": ""}

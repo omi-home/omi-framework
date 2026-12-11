@@ -10,6 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import store
+from .architecture.adapters.file_source import FileSource
+from .architecture.adapters.js_imports import JsImports
+from .architecture.adapters.python_imports import PythonImports
 from .architecture.use_cases.check_plan import check_plan
 from .architecture.use_cases.check_tree import check_tree
 from .config import SETTINGS_PATH, ConfigError, load_config
@@ -34,7 +37,7 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
         return None
     found = check_layout(cfg) + check_dbproject(cfg) + check_migrations(cfg, update_state)
     if cfg.architecture:
-        found += check_tree(cfg)
+        found += check_tree(cfg, FileSource(), PythonImports(), JsImports())
     found = sorted(found, key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
     new, baselined = store.filter_new(cfg.root, found)
     return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode)
@@ -75,7 +78,7 @@ def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[in
     except OSError as e:
         print(f"omi-check: cannot read plan {plan_path}: {e.strerror or e}", file=sys.stderr)
         return 2
-    findings = check_plan(cfg, text, repo=repo, tasks=tasks)
+    findings = check_plan(cfg, text, FileSource(), repo=repo, tasks=tasks)
     for task, path, problem, fix in findings:
         print(f"Task {task}: {path}: {problem} → {fix}")
     return 1 if findings else 0

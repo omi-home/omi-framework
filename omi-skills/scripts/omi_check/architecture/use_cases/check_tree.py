@@ -1,10 +1,8 @@
 """check_tree: rules layers/flat/mirror/sections over each plugin/python app's tree."""
 from ...model import Violation
-from ...walk import iter_files
-from ..adapters.js_imports import JsImports
-from ..adapters.python_imports import PythonImports
 from ..domain import dependency, divider, mirror
 from ..domain.place import Place, place_of, module_place, packages_of
+from ..ports import FileSource, ImportReader
 
 EXTS = (".py", ".js", ".mjs")
 PY_FIX = "{domain,use_cases,adapters}/"
@@ -70,17 +68,17 @@ def _python_module(stack: str, rel: str) -> str:
     return ".".join(mods)
 
 
-def check_tree(cfg) -> list[Violation]:
+def check_tree(cfg, files: FileSource, py_reader: ImportReader,
+               js_reader: ImportReader) -> list[Violation]:
     out: list[Violation] = []
-    py_reader = PythonImports()
-    js_reader = JsImports()
     for app in cfg.apps:
         if app.stack not in ("plugin", "python"):
             continue
-        rels = sorted(iter_files(cfg, app, EXTS))
+        proj_rels = [p for p in files.files(cfg, app, EXTS)]
+        # App-relative paths are derived by stripping the app's project prefix.
+        prefix = "" if app.path == "." else app.path + "/"
+        rels = [p[len(prefix):] if prefix and p.startswith(prefix) else p for p in proj_rels]
         rel_set = set(rels)
-        # Project-relative paths, for mirror/domain functions and Violation paths.
-        proj_rels = [app.project_path(r) for r in rels]
         proj_set = set(proj_rels)
         packages = _packages(app.stack, rels)
         if app.stack == "plugin":
@@ -106,9 +104,8 @@ def check_tree(cfg) -> list[Violation]:
                 out.append(Violation("flat", prel, None,
                                      f"{p.feature or 'package'} file outside a layer folder",
                                      _flat_fix(rel, p)))
-            text_path = cfg.root / prel
             try:
-                text = text_path.read_text(encoding="utf-8", errors="replace")
+                text = files.read(cfg.root / prel)
             except OSError:
                 continue
             # sections: one violation per divider line.

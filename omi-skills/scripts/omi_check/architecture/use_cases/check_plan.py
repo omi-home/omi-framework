@@ -11,9 +11,9 @@ repo-relative: `repo` prefixes them before apps are matched. The
 import re
 
 from ...config import App
-from ...walk import iter_files
 from ..domain import mirror
 from ..domain.place import packages_of, place_of, script_dirs_of
+from ..ports import FileSource
 from .check_tree import _flat_fix, _is_flat, _is_test_file, _mirror_fix, _packages, _test_stem
 
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
@@ -104,12 +104,13 @@ def _synth_apps(cfg, created_paths: list[str], repo: str | None) -> list:
     return out
 
 
-def _walks_for(cfg, created_paths: list[str], repo: str | None = None, apps=None):
+def _walks_for(cfg, created_paths: list[str], files: FileSource, repo: str | None = None, apps=None):
     """(packages, walk of each app): one file walk per app, hoisted out of the finding loop.
 
     packages maps a package name to its project-relative folder (from walked files,
     cfg.ignore honoured, plus packages the plan itself creates). Walks are keyed by
     (app.path, app.stack); `apps` (configured + synthetic) is built once by the caller.
+    Walks are project-relative paths from the injected FileSource.
     """
     packages: dict[str, str] = {}
     walks = {}
@@ -118,7 +119,9 @@ def _walks_for(cfg, created_paths: list[str], repo: str | None = None, apps=None
     for app in apps:
         if app.stack not in ("plugin", "python"):
             continue
-        rels = sorted(iter_files(cfg, app, (".py", ".js", ".mjs")))
+        proj = files.files(cfg, app, (".py", ".js", ".mjs"))
+        prefix = "" if app.path == "." else app.path + "/"
+        rels = [p[len(prefix):] if prefix and p.startswith(prefix) else p for p in proj]
         walks[(app.path, app.stack)] = rels
         found = _packages(app.stack, rels)
         if app.stack == "plugin":
@@ -138,7 +141,8 @@ def _app_for(cfg, proj_path: str, repo: str | None = None):
     Fallback (Ruling): a synthetic repo-rooted app of the stack the path shape
     implies (scripts/<pkg>/ = plugin, src/ = python), so a plan creating files
     in a tree no configured app declares is still checked; its files are walked
-    with iter_files (IGNORED_DIRS + cfg.ignore pruning), never an unpruned scan."""
+    through the injected FileSource (IGNORED_DIRS + cfg.ignore pruning), never an
+    unpruned scan."""
     best = None
     for app in cfg.apps:
         if app.stack not in ("plugin", "python"):
@@ -166,7 +170,7 @@ def _app_rel(app, proj_path: str) -> str:
     return proj_path[len(app.path) + 1:]
 
 
-def check_plan(cfg, plan_text: str, repo: str | None = None,
+def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
                tasks: set[int] | None = None) -> list[tuple[int, str, str, str]]:
     """(task number, path, problem, fix) per `Create:` path outside the layout.
 
@@ -182,7 +186,7 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
     created_paths = [proj for _, _, proj in joined]
     # Configured + synthetic apps built once; one file walk per app, hoisted out of the loop.
     apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
-    packages, walks = _walks_for(cfg, created_paths, repo, apps)
+    packages, walks = _walks_for(cfg, created_paths, files, repo, apps)
     # Per-app package and script dirs by project path (`<plugin>/scripts/<dir>`), keyed
     # by (path, stack): a package folder holds __init__.py; a script folder (jobs/) does
     # not. A folder the plan creates under scripts/ counts as a package for its own
@@ -236,11 +240,11 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
         if any(e in created_proj for e in expecteds):
             continue
         if app.stack == "plugin":
-            if any((cfg.root / e).is_file() for e in expecteds):
+            if any(files.exists(cfg.root / e) for e in expecteds):
                 continue
             expected_proj = ", ".join(expecteds)
         else:
-            if any((cfg.root / app.project_path(e)).is_file() for e in expecteds):
+            if any(files.exists(cfg.root / app.project_path(e)) for e in expecteds):
                 continue
             expected_proj = ", ".join(app.project_path(e) for e in expecteds)
         stem = _test_stem(rel)

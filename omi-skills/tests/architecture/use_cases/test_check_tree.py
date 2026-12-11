@@ -1,12 +1,16 @@
 """check_tree: layers/flat/mirror/sections rules over fixture projects (stacks plugin, python)."""
 import tempfile
 import unittest
+from pathlib import Path
 
 import helpers  # noqa: F401
+from fake_file_source import FakeFileSource, FakeImportReader, fake_readers
 from helpers import make_project
 
-from omi_check.config import load_config
+from omi_check.architecture.adapters.js_imports import JsImports
+from omi_check.architecture.adapters.python_imports import PythonImports
 from omi_check.architecture.use_cases.check_tree import check_tree
+from omi_check.config import load_config
 
 APP = "plug"
 PKG = "scripts/pkg"
@@ -14,14 +18,16 @@ ARCH = {"architecture": True}
 
 
 def violations(files, arch_marker):
-    """(cfg, [Violation]) for a plugin app `plug` with the given app-relative files."""
+    """(cfg, [Violation]) for a plugin app `plug`; files run in memory through fakes."""
     tmp = tempfile.mkdtemp()
     config = {"apps": [{"path": APP, "stack": "plugin"}]}
     if arch_marker is not None:
         config["architecture"] = arch_marker
     root = make_project(tmp, config, {f"{APP}/{rel}": text for rel, text in files.items()})
     cfg = load_config(root)
-    return cfg, check_tree(cfg)
+    texts = {f"{APP}/{rel}": text for rel, text in files.items()}
+    vs = check_tree(cfg, FakeFileSource(texts, root), PythonImports(), JsImports())
+    return cfg, vs
 
 
 def rules(vs):
@@ -223,7 +229,7 @@ class CheckTree(unittest.TestCase):
         }
         root = make_project(tmp, {"apps": [{"path": ".", "stack": "plugin"}], "architecture": True}, files)
         cfg = load_config(root)
-        vs = check_tree(cfg)
+        vs = check_tree(cfg, FakeFileSource(files, root), PythonImports(), JsImports())
         by_rule = {}
         for v in vs:
             by_rule.setdefault(v.rule, []).append(v)
@@ -254,7 +260,7 @@ class CheckTree(unittest.TestCase):
         }
         root = make_project(tmp, {"apps": [{"path": "svc", "stack": "python"}], "architecture": True}, files)
         cfg = load_config(root)
-        vs = check_tree(cfg)
+        vs = check_tree(cfg, FakeFileSource(files, root), PythonImports(), JsImports())
         by_rule = {}
         for v in vs:
             by_rule.setdefault(v.rule, []).append(v)
@@ -288,6 +294,39 @@ class CheckTree(unittest.TestCase):
         layers = [v for v in vs if v.rule == "layers"]
         self.assertEqual(len(layers), 1)
         self.assertIn("web/items/model/item.js", layers[0].path)
+
+    def test_in_memory_fakes_drive_check_tree(self):
+        # Catches (F-78): check_tree reaching the real filesystem/adapters instead of the
+        # injected FileSource/ImportReader (nothing on disk beyond the fixture config).
+        tmp = tempfile.mkdtemp()
+        root = make_project(tmp, {"apps": [{"path": APP, "stack": "plugin"}]},
+                            {f"{APP}/.keep": ""})
+        cfg = load_config(root)
+        files = {
+            f"{APP}/{PKG}/__init__.py": "",
+            f"{APP}/{PKG}/pipeline/__init__.py": "",
+            f"{APP}/{PKG}/pipeline/domain/__init__.py": "",
+            f"{APP}/{PKG}/pipeline/domain/findings.py": "import subprocess\n",
+        }
+        src = FakeFileSource(files, root)
+        py, js = fake_readers(py={"pkg.pipeline.domain.findings": [(1, "subprocess")]})
+        vs = check_tree(cfg, src, py, js)
+        self.assertEqual([(v.rule, v.path, v.line) for v in vs],
+                         [("layers", f"{APP}/{PKG}/pipeline/domain/findings.py", 1)])
+        self.assertTrue(src.reads)
+
+    def test_checker_passes_its_own_rules(self):
+        # Catches (F-79, Task 8 Step 1): the architecture checker failing its own rules
+        # (adapters import, file I/O in use_cases, dividers) with architecture on. The
+        # config's app covers omi-skills/scripts/omi_check/architecture and its tests.
+        from omi_check.architecture.adapters.file_source import FileSource
+        from omi_check.config import App, Config
+        root = Path(__file__).resolve().parents[3]
+        cfg = Config(root=root, apps=[App(".", "plugin")], architecture=True)
+        vs = check_tree(cfg, FileSource(), PythonImports(), JsImports())
+        mine = [v for v in vs if "omi_check/architecture" in v.path
+                or "tests/architecture" in v.path]
+        self.assertEqual(mine, [])
 
 
 if __name__ == "__main__":

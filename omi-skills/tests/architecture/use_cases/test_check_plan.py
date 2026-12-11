@@ -3,10 +3,11 @@ import tempfile
 import unittest
 
 import helpers  # noqa: F401
+from fake_file_source import FakeFileSource
 from helpers import make_project
 
-from omi_check.config import load_config
 from omi_check.architecture.use_cases.check_plan import _walks_for, check_plan
+from omi_check.config import load_config
 
 BASE = {
     "omi-squad/scripts/omi_squad/__init__.py": "",
@@ -22,7 +23,9 @@ def cfg_for(files, architecture=True, app_path="."):
     if architecture is not None:
         config["architecture"] = architecture
     root = make_project(tmp, config, files)
-    return load_config(root)
+    cfg = load_config(root)
+    cfg._fake_source = FakeFileSource(files, root)
+    return cfg
 
 
 def plan(*bullets, task=1):
@@ -31,7 +34,8 @@ def plan(*bullets, task=1):
 
 
 def findings(plan_text, files=None, architecture=True, repo=None, app_path="."):
-    return check_plan(cfg_for(files or BASE, architecture, app_path), plan_text, repo=repo)
+    cfg = cfg_for(files or BASE, architecture, app_path)
+    return check_plan(cfg, plan_text, cfg._fake_source, repo=repo)
 
 
 TWO_BASE = {
@@ -169,13 +173,15 @@ class CheckPlan(unittest.TestCase):
         files = {**BASE, "other/scripts/other_pkg/__init__.py": ""}
         text = plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`") + \
             plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`", task=2)
-        found = check_plan(cfg_for(files), text, repo=None, tasks={2})
+        cfg = cfg_for(files)
+        found = check_plan(cfg, text, cfg._fake_source, repo=None, tasks={2})
         self.assertEqual([f[0] for f in found], [2])
 
     def test_entry_script_under_scripts_is_not_a_package(self):
         # Catches (fix-2 F2): an entry script run by path (scripts/omi-check.py) registered as a
         # package named by the file, with the scripts/ folder as its package folder.
-        packages = _walks_for(cfg_for(BASE), ["omi-skills/scripts/omi-check.py"])[0]
+        cfg = cfg_for(BASE)
+        packages = _walks_for(cfg, ["omi-skills/scripts/omi-check.py"], cfg._fake_source)[0]
         self.assertNotIn("omi-check.py", packages)
 
     def test_mirror_fix_names_renamed_test(self):
