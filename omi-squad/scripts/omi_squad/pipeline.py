@@ -372,6 +372,18 @@ def drain_queue(sq: Squad, board: Board) -> list[Stop]:
         stops = []
         for row in [r for r in board.queue("list") if r["state"] == "merging"]:
             key = row["key"]
+            # A drainer killed inside merge_one also left its claimed gate slot (and gate container) behind:
+            # stage merging is active, so slots._stale never frees that lock and merge_one would wait on it
+            # forever. Release every gate slot naming this key and stop its gate container first.
+            for slot in slots._names(sq, "gate"):
+                lock = slots._lock(sq, slot)
+                try:
+                    holder = lock.read_text(encoding="utf-8").strip()
+                except FileNotFoundError:
+                    continue
+                if holder == key:
+                    slots.release(sq, slot)
+            _stop_gate(sq, key)
             board.queue("requeue", key)
             folder = packet.runs_dir(sq.root, key)
             folder.mkdir(parents=True, exist_ok=True)

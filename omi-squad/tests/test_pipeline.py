@@ -204,7 +204,6 @@ class LowRisk(PipelineBase):
     def test_interrupted_merge_is_requeued_and_merges(self):
         # Catches: a queue row at `merging` from a killed drainer blocking every later merge forever.
         runs_dir = self._queued_at_merging("OMI-2")
-        self.fake.agent = self.fake.agent_writes({"a.go": "package a // interrupted\n"})
         # publish the branch the way a finished engineer run did (collect's finish job), on the host repo
         agent = self.fake.agent_writes({"a.go": "package a // interrupted\n"})
         cwd = self.fake.host
@@ -213,7 +212,7 @@ class LowRisk(PipelineBase):
         # push task branch to hub bare, as finish does
         git(cwd, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}", "HEAD:refs/heads/task/OMI-2")
         state = runs.load_state(self.sq.root, "OMI-2")
-        state["base_sha"] = git(self.fake.host, "rev-parse", "origin/develop") if False else state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
+        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
         state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
         runs.save_state(self.sq.root, "OMI-2", state)
         code, out, err = run_cli(self.sq.root, "merge")
@@ -240,21 +239,61 @@ class LowRisk(PipelineBase):
         other = open(path, "a+", encoding="utf-8")
         try:
             _lock(other.fileno())
+            inode_before = path.stat().st_ino
             self.assertEqual(pipeline.drain_queue(self.sq, self.board), [])
             self.assertEqual(self.board.queue("list"), [{"position": 1, "key": "OMI-2", "state": "merging"}])
             # While the other handle holds it, a second drain attempt must not create/replace the lock file
             # or merge anything; after release the same drain (with the row still merging) requeues it.
+            self.assertEqual(path.stat().st_ino, inode_before)
         finally:
             other.close()
         # Released: drain now takes the lock, requeues the stale row and merges it -- proves the block above
         # was the lock, not the queue being stuck.
-        self.fake.agent = self.fake.agent_writes({"a.go": "package a // interrupted\n"})
         agent = self.fake.agent_writes({"a.go": "package a // interrupted\n"})
         agent("ignored", ["/runs/OMI-2/task.md", "/opt/omi/engineer"], self.fake.host)
         git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
             "HEAD:refs/heads/task/OMI-2")
         stops = pipeline.drain_queue(self.sq, self.board)
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+
+    def test_interrupted_merge_with_stale_gate_slot_still_merges(self):
+        # Catches: a drainer killed inside merge_one leaving gate-1.lock naming the key at stage merging
+        # (an active stage, so slots._stale never frees it) and the requeued merge_one waiting forever in
+        # slots.claim with gate_slots=1.
+        import dataclasses as _dc
+        import threading
+        runs_dir = self._queued_at_merging("OMI-2")
+        agent = self.fake.agent_writes({"a.go": "package a // interrupted\n"})
+        agent("ignored", ["/runs/OMI-2/task.md", "/opt/omi/engineer"], self.fake.host)
+        git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
+            "HEAD:refs/heads/task/OMI-2")
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
+        state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
+        runs.save_state(self.sq.root, "OMI-2", state)
+        gate_lock = self.sq.root / ".omi" / "squad" / "slots" / "gate-1.lock"
+        gate_lock.parent.mkdir(parents=True, exist_ok=True)
+        gate_lock.write_text("OMI-2", encoding="utf-8")
+        sq = _dc.replace(self.sq, gate_slots=1, max_parallel=1)
+        from omi_squad import slots as _slots
+        result = {}
+
+        def drain():
+            try:
+                result["stops"] = pipeline.drain_queue(sq, self.board)
+            except BaseException as exc:  # noqa: BLE001 - surfaced below
+                result["error"] = exc
+
+        with mock.patch.object(_slots, "POLL_SECONDS", 0.05):
+            worker = threading.Thread(target=drain, daemon=True)
+            worker.start()
+            worker.join(timeout=20)
+        self.assertFalse(worker.is_alive(),
+                         "drain_queue hung on the stale gate-1.lock of a killed merge_one")
+        self.assertNotIn("error", result, repr(result.get("error")))
+        self.assertEqual(self.kinds(result["stops"]), [("OMI-2", "merged")])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+        self.assertFalse(gate_lock.exists())
 
     def test_gate_on_queued_item_refuses_without_starting_a_container(self):
         # Catches: `gate` spending a gate and a review on an item the merge queue already owns.
