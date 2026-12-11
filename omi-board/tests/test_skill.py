@@ -55,6 +55,11 @@ class Skill(unittest.TestCase):
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         self.assertIn("only `nit`", body)
 
+    def test_outside_files_findings_are_not_attached(self):
+        # Catches: a finding marked `outside Files:` attached by itself to a task that does not list that path.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("outside Files:", body)
+
     def test_squad_config_account_commands_exist(self):
         # Catches: the skill teaching an account command the CLI renamed (probe became refresh).
         _, body = _split(SKILL.read_text(encoding="utf-8"))

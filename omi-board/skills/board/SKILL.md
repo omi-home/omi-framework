@@ -83,7 +83,8 @@ A finding is a review comment the user or main decided **not** to fix before mer
 
 The squad picks findings for a new task by itself (`finding match`, at most 3, only on the task's
 own files, only `nit`). A `risk` finding is fixed through a plan task, or gathered into a cleanup
-task by main. By hand: `<omi-board> finding dismiss F-7 --reason "<why>"`.
+task by main. A finding with an `outside Files: <path>` marker keeps it and is never attached by
+itself: fix it through a plan task that lists that path. By hand: `<omi-board> finding dismiss F-7 --reason "<why>"`.
 
 ## Backups
 
