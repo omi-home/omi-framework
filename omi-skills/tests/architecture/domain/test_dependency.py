@@ -130,6 +130,15 @@ class JsRule(unittest.TestCase):
         self.assertEqual(problem(JS_MODEL, "../components/List", JS_COMPONENTS),
                          "model imports components")
 
+    def test_cross_feature_api_is_a_problem(self):
+        # Catches (OMI-319): feature a's use-cases importing feature b's api — the
+        # cross-feature ban covered use_cases/adapters but not the JS api equivalent.
+        a = Place("omi_board", "a", "use-cases")
+        b_api = Place("omi_board", "b", "api")
+        b_model = Place("omi_board", "b", "model")
+        self.assertEqual(problem(a, "web/b/api/y.js", b_api), "a imports b.api")
+        self.assertIsNone(problem(a, "web/b/model/y.js", b_model))
+
 
 if __name__ == "__main__":
     unittest.main()

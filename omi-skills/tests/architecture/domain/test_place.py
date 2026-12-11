@@ -70,6 +70,17 @@ class PlaceOfPlugin(unittest.TestCase):
         self.assertEqual(place.place_of("scripts/omi_squad/pipeline/use_cases/gate.py", "plugin"),
                          Place("omi_squad", "pipeline", "use_cases"))
 
+    def test_script_folder_without_init_is_not_a_package(self):
+        # Catches (OMI-319): scripts/jobs/ (entry scripts run by path, no __init__.py)
+        # read as package `jobs`, so scripts/jobs/gate_job.py was reported flat.
+        self.assertEqual(place.packages_of(["scripts/jobs/gate_job.py"]), set())
+        self.assertEqual(place.packages_of(["scripts/jobs/gate_job.py", "scripts/pkg/__init__.py"]),
+                         {"pkg"})
+        for rel in ("omi-squad/scripts/jobs/gate_job.py",
+                    "scripts/jobs/gate_job.py"):
+            with self.subTest(rel=rel):
+                self.assertIsNone(place.place_of(rel, "plugin", {"pkg"}))
+
 
 class PlaceOfPythonAndJs(unittest.TestCase):
     def test_python_stack_features(self):

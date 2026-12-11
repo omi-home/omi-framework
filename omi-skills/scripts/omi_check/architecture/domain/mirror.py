@@ -21,27 +21,26 @@ def _is_exempt_test(parts: list[str]) -> bool:
     return False
 
 
-def _pkg_folder(packages: dict[str, str], plugin: str | None, stack: str) -> str | None:
-    """Folder of the package under `plugin` (plugin stack) or under src/ (python)."""
+def _pkg_folders(packages: dict[str, str], plugin: str | None, stack: str) -> list[str]:
+    """Folders of every package under `plugin` (plugin) or src/ (python), sorted.
+
+    Several packages can live under one plugin's `scripts/` (omi-squad: `harness`,
+    `omi_squad`), so a test has one candidate source per package; the caller
+    accepts the test when any candidate exists or is created by the plan.
+    """
     if stack == "python":
-        for folder in packages.values():
-            folder = folder.strip("/")
-            if folder.startswith("src/"):
-                return folder
-        return None
+        return sorted({f.strip("/")
+                       for f in packages.values() if f.strip("/").startswith("src/")})
     prefix = f"{plugin}/scripts/" if plugin else "scripts/"
-    for folder in packages.values():
-        folder = folder.strip("/")
-        if folder.startswith(prefix):
-            return folder
-    return None
+    return sorted({f.strip("/")
+                   for f in packages.values() if f.strip("/").startswith(prefix)})
 
 
-def expected_source(test_rel: str, stack: str, packages: dict[str, str]) -> str | None:
-    """The source a test mirrors, or None when the test is exempt."""
+def expected_sources(test_rel: str, stack: str, packages: dict[str, str]) -> list[str]:
+    """Candidate sources a test mirrors ([] when the test is exempt)."""
     parts = _parts(test_rel)
     if not parts or _is_exempt_test(parts):
-        return None
+        return []
     name = parts[-1]
 
     # JavaScript: <plugin>/tests/web/<feature>/<layer>/x.test.mjs
@@ -49,44 +48,48 @@ def expected_source(test_rel: str, stack: str, packages: dict[str, str]) -> str 
     if name.endswith(".test.mjs") or name.endswith(".test.js"):
         stem = name[:-len(".test.mjs")] if name.endswith(".test.mjs") else name[:-len(".test.js")]
         if "tests" not in parts:
-            return None
+            return []
         i = parts.index("tests")
         plugin = "/".join(parts[:i])
         tail = parts[i + 1:]  # web/<feature>/<layer>/x.test.mjs
         if not tail or tail[0] != "web":
-            return None
-        base = _pkg_folder(packages, plugin or None, stack)
-        if base is None:
-            return None
-        return "/".join([base, *tail[:-1], f"{stem}.js"])
+            return []
+        return ["/".join([base, *tail[:-1], f"{stem}.js"])
+                for base in _pkg_folders(packages, plugin or None, stack)]
 
     if not name.startswith("test_") or not name.endswith(".py"):
-        return None
+        return []
     stem = name[len("test_"):-3]
 
     if stack == "python":
         # tests/<feature>/<layer>/test_x.py <-> src/<pkg>/features/<feature>/<layer>/x.py
         # tests/shared/<layer>/test_x.py    <-> src/<pkg>/shared/<layer>/x.py (likewise entry/)
-        base = _pkg_folder(packages, None, "python")
-        if base is None or "tests" not in parts:
-            return None
+        if "tests" not in parts:
+            return []
         i = parts.index("tests")
         tail = parts[i + 1:]
-        if tail and tail[0] in ("shared", "entry"):
-            return "/".join([base, *tail[:-1], f"{stem}.py"]) if len(tail) > 1 else f"{base}/{stem}.py"
-        return "/".join([base, "features", *tail[:-1], f"{stem}.py"])
+        out: list[str] = []
+        for base in _pkg_folders(packages, None, "python"):
+            if tail and tail[0] in ("shared", "entry"):
+                out.append("/".join([base, *tail[:-1], f"{stem}.py"]) if len(tail) > 1 else f"{base}/{stem}.py")
+            else:
+                out.append("/".join([base, "features", *tail[:-1], f"{stem}.py"]))
+        return out
 
     # plugin: <plugin>/tests/<feature>/<layer>/test_x.py ->
     #         <plugin>/scripts/<pkg>/<feature>/<layer>/x.py (shared/entry likewise)
     if "tests" not in parts:
-        return None
+        return []
     i = parts.index("tests")
     plugin = "/".join(parts[:i])
     tail = parts[i + 1:]
-    base = _pkg_folder(packages, plugin or None, stack)
-    if base is None:
-        return None
-    return "/".join([base, *tail[:-1], f"{stem}.py"]) if len(tail) > 1 else f"{base}/{stem}.py"
+    return ["/".join([base, *tail[:-1], f"{stem}.py"]) if len(tail) > 1 else f"{base}/{stem}.py"
+            for base in _pkg_folders(packages, plugin or None, stack)]
+
+
+def expected_source(test_rel: str, stack: str, packages: dict[str, str]) -> list[str]:
+    """Candidate sources for a test ([] when exempt) — see `expected_sources`."""
+    return expected_sources(test_rel, stack, packages)
 
 
 def expected_test(source_rel: str, stack: str, packages: dict[str, str]) -> str:

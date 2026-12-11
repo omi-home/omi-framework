@@ -4,7 +4,7 @@ from ...walk import iter_files
 from ..adapters.js_imports import JsImports
 from ..adapters.python_imports import PythonImports
 from ..domain import dependency, divider, mirror
-from ..domain.place import Place, place_of, module_place
+from ..domain.place import Place, place_of, module_place, packages_of
 
 EXTS = (".py", ".js", ".mjs")
 PY_FIX = "{domain,use_cases,adapters}/"
@@ -87,6 +87,11 @@ def check_tree(cfg) -> list[Violation]:
             # mirror picks a plugin's own package by project-relative prefix; module_place
             # accepts either form. `project_path` already handles app path ".".
             packages = {name: app.project_path(folder) for name, folder in packages.items()}
+        # Package names from this walk (a folder under scripts/ with __init__.py):
+        # a path under scripts/<dir> that is not one of them is not a package file.
+        pkg_names = packages_of(rels)
+        if app.stack == "plugin":
+            pkg_names |= packages_of(proj_rels)
         # Stem -> project-relative sources, for the mirror fix suggestion.
         by_stem: dict[str, list[str]] = {}
         for prel in proj_rels:
@@ -95,7 +100,7 @@ def check_tree(cfg) -> list[Violation]:
             by_stem.setdefault(stem, []).append(prel)
 
         for rel, prel in zip(rels, proj_rels):
-            p = place_of(rel, app.stack)
+            p = place_of(rel, app.stack, pkg_names)
             # --- flat: a package file whose Place.layer is None (package-root files allowed).
             if p is not None and _is_flat(app.stack, rel, p):
                 out.append(Violation("flat", prel, None,
@@ -124,7 +129,7 @@ def check_tree(cfg) -> list[Violation]:
             for line, mod in imports:
                 if is_js:
                     dst = None if (not mod or mod.startswith("node:")) else place_of(
-                        mod if mod.endswith((".js", ".mjs")) else f"{mod}.js", app.stack)
+                        mod if mod.endswith((".js", ".mjs")) else f"{mod}.js", app.stack, pkg_names)
                 else:
                     dst = module_place(mod, packages, app.stack)
                 problem = dependency.problem(p, mod, dst)
@@ -146,17 +151,17 @@ def check_tree(cfg) -> list[Violation]:
             if not _is_test_file(rel):
                 continue
             probe = prel if app.stack == "plugin" else rel
-            expected = mirror.expected_source(probe, app.stack, packages)
-            if expected is None:
+            expecteds = mirror.expected_sources(probe, app.stack, packages)
+            if not expecteds:
                 continue
-            exists = expected in proj_set if app.stack == "plugin" else (expected in rel_set)
-            if exists:
+            existing = proj_set if app.stack == "plugin" else rel_set
+            if any(e in existing for e in expecteds):
                 continue
             stem = _test_stem(rel)
             candidates = [s for s in by_stem.get(stem, []) if not _is_test_file(s)]
             fix = _mirror_fix(stem, candidates, app, packages)
             out.append(Violation("mirror", prel, None,
-                                 f"test does not mirror an existing module (expected {expected})",
+                                 f"test does not mirror an existing module (expected {expecteds[0]})",
                                  fix))
     return out
 

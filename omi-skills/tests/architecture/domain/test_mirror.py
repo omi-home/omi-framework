@@ -8,6 +8,8 @@ from omi_check.architecture.domain import mirror
 PACKAGES = {"omi_squad": "omi-squad/scripts/omi_squad"}
 # A repo-wide map (review finding): the plugin's own package must win, not the first entry.
 MULTI = {"omi_board": "omi-board/scripts/omi_board", "omi_squad": "omi-squad/scripts/omi_squad"}
+# Two packages under one plugin (omi-squad: harness + omi_squad): a test may mirror either.
+TWO = {"harness": "omi-squad/scripts/harness", "omi_squad": "omi-squad/scripts/omi_squad"}
 
 
 class ExpectedSource(unittest.TestCase):
@@ -15,16 +17,16 @@ class ExpectedSource(unittest.TestCase):
         # Catches: a mirrored test not mapped back to its layered source module.
         self.assertEqual(
             mirror.expected_source("omi-squad/tests/pipeline/use_cases/test_gate.py", "plugin", PACKAGES),
-            "omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py")
+            ["omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py"])
 
     def test_plugin_shared_and_entry_tests(self):
         # Catches: shared/<layer>/ and entry/ mirrors missed (plan Global Constraints).
         self.assertEqual(
             mirror.expected_source("omi-squad/tests/shared/adapters/test_docker.py", "plugin", PACKAGES),
-            "omi-squad/scripts/omi_squad/shared/adapters/test_docker.py".replace("test_docker", "docker"))
+            ["omi-squad/scripts/omi_squad/shared/adapters/docker.py"])
         self.assertEqual(
             mirror.expected_source("omi-squad/tests/entry/test_run.py", "plugin", PACKAGES),
-            "omi-squad/scripts/omi_squad/entry/run.py")
+            ["omi-squad/scripts/omi_squad/entry/run.py"])
 
     def test_exempt_files(self):
         # Catches: helpers/conftest/fakes/fixtures/e2e forced to mirror a source file.
@@ -35,34 +37,48 @@ class ExpectedSource(unittest.TestCase):
                     "omi-squad/tests/e2e/test_flow.py",
                     "omi-squad/tests/pipeline/use_cases/__init__.py"):
             with self.subTest(rel=rel):
-                self.assertIsNone(mirror.expected_source(rel, "plugin", PACKAGES))
+                self.assertEqual(mirror.expected_source(rel, "plugin", PACKAGES), [])
 
     def test_document_folder_test_is_exempt(self):
         # Catches: test_skills.py (tests the skills/ documents) forced to mirror a module.
-        self.assertIsNone(mirror.expected_source("omi-squad/tests/test_skills.py", "plugin", PACKAGES))
+        self.assertEqual(mirror.expected_source("omi-squad/tests/test_skills.py", "plugin", PACKAGES), [])
 
     def test_picks_package_of_the_tests_own_plugin(self):
         # Catches (review L26-32): a repo-wide map giving omi-squad tests the omi_board base.
         self.assertEqual(
             mirror.expected_source("omi-squad/tests/pipeline/use_cases/test_gate.py", "plugin", MULTI),
-            "omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py")
+            ["omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py"])
         self.assertEqual(
             mirror.expected_source("omi-board/tests/web/items/model/item.test.mjs", "plugin", MULTI),
-            "omi-board/scripts/omi_board/web/items/model/item.js")
+            ["omi-board/scripts/omi_board/web/items/model/item.js"])
+
+    def test_two_packages_give_every_candidate(self):
+        # Catches (OMI-319): with harness + omi_squad, only the first package was offered,
+        # so omi_squad tests were mirrored to scripts/harness/ and refused.
+        want = ["omi-squad/scripts/harness/pipeline/use_cases/gate.py",
+                "omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py"]
+        self.assertEqual(
+            mirror.expected_source("omi-squad/tests/pipeline/use_cases/test_gate.py", "plugin", TWO), want)
+        self.assertEqual(
+            mirror.expected_sources("omi-squad/tests/pipeline/use_cases/test_gate.py", "plugin", TWO), want)
+        self.assertEqual(
+            mirror.expected_source("omi-squad/tests/web/items/model/item.test.mjs", "plugin", TWO),
+            ["omi-squad/scripts/harness/web/items/model/item.js",
+             "omi-squad/scripts/omi_squad/web/items/model/item.js"])
 
     def test_python_stack(self):
         # Catches: python src/<pkg>/features/... mirror not resolved.
         self.assertEqual(
             mirror.expected_source("tests/orders/use_cases/test_place.py", "python", {"app": "src/app"}),
-            "src/app/features/orders/use_cases/place.py")
+            ["src/app/features/orders/use_cases/place.py"])
 
     def test_python_shared_and_entry(self):
         # Catches (review L58-66): tests/shared/... forced under features/, entry likewise.
         pkgs = {"app": "src/app"}
         self.assertEqual(mirror.expected_source("tests/shared/adapters/test_db.py", "python", pkgs),
-                         "src/app/shared/adapters/db.py")
+                         ["src/app/shared/adapters/db.py"])
         self.assertEqual(mirror.expected_source("tests/entry/test_cli.py", "python", pkgs),
-                         "src/app/entry/cli.py")
+                         ["src/app/entry/cli.py"])
 
 
 class ExpectedTest(unittest.TestCase):
@@ -73,7 +89,10 @@ class ExpectedTest(unittest.TestCase):
                          "omi-squad/tests/pipeline/use_cases/test_gate.py")
         self.assertEqual(
             mirror.expected_source(mirror.expected_test(src, "plugin", PACKAGES), "plugin", PACKAGES),
-            src)
+            [src])
+        self.assertIn(
+            src,
+            mirror.expected_source(mirror.expected_test(src, "plugin", PACKAGES), "plugin", TWO))
 
     def test_plugin_shared_and_entry(self):
         # Catches: shared/entry sources not mapped to their mirrored tests.
@@ -99,9 +118,9 @@ class ExpectedTest(unittest.TestCase):
         pkgs = {"omi_board": "omi-board/scripts/omi_board"}
         src = "omi-board/scripts/omi_board/web/items/model/item.js"
         test = "omi-board/tests/web/items/model/item.test.mjs"
-        self.assertEqual(mirror.expected_source(test, "plugin", pkgs), src)
+        self.assertEqual(mirror.expected_source(test, "plugin", pkgs), [src])
         self.assertEqual(mirror.expected_test(src, "plugin", pkgs), test)
-        self.assertEqual(mirror.expected_source(mirror.expected_test(src, "plugin", pkgs), "plugin", pkgs), src)
+        self.assertEqual(mirror.expected_source(mirror.expected_test(src, "plugin", pkgs), "plugin", pkgs), [src])
 
 
 if __name__ == "__main__":

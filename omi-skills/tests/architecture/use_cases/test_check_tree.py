@@ -58,7 +58,35 @@ CLEAN = {
 }
 
 
+TWO_PACKAGES = {
+    "scripts/harness/__init__.py": "",
+    "scripts/harness/claudecode.py": "",
+    "scripts/omi_squad/__init__.py": "",
+    "scripts/omi_squad/hub.py": "",
+    "scripts/omi_squad/pipeline/__init__.py": "",
+    "scripts/omi_squad/pipeline/domain/__init__.py": "",
+    "scripts/omi_squad/pipeline/domain/findings.py": "import re\n",
+    "scripts/omi_squad/pipeline/use_cases/__init__.py": "",
+    "scripts/omi_squad/pipeline/use_cases/gate.py": "from ..domain.findings import Finding\n",
+    "scripts/jobs/gate_job.py": "",
+    "tests/test_hub.py": "",
+    "tests/pipeline/domain/test_findings.py": "",
+    "tests/pipeline/use_cases/test_gate.py": "",
+}
+
+
 class CheckTree(unittest.TestCase):
+    def test_two_packages_test_mirrors_second_package(self):
+        # Catches (OMI-319): with harness + omi_squad, tests/test_hub.py (src scripts/omi_squad/hub.py)
+        # was mirrored to scripts/harness/hub.py, and told to rename to itself.
+        _, vs = violations(TWO_PACKAGES, True)
+        self.assertEqual([v for v in vs if v.rule == "mirror"], [])
+
+    def test_script_folder_without_init_is_not_flat(self):
+        # Catches (OMI-319): scripts/jobs/gate_job.py (scripts run by path, no __init__.py)
+        # reported flat in check_tree.
+        _, vs = violations(TWO_PACKAGES, True)
+        self.assertEqual([v for v in vs if v.rule == "flat" and "jobs" in v.path], [])
     def test_clean_tree_has_no_violations(self):
         # Catches: a correctly layered feature + shared + entry + mirrored tests flagged.
         _, vs = violations(CLEAN, True)

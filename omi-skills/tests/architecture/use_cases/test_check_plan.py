@@ -34,7 +34,29 @@ def findings(plan_text, files=None, architecture=True, repo=None, app_path="."):
     return check_plan(cfg_for(files or BASE, architecture, app_path), plan_text, repo=repo)
 
 
+TWO_BASE = {
+    **BASE,
+    "omi-squad/scripts/harness/__init__.py": "",
+    "omi-squad/scripts/harness/claudecode.py": "",
+    "omi-squad/scripts/jobs/gate_job.py": "",
+}
+
+
 class CheckPlan(unittest.TestCase):
+    def test_two_package_pair_is_clean(self):
+        # Catches (OMI-319): with harness + omi_squad packages, a plan creating
+        # omi_squad/pipeline/use_cases/dispatch.py + its mirrored test was refused
+        # because the test was mirrored to scripts/harness/.
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`",
+            "- Create: `omi-squad/tests/pipeline/use_cases/test_dispatch.py`"), files=TWO_BASE)
+        self.assertEqual(found, [])
+
+    def test_script_folder_create_is_clean(self):
+        # Catches (OMI-319): creating scripts/jobs/gate_job.py (a script run by path,
+        # no __init__.py) reported flat by check_plan.
+        found = findings(plan("- Create: `omi-squad/scripts/jobs/slot_job.py`"), files=TWO_BASE)
+        self.assertEqual(found, [])
     def test_flat_create_is_refused(self):
         # Catches: a Create: of a flat feature file (pipeline/helpers.py) accepted by the plan check.
         found = findings(plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`"))

@@ -104,15 +104,20 @@ def _synth_apps(cfg, created_paths: list[str], repo: str | None) -> list:
     return out
 
 
-def _packages_for(cfg, created_paths: list[str], repo: str | None = None) -> dict[str, str]:
-    """Package name -> project-relative folder, from walked files (cfg.ignore honoured)
-    plus the packages the plan itself creates."""
+def _walks_for(cfg, created_paths: list[str], repo: str | None = None):
+    """(packages, walk of each app): one file walk per app, hoisted out of the finding loop.
+
+    packages maps a package name to its project-relative folder (from walked files,
+    cfg.ignore honoured, plus packages the plan itself creates).
+    """
     packages: dict[str, str] = {}
+    walks = {}
     apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
     for app in apps:
         if app.stack not in ("plugin", "python"):
             continue
         rels = sorted(iter_files(cfg, app, (".py", ".js", ".mjs")))
+        walks[id(app)] = rels
         found = _packages(app.stack, rels)
         if app.stack == "plugin":
             found = {name: app.project_path(folder) for name, folder in found.items()}
@@ -123,6 +128,13 @@ def _packages_for(cfg, created_paths: list[str], repo: str | None = None) -> dic
             i = parts.index("scripts")
             if i + 1 < len(parts) and not parts[i + 1].endswith(".py"):
                 packages.setdefault(parts[i + 1], "/".join(parts[: i + 2]))
+    return packages, walks
+
+
+def _packages_for(cfg, created_paths: list[str], repo: str | None = None) -> dict[str, str]:
+    """Package name -> project-relative folder, from walked files (cfg.ignore honoured)
+    plus the packages the plan itself creates."""
+    packages, _walks = _walks_for(cfg, created_paths, repo)
     return packages
 
 
@@ -172,7 +184,32 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
     prefix = f"{repo.rstrip('/')}/" if repo else ""
     joined = [(task, path, prefix + path) for task, path in creates]
     created_proj = {proj for _, _, proj in joined}
-    packages = _packages_for(cfg, [proj for _, _, proj in joined], repo)
+    # One file walk per app, hoisted out of the finding loop.
+    packages, walks = _walks_for(cfg, [proj for _, _, proj in joined], repo)
+    # Packages the plan itself creates (a created __init__.py under scripts/).
+    created_pkgs = {p.split("/")[parts_index + 1]
+                    for p in created_proj
+                    if "scripts" in (parts := p.split("/"))
+                    for parts_index in [parts.index("scripts")]
+                    if parts_index + 1 < len(parts) and parts[-1] == "__init__.py" and not parts[parts_index + 1].endswith(".py")}
+    # Package names from the walk (each app's files), keyed by app — a folder under
+    # scripts/ with no __init__.py (jobs/) is not a package, so its scripts are
+    # never flat. A brand-new package the plan creates counts for its own files.
+    pkg_by_app: dict[int, set[str]] = {}
+    for a in list(cfg.apps) + _synth_apps(cfg, [p for _, _, p in joined], repo):
+        if a.stack != "plugin":
+            continue
+        rels = walks.get(id(a), [])
+        names = set()
+        proj_rels = [a.project_path(r) for r in rels]
+        for r in {*rels, *proj_rels}:
+            parts = r.split("/")
+            if "scripts" in parts:
+                si = parts.index("scripts")
+                if si + 1 < len(parts) and parts[-1] == "__init__.py" and not parts[si + 1].endswith(".py"):
+                    names.add(parts[si + 1])
+        pkg_by_app[id(a)] = names
+    pkg_names = set(packages) | created_pkgs
     out: list[tuple[int, str, str, str]] = []
     for task, path, proj in joined:
         if tasks is not None and task not in tasks:
@@ -181,7 +218,13 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
         if app is None:
             continue
         rel = _app_rel(app, proj)
-        place = place_of(rel, app.stack)
+        known = set(pkg_by_app.get(id(app), pkg_names))
+        if "scripts" in rel.split("/"):
+            si = rel.split("/").index("scripts")
+            sp = rel.split("/")
+            if si + 1 < len(sp) and sp[si + 1] in created_pkgs:
+                known.add(sp[si + 1])   # the plan itself creates this package
+        place = place_of(rel, app.stack, known)
         if place is not None:
             if _is_flat(app.stack, rel, place):
                 out.append((task, path,
@@ -189,16 +232,21 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
                             _flat_fix(rel, place)))
             continue
         probe = proj if app.stack == "plugin" else rel
-        expected = mirror.expected_source(probe, app.stack, packages)
-        if expected is None:
+        expecteds = mirror.expected_sources(probe, app.stack, packages)
+        if not expecteds:
             continue
-        expected_proj = expected if app.stack == "plugin" else app.project_path(expected)
-        if expected in created_proj or expected_proj in created_proj:
+        if any(e in created_proj for e in expecteds):
             continue
-        if (cfg.root / expected_proj).is_file():
-            continue
+        if app.stack == "plugin":
+            if any((cfg.root / e).is_file() for e in expecteds):
+                continue
+            expected_proj = expecteds[0]
+        else:
+            if any((cfg.root / app.project_path(e)).is_file() for e in expecteds):
+                continue
+            expected_proj = app.project_path(expecteds[0])
         stem = _test_stem(rel)
-        existing = sorted(iter_files(cfg, app, (".py", ".js", ".mjs")))
+        existing = walks.get(id(app), sorted(iter_files(cfg, app, (".py", ".js", ".mjs"))))
         existing_proj = [app.project_path(r) for r in existing]
         candidates = [c for c in (created_proj | set(existing_proj))
                       if not _is_test_file(c)

@@ -65,9 +65,9 @@ def problem(src: Place, module: str, dst: Place | None = None) -> str | None:
     if dst is None:
         return None
 
-    # Cross-feature: another feature's use_cases/adapters (and JS equivalents) forbidden.
+    # Cross-feature: another feature's use_cases/adapters/api (and JS equivalents) forbidden.
     if dst.feature is not None and src.feature is not None and not _same_feature(src, dst):
-        if dst.layer in ("use_cases", "adapters", "use-cases"):
+        if dst.layer in ("use_cases", "adapters", "use-cases", "api"):
             return f"{src.feature} imports {dst.feature}.{dst.layer}"
 
     # Layer rules (same feature, or either side shared/entry).
