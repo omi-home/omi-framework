@@ -9,6 +9,8 @@ from fake_squad import FakeSquad, add_account, result_json
 from helpers import STREAM_LIMIT
 from helpers import git, run_cli
 from omi_squad import hub, pipeline, release, runs
+from omi_squad.shared.adapters.run_state import RunState
+from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters.docker import images as docker_images
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
@@ -73,14 +75,14 @@ class LowRisk(PipelineBase):
         before = git(self.fake.hub(), "rev-parse", "develop")
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
-        result = runs.load_state(self.sq.root, "OMI-2")["merge_result"]
+        result = RunState(self.sq).load("OMI-2")["merge_result"]
         self.assertEqual(result["kind"], "merged")
         self.assertEqual(len(result.get("before_sha", "")), 40)
         self.assertEqual(result["before_sha"], before)
         # The read must not go through the stopped gate container's exec_ (the fake docker runs git
         # regardless of stopped state, so assert the call never happened on that container).
         gate = docker_naming.container_name(self.sq, "OMI-2", "gate")
-        self.assertFalse(any(slot == gate and argv[:3] == ["git", "-C", f"/hub/{hub.hub_path(self.sq.root, 'sandbox/api').name}"]
+        self.assertFalse(any(slot == gate and argv[:3] == ["git", "-C", f"/hub/{hub_path(self.sq, 'sandbox/api').name}"]
                              for slot, argv in self.fake.calls))
 
     def test_merge_without_before_sha_still_merges(self):
@@ -98,7 +100,7 @@ class LowRisk(PipelineBase):
         with mock.patch.object(pipeline.Git, "run", run):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
-        result = runs.load_state(self.sq.root, "OMI-2")["merge_result"]
+        result = RunState(self.sq).load("OMI-2")["merge_result"]
         self.assertEqual(result["kind"], "merged")
         self.assertNotIn("before_sha", result)
 
@@ -123,7 +125,7 @@ class LowRisk(PipelineBase):
         self.assertIn("uncommitted changes", stops[1].detail)
         self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))   # the merge stands
         self.assertEqual((self.board.show("OMI-2")["status"], self.board.show("OMI-2")["stage"]), ("done", "done"))
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["merge_result"]["kind"], "merged")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["merge_result"]["kind"], "merged")
         self.assertNotEqual(git(self.fake.host, "rev-parse", "develop"), git(self.fake.hub(), "rev-parse", "develop"))
 
     def test_dirty_host_alone_gets_one_sync_stop(self):
@@ -146,10 +148,10 @@ class LowRisk(PipelineBase):
         git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
             "HEAD:refs/heads/task/OMI-3")
         (self.fake.host / "a.go").write_text("package b // dirty\n", encoding="utf-8")   # dirty at merge time
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
         state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
-        runs.save_state(self.sq.root, "OMI-3", state)
+        RunState(self.sq).save("OMI-3", state)
         self.board.move_stage("OMI-3", "merging")   # a run-owned key its killed run left queued
         self.board.queue("add", "OMI-3")
         stops = pipeline.merge_queued(self.sq, self.board)
@@ -167,7 +169,7 @@ class LowRisk(PipelineBase):
         self.assertIn("--resume", engineer[1])
         message = [a for a in engineer[1] if "gate-fail-1.md" in a]
         self.assertTrue(message)
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
 
     def test_scope_stop_then_gate_after_files_extended_merges(self):
         # Catches: a change outside Files costing the engineer a round (or being told to undo a needed file),
@@ -182,7 +184,7 @@ class LowRisk(PipelineBase):
         self.assertIn("engineer's reason:", stops[0].detail)
         self.assertIn("needed extra.go", stops[0].detail)
         self.assertNotIn("unrelated to the task", stops[0].detail)
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # no round spent
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # no round spent
         self.assertEqual(len(self.fake.harness_argvs()), 1)                       # no fix round ran
         self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
         self.assertTrue(pipeline.needs_main(stops[0]))
@@ -199,7 +201,7 @@ class LowRisk(PipelineBase):
         self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
         self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
         self.assertEqual(self.board.show("OMI-2")["stage"], "done")
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
         self.assertEqual(len(self.fake.harness_argvs()), 1)
 
     def test_scope_stop_without_reason_says_none(self):
@@ -208,7 +210,7 @@ class LowRisk(PipelineBase):
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
         self.assertIn("extra.go; engineer's reason: none", stops[0].detail)
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
         self.assertEqual(len(self.fake.harness_argvs()), 1)
 
     def test_manual_gate_after_infra_continues_to_merge(self):
@@ -335,10 +337,10 @@ class LowRisk(PipelineBase):
         agent("ignored", argv, cwd)
         # push task branch to hub bare, as finish does
         git(cwd, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}", "HEAD:refs/heads/task/OMI-2")
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
         state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         code, out, err = run_cli(self.sq.root, "merge")
         self.assertEqual(code, 0, err + out)
         self.assertTrue(out.strip().startswith("OMI-2 merged: "), out)
@@ -391,10 +393,10 @@ class LowRisk(PipelineBase):
         agent("ignored", ["/runs/OMI-2/task.md", "/opt/omi/engineer"], self.fake.host)
         git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
             "HEAD:refs/heads/task/OMI-2")
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
         state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         gate_lock = self.sq.root / ".omi" / "squad" / "slots" / "gate-1.lock"
         gate_lock.parent.mkdir(parents=True, exist_ok=True)
         gate_lock.write_text("OMI-2", encoding="utf-8")
@@ -446,7 +448,7 @@ class LowRisk(PipelineBase):
             stops = pipeline.drain_queue(self.sq, self.board)
         self.assertEqual(self.kinds(stops), [("OMI-2", "conflict")])
         self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
         self.assertEqual(self.board.queue("list"), [])
         self.assertIn("requeued after an interrupted merge",
@@ -475,7 +477,7 @@ class LowRisk(PipelineBase):
             stops = pipeline.drain_queue(self.sq, self.board)
         self.assertEqual(self.kinds(stops), [])
         self.assertEqual(self.board.show("OMI-2")["stage"], "merging")   # untouched: the owner handles it
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertNotIn("last_stop", state)
         self.assertEqual(state["merge_result"]["kind"], "conflict")   # left for the owner's `_merge` loop
         self.assertEqual(self.board.queue("list"), [])
@@ -514,7 +516,7 @@ class LowRisk(PipelineBase):
         self.fake.agent = self.fake.agent_writes({"a.go": "y\n"})
         stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # an answer is not a failed round
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # an answer is not a failed round
 
     def _sequence_agent(self, first, rest):
         """The first engineer call runs `first`; every later one runs `rest`."""
@@ -534,7 +536,7 @@ class LowRisk(PipelineBase):
         self.fake.agent = agent
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # the nudge is not an attempt
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # the nudge is not an attempt
         self.assertEqual(len(self.fake.harness_argvs()), 2)                       # dispatch + one resume
         # The merge cleanup removes report-nudge.md (only report/review/summary/state stay); the resume's
         # argv names it and summary.md records the nudge.
@@ -548,7 +550,7 @@ class LowRisk(PipelineBase):
         self.assertEqual([(s.key, s.kind, s.detail) for s in stops],
                          [("OMI-2", "blocked", "engineer wrote no valid report.md")])
         self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
         self.assertEqual(len(self.fake.harness_argvs()), 2)   # exactly one resume (the nudge)
         self.assertTrue((self.fake.runs("OMI-2") / "report-nudge.md").exists())
 
@@ -569,7 +571,7 @@ class LowRisk(PipelineBase):
         self.fake.agent = seq
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)   # the gate-fail round counts; the nudge does not
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # the gate-fail round counts; the nudge does not
         self.assertEqual(len(self.fake.harness_argvs()), 3)
         self.assertIn("report nudge", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
@@ -577,14 +579,14 @@ class LowRisk(PipelineBase):
         # Catches: a fix round that fails on infrastructure (provider/Docker down) spending one of max_attempts.
         self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["attempts"] = 1
         state["last_stop"] = "findings"
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         self.fake.agent = lambda slot, argv, cwd: result_json(session="s-1", ok=False)
         stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
 
     def test_fix_infra_error_raised_is_not_counted(self):
         # Catches: a counted fix round whose resume raises InfraError (Docker/board down) spending the attempt:
@@ -592,14 +594,14 @@ class LowRisk(PipelineBase):
         self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
         (self.fake.runs("OMI-2") / "run-1.json").write_text("{}", encoding="utf-8")   # a started round: _safe parks it
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["attempts"] = 1
         state["last_stop"] = "findings"
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         with mock.patch.object(runs, "resume", mock.Mock(side_effect=InfraError("docker down"))):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
 
     def test_stalled_dispatch_parks_and_fix_resumes(self):
         # Catches: a hung run stopping somewhere other than `waiting`, or a stalled fix round not counting.
@@ -610,12 +612,12 @@ class LowRisk(PipelineBase):
         from omi_squad.cli import _stop_line
         self.assertTrue(_stop_line(stops[0]).startswith("OMI-2 stalled: "), _stop_line(stops[0]))
         self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["last_stop"], "stalled")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["last_stop"], "stalled")
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("run the tests in the foreground\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"a.go": "y\n"})
         stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)   # a stalled fix round counts
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # a stalled fix round counts
         self.assertEqual(self.board.show("OMI-2")["stage"], "done")
 
     def test_conflict_goes_back_to_engineer(self):
@@ -669,7 +671,7 @@ class RefusedDispatch(PipelineBase):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
         self.assertEqual(self.board.show("OMI-2")["stage"], "ready")
-        self.assertNotIn("stage_before_wait", runs.load_state(self.sq.root, "OMI-2"))
+        self.assertNotIn("stage_before_wait", RunState(self.sq).load("OMI-2"))
 
     def test_infra_after_engineer_ran_keeps_item(self):
         # Catches: started work freed for another run because the session id was not saved yet.
@@ -677,9 +679,9 @@ class RefusedDispatch(PipelineBase):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
         self.assertTrue((self.fake.runs("OMI-2") / "run-1.json").exists())
-        self.assertIsNone(runs.load_state(self.sq.root, "OMI-2")["engineer_session"])
+        self.assertIsNone(RunState(self.sq).load("OMI-2")["engineer_session"])
         self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["stage_before_wait"], "running")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["stage_before_wait"], "running")
         self.assertNotEqual(self.board.call("locks"), [])
 
     def test_board_infra_error_while_parking_keeps_every_stop(self):
@@ -703,7 +705,7 @@ class RefusedDispatch(PipelineBase):
     def test_infra_error_in_gate_after_a_run_parks_the_item(self):
         # Catches: an InfraError raised after a run started leaving the item at gate, outside `waiting` (OMI-88).
         self._infra_at_gate()
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("gate", "infra"))
         self.assertTrue(pipeline._waits_for_main(self.sq, self.board.show("OMI-2")))
 
@@ -739,7 +741,7 @@ class Quota(PipelineBase):
         item = self.board.show("OMI-2")
         self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
         self.assertEqual(self.board.call("locks"), [])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
 
     def test_cli_line_names_the_reset(self):
         self.limited = {"tok-A", "tok-B"}
@@ -759,7 +761,7 @@ class Quota(PipelineBase):
         with mock.patch.object(runs, "resume", resume):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
         item = self.board.show("OMI-2")
         self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
         self.assertEqual(self.board.call("locks"), [])
@@ -786,7 +788,7 @@ class Exhausted(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-2", "max_attempts")])
         self.assertTrue(stops[0].detail.startswith("attempts 2/2"), stops[0].detail)
         self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertEqual(state["last_stop"], "max_attempts")
         return (state["attempts"], sorted(p.name for p in self.fake.runs("OMI-2").glob("run-*.json")),
                 len(self.fake.harness_argvs()))
@@ -799,7 +801,7 @@ class Exhausted(PipelineBase):
         self.assertEqual([(s.kind, s.detail) for s in stops],
                          [("max_attempts", f"attempts {attempts}/2: retry with "
                                            f"'omi_squad.py fix OMI-2 <file> --retry'")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], attempts)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], attempts)
         self.assertEqual(sorted(p.name for p in self.fake.runs("OMI-2").glob("run-*.json")), run_files)
         self.assertEqual(len(self.fake.harness_argvs()), harness)   # the engineer was not resumed
         self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
@@ -816,7 +818,7 @@ class Exhausted(PipelineBase):
         stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
                              message_file="/runs/OMI-2/fix-1.md", retry=True)
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
         self.assertIn("in_progress", [c.args[1] for c in self.board.move_status.call_args_list])
         self.assertEqual((self.board.show("OMI-2")["status"], self.board.show("OMI-2")["stage"]), ("done", "done"))
         self.assertIn(f"retry: attempts reset by main (was {attempts})",
@@ -826,9 +828,9 @@ class Exhausted(PipelineBase):
 
     def _retry_after_last_stop(self, last_stop):
         self._exhausted()
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["last_stop"] = last_stop
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("develop is fixed now\n", encoding="utf-8")
         self.fake.verify_plan.write_text("0")
         self.fake.agent = self.fake.agent_writes({"a.go": "package a // retried\n"})
@@ -836,7 +838,7 @@ class Exhausted(PipelineBase):
                              message_file="/runs/OMI-2/fix-1.md", retry=True)
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
         # the retry reset, then this counted round ran: attempts == 1, not 3
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
         self.assertIn("retry: attempts reset by main (was 2)",
                       (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
@@ -857,14 +859,14 @@ class Exhausted(PipelineBase):
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"], start="fix",
                                                  message_file="/runs/OMI-3/fix-1.md")), [("OMI-3", "findings")])
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         self.assertEqual((state["attempts"], state["last_stop"]), (1, "findings"))
         (self.fake.runs("OMI-3") / "fix-2.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
         stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix",
                              message_file="/runs/OMI-3/fix-2.md", retry=True)
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         self.assertEqual(state["attempts"], 2)   # a plain counted fix round, no reset
         self.assertFalse(state.get("retries"))
 
@@ -889,10 +891,10 @@ class Exhausted(PipelineBase):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
                                  message_file="/runs/OMI-2/fix-1.md", retry=True)
         self.assertEqual(self.kinds(stops), [("OMI-2", "infra")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # reset, and the infra round refunds
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # reset, and the infra round refunds
         self.assertIn(f"retry: attempts reset by main (was {attempts})",
                       (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2").get("retries"), [attempts])
+        self.assertEqual(RunState(self.sq).load("OMI-2").get("retries"), [attempts])
 
     def test_run_dispatches_after_retry_errored_below_limit(self):
         # Catches: `run` refusing a task whose last_stop is max_attempts but whose attempts were reset by a
@@ -903,7 +905,7 @@ class Exhausted(PipelineBase):
             stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
                                  message_file="/runs/OMI-2/fix-1.md", retry=True)
         self.assertEqual(self.kinds(stops), [("OMI-2", "refused")])
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertEqual((state["attempts"], state["last_stop"]), (1, "max_attempts"))
         self.fake.verify_plan.write_text("0")   # the dispatch's gate passes first time
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])   # dispatch goes ahead, not refused
@@ -916,7 +918,7 @@ class Exhausted(PipelineBase):
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "max_attempts")])
         self.assertIn("--retry", stops[0].detail)
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], attempts)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], attempts)
         self.assertEqual(sorted(p.name for p in self.fake.runs("OMI-2").glob("run-*.json")), run_files)
         self.assertEqual(len(self.fake.harness_argvs()), harness)
 
@@ -929,7 +931,7 @@ class Exhausted(PipelineBase):
         self.assertEqual(code, 10, err)
         self.assertIn("max_attempts", out)
         self.assertIn("--retry", out)
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], attempts)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], attempts)
         self.assertEqual(sorted(p.name for p in self.fake.runs("OMI-2").glob("run-*.json")), run_files)
 
     def test_cli_fix_retry_is_accepted(self):
@@ -942,7 +944,7 @@ class Exhausted(PipelineBase):
         code, out, err = run_cli(self.sq.root, "fix", "OMI-2", str(message), "--retry")
         self.assertEqual(code, 0, err)
         self.assertTrue(out.strip().startswith("OMI-2 merged:"), out)
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
         self.assertIn(f"retry: attempts reset by main (was {attempts})",
                       (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
@@ -970,7 +972,7 @@ class HighRisk(PipelineBase):
         reviews = self.fake.harness_argvs("reviewer")
         self.assertEqual(len(reviews), 2)
         self.assertIn("--resume", reviews[1])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["attempts"], 1)   # review fixes count
+        self.assertEqual(RunState(self.sq).load("OMI-3")["attempts"], 1)   # review fixes count
 
 
     def test_manual_gate_after_infra_reviews_then_merges(self):
@@ -992,10 +994,10 @@ class HighRisk(PipelineBase):
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self._reviewer_infra()
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "infra")])
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         self.assertEqual((state["reviewed_sha"], state["reviewer_session"]), (None, None))
         self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["stage_before_wait"], "review")
+        self.assertEqual(RunState(self.sq).load("OMI-3")["stage_before_wait"], "review")
         requests, write = [], self.fake.reviewer_writes("No findings.")
         self.fake.reviewer = lambda slot, argv, cwd: requests.append(
             (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
@@ -1009,13 +1011,13 @@ class HighRisk(PipelineBase):
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "findings")])
-        self.assertIsNotNone(runs.load_state(self.sq.root, "OMI-3")["reviewed_sha"])
+        self.assertIsNotNone(RunState(self.sq).load("OMI-3")["reviewed_sha"])
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
         self._reviewer_infra()
         stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-3", "infra")])
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         self.assertEqual((state["reviewed_sha"], state["reviewer_session"]), (None, None))
 
     def test_re_review_of_a_lost_session_starts_fresh(self):
@@ -1052,7 +1054,7 @@ class HighRisk(PipelineBase):
         # Catches: an item stopped at findings left at stage review, as if a reviewer still ran on it (OMI-83).
         self._findings_stop()
         self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("review", "findings"))
         self.assertTrue(pipeline._waits_for_main(self.sq, self.board.show("OMI-3")))
         self.assertEqual(self.fake.stop_alls, [1])   # stopped, its group and sessions kept
@@ -1088,7 +1090,7 @@ class HighRisk(PipelineBase):
         self.assertEqual(code, 10, err)
         self.assertTrue(out.strip().startswith("OMI-3 gate_fail: The gate failed"), out)
         self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "gate_fail"))
         self.assertEqual(self.board.queue("list"), [])
         self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
@@ -1099,7 +1101,7 @@ class HighRisk(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")
         stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["attempts"], attempts + 1)
+        self.assertEqual(RunState(self.sq).load("OMI-3")["attempts"], attempts + 1)
 
     def _conflicting_merge_one(self):
         """merge_one that stops every key at a rebase conflict, as the real one does (stage merging, queue done)."""
@@ -1118,10 +1120,10 @@ class HighRisk(PipelineBase):
             result = pipeline._merge(self.sq, self.board, "OMI-2")
         self.assertEqual(result["kind"], "conflict")
         self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
         self.assertEqual(self.board.show("OMI-2")["stage"], "merging")   # its run sends it back to the engineer
-        self.assertNotIn("last_stop", runs.load_state(self.sq.root, "OMI-2"))
+        self.assertNotIn("last_stop", RunState(self.sq).load("OMI-2"))
 
     def test_hand_queued_item_requeued_after_a_lost_race_still_parks(self):
         # Catches: a hand-queued key requeued after a failed fast-forward, at stage merging on its next pop,
@@ -1143,7 +1145,7 @@ class HighRisk(PipelineBase):
         self.assertEqual(calls, ["OMI-3", "OMI-3"])
         self.assertEqual(self.kinds(stops), [("OMI-3", "conflict")])
         self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
         self.assertFalse(state.get("hand_queued"))
 
@@ -1151,14 +1153,14 @@ class HighRisk(PipelineBase):
         # Catches: a `hand_queued` flag left by a killed `merge` making a run's own key look hand-queued, so its
         # conflict parks it at waiting instead of going back to its engineer.
         self.board.move_stage("OMI-2", "gate")
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["hand_queued"] = True
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         with mock.patch.object(pipeline, "merge_one", self._conflicting_merge_one()):
             result = pipeline._merge(self.sq, self.board, "OMI-2")
         self.assertEqual(result["kind"], "conflict")   # the run's fix round reads this and resumes the engineer
         self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertNotIn("last_stop", state)
         self.assertNotIn("hand_queued", state)
 
@@ -1170,7 +1172,7 @@ class HighRisk(PipelineBase):
             stops = pipeline.merge_queued(self.sq, self.board)
         self.assertEqual(self.kinds(stops), [])
         self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
-        self.assertNotIn("last_stop", runs.load_state(self.sq.root, "OMI-2"))
+        self.assertNotIn("last_stop", RunState(self.sq).load("OMI-2"))
 
     def test_gate_on_dead_re_review_goes_on_to_review(self):
         # Catches: a re-review that died (squad process stopped) leaving the item at stage review with
@@ -1185,11 +1187,11 @@ class HighRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-3", "infra")])
         # The squad process died mid re-review: no stage move since, stage stays review, last_stop is the
         # stale findings from the round before, and no reviewer is running any more.
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         state["last_stop"] = "findings"
-        runs.save_state(self.sq.root, "OMI-3", state)
+        RunState(self.sq).save("OMI-3", state)
         self.board.move_stage("OMI-3", "review")
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["last_stop"], "findings")
+        self.assertEqual(RunState(self.sq).load("OMI-3")["last_stop"], "findings")
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")
         reviews = len(self.fake.harness_argvs("reviewer"))
         code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
@@ -1201,7 +1203,7 @@ class HighRisk(PipelineBase):
     def test_gate_on_a_findings_item_asks_for_no_empty_review(self):
         # Catches: `gate` on an item stopped at findings re-reviewing reviewed_sha..HEAD with reviewed_sha == HEAD.
         self._findings_stop()
-        reviewed = runs.load_state(self.sq.root, "OMI-3")["reviewed_sha"]
+        reviewed = RunState(self.sq).load("OMI-3")["reviewed_sha"]
         requests, write = [], self.fake.reviewer_writes("No findings.")
         self.fake.reviewer = lambda slot, argv, cwd: requests.append(
             (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
@@ -1214,7 +1216,7 @@ class HighRisk(PipelineBase):
     def test_review_of_an_unchanged_head_reviews_the_whole_diff(self):
         # Catches: a re-review resumed on `git diff <sha>..HEAD` when nothing changed since that review.
         self._findings_stop()
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         self.assertEqual(state["reviewed_sha"], state["gated_sha"])
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")
         self.assertIsNone(pipeline.review(self.sq, self.board, "OMI-3"))
@@ -1355,7 +1357,7 @@ class PlanReview(PipelineBase):
 
     def test_review_plan_diff_since_init(self):
         # Spec 6.7 step 7: one quick review of the whole plan's diff against develop at the start.
-        start = runs.load_state(self.sq.root, "OMI-1")["base_sha"]
+        start = RunState(self.sq).load("OMI-1")["base_sha"]
         self.assertEqual(start, git(self.fake.host, "rev-parse", "develop"))
         pipeline.run(self.sq, self.board, ["OMI-2"])
         self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
@@ -1595,7 +1597,7 @@ class TaskGroups(PipelineBase):
             self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
         item = self.board.show("OMI-2")
         self.assertEqual((item["status"], item["stage"]), ("done", "done"))
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["merge_result"]["kind"], "merged")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["merge_result"]["kind"], "merged")
         self.assertIn("daemon busy", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
     def test_hand_closed_cleanup_failure_does_not_fail_finish(self):
@@ -1622,9 +1624,9 @@ class TaskGroups(PipelineBase):
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         runs_dir = self.fake.runs("OMI-2")
         runs_dir.mkdir(parents=True, exist_ok=True)
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["engineer_session"] = "s-1"
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         for filename in ("report.md", "summary.md", "run-1.json", "task.md"):
             (runs_dir / filename).write_text("x\n", encoding="utf-8")
         self.board.call("depend", "OMI-3", "OMI-2", "--remove")   # OMI-3 depends on OMI-2 in the fixture
@@ -1639,9 +1641,9 @@ class TaskGroups(PipelineBase):
     def test_cleanup_tolerates_a_concurrent_cleanup(self):
         # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `_finish` cleans the same
         # key) where the second loses the unlink/rmtree race and errors. Delete the paths after `iterdir` has
-        # listed them (F-63): patch `packet.runs_dir` so `iterdir` yields a path that no longer exists.
+        # listed them (F-63): patch `paths.runs_dir` so `iterdir` yields a path that no longer exists.
         import shutil as _shutil
-        from omi_squad import packet as _packet
+        from omi_squad.shared.domain import paths as _packet
         runs_dir = self.fake.runs("OMI-2")
         runs_dir.mkdir(parents=True, exist_ok=True)
         (runs_dir / "sub").mkdir(exist_ok=True)
@@ -1673,14 +1675,14 @@ class TaskGroups(PipelineBase):
 
         state = {"patched": 0}
 
-        def stale_runs_dir(root, key):
+        def stale_runs_dir(sq, key=None):
             state["patched"] += 1
             if state["patched"] == 1:
-                return real_runs_dir(root, key)   # load_state's state.json read: the real folder
-            return StaleFolder(real_runs_dir(root, key))
+                return real_runs_dir(sq, key)   # load's state.json read: the real folder
+            return StaleFolder(real_runs_dir(sq, key))
 
         with mock.patch.object(_packet, "runs_dir", stale_runs_dir), \
-                mock.patch.object(pipeline.packet, "runs_dir", stale_runs_dir):
+                mock.patch.object(pipeline, "runs_dir", stale_runs_dir):
             pipeline._cleanup(self.sq, self.board, "OMI-2")   # must not raise on the vanished paths
         self.assertFalse((runs_dir / "sub").exists())
         self.assertFalse((runs_dir / "run-1.json").exists())
@@ -1695,11 +1697,11 @@ class TaskGroups(PipelineBase):
         agent("ignored", ["/runs/OMI-3/task.md", "/opt/omi/engineer"], self.fake.host)
         git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
             "HEAD:refs/heads/task/OMI-3")
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
         state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
         state["last_stop"] = "findings"
-        runs.save_state(self.sq.root, "OMI-3", state)
+        RunState(self.sq).save("OMI-3", state)
         self.board.move_stage("OMI-3", "waiting")
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("still blocked\n", encoding="utf-8")
 
@@ -1816,9 +1818,9 @@ class TaskGroups(PipelineBase):
             {f"omi.squad={self.sq.label}", "omi.task=OMI-2"}
         runs_dir = self.fake.runs("OMI-2")
         runs_dir.mkdir(parents=True, exist_ok=True)
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["engineer_session"] = "s-1"
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         for filename in ("report.md", "summary.md", "run-1.json", "task.md"):
             (runs_dir / filename).write_text("x\n", encoding="utf-8")
         self.board.move_status("OMI-2", "done")   # closed by hand: stage done without a merge
@@ -1851,9 +1853,9 @@ class TaskGroups(PipelineBase):
         self.fake.docker.running.add(reviewer)
         self.fake.docker.labels[reviewer] = {f"omi.squad={self.sq.label}", "omi.task=OMI-3"}
         self.board.move_stage("OMI-3", "review")
-        state = runs.load_state(self.sq.root, "OMI-3")
+        state = RunState(self.sq).load("OMI-3")
         state["stage_before_wait"], state["last_stop"] = "review", "findings"
-        runs.save_state(self.sq.root, "OMI-3", state)
+        RunState(self.sq).save("OMI-3", state)
         self.assertFalse(pipeline._waits_for_main(self.sq, self.board.show("OMI-3")))
         self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
         self.assertEqual(self.fake.stop_alls, [])       # A counts as active: _finish stops nothing

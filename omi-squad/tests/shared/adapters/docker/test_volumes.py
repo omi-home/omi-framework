@@ -7,6 +7,7 @@ from unittest import mock
 
 from helpers import PLUGIN, FakeDocker, make_root, run_cli
 from omi_squad import runs
+from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters.docker import volumes as volumes_mod
@@ -103,9 +104,9 @@ class CleanWaiting(unittest.TestCase):
         self.board, self.sq = self.fake.board, self.fake.sq
         runs.dispatch(self.sq, self.board, "OMI-2", "engineer", None, None)
         self.board.move_status("OMI-2", "blocked")
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["reviewer_session"] = "r-1"
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         h = self.sq.label
         self.docker = FakeDocker({("docker", "ps"): (0, "omi-2-ws-engineer-x\n"),
                                   ("docker", "volume", "ls"): (0, f"omi-{h}-eng-home\nomi-{h}-omi-2-work\n"
@@ -127,7 +128,7 @@ class CleanWaiting(unittest.TestCase):
         self.assertEqual(self.docker.named("volume rm"), [["docker", "volume", "rm", f"omi-{h}-omi-3-work"]])
         self.assertIn("OMI-2", out)
         self.assertIn("session volumes kept", out)
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["engineer_session"], "s-1")
 
     def test_clean_all_clears_the_sessions_and_says_so(self):
         code, out, err = self.clean("--all")
@@ -135,7 +136,7 @@ class CleanWaiting(unittest.TestCase):
         h = self.sq.label
         self.assertEqual(self.docker.named("volume rm"), [["docker", "volume", "rm", f"omi-{h}-eng-home",
                                                            f"omi-{h}-omi-2-work", f"omi-{h}-omi-3-work"]])
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertEqual((state["engineer_session"], state["reviewer_session"]), (None, None))
         self.assertIn("OMI-2", out)
         self.assertIn("sessions cleared", out)

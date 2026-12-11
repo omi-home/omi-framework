@@ -9,13 +9,11 @@ from pathlib import Path, PurePosixPath
 from .shared.adapters.board_client import BoardClient
 from .shared.adapters.settings_file import PLUGIN_DIR
 from .shared.domain.errors import SquadError
+from .shared.domain.paths import runs_dir
+from .shared.domain.squad import Squad
 
 SECTIONS = ("Global Constraints", "Review Focus")
 REPORT_TEMPLATE = PLUGIN_DIR / "templates" / "report.md"
-
-
-def runs_dir(root: Path, key: str) -> Path:
-    return Path(root) / ".omi" / "squad" / "runs" / key
 
 
 def plan_sections(plan_text: str) -> dict[str, str]:
@@ -94,15 +92,15 @@ def _finding_line(f: dict) -> str:
     return f"- {f['key']} {where}:{lines} {f['severity']}: {f['text']}"
 
 
-def build(root: Path, board: BoardClient, key: str, branch: str) -> Path:
+def build(sq: Squad, board: BoardClient, key: str, branch: str) -> Path:
     item = board.show(key)   # dispatch has already run check_design
     parent = board.show(item["parent"]) if item["parent"] else None
-    runs = runs_dir(root, key)
+    runs = runs_dir(sq, key)
     runs.mkdir(parents=True, exist_ok=True)
-    copied = _copy_context(root, [item] + ([parent] if parent else []), runs / "context")
+    copied = _copy_context(sq.root, [item] + ([parent] if parent else []), runs / "context")
     plan_text = ""
     for target in _links(item, "plan")[:1]:
-        source = Path(root) / target
+        source = sq.root / target
         plan_text = source.read_text(encoding="utf-8") if source.is_file() else ""
     findings = _findings(board, key)
     report = f"/runs/{key}/report.md"

@@ -13,7 +13,9 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import hub, runs
+from . import hub
+from .shared.adapters.container_jobs import ContainerJobs
+from .shared.domain.paths import hub_path
 from .shared.adapters.docker import images as docker_images
 from .shared.adapters.docker import volumes as docker_volumes
 from .shared.adapters.docker.containers import DockerContainers
@@ -62,14 +64,14 @@ def full_suite(sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]
     name = DockerContainers(sq).ensure(owner, "gate", home=None, work=False)
     for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),):
         DockerContainers(sq).write_file(name, target, host.read_text(encoding="utf-8"))
-    runs.job(sq, name, "slot_job", "prepare", "--repo", f"/ws/{repo}", "--hub",
-             f"/hub/{hub.hub_path(sq.root, repo).name}", "--branch", sq.base_branch, "--base", sq.base_branch)
+    ContainerJobs(sq, DockerContainers(sq)).job(name, "slot_job", "prepare", "--repo", f"/ws/{repo}", "--hub",
+             f"/hub/{hub_path(sq, repo).name}", "--branch", sq.base_branch, "--base", sq.base_branch)
     lines, ok = [], True
     commands = [(app, cmd) for app in sq.apps if repo_of(sq.root, app["path"]) == repo
                 for cmd, _ in verify_entries(app)]
     for i, (app, cmd) in enumerate(commands, start=1):   # one log per command, named as pipeline.gate names its logs
         log = f"{owner}-{repo.replace('/', '--')}-{i}.log"
-        done = runs.job(sq, name, "gate_job", "verify", "--cwd", f"/ws/{app['path']}",
+        done = ContainerJobs(sq, DockerContainers(sq)).job(name, "gate_job", "verify", "--cwd", f"/ws/{app['path']}",
                         "--log", f"/runs/{log}", "--", cmd)
         ok &= done["ok"]
         lines.append(f"{cmd}: ok" if done["ok"] else f"{cmd}: FAIL exit {done['exit']} (full log /runs/{log})")
@@ -193,7 +195,7 @@ def _start_plugins(sq: Squad, board: BoardClient, repo: str, units: list[dict]) 
     names = [f"{u['name']} {u['version']}" for u in released]
     Git().run(host, "add", *paths)
     Git().run(host, "commit", "-q", "-m", f"chore(release): {', '.join(names)}")
-    Git().run(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
+    Git().run(host, "push", "-q", str(hub_path(sq, repo)), f"{base}:{base}")
     Git().run(host, "push", "-q", "origin", base)
     url = Git().gh(host, "pr", "create", "--base", "main", "--head", base, "--title", f"release {' + '.join(names)}",
                  "--body", "\n".join(notes) + f"\n## Full suite\n\n{suite}\n")
@@ -254,7 +256,7 @@ def start(sq: Squad, board: BoardClient, repo: str) -> dict:
         _set_version(package, version.lstrip("v"))
     Git().run(host, "add", "CHANGELOG.md", *(["package.json"] if package.exists() else []))
     Git().run(host, "commit", "-q", "-m", f"chore(release): {version}")
-    Git().run(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
+    Git().run(host, "push", "-q", str(hub_path(sq, repo)), f"{base}:{base}")
     Git().run(host, "push", "-q", "origin", base)
     url = Git().gh(host, "pr", "create", "--base", "main", "--head", base, "--title", f"release {version}",
                  "--body", f"{notes}\n## Full suite\n\n{suite}\n")
@@ -291,7 +293,7 @@ def finish(sq: Squad, board: BoardClient, repo: str) -> dict:
     if subprocess.run(["git", "-C", str(host), "merge", "-q", "--ff-only", "origin/main"]).returncode != 0:
         Git().run(host, "merge", "-q", "--no-edit", "origin/main")
     Git().run(host, "push", "-q", "origin", base)
-    Git().run(host, "push", "-q", str(hub.hub_path(sq.root, repo)), f"{base}:{base}")
+    Git().run(host, "push", "-q", str(hub_path(sq, repo)), f"{base}:{base}")
     for milestone in milestones:
         board.call("milestone", "close", milestone)
     pending.unlink()

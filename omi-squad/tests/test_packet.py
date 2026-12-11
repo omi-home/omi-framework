@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 from helpers import PLUGIN, make_root
 from omi_squad import packet
 from omi_squad.shared.adapters.board_client import BoardClient
+from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.domain.errors import SquadError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -46,7 +47,7 @@ class Packet(unittest.TestCase):
     def test_packet_sections_in_order(self):
         # Catches: the engineer missing the constraints, the branch, or where to write the report.
         self.add_finding("web/orders.go")
-        path = packet.build(self.root, self.board, "OMI-2", "task/OMI-2")
+        path = packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2")
         self.assertEqual(path, self.runs("OMI-2") / "task.md")
         text = path.read_text(encoding="utf-8")
         positions = [text.index(h + "\n") for h in HEADINGS]
@@ -61,7 +62,7 @@ class Packet(unittest.TestCase):
         self.assertTrue((self.runs("OMI-2") / "context" / "spec" / "shop.md").exists())
 
     def test_no_findings_no_also_fix(self):
-        text = packet.build(self.root, self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        text = packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
         self.assertNotIn("## Also fix", text)
 
     def test_design_not_approved_refused(self):
@@ -74,13 +75,13 @@ class Packet(unittest.TestCase):
     def test_build_does_not_repeat_the_design_check(self):
         # Catches: doc sync + doc show run twice per dispatch (dispatch already checks).
         with mock.patch.object(packet, "check_design") as check:
-            packet.build(self.root, self.board, "OMI-3", "task/OMI-3")
+            packet.build(settings_file.load(self.root), self.board, "OMI-3", "task/OMI-3")
         check.assert_not_called()
 
     def test_design_approved_on_the_board(self):
         self.board.call("doc", "approve", "docs/design/users")
         packet.check_design(self.root, self.board.show("OMI-3"), self.board)
-        packet.build(self.root, self.board, "OMI-3", "task/OMI-3")
+        packet.build(settings_file.load(self.root), self.board, "OMI-3", "task/OMI-3")
         self.assertTrue((self.runs("OMI-3") / "context" / "design" / "users" / "list.html").exists())
 
     def test_design_changed_since_approval_refused(self):
@@ -100,7 +101,7 @@ class Packet(unittest.TestCase):
     def test_design_copied_when_approved(self):
         # orders holds a legacy 'approved' file: the board's first sync takes it as approved.
         packet.check_design(self.root, self.board.show("OMI-2"), self.board)
-        packet.build(self.root, self.board, "OMI-2", "task/OMI-2")
+        packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2")
         design = self.runs("OMI-2") / "context" / "design"
         self.assertTrue((design / "design-system.md").exists())
         self.assertTrue((design / "orders" / "list.html").exists())
@@ -114,7 +115,7 @@ class Packet(unittest.TestCase):
         f1 = self.add_finding("web/orders.go")
         risk = self.add_finding("web/routes.go", "risk", "unchecked error")
         other = self.add_finding("web/users.go")
-        text = packet.build(self.root, self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        text = packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
         self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
         self.assertNotIn(risk, text)
         self.assertNotIn(other, text)
@@ -125,8 +126,8 @@ class Packet(unittest.TestCase):
 
     def test_rebuild_keeps_findings(self):
         f1 = self.add_finding("web/orders.go")
-        packet.build(self.root, self.board, "OMI-2", "task/OMI-2")
-        text = packet.build(self.root, self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2")
+        text = packet.build(settings_file.load(self.root), self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
         self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
         self.assertEqual(self.board.finding("show", f1)["fixed_by"], "OMI-2")
 

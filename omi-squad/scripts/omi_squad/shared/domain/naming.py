@@ -31,7 +31,3 @@ def container_name(sq: Squad, owner: str, display: str) -> str:
 
 def label(sq: Squad) -> str:
     return f"omi.squad={sq.label}"
-
-
-def squad_dir(sq: Squad) -> Path:
-    return sq.root / ".omi" / "squad"

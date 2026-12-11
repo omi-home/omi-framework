@@ -10,6 +10,7 @@ from unittest import mock
 from fake_squad import add_account
 from helpers import PLUGIN, git, make_repo, make_root, run_cli
 from omi_squad import hub
+from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
@@ -42,7 +43,7 @@ class Hub(unittest.TestCase):
     def hub_commit(self, files, message="feat: on hub"):
         """A commit pushed to hub develop from a scratch clone (as a merged task would)."""
         scratch = Path(self._tmp.name) / f"scratch-{len(message)}-{len(files)}"
-        subprocess.run(["git", "clone", "-q", "-b", "develop", str(hub.hub_path(self.root, "sandbox/api")),
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(hub_path(self.sq, "sandbox/api")),
                         str(scratch)], check=True)
         git(scratch, "config", "user.name", "t"); git(scratch, "config", "user.email", "t@localhost")
         for name, text in files.items():
@@ -53,9 +54,9 @@ class Hub(unittest.TestCase):
     def test_init_creates_hub_and_marks_ready(self):
         result = hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(result, {"repos": ["sandbox/api"], "ready": ["OMI-2", "OMI-3"]})
-        self.assertEqual(hub.hub_path(self.root, "sandbox/api"),
+        self.assertEqual(hub_path(self.sq, "sandbox/api"),
                          self.root / ".omi" / "squad" / "hub" / "sandbox--api.git")
-        self.assertEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"),
+        self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
                          git(self.host, "rev-parse", "develop"))
         self.assertEqual(self.board.show("OMI-2")["stage"], "ready")
         self.assertIsNone(self.board.show("OMI-1")["stage"])   # the feature item is not a task
@@ -67,7 +68,7 @@ class Hub(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/q.md")
         self.assertEqual(str(ctx.exception), "plan not approved: omi_board.py doc approve docs/plans/q.md")
-        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
 
     def test_init_refuses_plan_missing_on_board(self):
         with self.assertRaises(SquadError) as ctx:
@@ -91,7 +92,7 @@ class Hub(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "init: OMI-2 has no repo; run import-plan docs/plans/p.md --repo <repo>")
-        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
         self.assertIsNone(self.board.show("OMI-2")["stage"])
 
     def test_init_refuses_a_level_without_an_engineer(self):
@@ -102,7 +103,7 @@ class Hub(unittest.TestCase):
             hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "Task OMI-2 needs an engineer profile of level low: add one in Settings "
                                              "or 'squad-config profile add ... --level low'")
-        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
         self.assertIsNone(self.board.show("OMI-2")["stage"])
 
     def test_init_refuses_a_high_risk_without_a_high_reviewer(self):
@@ -114,7 +115,7 @@ class Hub(unittest.TestCase):
             hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "Task OMI-3 needs a reviewer profile of level high: add one in "
                                              "Settings or 'squad-config profile add ... --level high'")
-        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
 
     def test_init_refuses_a_medium_risk_without_a_medium_reviewer(self):
         # Catches: a medium-risk task starting when no reviewer of level medium could ever review it.
@@ -124,7 +125,7 @@ class Hub(unittest.TestCase):
             hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "Task OMI-2 needs a reviewer profile of level medium: add one in "
                                              "Settings or 'squad-config profile add ... --level medium'")
-        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
 
     def test_level_stays_explicit_and_low_risk_defaults_to_low(self):
         # Catches: risk overriding an explicit Level, or a low-risk task with no Level not running at low.
@@ -145,7 +146,7 @@ class Hub(unittest.TestCase):
             hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "the plan review needs a reviewer profile of level high: add one in "
                                              "Settings or 'squad-config profile add ... --level high'")
-        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
 
     def test_init_refuses_a_profile_that_cannot_run(self):
         # Catches: a plan starting (develop pushed) when its engineer profile's account is disabled.
@@ -153,7 +154,7 @@ class Hub(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertTrue(str(ctx.exception).startswith("cannot run Task OMI-2: "), str(ctx.exception))
-        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
         self.assertIsNone(self.board.show("OMI-2")["stage"])
 
     def test_init_pushes_new_host_commits(self):
@@ -161,7 +162,7 @@ class Hub(unittest.TestCase):
         (self.host / "b.go").write_text("package a\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: b")
         hub.init(self.sq, self.board, "docs/plans/p.md")
-        self.assertEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"),
+        self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
                          git(self.host, "rev-parse", "develop"))
 
     def test_init_refuses_missing_develop(self):
@@ -176,10 +177,10 @@ class Hub(unittest.TestCase):
         hub.init(self.sq, self.board, "docs/plans/p.md")
         (self.host / "a.go").write_text("package a // host ahead\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: host ahead")
-        self.assertNotEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"),
+        self.assertNotEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
                             git(self.host, "rev-parse", "develop"))
         hub.push_base(self.sq, "sandbox/api")
-        self.assertEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"),
+        self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
                          git(self.host, "rev-parse", "develop"))
 
     def test_init_refuses_hub_ahead(self):
@@ -325,7 +326,7 @@ class InitFilesCheck(unittest.TestCase):
             "plan docs/plans/p.md has tests missing from Files:",
             "Task 1: omi-board/tests/test_x.py uses omi-board/scripts/omi_board/items.py: "
             "add it to Files or mark it Unaffected"])
-        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())   # refused before any push
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())   # refused before any push
         self.assertIsNone(self.board.show("OMI-2")["stage"])
 
     def test_init_filters_findings_by_repo(self):
@@ -401,7 +402,7 @@ class InitFilesCheck(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             hub.init(self.sq, self.board, "docs/plans/p.md")
         self.assertIn("omi-board/scripts/omi_board/items/helpers.py", str(ctx.exception))
-        self.assertFalse(hub.hub_path(self.root, "sandbox/api").exists())   # refused before any push
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())   # refused before any push
         self.assertIsNone(self.board.show("OMI-2")["stage"])
 
     def test_init_ignores_plan_check_when_rules_off(self):

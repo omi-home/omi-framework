@@ -4,7 +4,8 @@ import subprocess
 from collections.abc import Collection
 
 from ..harness.registry import adapter
-from ...domain.naming import label, container_name, group, squad_dir
+from ...domain.naming import label, container_name, group
+from ...domain.paths import squad_dir
 from ...domain.squad import Squad
 from . import cli as docker_cli
 from . import images as images_mod

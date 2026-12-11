@@ -13,6 +13,8 @@ from helpers import git
 from omi_squad.shared.adapters.harness import claudecode
 from omi_squad.shared.adapters.harness import registry as harness
 from omi_squad import pipeline, runs
+from omi_squad.shared.adapters.container_jobs import ContainerJobs
+from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters.docker.containers import DockerContainers
@@ -84,7 +86,7 @@ class Runs(unittest.TestCase):
         runs_list = self.board.call("agent-run", "list", "OMI-2")
         self.assertEqual(len(runs_list["runs"]), 1)
         self.assertEqual(runs_list["totals"]["cost_usd"], 0.055)
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertEqual(state["engineer_session"], "s-1")
         self.assertEqual(state["base_sha"], git(self.fake.host, "rev-parse", "develop"))
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
@@ -109,19 +111,6 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.fake.docker.running, set())
         self.assertEqual(self.board.call("agent-run", "list", "OMI-2")["runs"][0]["slot"], "engineer")
         self.assertEqual(self.board.show("OMI-2")["assignee"], "engineer")
-
-    def test_slot_config_keeps_only_apps_of_the_repo(self):
-        path = self.sq.root / ".omi" / "omi-setting.json"
-        setting = json.loads(path.read_text(encoding="utf-8"))
-        setting["skills"]["apps"].append({"path": "sandbox/api/sub", "stack": "python"})
-        setting["skills"]["apps"].append({"path": "sandbox/api-x", "stack": "python"})
-        setting["skills"]["other"] = 1
-        path.write_text(json.dumps(setting), encoding="utf-8")
-        runs.prepare_slot(self.sq, "eng-1", "sandbox/api", "OMI-2")
-        copy = json.loads((self.fake.slot_dir("eng-1") / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
-        self.assertEqual([a["path"] for a in copy["skills"]["apps"]], ["sandbox/api", "sandbox/api/sub"])
-        self.assertEqual(copy["skills"]["other"], 1)
-        self.assertEqual(copy["version"], 1)
 
     def test_overrides_model_and_effort(self):
         runs.dispatch(self.sq, self.board, "OMI-2", "engineer-deep", "haiku", "low")
@@ -218,7 +207,7 @@ class Runs(unittest.TestCase):
         self.assertNotIn("--resume", fresh)
         self.assertIn("/runs/OMI-2/task.md", " ".join(fresh))
         self.assertIn("/runs/OMI-2/fix-1.md", " ".join(fresh))
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-2")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["engineer_session"], "s-2")
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([r["outcome"] for r in rows], ["ok", "error", "ok"])
 
@@ -233,9 +222,9 @@ class Runs(unittest.TestCase):
     def test_resume_without_session_starts_fresh(self):
         # Catches: `fix` after `clean --all` cleared the session stopping infra instead of starting over.
         self.dispatch()
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         state["engineer_session"] = None
-        runs.save_state(self.sq.root, "OMI-2", state)
+        RunState(self.sq).save("OMI-2", state)
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="s-2")
         outcome = runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
@@ -501,7 +490,7 @@ class Runs(unittest.TestCase):
         from fake_squad import result_json
         (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
         runs.collect(self.sq, self.board, "OMI-2")
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["engineer_session"], "s-1")
         other = self.other_harness()
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="o-1")
         self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "ok")
@@ -513,14 +502,14 @@ class Runs(unittest.TestCase):
         # Catches: a later run on another harness that left no session (the stored one stays Claude Code's) making
         # the resume check and the transcript cleanup use that other harness.
         self.dispatch()
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertEqual((state["engineer_session"], state["engineer_session_harness"]), ("s-1", "claudecode"))
         with contextlib.ExitStack() as stack:
             self.other_harness(stack)
             self.fake.agent = lambda slot, argv, cwd: ""   # fails before any session exists
             self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "infra")
         self.assertEqual(runs.last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
-        state = runs.load_state(self.sq.root, "OMI-2")
+        state = RunState(self.sq).load("OMI-2")
         self.assertEqual((state["engineer_session"], state["engineer_session_harness"]), ("s-1", "claudecode"))
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
         self.assertEqual(runs.resume(self.sq, self.board, "OMI-2", "/runs/OMI-2/fix-2.md").kind, "ok")
@@ -542,7 +531,7 @@ class Runs(unittest.TestCase):
         parse.assert_called()
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["engineer_session"], "s-1")
 
     def test_rules_written_every_run(self):
         # Catches: the role's rules missing from a run that goes on in the workspace as it is (usage limit resume).
@@ -564,7 +553,7 @@ class Runs(unittest.TestCase):
 
     def test_failed_run_ends_error(self):
         # Catches: a run row left "running" forever when the slot fails before the harness writes run-<n>.json.
-        with mock.patch.object(runs, "prepare_slot", side_effect=InfraError("prepare failed")):
+        with mock.patch.object(ContainerJobs, "prepare_slot", side_effect=InfraError("prepare failed")):
             with self.assertRaises(InfraError):
                 self.dispatch()
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
@@ -766,8 +755,8 @@ class UsageLimit(unittest.TestCase):
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["account"], r["outcome"]) for r in rows], [("A", "usage_limit"), ("B", "ok")])
         self.assertEqual(rows[0]["slot"], rows[1]["slot"])
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["engineer_session"], "s-1")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["engineer_session"], "s-1")
         self.assertEqual(self.usage("A")[0]["utilization"], 0.99)   # A's event forwarded
         self.assertEqual(self.usage("B")[0]["utilization"], 0.3)    # B's event forwarded
         self.assertIsNotNone(self.usage("A")[1])
@@ -884,7 +873,7 @@ class UsageLimit(unittest.TestCase):
                          [first, second])
         self.assertIn((second, ["git", "reset", "-q", "--hard"]), self.fake.calls)   # rerun in the new container
         self.assertEqual((self.fake.docker.running, self.fake.docker.stopped), (set(), {first, second}))
-        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
 
     def test_usage_limit_same_profile_other_account_same_container(self):
         # Catches: a new container (and a lost workspace) for the same profile on another account.

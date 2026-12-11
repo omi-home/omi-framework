@@ -11,13 +11,10 @@ from .shared.adapters.board_client import BoardClient
 from .shared.adapters.git import Git
 from .shared.adapters.settings_file import locate_plugin, repo_of
 from .shared.domain.errors import SquadError
+from .shared.adapters.run_state import RunState
+from .shared.domain.kinds import TASK_KINDS
+from .shared.domain.paths import hub_path
 from .shared.domain.squad import Squad
-
-TASK_KINDS = ("task", "bug", "chore")   # the kinds that run as tasks; any other item (epic, feature, nfr, change) keeps its group
-
-
-def hub_path(root: Path, repo: str) -> Path:
-    return Path(root) / ".omi" / "squad" / "hub" / f"{repo.replace('/', '--')}.git"
 
 
 def repos(sq: Squad) -> list[str]:
@@ -25,7 +22,7 @@ def repos(sq: Squad) -> list[str]:
 
 
 def push_base(sq: Squad, repo: str) -> None:
-    host, hub, base = sq.root / repo, hub_path(sq.root, repo), sq.base_branch
+    host, hub, base = sq.root / repo, hub_path(sq, repo), sq.base_branch
     if not Git().run(host, "rev-parse", "--verify", "-q", f"refs/heads/{base}", check=False):
         raise SquadError(f"{repo}: no '{base}' branch; create it from main first")
     if not hub.exists():
@@ -136,14 +133,13 @@ def init(sq: Squad, board: BoardClient, plan_rel: str) -> dict:
     names = repos(sq)
     for repo in names:
         push_base(sq, repo)
-    from . import runs   # runs imports hub: import here, not at module level
     ready = []
     if tasks and tasks[0]["parent"]:
         feature, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
-        state = runs.load_state(sq.root, feature)
+        state = RunState(sq).load(feature)
         if state["base_sha"] is None:   # develop when the plan started: the end-of-plan review diffs from here
-            state["base_sha"] = Git().run(hub_path(sq.root, repo), "rev-parse", sq.base_branch)
-            runs.save_state(sq.root, feature, state)
+            state["base_sha"] = Git().run(hub_path(sq, repo), "rev-parse", sq.base_branch)
+            RunState(sq).save(feature, state)
     for task in tasks:
         if task["stage"] is None and task["status"] == "todo":
             board.move_stage(task["key"], "ready")
@@ -168,7 +164,7 @@ def next_tasks(sq: Squad, board: BoardClient) -> list[dict]:
 
 
 def sync(sq: Squad, repo: str) -> str:
-    host, hub, base = sq.root / repo, hub_path(sq.root, repo), sq.base_branch
+    host, hub, base = sq.root / repo, hub_path(sq, repo), sq.base_branch
     if Git().run(host, "status", "--porcelain", "--untracked-files=no", check=False):
         raise SquadError(f"{repo}: uncommitted changes; commit or stash them first")
     current = Git().run(host, "branch", "--show-current")

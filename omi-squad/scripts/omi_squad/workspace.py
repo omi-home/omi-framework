@@ -12,8 +12,9 @@ from .shared.adapters.board_client import BoardClient
 from .shared.adapters.settings_file import PLUGIN_DIR, locate_plugin
 from .shared.domain.errors import InfraError
 from .shared.domain.squad import Squad
-from .hub import hub_path
-from .pipeline import TASK_KINDS
+from .shared.adapters.run_state import RunState
+from .shared.domain.kinds import TASK_KINDS
+from .shared.domain.paths import hub_path
 
 MAIN_DENY = ["omi-skills:execute", "omi-skills:lean", "omi-skills:debug", "omi-skills:backend",
              "omi-skills:database", "omi-skills:e2e", "omi-skills:commit", "omi-skills:review", "omi-skills:audit",
@@ -52,8 +53,8 @@ def setup(root: Path) -> list[str]:
     return changed
 
 
-def _branch_on_hub(root: Path, repo: str, key: str) -> bool:
-    hub = hub_path(root, repo)
+def _branch_on_hub(sq: Squad, repo: str, key: str) -> bool:
+    hub = hub_path(sq, repo)
     return hub.exists() and subprocess.run(["git", "-C", str(hub), "rev-parse", "--verify", "-q", f"task/{key}"],
                                            capture_output=True).returncode == 0
 
@@ -69,7 +70,7 @@ def status(sq: Squad, board: BoardClient) -> dict:
         sums["output_tokens"] += r["output_tokens"] or 0
         for name, count in (r.get("skills") or {}).items():
             sums["skills"][name] = sums["skills"].get(name, 0) + count
-    states = {i["key"]: runs.load_state(sq.root, i["key"]) for i in tasks}
+    states = {i["key"]: RunState(sq).load(i["key"]) for i in tasks}
     items = [{"key": i["key"], "status": i["status"], "stage": i["stage"], "assignee": i["assignee"],
               "attempts": states[i["key"]]["attempts"], "last_stop": states[i["key"]].get("last_stop"),
               **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})}
@@ -80,7 +81,7 @@ def status(sq: Squad, board: BoardClient) -> dict:
     except InfraError:
         resources = None
     kept = [{"key": i["key"], "reason": f"blocked: branch task/{i['key']} and its session kept"}
-            for i in tasks if i["status"] == "blocked" and _branch_on_hub(sq.root, i["repo"] or "", i["key"])]
+            for i in tasks if i["status"] == "blocked" and _branch_on_hub(sq, i["repo"] or "", i["key"])]
     return {"items": items, "totals": agent["totals"], "docker": resources, "kept": kept}
 
 

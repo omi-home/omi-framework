@@ -8,6 +8,7 @@ from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root, run_cli, write_acceptance
 from omi_squad import hub, quality, release
+from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.adapters.git import Git
 from omi_squad.shared.adapters import settings_file
@@ -53,7 +54,7 @@ class Release(unittest.TestCase):
         (self.host / "b.go").write_text("package a\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: b")
         self.sq = settings_file.load(self.root)
-        hub_dir = hub.hub_path(self.root, "sandbox/api")
+        hub_dir = hub_path(self.sq, "sandbox/api")
         hub_dir.parent.mkdir(parents=True)
         subprocess.run(["git", "clone", "-q", "--bare", str(self.host), str(hub_dir)], check=True)
         self.board = BoardClient(self.root, SCRIPT)
@@ -88,7 +89,7 @@ class Release(unittest.TestCase):
     def accepted(self, rows=None, sha=None):
         """Create the chore and an accepted report for `sha` (default hub develop)."""
         key = self.qc_item()
-        sha = sha or git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop")
+        sha = sha or git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop")
         write_acceptance(self.root, key, sha, rows or [("OMI-1.1", "PASS", "ran it", "", "")])
         return key, sha
 
@@ -116,13 +117,13 @@ class Release(unittest.TestCase):
         (self.host / "c.go").write_text("package a\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix: c")
         host_sha = git(self.host, "rev-parse", "HEAD")
-        hub_sha = git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop")
+        hub_sha = git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop")
         self.assertNotEqual(host_sha, hub_sha)
         stop = quality.run(self.sq, self.board, "sandbox/api")
         self.assertEqual(stop.kind, "passed")
         folder = self.root / ".omi" / "squad" / "runs" / stop.key
         self.assertTrue((folder / "acceptance.md").read_text(encoding="utf-8").startswith(f"develop: {host_sha}"))
-        self.assertEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"), host_sha)
+        self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"), host_sha)
         data = release.start(self.sq, self.board, "sandbox/api")
         self.assertEqual(data, {"version": "v0.1.0", "pr": 7})
 
@@ -130,7 +131,7 @@ class Release(unittest.TestCase):
         _, sha = self.accepted()
         (self.host / "c.go").write_text("package a\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix: c")
-        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "sandbox/api")),
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub_path(self.sq, "sandbox/api")),
                         "develop"], check=True)
         with self.assertRaises(SquadError) as ctx:
             release.start(self.sq, self.board, "sandbox/api")
@@ -190,7 +191,7 @@ class Release(unittest.TestCase):
         milestones = {m["name"]: m for m in self.board.call("milestone", "list")}
         self.assertEqual(milestones["v0.1.0"]["state"], "open")
         self.assertEqual(self.board.show(self.done)["milestone"], "v0.1.0")
-        self.assertEqual(git(hub.hub_path(self.root, "sandbox/api"), "rev-parse", "develop"),
+        self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
                          git(self.host, "rev-parse", "develop"))
 
         self.pr_state = "OPEN"
@@ -235,7 +236,7 @@ class Release(unittest.TestCase):
     def test_package_json_bumped(self):
         (self.host / "package.json").write_text('{\n  "name": "api",\n  "version": "0.0.0"\n}\n', encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix: pkg")
-        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "sandbox/api")),
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub_path(self.sq, "sandbox/api")),
                         "develop"], check=True)
         self.accepted()
         release.start(self.sq, self.board, "sandbox/api")
@@ -247,7 +248,7 @@ class Release(unittest.TestCase):
         (self.host / ".claude-plugin" / "marketplace.json").write_text(json.dumps(market), encoding="utf-8")
         (self.host / ".claude-plugin" / "plugin.json").write_text('{"name": "api"}', encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix: market")
-        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "sandbox/api")),
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub_path(self.sq, "sandbox/api")),
                         "develop"], check=True)
         self.accepted()
         self.assertEqual(release.start(self.sq, self.board, "sandbox/api"), {"version": "v0.1.0", "pr": 7})
@@ -306,7 +307,7 @@ class PluginRelease(unittest.TestCase):
             (self.host / path).write_text("x\n", encoding="utf-8")
             git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", subject)
         self.sq = settings_file.load(self.root)
-        hub_dir = hub.hub_path(self.root, "fw")
+        hub_dir = hub_path(self.sq, "fw")
         hub_dir.parent.mkdir(parents=True)
         subprocess.run(["git", "clone", "-q", "--bare", str(self.host), str(hub_dir)], check=True)
         self.board = BoardClient(self.root, SCRIPT)
@@ -337,7 +338,7 @@ class PluginRelease(unittest.TestCase):
         key = self.board.call("add", "chore", "Quality control before release of fw",
                               "--repo", "fw", "--level", "high")["key"]
         self.board.call("label", key, "quality-control")
-        sha = git(hub.hub_path(self.root, "fw"), "rev-parse", "develop")
+        sha = git(hub_path(self.sq, "fw"), "rev-parse", "develop")
         write_acceptance(self.root, key, sha, [("OMI-1.1", "PASS", "ran it", "", "")])
         return key
 
@@ -373,7 +374,7 @@ class PluginRelease(unittest.TestCase):
 
         (self.host / "a" / "z.py").write_text("z\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix(a): z")
-        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "fw")), "develop"],
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub_path(self.sq, "fw")), "develop"],
                        check=True)
         self.accepted()
         self.assertEqual(release.start(self.sq, self.board, "fw")["units"],
@@ -402,7 +403,7 @@ class PluginRelease(unittest.TestCase):
         key = self.board.call("add", "chore", "Quality control before release of fw",
                               "--repo", "fw", "--level", "high")["key"]
         self.board.call("label", key, "quality-control")
-        sha = git(hub.hub_path(self.root, "fw"), "rev-parse", "develop")
+        sha = git(hub_path(self.sq, "fw"), "rev-parse", "develop")
         write_acceptance(self.root, key, sha, [
             (f"{fb}.1", "CANNOT_CHECK", "accepted: b reason", "", "", "B works"),
             (f"{fc}.1", "CANNOT_CHECK", "accepted: c reason", "", "", "C works"),
@@ -435,7 +436,7 @@ class PluginRelease(unittest.TestCase):
         key = self.board.call("add", "chore", "Quality control before release of fw",
                               "--repo", "fw", "--level", "high")["key"]
         self.board.call("label", key, "quality-control")
-        sha = git(hub.hub_path(self.root, "fw"), "rev-parse", "develop")
+        sha = git(hub_path(self.sq, "fw"), "rev-parse", "develop")
         write_acceptance(self.root, key, sha, [
             (f"{fb}.1", "CANNOT_CHECK", "accepted: b reason", "", "", "B works"),
             (f"{fc}.1", "CANNOT_CHECK", "accepted: c reason", "", "", "C works"),
@@ -455,7 +456,7 @@ class PluginRelease(unittest.TestCase):
         git(self.host, "tag", "c-v0.0.1")
         (self.host / "b" / "w.py").write_text("w\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix(b): w")
-        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "fw")), "develop"],
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub_path(self.sq, "fw")), "develop"],
                        check=True)
         self.accepted()
         self.assertEqual(release.start(self.sq, self.board, "fw")["units"],
@@ -466,7 +467,7 @@ class PluginRelease(unittest.TestCase):
         (self.host / ".claude-plugin" / "marketplace.json").write_text(json.dumps(market), encoding="utf-8")
         (self.host / "a" / "z.py").write_text("z\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "fix(a): z")
-        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub.hub_path(self.root, "fw")), "develop"],
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub_path(self.sq, "fw")), "develop"],
                        check=True)
         self.accepted()
         self.assertEqual(release.start(self.sq, self.board, "fw")["units"],

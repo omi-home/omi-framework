@@ -8,7 +8,8 @@ from . import hub, release, runs
 from .shared.adapters.docker import volumes as docker_volumes
 from .shared.adapters.git import Git
 from .shared.domain.errors import InfraError, SquadError
-from .packet import plan_sections, runs_dir
+from .packet import plan_sections
+from .shared.domain.paths import hub_path, runs_dir
 
 # Stop is pipeline.Stop; imported lazily in run() to avoid a cycle (pipeline imports release imports quality).
 
@@ -71,13 +72,13 @@ def criteria_for(root: Path, feature: dict) -> list[dict]:
             for index, (text, source) in enumerate(entries, 1)]
 
 
-def _merge_sha(root: Path, task: dict) -> tuple[str | None, str | None]:
+def _merge_sha(sq, task: dict) -> tuple[str | None, str | None]:
     """(merge sha, develop-before-ff sha) from the task's state; (None, None) with no recorded merge.
 
     `before_sha` is None for merges recorded before pipeline recorded it (then `sha^..sha` is the fallback).
     shortcut: tasks finished outside the squad are not seen, record their merge sha if that becomes common.
     """
-    state_path = runs_dir(root, task["key"]) / "state.json"
+    state_path = runs_dir(sq, task["key"]) / "state.json"
     if not state_path.is_file():
         return None, None
     try:
@@ -131,7 +132,7 @@ def features_since(sq, board, repo: str) -> list[dict]:
     for feature in features:
         linked_tasks = [task for task in tasks if task.get("parent") == feature["key"]]
         for task in linked_tasks:
-            sha, before_sha = _merge_sha(root, task)
+            sha, before_sha = _merge_sha(sq, task)
             if not sha:
                 continue
             if units is None:
@@ -159,7 +160,7 @@ def write_criteria(path: Path, rows: list[dict]) -> None:
 
 
 def _hub_sha(sq, repo: str) -> str:
-    sha = Git().run(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
+    sha = Git().run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
     if not sha:
         raise SquadError(f"{repo}: no hub {sq.base_branch}")
     return sha
@@ -223,7 +224,7 @@ def _reports(sq, board, repo: str) -> list[tuple[str, Path]]:
     for item in board.call("list", "--repo", repo):
         if item.get("kind") != "chore" or item.get("title") != f"Quality control before release of {repo}":
             continue
-        path = runs_dir(sq.root, item["key"]) / "acceptance.md"
+        path = runs_dir(sq, item["key"]) / "acceptance.md"
         if path.exists():
             found.append((path.stat().st_mtime_ns, item["key"], path))
     return [(key, path) for _, key, path in sorted(found, reverse=True)]
@@ -258,13 +259,13 @@ def _touched(hb: Path, old_sha: str, new_sha: str, files: set[str]) -> bool:
 def _carried_rows(sq, board, key: str, criteria: list[dict], new_sha: str) -> tuple[list[dict], set[str]]:
     """PASS rows from the previous report whose feature saw no merge touching its task files since.
     Returns (carried rows, ids the agent must check)."""
-    prev_path = runs_dir(sq.root, key) / "acceptance.md"
+    prev_path = runs_dir(sq, key) / "acceptance.md"
     if not prev_path.exists():
         return [], {row["id"] for row in criteria}
     prev_sha = report_sha(prev_path)
     if not prev_sha or prev_sha == new_sha:
         return [], {row["id"] for row in criteria}
-    hb = hub.hub_path(sq.root, board.show(key).get("repo") or "")
+    hb = hub_path(sq, board.show(key).get("repo") or "")
     prev = {row["id"]: row for row in parse_report(prev_path)}
     # Texts from the criteria.md of that previous run (5-cell reports written before the text cell).
     prev_texts = _criterion_texts(sq, key)
@@ -304,7 +305,7 @@ def _render_report(sha: str, rows: list[dict]) -> str:
 
 
 def _criterion_texts(sq, key: str) -> dict[str, str]:
-    path = runs_dir(sq.root, key) / "criteria.md"
+    path = runs_dir(sq, key) / "criteria.md"
     texts = {}
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -377,13 +378,13 @@ def _sync_bug_files(board, bug_key: str, files: list[dict]) -> None:
 def run(sq, board, repo: str) -> "object":
     from .pipeline import Stop
     key = _chore_key(board, repo)
-    if not hub.hub_path(sq.root, repo).exists():
+    if not hub_path(sq, repo).exists():
         raise SquadError(f"{repo}: no hub {sq.base_branch}")
     hub.push_base(sq, repo)
     sha = _hub_sha(sq, repo)
     features = features_since(sq, board, repo)
     criteria = [row for feature in features for row in criteria_for(sq.root, feature)]
-    folder = runs_dir(sq.root, key)
+    folder = runs_dir(sq, key)
     folder.mkdir(parents=True, exist_ok=True)
     carried, check_ids = _carried_rows(sq, board, key, criteria, sha)
     path = folder / "acceptance.md"

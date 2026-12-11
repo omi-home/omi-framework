@@ -11,7 +11,10 @@ from pathlib import Path
 
 import shutil
 
-from . import hub, packet, pipeline, quality, release, runs, workspace
+from . import hub, pipeline, quality, release, runs, workspace
+from .shared.adapters.run_state import RunState
+from .shared.domain.kinds import TASK_KINDS
+from .shared.domain.paths import runs_dir
 from .shared.adapters.docker import cli as docker_cli
 from .shared.adapters.docker import images as docker_images
 from .shared.adapters.docker import volumes as docker_volumes
@@ -56,13 +59,13 @@ def _cmd_clean(args, root):
     """A task waiting for main with a stored session keeps the session volumes; --all removes them anyway and
     clears those sessions, so the task's next fix or review starts fresh instead of resuming a lost one."""
     sq, board = settings_file.load(root), BoardClient(root)
-    holders = [i["key"] for i in board.call("list") if i["kind"] in pipeline.TASK_KINDS and pipeline._waits_for_main(sq, i)
-               and any(runs.load_state(root, i["key"])[f"{r}_session"] for r in ("engineer", "reviewer"))]
+    holders = [i["key"] for i in board.call("list") if i["kind"] in TASK_KINDS and pipeline._waits_for_main(sq, i)
+               and any(RunState(sq).load(i["key"])[f"{r}_session"] for r in ("engineer", "reviewer"))]
     if args.all:   # before the volumes go: a stopped clean never leaves a session id that points nowhere
         for key in holders:
-            state = runs.load_state(root, key)
+            state = RunState(sq).load(key)
             state["engineer_session"] = state["reviewer_session"] = None
-            runs.save_state(root, key, state)
+            RunState(sq).save(key, state)
         notes = [f"{key}: sessions cleared; its next fix or review starts fresh" for key in holders]
     else:
         notes = [f"{key}: session volumes kept (it waits for main); clean --all removes them" for key in holders]
@@ -170,7 +173,7 @@ def _cmd_fix(args, root):
     source = source if source.is_absolute() or source.exists() else root / source
     if not source.is_file():
         raise SquadError(f"{args.file}: no such file")
-    folder = packet.runs_dir(root, args.key)
+    folder = runs_dir(settings_file.load(root), args.key)
     folder.mkdir(parents=True, exist_ok=True)
     if source.resolve().parent != folder.resolve():
         n = 1
@@ -239,7 +242,7 @@ def _cmd_gate(args, root):
     # Before gate() moves the stage. An item parked at review findings waits for main and is not stuck;
     # an item at stage `review` whose re-review died is stuck too, whatever `last_stop` still says.
     stage = pipeline.stage_before_wait(sq, item)
-    last_stop = runs.load_state(root, args.key).get("last_stop")
+    last_stop = RunState(sq).load(args.key).get("last_stop")
     stuck = item["status"] != "blocked" and (
         stage == "gate" or (stage == "review" and not (item["stage"] == "waiting" and last_stop == "findings")))
     docker_images.ensure_image(sq)

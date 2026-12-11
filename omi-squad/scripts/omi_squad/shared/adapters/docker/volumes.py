@@ -1,6 +1,7 @@
 """Docker volumes: the shared session volumes and each task's work volume, removed by group or on clean."""
 from ..harness.registry import ADAPTERS
-from ...domain.naming import label, slug, squad_dir
+from ...domain.naming import label, slug
+from ...domain.paths import squad_dir
 from ...domain.squad import Squad
 from . import cli as docker_cli
 

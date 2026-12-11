@@ -4,7 +4,6 @@ Squad-private state per item lives in runs/<KEY>/state.json; every board change 
 Each harness stdout is kept as runs/<KEY>/run-<n>.json until the task merges, so `collect` can replay it.
 """
 import json
-import os
 import re
 import sys
 from dataclasses import dataclass
@@ -19,16 +18,14 @@ from .shared.adapters.docker.containers import DockerContainers
 from .shared.domain import naming as docker_naming
 from .shared.adapters.board_client import BoardClient
 from .shared.adapters.settings_file import PLUGIN_DIR
+from .shared.adapters.container_jobs import ContainerJobs
+from .shared.adapters.run_state import RunState
 from .shared.domain.errors import InfraError, SquadError
+from .shared.domain.paths import runs_dir
 from .shared.domain.squad import Squad
-from .hub import hub_path
 
 STATUSES = ("DONE", "BLOCKED", "NEEDS_DECISION")
 TEMPLATES = PLUGIN_DIR / "templates"
-# <role>_session_harness: the harness that keeps <role>_session (set and cleared with it; None = claudecode)
-EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None,
-               "engineer_session_harness": None, "reviewer_session_harness": None, "base_sha": None,
-               "gated_sha": None, "reviewed_sha": None}
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")   # datetime.weekday() order
 REST_WITHOUT_RESET = timedelta(hours=1)   # a usage-limit text without a reset time
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
@@ -39,20 +36,6 @@ AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a bo
 class Outcome:
     kind: str     # ok | blocked | needs_decision | infra | quota | stalled | no_report (engineer only)
     detail: str
-
-
-def load_state(root: Path, key: str) -> dict:
-    path = packet.runs_dir(root, key) / "state.json"
-    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    return {**EMPTY_STATE, "recorded": [], **saved}
-
-
-def save_state(root: Path, key: str, state: dict) -> None:
-    path = packet.runs_dir(root, key) / "state.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name("state.json.tmp")
-    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
 
 
 def read_report(path: Path) -> dict:
@@ -70,57 +53,6 @@ def read_report(path: Path) -> dict:
     q = re.search(r"^Question:\s*(.*)", text, re.M | re.S)
     report["question"] = q.group(1).strip() if q else ""
     return report
-
-
-def job(sq: Squad, name: str, job_name: str, *args: str) -> dict:
-    """Run /opt/omi/jobs/<job_name>.py in container `name`; its JSON, or InfraError with the job's error."""
-    result = DockerContainers(sq).exec_(name, ["python3", f"/opt/omi/jobs/{job_name}.py", *args], check=False)
-    try:
-        data = json.loads(result.stdout)
-    except ValueError:
-        data = {"error": (result.stderr.strip().splitlines() or ["no output"])[-1]}
-    if result.returncode != 0:
-        raise InfraError(f"{job_name} {args[0]} in {name}: {data.get('error')}")
-    return data
-
-
-def _host_file(path: Path) -> str | None:
-    return path.read_text(encoding="utf-8") if path.exists() else None
-
-
-def _setting_for_repo(text: str, root: Path, repo: str) -> str:
-    """The host config with `skills.apps` cut to the apps inside `repo`; paths are relative to /ws as on the host."""
-    setting = json.loads(text)
-    skills = setting.get("skills")
-    if not isinstance(skills, dict) or not isinstance(skills.get("apps"), list):
-        return text
-    kept = []
-    for app in skills["apps"]:
-        path = Path(str(app.get("path", "")).replace("\\", "/"))
-        if path.is_absolute():
-            try:
-                path = path.relative_to(root)
-            except ValueError:
-                continue
-        rel = os.path.normpath(path.as_posix()).replace("\\", "/")
-        if rel == repo or rel.startswith(repo + "/"):
-            kept.append({**app, "path": rel})
-    return json.dumps({**setting, "skills": {**skills, "apps": kept}}, indent=2) + "\n"
-
-
-def prepare_slot(sq: Squad, name: str, repo: str, key: str) -> dict:
-    """Workspace files of the container, then the task branch. The harness's own files (the role's rules) are
-    written before each run, not here."""
-    for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),
-                         (sq.root / ".omi" / "state" / "state.json", "/ws/.omi/state/state.json"),
-                         (sq.root / ".omi" / "state" / "baseline.json", "/ws/.omi/state/baseline.json")):
-        text = _host_file(host)
-        if text is not None:
-            if host.name == "omi-setting.json":
-                text = _setting_for_repo(text, sq.root, repo)
-            DockerContainers(sq).write_file(name, target, text)
-    return job(sq, name, "slot_job", "prepare", "--repo", f"/ws/{repo}",
-               "--hub", f"/hub/{hub_path(sq.root, repo).name}", "--branch", f"task/{key}", "--base", sq.base_branch)
 
 
 def reset_stamp(resets: str | None, now: datetime | None = None) -> str:
@@ -194,7 +126,7 @@ def _resumable(answer: dict, model: str, old_model: str | None, old_harness: str
 
 def last_run(sq: Squad, key: str, role: str) -> dict | None:
     """The meta of the role's latest kept run file (profile, model, ...); None when there is none."""
-    files = sorted(packet.runs_dir(sq.root, key).glob("run-*.json"),
+    files = sorted(runs_dir(sq, key).glob("run-*.json"),
                    key=lambda p: int(re.search(r"\d+", p.name).group()))
     metas = [json.loads(f.read_text(encoding="utf-8"))["meta"] for f in files]
     return next((m for m in reversed(metas) if m.get("role") == role), None)
@@ -220,7 +152,7 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
     repo = item["repo"] or ""
     level = level or item["effective_level"]
     workdir = f"/ws/{repo}" if repo else "/ws"
-    runs = packet.runs_dir(sq.root, key)
+    runs = runs_dir(sq, key)
 
     def pick(first: bool) -> dict:
         if profile:
@@ -272,14 +204,14 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
                     if n > 1:   # start the rerun from the pushed branch, not the earlier run's leftovers
                         DockerContainers(sq).exec_(name, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
                         DockerContainers(sq).exec_(name, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
-                    prepared = prepare_slot(sq, name, repo, key)
-                    state = load_state(sq.root, key)
+                    prepared = ContainerJobs(sq, DockerContainers(sq)).prepare_slot(name, repo, key)
+                    state = RunState(sq).load(key)
                     if state["base_sha"] is None:
                         state["base_sha"] = prepared["base_sha"]
-                        save_state(sq.root, key, state)
+                        RunState(sq).save(key, state)
                     if role == "engineer":
                         (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
-                        packet.build(sq.root, board, key, f"task/{key}")
+                        packet.build(sq, board, key, f"task/{key}")
                 rules = (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8")
                 for path, text in h.files_for(role, answer, rules, run_model, run_effort).items():
                     DockerContainers(sq).write_file(name, path, text)
@@ -317,7 +249,7 @@ def agent_run(sq: Squad, board: BoardClient, key: str, *, kind: str, role: str, 
                     record["stderr"] = (result.stderr or "")[-STDERR_KEPT:]
                 _numbered_file(runs, "run", ".json").write_text(json.dumps(record), encoding="utf-8")
                 if finish:
-                    done = job(sq, name, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                    done = ContainerJobs(sq, DockerContainers(sq)).job(name, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                                "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
                     (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
             except BaseException:
@@ -347,7 +279,7 @@ def resume(sq: Squad, board: BoardClient, key: str, message_file: str, role: str
     """Resume the role's session with a message file, on the role's last profile while it can run, else on a
     profile of the task's level; when the session is gone (none stored, the harness cannot find it, or the new
     profile cannot go on with it) run fresh on the task packet plus the message file."""
-    state = load_state(sq.root, key)
+    state = RunState(sq).load(key)
     session = state[f"{role}_session"]
     last = last_run(sq, key, role) or {}
 
@@ -397,7 +329,7 @@ def _record(board: BoardClient, key: str, state: dict, run_file: Path) -> dict:
 
 
 def _summary(sq: Squad, key: str, report: dict) -> None:
-    runs = packet.runs_dir(sq.root, key)
+    runs = runs_dir(sq, key)
     finish = json.loads((runs / "finish.json").read_text(encoding="utf-8")) if (runs / "finish.json").exists() else {}
     files = [f"- {f}" for f in finish.get("files", [])] or ["(none)"]
     lines = [f"# {key} summary", "", "## Files changed", "", *files, "",
@@ -407,13 +339,13 @@ def _summary(sq: Squad, key: str, report: dict) -> None:
 
 def collect(sq: Squad, board: BoardClient, key: str) -> Outcome:
     """Record unrecorded runs, then read the latest one and the report. Safe to run again."""
-    runs = packet.runs_dir(sq.root, key)
-    state = load_state(sq.root, key)
+    runs = runs_dir(sq, key)
+    state = RunState(sq).load(key)
     files = sorted(runs.glob("run-*.json"), key=lambda p: int(re.search(r"\d+", p.name).group()))
     if not files:
         return Outcome("infra", f"{key}: no agent run to collect")
     latest = [_record(board, key, state, f) for f in files][-1]
-    save_state(sq.root, key, state)
+    RunState(sq).save(key, state)
     if not latest["ok"]:
         return Outcome("infra", latest["error"])
     if latest["role"] != "engineer":

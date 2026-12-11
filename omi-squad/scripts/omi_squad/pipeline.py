@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 
 from .shared.adapters.harness import registry
-from . import hub, packet, release, runs, slots
+from . import hub, release, runs, slots
 from .shared.adapters.docker import images as docker_images
 from .shared.adapters.docker import volumes as docker_volumes
 from .shared.adapters.docker.containers import DockerContainers
@@ -22,7 +22,10 @@ from .shared.adapters.git import Git
 from .shared.adapters.settings_file import repo_of
 from .shared.domain.errors import InfraError, SquadError
 from .shared.domain.squad import Squad, covers, verify_entries
-from .hub import TASK_KINDS
+from .shared.adapters.container_jobs import ContainerJobs
+from .shared.adapters.run_state import RunState
+from .shared.domain.kinds import TASK_KINDS
+from .shared.domain.paths import hub_path, runs_dir
 
 POLL_SECONDS = 10
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
@@ -55,12 +58,12 @@ def _slug(path: str) -> str:
 
 def _write(sq: Squad, key: str, name: str, text: str) -> str:
     """A message file in runs/<KEY>/; returns its container path."""
-    (packet.runs_dir(sq.root, key) / name).write_text(text, encoding="utf-8", newline="\n")
+    (runs_dir(sq, key) / name).write_text(text, encoding="utf-8", newline="\n")
     return f"/runs/{key}/{name}"
 
 
 def _numbered(sq: Squad, key: str, prefix: str) -> str:
-    folder = packet.runs_dir(sq.root, key)
+    folder = runs_dir(sq, key)
     n = 1
     while (folder / f"{prefix}-{n}.md").exists():
         n += 1
@@ -90,13 +93,13 @@ def gate(sq: Squad, board: BoardClient, key: str) -> tuple[bool, str, list[str]]
     board.move_stage(key, "gate")
     item = board.show(key)
     repo = item["repo"] or ""
-    runs_dir = packet.runs_dir(sq.root, key)
+    folder = runs_dir(sq, key)
     slot = slots.claim(sq, board, "gate", key)
     results = []
     try:
         name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
-        prepared = runs.prepare_slot(sq, name, repo, key)
-        scope = runs.job(sq, name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+        prepared = ContainerJobs(sq, DockerContainers(sq)).prepare_slot(name, repo, key)
+        scope = ContainerJobs(sq, DockerContainers(sq)).job(name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                          "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
         if not scope["ok"]:
             text = ("The gate refused the change: these files are outside the task's Files list:\n"
@@ -110,19 +113,19 @@ def gate(sq: Squad, board: BoardClient, key: str) -> tuple[bool, str, list[str]]
         checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]
         checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/skills/scripts/omi-check.py --root /ws"))
         for log, cwd, cmd in checks:
-            done = runs.job(sq, name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
+            done = ContainerJobs(sq, DockerContainers(sq)).job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
             results.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}\n{done['tail']}")
             if not done["ok"]:
                 return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
                                f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), []
-        state = runs.load_state(sq.root, key)
+        state = RunState(sq).load(key)
         state["gated_sha"] = prepared["head_sha"]
-        runs.save_state(sq.root, key, state)
+        RunState(sq).save(key, state)
         return True, "", []
     finally:
         _stop_gate(sq, key)
         slots.release(sq, slot)
-        with (runs_dir / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+        with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
             f.write("\n## Gate\n\n" + "\n".join(results) + "\n")
 
 
@@ -133,8 +136,8 @@ def review(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     if item["risk"] not in ("medium", "high"):
         return None
     board.move_stage(key, "review")
-    state = runs.load_state(sq.root, key)
-    folder = packet.runs_dir(sq.root, key)
+    state = RunState(sq).load(key)
+    folder = runs_dir(sq, key)
     previous = folder / "review.md"
     # Nothing committed since the last review (`gate` on an item stopped at findings): review the whole diff again.
     again = bool(state["reviewer_session"] and state["reviewed_sha"] and state["reviewed_sha"] != state["gated_sha"])
@@ -164,12 +167,12 @@ def review(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     full = _write(sq, key, "review-request-full.md", text(False)) if again else None
     stop = _run_reviewer(sq, board, key, request, state["reviewer_session"] if again else None,
                          level=item["risk"], full=full)
-    state = runs.load_state(sq.root, key)
+    state = RunState(sq).load(key)
     if (folder / "review.md").exists():
         state["reviewed_sha"] = state["gated_sha"]
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
         state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
-    runs.save_state(sq.root, key, state)
+    RunState(sq).save(key, state)
     return stop
 
 
@@ -193,7 +196,7 @@ def _run_reviewer(sq: Squad, board: BoardClient, key: str, request: str, session
     findings or is missing. A session the picked profile cannot go on with, or one that is gone, runs fresh on
     `full` (the whole diff's request) when given. A resumed review tries the last reviewer's profile first."""
     last = (runs.last_run(sq, key, "reviewer") or {}) if session else {}
-    kept = runs.load_state(sq.root, key)["reviewer_session_harness"]
+    kept = RunState(sq).load(key)["reviewer_session_harness"]
     outcome = runs.agent_run(sq, board, key, kind="rev", role="reviewer", level=level, finish=False,
                              prefer=last.get("profile"),
                              fresh=lambda h, model, effort: h.build_cmd(full or request, "reviewer", model, effort),
@@ -202,7 +205,7 @@ def _run_reviewer(sq: Squad, board: BoardClient, key: str, request: str, session
                              else None) or runs.collect(sq, board, key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
-    written = packet.runs_dir(sq.root, key) / "review.md"
+    written = runs_dir(sq, key) / "review.md"
     if not written.exists():
         return Stop(key, "blocked", "reviewer wrote no review.md")
     before = written.with_name("review-previous.md")
@@ -217,11 +220,11 @@ def review_plan(sq: Squad, board: BoardClient, plan_rel: str) -> Stop | None:
     if not tasks or not tasks[0]["parent"]:
         raise SquadError(f"{plan_rel}: no imported tasks; import the plan with omi-board first")
     key, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
-    start = runs.load_state(sq.root, key)["base_sha"]
+    start = RunState(sq).load(key)["base_sha"]
     if not start:
         raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
     docker_volumes.remove_group(sq, key)   # a stale group of an earlier interrupted review-plan goes first
-    folder = packet.runs_dir(sq.root, key)
+    folder = runs_dir(sq, key)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "review.md").unlink(missing_ok=True)
     shutil.copy2(sq.root / plan_rel, folder / "plan.md")   # the plan lives in the workspace, not in the repo
@@ -245,12 +248,12 @@ def review_plan(sq: Squad, board: BoardClient, plan_rel: str) -> Stop | None:
 
 def _set_result(sq: Squad, key: str, kind: str, detail: str, before_sha: str | None = None,
                 sync: Stop | None = None) -> None:
-    state = runs.load_state(sq.root, key)
+    state = RunState(sq).load(key)
     state["merge_result"] = {"kind": kind, "detail": detail,
                              **({"before_sha": before_sha} if before_sha else {}),
                              **({"sync": {"key": sync.key, "kind": sync.kind, "detail": sync.detail}}
                                 if sync else {})}
-    runs.save_state(sq.root, key, state)
+    RunState(sq).save(key, state)
 
 
 def _stop_gate(sq: Squad, key: str) -> None:
@@ -262,18 +265,18 @@ def _cleanup(sq: Squad, board: BoardClient, key: str, note: str = "after the mer
     and work volume, the run's temporary files. A cleanup failure is logged in summary.md, never raised:
     the merge (or the finished run that called `_finish`) must not turn into a stop for it."""
     try:
-        state = runs.load_state(sq.root, key)
+        state = RunState(sq).load(key)
         for role, home in (("engineer", "eng"), ("reviewer", "rev")):
             if state[f"{role}_session"]:   # the session's harness keeps its transcript
                 h = registry.adapter(state[f"{role}_session_harness"])
                 DockerContainers(sq).on_home(home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
         docker_volumes.remove_group(sq, key)
-        folder = packet.runs_dir(sq.root, key)
+        folder = runs_dir(sq, key)
         for path in folder.iterdir() if folder.exists() else ():
             if path.name not in KEEP:
                 shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
     except InfraError as exc:
-        folder = packet.runs_dir(sq.root, key)
+        folder = runs_dir(sq, key)
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"\n## Cleanup\n\nfailed {note} (clean removes what is left): {exc}\n")
@@ -286,12 +289,12 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     board.move_stage(key, "merging")
     item = board.show(key)
     repo = item["repo"] or ""
-    state = runs.load_state(sq.root, key)
+    state = RunState(sq).load(key)
     slot = slots.claim(sq, board, "gate", key)
     try:
         name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
-        runs.prepare_slot(sq, name, repo, key)
-        rebased = runs.job(sq, name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+        ContainerJobs(sq, DockerContainers(sq)).prepare_slot(name, repo, key)
+        rebased = ContainerJobs(sq, DockerContainers(sq)).job(name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch)
         if not rebased["ok"]:
             log = DockerContainers(sq).exec_(name, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
@@ -309,7 +312,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
     # range, not just the tip commit). Read it on the host hub before the ff moves develop (the gate
     # container is already stopped above, so no exec_ there).
-    before_sha = Git().run(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
+    before_sha = Git().run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
     before_sha = before_sha if len(before_sha) == 40 else None
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
         ok, text, _ = gate(sq, board, key)
@@ -321,7 +324,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     slot = slots.claim(sq, board, "gate", key)
     try:
         name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
-        done = runs.job(sq, name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+        done = ContainerJobs(sq, DockerContainers(sq)).job(name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                         "--base", sq.base_branch)
         if not done["ok"]:
             board.queue("requeue", key)   # develop moved since the rebase: try again from the end of the queue
@@ -410,18 +413,18 @@ def drain_queue(sq: Squad, board: BoardClient, all_merged: bool = False) -> list
             slots.release_held(sq, "gate", key)
             _stop_gate(sq, key)
             board.queue("requeue", key)
-            folder = packet.runs_dir(sq.root, key)
+            folder = runs_dir(sq, key)
             folder.mkdir(parents=True, exist_ok=True)
             with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
                 f.write("\nrequeued after an interrupted merge\n")
         while (popped := board.queue("next")) is not None:
             key = popped["key"]
-            state = runs.load_state(sq.root, key)
+            state = RunState(sq).load(key)
             # remembered in state.json: after a lost fast-forward race the requeued key comes back at `merging`
             hand_queued = state.get("hand_queued") or board.show(key)["stage"] == "waiting"
             if hand_queued and not state.get("hand_queued"):
                 state["hand_queued"] = True
-                runs.save_state(sq.root, key, state)
+                RunState(sq).save(key, state)
             # Probed before merge_one (which writes merge_result): a live owner is still inside `_merge`
             # holding `owner-<key>.lock` at this point; after the write it may release the lock and start
             # its fix round before this drainer looks, which would park a key the owner is handling.
@@ -453,17 +456,17 @@ def drain_queue(sq: Squad, board: BoardClient, all_merged: bool = False) -> list
 
 
 def _clear_hand_queued(sq: Squad, key: str) -> None:
-    state = runs.load_state(sq.root, key)
+    state = RunState(sq).load(key)
     if state.pop("hand_queued", None) is not None:
-        runs.save_state(sq.root, key, state)
+        RunState(sq).save(key, state)
 
 
 def _merge(sq: Squad, board: BoardClient, key: str) -> dict:
     """Queue the item, help drain the queue, and wait until the item's merge result appears."""
-    state = runs.load_state(sq.root, key)
+    state = RunState(sq).load(key)
     state.pop("merge_result", None)
     state.pop("hand_queued", None)   # a stale flag from a killed `merge`: this run owns the key
-    runs.save_state(sq.root, key, state)
+    RunState(sq).save(key, state)
     # Held until this returns: a later drainer that requeues this key parks its failure only when it can
     # take this lock itself, i.e. this owner is gone (the OS frees the lock when the owner dies).
     # Another live `_merge` of the same key would be a bug upstream; its untaken lock makes its own
@@ -473,7 +476,7 @@ def _merge(sq: Squad, board: BoardClient, key: str) -> dict:
         board.queue("add", key)
         while True:
             drain_queue(sq, board)
-            result = runs.load_state(sq.root, key).get("merge_result")
+            result = RunState(sq).load(key).get("merge_result")
             if result:
                 return result
             time.sleep(POLL_SECONDS)
@@ -492,16 +495,16 @@ def _nudge_no_report(sq: Squad, board: BoardClient, key: str, stop: Stop | None)
     the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed."""
     if stop is None or stop.kind != "no_report":
         return stop
-    folder = packet.runs_dir(sq.root, key)
+    folder = runs_dir(sq, key)
     folder.mkdir(parents=True, exist_ok=True)
     message = _write(sq, key, "report-nudge.md",
                      f"Your run ended without /runs/{key}/report.md. Do not change code unless the task is "
                      f"unfinished; write the report in the format task.md gives, then finish.\n")
     # summary.md is rewritten wholesale by the next valid report's collect: count the nudge in state now,
     # and `pipeline` appends the "report nudge" line next to the retry line once the round is over.
-    state = runs.load_state(sq.root, key)
+    state = RunState(sq).load(key)
     state["report_nudges"] = state.get("report_nudges", 0) + 1
-    runs.save_state(sq.root, key, state)
+    RunState(sq).save(key, state)
     second = fix_round(sq, board, key, message, count=False)
     if second is None:
         return None
@@ -517,7 +520,7 @@ def _max_attempts(key: str, attempts: int, limit: int) -> Stop:
 
 
 def fix_round(sq: Squad, board: BoardClient, key: str, message_file: str, count: bool = True) -> Stop | None:
-    state = runs.load_state(sq.root, key)
+    state = RunState(sq).load(key)
     if count and state["attempts"] >= sq.max_attempts:
         # A refused round is not an attempt: no count, no resume (main retries explicitly with --retry).
         board.move_status(key, "blocked")
@@ -525,35 +528,35 @@ def fix_round(sq: Squad, board: BoardClient, key: str, message_file: str, count:
         return _max_attempts(key, state["attempts"], sq.max_attempts)
     if count:
         state["attempts"] += 1
-        runs.save_state(sq.root, key, state)
+        RunState(sq).save(key, state)
     try:
         board.move_stage(key, "fixing")
         stop = _outcome_stop(key, runs.resume(sq, board, key, message_file))
     except InfraError:
         if count:   # an infra failure raised before any outcome is no more an attempt than an infra stop
-            state = runs.load_state(sq.root, key)
+            state = RunState(sq).load(key)
             state["attempts"] -= 1
-            runs.save_state(sq.root, key, state)
+            RunState(sq).save(key, state)
         raise
     if count and stop and stop.kind in ("quota", "infra"):   # a usage limit / infra failure is never an attempt
-        state = runs.load_state(sq.root, key)
+        state = RunState(sq).load(key)
         state["attempts"] -= 1
-        runs.save_state(sq.root, key, state)
+        RunState(sq).save(key, state)
     return stop
 
 
 def _stop(sq: Squad, board: BoardClient, key: str, stop: Stop) -> Stop:
     """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was."""
-    state = runs.load_state(sq.root, key)
+    state = RunState(sq).load(key)
     state["last_stop"] = stop.kind
     state.pop("hand_queued", None)   # parked again: a later hand `queue add` sets it anew
-    started = any(packet.runs_dir(sq.root, key).glob("run-*.json"))
+    started = any(runs_dir(sq, key).glob("run-*.json"))
     # an infra stop before any run is freed back to ready by `_safe`: no park, no stale stage_before_wait
     parks = stop.kind in WAIT_FOR_MAIN and (started or stop.kind != "infra")
     stage = board.show(key)["stage"] if parks else None
     if stage and stage != "waiting":   # a stop of a still-waiting item (max_attempts in `fix`) keeps the first
         state["stage_before_wait"] = stage
-    runs.save_state(sq.root, key, state)
+    RunState(sq).save(key, state)
     if stage and stage != "waiting":
         board.move_stage(key, "waiting")
     return stop
@@ -562,14 +565,14 @@ def _stop(sq: Squad, board: BoardClient, key: str, stop: Stop) -> Stop:
 def stage_before_wait(sq: Squad, item: dict) -> str | None:
     """The item's stage, or for a waiting item the stage it stopped at."""
     if item["stage"] == "waiting":
-        return runs.load_state(sq.root, item["key"]).get("stage_before_wait")
+        return RunState(sq).load(item["key"]).get("stage_before_wait")
     return item["stage"]
 
 
 def _scope_stop(sq: Squad, key: str, outside: list[str]) -> Stop:
     """The change is outside Files: stop for main (not an attempt), naming the paths and the engineer's reason
     from its report's Ruling lines that name one of them whole (`none` when it gave none)."""
-    report = runs.read_report(packet.runs_dir(sq.root, key) / "report.md")
+    report = runs.read_report(runs_dir(sq, key) / "report.md")
     reasons = [r for r in report["rulings"]
                if any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", r) for p in outside)]
     reason = "; ".join(reasons) if reasons else "none"
@@ -580,28 +583,28 @@ def pipeline(sq: Squad, board: BoardClient, key: str, start: str = "dispatch", p
              model: str | None = None, effort: str | None = None, message_file: str | None = None,
              retry: bool = False) -> Stop:
     reset = None
-    nudges_before = runs.load_state(sq.root, key).get("report_nudges", 0)
+    nudges_before = RunState(sq).load(key).get("report_nudges", 0)
     if start == "fix" and retry:
         # Main's explicit decision at the attempt limit: the counter restarts, the session, the branch
         # and the file locks stay. Outside the limit `--retry` resets nothing, whatever the last stop was.
-        state = runs.load_state(sq.root, key)
+        state = RunState(sq).load(key)
         if state["attempts"] >= sq.max_attempts:
             reset = state["attempts"]
             # Recorded in state (survives summary.md rewrites) at reset time, so even a round that errors out
             # (InfraError from resume) leaves its trace; the summary line lands once at the end (see _log_retry).
             state["retries"] = [*state.get("retries", []), reset]
             state["attempts"] = 0
-            runs.save_state(sq.root, key, state)
+            RunState(sq).save(key, state)
             board.move_status(key, "in_progress")
     if start == "review":
         stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
-        counted = runs.load_state(sq.root, key).get("last_stop") not in ("needs_decision", "blocked")
+        counted = RunState(sq).load(key).get("last_stop") not in ("needs_decision", "blocked")
         stop = _nudge_no_report(sq, board, key, fix_round(sq, board, key, message_file, count=counted))
-    elif start == "dispatch" and runs.load_state(sq.root, key).get("last_stop") == "max_attempts" \
-            and runs.load_state(sq.root, key)["attempts"] >= sq.max_attempts:
-        attempts = runs.load_state(sq.root, key)["attempts"]
+    elif start == "dispatch" and RunState(sq).load(key).get("last_stop") == "max_attempts" \
+            and RunState(sq).load(key)["attempts"] >= sq.max_attempts:
+        attempts = RunState(sq).load(key)["attempts"]
         stop = _max_attempts(key, attempts, sq.max_attempts)
     else:
         stop = _nudge_no_report(sq, board, key,
@@ -648,7 +651,7 @@ def _log_retry(sq: Squad, key: str, reset: int | None) -> None:
     wholesale rewrite of summary.md; `_safe`'s finally writes it when the round errored out as well."""
     if reset is None:
         return
-    folder = packet.runs_dir(sq.root, key)
+    folder = runs_dir(sq, key)
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
         f.write(f"\nretry: attempts reset by main (was {reset})\n")
@@ -657,8 +660,8 @@ def _log_retry(sq: Squad, key: str, reset: int | None) -> None:
 def _log_nudge(sq: Squad, key: str, nudges_before: int) -> None:
     """Append `report nudge` to summary.md when this pipeline nudged. Called at every stop return, after the
     last summary.md rewrite of the round (a valid report's collect rewrites the file wholesale)."""
-    if runs.load_state(sq.root, key).get("report_nudges", 0) > nudges_before:
-        folder = packet.runs_dir(sq.root, key)
+    if RunState(sq).load(key).get("report_nudges", 0) > nudges_before:
+        folder = runs_dir(sq, key)
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
             f.write("\nreport nudge\n")
@@ -674,7 +677,7 @@ def _free(board: BoardClient, key: str, stop: Stop) -> Stop:
 
 def _free_unstarted(sq: Squad, board: BoardClient, key: str, stop: Stop) -> Stop:
     """A refused/infra stop before any engineer run started (no run file): release locks, back to ready/todo."""
-    if not any(packet.runs_dir(sq.root, key).glob("run-*.json")):
+    if not any(runs_dir(sq, key).glob("run-*.json")):
         _free(board, key, stop)
     return stop
 
@@ -684,12 +687,12 @@ def _safe(sq: Squad, board: BoardClient, key: str, opts: dict) -> Stop:
     # state at reset time, and this finally writes the summary line from that record when `done()` did not.
     # The count compare says "this run reset" without a second source; the absence check is the same guard
     # `_log_nudge`'s count gives: a line `done()` wrote is already in the file.
-    retries_before = len(runs.load_state(sq.root, key).get("retries") or [])
+    retries_before = len(RunState(sq).load(key).get("retries") or [])
     try:
         stop = pipeline(sq, board, key, **opts)
     except InfraError as exc:
         stop = Stop(key, "infra", str(exc))
-        if any(packet.runs_dir(sq.root, key).glob("run-*.json")):   # started work waits for main, like an infra Stop
+        if any(runs_dir(sq, key).glob("run-*.json")):   # started work waits for main, like an infra Stop
             try:
                 return _stop(sq, board, key, stop)
             except InfraError:   # the board itself is down or busy: report the stop, unparked
@@ -698,10 +701,10 @@ def _safe(sq: Squad, board: BoardClient, key: str, opts: dict) -> Stop:
     except SquadError as exc:
         return _free_unstarted(sq, board, key, Stop(key, "refused", str(exc)))
     finally:
-        retries = runs.load_state(sq.root, key).get("retries") or []
+        retries = RunState(sq).load(key).get("retries") or []
         if len(retries) > retries_before:
             line = f"retry: attempts reset by main (was {retries[-1]})"
-            summary = packet.runs_dir(sq.root, key) / "summary.md"
+            summary = runs_dir(sq, key) / "summary.md"
             text = summary.read_text(encoding="utf-8") if summary.exists() else ""
             if line not in text:
                 _log_retry(sq, key, retries[-1])

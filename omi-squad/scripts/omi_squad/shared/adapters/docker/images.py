@@ -10,7 +10,8 @@ from pathlib import Path
 from ..harness.registry import ADAPTERS, adapter
 from ..settings_file import PLUGIN_DIR, locate_plugin
 from ...domain.errors import InfraError
-from ...domain.naming import label, squad_dir
+from ...domain.naming import label
+from ...domain.paths import squad_dir
 from ...domain.squad import Squad
 from ...domain.stacks import ROLE_SKILLS, stacks_of
 from . import cli as docker_cli
