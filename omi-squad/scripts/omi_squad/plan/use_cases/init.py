@@ -2,11 +2,11 @@
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
-from ..domain.checks import check_levels, check_repos, check_tests
+from ..domain.checks import check_levels, check_repos, check_tests, needed_picks
 from ..ports import Ports
 
 
-def _pick_error(p: Ports, needed: list[tuple[str, str]]) -> dict:
+def _pick_errors(p: Ports, needed: dict) -> dict:
     """The board's pick failure per (role, level) in `needed`; empty when every pick succeeds."""
     errors = {}
     for role, level in needed:
@@ -21,14 +21,7 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
     p.board.require_approved("plan", plan_rel)
     tasks = p.board.tasks_of_plan(plan_rel)
     check_repos(tasks, plan_rel)   # before any push
-    needed = []
-    for task in tasks:
-        if task["status"] not in ("done", "cancelled"):
-            needed.append(("engineer", task["effective_level"]))
-            if task["risk"] in ("medium", "high"):
-                needed.append(("reviewer", task["risk"]))
-    needed.append(("reviewer", "high"))
-    pick_errors = _pick_error(p, dict.fromkeys(needed))
+    pick_errors = _pick_errors(p, needed_picks(tasks))
     check_levels(p.board.profiles(), pick_errors, tasks)   # before any push
     findings = {repo: p.board.files_check(plan_rel, repo)
                 for repo in dict.fromkeys(task["repo"] for task in tasks)}

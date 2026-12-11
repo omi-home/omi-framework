@@ -1,6 +1,8 @@
 """The init use case (plan/use_cases/init): hub creation, ready marking and every refusal, on real git."""
+import dataclasses
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +18,8 @@ from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.domain.errors import InfraError, SquadError
+from omi_squad.shared.adapters.docker.cli import DAEMON_DOWN
+from omi_squad.shared.adapters.docker.containers import DockerContainers
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
@@ -39,14 +43,12 @@ class Hub(unittest.TestCase):
         self._tmp.cleanup()
 
     def _ports(self, containers=None):
-        import dataclasses
         return dataclasses.replace(wiring.plan_ports(self.sq, self.board),
                                    containers=containers or PlanFakeDaemon())
 
     def hub_commit(self, files, message="feat: on hub"):
         """A commit pushed to hub develop from a scratch clone (as a merged task would)."""
         scratch = Path(self._tmp.name) / f"scratch-{len(message)}-{len(files)}"
-        import subprocess
         subprocess.run(["git", "clone", "-q", "-b", "develop", str(hub_path(self.sq, "sandbox/api")),
                         str(scratch)], check=True)
         git(scratch, "config", "user.name", "t"); git(scratch, "config", "user.email", "t@localhost")
@@ -188,13 +190,11 @@ class Hub(unittest.TestCase):
     def test_init_needs_docker(self):
         class Down:
             def ensure_daemon(self):
-                from omi_squad.shared.adapters.docker.cli import DAEMON_DOWN
                 raise InfraError(DAEMON_DOWN)
         with self.assertRaises(InfraError):
             init(self._ports(containers=Down()), self.sq, "docs/plans/p.md")
 
     def test_cli_init_next_sync(self):
-        from omi_squad.shared.adapters.docker.containers import DockerContainers
         with mock.patch.object(DockerContainers, "ensure_daemon", lambda self: None), \
                 mock.patch("omi_squad.shared.adapters.board_client.locate_plugin", return_value=SCRIPT.parent.parent):
             code, out, err = run_cli(self.root, "init", "docs/plans/p.md")
@@ -243,7 +243,6 @@ class InitFilesCheck(unittest.TestCase):
         self._tmp.cleanup()
 
     def _ports(self, containers=None):
-        import dataclasses
         return dataclasses.replace(wiring.plan_ports(self.sq, self.board),
                                    containers=containers or PlanFakeDaemon())
 

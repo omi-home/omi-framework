@@ -234,27 +234,22 @@ def fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=Non
 
 
 class PlanFakeBoard:
-    """A board double for plan checks: scripted profiles and files-check findings."""
+    """A board double for plan checks: records every call."""
 
-    def __init__(self, profiles=(), files_checks=None, pick_errors=None):
-        self._profiles = list(profiles)
-        self._files_checks = dict(files_checks or {})
-        self._pick_errors = dict(pick_errors or {})
+    def __init__(self):
         self.calls = []
 
     def profiles(self):
         self.calls.append(("profiles",))
-        return list(self._profiles)
+        return []
 
     def pick_for(self, role, level):
         self.calls.append(("pick_for", role, level))
-        if (role, level) in self._pick_errors:
-            raise self._pick_errors[(role, level)]
         return {"profile": f"{role}-{level}", "account": "A"}
 
     def files_check(self, plan_rel, repo):
         self.calls.append(("files_check", plan_rel, repo))
-        return list(self._files_checks.get(repo, []))
+        return []
 
     def call(self, *args, **kwargs):
         self.calls.append(("call", args))
@@ -298,11 +293,8 @@ class PlanFakeDaemon:
         self.calls += 1
 
 
-def plan_fake_ports(board=None, git=None, repos=None, state=None, containers=None,
-                    profiles=(), files_checks=None, pick_errors=None) -> PlanPorts:
-    """A plan Ports bundle of fakes; keyword profile scripts build a PlanFakeBoard."""
-    if board is None and (profiles or files_checks or pick_errors):
-        board = PlanFakeBoard(profiles=profiles, files_checks=files_checks, pick_errors=pick_errors)
+def plan_fake_ports(board=None, git=None, repos=None, state=None, containers=None) -> PlanPorts:
+    """A plan Ports bundle of fakes; arguments replace the matching fake."""
     return PlanPorts(board=board or PlanFakeBoard(), git=git or RealGit(),
                      repos=repos or PlanFakeRepos(), state=state or FakeState(),
                      containers=containers or PlanFakeDaemon())

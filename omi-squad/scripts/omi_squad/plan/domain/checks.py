@@ -2,9 +2,22 @@
 from ...shared.domain.errors import SquadError
 
 
-def pick_or_refuse(pick_errors: dict, needed: dict | None = None) -> None:
+def needed_picks(tasks: list[dict]) -> dict:
+    """(role, level) -> refusal prefix for every profile that must be able to run now: each open task's engineer
+    (its effective level) and, for medium/high risk, its reviewer, plus the plan review's reviewer of level high."""
+    needed = {}
+    for task in tasks:
+        if task["status"] not in ("done", "cancelled"):
+            needed.setdefault(("engineer", task["effective_level"]), f"cannot run Task {task['key']}")
+            if task["risk"] in ("medium", "high"):
+                needed.setdefault(("reviewer", task["risk"]), f"cannot run Task {task['key']}")
+    needed.setdefault(("reviewer", "high"), "cannot run the plan review")
+    return needed
+
+
+def pick_or_refuse(pick_errors: dict, needed: dict) -> None:
     """Refuse when a (role, level) pick fails: `pick_errors` maps (role, level) to the board's error message."""
-    for (role, level), prefix in (needed or {}).items():
+    for (role, level), prefix in needed.items():
         if (role, level) in pick_errors:
             raise SquadError(f"{prefix}: {str(pick_errors[(role, level)]).removeprefix('omi-board: ')}")
 
@@ -26,14 +39,7 @@ def check_levels(profiles: list[dict], pick_errors: dict, tasks: list[dict]) -> 
         raise SquadError("the plan review needs a reviewer profile of level high: add one in Settings or "
                          "'squad-config profile add ... --level high'")
     # the profiles exist; each (role, level) must also be able to run now (account enabled, secret present, quota)
-    needed = {}
-    for task in tasks:
-        if task["status"] not in ("done", "cancelled"):
-            needed.setdefault(("engineer", task["effective_level"]), f"cannot run Task {task['key']}")
-            if task["risk"] in ("medium", "high"):
-                needed.setdefault(("reviewer", task["risk"]), f"cannot run Task {task['key']}")
-    needed.setdefault(("reviewer", "high"), "cannot run the plan review")
-    pick_or_refuse(pick_errors, needed)
+    pick_or_refuse(pick_errors, needed_picks(tasks))
 
 
 def check_repos(tasks: list[dict], plan_rel: str) -> None:

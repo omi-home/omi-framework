@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.plan.domain.checks import check_levels, check_repos, check_tests
+from omi_squad.plan.domain.checks import check_levels, check_repos, check_tests, needed_picks
 from omi_squad.shared.domain.errors import SquadError
 
 
@@ -55,6 +55,23 @@ class CheckLevels(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             check_levels(FULL, errors, [task()])
         self.assertTrue(str(ctx.exception).startswith("cannot run Task OMI-2: "), str(ctx.exception))
+
+
+class NeededPicks(unittest.TestCase):
+    def test_open_tasks_and_plan_review(self):
+        # Catches: a needed pick missing its refusal prefix, or a closed task demanding a pick.
+        needed = needed_picks([task(level="low"), task("OMI-3", level="medium", risk="high"),
+                               task("OMI-4", status="done", level="high", risk="high")])
+        self.assertEqual(needed, {("engineer", "low"): "cannot run Task OMI-2",
+                                  ("engineer", "medium"): "cannot run Task OMI-3",
+                                  ("reviewer", "high"): "cannot run Task OMI-3"})
+
+    def test_plan_review_pick_always_needed(self):
+        self.assertEqual(needed_picks([]), {("reviewer", "high"): "cannot run the plan review"})
+
+    def test_first_task_names_the_prefix(self):
+        needed = needed_picks([task("OMI-2", risk="medium"), task("OMI-3", risk="medium")])
+        self.assertEqual(needed[("reviewer", "medium")], "cannot run Task OMI-2")
 
 
 class CheckRepos(unittest.TestCase):

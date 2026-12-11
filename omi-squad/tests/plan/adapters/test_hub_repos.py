@@ -1,4 +1,5 @@
 """Hub repos adapter (plan/adapters/hub_repos): push_base and the git-backed sync cases, on real git."""
+import dataclasses
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +16,7 @@ from omi_squad.plan.use_cases.sync import sync
 from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
+from fake_ports import PlanFakeDaemon
 from omi_squad.shared.domain.errors import SquadError
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
@@ -39,8 +41,6 @@ class HubReposAdapter(unittest.TestCase):
         self._tmp.cleanup()
 
     def _init(self):
-        import dataclasses
-        from fake_ports import PlanFakeDaemon
         init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()),
              self.sq, "docs/plans/p.md")
 
