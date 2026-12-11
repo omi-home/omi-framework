@@ -1527,6 +1527,39 @@ class TaskGroups(PipelineBase):
         self.assertFalse((runs_dir / "sub").exists())
         self.assertFalse((runs_dir / "run-1.json").exists())
 
+    def test_run_merges_an_item_queued_while_it_ran(self):
+        # Catches: an item main queues while a run is live (`queue add` on a `waiting` item, as the squad
+        # skill says) staying at `waiting` after the run ends, until someone runs `merge` by hand. A is live
+        # (a fix round, which takes no file locks, so B's locks cannot refuse it); A stops blocked, so its own
+        # pipeline never reaches a merge: only `_finish` can merge B.
+        self._infra_at_gate("OMI-2")   # A first: a started run to resume, branch pushed, parked at waiting
+        # B parked at waiting, gated: its branch on the hub and gated_sha set, as a findings stop left it
+        # (built by hand, like `_queued_at_merging`: A and B share shared.go, so B cannot dispatch after A).
+        self.fake.runs("OMI-3").mkdir(parents=True, exist_ok=True)
+        agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        agent("ignored", ["/runs/OMI-3/task.md", "/opt/omi/engineer"], self.fake.host)
+        git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
+            "HEAD:refs/heads/task/OMI-3")
+        state = runs.load_state(self.sq.root, "OMI-3")
+        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
+        state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
+        state["last_stop"] = "findings"
+        runs.save_state(self.sq.root, "OMI-3", state)
+        self.board.move_stage("OMI-3", "waiting")
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("still blocked\n", encoding="utf-8")
+        blocked = self.fake.agent_writes({}, status="BLOCKED", question="no db")
+
+        def agent(slot, argv, cwd):
+            self.board.queue("add", "OMI-3")   # main queues OMI-3 while OMI-2's run is live
+            return blocked(slot, argv, cwd)
+        self.fake.agent = agent
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"], start="fix",
+                             message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-2", "blocked"), ("OMI-3", "merged")])
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+        self.assertIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(self.board.queue("list"), [])
+
     def test_blocked_task_keeps_group(self):
         # Catches: a stopped task losing its containers or its uncommitted work when the run ends.
         self.fake.agent = self.fake.agent_writes({}, status="BLOCKED", question="no db")

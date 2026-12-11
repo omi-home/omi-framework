@@ -699,9 +699,12 @@ def merge_queued(sq: Squad, board: Board) -> list[Stop]:
 
 
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
-    """When nothing runs any more: clean up a task closed by hand at `done` or `cancelled` (its group
-    still in Docker), sync every host repo, then stop every container (a waiting task's group and volumes
-    stay, so it resumes in them; a merged one already removed its own)."""
+    """A run drains the merge queue before it ends: an item main queued while the run was live merges here,
+    its stop joining the result. Then, when nothing runs any more: clean up a task closed by hand at `done`
+    or `cancelled` (its group still in Docker), sync every host repo, then stop every container (a waiting
+    task's group and volumes stay, so it resumes in them; a merged one already removed its own)."""
+    if board.queue("list"):
+        result.extend(drain_queue(sq, board))
     items = board.call("list")
     tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
