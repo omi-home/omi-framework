@@ -1,0 +1,44 @@
+"""js_imports.JsImports: (line, resolved path or bare specifier) per import."""
+import unittest
+
+import helpers  # noqa: F401
+
+from omi_check.architecture.adapters.js_imports import JsImports
+from omi_check.architecture.ports import ImportReader
+
+LIST = "web/items/components/list.js"
+
+
+def imports(text, module=LIST):
+    result = JsImports().imports(text, module)
+    assert isinstance(result, list)
+    return result
+
+
+class JsImportsTest(unittest.TestCase):
+    def test_implements_import_reader(self):
+        # Catches: JsImports drifting from the ports.ImportReader surface.
+        self.assertIsInstance(JsImports(), ImportReader)
+
+    def test_import_from_resolved_against_the_file_folder(self):
+        # Catches: `../model/item.js` left relative, so place_of cannot place it.
+        self.assertEqual(imports('import { a } from "../model/item.js"\n'),
+                         [(1, "web/items/model/item")])
+
+    def test_export_star_from_is_found(self):
+        # Catches: re-exported modules escaping the layers check.
+        self.assertEqual(imports('export * from "./x.js"\n'),
+                         [(1, "web/items/components/x")])
+
+    def test_bare_import_is_returned_as_is(self):
+        # Catches: bare package specifiers resolved away or dropped.
+        self.assertEqual(imports('import "x"\n'), [(1, "x")])
+
+    def test_dynamic_import_is_found(self):
+        # Catches: `import("…")` missing while static imports are caught.
+        self.assertEqual(imports('const m = await import("./y.js")\n'),
+                         [(1, "web/items/components/y")])
+
+
+if __name__ == "__main__":
+    unittest.main()
