@@ -224,10 +224,12 @@ def _cmd_gate(args, root):
     if any(r["key"] == args.key for r in board.queue("list")):
         raise SquadError(f"{args.key} is in the merge queue: run merge")
     item = board.show(args.key)
-    # Before gate() moves the stage. An item stopped at review findings is not stuck: its findings wait for main.
+    # Before gate() moves the stage. An item parked at review findings waits for main and is not stuck;
+    # an item at stage `review` whose re-review died is stuck too, whatever `last_stop` still says.
     stage = pipeline.stage_before_wait(sq, item)
+    last_stop = runs.load_state(root, args.key).get("last_stop")
     stuck = item["status"] != "blocked" and (
-        stage == "gate" or (stage == "review" and runs.load_state(root, args.key).get("last_stop") != "findings"))
+        stage == "gate" or (stage == "review" and not (item["stage"] == "waiting" and last_stop == "findings")))
     docker.ensure_image(sq)
 
     def restore():   # put back the stage and status gate() changed (a blocked item stays blocked)

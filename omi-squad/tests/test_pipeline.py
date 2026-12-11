@@ -1014,6 +1014,32 @@ class HighRisk(PipelineBase):
         self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
         self.assertNotIn("last_stop", runs.load_state(self.sq.root, "OMI-2"))
 
+    def test_gate_on_dead_re_review_goes_on_to_review(self):
+        # Catches: a re-review that died (squad process stopped) leaving the item at stage review with
+        # last_stop still `findings` from the round before, so `gate` passes without ever running a reviewer.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "findings")])
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        self._reviewer_infra()
+        stops = pipeline.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "infra")])
+        # The squad process died mid re-review: no stage move since, stage stays review, last_stop is the
+        # stale findings from the round before, and no reviewer is running any more.
+        state = runs.load_state(self.sq.root, "OMI-3")
+        state["last_stop"] = "findings"
+        runs.save_state(self.sq.root, "OMI-3", state)
+        self.board.move_stage("OMI-3", "review")
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-3")["last_stop"], "findings")
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        reviews = len(self.fake.harness_argvs("reviewer"))
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), reviews + 1)   # gate, then a reviewer
+        self.assertIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+
     def test_gate_on_a_findings_item_asks_for_no_empty_review(self):
         # Catches: `gate` on an item stopped at findings re-reviewing reviewed_sha..HEAD with reviewed_sha == HEAD.
         self._findings_stop()
