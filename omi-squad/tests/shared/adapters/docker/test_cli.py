@@ -10,7 +10,7 @@ from helpers import PLUGIN, FakeDocker, make_root
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters.docker.containers import DockerContainers
-from omi_squad.shared.domain.errors import InfraError
+from omi_squad.shared.domain.errors import DockerTimeout, InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
 
@@ -43,7 +43,7 @@ class Cli(unittest.TestCase):
         def fake_subprocess(argv, **kwargs):
             raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
         with mock.patch.object(docker_cli.subprocess, "run", fake_subprocess):
-            with self.assertRaises(docker_cli.DockerTimeout) as ctx:
+            with self.assertRaises(DockerTimeout) as ctx:
                 DockerContainers(self.sq).exec_("omi-7-ws-engineer-x", ["claude", "-p", "x"], timeout=3600)
         self.assertIsInstance(ctx.exception, InfraError)
         self.assertEqual(str(ctx.exception), "docker exec timed out after 3600 s")
@@ -56,7 +56,7 @@ class Cli(unittest.TestCase):
             raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"), output=b"partial stdout\n",
                                             stderr=b"partial stderr\n")
         with mock.patch.object(docker_cli.subprocess, "run", fake_subprocess):
-            with self.assertRaises(docker_cli.DockerTimeout) as ctx:
+            with self.assertRaises(DockerTimeout) as ctx:
                 DockerContainers(self.sq).exec_("omi-7-ws-engineer-x", ["claude", "-p", "x"], timeout=3600)
         self.assertEqual(ctx.exception.stdout, "partial stdout\n")
         self.assertEqual(ctx.exception.stderr, "partial stderr\n")

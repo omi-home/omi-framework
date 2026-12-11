@@ -1,11 +1,8 @@
 """Report parsing of an engineer run (agents/domain/report)."""
-import sys
-from pathlib import Path
-
-if str(Path(__file__).resolve().parents[3] / "scripts") not in sys.path:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import helpers  # noqa: F401
 import tempfile
 import unittest
+from pathlib import Path
 
 from omi_squad.agents.domain import report
 
@@ -32,9 +29,9 @@ class Report(unittest.TestCase):
         for name, (text, expected) in cases.items():
             with self.subTest(name):
                 self.path.write_text(text, encoding="utf-8")
-                self.assertEqual(report.read_report(self.path), expected)
+                self.assertEqual(report.parse_report(self.path.read_text(encoding="utf-8")), expected)
         self.path.unlink()
-        self.assertIsNone(report.read_report(self.path)["status"])
+        self.assertIsNone(report.parse_report("")["status"])
 
 
 if __name__ == '__main__':

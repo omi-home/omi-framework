@@ -123,3 +123,37 @@ class Packet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CopyContextSelection(unittest.TestCase):
+    """Packet selection with in-memory files: spec/plan links, design folders, design-system file."""
+
+    def test_copy_context_selects_linked_files_and_design(self):
+        from pathlib import Path as _P
+
+        from fake_ports import FakeFiles, fake_ports
+        from omi_squad.agents.use_cases.build_packet import _copy_context
+        from omi_squad.shared.domain.squad import Squad
+
+        files = FakeFiles({
+            "ws/docs/specs/shop.md",
+            "ws/docs/plans/shop.md",
+            "ws/docs/design/orders/list.html",
+            "ws/docs/design/orders/approved",
+            "ws/docs/design/design-system.md",
+        })
+        ports = fake_ports(files=files)
+        root = _P("ws")
+        item = {"key": "OMI-2", "links": [
+            {"kind": "spec", "target": "docs/specs/shop.md"},
+            {"kind": "plan", "target": "docs/plans/shop.md"},
+            {"kind": "design", "target": "docs/design/orders/list.html"},
+        ]}
+        copied = _copy_context(ports, root, [item], _P("ws/.omi/squad/runs/OMI-2/context"))
+        dests = [str(p) for p in copied]
+        self.assertIn("ws/.omi/squad/runs/OMI-2/context/spec/shop.md", dests)
+        self.assertIn("ws/.omi/squad/runs/OMI-2/context/plan/shop.md", dests)
+        self.assertIn("ws/.omi/squad/runs/OMI-2/context/design/orders/list.html", dests)
+        self.assertNotIn("ws/.omi/squad/runs/OMI-2/context/design/orders/approved", dests)
+        self.assertIn("ws/.omi/squad/runs/OMI-2/context/design/design-system.md", dests)
+        self.assertEqual(files.trees, [("ws/docs/design/orders", "ws/.omi/squad/runs/OMI-2/context/design/orders")])

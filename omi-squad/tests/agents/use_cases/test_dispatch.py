@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_ports import FakeBoard, FakeClock, FakeContainers, FakeJobs, FakeState, fake_ports
+import helpers  # noqa: F401
+from fake_ports import FakeBoard, fake_ports
 from omi_squad.agents.use_cases import dispatch as dispatch_use
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases.dispatch import dispatch
-from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.domain.squad import Squad
 
 

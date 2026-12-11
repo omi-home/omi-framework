@@ -1,8 +1,6 @@
 """In-memory fakes of the agents ports, for use-case tests: scripted picks, runs and slots."""
-import json
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest import mock
 
 from omi_squad.agents.ports import Ports
 from omi_squad.shared.adapters.harness import registry as harness_registry
@@ -167,9 +165,36 @@ class FakeHarnesses:
 
 
 class FakeFiles:
-    def copy_context(self, root, items, context):
-        from omi_squad.agents.adapters.files import RealFiles
-        return RealFiles().copy_context(root, items, context)
+    """In-memory filesystem: paths are strings; copy_tree records the destination."""
+
+    def __init__(self, files=()):
+        self.files = set(str(p) for p in files)
+        self.copied, self.trees, self.removed = [], [], []
+
+    def is_file(self, path):
+        return str(path) in self.files
+
+    def exists(self, path):
+        return any(f == str(path) or f.startswith(str(path) + "/") for f in self.files) or str(path) in self.files
+
+    def remove_tree(self, path):
+        self.removed.append(str(path))
+        self.files = {f for f in self.files if not f.startswith(str(path) + "/")}
+
+    def copy_file(self, src, dst):
+        self.copied.append((str(src), str(dst)))
+        self.files.add(str(dst))
+
+    def copy_tree(self, src, dst):
+        self.trees.append((str(src), str(dst)))
+        found = sorted(f for f in self.files if f == str(src) or f.startswith(str(src) + "/"))
+        result = []
+        for f in found:
+            dest = str(dst) + f[len(str(src)):]
+            if "approved" not in f.rsplit("/", 1)[-1]:
+                result.append(Path(dest))
+                self.files.add(dest)
+        return result
 
 
 class FakeSlotLock:

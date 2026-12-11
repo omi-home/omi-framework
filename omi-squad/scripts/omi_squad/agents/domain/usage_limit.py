@@ -1,4 +1,4 @@
-"""Usage-limit handling: turning a harness's reset text into a rest-until stamp, and resting an account."""
+"""A usage-limit text's reset stamp (pure; resting an account is a use case)."""
 import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -32,17 +32,3 @@ def reset_stamp(resets: str | None, now: datetime) -> str:
         if moment <= local:
             moment += timedelta(days=7 if day else 1)
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _usage_limited(board, account: str, parsed: dict, now: datetime) -> bool:
-    """For a failed run: forward its rate_limit_event lines; True when it hit a usage limit (the board's answer,
-    or the usage-limit text, which rests the account here)."""
-    answer = board.usage(account, "\n".join(parsed["rate_limit_events"])) if parsed["rate_limit_events"] else None
-    if answer and answer["limited"]:
-        return True   # the board already rested the account until the limited window resets
-    text = parsed["usage_limit_text"]
-    if text is None:
-        return False
-    board.call("squad-config", "account", "rest", account, "--until", reset_stamp(text["resets"], now),
-               "--error", f"usage limit: resets {text['resets'] or 'unknown'}")
-    return True

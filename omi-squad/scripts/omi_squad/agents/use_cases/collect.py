@@ -6,8 +6,7 @@ from pathlib import Path
 
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
-from ..domain.report import Outcome, read_report
-from ..domain.usage_limit import _usage_limited
+from ..domain.report import Outcome, parse_report
 from ..ports import Ports
 
 
@@ -80,7 +79,11 @@ def collect(p: Ports, sq: Squad, key: str) -> Outcome:
         return Outcome("infra", latest["error"])
     if latest["role"] != "engineer":
         return Outcome("ok", "")
-    report = read_report(runs / "report.md")
+    try:
+        report_text = (runs / "report.md").read_text(encoding="utf-8")
+    except OSError:
+        report_text = ""
+    report = parse_report(report_text)
     if report["status"] is None:
         # No valid report: the caller (the pipeline) asks the engineer once to write it; other callers treat
         # this like blocked. The item is not moved to blocked here.

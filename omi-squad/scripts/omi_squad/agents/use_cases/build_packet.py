@@ -7,7 +7,7 @@ from pathlib import Path
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
-from ..domain.packet_text import _design_feature, _finding_line, _links, design_paths, plan_sections
+from ..domain.packet_text import _finding_line, _links, design_feature, design_paths, plan_sections
 from ..ports import Ports
 
 REPORT_TEMPLATE = Path(__file__).resolve().parents[4] / "templates" / "report.md"
@@ -15,7 +15,7 @@ REPORT_TEMPLATE = Path(__file__).resolve().parents[4] / "templates" / "report.md
 
 def check_design(p: Ports, sq: Squad, item: dict) -> None:
     """Each design folder of the item must be approved on the board and unchanged since."""
-    for feature in dict.fromkeys(_design_feature(path).as_posix() for path in design_paths(item)):
+    for feature in dict.fromkeys(design_feature(path).as_posix() for path in design_paths(item)):
         try:
             p.board.require_approved("design", feature)
         except SquadError as exc:
@@ -24,7 +24,29 @@ def check_design(p: Ports, sq: Squad, item: dict) -> None:
 
 def _copy_context(p: Ports, root, items: list[dict], context) -> list:
     """Spec, plan and design of the task and its feature; returns container paths of what was copied."""
-    return p.files.copy_context(root, items, context)
+    from pathlib import Path as _Path
+    root = _Path(root)
+    context = _Path(context)
+    if p.files.exists(context):
+        p.files.remove_tree(context)
+    copied = []
+    for kind in ("spec", "plan"):
+        for target in dict.fromkeys(t for item in items for t in _links(item, kind)):
+            source = root / target
+            if p.files.is_file(source):
+                dest = context / kind / source.name
+                p.files.copy_file(source, dest)
+                copied.append(dest)
+    designs = dict.fromkeys(design_feature(p2) for item in items for p2 in design_paths(item))
+    for feature in designs:
+        dest = context / "design" / feature.name
+        copied += p.files.copy_tree(root / feature, dest)
+    system = root / "docs" / "design" / "design-system.md"
+    if designs and p.files.exists(system):
+        dest = context / "design" / "design-system.md"
+        p.files.copy_file(system, dest)
+        copied.append(dest)
+    return copied
 
 
 def _findings(p: Ports, key: str) -> list[dict]:

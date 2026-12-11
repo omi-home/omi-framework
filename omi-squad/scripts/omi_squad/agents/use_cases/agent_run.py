@@ -6,9 +6,9 @@ from pathlib import Path
 from ...shared.domain.naming import display_name
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
-from ...shared.domain.errors import SquadError
+from ...shared.domain.errors import DockerTimeout, SquadError
 from ..domain.report import Outcome
-from ..domain.usage_limit import _usage_limited
+from ..domain.usage_limit import reset_stamp
 from ..ports import Ports
 from . import build_packet
 from . import slots as slots_use
@@ -29,6 +29,20 @@ def _numbered_file(runs: Path, prefix: str, suffix: str) -> Path:
                if (m := re.fullmatch(rf"{prefix}-(\d+){re.escape(suffix)}", p.name))]
     return runs / f"{prefix}-{max(numbers, default=0) + 1}{suffix}"
 
+
+
+def _usage_limited(board, account: str, parsed: dict, now) -> bool:
+    """For a failed run: forward its rate_limit_event lines; True when it hit a usage limit (the board's answer,
+    or the usage-limit text, which rests the account here)."""
+    answer = board.usage(account, "\n".join(parsed["rate_limit_events"])) if parsed["rate_limit_events"] else None
+    if answer and answer["limited"]:
+        return True   # the board already rested the account until the limited window resets
+    text = parsed["usage_limit_text"]
+    if text is None:
+        return False
+    board.call("squad-config", "account", "rest", account, "--until", reset_stamp(text["resets"], now),
+               "--error", f"usage limit: resets {text['resets'] or 'unknown'}")
+    return True
 
 def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, finish: bool,
               level: str | None = None, profile: str | None = None, prefer: str | None = None,
@@ -118,9 +132,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 try:
                     result = p.containers.exec_(name, argv, workdir=workdir, check=False, env=env,
                                           timeout=AGENT_RUN_SECONDS)
-                except Exception as timed_out:
-                    if type(timed_out).__name__ != "DockerTimeout":
-                        raise
+                except DockerTimeout as timed_out:
                     log = _numbered_file(runs, "stalled", ".log")
                     log.write_text((timed_out.stdout or "") + (timed_out.stderr or ""),
                                    encoding="utf-8", newline="\n")

@@ -1,21 +1,11 @@
 """Docker CLI runner: every docker call goes through run(), so tests can replace it."""
 import subprocess
 
-from ...domain.errors import InfraError
+from ...domain.errors import DockerTimeout, InfraError
 from ...domain.naming import label
 from ...domain.squad import Squad
 
 DAEMON_DOWN = "Docker daemon không chạy: mở Docker Desktop rồi chạy lại"
-
-
-class DockerTimeout(InfraError):
-    """A docker call that ran past its timeout: an InfraError like any other, told apart so a hung harness
-    run stops as `stalled` instead of `infra`. Carries the partial stdout/stderr the call produced by then
-    (TimeoutExpired's output/stderr, decoded), so the caller can keep the stalled run's last output."""
-
-    def __init__(self, message: str, *, stdout: str = "", stderr: str = ""):
-        super().__init__(message)
-        self.stdout, self.stderr = stdout, stderr
 
 
 def run(argv: list[str], *, input: str | None = None, check: bool = True,

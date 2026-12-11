@@ -1,9 +1,5 @@
 """Usage-limit reset stamp parsing (agents/domain/usage_limit)."""
-import sys
-from pathlib import Path
-
-if str(Path(__file__).resolve().parents[3] / "scripts") not in sys.path:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import helpers  # noqa: F401
 import unittest
 
 from omi_squad.agents.domain import usage_limit

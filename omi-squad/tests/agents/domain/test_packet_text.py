@@ -1,9 +1,5 @@
 """Packet text rules (agents/domain/packet_text): plan sections, design features, finding lines."""
-import sys
-from pathlib import Path
-
-if str(Path(__file__).resolve().parents[3] / "scripts") not in sys.path:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import helpers  # noqa: F401
 import unittest
 from pathlib import Path, PurePosixPath
 
@@ -24,7 +20,6 @@ class PacketText(unittest.TestCase):
         self.assertEqual(packet_text.design_feature("docs/design/orders"), PurePosixPath("docs/design/orders"))
         self.assertEqual(packet_text.design_feature("docs/design/orders/list.html"),
                          PurePosixPath("docs/design/orders"))
-        self.assertEqual(packet_text._design_feature("docs/design/orders"), PurePosixPath("docs/design/orders"))
         with self.assertRaises(SquadError):
             packet_text.design_feature("docs/design")
 

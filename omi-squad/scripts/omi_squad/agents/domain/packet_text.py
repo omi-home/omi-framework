@@ -32,9 +32,6 @@ def design_feature(path: str) -> PurePosixPath:
     return PurePosixPath(*parts[:3])
 
 
-def _design_feature(path: str) -> PurePosixPath:
-    return design_feature(path)
-
 
 def _finding_line(f: dict) -> str:
     lines = f"L{f['line_start']}" + (f"-{f['line_end']}" if f["line_end"] else "")

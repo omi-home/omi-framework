@@ -1,7 +1,6 @@
-"""An agent run's outcome and the parsing of its report.md."""
+"""An agent run's outcome and the parsing of its report.md text."""
 import re
 from dataclasses import dataclass
-from pathlib import Path
 
 STATUSES = ("DONE", "BLOCKED", "NEEDS_DECISION")
 
@@ -12,12 +11,8 @@ class Outcome:
     detail: str
 
 
-def read_report(path: Path) -> dict:
+def parse_report(text: str) -> dict:
     report = {"status": None, "rulings": [], "skips": [], "question": ""}
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError:
-        return report
     m = re.search(r"^Status:\s*(\S+)", text, re.M)
     if not m or m.group(1) not in STATUSES:
         return report

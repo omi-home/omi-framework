@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import helpers  # noqa: F401
 from fake_ports import FakeBoard, FakeState, fake_ports
 from omi_squad.agents.use_cases.collect import collect
-from omi_squad.shared.adapters.harness import claudecode
 from omi_squad.shared.domain.paths import runs_dir
 from omi_squad.shared.domain.squad import Squad
 

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from .shared.adapters.harness import registry
 from . import hub, release
-from .agents.domain.report import Outcome, read_report
+from .agents.domain.report import Outcome, parse_report
 from .agents.use_cases import dispatch as dispatch_use
 from .agents.use_cases.collect import collect as agents_collect
 from .agents.use_cases.agent_run import agent_run as agents_agent_run
@@ -581,7 +581,11 @@ def stage_before_wait(sq: Squad, item: dict) -> str | None:
 def _scope_stop(sq: Squad, key: str, outside: list[str]) -> Stop:
     """The change is outside Files: stop for main (not an attempt), naming the paths and the engineer's reason
     from its report's Ruling lines that name one of them whole (`none` when it gave none)."""
-    report = read_report(runs_dir(sq, key) / "report.md")
+    try:
+        report_text = (runs_dir(sq, key) / "report.md").read_text(encoding="utf-8")
+    except OSError:
+        report_text = ""
+    report = parse_report(report_text)
     reasons = [r for r in report["rulings"]
                if any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", r) for p in outside)]
     reason = "; ".join(reasons) if reasons else "none"
