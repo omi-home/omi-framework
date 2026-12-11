@@ -306,20 +306,10 @@ def _create_bug(board, repo: str, row: dict, files: list[dict] | None) -> str | 
     return key
 
 
-def _sync_bug_files(db_path: Path, bug_key: str, files: list[dict]) -> None:
-    """Write the bug's Files into item_files (no board CLI sets them outside import-plan)."""
-    import sqlite3
-    conn = sqlite3.connect(str(db_path))
-    try:
-        row = conn.execute("SELECT id FROM items WHERE key=?", (bug_key,)).fetchone()
-        if not row:
-            return
-        conn.execute("DELETE FROM item_files WHERE item_id=?", (row[0],))
-        conn.executemany("INSERT INTO item_files(item_id, path, action) VALUES (?,?,?)",
-                         [(row[0], f["path"], f.get("action", "modify")) for f in files])
-        conn.commit()
-    finally:
-        conn.close()
+def _sync_bug_files(board, bug_key: str, files: list[dict]) -> None:
+    """Set the bug's Files through the board CLI (`edit --file`), so it logs a `files` event, waits
+    on the busy timeout, and drops repeated paths instead of breaking UNIQUE(item_id, path)."""
+    board.call("edit", bug_key, *[x for f in files for x in ("--file", f"{f.get('action', 'modify')}:{f['path']}")])
 
 
 def run(sq, board, repo: str) -> "object":
@@ -399,7 +389,7 @@ def run(sq, board, repo: str) -> "object":
             files = _bug_files(board, row["id"].rsplit(".", 1)[0])
             bug = _create_bug(board, repo, row, files)
             if files:
-                _sync_bug_files(sq.root / ".omi" / "board" / "board.db", bug, files)
+                _sync_bug_files(board, bug, files)
                 detail_parts.append(f"{row['id']} -> {bug}")
             else:
                 detail_parts.append(f"{row['id']} needs plan")

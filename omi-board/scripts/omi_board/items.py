@@ -15,6 +15,7 @@ STAGES = ("ready", "running", "gate", "review", "merging", "done", "fixing", "wa
 PRIORITIES = ("p0", "p1", "p2", "p3")
 RISKS = ("low", "medium", "high")
 LEVELS = ("low", "medium", "high")
+FILE_ACTIONS = ("create", "modify", "test")
 STAGE_STATUS = {"ready": "todo", "running": "in_progress", "fixing": "in_progress", "gate": "in_review",
                 "review": "in_review", "merging": "in_review", "done": "done"}
 # `waiting` is not in STAGE_STATUS: moving there keeps the item's status.
@@ -172,6 +173,28 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
 
         unlock(conn, key, actor)
     return shown
+
+
+def set_files(conn, key: str, files: list[tuple[str, str]], actor: str) -> bool:
+    """Replace the item's Files with `files` (action, path), dropping repeated paths (first kept);
+    True when they changed, logging one `files` event. Body of plan_import._sync_files."""
+    wanted, seen = [], set()
+    for action, path in files:
+        check_value("file action", action, FILE_ACTIONS)
+        if path not in seen:
+            seen.add(path)
+            wanted.append((action, path))
+    item_id = get_item(conn, key)["id"]
+    current = [(r["action"], r["path"]) for r in
+               conn.execute("SELECT action, path FROM item_files WHERE item_id=? ORDER BY id", (item_id,))]
+    if current == wanted:
+        return False
+    conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
+    conn.executemany("INSERT INTO item_files(item_id, path, action) VALUES (?,?,?)",
+                     [(item_id, path, action) for action, path in wanted])
+    log_event(conn, item_id, actor, "files", ", ".join(p for _, p in current) or None,
+              ", ".join(p for _, p in wanted) or None)
+    return True
 
 
 def effective_level(level, risk) -> str:

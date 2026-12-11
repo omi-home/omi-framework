@@ -10,7 +10,9 @@ import unittest
 from pathlib import Path
 
 from helpers import SCRIPT, make_root, run_cli, run_cli_json
+from omi_board import items
 from omi_board.items import effective_level
+from omi_board.store import BoardError, open_board, transaction
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "plan.md"
 
@@ -249,6 +251,77 @@ class Items(unittest.TestCase):
         run_cli(self.root, "edit", "OMI-1", "--level", "high")
         self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["level"], "high")
         self.assertEqual(run_cli(self.root, "edit", "OMI-1", "--level", "huge")[0], 1)
+
+    def test_set_files_replaces_and_logs(self):
+        # Catches: Files replaced without a `files` event, or a second set keeping the first rows.
+        run_cli(self.root, "add", "task", "T")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                self.assertTrue(items.set_files(conn, "OMI-1",
+                                                  [("create", "a.py"), ("modify", "b.py")], "main"))
+            with transaction(conn):
+                self.assertTrue(items.set_files(conn, "OMI-1", [("modify", "b.py")], "main"))
+            with transaction(conn):
+                self.assertFalse(items.set_files(conn, "OMI-1", [("modify", "b.py")], "main"))
+        finally:
+            conn.close()
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"], [{"action": "modify", "path": "b.py"}])
+        events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")
+                  if e["field"] == "files"]
+        self.assertEqual(events, [("files", None, "a.py, b.py"), ("files", "a.py, b.py", "b.py")])
+
+    def test_set_files_drops_repeated_paths(self):
+        # Catches: a repeated path hitting UNIQUE(item_id, path) instead of keeping the first.
+        run_cli(self.root, "add", "task", "T")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                changed = items.set_files(conn, "OMI-1",
+                                          [("modify", "a.py"), ("test", "a.py"), ("create", "b.py")], "main")
+        finally:
+            conn.close()
+        self.assertTrue(changed)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"],
+                         [{"action": "modify", "path": "a.py"}, {"action": "create", "path": "b.py"}])
+
+    def test_set_files_rejects_bad_action(self):
+        # Catches: an unknown file action reaching the CHECK instead of a clean BoardError.
+        run_cli(self.root, "add", "task", "T")
+        conn = open_board(self.root)
+        try:
+            with self.assertRaises(BoardError):
+                with transaction(conn):
+                    items.set_files(conn, "OMI-1", [("delete", "a.py")], "main")
+        finally:
+            conn.close()
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"], [])
+
+    def test_edit_file_repeatable_replaces_and_dedupes(self):
+        # Catches: `--file` appending instead of replacing, duplicates kept, or `--file none` not clearing.
+        run_cli(self.root, "add", "task", "T")
+        code, _, err = run_cli(self.root, "edit", "OMI-1", "--file", "modify:a.py", "--file", "modify:a.py")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"],
+                         [{"action": "modify", "path": "a.py"}])
+        run_cli(self.root, "edit", "OMI-1", "--file", "create:c.py", "--file", "test:t.py")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"],
+                         [{"action": "create", "path": "c.py"}, {"action": "test", "path": "t.py"}])
+        code, _, err = run_cli(self.root, "edit", "OMI-1", "--file", "none")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"], [])
+        events = [e["field"] for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertEqual(events.count("files"), 3)
+
+    def test_edit_file_bad_exits_2(self):
+        # Catches: a malformed --file silently accepted or crashing with a traceback.
+        # Ruling: exit 2 per plan Task 10 Step 1 (argparse usage error), not the board's usual 1 — see report.
+        run_cli(self.root, "add", "task", "T")
+        for bad in ("bad", "delete:a.py", "modify:", ":a.py", "none:a.py"):
+            code, _, err = run_cli(self.root, "edit", "OMI-1", "--file", bad)
+            self.assertEqual(code, 2, (bad, err))
+            self.assertIn("--file", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"], [])
 
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".

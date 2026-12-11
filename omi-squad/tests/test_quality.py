@@ -202,6 +202,25 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual([f["path"] for f in bugs[0]["files"]], ["a.go", "shared.go"])
         self.assertEqual(bugs[0]["files"][0]["action"], "create")
 
+    def test_fail_bug_files_set_through_board_cli(self):
+        # Catches (F-69): _sync_bug_files writing item_files with raw SQL (no `files` event, no busy
+        # timeout, repeated paths breaking UNIQUE) instead of `board.call("edit", ..., "--file", ...)`.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "failed")
+        bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
+        self.assertEqual(len(bugs), 1)
+        owning = [i for i in self.board.call("list", "--repo", "sandbox/api")
+                  if i["key"] == "OMI-2"][0]
+        self.assertEqual(bugs[0]["files"], owning["files"])
+        self.assertEqual([f["path"] for f in bugs[0]["files"]], ["a.go", "shared.go"])
+        self.assertEqual(bugs[0]["files"][0]["action"], "create")
+        history = self.board.call("history", bugs[0]["key"])
+        self.assertIn("files", [e["field"] for e in history])
+
     def test_unreported_criterion_is_cannot_check_not_passed(self):
         # F2: criteria OMI-1.1 and OMI-1.2, agent reports only OMI-1.1 -> not passed.
         self.fake.quality_control = self.fake.quality_control_writes(

@@ -19,15 +19,29 @@ NONE_WORDS = ("none", "")
 
 
 class _Parser(argparse.ArgumentParser):
-    """Usage errors are user errors: exit 1 with one line, like every other bad value."""
+    """Usage errors are user errors: exit 1 with one line, like every other bad value. A `--file`
+    value is the one exception: argparse type errors on it exit 2 (see _file_arg)."""
 
     def error(self, message):
-        raise BoardError(message)
+        # A malformed --file is a usage error (exit 2); every other bad value exits 1.
+        raise RootError(message) if "--file" in message else BoardError(message)
 
 
 def _nullable(value):
     """`--risk none` clears a nullable field."""
     return None if value is not None and value.lower() in NONE_WORDS else value
+
+
+def _file_arg(value):
+    """`--file modify:a.py` -> ('modify', 'a.py'); `--file none` clears. A malformed value is a usage
+    error (exit 2, like argparse), not a bad value (exit 1): no board was opened yet."""
+    if value.lower() == "none":
+        return ("none", None)
+    action, sep, path = value.partition(":")
+    if not sep or action not in items.FILE_ACTIONS or not path:
+        raise argparse.ArgumentTypeError(
+            f"'{value}' must be <create|modify|test>:<path> or none (e.g. modify:a.py)")
+    return (action, path)
 
 
 def _port(value):
@@ -104,7 +118,13 @@ def _cmd_edit(args, conn, root):
               if getattr(args, name) is not None}
     fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "level", "repo", "parent", "milestone")
                    if getattr(args, name) is not None})
-    return _changed(args.key, items.set_fields(conn, args.key, args.actor, **fields))
+    changed = items.set_fields(conn, args.key, args.actor, **fields)
+    given = getattr(args, "file", None)
+    if given is not None:
+        files = [] if any(action == "none" for action, _ in given) else list(given)
+        if items.set_files(conn, args.key, files, args.actor):
+            changed.append("files")
+    return _changed(args.key, changed)
 
 
 def _cmd_move(args, conn, root):
@@ -642,6 +662,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("key")
     for flag in ("title", "body", "priority", "risk", "level", "estimate", "repo", "parent", "milestone"):
         p.add_argument(f"--{flag}")
+    p.add_argument("--file", action="append", type=_file_arg, metavar="<create|modify|test>:<path>|none",
+                   help="replace the item's Files (repeatable; repeated paths dropped); 'none' clears them")
 
     p = command("move", _cmd_move, "set status or stage (stage also sets its status)")
     p.add_argument("key")

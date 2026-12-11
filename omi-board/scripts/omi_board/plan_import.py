@@ -190,17 +190,7 @@ def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, level, repo
 
 
 def _sync_files(conn, key, files, actor) -> bool:
-    item_id = items.get_item(conn, key)["id"]
-    current = [(r["action"], r["path"]) for r in
-               conn.execute("SELECT action, path FROM item_files WHERE item_id=? ORDER BY id", (item_id,))]
-    if current == files:
-        return False
-    conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
-    conn.executemany("INSERT INTO item_files(item_id, path, action) VALUES (?,?,?)",
-                     [(item_id, path, action) for action, path in files])
-    items.log_event(conn, item_id, actor, "files", ", ".join(p for _, p in current) or None,
-                    ", ".join(p for _, p in files) or None)
-    return True
+    return items.set_files(conn, key, files, actor)
 
 
 def _sync_links(conn, key, wanted: set, actor) -> bool:
