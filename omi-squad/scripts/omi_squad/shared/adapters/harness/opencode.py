@@ -121,11 +121,13 @@ def parse_result(stdout: str) -> dict:
             name = ((part.get("state") or {}).get("input") or {}).get("name")
             if isinstance(name, str) and name:
                 skills[name] = skills.get(name, 0) + 1
+    stamps = [e["timestamp"] for e in events if isinstance(e.get("timestamp"), (int, float)) and not isinstance(e["timestamp"], bool)]
+    duration_ms = int(stamps[-1] - stamps[0]) if len(stamps) >= 2 else None
     errors = [_error_message(e) for e in events if e.get("type") == "error"]
     ok = bool(finishes) and finishes[-1].get("reason") == "stop" and not errors
     detail = errors[0] if errors else (stdout or "").strip()[-200:]
     detail = " ".join(detail.split())[:200]
-    return {**empty, "session_id": next((e["sessionID"] for e in events if e.get("sessionID")), None), "ok": ok, "input_tokens": totals["input"],
+    return {**empty, "duration_ms": duration_ms, "session_id": next((e["sessionID"] for e in events if e.get("sessionID")), None), "ok": ok, "input_tokens": totals["input"],
             "output_tokens": totals["output"], "cache_read_tokens": totals["read"],
             "cache_creation_tokens": totals["write"], "turns": len(finishes), "skills": skills,
             "error": None if ok else f"opencode run did not finish: {detail}"}

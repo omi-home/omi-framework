@@ -87,6 +87,19 @@ class OpenCode(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "opencode cannot use protocol"):
             opencode.env_for({**acc, "protocol": "anthropic-messages"}, "k", "engineer")
 
+    def test_duration_from_event_timestamps(self):
+        # Catches: an OpenCode run recorded with duration_ms null although its events carry timestamps (F-59).
+        lines = [dict(e) for e in (json.loads(x) for x in FIXTURE.read_text(encoding="utf-8").splitlines())]
+        for e in lines:
+            e["timestamp"] = 1_700_000_000_000
+        lines[-1]["timestamp"] = 1_700_000_003_500
+        r = opencode.parse_result("\n".join(json.dumps(e) for e in lines))
+        self.assertEqual(r["duration_ms"], 3500)
+
+    def test_duration_none_without_timestamps(self):
+        r = opencode.parse_result(FIXTURE.read_text(encoding="utf-8"))
+        self.assertIsNone(r["duration_ms"])
+
     def test_pack_skills(self):
         with tempfile.TemporaryDirectory() as tmp:
             role_dir, dest = Path(tmp) / "role", Path(tmp) / "dest"
