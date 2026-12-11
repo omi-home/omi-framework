@@ -6,7 +6,6 @@ from ..plan.adapters.hub_repos import HubRepos
 from ..plan.ports import Ports as PlanPorts
 from ..shared.adapters.board_client import BoardClient
 from ..shared.adapters.container_jobs import ContainerJobs
-from ..shared.adapters.docker import cli as docker_cli
 from ..shared.adapters.docker.containers import DockerContainers
 from ..shared.adapters.git import Git
 from ..shared.adapters.harness import registry as harness_registry
@@ -26,13 +25,9 @@ class _Clock:
         return datetime.now().astimezone()
 
 
-class _Daemon:
-    def ensure_daemon(self) -> None:
-        docker_cli.ensure_daemon()
-
-
 def plan_ports(sq: Squad, board: BoardClient) -> PlanPorts:
-    return PlanPorts(board=board, git=Git(), repos=HubRepos(sq), state=RunState(sq), containers=_Daemon())
+    return PlanPorts(board=board, git=Git(), repos=HubRepos(sq), state=RunState(sq),
+                     containers=DockerContainers(sq))
 
 
 def agents_ports(sq: Squad, board: BoardClient) -> AgentsPorts:

@@ -12,7 +12,7 @@ from ...shared.domain.squad import Squad
 
 
 class HubRepos:
-    """The hub repos of `sq`'s workspace: their names, pushing develop to the hub, syncing back,
+    """The hub repos of `sq`'s workspace: their names, pushing develop to the hub,
     and the plan check that refuses a plan creating a file outside the layout."""
 
     def __init__(self, sq: Squad):
@@ -21,7 +21,7 @@ class HubRepos:
     def repos(self) -> list[str]:
         return list(dict.fromkeys(repo_of(self.sq.root, app["path"]) for app in self.sq.apps))
 
-    def _push_base(self, repo: str) -> None:
+    def push_base(self, repo: str) -> None:
         sq = self.sq
         host, hub, base = sq.root / repo, hub_path(sq, repo), sq.base_branch
         if not Git().run(host, "rev-parse", "--verify", "-q", f"refs/heads/{base}", check=False):
@@ -37,37 +37,17 @@ class HubRepos:
         except SquadError:
             raise SquadError(f"{repo}: hub {base} is ahead of the host; run 'omi_squad.py sync' first") from None
 
-    def push_base(self, repo: str) -> None:
-        self._push_base(repo)
-
-    def sync(self, repo: str) -> str:
-        sq = self.sq
-        host, hub, base = sq.root / repo, hub_path(sq, repo), sq.base_branch
-        if Git().run(host, "status", "--porcelain", "--untracked-files=no", check=False):
-            raise SquadError(f"{repo}: uncommitted changes; commit or stash them first")
-        current = Git().run(host, "branch", "--show-current")
-        try:
-            if current == base:
-                Git().run(host, "pull", "-q", "--ff-only", str(hub), base)
-            else:
-                Git().run(host, "fetch", "-q", str(hub), f"refs/heads/{base}:refs/heads/{base}")
-        except SquadError as exc:
-            detail = str(exc).removeprefix("git pull: ")
-            detail = detail.removeprefix("git fetch: ")
-            raise SquadError(f"{repo}: cannot fast-forward host {base} from the hub ({detail}); "
-                             f"do not edit {base} by hand while the squad runs") from None
-        return Git().run(host, "rev-parse", base)
-
-    def plan_check(self, sq: Squad, plan_rel: str, tasks: list[dict] | None = None) -> None:
+    def plan_check(self, plan_rel: str, tasks: list[dict]) -> None:
         """Refuse (before any push) a plan creating a file outside the layout, when the
         architecture rules are on; omi-check --plan exits 1 with one line per finding.
         Plan paths are repo-relative, so each `--repo` used by the plan is passed."""
+        sq = self.sq
         plan = sq.root / plan_rel
         if not plan.is_file() or not tasks:
             return
         script = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR") / "scripts" / "omi-check.py"
         for repo in dict.fromkeys(t["repo"] for t in tasks if t.get("repo")):
-            # A closed task never refuses init (as in _check_tests): its number is left out,
+            # A closed task never refuses init (as in check_tests): its number is left out,
             # and a repo whose tasks are all closed is not checked at all.
             open_tasks = [t for t in tasks if t.get("repo") == repo
                           and t.get("status") not in ("done", "cancelled")]

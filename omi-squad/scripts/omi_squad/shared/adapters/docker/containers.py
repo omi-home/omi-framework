@@ -18,6 +18,9 @@ class DockerContainers:
     def __init__(self, sq: Squad):
         self.sq = sq
 
+    def ensure_daemon(self) -> None:
+        docker_cli.ensure_daemon()
+
     def _containers(self, all_: bool) -> list[str]:
         return docker_cli.containers(self.sq, all_)
 

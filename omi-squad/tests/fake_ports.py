@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from omi_squad.agents.ports import Ports
+from omi_squad.plan.ports import Ports as PlanPorts
+from omi_squad.shared.adapters.git import Git as RealGit
 from omi_squad.shared.adapters.harness import registry as harness_registry
 
 
@@ -231,12 +233,6 @@ def fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=Non
                  files=files or FakeFiles(), slot_lock=slot_lock or FakeSlotLock())
 
 
-# --- plan feature fakes -------------------------------------------------------------
-
-from omi_squad.plan.ports import Ports as PlanPorts  # noqa: E402
-from omi_squad.shared.adapters.git import Git as RealGit  # noqa: E402
-
-
 class PlanFakeBoard:
     """A board double for plan checks: scripted profiles and files-check findings."""
 
@@ -290,11 +286,7 @@ class PlanFakeRepos:
         self.calls.append(("push_base", repo))
         self.pushed.append(repo)
 
-    def sync(self, repo):
-        self.calls.append(("sync", repo))
-        return "x"
-
-    def plan_check(self, sq, plan_rel, tasks=None):
+    def plan_check(self, plan_rel, tasks):
         self.calls.append(("plan_check", plan_rel))
 
 
@@ -304,14 +296,6 @@ class PlanFakeDaemon:
 
     def ensure_daemon(self):
         self.calls += 1
-
-
-class FakePlanCheck:
-    def __init__(self):
-        self.calls = []
-
-    def plan_check(self, sq, plan_rel, tasks=None):
-        self.calls.append(("plan_check", plan_rel))
 
 
 def plan_fake_ports(board=None, git=None, repos=None, state=None, containers=None,

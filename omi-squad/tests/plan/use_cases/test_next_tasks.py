@@ -12,8 +12,8 @@ from omi_squad.plan.use_cases.init import init
 from omi_squad.plan.use_cases.next_tasks import next_tasks
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
-from omi_squad.shared.adapters.docker import cli as docker_cli
-from unittest import mock
+from fake_ports import PlanFakeDaemon
+import dataclasses
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
@@ -32,18 +32,15 @@ class Next(unittest.TestCase):
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("doc", "approve", "docs/plans/p.md")
         add_account(self.root, "A", "tok-A", "--kind", "subscription")
-        self._daemon = mock.patch.object(docker_cli, "ensure_daemon")
-        self._daemon.start()
 
     def tearDown(self):
-        self._daemon.stop()
         self._tmp.cleanup()
 
     def _next(self):
         return next_tasks(wiring.plan_ports(self.sq, self.board), self.sq)
 
     def test_next_respects_deps_and_locks(self):
-        init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")
         # Catches: `next` naming a profile, not the level the task runs at (a high-risk task with Level medium: medium).
         extra = self.board.call("add", "task", "Gamma", "--repo", "sandbox/api", "--risk", "high",
                                 "--level", "medium")["key"]   # OMI-4
@@ -65,7 +62,7 @@ class Next(unittest.TestCase):
 
     def test_next_hands_out_task_kinds_only(self):
         # Catches: a plan-level item (epic, nfr, change) set to stage ready handed out to an engineer as a task.
-        init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")
         plan_level = [self.board.call("add", kind, f"{kind} item", "--repo", "sandbox/api")["key"]
                       for kind in ("epic", "nfr", "change")]
         for key in plan_level:
@@ -74,7 +71,7 @@ class Next(unittest.TestCase):
 
     def test_next_skips_tasks_already_done(self):
         # Catches: a task closed by hand (`move --status done`) left at stage ready still handed out by `next`.
-        init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")
         self.board.move_status("OMI-2", "done")
         self.assertEqual([t["key"] for t in self._next()], ["OMI-3"])
         # closing as done also ends the stage (omi-board Task 3); the item must not be handed out again

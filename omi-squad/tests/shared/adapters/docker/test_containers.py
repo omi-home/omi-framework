@@ -232,6 +232,19 @@ class Containers(unittest.TestCase):
         self.assertNotEqual(expected, self.image)
         self.assertEqual(argv[-3:], [expected, "sleep", "infinity"])
 
+    def test_ensure_daemon_raises_when_down(self):
+        # Catches: plan init starting against a stopped Docker daemon instead of refusing.
+        from omi_squad.shared.domain.errors import InfraError
+        fake = FakeDocker({("docker", "info"): (1, "")})
+        with mock.patch.object(docker_cli, "run", fake):
+            with self.assertRaises(InfraError):
+                self.containers().ensure_daemon()
+
+    def test_ensure_daemon_ok_when_up(self):
+        fake = FakeDocker({("docker", "info"): (0, "")})
+        with mock.patch.object(docker_cli, "run", fake):
+            self.containers().ensure_daemon()
+
     def test_exec_by_container_name(self):
         fake = FakeDocker()
         with mock.patch.object(docker_cli, "run", fake):

@@ -1,18 +1,19 @@
-"""Init checks: levels, repos and tests in Files, pure over the tasks the board returns."""
+"""Init checks: levels, repos and tests in Files, pure decisions over plain data (no board calls)."""
 from ...shared.domain.errors import SquadError
 
 
-def _pick_or_refuse(p, role: str, level: str, prefix: str) -> None:
-    try:
-        p.board.pick_for(role, level)
-    except SquadError as exc:
-        raise SquadError(f"{prefix}: {str(exc).removeprefix('omi-board: ')}") from None
+def pick_or_refuse(pick_errors: dict, needed: dict | None = None) -> None:
+    """Refuse when a (role, level) pick fails: `pick_errors` maps (role, level) to the board's error message."""
+    for (role, level), prefix in (needed or {}).items():
+        if (role, level) in pick_errors:
+            raise SquadError(f"{prefix}: {str(pick_errors[(role, level)]).removeprefix('omi-board: ')}")
 
 
-def _check_levels(p, tasks: list[dict]) -> None:
+def check_levels(profiles: list[dict], pick_errors: dict, tasks: list[dict]) -> None:
     """Every task that will still run has an engineer profile of its level, and a reviewer one of its risk's level
-    when medium or high risk; the plan review (review-plan) has a reviewer of level high."""
-    have = {(row["role"], row["level"]) for row in p.board.profiles()}
+    when medium or high risk; the plan review (review-plan) has a reviewer of level high. `pick_errors` holds the
+    board's pick failure per (role, level) that cannot run now."""
+    have = {(row["role"], row["level"]) for row in profiles}
     for task in tasks:
         if task["status"] in ("done", "cancelled"):
             continue
@@ -28,24 +29,24 @@ def _check_levels(p, tasks: list[dict]) -> None:
     needed = {}
     for task in tasks:
         if task["status"] not in ("done", "cancelled"):
-            needed.setdefault(("engineer", task["effective_level"]), task["key"])
+            needed.setdefault(("engineer", task["effective_level"]), f"cannot run Task {task['key']}")
             if task["risk"] in ("medium", "high"):
-                needed.setdefault(("reviewer", task["risk"]), task["key"])
-    for (role, level), key in needed.items():
-        _pick_or_refuse(p, role, level, f"cannot run Task {key}")
-    _pick_or_refuse(p, "reviewer", "high", "cannot run the plan review")
+                needed.setdefault(("reviewer", task["risk"]), f"cannot run Task {task['key']}")
+    needed.setdefault(("reviewer", "high"), "cannot run the plan review")
+    pick_or_refuse(pick_errors, needed)
 
 
-def _check_repos(tasks: list[dict], plan_rel: str) -> None:
+def check_repos(tasks: list[dict], plan_rel: str) -> None:
     """Every task names its repo: an item imported by an older board may have none, and init needs it for the hub."""
     for task in tasks:
         if not task["repo"]:
             raise SquadError(f"init: {task['key']} has no repo; run import-plan {plan_rel} --repo <repo>")
 
 
-def _check_tests(p, plan_rel: str, tasks: list[dict]) -> None:
+def check_tests(findings_by_repo: dict, plan_rel: str, tasks: list[dict]) -> None:
     """Refuse a plan whose task modifies a module that a test uses, when the task's Files (or Unaffected) miss the test:
-    the test would break and the engineer may not edit it. A done or cancelled task's findings are skipped."""
+    the test would break and the engineer may not edit it. A done or cancelled task's findings are skipped.
+    `findings_by_repo` maps each repo to its `files_check` findings."""
     closed = {task["plan_task_number"] for task in tasks if task["status"] in ("done", "cancelled")}   # a closed task never refuses init
     files = {task["key"]: {f["path"] for f in task["files"]}
              for task in tasks if task["status"] not in ("done", "cancelled")}
@@ -53,7 +54,7 @@ def _check_tests(p, plan_rel: str, tasks: list[dict]) -> None:
     for repo in dict.fromkeys(task["repo"] for task in tasks):
         mine = set().union(*(files[t["key"]] for t in tasks if t["repo"] == repo
                              and t["status"] not in ("done", "cancelled")))
-        missing += [f for f in p.board.files_check(plan_rel, repo)
+        missing += [f for f in findings_by_repo.get(repo, [])
                     if f.get("module") in mine and f["task"] not in closed]
     if missing:
         raise SquadError("\n".join([f"plan {plan_rel} has tests missing from Files:", *(f["line"] for f in missing)]))

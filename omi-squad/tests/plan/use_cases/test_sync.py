@@ -1,87 +1,70 @@
-"""The sync use case (plan/use_cases/sync): fast-forward the host repo from the hub, on real git."""
-import shutil
-import subprocess
+"""The sync use case (plan/use_cases/sync): dirty check, branch choice and error mapping over a fake git."""
 import tempfile
 import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401
-from fake_squad import add_account
-from helpers import PLUGIN, git, make_repo, make_root
-from omi_squad.entry import wiring
-from omi_squad.plan.use_cases.init import init
+from fake_ports import plan_fake_ports
 from omi_squad.plan.use_cases.sync import sync
-from omi_squad.shared.domain.paths import hub_path
-from omi_squad.shared.adapters import settings_file
-from omi_squad.shared.adapters.board_client import BoardClient
-from omi_squad.shared.adapters.docker import cli as docker_cli
-from unittest import mock
 from omi_squad.shared.domain.errors import SquadError
-
-FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
-SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
-SETTING = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go"}]}}
+from omi_squad.shared.domain.squad import Squad
 
 
-class Sync(unittest.TestCase):
+class FakeGit:
+    """Scripted git: answers by argv tail, records (repo, args)."""
+
+    def __init__(self, answers=None, fail_on=None):
+        self.answers = dict(answers or {})
+        self.fail_on = fail_on
+        self.calls = []
+
+    def run(self, repo, *args, check=True):
+        self.calls.append((str(repo), args))
+        if self.fail_on and args and args[0] == self.fail_on:
+            raise SquadError(f"git {args[0]}: boom")
+        return self.answers.get(args[0], "")
+
+
+class SyncFakes(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = make_root(Path(self._tmp.name) / "ws", SETTING)
-        self.host = make_repo(self.root / "sandbox" / "api", {"a.go": "package a\n", "shared.go": "package a\n"})
-        self.sq = settings_file.load(self.root)
-        self.board = BoardClient(self.root, SCRIPT)
-        (self.root / "docs" / "plans").mkdir(parents=True)
-        shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
-        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/p.md")
-        add_account(self.root, "A", "tok-A", "--kind", "subscription")
-        self._daemon = mock.patch.object(docker_cli, "ensure_daemon")
-        self._daemon.start()
+        self.sq = Squad(root=Path(self._tmp.name), base_branch="develop", max_parallel=1, max_attempts=3,
+                        gate_slots=1, profiles={}, apps=[{"path": "sandbox/api"}], label="x")
 
     def tearDown(self):
-        self._daemon.stop()
         self._tmp.cleanup()
 
-    def hub_commit(self, files, message="feat: on hub"):
-        """A commit pushed to hub develop from a scratch clone (as a merged task would)."""
-        scratch = Path(self._tmp.name) / f"scratch-{len(message)}-{len(files)}"
-        subprocess.run(["git", "clone", "-q", "-b", "develop", str(hub_path(self.sq, "sandbox/api")),
-                        str(scratch)], check=True)
-        git(scratch, "config", "user.name", "t"); git(scratch, "config", "user.email", "t@localhost")
-        for name, text in files.items():
-            (scratch / name).write_text(text, encoding="utf-8")
-        git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")
-        return git(scratch, "rev-parse", "HEAD")
+    def _ports(self, git):
+        return plan_fake_ports(git=git)
 
-    def _init(self):
-        init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
-
-    def test_sync_fast_forward(self):
-        self._init()
-        sha = self.hub_commit({"x.go": "package a\n"})
-        self.assertEqual(sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api"), sha)
-        self.assertEqual(git(self.host, "rev-parse", "develop"), sha)
-        self.assertTrue((self.host / "x.go").exists())
-        git(self.host, "switch", "-q", "-c", "feature")
-        sha2 = self.hub_commit({"z.go": "package a\n"}, "feat: second on hub")
-        self.assertEqual(sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api"), sha2)
-        self.assertEqual(git(self.host, "rev-parse", "develop"), sha2)
-
-    def test_sync_refuses_dirty(self):
-        self._init()
-        (self.host / "a.go").write_text("package b\n", encoding="utf-8")
+    def test_dirty_host_is_refused(self):
+        git = FakeGit({"status": " M a.go\n"})
         with self.assertRaises(SquadError) as ctx:
-            sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+            sync(self._ports(git), self.sq, "sandbox/api")
         self.assertEqual(str(ctx.exception), "sandbox/api: uncommitted changes; commit or stash them first")
+        self.assertEqual([a for _, a in git.calls], [("status", "--porcelain", "--untracked-files=no")])
 
-    def test_sync_refuses_non_ff(self):
-        self._init()
-        self.hub_commit({"x.go": "package a\n"})
-        (self.host / "y.go").write_text("package a\n", encoding="utf-8")
-        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: y")
+    def test_on_base_pulls_ff_only(self):
+        git = FakeGit({"branch": "develop", "rev-parse": "abc123"})
+        self.assertEqual(sync(self._ports(git), self.sq, "sandbox/api"), "abc123")
+        verbs = [a[0] for _, a in git.calls]
+        self.assertEqual(verbs, ["status", "branch", "pull", "rev-parse"])
+        pull = git.calls[2][1]
+        self.assertIn("--ff-only", pull)
+        self.assertEqual(git.calls[0][0], str(self.sq.root / "sandbox/api"))
+
+    def test_off_base_fetches(self):
+        git = FakeGit({"branch": "feature", "rev-parse": "def456"})
+        self.assertEqual(sync(self._ports(git), self.sq, "sandbox/api"), "def456")
+        fetch = git.calls[2][1]
+        self.assertEqual(fetch[:3], ("fetch", "-q", str(self.sq.root / ".omi" / "squad" / "hub" / "sandbox--api.git")))
+        self.assertEqual(fetch[3], "refs/heads/develop:refs/heads/develop")
+
+    def test_non_ff_maps_the_error(self):
+        git = FakeGit({"branch": "develop"}, fail_on="pull")
         with self.assertRaises(SquadError) as ctx:
-            sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
-        self.assertIn("cannot fast-forward host develop from the hub", str(ctx.exception))
+            sync(self._ports(git), self.sq, "sandbox/api")
+        self.assertIn("cannot fast-forward host develop from the hub (boom)", str(ctx.exception))
 
 
 if __name__ == "__main__":
