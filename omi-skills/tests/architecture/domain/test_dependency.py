@@ -81,10 +81,11 @@ class CrossFeatureRule(unittest.TestCase):
         # Catches: allowed cross-feature domain reuse flagged.
         self.assertIsNone(problem(USE_CASES, "omi_squad.quality.domain.rules", QUALITY_DOMAIN))
 
-    def test_shared_is_ok_from_any_feature_layer(self):
-        # Catches: shared/domain or shared adapters imports flagged from a feature.
+    def test_shared_domain_is_ok_but_shared_adapters_is_not_for_use_cases(self):
+        # Catches (fix-1 ruling): use_cases imports only domain+ports, shared adapters included.
         self.assertIsNone(problem(USE_CASES, "omi_squad.shared.domain.rules", SHARED_DOMAIN))
-        self.assertIsNone(problem(USE_CASES, "omi_squad.shared.adapters.docker", SHARED_ADAPTERS))
+        self.assertEqual(problem(USE_CASES, "omi_squad.shared.adapters.docker", SHARED_ADAPTERS),
+                         "use_cases imports adapters")
         self.assertIsNone(problem(DOMAIN, "omi_squad.shared.domain.rules", SHARED_DOMAIN))
 
 
@@ -112,6 +113,15 @@ class JsRule(unittest.TestCase):
     def test_use_cases_imports_api_is_ok(self):
         # Catches: the JS use-cases -> api flow (its port) blocked.
         self.assertIsNone(problem(JS_USE_CASES, "../api/client", JS_API))
+
+    def test_js_io_modules_are_a_problem_in_model_and_use_cases(self):
+        # Catches (fix-1 ruling): JS fs / node:child_process checked against the Python list.
+        self.assertEqual(problem(JS_MODEL, "fs"), "model imports fs (I/O)")
+        self.assertEqual(problem(JS_MODEL, "node:fs"), "model imports node:fs (I/O)")
+        self.assertEqual(problem(JS_USE_CASES, "child_process"), "use-cases imports child_process (I/O)")
+        self.assertEqual(problem(JS_USE_CASES, "node:child_process"), "use-cases imports node:child_process (I/O)")
+        self.assertEqual(problem(JS_USE_CASES, "https"), "use-cases imports https (I/O)")
+        self.assertIsNone(problem(JS_MODEL, "lodash"))
 
     def test_model_imports_anything_internal_is_checked(self):
         # Catches: JS model (domain equivalent) importing components/api unflagged.

@@ -6,6 +6,8 @@ IO_MODULES = frozenset({
     "threading", "asyncio", "multiprocessing", "os", "requests", "webbrowser",
 })
 
+JS_IO_MODULES = frozenset({"fs", "child_process", "http", "https", "net", "os"})
+
 PY_RULES = {
     # layer -> layers it must not import (own feature; cross-feature use_cases/adapters
     # are caught by the cross-feature rule below)
@@ -36,6 +38,13 @@ def _is_io(module: str) -> bool:
     return _top(module) in IO_MODULES
 
 
+def _is_js_io(module: str) -> bool:
+    # JS: any node:* builtin, or a bare I/O builtin module (fs.promises -> "fs").
+    if module.startswith("node:"):
+        return True
+    return _top(module) in JS_IO_MODULES
+
+
 def _same_feature(src: Place, dst: Place) -> bool:
     if src.feature is None or dst.feature is None:
         return src.feature is dst.feature
@@ -46,12 +55,11 @@ def problem(src: Place, module: str, dst: Place | None = None) -> str | None:
     """None when the import is allowed, else the problem text."""
     if src.layer == "entry":
         return None
-    layer = src.layer or ""
 
     # I/O in domain / use_cases (Python) and model / use-cases (JS domain equivalents)
     if src.layer in ("domain", "use_cases") and dst is None and _is_io(module):
         return f"{src.layer} imports {module} (I/O)"
-    if src.layer in ("model", "use-cases") and dst is None and _is_io(module):
+    if src.layer in ("model", "use-cases") and dst is None and _is_js_io(module):
         return f"{src.layer} imports {module} (I/O)"
 
     if dst is None:
@@ -64,13 +72,9 @@ def problem(src: Place, module: str, dst: Place | None = None) -> str | None:
 
     # Layer rules (same feature, or either side shared/entry).
     rules = JS_RULES if src.layer in ("model", "use-cases", "api", "components") else PY_RULES
-    banned = rules.get(src.layer, ()) if rules is PY_RULES else JS_RULES.get(src.layer, ())
-    # Shared code (`or shared`, spec rule 2) is importable by a feature's use_cases,
-    # but domain stays pure: it may only take shared/domain.
-    if dst.feature is None and src.feature is not None and src.layer in ("use_cases", "use-cases"):
-        banned = tuple(b for b in banned if b != "adapters")
+    banned = rules.get(src.layer, ())
     if dst.layer in banned:
-        return f"{layer} imports {dst.layer}" if layer else f"imports {dst.layer}"
+        return f"{src.layer} imports {dst.layer}"
 
     # domain/use_cases reaching an entry or another layer's file via a path-like module
     # (JS adapters use resolved paths already as dst; covered above).

@@ -1,7 +1,7 @@
 """Section dividers: comment lines that mark several responsibilities in one file."""
 import re
 
-_DIVIDER = re.compile(r"^\s*(#|//)\s*[-=*]{3,}.*\w|^\s*#region\b")
+_DIVIDER = re.compile(r"^\s*(#|//)\s*([-=*])\2{2,}.*\w|^\s*#region\b")
 
 
 def lines(text: str) -> list[int]:

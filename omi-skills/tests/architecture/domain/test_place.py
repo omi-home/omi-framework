@@ -121,6 +121,15 @@ class ModulePlace(unittest.TestCase):
         self.assertEqual(place.module_place("omi_squad", self.PACKAGES, "plugin"),
                          Place("omi_squad", None, None))
 
+    def test_module_naming_a_layer_package(self):
+        # Catches: `from omi_squad.quality.use_cases import gate` -> layer None, missing the rule.
+        self.assertEqual(place.module_place("omi_squad.quality.use_cases", self.PACKAGES, "plugin"),
+                         Place("omi_squad", "quality", "use_cases"))
+        self.assertEqual(place.module_place("omi_squad.shared.adapters", self.PACKAGES, "plugin"),
+                         Place("omi_squad", None, "adapters"))
+        self.assertEqual(place.module_place("omi_squad.pipeline.domain", self.PACKAGES, "plugin"),
+                         Place("omi_squad", "pipeline", "domain"))
+
     def test_python_stack_module(self):
         # Catches: src/<pkg>/features/... modules unresolved under stack python.
         self.assertEqual(

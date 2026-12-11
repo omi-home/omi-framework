@@ -6,6 +6,8 @@ import helpers  # noqa: F401
 from omi_check.architecture.domain import mirror
 
 PACKAGES = {"omi_squad": "omi-squad/scripts/omi_squad"}
+# A repo-wide map (review finding): the plugin's own package must win, not the first entry.
+MULTI = {"omi_board": "omi-board/scripts/omi_board", "omi_squad": "omi-squad/scripts/omi_squad"}
 
 
 class ExpectedSource(unittest.TestCase):
@@ -39,11 +41,28 @@ class ExpectedSource(unittest.TestCase):
         # Catches: test_skills.py (tests the skills/ documents) forced to mirror a module.
         self.assertIsNone(mirror.expected_source("omi-squad/tests/test_skills.py", "plugin", PACKAGES))
 
+    def test_picks_package_of_the_tests_own_plugin(self):
+        # Catches (review L26-32): a repo-wide map giving omi-squad tests the omi_board base.
+        self.assertEqual(
+            mirror.expected_source("omi-squad/tests/pipeline/use_cases/test_gate.py", "plugin", MULTI),
+            "omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py")
+        self.assertEqual(
+            mirror.expected_source("omi-board/tests/web/items/model/item.test.mjs", "plugin", MULTI),
+            "omi-board/scripts/omi_board/web/items/model/item.js")
+
     def test_python_stack(self):
         # Catches: python src/<pkg>/features/... mirror not resolved.
         self.assertEqual(
-            mirror.expected_source("tests/orders/use_cases/test_place.py", "python"),
+            mirror.expected_source("tests/orders/use_cases/test_place.py", "python", {"app": "src/app"}),
             "src/app/features/orders/use_cases/place.py")
+
+    def test_python_shared_and_entry(self):
+        # Catches (review L58-66): tests/shared/... forced under features/, entry likewise.
+        pkgs = {"app": "src/app"}
+        self.assertEqual(mirror.expected_source("tests/shared/adapters/test_db.py", "python", pkgs),
+                         "src/app/shared/adapters/db.py")
+        self.assertEqual(mirror.expected_source("tests/entry/test_cli.py", "python", pkgs),
+                         "src/app/entry/cli.py")
 
 
 class ExpectedTest(unittest.TestCase):
@@ -67,20 +86,22 @@ class ExpectedTest(unittest.TestCase):
 
     def test_python_stack(self):
         # Catches: python sources not mapped to tests/<feature>/<layer>/test_x.py.
-        self.assertEqual(mirror.expected_test("src/app/features/orders/domain/order.py", "python"),
+        pkgs = {"app": "src/app"}
+        self.assertEqual(mirror.expected_test("src/app/features/orders/domain/order.py", "python", pkgs),
                          "tests/orders/domain/test_order.py")
+        self.assertEqual(mirror.expected_test("src/app/shared/adapters/db.py", "python", pkgs),
+                         "tests/shared/adapters/test_db.py")
+        self.assertEqual(mirror.expected_test("src/app/entry/cli.py", "python", pkgs),
+                         "tests/entry/test_cli.py")
 
     def test_js_round_trip(self):
-        # Catches: JS item.test.mjs <-> item.js mirror in either direction.
-        src = "web/items/model/item.js"
-        test = "tests/web/items/model/item.test.mjs"
-        self.assertEqual(mirror.expected_source(test, "plugin"), src)
-        self.assertEqual(mirror.expected_test(src, "plugin"), test)
-
-    def test_no_packages_map_still_works_for_plugin(self):
-        # Catches: the two-argument form (plan Interface) breaking with no package map.
-        self.assertEqual(mirror.expected_source("omi-squad/tests/pipeline/use_cases/test_gate.py", "plugin"),
-                         "omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py")
+        # Catches (fix-1 ruling): JS mirror keeps plugin+package prefix like Python does.
+        pkgs = {"omi_board": "omi-board/scripts/omi_board"}
+        src = "omi-board/scripts/omi_board/web/items/model/item.js"
+        test = "omi-board/tests/web/items/model/item.test.mjs"
+        self.assertEqual(mirror.expected_source(test, "plugin", pkgs), src)
+        self.assertEqual(mirror.expected_test(src, "plugin", pkgs), test)
+        self.assertEqual(mirror.expected_source(mirror.expected_test(src, "plugin", pkgs), "plugin", pkgs), src)
 
 
 if __name__ == "__main__":

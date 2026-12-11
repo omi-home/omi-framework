@@ -29,6 +29,10 @@ class DividerLines(unittest.TestCase):
         self.assertEqual(divider.lines("# -"), [])
         self.assertEqual(divider.lines("x = 1  # ---"), [])
 
+    def test_encoding_cookie_is_not_a_divider(self):
+        # Catches (fix-1 ruling): "# -*- coding: utf-8 -*-" flagged by [-=*]{3,}.
+        self.assertEqual(divider.lines("# -*- coding: utf-8 -*-"), [])
+
     def test_dashes_inside_a_string_are_not_a_divider(self):
         # Catches: a "---" inside a string literal flagged as a comment divider.
         self.assertEqual(divider.lines('x = "---"'), [])

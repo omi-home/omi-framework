@@ -19,7 +19,11 @@ def _layer_of(rest: list[str]) -> str | None:
         return None
     first = rest[0]
     if first.endswith(".py"):
-        return "ports" if first == "ports.py" else None
+        # A module naming a layer package (`...quality.use_cases`) files as <layer>.py here.
+        stem = first[:-3]
+        if stem == "ports" or stem in PY_LAYERS:
+            return stem
+        return None
     if first.endswith((".js", ".mjs")) and len(rest) == 1:
         return None
     if first in PY_LAYERS or first in JS_LAYERS:
@@ -45,9 +49,7 @@ def _from_feature(pkg: str, rest: list[str]) -> Place | None:
         stem = head[:-3] if head.endswith(".py") else head
         return Place(pkg, stem, None)
     # <pkg>/<feature>/<layer>/... or <pkg>/<feature>/ports.py|helpers.py
-    if "/" not in head and not head.endswith((".py", ".js", ".mjs")):
-        return Place(pkg, head, _layer_of(tail))
-    return None
+    return Place(pkg, head, _layer_of(tail))
 
 
 def _web_place(pkg: str, rest: list[str]) -> Place | None:
@@ -87,10 +89,6 @@ def place_of(rel: str, stack: str) -> Place | None:
         return _from_feature(pkg, rest)
     if len(parts) >= 3 and parts[0] == "scripts" and not parts[1].endswith(".py"):
         return _from_feature(parts[1], parts[2:])
-    # A bare <pkg>/<feature-or-layer>/... path (app == folder of the plugin repo root):
-    # only when the rest clearly sits under a package folder.
-    if len(parts) >= 2 and parts[0] == "web":
-        return None
     return None
 
 
@@ -114,9 +112,4 @@ def module_place(module: str, packages: dict[str, str], stack: str) -> Place | N
         # folder ends with .../scripts/<pkg>; place_of wants that tail.
         prefix = folder_parts[-2:] if len(folder_parts) >= 2 else folder_parts
     rel = "/".join(prefix + parts[1:]) + ".py" if len(parts) > 1 else "/".join(prefix) + "/__init__.py"
-    if stack == "python":
-        # place_of for python expects src/<pkg>/...; rebuild the full tail.
-        if len(parts) > 1 and parts[1] == "features":
-            tail = parts[1:]
-            rel = "/".join(prefix + tail) + ".py"
     return place_of(rel, stack)
