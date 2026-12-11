@@ -8,7 +8,7 @@ from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import enable_quality_control, git, make_repo, run_cli, write_acceptance
-from omi_squad import docker, quality
+from omi_squad import docker, quality, runs
 from omi_squad.config import InfraError, SquadError
 from omi_squad.quality import criteria_for, features_since, write_criteria
 
@@ -397,6 +397,18 @@ class QualityControlRun(unittest.TestCase):
         self.assertTrue(all(not r["accepted"] for r in rows))
         with self.assertRaises(SquadError):
             quality.require_accepted(self.sq, "sandbox/api", self.sha)
+
+    def test_agent_raising_still_removes_group_and_propagates(self):
+        # Catches: remove_group() moved out of the finally leaving the chore's group behind when
+        # the run raises (e.g. the browser image build fails); _finish then _cleanups the chore
+        # and deletes criteria.md/acceptance.md.
+        with mock.patch.object(runs, "agent_run", side_effect=InfraError("docker run: boom")), \
+                mock.patch.object(docker, "remove_group") as remove:
+            with self.assertRaises(InfraError) as ctx:
+                quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(str(ctx.exception), "docker run: boom")
+        self.assertEqual([(c.args[0], c.args[1]) for c in remove.call_args_list],
+                         [(self.sq, self.qc_item()["key"])])
 
     def test_no_features_passes_without_agent(self):
         # F5: no finished feature since the last tag -> passed, empty report with the sha, no agent run.

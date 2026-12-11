@@ -359,6 +359,9 @@ def run(sq, board, repo: str) -> "object":
         outcome = runs.agent_run(
             sq, board, key, kind="rev", role=ROLE, level="high", finish=False, extra=("browser",),
             fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or runs.collect(sq, board, key)
+    except BaseException:
+        remove_group()   # hold no group even when the run raises, so _finish never _cleanups this chore
+        raise
     finally:
         board.move_stage(key, "done")
     if outcome.kind != "ok":
