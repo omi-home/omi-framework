@@ -9,7 +9,7 @@ from unittest import mock
 from helpers import PLUGIN, make_root
 from omi_squad import board as board_mod
 from omi_squad.board import Board
-from omi_squad.config import ConfigError, InfraError, SquadError
+from omi_squad.shared.domain.errors import ConfigError, InfraError, SquadError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"

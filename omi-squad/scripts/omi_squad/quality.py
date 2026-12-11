@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 from . import docker, hub, release, runs
-from .config import InfraError, SquadError
+from .shared.domain.errors import InfraError, SquadError
 from .packet import plan_sections, runs_dir
 
 # Stop is pipeline.Stop; imported lazily in run() to avoid a cycle (pipeline imports release imports quality).

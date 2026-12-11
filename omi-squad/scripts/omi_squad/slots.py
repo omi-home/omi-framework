@@ -7,7 +7,7 @@ import os
 import time
 
 from .board import Board
-from .config import Squad
+from .shared.domain.squad import Squad
 
 ACTIVE_STAGES = ("running", "fixing", "review", "gate", "merging", "waiting")   # waiting: its session is kept
 POLL_SECONDS = 5

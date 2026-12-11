@@ -14,7 +14,9 @@ from collections.abc import Collection
 from pathlib import Path
 
 from harness import ADAPTERS, adapter
-from .config import PLUGIN_DIR, ConfigError, InfraError, Squad, locate_plugin
+from .shared.adapters.settings_file import PLUGIN_DIR, locate_plugin
+from .shared.domain.errors import ConfigError, InfraError
+from .shared.domain.squad import Squad
 
 DOCKER_DIR = PLUGIN_DIR / "docker"
 JOBS_DIR = PLUGIN_DIR / "scripts" / "jobs"

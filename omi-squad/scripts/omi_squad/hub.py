@@ -8,7 +8,9 @@ from pathlib import Path
 
 from . import docker
 from .board import Board
-from .config import Squad, SquadError, locate_plugin, repo_of
+from .shared.adapters.settings_file import locate_plugin, repo_of
+from .shared.domain.errors import SquadError
+from .shared.domain.squad import Squad
 
 TASK_KINDS = ("task", "bug", "chore")   # the kinds that run as tasks; any other item (epic, feature, nfr, change) keeps its group
 

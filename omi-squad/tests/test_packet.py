@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from helpers import PLUGIN, make_root
 from omi_squad import packet
 from omi_squad.board import Board
-from omi_squad.config import SquadError
+from omi_squad.shared.domain.errors import SquadError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"

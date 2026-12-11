@@ -15,7 +15,9 @@ from pathlib import Path
 
 from . import docker, hub, runs
 from .board import Board
-from .config import InfraError, Squad, SquadError, repo_of, verify_entries
+from .shared.adapters.settings_file import repo_of
+from .shared.domain.errors import InfraError, SquadError
+from .shared.domain.squad import Squad, verify_entries
 
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 TYPE = re.compile(r"^(\w+)(\([^)]*\))?(!)?:\s*(.*)$")

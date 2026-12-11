@@ -9,7 +9,7 @@ from fake_squad import FakeSquad, add_account, result_json
 from test_harness import STREAM_LIMIT
 from helpers import git, run_cli
 from omi_squad import docker, hub, pipeline, release, runs
-from omi_squad.config import InfraError
+from omi_squad.shared.domain.errors import InfraError
 
 HUB_LOG = ("log", "--format=%s", "develop")
 

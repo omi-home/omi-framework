@@ -14,7 +14,9 @@ from dataclasses import dataclass
 import harness
 from . import docker, hub, packet, release, runs, slots
 from .board import Board
-from .config import InfraError, Squad, SquadError, covers, repo_of, verify_entries
+from .shared.adapters.settings_file import repo_of
+from .shared.domain.errors import InfraError, SquadError
+from .shared.domain.squad import Squad, covers, verify_entries
 from .hub import TASK_KINDS
 
 POLL_SECONDS = 10

@@ -7,7 +7,8 @@ import shutil
 from pathlib import Path, PurePosixPath
 
 from .board import Board
-from .config import PLUGIN_DIR, SquadError
+from .shared.adapters.settings_file import PLUGIN_DIR
+from .shared.domain.errors import SquadError
 
 SECTIONS = ("Global Constraints", "Review Focus")
 REPORT_TEMPLATE = PLUGIN_DIR / "templates" / "report.md"

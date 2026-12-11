@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 from helpers import PLUGIN, make_root
-from omi_squad import config, slots
+from omi_squad import slots
+from omi_squad.shared.adapters import settings_file
 from omi_squad.board import Board
 
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
@@ -16,7 +17,7 @@ class Slots(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1})
-        self.sq = config.load(self.root)
+        self.sq = settings_file.load(self.root)
         self.board = Board(self.root, SCRIPT)
 
     def tearDown(self):

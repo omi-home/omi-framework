@@ -6,7 +6,8 @@ import sys
 import time
 from pathlib import Path
 
-from .config import ConfigError, InfraError, SquadError, locate_plugin
+from .shared.adapters.settings_file import locate_plugin
+from .shared.domain.errors import ConfigError, InfraError, SquadError
 
 BUSY_RETRIES = 3
 BUSY_WAIT_SECONDS = 2
@@ -68,7 +69,9 @@ class Board:
             raise SquadError(f"{label} changed since approval: omi_board.py doc diff {path}, then doc approve {path}")
 
     def files_check(self, plan_rel: str, repo: str) -> list[dict]:
-        """The plan's tasks' tests missing from their Files, in repo: [{"task", "test", "module", "line"}]."""
+        """Findings of `files-check`: [{"task", "test", "module", "line"}] for a test missing from its task's
+        Files, and Run-step findings {"task", "step", "folder"} (the step runs a whole tests folder) or
+        {"task", "step", "serial"} (the step runs test files serially)."""
         return self.call("files-check", plan_rel, "--repo", repo)["missing"]
 
     def tasks_of_plan(self, plan_rel: str) -> list[dict]:

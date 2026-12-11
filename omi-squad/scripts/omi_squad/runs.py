@@ -15,7 +15,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import harness
 from . import docker, packet, slots
 from .board import Board
-from .config import PLUGIN_DIR, InfraError, Squad, SquadError
+from .shared.adapters.settings_file import PLUGIN_DIR
+from .shared.domain.errors import InfraError, SquadError
+from .shared.domain.squad import Squad
 from .hub import hub_path
 
 STATUSES = ("DONE", "BLOCKED", "NEEDS_DECISION")

@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root
-from omi_squad import config, docker, hub
+from omi_squad import docker, hub
+from omi_squad.shared.adapters import settings_file
 from omi_squad.board import Board
 
 REAL_STOP_ALL = docker.stop_all   # the real one runs on the fake host
@@ -164,7 +165,7 @@ class FakeSquad:
         add_account(self.root, "A", "tok-A", "--kind", "subscription")   # every run picks an account
         for name, value in (squad or {}).items():   # squad settings live on the board: {"maxAttempts": 2}
             self.board.call("squad-config", "set", re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower(), value)
-        self.sq = config.load(self.root)
+        self.sq = settings_file.load(self.root)
         self.calls = []          # (slot, argv) of every exec_, container paths
         self.ups, self.stop_alls, self.stop_keeps = [], [], []
         self.docker = FakeHost()

@@ -12,8 +12,9 @@ from test_harness import STREAM_LIMIT
 from helpers import git
 import harness
 from harness import claudecode
-from omi_squad import config, docker, pipeline, runs
-from omi_squad.config import InfraError, SquadError
+from omi_squad import docker, pipeline, runs
+from omi_squad.shared.adapters import settings_file
+from omi_squad.shared.domain.errors import InfraError, SquadError
 from omi_squad.docker import exec_ as REAL_EXEC   # captured before FakeSquad patches docker.exec_
 from omi_squad.docker import run as REAL_RUN     # likewise: FakeSquad replaces docker.run per test
 
@@ -375,7 +376,7 @@ class Runs(unittest.TestCase):
         self.board.call("squad-config", "account", "models", "ds", "--add", "deepseek-chat", "--fast", "deepseek-chat")
         self.board.call("squad-config", "profile", "add", "engineer-ds", "--role", "engineer", "--model",
                         "deepseek-chat", "--effort", "medium", "--account", "ds")
-        self.sq = config.load(self.sq.root)
+        self.sq = settings_file.load(self.sq.root)
         runs.dispatch(self.sq, self.board, "OMI-2", "engineer-ds", None, None)
         env = self.harness_env()
         self.assertEqual(env["ANTHROPIC_BASE_URL"], "https://api.deepseek.com/anthropic")
@@ -454,7 +455,7 @@ class Runs(unittest.TestCase):
         self.board.call("squad-config", "account", "models", "gw", "--add", "m1")
         self.board.call("squad-config", "profile", "add", "engineer-oc", "--role", "engineer", "--model", "m1",
                         "--effort", "medium", "--account", "gw", "--harness", "opencode")
-        self.sq = config.load(self.sq.root)
+        self.sq = settings_file.load(self.sq.root)
         written = []
         with mock.patch.object(docker, "write_file", lambda sq, name, path, text: written.append(path)):
             outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer-oc", None, None)
@@ -483,7 +484,7 @@ class Runs(unittest.TestCase):
             self.board.call("squad-config", "profile", "remove", "engineer-x")
             self.board.call("squad-config", "profile", "add", "engineer-x", "--role", "engineer", "--model", "m1",
                             "--effort", "medium", "--account", "gw", "--harness", "opencode")
-            self.sq = config.load(self.sq.root)
+            self.sq = settings_file.load(self.sq.root)
             self.assertEqual(runs.dispatch(self.sq, self.board, "OMI-2", "engineer-x", None, None).kind, "ok")
         self.assertEqual(len(names), 2)
         self.assertNotEqual(names[0], names[1])
@@ -637,7 +638,7 @@ class Levels(unittest.TestCase):
             self.board.call("squad-config", "profile", "remove", "engineer-low")
         self.board.call("squad-config", "profile", "add", name, "--role", role, "--model", model, "--effort", "low",
                         "--level", level, *(["--account", account] if account else []))
-        self.sq = config.load(self.sq.root)
+        self.sq = settings_file.load(self.sq.root)
 
     def rows(self):
         return [(r["profile"], r["account"]) for r in self.board.call("agent-run", "list", "OMI-2")["runs"]]
@@ -822,7 +823,7 @@ class UsageLimit(unittest.TestCase):
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.board.call("squad-config", "profile", "add", "engineer-a", "--role", "engineer", "--model", "sonnet",
                         "--effort", "medium", "--account", "A")
-        self.sq = config.load(self.sq.root)
+        self.sq = settings_file.load(self.sq.root)
         self.limited_on("tok-A")
         outcome = runs.dispatch(self.sq, self.board, "OMI-2", "engineer-a", None, None)
         self.assertEqual(outcome.kind, "quota")

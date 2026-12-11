@@ -9,8 +9,9 @@ from unittest import mock
 from helpers import PLUGIN, make_root  # first: puts scripts/ on sys.path
 import harness
 from harness import claudecode
-from omi_squad import config, docker, runs
-from omi_squad.config import ConfigError, InfraError
+from omi_squad import docker, runs
+from omi_squad.shared.adapters import settings_file
+from omi_squad.shared.domain.errors import ConfigError, InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
 LAYER = "RUN echo other-harness-layer"
@@ -52,7 +53,7 @@ class Docker(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.root = make_root(self.tmp / "ws", {"version": 1, "skills": {
             "apps": [{"path": "sandbox/api", "stack": "go", "database": "postgres"}]}})
-        self.sq = config.load(self.root)
+        self.sq = settings_file.load(self.root)
         env = {"CLAUDE_CODE_OAUTH_TOKEN": "sekret", "OMI_SKILLS_DIR": str(SKILLS)}
         self._env = mock.patch.dict(os.environ, env)
         self._env.start()
@@ -421,7 +422,7 @@ class TaskContainers(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1, "skills": {
             "apps": [{"path": "sandbox/api", "stack": "go"}]}})
-        self.sq = config.load(self.root)
+        self.sq = settings_file.load(self.root)
         self._env = mock.patch.dict(os.environ, {"OMI_SKILLS_DIR": str(SKILLS)})
         self._env.start()
         self.image = docker.image_name(self.sq, *docker.versions(self.sq))
@@ -452,7 +453,7 @@ class TaskContainers(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         other_root = make_root(Path(tmp.name) / "ws", {"version": 1, "skills": {
             "apps": [{"path": "sandbox/api", "stack": "go", "database": "postgres"}]}})
-        other = config.load(other_root)
+        other = settings_file.load(other_root)
         self.assertNotEqual(self.sq.label, other.label)
         names = []
         for sq in (self.sq, other):

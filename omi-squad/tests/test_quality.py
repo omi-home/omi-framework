@@ -9,7 +9,7 @@ from unittest import mock
 from fake_squad import FakeSquad
 from helpers import enable_quality_control, git, make_repo, run_cli, write_acceptance
 from omi_squad import docker, hub, quality, runs
-from omi_squad.config import InfraError, SquadError
+from omi_squad.shared.domain.errors import InfraError, SquadError
 from omi_squad.quality import criteria_for, features_since, write_criteria
 
 

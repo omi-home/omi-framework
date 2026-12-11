@@ -9,7 +9,7 @@ from unittest import mock
 from fake_squad import FakeSquad
 from helpers import PLUGIN, make_root, run_cli
 from omi_squad import docker, workspace
-from omi_squad.config import InfraError
+from omi_squad.shared.domain.errors import InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
 

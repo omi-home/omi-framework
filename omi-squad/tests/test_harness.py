@@ -6,7 +6,7 @@ from pathlib import Path
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
 import harness
 from harness import claudecode
-from omi_squad.config import ConfigError
+from omi_squad.shared.domain.errors import ConfigError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 # stream-json captures (shape observed 2026-12-07): init, rate_limit_event, ..., result.

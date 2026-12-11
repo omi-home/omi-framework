@@ -7,7 +7,9 @@ from pathlib import Path
 
 from . import docker, runs
 from .board import Board
-from .config import PLUGIN_DIR, InfraError, Squad, locate_plugin
+from .shared.adapters.settings_file import PLUGIN_DIR, locate_plugin
+from .shared.domain.errors import InfraError
+from .shared.domain.squad import Squad
 from .hub import hub_path
 from .pipeline import TASK_KINDS
 

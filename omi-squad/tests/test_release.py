@@ -7,9 +7,10 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root, run_cli, write_acceptance
-from omi_squad import config, docker, hub, quality, release
+from omi_squad import docker, hub, quality, release
+from omi_squad.shared.adapters import settings_file
 from omi_squad.board import Board
-from omi_squad.config import SquadError
+from omi_squad.shared.domain.errors import SquadError
 
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 SETTING = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go", "verify": ["go test ./..."]}]}}
@@ -49,7 +50,7 @@ class Release(unittest.TestCase):
         git(self.host, "push", "-q", "origin", "main", "develop")
         (self.host / "b.go").write_text("package a\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: b")
-        self.sq = config.load(self.root)
+        self.sq = settings_file.load(self.root)
         hub_dir = hub.hub_path(self.root, "sandbox/api")
         hub_dir.parent.mkdir(parents=True)
         subprocess.run(["git", "clone", "-q", "--bare", str(self.host), str(hub_dir)], check=True)
@@ -302,7 +303,7 @@ class PluginRelease(unittest.TestCase):
         for path, subject in (("b/x.py", "feat(b): x"), ("c/y.py", "fix(c): y")):
             (self.host / path).write_text("x\n", encoding="utf-8")
             git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", subject)
-        self.sq = config.load(self.root)
+        self.sq = settings_file.load(self.root)
         hub_dir = hub.hub_path(self.root, "fw")
         hub_dir.parent.mkdir(parents=True)
         subprocess.run(["git", "clone", "-q", "--bare", str(self.host), str(hub_dir)], check=True)

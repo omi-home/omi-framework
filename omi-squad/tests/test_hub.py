@@ -9,9 +9,10 @@ from unittest import mock
 
 from fake_squad import add_account
 from helpers import PLUGIN, git, make_repo, make_root, run_cli
-from omi_squad import config, docker, hub
+from omi_squad import docker, hub
+from omi_squad.shared.adapters import settings_file
 from omi_squad.board import Board
-from omi_squad.config import SquadError
+from omi_squad.shared.domain.errors import InfraError, SquadError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
@@ -23,7 +24,7 @@ class Hub(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(Path(self._tmp.name) / "ws", SETTING)
         self.host = make_repo(self.root / "sandbox" / "api", {"a.go": "package a\n", "shared.go": "package a\n"})
-        self.sq = config.load(self.root)
+        self.sq = settings_file.load(self.root)
         self.board = Board(self.root, SCRIPT)
         (self.root / "docs" / "plans").mkdir(parents=True)
         shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
@@ -191,8 +192,8 @@ class Hub(unittest.TestCase):
 
     def test_init_needs_docker(self):
         self._daemon.stop()
-        with mock.patch.object(docker, "run", side_effect=config.InfraError(docker.DAEMON_DOWN)):
-            with self.assertRaises(config.InfraError):
+        with mock.patch.object(docker, "run", side_effect=InfraError(docker.DAEMON_DOWN)):
+            with self.assertRaises(InfraError):
                 hub.init(self.sq, self.board, "docs/plans/p.md")
         self._daemon.start()
 
@@ -298,7 +299,7 @@ class InitFilesCheck(unittest.TestCase):
             "omi-board/scripts/omi_board/items.py": "def effective_level():\n    return 1\n",
             "omi-board/tests/test_x.py": "from omi_board import items\n",
         })
-        self.sq = config.load(self.root)
+        self.sq = settings_file.load(self.root)
         self.board = Board(self.root, SCRIPT)
         (self.root / "docs" / "plans").mkdir(parents=True)
         self.plan = self.root / "docs" / "plans" / "p.md"
