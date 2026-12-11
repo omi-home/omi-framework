@@ -431,23 +431,24 @@ class LowRisk(PipelineBase):
     def test_requeued_row_whose_owner_is_alive_does_not_park(self):
         # Catches: a requeued key parked (and reported to main) while the run that owns it is
         # still alive in `_merge` and will handle its own conflict: main's `fix` would resume
-        # the same engineer session the owner resumes.
+        # the same engineer session the owner resumes. The fake merge_one releases the owner
+        # lock before returning, as a live owner's `_merge` does once it reads merge_result;
+        # the owner-liveness probe must happen before merge_one runs, while no merge_result
+        # is set yet and the owner still holds its lock.
         self._queued_at_merging("OMI-2")
         # This test process holds OMI-2's owner lock, standing in for the live owner run in `_merge`.
-        handle, taken = pipeline._merge_lock(self.sq, "owner-OMI-2")
+        handle, taken = pipeline._os_lock(self.sq, "owner-OMI-2")
         self.assertTrue(taken)
 
         def conflict(sq, board, key):
             board.move_stage(key, "merging")
             board.queue("done", key)
             pipeline._set_result(sq, key, "conflict", "rebase conflicts")
+            pipeline._os_unlock(handle)   # the owner sees the result and releases its lock
             return pipeline.Stop(key, "conflict", "rebase conflicts")
 
-        try:
-            with mock.patch.object(pipeline, "merge_one", conflict):
-                stops = pipeline.drain_queue(self.sq, self.board)
-        finally:
-            pipeline._merge_unlock(handle)
+        with mock.patch.object(pipeline, "merge_one", conflict):
+            stops = pipeline.drain_queue(self.sq, self.board)
         self.assertEqual(self.kinds(stops), [])
         self.assertEqual(self.board.show("OMI-2")["stage"], "merging")   # untouched: the owner handles it
         state = runs.load_state(self.sq.root, "OMI-2")
