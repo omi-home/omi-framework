@@ -1391,7 +1391,7 @@ class Parallel(PipelineBase):
     def test_cli_merge_brings_slots_up_first(self):
         # Catches: `merge` failing after a run stopped the slots (OMI-17).
         seen = []
-        with mock.patch.object(pipeline, "drain_queue", lambda sq, board: seen.append(len(self.fake.ups)) or []):
+        with mock.patch.object(pipeline, "drain_queue", lambda sq, board, **kw: seen.append(len(self.fake.ups)) or []):
             code, out, err = run_cli(self.sq.root, "merge")
         self.assertEqual((code, seen), (0, [1]), err)
         # Catches: `merge` leaving the slots running when no task is active any more.
@@ -1624,6 +1624,17 @@ class TaskGroups(PipelineBase):
         result = pipeline._finish(self.sq, self.board, [])
         self.assertNotIn("OMI-3", [s.key for s in result])
         self.assertEqual(self.board.queue("list"), [])   # the drain still merged it for the other run
+
+    def test_merge_reports_a_run_owned_key_left_queued_by_a_killed_run(self):
+        # Catches: `merge` (the recovery command) merging a run-owned key a killed run left queued but
+        # reporting nothing for it, because no live run will ever read its merge_result.
+        self._parked_a_and_b()
+        self.board.move_stage("OMI-3", "merging")   # its run queued it, then died before merging
+        self.board.queue("add", "OMI-3")
+        stops = pipeline.merge_queued(self.sq, self.board)
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+        self.assertEqual(self.board.queue("list"), [])
 
     def test_blocked_task_keeps_group(self):
         # Catches: a stopped task losing its containers or its uncommitted work when the run ends.

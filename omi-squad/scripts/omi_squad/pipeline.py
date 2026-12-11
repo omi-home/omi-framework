@@ -361,12 +361,13 @@ def _merge_unlock(handle) -> None:
         handle.close()
 
 
-def drain_queue(sq: Squad, board: Board) -> list[Stop]:
+def drain_queue(sq: Squad, board: Board, all_merged: bool = False) -> list[Stop]:
     """Merge every queued key. No pipeline waits on a key main queued from `waiting`: whoever drains it, its
     non-merged stop (conflict or failed re-gate included, under its own kind, so the next `fix` counts as an
     attempt) parks it again. Every other key belongs to a `run` that reads its result from state.json.
-    Returns only the stops of hand-queued keys and of the dead-drainer rows requeued below: `_finish` is
-    the only caller that uses them, and a run must not report a merge another live run owns.
+    Returns the stops of hand-queued keys and of the dead-drainer rows requeued below; with `all_merged`
+    (the `merge` recovery, whose caller has no pipeline behind it) also every `merged` stop, so `merge`
+    reports every key it merges, including one a killed run left queued.
 
     Holds `.omi/squad/merge.lock` (an OS lock the OS frees when this process dies) for the whole drain, so
     two live drainers never merge at once: the second returns `[]`, as when `queue next` returns None. With
@@ -376,8 +377,9 @@ def drain_queue(sq: Squad, board: Board) -> list[Stop]:
         return []
     try:
         stops = []
-        requeued = {r["key"] for r in board.queue("list") if r["state"] == "merging"}
-        for row in [r for r in board.queue("list") if r["state"] == "merging"]:
+        merging = [r for r in board.queue("list") if r["state"] == "merging"]
+        requeued = {r["key"] for r in merging}
+        for row in merging:
             key = row["key"]
             # A drainer killed inside merge_one also left its claimed gate slot (and gate container) behind:
             # stage merging is active, so slots._stale never frees that lock and merge_one would wait on it
@@ -407,7 +409,7 @@ def drain_queue(sq: Squad, board: Board) -> list[Stop]:
                 stop = _stop(sq, board, key, stop)
             elif stop and hand_queued:
                 _clear_hand_queued(sq, key)
-            if stop and (hand_queued or key in requeued):
+            if stop and (hand_queued or key in requeued or (all_merged and stop.kind == "merged")):
                 stops.append(stop)
         return stops
     finally:
@@ -695,21 +697,22 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
 
 
 def merge_queued(sq: Squad, board: Board) -> list[Stop]:
-    """The `merge` recovery: image ready, then `_finish` drains the queue (keeping the hand-queued stops)
-    and stops the containers if idle."""
+    """The `merge` recovery: image ready, then `_finish` drains the queue with `all_merged` (reporting every
+    key it merges) and stops the containers if idle."""
     docker.ensure_image(sq)
-    return _finish(sq, board, [])
+    return _finish(sq, board, [], all_merged=True)
 
 
-def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
+def _finish(sq: Squad, board: Board, result: list[Stop], all_merged: bool = False) -> list[Stop]:
     """A run drains the merge queue before it ends: an item main queued from `waiting` while the run was
     live merges here, its stop joining the result. Then, when nothing runs any more: clean up a task closed
     by hand at `done` or `cancelled` (its group still in Docker), sync every host repo, then stop every
     container (a waiting task's group and volumes stay, so it resumes in them; a merged one already removed
     its own)."""
     # drain_queue decides which stops are this run's to report: hand-queued keys (decided per key when it
-    # pops one, so a key queued while the drain runs is included) and dead-drainer rows it requeues.
-    result.extend(drain_queue(sq, board))
+    # pops one, so a key queued while the drain runs is included) and dead-drainer rows it requeues; the
+    # `merge` recovery passes all_merged so it reports every key it merges.
+    result.extend(drain_queue(sq, board, all_merged=all_merged))
     items = board.call("list")
     tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
