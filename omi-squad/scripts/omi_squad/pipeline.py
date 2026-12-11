@@ -693,18 +693,25 @@ def run_plan_review(sq: Squad, board: Board, plan_rel: str) -> list[Stop]:
 
 
 def merge_queued(sq: Squad, board: Board) -> list[Stop]:
-    """The `merge` recovery: image ready, drain the queue, then stop the containers if idle."""
+    """The `merge` recovery: image ready, then `_finish` drains the queue (keeping the hand-queued stops)
+    and stops the containers if idle."""
     docker.ensure_image(sq)
-    return _finish(sq, board, drain_queue(sq, board))
+    return _finish(sq, board, [])
 
 
 def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
-    """A run drains the merge queue before it ends: an item main queued while the run was live merges here,
-    its stop joining the result. Then, when nothing runs any more: clean up a task closed by hand at `done`
-    or `cancelled` (its group still in Docker), sync every host repo, then stop every container (a waiting
-    task's group and volumes stay, so it resumes in them; a merged one already removed its own)."""
-    if board.queue("list"):
-        result.extend(drain_queue(sq, board))
+    """A run drains the merge queue before it ends: an item main queued from `waiting` while the run was
+    live merges here, its stop joining the result. Then, when nothing runs any more: clean up a task closed
+    by hand at `done` or `cancelled` (its group still in Docker), sync every host repo, then stop every
+    container (a waiting task's group and volumes stay, so it resumes in them; a merged one already removed
+    its own)."""
+    rows = board.queue("list")
+    # Only a key no live run owns is reported here: parked at `waiting` (hand-queued by main), or a row left
+    # at `merging` by a dead drainer (the lock invariant `drain_queue` requeues on). A key another live run
+    # queued reports its own merge, so no stop is printed twice.
+    hand = {i["key"] for i in board.call("list") if i["stage"] == "waiting"}
+    hand |= {r["key"] for r in rows if r["state"] == "merging"}
+    result.extend(s for s in drain_queue(sq, board) if s.key in hand)
     items = board.call("list")
     tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]

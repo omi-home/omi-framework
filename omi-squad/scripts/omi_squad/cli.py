@@ -122,19 +122,26 @@ def _print_stop(stop):
     print(_stop_line(stop), flush=True)
 
 
-def _stops_out(stops, streamed=False):
-    """One line per stop (none when already streamed); exit 3 if any infrastructure stop, else 10 if main must
+def _stops_out(stops, streamed=()):
+    """One line per stop not already streamed; exit 3 if any infrastructure stop, else 10 if main must
     decide, else 0."""
     data = [{"key": s.key, "kind": s.kind, "detail": s.detail} for s in stops]
-    text = "" if streamed and stops else "\n".join(_stop_line(s) for s in stops)
+    text = "\n".join(_stop_line(s) for s in stops if s not in streamed)
     code = 3 if any(s.kind == "infra" for s in stops) else EXIT_NEEDS_MAIN if any(map(pipeline.needs_main, stops)) else 0
     return data, text if text or stops else "(nothing to run)", code
 
 
 def _run_out(args, run, *a, **kw):
-    """Run pipelines; without --json each stop line is printed (and flushed) the moment its task stops."""
+    """Run pipelines; without --json each stop line is printed (and flushed) the moment its task stops, and
+    any stop `_finish` adds afterwards (a drained hand-queued merge) is printed here."""
     streamed = not args.json
-    return _stops_out(run(*a, on_stop=_print_stop if streamed else None, **kw), streamed)
+    seen = []
+
+    def on_stop(stop):
+        seen.append(stop)
+        _print_stop(stop)
+    stops = run(*a, on_stop=on_stop if streamed else None, **kw)
+    return _stops_out(stops, streamed=seen)
 
 
 def _cmd_run(args, root):
@@ -246,11 +253,13 @@ def _cmd_gate(args, root):
     if ok and stuck:
         return _run_out(args, pipeline.run, sq, board, [args.key], start="review")
     restore()
-    synced = pipeline._finish(sq, board, [])   # like run/merge: sync and stop the containers when nothing is active
+    synced = pipeline._finish(sq, board, [])   # like run/merge: drain, sync and stop the containers when idle
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]
+    code = 3 if any(s.kind == "infra" for s in synced) else \
+        0 if ok and not any(map(pipeline.needs_main, synced)) else EXIT_NEEDS_MAIN
     return ({"key": args.key, "ok": ok, "detail": text, "stops": [vars(s) for s in synced]},
             "\n".join([f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), *lines]),
-            0 if ok and not synced else EXIT_NEEDS_MAIN)
+            code)
 
 
 def _cmd_merge(args, root):

@@ -1527,14 +1527,11 @@ class TaskGroups(PipelineBase):
         self.assertFalse((runs_dir / "sub").exists())
         self.assertFalse((runs_dir / "run-1.json").exists())
 
-    def test_run_merges_an_item_queued_while_it_ran(self):
-        # Catches: an item main queues while a run is live (`queue add` on a `waiting` item, as the squad
-        # skill says) staying at `waiting` after the run ends, until someone runs `merge` by hand. A is live
-        # (a fix round, which takes no file locks, so B's locks cannot refuse it); A stops blocked, so its own
-        # pipeline never reaches a merge: only `_finish` can merge B.
-        self._infra_at_gate("OMI-2")   # A first: a started run to resume, branch pushed, parked at waiting
-        # B parked at waiting, gated: its branch on the hub and gated_sha set, as a findings stop left it
-        # (built by hand, like `_queued_at_merging`: A and B share shared.go, so B cannot dispatch after A).
+    def _parked_a_and_b(self):
+        """OMI-2 (A) parked at the gate with a started run to resume; OMI-3 (B) parked at `waiting`, gated:
+        its branch on the hub and gated_sha set, as a findings stop left it. B is built by hand, like
+        `_queued_at_merging`: A and B share shared.go, so B cannot dispatch after A."""
+        self._infra_at_gate("OMI-2")
         self.fake.runs("OMI-3").mkdir(parents=True, exist_ok=True)
         agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         agent("ignored", ["/runs/OMI-3/task.md", "/opt/omi/engineer"], self.fake.host)
@@ -1547,6 +1544,13 @@ class TaskGroups(PipelineBase):
         runs.save_state(self.sq.root, "OMI-3", state)
         self.board.move_stage("OMI-3", "waiting")
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("still blocked\n", encoding="utf-8")
+
+    def test_run_merges_an_item_queued_while_it_ran(self):
+        # Catches: an item main queues while a run is live (`queue add` on a `waiting` item, as the squad
+        # skill says) staying at `waiting` after the run ends, until someone runs `merge` by hand. A is live
+        # (a fix round, which takes no file locks, so B's locks cannot refuse it); A stops blocked, so its own
+        # pipeline never reaches a merge: only `_finish` can merge B.
+        self._parked_a_and_b()
         blocked = self.fake.agent_writes({}, status="BLOCKED", question="no db")
 
         def agent(slot, argv, cwd):
@@ -1559,6 +1563,47 @@ class TaskGroups(PipelineBase):
         self.assertEqual(self.board.show("OMI-3")["stage"], "done")
         self.assertIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
         self.assertEqual(self.board.queue("list"), [])
+
+    def test_cli_run_prints_a_stop_drained_by_finish(self):
+        # Catches: a stop `_finish` produces (the drained hand-queued merge) never printed by the CLI,
+        # because `_run_out` suppressed the whole result once anything was streamed.
+        self._parked_a_and_b()
+        blocked = self.fake.agent_writes({}, status="BLOCKED", question="no db")
+
+        def agent(slot, argv, cwd):
+            self.board.queue("add", "OMI-3")   # main queues OMI-3 while OMI-2's run is live
+            return blocked(slot, argv, cwd)
+        self.fake.agent = agent
+        message = self.sq.root / "again.md"
+        message.write_text("still blocked\n", encoding="utf-8")
+        code, out, err = run_cli(self.sq.root, "fix", "OMI-2", str(message))
+        self.assertEqual(code, 10, err)
+        self.assertEqual(sum("OMI-2 blocked: no db" in l for l in out.splitlines()), 1, out)
+        self.assertEqual(sum("OMI-3 merged:" in l for l in out.splitlines()), 1, out)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+
+    def test_gate_clean_that_drains_a_queued_merge_exits_0(self):
+        # Catches: `gate` exiting 10 for a merged stop in the finish result, when only a stop that needs
+        # main may raise the exit code.
+        self._parked_a_and_b()
+        self.board.queue("add", "OMI-3")
+        self.board.move_status("OMI-2", "blocked")   # a clean gate that does not go on to review/merge
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 0, err + out)
+        self.assertIn("OMI-2 gate ok", out)
+        self.assertIn("OMI-3 merged:", out)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+
+    def test_finish_does_not_report_a_key_queued_by_a_live_run(self):
+        # Catches: two runs ending at once each reporting the other's queued merge (a stop printed twice).
+        # OMI-3 is queued by a live run (stage merging), not hand-queued from waiting: it belongs to that
+        # run's result, so `_finish` of this run must not include it.
+        self._parked_a_and_b()
+        self.board.move_stage("OMI-3", "merging")   # another live run owns its merge
+        self.board.queue("add", "OMI-3")
+        result = pipeline._finish(self.sq, self.board, [])
+        self.assertNotIn("OMI-3", [s.key for s in result])
+        self.assertEqual(self.board.queue("list"), [])   # the drain still merged it for the other run
 
     def test_blocked_task_keeps_group(self):
         # Catches: a stopped task losing its containers or its uncommitted work when the run ends.
