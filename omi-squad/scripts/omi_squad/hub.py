@@ -169,7 +169,7 @@ def next_tasks(sq: Squad, board: BoardClient) -> list[dict]:
 
 def sync(sq: Squad, repo: str) -> str:
     host, hub, base = sq.root / repo, hub_path(sq.root, repo), sq.base_branch
-    if Git().run(host, "status", "--porcelain", "--untracked-files=no"):
+    if Git().run(host, "status", "--porcelain", "--untracked-files=no", check=False):
         raise SquadError(f"{repo}: uncommitted changes; commit or stash them first")
     current = Git().run(host, "branch", "--show-current")
     try:

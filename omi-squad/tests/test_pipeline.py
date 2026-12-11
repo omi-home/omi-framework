@@ -78,6 +78,25 @@ class LowRisk(PipelineBase):
         self.assertFalse(any(slot == gate and argv[:3] == ["git", "-C", f"/hub/{hub.hub_path(self.sq.root, 'sandbox/api').name}"]
                              for slot, argv in self.fake.calls))
 
+    def test_merge_without_before_sha_still_merges(self):
+        # Catches (fix-1 #1): a failed hub rev-parse raising out of merge_one instead of falling back to
+        # before_sha=None (quality then uses its sha^..sha fallback, as before the Git adapter).
+        from omi_squad.shared.adapters.git import Git as RealGit
+
+        real_run, sq = RealGit.run, self.sq
+
+        def run(_git, repo, *args, check=True):
+            if args[:2] == ("rev-parse", f"refs/heads/{sq.base_branch}"):
+                return real_run(_git, "/nonexistent", *args, check=check)
+            return real_run(_git, repo, *args, check=check)
+
+        with mock.patch.object(pipeline.Git, "run", run):
+            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        result = runs.load_state(self.sq.root, "OMI-2")["merge_result"]
+        self.assertEqual(result["kind"], "merged")
+        self.assertNotIn("before_sha", result)
+
     def test_host_follows_each_merge_while_another_run_is_active(self):
         # Catches: the host's develop lagging every merge while runs overlap, because `_finish` syncs it only
         # when nothing is active (the local repo ended two merges behind the hub on 2026-12-11).

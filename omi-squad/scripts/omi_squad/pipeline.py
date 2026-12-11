@@ -305,7 +305,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
     # range, not just the tip commit). Read it on the host hub before the ff moves develop (the gate
     # container is already stopped above, so no exec_ there).
-    before_sha = Git().run(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}")
+    before_sha = Git().run(hub.hub_path(sq.root, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
     before_sha = before_sha if len(before_sha) == 40 else None
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
         ok, text, _ = gate(sq, board, key)
