@@ -104,6 +104,62 @@ class Items(unittest.TestCase):
         fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-2")]
         self.assertIn(("lock", "a.py, b.py", None, "squad"), fields)
 
+    def test_done_refused_while_squad_works_on_it(self):
+        # Catches: hand-closing a running task as done: its locks freed for `next` while _finish then
+        # cleans its containers under the live pipeline (review-plan OMI-242 finding 4).
+        run_cli(self.root, "add", "task", "T")
+        for stage in ("running", "fixing", "gate", "review", "merging"):
+            run_cli(self.root, "move", "OMI-1", "--stage", stage)
+            code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "done")
+            self.assertEqual(code, 1, stage)
+            self.assertIn(f"OMI-1: cannot set done while the squad works on it (stage {stage}); wait for it to stop", err)
+            self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+
+    def test_done_refused_while_merging_in_queue(self):
+        # Catches: hand-closing as done while a live drainer holds the queue row at merging (stage still waiting).
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        run_cli(self.root, "queue", "add", "OMI-1")
+        self.assertEqual(run_cli_json(self.root, "queue", "next")["key"], "OMI-1")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "done")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-1: cannot set done while it is merging", err)
+        self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+        self.assertEqual([(q["key"], q["state"]) for q in run_cli_json(self.root, "queue", "list")],
+                         [("OMI-1", "merging")])
+
+    def test_done_allowed_when_blocked_at_active_stage(self):
+        # Catches: closing a stopped (blocked) task as done refused as if the squad still worked on it.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "fixing")
+        run_cli(self.root, "move", "OMI-1", "--status", "blocked")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "done")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+
+    def test_done_at_waiting_removes_queued_row(self):
+        # Catches: a queued row left behind after hand-closing as done, later merged by the next drain.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        run_cli(self.root, "queue", "add", "OMI-1")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "done")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+        self.assertEqual(run_cli_json(self.root, "queue", "list"), [])
+        fields = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("queue", "queued", None), fields)
+
+    def test_stage_done_still_closes_a_merging_item(self):
+        # Catches: the hand-done guard refusing the squad's own merge path (stage merging -> done).
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "merging")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--stage", "done", "--actor", "squad")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+
     def test_cancel_with_reason_clears_stage_and_logs_reason(self):
         # Catches: a cancelled task keeping its stage (still queued/ready) or losing its reason.
         run_cli(self.root, "add", "task", "T")

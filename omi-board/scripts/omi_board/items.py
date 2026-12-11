@@ -139,14 +139,28 @@ def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) 
     item's history as a `cancelled` event. Cancelling clears the stage and is refused while an item in
     an open status depends on this one, while the squad works on it (a blocked item has stopped), or
     while it is merging; a `queued` merge-queue row is removed in the same transaction so no drainer
-    can later merge a cancelled task."""
+    can later merge a cancelled task. A `done` set by hand (without a `stage`) is refused the same way
+    while the squad works on it or it is merging, and a `queued` row is removed the same way; the
+    squad's own stage path to `done` after a merge is not guarded."""
     item = get_item(conn, key)
+    # A stage change (the squad's merge path) derives status `done`; a hand-set `done` is a status-only
+    # change. Capture it before the derivation below adds `status` to a stage-only change.
+    hand_done = fields.get("status") == "done" and fields.get("stage") is None
     if fields.get("stage") is not None and "status" not in fields:
         check_value("stage", fields["stage"], STAGES)
         if fields["stage"] in STAGE_STATUS:
             fields["status"] = STAGE_STATUS[fields["stage"]]
     if fields.get("status") == "done" and "stage" not in fields and item["stage"] is not None:
         fields["stage"] = "done"
+    if hand_done and item["status"] != "done":
+        # Hand-closing while the squad works would free its locks and queue row under a live pipeline.
+        # A blocked item has stopped (as with `cancelled`), so the guard skips it.
+        if item["stage"] in ("running", "fixing", "gate", "review", "merging") and item["status"] != "blocked":
+            raise BoardError(f"{key}: cannot set done while the squad works on it (stage {item['stage']}); "
+                             "wait for it to stop")
+        queued = conn.execute("SELECT state FROM merge_queue WHERE item_id=?", (item["id"],)).fetchone()
+        if queued is not None and queued[0] == "merging":
+            raise BoardError(f"{key}: cannot set done while it is merging")
     cancelling = fields.get("status") == "cancelled"
     if reason is not None and not cancelling:
         raise BoardError("a cancel reason needs --status cancelled")
@@ -203,6 +217,12 @@ def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) 
         shown.append("cancelled")
         # A queued row left behind would let a later drain_queue merge a cancelled task into develop;
         # a merging row was refused above, so only `queued` can remain here. Removed in this transaction.
+        if conn.execute("DELETE FROM merge_queue WHERE item_id=? AND state='queued'", (item["id"],)).rowcount:
+            log_event(conn, item["id"], actor, "queue", "queued", None)
+            shown.append("queue")
+    if hand_done and changes.get("status") == "done":
+        # Same as a cancel above: only `queued` can remain (a merging row was refused), and a later
+        # drain must never merge a task already closed by hand.
         if conn.execute("DELETE FROM merge_queue WHERE item_id=? AND state='queued'", (item["id"],)).rowcount:
             log_event(conn, item["id"], actor, "queue", "queued", None)
             shown.append("queue")
