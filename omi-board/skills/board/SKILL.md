@@ -71,8 +71,7 @@ the web Settings tab) lists them; secrets are never shown.
 
 ## Findings to fix later
 
-A finding is a review comment the user or main decided **not** to fix before merging (usually a
-`nit`, sometimes a small `risk`). A finding that must be fixed now goes back to the task instead.
+A finding is a review comment the user or main decided **not** to fix before merging. A finding that must be fixed now goes back to the task instead.
 
 1. Copy the deferred `quick` review lines, unchanged, into a file, e.g.
    `api/orders/handler.go:L42: 🔵 nit: name too short. Rename to orderCount.`
@@ -83,8 +82,8 @@ A finding is a review comment the user or main decided **not** to fix before mer
    and put the finding keys in its body.
 
 The squad picks findings for a new task by itself (`finding match`, at most 3, only on the task's
-own files). By hand: `<omi-board> finding dismiss F-7 --reason "<why>"` when the user decides a
-finding will not be fixed.
+own files, only `nit`). A `risk` finding is fixed through a plan task, or gathered into a cleanup
+task by main. By hand: `<omi-board> finding dismiss F-7 --reason "<why>"`.
 
 ## Backups
 

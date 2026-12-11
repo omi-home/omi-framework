@@ -704,7 +704,7 @@ def build_parser() -> argparse.ArgumentParser:
     for flag in ("status", "repo", "file", "item"):
         p.add_argument(f"--{flag}")
     finding_command("show", _cmd_finding_show, "show one finding").add_argument("key")
-    finding_command("match", _cmd_finding_match, "open risk/nit findings on an item's own files (max 3)").add_argument("key")
+    finding_command("match", _cmd_finding_match, "open nit findings on an item's own files (max 3)").add_argument("key")
     p = finding_command("plan", _cmd_finding_plan, "open -> planned, to be fixed by --item")
     p.add_argument("keys", nargs="+"); p.add_argument("--item", required=True)
     p = finding_command("release", _cmd_finding_release, "planned -> open, by keys or --item")

@@ -60,9 +60,8 @@ class Findings(unittest.TestCase):
         self.q_key = self.add("api/x.go", "q")
         self.other_file_key = self.add("api/z.go", "nit")
         got = [f["key"] for f in run_cli_json(self.root, "finding", "match", "OMI-3")]
-        self.assertEqual(len(got), 3)
-        self.assertEqual(got[0], self.risk_key)          # risk first
-        self.assertEqual(got[1:], nits[:2])              # then the oldest nits
+        self.assertEqual(got, nits[:3])                  # only nits, oldest first
+        self.assertNotIn(self.risk_key, got)
         self.assertNotIn(self.bug_key, got); self.assertNotIn(self.q_key, got); self.assertNotIn(self.other_file_key, got)
         run_cli(self.root, "edit", "OMI-3", "--repo", "web")      # same path, other repo: not its file
         self.assertEqual(run_cli_json(self.root, "finding", "match", "OMI-3"), [])

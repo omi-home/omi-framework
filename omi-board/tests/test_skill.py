@@ -50,6 +50,11 @@ class Skill(unittest.TestCase):
         self.assertIn("<omi-board> doc approve docs/plans/<plan>.md --repo <repo>", body)
         self.assertIn("refuses on a missing test", body)
 
+    def test_only_nit_findings_are_attached(self):
+        # Catches: a `risk` finding reaching an engineer through `finding match` instead of a plan task.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("only `nit`", body)
+
     def test_squad_config_account_commands_exist(self):
         # Catches: the skill teaching an account command the CLI renamed (probe became refresh).
         _, body = _split(SKILL.read_text(encoding="utf-8"))
