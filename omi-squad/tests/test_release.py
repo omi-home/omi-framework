@@ -362,6 +362,36 @@ class PluginRelease(unittest.TestCase):
             release.start(self.sq, self.board, "fw")
         self.assertEqual(str(ctx.exception), "fw: nothing to release")
 
+    def test_not_verified_rows_only_in_their_unit(self):
+        # Catches: every accepted CANNOT_CHECK row landing in every plugin's "Not verified" section
+        # (the shared-suffix bug), instead of only the unit whose folder the criterion's feature touched.
+        def feature_with(folder, title):
+            key = self.board.call("add", "feature", title, "--repo", "fw")["key"]
+            task = self.board.call("add", "task", title + " task", "--repo", "fw", "--parent", key)["key"]
+            self.board.call("edit", task, "--file", f"modify:{folder}/x.py")
+            self.board.move_status(key, "done")
+            self.board.move_status(task, "done")
+            return key
+
+        fb = feature_with("b", "B feature")
+        fc = feature_with("c", "C feature")
+        key = self.board.call("add", "chore", "Quality control before release of fw",
+                              "--repo", "fw", "--level", "high")["key"]
+        self.board.call("label", key, "quality-control")
+        sha = git(hub.hub_path(self.root, "fw"), "rev-parse", "develop")
+        write_acceptance(self.root, key, sha, [
+            (f"{fb}.1", "CANNOT_CHECK", "accepted: b reason", "", "", "B works"),
+            (f"{fc}.1", "CANNOT_CHECK", "accepted: c reason", "", "", "C works"),
+        ])
+        release.start(self.sq, self.board, "fw")
+        b_notes = (self.host / "b" / "CHANGELOG.md").read_text(encoding="utf-8")
+        c_notes = (self.host / "c" / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("### Not verified", b_notes)
+        self.assertIn(f"{fb}.1", b_notes)
+        self.assertNotIn(f"{fc}.1", b_notes)
+        self.assertIn(f"{fc}.1", c_notes)
+        self.assertNotIn(f"{fb}.1", c_notes)
+
     def test_base_is_plugin_json_when_ahead_of_tag(self):
         git(self.host, "tag", "-d", "b-v0.2.0"); git(self.host, "tag", "b-v0.1.2")
         git(self.host, "tag", "c-v0.0.1")

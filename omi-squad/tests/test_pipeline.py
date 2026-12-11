@@ -1376,6 +1376,19 @@ class TaskGroups(PipelineBase):
                             for c in on_home), on_home)
         self.assertLess(self.fake.docker.calls.index(on_home[0]), self.fake.docker.calls.index(rms[0]))
 
+    def test_cleanup_keeps_quality_reports(self):
+        # Catches: cleanup deleting a finished item's acceptance.md/criteria.md, so `accept`/`require_accepted`
+        # lose the report the release gate needs.
+        runs_dir = self.fake.runs("OMI-2")
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        (runs_dir / "acceptance.md").write_text("develop: x\n", encoding="utf-8")
+        (runs_dir / "criteria.md").write_text("- OMI-1.1: works\n", encoding="utf-8")
+        (runs_dir / "scratch.txt").write_text("x\n", encoding="utf-8")
+        pipeline._cleanup(self.sq, self.board, "OMI-2")
+        self.assertTrue((runs_dir / "acceptance.md").exists())
+        self.assertTrue((runs_dir / "criteria.md").exists())
+        self.assertFalse((runs_dir / "scratch.txt").exists())
+
     def test_cleanup_docker_failure_still_merged(self):
         # Catches: a Docker hiccup after develop was fast-forwarded reporting the merged key as infra, or parking it.
         with mock.patch.object(docker, "remove_group", side_effect=InfraError("docker rm: daemon busy")):

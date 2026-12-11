@@ -96,6 +96,52 @@ class FeaturesSinceTests(unittest.TestCase):
             squad = SimpleNamespace(root=root)
             self.assertEqual(features_since(squad, board, "repo"), [features[1]])
 
+    def test_features_since_per_plugin_tag(self):
+        # Catches: a merge touching omi-board's folder counted as released by omi-squad's later tag
+        # (any unit's tag containing it), so an omi-board feature merged between the two tags was
+        # never quality-checked.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            host = make_repo(root / "repo", {
+                ".claude-plugin/marketplace.json": json.dumps({"name": "m", "plugins": [
+                    {"name": "omi-board", "source": "./omi-board"},
+                    {"name": "omi-squad", "source": "./omi-squad"}]}),
+                "omi-board/.claude-plugin/plugin.json": json.dumps({"name": "omi-board", "version": "1.0.0"}),
+                "omi-squad/.claude-plugin/plugin.json": json.dumps({"name": "omi-squad", "version": "1.0.0"}),
+            })
+
+            def commit(path, text, tag=None):
+                target = host / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
+                git(host, "add", "-A")
+                git(host, "commit", "-q", "-m", f"feat: {path}")
+                sha = git(host, "rev-parse", "HEAD")
+                if tag:
+                    git(host, "tag", tag)
+                return sha
+
+            old_sha = commit("omi-board/old.py", "old\n", "omi-board-v1.0.0")
+            board_sha = commit("omi-board/new.py", "new\n")
+            commit("omi-squad/tool.py", "tool\n", "omi-squad-v1.0.0")
+            after_sha = commit("omi-squad/other.py", "other\n")
+
+            features = [{"key": key, "kind": "feature", "repo": "repo", "status": "done", "links": []}
+                        for key in ("OMI-old", "OMI-board", "OMI-squad")]
+            tasks = [{"key": f"T-{name}", "kind": "task", "repo": "repo", "parent": f"OMI-{name}",
+                      "status": "done", "stage": "done"}
+                     for name in ("old", "board", "squad")]
+            runs_dir = root / ".omi" / "squad" / "runs"
+            for task, sha in zip(tasks, (old_sha, board_sha, after_sha)):
+                state = runs_dir / task["key"] / "state.json"
+                state.parent.mkdir(parents=True, exist_ok=True)
+                state.write_text(json.dumps({"merge_result": {"kind": "merged", "detail": sha}}), encoding="utf-8")
+
+            board = SimpleNamespace(call=lambda *args, **kwargs: features + tasks)
+            squad = SimpleNamespace(root=root)
+            self.assertEqual([f["key"] for f in features_since(squad, board, "repo")],
+                             ["OMI-board", "OMI-squad"])
+
 
 PASS_ROWS = "| OMI-1.1 | PASS | ran the CLI, saw the output |  |  |\n| OMI-1.2 | PASS | ran the check |  |  |\n"
 
@@ -333,6 +379,56 @@ class QualityControlRun(unittest.TestCase):
         self.fake.quality_control = lambda slot, argv, cwd: result_json(session="qc-1")
         second = quality.run(self.sq, self.board, "sandbox/api")
         self.assertEqual(second.kind, "blocked")
+
+    def test_changed_criterion_text_is_rechecked(self):
+        # Catches: a PASS carrying over when the spec text for that id changed (same id, new text,
+        # no task file touched), so the new wording was never actually checked.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        first = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+        # The plan's goal text changes under the same OMI-1.1 id; no task file is touched.
+        plan_path = self.sq.root / "docs" / "plans" / "p.md"
+        plan_path.write_text(plan_path.read_text(encoding="utf-8").replace(
+            "Two tasks that share a file.", "Two tasks that share more now."), encoding="utf-8")
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        seen = []
+
+        def rerun(key_, sha):
+            seen.append(sha)
+            return ("| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                    "| OMI-1.1 | PASS | rechecked new text |  |  |\n")
+
+        self.fake.quality_control = self.fake.quality_control_writes(rerun)
+        before = len(self.fake.qc_argvs())
+        second = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(second.kind, "passed")
+        self.assertGreater(len(self.fake.qc_argvs()), before)   # the agent re-checked the changed criterion
+        criteria = (self.fake.runs(first.key) / "criteria.md").read_text(encoding="utf-8")
+        self.assertIn("OMI-1.1", criteria)
+        self.assertNotIn("OMI-1.2", criteria)   # the other criterion carried over untouched
+        text = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
+        self.assertIn("rechecked new text", text)
+
+    def test_bug_files_from_done_task_matching_row(self):
+        # Catches: bug Files taken from the feature's first task (a superseded first task with other
+        # files) instead of the done task whose Files match the FAIL row's files cell.
+        # OMI-2 is first under OMI-1; make it the superseded one (its Files replaced) and add the
+        # done task that actually owns a.go.
+        self.board.call("edit", "OMI-2", "--file", "modify:zz-superseded.go")
+        extra = self.board.call("add", "task", "Real", "--repo", "sandbox/api", "--parent", "OMI-1")["key"]
+        self.board.call("edit", extra, "--file", "create:a.go", "--file", "modify:shared.go")
+        self.board.move_status(extra, "done")
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "failed")
+        bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
+        self.assertEqual(len(bugs), 1)
+        self.assertEqual([f["path"] for f in bugs[0]["files"]], ["a.go", "shared.go"])
+        self.assertNotIn("zz-superseded.go", bugs[0].get("body", ""))
 
     def test_chore_stage_is_review_while_agent_runs(self):
         # F7: slots._stale must see the rev slot lock as live, so the chore sits at stage review during the run.

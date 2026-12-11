@@ -167,8 +167,19 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
         raise SquadError(f"{repo}: nothing to release")
     from .quality import not_verified, require_accepted
     rows = require_accepted(sq, repo, run_git(host, "rev-parse", "HEAD"))
-    extra = not_verified(rows)   # F13: computed once, shared by every changed unit
-    suffix = "\n".join(extra)
+
+    def unit_rows(unit):
+        """Accepted rows of `unit`: a row belongs to the unit its feature's done tasks touched."""
+        folder = unit["folder"]
+        features = set()
+        for item in board.call("list", "--repo", repo):
+            if item.get("kind") in ("task", "bug", "chore") and item.get("status") == "done" and item.get("parent"):
+                files = [f["path"] if isinstance(f, dict) else str(f) for f in item.get("files", [])]
+                if any(p == folder or p.startswith(folder + "/") for p in files):
+                    features.add(item["parent"])
+        return [r for r in rows if r.get("feature") in features
+                or r["id"].rsplit(".", 1)[0] in features]
+
     ok, suite = full_suite(sq, repo)
     if not ok:
         raise SquadError(f"{repo}: full suite failed, nothing released: {'; '.join(suite.splitlines())}")
@@ -176,6 +187,7 @@ def _start_plugins(sq: Squad, board: Board, repo: str, units: list[dict]) -> dic
     for unit, subjects, bodies in changed:
         version = next_version(unit["base"], subjects, bodies).lstrip("v")
         text = changelog(version, subjects, date)
+        suffix = "\n".join(not_verified(unit_rows(unit)))
         if suffix:
             text += "\n### Not verified\n\n" + suffix + "\n"
         folder = unit["folder"]

@@ -26,7 +26,7 @@ FINDING = re.compile(r"^[-*]?\s*`?(\S+):L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |
 # A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
 HEADING = re.compile(r"^\s*#+\s")
 PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.I)
-KEEP = ("report.md", "review.md", "summary.md", "state.json")
+KEEP = ("report.md", "review.md", "summary.md", "state.json", "acceptance.md", "criteria.md")
 
 
 @dataclass

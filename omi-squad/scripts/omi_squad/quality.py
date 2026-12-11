@@ -90,8 +90,28 @@ def _before(host: Path, sha: str, tag: str | None) -> bool:
                                          capture_output=True).returncode == 0
 
 
+def _touched_folders(host: Path, sha: str) -> set[str]:
+    """Folders of the plugin units the merge commit `sha` touched (`git diff --name-only <sha>^ <sha>`)."""
+    units = release._plugins(host) or []
+    folders = {unit["folder"] for unit in units}
+    if not folders:
+        return set()
+    result = subprocess.run(["git", "-C", str(host), "diff", "--name-only", f"{sha}^", sha],
+                            capture_output=True, text=True, encoding="utf-8")
+    if result.returncode != 0:
+        return folders   # no parent / bad sha: treat every unit as touched (never skip a feature)
+    touched = set()
+    for path in result.stdout.splitlines():
+        top = path.split("/", 1)[0]
+        touched.update(folder for folder in folders if folder == top or path == folder or path.startswith(folder + "/"))
+    return touched
+
+
 def features_since(sq, board, repo: str) -> list[dict]:
-    """Return done feature-like items with a merged task commit after the relevant release tag."""
+    """Return done feature-like items with a merged task commit after the relevant release tag.
+
+    On a marketplace repo a merge counts as released only in the tag of a unit whose folder it
+    touched: another unit's later tag must not release it."""
     root = Path(sq.root)
     host = root / repo
     items = board.call("list", "--status", "done", "--repo", repo)
@@ -107,9 +127,17 @@ def features_since(sq, board, repo: str) -> list[dict]:
             sha = _merge_sha(root, task)
             if not sha:
                 continue
-            tags = [release._last_tag(host, "v*")] if units is None else [unit["last"] for unit in units]
-            released = next((tag for tag in tags if tag and _before(host, sha, tag)), None)
-            if released is None:
+            if units is None:
+                tag = release._last_tag(host, "v*")
+                if tag and _before(host, sha, tag):
+                    continue
+                result.append(feature)
+                break
+            touched = _touched_folders(host, sha)
+            released = any(unit["last"] and unit["folder"] in touched and _before(host, sha, unit["last"])
+                           for unit in units)
+            # A merge touching no plugin folder is released by no unit tag: it is still listed.
+            if not released:
                 result.append(feature)
                 break
     return result
@@ -154,9 +182,11 @@ def _parse_row(line: str) -> dict | None:
     # F4: accepted is read from the evidence cell only (accept() writes it there).
     evidence = cells[2]
     accepted = evidence.removeprefix("accepted:").strip() if evidence.startswith("accepted:") else None
+    # A 6th cell, when the rendered report stores it, is the criterion text the row was checked under.
+    text = cells[5] if len(cells) > 5 and cells[5] != "text" else ""
     return {"id": cells[0], "feature": cells[0].rsplit(".", 1)[0] if "." in cells[0] else cells[0],
             "result": result, "evidence": evidence, "expected_vs_seen": cells[3] if len(cells) > 3 else "",
-            "files": cells[4] if len(cells) > 4 else "", "accepted": accepted, "text": ""}
+            "files": cells[4] if len(cells) > 4 else "", "accepted": accepted, "text": text}
 
 
 def parse_report(path: Path) -> list[dict]:
@@ -228,12 +258,17 @@ def _carried_rows(sq, board, key: str, criteria: list[dict], new_sha: str) -> tu
         return [], {row["id"] for row in criteria}
     hb = hub.hub_path(sq.root, board.show(key).get("repo") or "")
     prev = {row["id"]: row for row in parse_report(prev_path)}
+    # Texts from the criteria.md of that previous run (5-cell reports written before the text cell).
+    prev_texts = _criterion_texts(sq, key)
+    for row_id, old_row in prev.items():
+        if not old_row.get("text") and row_id in prev_texts:
+            old_row["text"] = prev_texts[row_id]
     feature_files: dict[str, set[str]] = {}
     carried, check = [], set()
     for row in criteria:
         feature = row["id"].rsplit(".", 1)[0]
         old = prev.get(row["id"])
-        if old and old["result"] == "PASS":
+        if old and old["result"] == "PASS" and old.get("text") == row["text"]:
             if feature not in feature_files:
                 feature_files[feature] = _feature_files(board, feature)
             if not _touched(hb, prev_sha, new_sha, feature_files[feature]):
@@ -244,12 +279,16 @@ def _carried_rows(sq, board, key: str, criteria: list[dict], new_sha: str) -> tu
 
 
 def _render_report(sha: str, rows: list[dict]) -> str:
-    lines = [f"develop: {sha}", "", "| id | result | evidence | expected vs seen | files |", "|---|---|---|---|---|"]
+    # The 6th cell stores the criterion text the row was checked under, so a re-run carries a PASS
+    # over only when the text is unchanged (see _carried_rows).
+    lines = [f"develop: {sha}", "", "| id | result | evidence | expected vs seen | files | text |",
+             "|---|---|---|---|---|---|"]
     for row in rows:
         ev = row.get("evidence", "")
         if row.get("accepted"):
             ev = f"accepted: {row['accepted']}"
-        cells = [row["id"], row["result"], ev, row.get("expected_vs_seen", ""), row.get("files", "")]
+        cells = [row["id"], row["result"], ev, row.get("expected_vs_seen", ""), row.get("files", ""),
+                 row.get("text", "")]
         lines.append("| " + " | ".join(str(c).replace("|", "\\|") for c in cells) + " |")
     return "\n".join(lines) + "\n"
 
@@ -270,14 +309,31 @@ def _with_texts(sq, key: str, rows: list[dict]) -> list[dict]:
     return [{**row, "text": texts.get(row["id"], row.get("text", ""))} for row in rows]
 
 
-def _bug_files(board, feature_key: str) -> list[dict] | None:
-    """Files of the plan task owning the feature: its first done task's Files, else None."""
+def _bug_files(board, feature_key: str, row: dict | None = None) -> list[dict] | None:
+    """Files for a FAIL bug: the done task under the feature whose Files match the row's files cell;
+    else the union of the done tasks' Files; None when no done task has Files."""
     repo = _repo_of(board, feature_key)
     tasks = [i for i in board.call("list", "--repo", repo)
-             if i.get("parent") == feature_key and i.get("kind") in ("task", "bug", "chore") and i.get("files")]
+             if i.get("parent") == feature_key and i.get("kind") in ("task", "bug", "chore")
+             and i.get("status") == "done" and i.get("files")]
     if not tasks:
         return None
-    return tasks[0]["files"]
+    wanted = set()
+    if row:
+        wanted = {p.strip() for p in re.split(r"[,;]", row.get("files", "") or "") if p.strip()}
+    if wanted:
+        for task in tasks:
+            paths = {f["path"] if isinstance(f, dict) else str(f) for f in task["files"]}
+            if paths & wanted:
+                return task["files"]
+    seen, union = set(), []
+    for task in tasks:
+        for f in task["files"]:
+            path = f["path"] if isinstance(f, dict) else str(f)
+            if path not in seen:
+                seen.add(path)
+                union.append(f if isinstance(f, dict) else {"path": path, "action": "modify"})
+    return union or None
 
 
 def _open_bug(board, repo: str, feature: str, title: str) -> str | None:
@@ -299,10 +355,6 @@ def _create_bug(board, repo: str, row: dict, files: list[dict] | None) -> str | 
             f"## Expected\n\n{row.get('text', '')}\n\n## Repro\n\n1. Run the product as criteria.md describes.\n\n"
             f"## Where\n\n{repo}: {row.get('files', '')}\n")
     key = board.call("add", "bug", title, "--body", body, "--repo", repo, "--parent", feature)["key"]
-    if files:
-        # Files live in item_files, only import-plan writes them; the body names them so main can plan it.
-        names = ", ".join(f["path"] for f in files)
-        board.call("edit", key, "--body", body + f"\nFiles: {names}\n")
     return key
 
 
@@ -386,7 +438,7 @@ def run(sq, board, repo: str) -> "object":
         detail_parts = []
         for row in failed:
             # F11: Files come from the owning plan task only; none found -> `needs plan` below.
-            files = _bug_files(board, row["id"].rsplit(".", 1)[0])
+            files = _bug_files(board, row["id"].rsplit(".", 1)[0], row)
             bug = _create_bug(board, repo, row, files)
             if files:
                 _sync_bug_files(board, bug, files)
