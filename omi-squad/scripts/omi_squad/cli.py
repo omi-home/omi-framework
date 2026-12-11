@@ -257,7 +257,8 @@ def _cmd_gate(args, root):
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]
     code = 3 if any(s.kind == "infra" for s in synced) else \
         0 if ok and not any(map(pipeline.needs_main, synced)) else EXIT_NEEDS_MAIN
-    return ({"key": args.key, "ok": ok, "detail": text, "stops": [vars(s) for s in synced]},
+    return ({"key": args.key, "ok": ok, "detail": text,
+             "stops": [{"key": s.key, "kind": s.kind, "detail": s.detail} for s in synced]},
             "\n".join([f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), *lines]),
             code)
 

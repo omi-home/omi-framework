@@ -424,8 +424,6 @@ def drain_queue(sq: Squad, board: Board, all_merged: bool = False) -> list[Stop]
                 _clear_hand_queued(sq, key)
             if stop and (hand_queued or key in requeued or (all_merged and stop.kind == "merged")):
                 stops.append(stop)
-                if stop.sync:   # the per-merge host sync was refused: main hears it with the merge it rode on
-                    stops.append(stop.sync)
         return stops
     finally:
         _merge_unlock(handle)
@@ -743,7 +741,10 @@ def _finish(sq: Squad, board: Board, result: list[Stop], all_merged: bool = Fals
         for item in tasks:
             if (item["stage"] == "done" or item["status"] == "cancelled") and item["key"] in held:
                 _cleanup(sq, board, item["key"], note="at finish")
+        synced = {s.key for s in result if s.kind == "sync"}   # a repo the per-merge sync already reported
         for repo in hub.repos(sq):
+            if repo in synced:
+                continue
             try:
                 hub.sync(sq, repo)
             except SquadError as exc:

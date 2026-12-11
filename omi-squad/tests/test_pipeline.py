@@ -102,6 +102,38 @@ class LowRisk(PipelineBase):
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["merge_result"]["kind"], "merged")
         self.assertNotEqual(git(self.fake.host, "rev-parse", "develop"), git(self.fake.hub(), "rev-parse", "develop"))
 
+    def test_dirty_host_alone_gets_one_sync_stop(self):
+        # Catches: with nothing else active, the idle `hub.sync` loop adding a second `sync` stop for the same
+        # repo and error on top of the per-merge one.
+        (self.fake.host / "a.go").write_text("package b // dirty\n", encoding="utf-8")
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged"), ("sandbox/api", "sync")])
+        self.assertIn("uncommitted changes", stops[1].detail)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))   # the merge stands
+
+    def test_merge_queued_on_dirty_host_reports_one_sync_stop(self):
+        # Catches: `drain_queue` appending the per-merge `sync` stop and `_finish` unpacking it again, so the
+        # `merge` recovery (all_merged) reports the same `sync` stop twice.
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        git(self.fake.host, "switch", "-q", "develop")   # the per-merge sync left the host on develop
+        self.fake.runs("OMI-3").mkdir(parents=True, exist_ok=True)
+        agent = self.fake.agent_writes({"b.go": "package a // manual\n"})
+        agent("ignored", ["/runs/OMI-3/task.md", "/opt/omi/engineer"], self.fake.host)
+        git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
+            "HEAD:refs/heads/task/OMI-3")
+        (self.fake.host / "a.go").write_text("package b // dirty\n", encoding="utf-8")   # dirty at merge time
+        state = runs.load_state(self.sq.root, "OMI-3")
+        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
+        state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
+        runs.save_state(self.sq.root, "OMI-3", state)
+        self.board.move_stage("OMI-3", "merging")   # a run-owned key its killed run left queued
+        self.board.queue("add", "OMI-3")
+        stops = pipeline.merge_queued(self.sq, self.board)
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged"), ("sandbox/api", "sync")])
+        self.assertIn("uncommitted changes", stops[1].detail)
+        self.assertIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))   # the merge stands
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+
     def test_gate_fail_resends_then_passes(self):
         self.fake.verify_plan.write_text("1")
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])
@@ -193,6 +225,18 @@ class LowRisk(PipelineBase):
         with mock.patch.object(pipeline, "_finish", lambda sq, board, result: seen.append(result) or result):
             code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, seen), (10, [[]]), err)
+
+    def test_gate_json_stops_have_no_sync_key(self):
+        # Catches: `gate --json` building stop dicts with vars(s), so a Stop's riding `sync` field leaks a
+        # `"sync": null` key (or a nested Stop that cannot serialize) into the JSON output.
+        import json
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2", "--json")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["stops"], [])   # nothing drained or synced at idle: the shape still parses
+        self.assertEqual(set(data), {"key", "ok", "detail", "stops"})
 
     def test_manual_gate_keeps_a_blocked_item_blocked(self):
         # Catches: a manual gate on a blocked item clearing `blocked`, so main's open question is lost.
