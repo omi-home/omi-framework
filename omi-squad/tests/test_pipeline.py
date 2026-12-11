@@ -74,20 +74,55 @@ class LowRisk(PipelineBase):
         self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 1)
 
     def test_scope_fail_names_file(self):
+        # Catches: a scope failure being sent to the engineer (who is told to undo a possibly needed file)
+        # instead of stopping for main naming the path.
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"})
         self.fake.verify_plan.write_text("0")
-        captured = {}
-        real_resume = runs.resume
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
+        self.assertIn("extra.go", stops[0].detail)
 
-        def resume(sq, board, key, message_file, role="engineer"):
-            captured["text"] = (self.fake.runs(key) / Path(message_file).name).read_text(encoding="utf-8")
-            self.fake.agent = self.fake.agent_writes({}, also=lambda k, cwd: git(cwd, "rm", "-q", "extra.go"))
-            return real_resume(sq, board, key, message_file, role)
+    def test_scope_stop_then_gate_after_files_extended_merges(self):
+        # Catches: a change outside Files costing the engineer a round (or being told to undo a needed file),
+        # instead of stopping for main with attempts unchanged; and `gate` not continuing after Files grow.
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"},
+                                                  rulings=["Ruling: needed extra.go — the reviewer asked for it — none",
+                                                            "Ruling: unrelated to the task — none"])
+        self.fake.verify_plan.write_text("0")
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
+        self.assertIn("extra.go", stops[0].detail)
+        self.assertIn("engineer's reason:", stops[0].detail)
+        self.assertIn("needed extra.go", stops[0].detail)
+        self.assertNotIn("unrelated to the task", stops[0].detail)
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)   # no round spent
+        self.assertEqual(len(self.fake.harness_argvs()), 1)                       # no fix round ran
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        self.assertTrue(pipeline.needs_main(stops[0]))
+        # Main extends the task's Files in the plan, approves and re-imports, then `gate` continues to merge.
+        plan = self.sq.root / "docs" / "plans" / "p.md"
+        text = plan.read_text(encoding="utf-8")
+        plan.write_text(text.replace("- Create: `a.go`", "- Create: `a.go`\n- Modify: `extra.go`", 1), encoding="utf-8")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.assertIn("extra.go", [f["path"] for f in self.board.show("OMI-2")["files"]])
+        # On the second gate pass the fix history still shows the parked item (waiting); gate must continue.
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(len(self.fake.harness_argvs()), 1)
 
-        with mock.patch.object(runs, "resume", resume):
-            stops = pipeline.run(self.sq, self.board, ["OMI-2"])
-        self.assertIn("extra.go", captured["text"])
-        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+    def test_scope_stop_without_reason_says_none(self):
+        # Catches: a scope stop with no engineer ruling claiming a reason it never gave.
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"})
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
+        self.assertIn("extra.go; engineer's reason: none", stops[0].detail)
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["attempts"], 0)
+        self.assertEqual(len(self.fake.harness_argvs()), 1)
 
     def test_manual_gate_after_infra_continues_to_merge(self):
         # Catches: a passing `gate` leaving the item in stage gate, which no command resumes (OMI-8).

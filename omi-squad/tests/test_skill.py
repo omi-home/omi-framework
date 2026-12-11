@@ -55,6 +55,19 @@ class Skill(unittest.TestCase):
         self.assertIn("timeout", engineer)
         self.assertIn("background", engineer)
 
+    def test_skill_documents_scope(self):
+        # Catches: main not told a change outside Files stops for a decision (extend Files, or undo), or the
+        # reviewer never naming the file its suggested fix needs outside Files.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "OMI-n scope" in line)
+        self.assertIn("add the path to the task's Files", row)
+        self.assertIn("doc approve", row)
+        self.assertIn("import-plan", row)
+        self.assertIn("gate OMI-n", row)
+        self.assertIn("undo", row)
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("outside Files:", reviewer)
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):
