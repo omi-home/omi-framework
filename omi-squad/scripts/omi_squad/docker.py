@@ -33,7 +33,12 @@ LOCK_STALE = 30 * 60   # a lock file older than this is abandoned
 
 class DockerTimeout(InfraError):
     """A docker call that ran past its timeout: an InfraError like any other, told apart so a hung harness
-    run stops as `stalled` instead of `infra`."""
+    run stops as `stalled` instead of `infra`. Carries the partial stdout/stderr the call produced by then
+    (TimeoutExpired's output/stderr, decoded), so the caller can keep the stalled run's last output."""
+
+    def __init__(self, message: str, *, stdout: str = "", stderr: str = ""):
+        super().__init__(message)
+        self.stdout, self.stderr = stdout, stderr
 
 
 def run(argv: list[str], *, input: str | None = None, check: bool = True,
@@ -44,8 +49,11 @@ def run(argv: list[str], *, input: str | None = None, check: bool = True,
                                 errors="replace", timeout=timeout, env=env)
     except FileNotFoundError:
         raise InfraError("docker not found: install Docker Desktop") from None
-    except subprocess.TimeoutExpired:
-        raise DockerTimeout(f"docker {argv[1]} timed out after {timeout} s") from None
+    except subprocess.TimeoutExpired as expired:
+        # TimeoutExpired carries bytes even with text=True (older Pythons: output as bytes, stdout None).
+        decode = lambda part: part.decode("utf-8", "replace") if isinstance(part, bytes) else (part or "")
+        raise DockerTimeout(f"docker {argv[1]} timed out after {timeout} s",
+                            stdout=decode(expired.output), stderr=decode(expired.stderr)) from None
     if check and result.returncode != 0:
         last = (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
         raise InfraError(f"docker {argv[1]}: {last}")

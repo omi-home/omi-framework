@@ -79,6 +79,20 @@ class Docker(unittest.TestCase):
         self.assertIsInstance(ctx.exception, InfraError)
         self.assertEqual(str(ctx.exception), "docker exec timed out after 3600 s")
 
+    def test_timeout_keeps_partial_output(self):
+        # Catches: a timed-out call's partial stdout/stderr dropped with `from None`, so a stalled run leaves
+        # nothing for main to read. TimeoutExpired carries bytes even in text mode (subprocess.run text=True):
+        # the exception carries them decoded, like a CompletedProcess's stdout.
+        def fake_subprocess(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"), output=b"partial stdout\n",
+                                            stderr=b"partial stderr\n")
+        with mock.patch.object(docker.subprocess, "run", fake_subprocess):
+            with self.assertRaises(docker.DockerTimeout) as ctx:
+                docker.exec_(self.sq, "omi-7-ws-engineer-x", ["claude", "-p", "x"], timeout=3600)
+        self.assertEqual(ctx.exception.stdout, "partial stdout\n")
+        self.assertEqual(ctx.exception.stderr, "partial stderr\n")
+        self.assertEqual(str(ctx.exception), "docker exec timed out after 3600 s")
+
     def test_plugin_stack_has_no_layer(self):
         self.assertEqual(docker.stacks_of([{"path": "fw", "stack": "plugin"}]), [])
 

@@ -606,6 +606,26 @@ class Runs(unittest.TestCase):
         self.assertEqual([r["outcome"] for r in rows], ["error"])
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
 
+    def test_stalled_run_writes_its_last_output(self):
+        # Catches: the stalled stop telling main to read the run's last output in /runs/<key> while nothing is
+        # written there (the partial stdout/stderr of the timed-out call was dropped).
+        inner = docker.exec_
+
+        def exec_(sq, slot, argv, **kwargs):
+            if argv[0] == "claude":
+                raise docker.DockerTimeout("docker exec timed out after 3600 s",
+                                           stdout='{"type": "assistant"}\n', stderr="still running\n")
+            return inner(sq, slot, argv, **kwargs)
+        with mock.patch.object(docker, "exec_", exec_):
+            outcome = self.dispatch()
+            second = self.dispatch()
+        self.assertEqual(outcome.kind, "stalled")
+        self.assertIn("see /runs/OMI-2/stalled-1.log", outcome.detail)
+        log = self.fake.runs("OMI-2") / "stalled-1.log"
+        self.assertEqual(log.read_text(encoding="utf-8"), '{"type": "assistant"}\nstill running\n')
+        self.assertIn("see /runs/OMI-2/stalled-2.log", second.detail)
+        self.assertTrue((self.fake.runs("OMI-2") / "stalled-2.log").exists())
+        self.assertEqual(log.read_text(encoding="utf-8"), '{"type": "assistant"}\nstill running\n')   # not overwritten
 
 
 class Levels(unittest.TestCase):

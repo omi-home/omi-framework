@@ -282,9 +282,12 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
                 try:
                     result = docker.exec_(sq, name, argv, workdir=workdir, check=False, env=env,
                                           timeout=AGENT_RUN_SECONDS)
-                except docker.DockerTimeout:
+                except docker.DockerTimeout as timed_out:
+                    log = _numbered_file(runs, "stalled", ".log")
+                    log.write_text((timed_out.stdout or "") + (timed_out.stderr or ""),
+                                   encoding="utf-8", newline="\n")
                     stalled = Outcome("stalled", f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
-                                                 f"see /runs/{key}")
+                                                 f"see /runs/{key}/{log.name}")
                     board.agent_run(key, run=run["run_id"], outcome="error")
                     return stalled
                 parsed = h.parse_result(result.stdout)
