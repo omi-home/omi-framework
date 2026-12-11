@@ -87,6 +87,7 @@ class CheckTree(unittest.TestCase):
         # reported flat in check_tree.
         _, vs = violations(TWO_PACKAGES, True)
         self.assertEqual([v for v in vs if v.rule == "flat" and "jobs" in v.path], [])
+
     def test_clean_tree_has_no_violations(self):
         # Catches: a correctly layered feature + shared + entry + mirrored tests flagged.
         _, vs = violations(CLEAN, True)

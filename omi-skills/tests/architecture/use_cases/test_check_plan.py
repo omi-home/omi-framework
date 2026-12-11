@@ -6,7 +6,7 @@ import helpers  # noqa: F401
 from helpers import make_project
 
 from omi_check.config import load_config
-from omi_check.architecture.use_cases.check_plan import _packages_for, check_plan
+from omi_check.architecture.use_cases.check_plan import _walks_for, check_plan
 
 BASE = {
     "omi-squad/scripts/omi_squad/__init__.py": "",
@@ -57,6 +57,7 @@ class CheckPlan(unittest.TestCase):
         # no __init__.py) reported flat by check_plan.
         found = findings(plan("- Create: `omi-squad/scripts/jobs/slot_job.py`"), files=TWO_BASE)
         self.assertEqual(found, [])
+
     def test_flat_create_is_refused(self):
         # Catches: a Create: of a flat feature file (pipeline/helpers.py) accepted by the plan check.
         found = findings(plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`"))
@@ -174,7 +175,7 @@ class CheckPlan(unittest.TestCase):
     def test_entry_script_under_scripts_is_not_a_package(self):
         # Catches (fix-2 F2): an entry script run by path (scripts/omi-check.py) registered as a
         # package named by the file, with the scripts/ folder as its package folder.
-        packages = _packages_for(cfg_for(BASE), ["omi-skills/scripts/omi-check.py"])
+        packages = _walks_for(cfg_for(BASE), ["omi-skills/scripts/omi-check.py"])[0]
         self.assertNotIn("omi-check.py", packages)
 
     def test_mirror_fix_names_renamed_test(self):
@@ -185,6 +186,21 @@ class CheckPlan(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0][3],
                          "rename to omi-squad/tests/pipeline/domain/test_misc.py")
+
+    def test_synthetic_app_existing_script_folder_create_is_clean(self):
+        # Catches (fix-1 #2): with no configured app, the synthetic app's walk must see
+        # scripts/jobs/ already on disk without __init__.py, so creating a script there
+        # is not flat (the walk is built once and reused, keyed by (path, stack)).
+        files = {**BASE, "repo/scripts/jobs/gate_job.py": ""}
+        found = findings(plan("- Create: `scripts/jobs/slot_job.py`"), files=files, repo="repo")
+        self.assertEqual(found, [])
+
+    def test_plan_created_folder_counts_as_package(self):
+        # Catches (fix-1 #3): a folder the plan creates under scripts/ is a package even
+        # with no __init__.py line, so a flat file in it is refused as flat.
+        found = findings(plan("- Create: `omi-squad/scripts/newpkg/helper.py`"))
+        self.assertEqual(len(found), 1)
+        self.assertIn("flat", found[0][2])
 
 
 if __name__ == "__main__":

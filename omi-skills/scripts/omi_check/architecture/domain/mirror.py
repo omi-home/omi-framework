@@ -87,13 +87,8 @@ def expected_sources(test_rel: str, stack: str, packages: dict[str, str]) -> lis
             for base in _pkg_folders(packages, plugin or None, stack)]
 
 
-def expected_source(test_rel: str, stack: str, packages: dict[str, str]) -> list[str]:
-    """Candidate sources for a test ([] when exempt) — see `expected_sources`."""
-    return expected_sources(test_rel, stack, packages)
-
-
 def expected_test(source_rel: str, stack: str, packages: dict[str, str]) -> str:
-    """The test mirroring a source module (inverse of expected_source)."""
+    """The test mirroring a source module (inverse of expected_sources)."""
     parts = _parts(source_rel)
     if not parts:
         return source_rel

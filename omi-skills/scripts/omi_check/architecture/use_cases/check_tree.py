@@ -161,7 +161,7 @@ def check_tree(cfg) -> list[Violation]:
             candidates = [s for s in by_stem.get(stem, []) if not _is_test_file(s)]
             fix = _mirror_fix(stem, candidates, app, packages)
             out.append(Violation("mirror", prel, None,
-                                 f"test does not mirror an existing module (expected {expecteds[0]})",
+                                 f"test does not mirror an existing module (expected {', '.join(expecteds)})",
                                  fix))
     return out
 

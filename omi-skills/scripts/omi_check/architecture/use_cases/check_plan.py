@@ -13,7 +13,7 @@ import re
 from ...config import App
 from ...walk import iter_files
 from ..domain import mirror
-from ..domain.place import place_of
+from ..domain.place import packages_of, place_of
 from .check_tree import _flat_fix, _is_flat, _is_test_file, _mirror_fix, _packages, _test_stem
 
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
@@ -104,20 +104,24 @@ def _synth_apps(cfg, created_paths: list[str], repo: str | None) -> list:
     return out
 
 
-def _walks_for(cfg, created_paths: list[str], repo: str | None = None):
+def _walks_for(cfg, created_paths: list[str], repo: str | None = None, apps=None):
     """(packages, walk of each app): one file walk per app, hoisted out of the finding loop.
 
     packages maps a package name to its project-relative folder (from walked files,
-    cfg.ignore honoured, plus packages the plan itself creates).
+    cfg.ignore honoured, plus packages the plan itself creates). Walks are keyed by
+    (app.path, app.stack); `apps` (configured + synthetic) is built once by the caller.
+    A folder under scripts/ that a walk sees but never marks with __init__.py (jobs/)
+    is a script folder, not a package — it is not added from created paths either.
     """
     packages: dict[str, str] = {}
     walks = {}
-    apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
+    if apps is None:
+        apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
     for app in apps:
         if app.stack not in ("plugin", "python"):
             continue
         rels = sorted(iter_files(cfg, app, (".py", ".js", ".mjs")))
-        walks[id(app)] = rels
+        walks[(app.path, app.stack)] = rels
         found = _packages(app.stack, rels)
         if app.stack == "plugin":
             found = {name: app.project_path(folder) for name, folder in found.items()}
@@ -129,13 +133,6 @@ def _walks_for(cfg, created_paths: list[str], repo: str | None = None):
             if i + 1 < len(parts) and not parts[i + 1].endswith(".py"):
                 packages.setdefault(parts[i + 1], "/".join(parts[: i + 2]))
     return packages, walks
-
-
-def _packages_for(cfg, created_paths: list[str], repo: str | None = None) -> dict[str, str]:
-    """Package name -> project-relative folder, from walked files (cfg.ignore honoured)
-    plus the packages the plan itself creates."""
-    packages, _walks = _walks_for(cfg, created_paths, repo)
-    return packages
 
 
 def _app_for(cfg, proj_path: str, repo: str | None = None):
@@ -184,32 +181,39 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
     prefix = f"{repo.rstrip('/')}/" if repo else ""
     joined = [(task, path, prefix + path) for task, path in creates]
     created_proj = {proj for _, _, proj in joined}
-    # One file walk per app, hoisted out of the finding loop.
-    packages, walks = _walks_for(cfg, [proj for _, _, proj in joined], repo)
-    # Packages the plan itself creates (a created __init__.py under scripts/).
-    created_pkgs = {p.split("/")[parts_index + 1]
-                    for p in created_proj
-                    if "scripts" in (parts := p.split("/"))
-                    for parts_index in [parts.index("scripts")]
-                    if parts_index + 1 < len(parts) and parts[-1] == "__init__.py" and not parts[parts_index + 1].endswith(".py")}
-    # Package names from the walk (each app's files), keyed by app — a folder under
-    # scripts/ with no __init__.py (jobs/) is not a package, so its scripts are
-    # never flat. A brand-new package the plan creates counts for its own files.
-    pkg_by_app: dict[int, set[str]] = {}
-    for a in list(cfg.apps) + _synth_apps(cfg, [p for _, _, p in joined], repo):
+    created_paths = [proj for _, _, proj in joined]
+    # Configured + synthetic apps built once; one file walk per app, hoisted out of the loop.
+    apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
+    packages, walks = _walks_for(cfg, created_paths, repo, apps)
+    # Package names from each app's walk (a folder under scripts/ with __init__.py), keyed
+    # by (path, stack). A folder the plan creates under scripts/ counts as a package for
+    # its own files (fix-1 #3) — recognised in the loop below, not via the global
+    # `packages` map, which also carries disk folders (a script folder such as jobs/
+    # already on disk without __init__.py is never a package).
+    pkg_by_app: dict[tuple[str, str], set[str]] = {}
+    for a in apps:
         if a.stack != "plugin":
             continue
-        rels = walks.get(id(a), [])
-        names = set()
-        proj_rels = [a.project_path(r) for r in rels]
-        for r in {*rels, *proj_rels}:
-            parts = r.split("/")
-            if "scripts" in parts:
-                si = parts.index("scripts")
-                if si + 1 < len(parts) and parts[-1] == "__init__.py" and not parts[si + 1].endswith(".py"):
-                    names.add(parts[si + 1])
-        pkg_by_app[id(a)] = names
-    pkg_names = set(packages) | created_pkgs
+        rels = walks.get((a.path, a.stack), [])
+        names = packages_of(rels) | packages_of([a.project_path(r) for r in rels])
+        # A package the plan creates (its __init__.py is a created path) counts too.
+        names |= packages_of(created_paths)
+        pkg_by_app[(a.path, a.stack)] = names
+    # Folders under scripts/ the walks saw on disk, per app: an existing folder the
+    # walk never marked with __init__.py is a script folder (jobs/), not a package.
+    script_folders: dict[tuple[str, str], set[str]] = {}
+    for a in apps:
+        if a.stack != "plugin":
+            continue
+        rels = walks.get((a.path, a.stack), [])
+        seen: set[str] = set()
+        for r in rels:
+            pp = r.split("/")
+            if "scripts" in pp:
+                si = pp.index("scripts")
+                if si + 1 < len(pp):
+                    seen.add(pp[si + 1])
+        script_folders[(a.path, a.stack)] = seen - pkg_by_app.get((a.path, a.stack), set())
     out: list[tuple[int, str, str, str]] = []
     for task, path, proj in joined:
         if tasks is not None and task not in tasks:
@@ -218,12 +222,15 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
         if app is None:
             continue
         rel = _app_rel(app, proj)
-        known = set(pkg_by_app.get(id(app), pkg_names))
-        if "scripts" in rel.split("/"):
-            si = rel.split("/").index("scripts")
-            sp = rel.split("/")
-            if si + 1 < len(sp) and sp[si + 1] in created_pkgs:
-                known.add(sp[si + 1])   # the plan itself creates this package
+        known = set(pkg_by_app.get((app.path, app.stack), set()))
+        sp = rel.split("/")
+        if "scripts" in sp:
+            si = sp.index("scripts")
+            if si + 1 < len(sp):
+                folder = sp[si + 1]
+                direct = len(sp) == si + 3   # scripts/<folder>/<file>: a script run by path
+                if folder not in script_folders.get((app.path, app.stack), set()) or not direct:
+                    known.add(folder)   # plan-created folder: a package for its own files
         place = place_of(rel, app.stack, known)
         if place is not None:
             if _is_flat(app.stack, rel, place):
@@ -240,13 +247,13 @@ def check_plan(cfg, plan_text: str, repo: str | None = None,
         if app.stack == "plugin":
             if any((cfg.root / e).is_file() for e in expecteds):
                 continue
-            expected_proj = expecteds[0]
+            expected_proj = ", ".join(expecteds)
         else:
             if any((cfg.root / app.project_path(e)).is_file() for e in expecteds):
                 continue
-            expected_proj = app.project_path(expecteds[0])
+            expected_proj = ", ".join(app.project_path(e) for e in expecteds)
         stem = _test_stem(rel)
-        existing = walks.get(id(app), sorted(iter_files(cfg, app, (".py", ".js", ".mjs"))))
+        existing = walks.get((app.path, app.stack), [])
         existing_proj = [app.project_path(r) for r in existing]
         candidates = [c for c in (created_proj | set(existing_proj))
                       if not _is_test_file(c)
