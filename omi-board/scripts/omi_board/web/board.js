@@ -138,6 +138,10 @@ export function money(usd) {
   return `$${(usd || 0).toFixed(2)}`;
 }
 
+export function runCost(run) {
+  return run.cost_usd == null && run.outcome !== "running" ? "unpriced" : money(run.cost_usd);
+}
+
 export function flowSteps(item, nowMs) {
   const cur = stepIndex(item);
   const trail = item.trail || {};

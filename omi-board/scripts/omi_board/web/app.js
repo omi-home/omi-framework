@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips, TASK_KINDS,
-  isWaiting, modelLabel, money, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
+  isWaiting, modelLabel, money, runCost, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
 } from "./board.js";
 import { showSettings, historyList } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -526,7 +526,7 @@ async function refreshPanel() {
       ${d.documents?.length ? `<section><h4>Documents</h4><ul class="files">${d.documents.map((x) => `<li><span class="ktag">${esc(x.kind)}</span> <a class="mono" href="#view=docs&doc=${encodeURIComponent(x.path)}" data-doclink>${esc(x.path)}</a> <span class="faint">${esc(x.status || "not synced")}</span></li>`).join("")}</ul></section>` : ""}
       ${d.body ? `<section><h4>Description</h4><div class="muted" style="white-space:pre-wrap">${esc(d.body)}</div></section>` : ""}
       ${feat ? "" : `${d.files?.length ? `<section><h4>Files</h4><ul class="files mono">${d.files.map((f) => `<li><span class="act">${esc(f.action)}</span>${esc(f.path)}</li>`).join("")}</ul></section>` : ""}
-      <section><h4>Agent runs</h4><ul class="runs">${(d.runs || []).map((r) => `<li><span class="chip-slot">${esc(r.slot || "—")}</span><span class="muted">${esc(modelLabel(r.model))}${r.effort ? " · " + esc(r.effort) : ""}</span><span>${esc(r.outcome || "")}</span><span>${money(r.cost_usd)}</span></li>`).join("") || '<li class="faint">No runs yet</li>'}</ul></section>
+      <section><h4>Agent runs</h4><ul class="runs">${(d.runs || []).map((r) => `<li><span class="chip-slot">${esc(r.slot || "—")}</span><span class="muted">${esc(modelLabel(r.model))}${r.effort ? " · " + esc(r.effort) : ""}</span><span>${esc(r.outcome || "")}</span><span>${runCost(r)}</span></li>`).join("") || '<li class="faint">No runs yet</li>'}</ul></section>
       ${d.findings?.length ? `<section><h4>Findings</h4><ul class="files">${d.findings.map((f) => `<li><span class="badge" style="color:var(--st-progress)">${esc(f.severity)}</span> ${esc(f.file_path || "")} — ${esc(f.summary || f.title || "")}</li>`).join("")}</ul></section>` : ""}`}
       <section><h4>History</h4><ul class="hist">${(d.history || []).slice().reverse().map((e) => `<li><span class="faint" data-ago="${esc(e.at)}">${clock(e.at)}</span><span>${esc(e.field)}: ${esc(e.old || "–")} → ${esc(e.new)} · ${esc(e.actor)}</span></li>`).join("") || '<li class="faint">—</li>'}</ul></section>
     </div>`;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, runCost, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -65,6 +65,12 @@ test("diffSnapshots", () => {
   const next = { items: [it("A", { status: "done" }), it("B", { title: "x" }), it("C")] };
   assert.deepEqual(diffSnapshots(prev, next), { added: ["C"], moved: ["A"], changed: ["B"] });
   assert.deepEqual(diffSnapshots(null, next), { added: [], moved: [], changed: [] });
+});
+
+test("runCost shows unpriced only for a finished run with no price", () => {
+  assert.equal(runCost({ cost_usd: null, outcome: "ok" }), "unpriced");
+  assert.equal(runCost({ cost_usd: null, outcome: "running" }), "$0.00");
+  assert.equal(runCost({ cost_usd: 1.17, outcome: "ok" }), "$1.17");
 });
 
 test("elapsed and money", () => {
