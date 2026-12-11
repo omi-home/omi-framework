@@ -1527,6 +1527,21 @@ class TaskGroups(PipelineBase):
         self.assertIn(docker._work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
         self.assertTrue(any(n.startswith("omi-2-ws-") for n in self.fake.docker.stopped))
 
+    def test_finish_keeps_a_re_review_in_progress(self):
+        # Catches: an item in a re-review (stage review, last_stop still findings from the round before) taken
+        # for a parked item, so another run's _finish stops every container and kills its reviewer (OMI-288).
+        reviewer = docker.container_name(self.sq, "OMI-3", "reviewer")
+        self.fake.docker.running.add(reviewer)
+        self.fake.docker.labels[reviewer] = {f"omi.squad={self.sq.label}", "omi.task=OMI-3"}
+        self.board.move_stage("OMI-3", "review")
+        state = runs.load_state(self.sq.root, "OMI-3")
+        state["stage_before_wait"], state["last_stop"] = "review", "findings"
+        runs.save_state(self.sq.root, "OMI-3", state)
+        self.assertFalse(pipeline._waits_for_main(self.sq, self.board.show("OMI-3")))
+        self.assertEqual(self.kinds(pipeline.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertEqual(self.fake.stop_alls, [])       # A counts as active: _finish stops nothing
+        self.assertIn(reviewer, self.fake.docker.running)
+
     def test_review_plan_owner_keeps_group_at_finish(self):
         # Catches: the idle cleanup removing a plan-level owner's group (review-plan runs in the feature
         # item's group), which is not a task at stage done.

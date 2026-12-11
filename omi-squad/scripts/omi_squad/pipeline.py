@@ -721,8 +721,6 @@ def _finish(sq: Squad, board: Board, result: list[Stop]) -> list[Stop]:
 
 
 def _waits_for_main(sq: Squad, item: dict) -> bool:
-    """Blocked, or parked at `waiting` (stage review + findings in state written before that stage): not running,
-    but its sessions must survive."""
-    if item["status"] == "blocked" or item["stage"] == "waiting":
-        return True
-    return item["stage"] == "review" and runs.load_state(sq.root, item["key"]).get("last_stop") == "findings"
+    """Blocked, or parked at stage `waiting`: not running, but its sessions must survive. An item at stage
+    `review` is running (a re-review in progress), whatever `last_stop` still says from the round before."""
+    return item["status"] == "blocked" or item["stage"] == "waiting"
