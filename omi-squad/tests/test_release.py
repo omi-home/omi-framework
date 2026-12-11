@@ -148,6 +148,12 @@ class Release(unittest.TestCase):
         rows = quality.require_accepted(self.sq, "sandbox/api", sha)
         self.assertEqual([r["id"] for r in rows], ["OMI-1.1"])
 
+    def test_start_proceeds_with_empty_report_for_sha(self):
+        # F5: a release with no finished features: quality-control wrote an empty report for this sha.
+        self.accepted(rows=[])
+        data = release.start(self.sq, self.board, "sandbox/api")
+        self.assertEqual(data, {"version": "v0.1.0", "pr": 7})
+
     def test_start_and_finish(self):
         self.accepted()
         data = release.start(self.sq, self.board, "sandbox/api")

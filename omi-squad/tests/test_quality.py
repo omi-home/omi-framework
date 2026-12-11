@@ -302,6 +302,17 @@ class QualityControlRun(unittest.TestCase):
         # Moved back afterwards (stage_before_wait parking is the pipeline's job; here it returns to ready-ish).
         self.assertNotEqual(self.board.show(stop.key)["stage"], "review")
 
+    def test_no_features_passes_without_agent(self):
+        # F5: no finished feature since the last tag -> passed, empty report with the sha, no agent run.
+        # Undo the setUp done marks so features_since finds nothing.
+        self.board.move_status("OMI-1", "todo")
+        before = len(self.fake.qc_argvs())
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        self.assertEqual(len(self.fake.qc_argvs()), before)
+        rows = quality.require_accepted(self.sq, "sandbox/api", self.sha)
+        self.assertEqual(rows, [])
+
     def test_cli_lines(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
