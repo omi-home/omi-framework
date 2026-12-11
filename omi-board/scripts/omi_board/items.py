@@ -137,7 +137,9 @@ def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) 
 
     `reason` is required with status `cancelled` (and refused with any other change): it goes into the
     item's history as a `cancelled` event. Cancelling clears the stage and is refused while an item in
-    an open status depends on this one."""
+    an open status depends on this one, while the squad works on it (a blocked item has stopped), or
+    while it is merging; a `queued` merge-queue row is removed in the same transaction so no drainer
+    can later merge a cancelled task."""
     item = get_item(conn, key)
     if fields.get("stage") is not None and "status" not in fields:
         check_value("stage", fields["stage"], STAGES)
@@ -151,9 +153,14 @@ def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) 
     if cancelling:
         if not reason or not str(reason).strip():
             raise BoardError(f"{key}: cancelled needs a reason (--reason <text>)")
-        if item["stage"] in ("running", "fixing", "gate", "review", "merging"):
+        # A blocked item has stopped (max_attempts/no report keep its stage), though its stage is active:
+        # it is the main reason to cancel, so the squad-at-work guard skips it.
+        if item["stage"] in ("running", "fixing", "gate", "review", "merging") and item["status"] != "blocked":
             raise BoardError(f"{key}: cannot cancel while the squad works on it (stage {item['stage']}); "
                              "wait for it to stop")
+        queued = conn.execute("SELECT state FROM merge_queue WHERE item_id=?", (item["id"],)).fetchone()
+        if queued is not None and queued[0] == "merging":
+            raise BoardError(f"{key}: cannot cancel while it is merging")
         dependents = [r[0] for r in conn.execute(
             "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.item_id"
             " WHERE d.depends_on_item_id=? AND i.status NOT IN ('done','cancelled') ORDER BY i.number",
@@ -194,6 +201,11 @@ def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) 
     if changes.get("status") == "cancelled":
         log_event(conn, item["id"], actor, "cancelled", None, cancelled_reason)
         shown.append("cancelled")
+        # A queued row left behind would let a later drain_queue merge a cancelled task into develop;
+        # a merging row was refused above, so only `queued` can remain here. Removed in this transaction.
+        if conn.execute("DELETE FROM merge_queue WHERE item_id=? AND state='queued'", (item["id"],)).rowcount:
+            log_event(conn, item["id"], actor, "queue", "queued", None)
+            shown.append("queue")
     if changes.get("stage") == "done" or changes.get("status") in ("done", "cancelled"):
         from .coordination import unlock
 

@@ -173,6 +173,45 @@ class Items(unittest.TestCase):
         self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")[0], 0)
         self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
 
+    def test_cancel_allowed_when_blocked_at_active_stage(self):
+        # Catches: the main reason to cancel (stuck at max attempts, status blocked at fixing/review)
+        # refused as if the squad were still working on it.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "fixing")
+        run_cli(self.root, "move", "OMI-1", "--status", "blocked")
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("blocked", "fixing"))
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("cancelled", None))
+
+    def test_cancel_refused_while_merging_in_queue(self):
+        # Catches: cancelling a task a live drainer is merging right now.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "queue", "add", "OMI-1")
+        self.assertEqual(run_cli_json(self.root, "queue", "next")["key"], "OMI-1")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-1: cannot cancel while it is merging", err)
+        self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+        self.assertEqual([(q["key"], q["state"]) for q in run_cli_json(self.root, "queue", "list")],
+                         [("OMI-1", "merging")])
+
+    def test_cancel_removes_queued_row_and_queue_next_never_returns_it(self):
+        # Catches: a queued-but-cancelled task later popped by drain_queue and merged into develop.
+        run_cli(self.root, "add", "task", "A")          # OMI-1
+        run_cli(self.root, "add", "task", "B")          # OMI-2
+        run_cli(self.root, "queue", "add", "OMI-1")
+        run_cli(self.root, "queue", "add", "OMI-2")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([(q["key"], q["state"]) for q in run_cli_json(self.root, "queue", "list")],
+                         [("OMI-2", "queued")])
+        self.assertEqual(run_cli_json(self.root, "queue", "next")["key"], "OMI-2")
+        fields = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("queue", "queued", None), fields)
+
     def test_cancel_already_cancelled_logs_no_second_event(self):
         # Catches: re-cancelling a cancelled item logging a second `cancelled` event and reporting a change.
         run_cli(self.root, "add", "task", "T")
