@@ -78,6 +78,30 @@ class LowRisk(PipelineBase):
         self.assertFalse(any(slot == gate and argv[:3] == ["git", "-C", f"/hub/{hub.hub_path(self.sq.root, 'sandbox/api').name}"]
                              for slot, argv in self.fake.calls))
 
+    def test_host_follows_each_merge_while_another_run_is_active(self):
+        # Catches: the host's develop lagging every merge while runs overlap, because `_finish` syncs it only
+        # when nothing is active (the local repo ended two merges behind the hub on 2026-12-11).
+        self.board.move_stage("OMI-3", "running")   # another run (its own process) is still going
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(self.board.show("OMI-3")["stage"], "running")   # B untouched, still active
+        self.assertEqual(self.fake.stop_alls, [])       # the idle step did not run: the merge itself synced
+        self.assertEqual(git(self.fake.host, "rev-parse", "develop"), git(self.fake.hub(), "rev-parse", "develop"))
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+
+    def test_dirty_host_gets_a_sync_stop_and_the_merge_stands(self):
+        # Catches: a per-merge sync refused by a dirty host being lost (no sync stop for main) while another
+        # run is active, or the refusal undoing a merge that already landed on the hub.
+        (self.fake.host / "a.go").write_text("package b // dirty\n", encoding="utf-8")
+        self.board.move_stage("OMI-3", "running")   # another run, so `_finish`'s idle sync does not run either
+        stops = pipeline.run(self.sq, self.board, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged"), ("sandbox/api", "sync")])
+        self.assertIn("uncommitted changes", stops[1].detail)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))   # the merge stands
+        self.assertEqual((self.board.show("OMI-2")["status"], self.board.show("OMI-2")["stage"]), ("done", "done"))
+        self.assertEqual(runs.load_state(self.sq.root, "OMI-2")["merge_result"]["kind"], "merged")
+        self.assertNotEqual(git(self.fake.host, "rev-parse", "develop"), git(self.fake.hub(), "rev-parse", "develop"))
+
     def test_gate_fail_resends_then_passes(self):
         self.fake.verify_plan.write_text("1")
         stops = pipeline.run(self.sq, self.board, ["OMI-2"])

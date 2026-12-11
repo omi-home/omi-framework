@@ -35,6 +35,7 @@ class Stop:
     kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync | quota
     #               | conflict | gate_fail | suite_fail | stalled | scope
     detail: str
+    sync: "Stop | None" = None   # a `sync` stop riding on a `merged` one (a refused per-merge host sync)
 
 
 def needs_main(stop: Stop) -> bool:
@@ -235,9 +236,13 @@ def review_plan(sq: Squad, board: Board, plan_rel: str) -> Stop | None:
 
 # ---- merge --------------------------------------------------------------------------------------------------
 
-def _set_result(sq: Squad, key: str, kind: str, detail: str, before_sha: str | None = None) -> None:
+def _set_result(sq: Squad, key: str, kind: str, detail: str, before_sha: str | None = None,
+                sync: Stop | None = None) -> None:
     state = runs.load_state(sq.root, key)
-    state["merge_result"] = {"kind": kind, "detail": detail, **({"before_sha": before_sha} if before_sha else {})}
+    state["merge_result"] = {"kind": kind, "detail": detail,
+                             **({"before_sha": before_sha} if before_sha else {}),
+                             **({"sync": {"key": sync.key, "kind": sync.kind, "detail": sync.detail}}
+                                if sync else {})}
     runs.save_state(sq.root, key, state)
 
 
@@ -322,8 +327,16 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
         _stop_gate(sq, key)
         slots.release(sq, slot)
     _cleanup(sq, board, key)   # the merge has landed: a cleanup failure is logged there, never a stop
-    _set_result(sq, key, "merged", done["develop_sha"], before_sha)
-    return Stop(key, "merged", done["develop_sha"])
+    # The host follows every merge at once, not only at idle: overlapping runs would otherwise leave it behind
+    # the hub for as long as they overlap. A refused sync (uncommitted changes, not a fast-forward) is a `sync`
+    # stop for main, carried in state.json with the merge that could not sync; the merge itself already landed.
+    stop = Stop(key, "merged", done["develop_sha"])
+    try:
+        hub.sync(sq, repo)
+    except SquadError as exc:
+        stop.sync = Stop(repo, "sync", str(exc))
+    _set_result(sq, key, "merged", done["develop_sha"], before_sha, sync=stop.sync)
+    return stop
 
 
 def _merge_lock(sq: Squad):
@@ -411,6 +424,8 @@ def drain_queue(sq: Squad, board: Board, all_merged: bool = False) -> list[Stop]
                 _clear_hand_queued(sq, key)
             if stop and (hand_queued or key in requeued or (all_merged and stop.kind == "merged")):
                 stops.append(stop)
+                if stop.sync:   # the per-merge host sync was refused: main hears it with the merge it rode on
+                    stops.append(stop.sync)
         return stops
     finally:
         _merge_unlock(handle)
@@ -587,7 +602,10 @@ def pipeline(sq: Squad, board: Board, key: str, start: str = "dispatch", profile
             return done(stop)
         result = _merge(sq, board, key)
         if result["kind"] in ("merged", "infra"):
-            return done(Stop(key, result["kind"], result["detail"]))
+            merged = Stop(key, result["kind"], result["detail"])
+            if result["kind"] == "merged" and result.get("sync"):   # a refused per-merge sync for main
+                merged.sync = Stop(result["sync"]["key"], result["sync"]["kind"], result["sync"]["detail"])
+            return done(merged)
         stop = _nudge_no_report(sq, board, key,
                                  fix_round(sq, board, key, _write(sq, key, _numbered(sq, key, "conflict"),
                                                                   result["detail"])))
@@ -713,6 +731,10 @@ def _finish(sq: Squad, board: Board, result: list[Stop], all_merged: bool = Fals
     # pops one, so a key queued while the drain runs is included) and dead-drainer rows it requeues; the
     # `merge` recovery passes all_merged so it reports every key it merges.
     result.extend(drain_queue(sq, board, all_merged=all_merged))
+    for stop in list(result):   # a per-merge `sync` stop riding on a merged stop, unpacked beside it
+        if stop.sync:
+            result.insert(result.index(stop) + 1, stop.sync)
+            stop.sync = None
     items = board.call("list")
     tasks = [i for i in items if i["kind"] in TASK_KINDS]
     waiting = [i for i in tasks if _waits_for_main(sq, i)]
