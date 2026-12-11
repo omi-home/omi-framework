@@ -110,16 +110,17 @@ class Packet(unittest.TestCase):
         self.assertFalse((design / "users").exists())
 
     def test_also_fix_and_planned(self):
-        # Catches: findings on other files pulled in (scope creep) or not marked planned.
-        f1, f2 = self.add_finding("web/orders.go"), self.add_finding("web/routes.go", "risk", "unchecked error")
+        # Catches: findings on other files pulled in (scope creep), a risk riding along, or not marked planned.
+        f1 = self.add_finding("web/orders.go")
+        risk = self.add_finding("web/routes.go", "risk", "unchecked error")
         other = self.add_finding("web/users.go")
         text = packet.build(self.root, self.board, "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
-        self.assertIn(f"{f2} sandbox/api/web/routes.go:L3 risk: unchecked error", text)
         self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
+        self.assertNotIn(risk, text)
         self.assertNotIn(other, text)
         self.assertIn('Ruling: skip F-n <reason>', text)
         self.assertEqual(self.board.finding("show", f1)["status"], "planned")
-        self.assertEqual(self.board.finding("show", f2)["status"], "planned")
+        self.assertEqual(self.board.finding("show", risk)["status"], "open")
         self.assertEqual(self.board.finding("show", other)["status"], "open")
 
     def test_rebuild_keeps_findings(self):
