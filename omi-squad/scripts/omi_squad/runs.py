@@ -197,7 +197,8 @@ def last_run(sq: Squad, key: str, role: str) -> dict | None:
 
 def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh, finish: bool,
               level: str | None = None, profile: str | None = None, prefer: str | None = None,
-              model: str | None = None, effort: str | None = None, session: dict | None = None) -> Outcome | None:
+              model: str | None = None, effort: str | None = None, session: dict | None = None,
+              extra: tuple[str, ...] = ()) -> Outcome | None:
     """Claim a slot, pick a profile and its account, run in the pick's container of the task (created or started,
     stopped after), prepare it, run the harness with the account's secret in its env, push (engineer), keep the
     stdout; always frees the slot.
@@ -249,7 +250,7 @@ def agent_run(sq: Squad, board: Board, key: str, *, kind: str, role: str, fresh,
             n += 1
             try:
                 picked = docker.ensure(sq, key, docker.display_name(answer["profile"], run_model, run_effort, answer["harness"]),
-                                       home=kind, work=kind == "eng", harness=answer["harness"])
+                                       home=kind, work=kind == "eng", harness=answer["harness"], extra=extra)
                 if picked != name:
                     if name:
                         docker.stop(sq, name)   # the limited profile's container stays in the group, stopped

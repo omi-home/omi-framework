@@ -566,6 +566,17 @@ class TaskContainers(unittest.TestCase):
         self.assertIn(f"omi-{self.sq.label}-other-eng-home:/home/node/.other", argv)
         self.assertEqual(argv[-3], docker.image_name(self.sq, *docker.versions(self.sq), "other"))
 
+    def test_ensure_with_extra_uses_the_extra_image(self):
+        # Catches: a container asked for an extra layer (the browser image) started from the base image.
+        fake = FakeDocker({("docker", "ps"): (0, "")})
+        with mock.patch.object(docker, "run", fake):
+            docker.ensure(self.sq, "OMI-104", "quality-control-engineer-x", home="rev", work=False,
+                          extra=("browser",))
+        argv = fake.named("run")[0]
+        expected = docker.image_name(self.sq, *docker.versions(self.sq), "claudecode", ("browser",))
+        self.assertNotEqual(expected, self.image)
+        self.assertEqual(argv[-3:], [expected, "sleep", "infinity"])
+
     def test_clean_keeps_every_harness_home(self):
         other_harness(self)
         h = self.sq.label

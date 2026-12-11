@@ -281,9 +281,11 @@ def _image(sq: Squad, harness: str) -> str:
     return ensure_image(sq, harness) if _layer(harness) else image_name(sq, *versions(sq), harness)
 
 
-def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool, harness: str = "claudecode") -> str:
+def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool, harness: str = "claudecode",
+           extra: tuple[str, ...] = ()) -> str:
     """The container `display` of the owner's group, running: reused, restarted, or created. Returns its name.
-    `home` ("eng", "rev" or None) mounts the harness's session volume; `work` mounts the owner's work volume at /ws."""
+    `home` ("eng", "rev" or None) mounts the harness's session volume; `work` mounts the owner's work volume at /ws.
+    `extra` names image layers a new container must carry (e.g. "browser"), built on first need."""
     grp = group(sq, owner)
     name = container_name(sq, owner, display)
     if name in _containers(sq, all_=False):
@@ -302,7 +304,7 @@ def ensure(sq: Squad, owner: str, display: str, *, home: str | None, work: bool,
               f"com.docker.compose.service={display}"]
     run(["docker", "run", "-d", "--name", name, "--init", *[x for label in labels for x in ("--label", label)],
          *_mounts(sq), *[x for volume, mount in volumes for x in ("-v", f"{volume}:{mount}")],
-         _image(sq, harness), "sleep", "infinity"])
+         ensure_image(sq, harness, extra) if extra else _image(sq, harness), "sleep", "infinity"])
     return name
 
 

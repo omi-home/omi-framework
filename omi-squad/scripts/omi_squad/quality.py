@@ -340,14 +340,14 @@ def run(sq, board, repo: str) -> "object":
         return Stop(key, "passed", "passed")
     # F1: the previous report must not survive into this run (carried rows are already read above).
     path.unlink(missing_ok=True)
-    docker.ensure_image(sq, extra=("browser",))
     # F7: stage review while the rev slot is held, so slots._stale sees the lock as live.
     # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
     # _chore_key/_reports find the chore whatever its stage.
     board.move_stage(key, "review")
     try:
+        # extra=("browser",): the container is created from the browser image, not the base one (F-68).
         outcome = runs.agent_run(
-            sq, board, key, kind="rev", role=ROLE, level="high", finish=False,
+            sq, board, key, kind="rev", role=ROLE, level="high", finish=False, extra=("browser",),
             fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or runs.collect(sq, board, key)
     finally:
         board.move_stage(key, "done")

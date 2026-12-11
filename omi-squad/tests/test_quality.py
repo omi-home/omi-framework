@@ -4,10 +4,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from unittest import mock
+
 from fake_squad import FakeSquad
 from helpers import enable_quality_control, git, make_repo, run_cli, write_acceptance
-from omi_squad import quality
-from omi_squad.config import SquadError
+from omi_squad import docker, quality
+from omi_squad.config import InfraError, SquadError
 from omi_squad.quality import criteria_for, features_since, write_criteria
 
 
@@ -142,6 +144,21 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn(f"/runs/{item['key']}/criteria.md", " ".join(self.fake.qc_argvs()[0]))
         criteria = (self.fake.runs(item["key"]) / "criteria.md").read_text(encoding="utf-8")
         self.assertIn("OMI-1.1", criteria)
+
+    def test_quality_control_runs_on_the_browser_image(self):
+        # Catches: the browser image built but the quality control container started from the base
+        # image without it (F-68), so browser criteria can never be checked.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        slots = {slot for slot, argv in self.fake.calls
+                 if argv[0] == "claude" and "/opt/omi/quality-control-engineer" in argv}
+        self.assertEqual(len(slots), 1)
+        created = [c for c in self.fake.docker.named("run") if c[c.index("--name") + 1] in slots]
+        self.assertEqual(len(created), 1)
+        self.assertIn("browser", created[0][-3])   # the image argument of `docker run`
+        self.assertEqual(self.fake.ups.count(("browser",)), 1)
 
     def test_two_runs_same_fail_reuse_one_bug(self):
         # F9: re-running quality control with the same FAIL must not add a duplicate bug.
@@ -360,6 +377,26 @@ class QualityControlRun(unittest.TestCase):
         second = quality.run(self.sq, self.board, "sandbox/api")
         self.assertEqual(second.key, first.key)
         self.assertEqual(self.board.show(first.key)["stage"], "done")
+
+    def test_report_rewritten_when_remove_group_fails(self):
+        # Catches (F-70): Docker dying right after the agent run raising out of remove_group before
+        # acceptance.md is rewritten, leaving the agent's raw file for require_accepted to trust.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "develop: deadbeef\n\n"
+                             "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | accepted: by hand |  |  |\n")
+        with mock.patch.object(docker, "remove_group", side_effect=InfraError("docker ps: daemon gone")):
+            stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertEqual(stop.kind, "cannot_check")
+        item = self.qc_item()
+        text = (self.fake.runs(item["key"]) / "acceptance.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(f"develop: {self.sha}"), text)
+        rows = quality.parse_report(self.fake.runs(item["key"]) / "acceptance.md")
+        self.assertEqual([r["id"] for r in rows], ["OMI-1.1", "OMI-1.2"])
+        self.assertEqual(rows[-1]["result"], "CANNOT_CHECK")
+        self.assertTrue(all(not r["accepted"] for r in rows))
+        with self.assertRaises(SquadError):
+            quality.require_accepted(self.sq, "sandbox/api", self.sha)
 
     def test_no_features_passes_without_agent(self):
         # F5: no finished feature since the last tag -> passed, empty report with the sha, no agent run.
