@@ -366,12 +366,18 @@ def _cmd_doc_diff(args, conn, root):
 
 def _cmd_doc_approve(args, conn, root):
     warning = ""
+    done_tasks = set()
     snap = documents.snapshot(root, args.path)   # a bad path raises here, as approve would
     if snap and snap[0] == "plan":
+        done_tasks = {r[0] for r in conn.execute(
+            "SELECT plan_task_number FROM items WHERE plan_path=? AND status='done'", (args.path,))}
         if args.repo is None:
             warning = "\nwarning: Files not checked: pass --repo <repo>"
         elif found := files_check.check(plan_import.parse_plan(snap[2], args.path), root / args.repo):
-            raise BoardError("\n".join(files_check.line(f) for f in found))
+            stale = [f for f in found if f["task"] not in done_tasks]
+            if stale:
+                raise BoardError("\n".join(files_check.line(f) for f in stale))
+            warning = "".join(f"\nwarning: {files_check.line(f)} (done task)" for f in found)
     data = documents.approve(conn, root, args.path, by=args.by, actor=args.actor)
     return data, f"{data['path']}: approved v{data['approved_number']} by {args.by}{warning}"
 

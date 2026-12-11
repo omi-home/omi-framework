@@ -208,7 +208,8 @@ def item_dict(conn, row, full=False) -> dict:
         "key": row["key"], "kind": row["kind"], "title": row["title"], "status": row["status"],
         "stage": row["stage"], "priority": row["priority"], "assignee": row["assignee"], "risk": row["risk"],
         "level": row["level"], "effective_level": effective_level(row["level"], row["risk"]),
-        "estimate": row["estimate"], "repo": row["repo_path"], "parent": _key_of(conn, row["parent_item_id"]),
+        "estimate": row["estimate"], "repo": row["repo_path"], "plan_task_number": row["plan_task_number"],
+        "parent": _key_of(conn, row["parent_item_id"]),
         "milestone": _milestone_name(conn, row["milestone_id"]),
         "labels": [r[0] for r in conn.execute("SELECT label FROM item_labels WHERE item_id=? ORDER BY label", (item_id,))],
         "files": [{"action": r[0], "path": r[1]} for r in

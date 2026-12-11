@@ -245,6 +245,49 @@ class Documents(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(documents.get_doc(self.conn, PLAN)["status"], "approved")
 
+    def plan_two_tasks(self):
+        return ("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                f"- Modify: `{MODULE}`\n"
+                "- Test: `omi-board/tests/test_a.py`\n"
+                "- Test: `omi-board/tests/test_c.py`\n\n"
+                "- [ ] Step 2: Run\n\n"
+                "Run: `python3 -m pytest -q omi-board/tests`\nExpected: PASS.\n\n"
+                "### Task 2: B\n\n**Files:**\n"
+                "- Modify: `omi-board/scripts/omi_board/quota.py`\n"
+                "- Test: `omi-board/tests/test_a.py`\n")
+
+    def test_approve_plan_ignores_findings_of_done_task_and_warns(self):
+        # Catches: editing a plan after its task is done refused by that task's own old Run step.
+        make_plan_repo(self.root, PLAN, self.plan_two_tasks())
+        self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
+                          " VALUES ('OMI-1', 1, 1, 'feature', 'P', '', 'p2', 'r', ?, 0, 'done')", (PLAN,))
+        self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
+                          " VALUES ('OMI-2', 1, 2, 'task', 'A', '', 'p2', 'r', ?, 1, 'done')", (PLAN,))
+        self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
+                          " VALUES ('OMI-3', 1, 3, 'task', 'B', '', 'p2', 'r', ?, 2, 'todo')", (PLAN,))
+        self.conn.commit()
+        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r")
+        self.assertEqual(code, 0, err)
+        self.assertIn("warning: Task 1: Step 2 runs the whole folder omi-board/tests:"
+                      " run only the task's test files (the gate runs the suites) (done task)", out)
+        self.assertEqual(documents.get_doc(self.conn, PLAN)["status"], "approved")
+
+    def test_approve_plan_refused_for_findings_of_todo_task(self):
+        # Catches: a done-status filter that also lets an open task's folder step through.
+        make_plan_repo(self.root, PLAN, self.plan_two_tasks())
+        self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
+                          " VALUES ('OMI-1', 1, 1, 'feature', 'P', '', 'p2', 'r', ?, 0, 'done')", (PLAN,))
+        self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
+                          " VALUES ('OMI-2', 1, 2, 'task', 'A', '', 'p2', 'r', ?, 1, 'todo')", (PLAN,))
+        self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
+                          " VALUES ('OMI-3', 1, 3, 'task', 'B', '', 'p2', 'r', ?, 2, 'todo')", (PLAN,))
+        self.conn.commit()
+        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r")
+        self.assertEqual(code, 1)
+        self.assertIn("Task 1: Step 2 runs the whole folder omi-board/tests", err)
+        self.assertNotIn("approved v", out)
+        self.assertNotIn("approved", [d["status"] for d in documents.list_docs(self.conn) if d["path"] == PLAN])
+
     def test_approve_plan_no_repo_known_warns_and_approves(self):
         make_plan_repo(self.root, PLAN, self.plan_missing())
         self.conn.commit()

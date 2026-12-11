@@ -82,12 +82,14 @@ def _check_repos(tasks: list[dict], plan_rel: str) -> None:
 
 def _check_tests(board: Board, plan_rel: str, tasks: list[dict]) -> None:
     """Refuse a plan whose task modifies a module that a test uses, when the task's Files (or Unaffected) miss the test:
-    the test would break and the engineer may not edit it."""
-    files = {task["key"]: {f["path"] for f in task["files"]} for task in tasks}
+    the test would break and the engineer may not edit it. A done task's findings are skipped."""
+    done = {task["plan_task_number"] for task in tasks if task["status"] == "done"}   # a done task never refuses init
+    files = {task["key"]: {f["path"] for f in task["files"]} for task in tasks if task["status"] != "done"}
     missing = []
     for repo in dict.fromkeys(task["repo"] for task in tasks):
-        mine = set().union(*(files[t["key"]] for t in tasks if t["repo"] == repo))   # a repo's findings name its own tasks' files
-        missing += [f for f in board.files_check(plan_rel, repo) if f["module"] in mine]
+        mine = set().union(*(files[t["key"]] for t in tasks if t["repo"] == repo and t["status"] != "done"))
+        missing += [f for f in board.files_check(plan_rel, repo)
+                    if f["module"] in mine and f["task"] not in done]
     if missing:
         raise SquadError("\n".join([f"plan {plan_rel} has tests missing from Files:", *(f["line"] for f in missing)]))
 

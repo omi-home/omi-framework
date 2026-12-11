@@ -330,6 +330,12 @@ class InitFilesCheck(unittest.TestCase):
             "Task 1: omi-board/tests/test_x.py uses omi-board/scripts/omi_board/items.py: "
             "add it to Files or mark it Unaffected"])
 
+    def test_init_ignores_findings_of_done_tasks(self):
+        # Catches: `init` refused by a done task's missing Test line.
+        self.assertEqual(self.board.show("OMI-2")["status"], "todo")
+        self.board.move_status("OMI-2", "done")
+        self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], [])
+
     def test_init_passes_when_marked_unaffected(self):
         self.write_plan("- Unaffected: `omi-board/tests/test_x.py` (fixtures only)\n")
         self.assertEqual(hub.init(self.sq, self.board, "docs/plans/p.md")["ready"], ["OMI-2"])
