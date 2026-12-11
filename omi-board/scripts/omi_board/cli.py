@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, coordination, documents, files_check, findings, items, milestones, plan_import, provider_models, quota, store, web
+from . import agent_runs, coordination, documents, files_check, findings, items, milestones, plan_import, quota, store
 from . import squad_config as sc
 from .store import BoardError, RootError
 
@@ -49,6 +49,7 @@ def _file_arg(value):
 
 def _port(value):
     """0 (any free port) or a port whose fallback range port..port+9 stays within 65535."""
+    from . import web
     port = int(value) if value.isdigit() else -1
     if not 0 <= port <= 65535 - (web.PORT_TRIES - 1):
         raise argparse.ArgumentTypeError(f"'{value}' must be 0-{65535 - (web.PORT_TRIES - 1)}")
@@ -520,6 +521,7 @@ def _cmd_sc_account_models(args, conn, root):
     if args.fetch:
         if args.add or args.remove or args.fast is not None or args.no_fast:
             raise BoardError("--fetch only lists the provider's models: save them with --add in a second call")
+        from . import provider_models
         names = provider_models.for_account(conn, args.name)
         return {"models": names}, "\n".join(names) or "(no models)"
     fast = sc.KEEP if args.fast is None and not args.no_fast else args.fast
@@ -868,6 +870,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
         if args.command == "web":   # like backup, it opens its own (read-only) connections
+            from . import web
             web.serve(Path(args.root), args.port, not args.no_open)
             return 0
         data, text = _run(args, Path(args.root))

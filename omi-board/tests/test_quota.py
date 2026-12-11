@@ -350,7 +350,7 @@ class QuotaCli(unittest.TestCase):
     def test_refresh_command(self):
         http = FakeHttp(usage=lambda: _http_error(claude_subscription.USAGE_URL, 429, {"Retry-After": "60"}),
                         messages=lambda: _Response(200, MESSAGES_HEADERS))
-        with mock.patch.object(quota.urllib.request, "urlopen", http):
+        with mock.patch("urllib.request.urlopen", http):
             data = run_cli_json(self.root, "squad-config", "account", "refresh", "A")
         self.assertEqual(data["source"], "read")
         self.assertIn("five_hour", data["usage"])
