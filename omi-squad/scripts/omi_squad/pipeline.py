@@ -339,12 +339,12 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     return stop
 
 
-def _merge_lock(sq: Squad):
-    """(handle, acquired) for `.omi/squad/merge.lock`: an OS flock (msvcrt.locking on Windows), non-blocking.
+def _merge_lock(sq: Squad, name: str = "merge"):
+    """(handle, acquired) for `.omi/squad/<name>.lock`: an OS flock (msvcrt.locking on Windows), non-blocking.
 
     The OS frees it when the holder dies, so a queue row left at `merging` under a held lock belongs to a
     dead drainer. shortcut: one lock per workspace, enough while one host runs the squad."""
-    path = sq.root / ".omi" / "squad" / "merge.lock"
+    path = sq.root / ".omi" / "squad" / f"{name}.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a+", encoding="utf-8")
     try:
@@ -420,9 +420,14 @@ def drain_queue(sq: Squad, board: Board, all_merged: bool = False) -> list[Stop]
                 stop = Stop(key, "infra", str(exc))
             # A requeued key parks only when no run owns it any more: the drainer that died may not be the
             # owner (a live `_merge` of another process queued it), and a live owner handles its own
-            # conflict through state.json. `state` still holds the pid from when the key was popped.
-            parks = hand_queued or (key in requeued
-                                    and (state.get("merge_pid") is None or not _pid_alive(state["merge_pid"])))
+            # conflict through state.json. The owner holds `owner-<key>.lock` while it waits, so taking
+            # it here (then releasing) proves no owner is alive; the OS frees it when the owner dies.
+            parks = hand_queued
+            if key in requeued and not parks:
+                owner, taken = _merge_lock(sq, f"owner-{key}")
+                if taken:
+                    _merge_unlock(owner)
+                    parks = True
             if stop and stop.kind != "merged" and parks:
                 stop = _stop(sq, board, key, stop)
             elif stop and hand_queued:
@@ -438,19 +443,6 @@ def drain_queue(sq: Squad, board: Board, all_merged: bool = False) -> list[Stop]
         _merge_unlock(handle)
 
 
-def _pid_alive(pid: int) -> bool:
-    """True when a process with `pid` exists. `os.kill(pid, 0)` sends no signal on POSIX and, on Windows,
-    only raises when the process is gone (or the pid is invalid), so OSError covers both. PermissionError
-    means the process exists but is owned by someone else: still alive."""
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
-
-
 def _clear_hand_queued(sq: Squad, key: str) -> None:
     state = runs.load_state(sq.root, key)
     if state.pop("hand_queued", None) is not None:
@@ -462,15 +454,22 @@ def _merge(sq: Squad, board: Board, key: str) -> dict:
     state = runs.load_state(sq.root, key)
     state.pop("merge_result", None)
     state.pop("hand_queued", None)   # a stale flag from a killed `merge`: this run owns the key
-    state["merge_pid"] = os.getpid()   # a later drainer parks a requeued failure only when this owner is gone
     runs.save_state(sq.root, key, state)
-    board.queue("add", key)
-    while True:
-        drain_queue(sq, board)
-        result = runs.load_state(sq.root, key).get("merge_result")
-        if result:
-            return result
-        time.sleep(POLL_SECONDS)
+    # Held until this returns: a later drainer that requeues this key parks its failure only when it can
+    # take this lock itself, i.e. this owner is gone (the OS frees the lock when the owner dies).
+    # Another live `_merge` of the same key would be a bug upstream; its untaken lock makes its own
+    # later failure look ownerless, which parks like a dead owner's.
+    handle, _ = _merge_lock(sq, f"owner-{key}")
+    try:
+        board.queue("add", key)
+        while True:
+            drain_queue(sq, board)
+            result = runs.load_state(sq.root, key).get("merge_result")
+            if result:
+                return result
+            time.sleep(POLL_SECONDS)
+    finally:
+        _merge_unlock(handle)
 
 
 # ---- fix rounds and the pipeline ----------------------------------------------------------------------------

@@ -432,11 +432,10 @@ class LowRisk(PipelineBase):
         # Catches: a requeued key parked (and reported to main) while the run that owns it is
         # still alive in `_merge` and will handle its own conflict: main's `fix` would resume
         # the same engineer session the owner resumes.
-        import os
         self._queued_at_merging("OMI-2")
-        state = runs.load_state(self.sq.root, "OMI-2")
-        state["merge_pid"] = os.getpid()   # this test process stands in for the live owner run
-        runs.save_state(self.sq.root, "OMI-2", state)
+        # This test process holds OMI-2's owner lock, standing in for the live owner run in `_merge`.
+        handle, taken = pipeline._merge_lock(self.sq, "owner-OMI-2")
+        self.assertTrue(taken)
 
         def conflict(sq, board, key):
             board.move_stage(key, "merging")
@@ -444,8 +443,11 @@ class LowRisk(PipelineBase):
             pipeline._set_result(sq, key, "conflict", "rebase conflicts")
             return pipeline.Stop(key, "conflict", "rebase conflicts")
 
-        with mock.patch.object(pipeline, "merge_one", conflict):
-            stops = pipeline.drain_queue(self.sq, self.board)
+        try:
+            with mock.patch.object(pipeline, "merge_one", conflict):
+                stops = pipeline.drain_queue(self.sq, self.board)
+        finally:
+            pipeline._merge_unlock(handle)
         self.assertEqual(self.kinds(stops), [])
         self.assertEqual(self.board.show("OMI-2")["stage"], "merging")   # untouched: the owner handles it
         state = runs.load_state(self.sq.root, "OMI-2")
