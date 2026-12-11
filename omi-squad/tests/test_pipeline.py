@@ -428,6 +428,31 @@ class LowRisk(PipelineBase):
         self.assertIn("requeued after an interrupted merge",
                       (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
+    def test_requeued_row_whose_owner_is_alive_does_not_park(self):
+        # Catches: a requeued key parked (and reported to main) while the run that owns it is
+        # still alive in `_merge` and will handle its own conflict: main's `fix` would resume
+        # the same engineer session the owner resumes.
+        import os
+        self._queued_at_merging("OMI-2")
+        state = runs.load_state(self.sq.root, "OMI-2")
+        state["merge_pid"] = os.getpid()   # this test process stands in for the live owner run
+        runs.save_state(self.sq.root, "OMI-2", state)
+
+        def conflict(sq, board, key):
+            board.move_stage(key, "merging")
+            board.queue("done", key)
+            pipeline._set_result(sq, key, "conflict", "rebase conflicts")
+            return pipeline.Stop(key, "conflict", "rebase conflicts")
+
+        with mock.patch.object(pipeline, "merge_one", conflict):
+            stops = pipeline.drain_queue(self.sq, self.board)
+        self.assertEqual(self.kinds(stops), [])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")   # untouched: the owner handles it
+        state = runs.load_state(self.sq.root, "OMI-2")
+        self.assertNotIn("last_stop", state)
+        self.assertEqual(state["merge_result"]["kind"], "conflict")   # left for the owner's `_merge` loop
+        self.assertEqual(self.board.queue("list"), [])
+
     def test_manual_gate_fail_still_reports(self):
         self._infra_at_gate()
         self.fake.verify_plan.write_text("1")

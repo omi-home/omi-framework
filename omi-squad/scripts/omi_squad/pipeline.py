@@ -418,15 +418,37 @@ def drain_queue(sq: Squad, board: Board, all_merged: bool = False) -> list[Stop]
                 board.queue("done", key)   # never leave the queue blocked behind a broken item
                 _set_result(sq, key, "infra", str(exc))
                 stop = Stop(key, "infra", str(exc))
-            if stop and stop.kind != "merged" and (hand_queued or key in requeued):
+            # A requeued key parks only when no run owns it any more: the drainer that died may not be the
+            # owner (a live `_merge` of another process queued it), and a live owner handles its own
+            # conflict through state.json. `state` still holds the pid from when the key was popped.
+            parks = hand_queued or (key in requeued
+                                    and (state.get("merge_pid") is None or not _pid_alive(state["merge_pid"])))
+            if stop and stop.kind != "merged" and parks:
                 stop = _stop(sq, board, key, stop)
             elif stop and hand_queued:
                 _clear_hand_queued(sq, key)
-            if stop and (hand_queued or key in requeued or (all_merged and stop.kind == "merged")):
+            # Reported: hand-queued and parked stops, a requeued key's merged stop (its recovery reports
+            # it), and every merged stop under `all_merged`. A live owner's failed requeued merge is not
+            # reported: the owner reads it from state.json and handles it.
+            if stop and (parks or (key in requeued and stop.kind == "merged")
+                         or (all_merged and stop.kind == "merged")):
                 stops.append(stop)
         return stops
     finally:
         _merge_unlock(handle)
+
+
+def _pid_alive(pid: int) -> bool:
+    """True when a process with `pid` exists. `os.kill(pid, 0)` sends no signal on POSIX and, on Windows,
+    only raises when the process is gone (or the pid is invalid), so OSError covers both. PermissionError
+    means the process exists but is owned by someone else: still alive."""
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 def _clear_hand_queued(sq: Squad, key: str) -> None:
@@ -440,6 +462,7 @@ def _merge(sq: Squad, board: Board, key: str) -> dict:
     state = runs.load_state(sq.root, key)
     state.pop("merge_result", None)
     state.pop("hand_queued", None)   # a stale flag from a killed `merge`: this run owns the key
+    state["merge_pid"] = os.getpid()   # a later drainer parks a requeued failure only when this owner is gone
     runs.save_state(sq.root, key, state)
     board.queue("add", key)
     while True:
