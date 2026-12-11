@@ -196,6 +196,8 @@ def _cmd_release(args, root):
 def _cmd_gate(args, root):
     """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, go on like `run`."""
     sq, board = config.load(root), Board(root)
+    if any(r["key"] == args.key for r in board.queue("list")):
+        raise SquadError(f"{args.key} is in the merge queue: run merge")
     item = board.show(args.key)
     # Before gate() moves the stage. An item stopped at review findings is not stuck: its findings wait for main.
     stage = pipeline.stage_before_wait(sq, item)

@@ -68,6 +68,12 @@ class Skill(unittest.TestCase):
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("outside Files:", reviewer)
 
+    def test_skill_documents_interrupted_merge(self):
+        # Catches: main not told `merge` also takes back a merge interrupted mid-way.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("interrupted merge", body)
+        self.assertIn("<omi-squad> merge", body)
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):

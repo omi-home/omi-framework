@@ -4,6 +4,7 @@ A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts g
 waking main, until max_attempts. Whichever process pops an item from the merge queue merges it and leaves the
 result in the item's state.json (`merge_result`) for the process that owns the item.
 """
+import os
 import re
 import shutil
 import threading
@@ -320,33 +321,85 @@ def merge_one(sq: Squad, board: Board, key: str) -> Stop | None:
     return Stop(key, "merged", done["develop_sha"])
 
 
+def _merge_lock(sq: Squad):
+    """(handle, acquired) for `.omi/squad/merge.lock`: an OS flock (msvcrt.locking on Windows), non-blocking.
+
+    The OS frees it when the holder dies, so a queue row left at `merging` under a held lock belongs to a
+    dead drainer. shortcut: one lock per workspace, enough while one host runs the squad."""
+    path = sq.root / ".omi" / "squad" / "merge.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "a+", encoding="utf-8")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None, False
+    return handle, True
+
+
+def _merge_unlock(handle) -> None:
+    if handle is None:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
 def drain_queue(sq: Squad, board: Board) -> list[Stop]:
     """Merge every queued key. No pipeline waits on a key main queued from `waiting`: whoever drains it, its
     non-merged stop (conflict or failed re-gate included, under its own kind, so the next `fix` counts as an
     attempt) parks it again. Every other key belongs to a `run` that reads its result from state.json.
-    Returns the stops of hand-queued keys and every `merged` one."""
-    stops = []
-    while (popped := board.queue("next")) is not None:
-        key = popped["key"]
-        state = runs.load_state(sq.root, key)
-        # remembered in state.json: after a lost fast-forward race the requeued key comes back at `merging`
-        hand_queued = state.get("hand_queued") or board.show(key)["stage"] == "waiting"
-        if hand_queued and not state.get("hand_queued"):
-            state["hand_queued"] = True
-            runs.save_state(sq.root, key, state)
-        try:
-            stop = merge_one(sq, board, key)
-        except (InfraError, SquadError) as exc:
-            board.queue("done", key)   # never leave the queue blocked behind a broken item
-            _set_result(sq, key, "infra", str(exc))
-            stop = Stop(key, "infra", str(exc))
-        if stop and stop.kind != "merged" and hand_queued:
-            stop = _stop(sq, board, key, stop)
-        elif stop and hand_queued:
-            _clear_hand_queued(sq, key)
-        if stop and (hand_queued or stop.kind == "merged"):
-            stops.append(stop)
-    return stops
+    Returns the stops of hand-queued keys and every `merged` one.
+
+    Holds `.omi/squad/merge.lock` (an OS lock the OS frees when this process dies) for the whole drain, so
+    two live drainers never merge at once: the second returns `[]`, as when `queue next` returns None. With
+    the lock held, a row still at `merging` belongs to a dead drainer: requeue it (and log it) first."""
+    handle, held = _merge_lock(sq)
+    if not held:
+        return []
+    try:
+        stops = []
+        for row in [r for r in board.queue("list") if r["state"] == "merging"]:
+            key = row["key"]
+            board.queue("requeue", key)
+            folder = packet.runs_dir(sq.root, key)
+            folder.mkdir(parents=True, exist_ok=True)
+            with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+                f.write("\nrequeued after an interrupted merge\n")
+        while (popped := board.queue("next")) is not None:
+            key = popped["key"]
+            state = runs.load_state(sq.root, key)
+            # remembered in state.json: after a lost fast-forward race the requeued key comes back at `merging`
+            hand_queued = state.get("hand_queued") or board.show(key)["stage"] == "waiting"
+            if hand_queued and not state.get("hand_queued"):
+                state["hand_queued"] = True
+                runs.save_state(sq.root, key, state)
+            try:
+                stop = merge_one(sq, board, key)
+            except (InfraError, SquadError) as exc:
+                board.queue("done", key)   # never leave the queue blocked behind a broken item
+                _set_result(sq, key, "infra", str(exc))
+                stop = Stop(key, "infra", str(exc))
+            if stop and stop.kind != "merged" and hand_queued:
+                stop = _stop(sq, board, key, stop)
+            elif stop and hand_queued:
+                _clear_hand_queued(sq, key)
+            if stop and (hand_queued or stop.kind == "merged"):
+                stops.append(stop)
+        return stops
+    finally:
+        _merge_unlock(handle)
 
 
 def _clear_hand_queued(sq: Squad, key: str) -> None:
