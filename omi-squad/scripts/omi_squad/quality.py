@@ -150,7 +150,8 @@ def _parse_row(line: str) -> dict | None:
         return None
     result = cells[1].strip().upper()
     if result not in RESULTS:
-        result = "CANNOT_CHECK" if result.startswith("CANNOT") else result
+        # F3: anything else (FAILED, Fail ❌, N/A) is not a pass; it is unverified.
+        result = "CANNOT_CHECK"
     accepted = None
     evidence = cells[2]
     for cell in cells[2:]:
@@ -426,8 +427,8 @@ def require_accepted(sq, repo: str, sha: str) -> list[dict]:
         refuse()
     key, path = found
     rows = _with_texts(sq, key, parse_report(path))
-    if not rows or any(r["result"] == "FAIL" for r in rows) or \
-            any(r["result"] == "CANNOT_CHECK" and not r.get("accepted") for r in rows):
+    # F3/F5: refuse unless every row is PASS or accepted; an empty report for this sha is accepted (see run).
+    if any(r["result"] != "PASS" and not r.get("accepted") for r in rows):
         refuse()
     return rows
 

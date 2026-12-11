@@ -168,6 +168,17 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn("OMI-1.2", stop.detail)
         self.assertIn("not reported", stop.detail)
 
+    def test_unknown_result_does_not_pass_or_open_gate(self):
+        # F3: a row `Fail ❌` (or any result outside PASS/FAIL/CANNOT_CHECK) must not count as passed.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+                             "| OMI-1.1 | PASS | ran it |  |  |\n"
+                             "| OMI-1.2 | Fail ❌ | ran it | expected small, saw big |  |\n")
+        stop = quality.run(self.sq, self.board, "sandbox/api")
+        self.assertNotEqual(stop.kind, "passed")
+        with self.assertRaises(SquadError):
+            quality.require_accepted(self.sq, "sandbox/api", self.sha)
+
     def test_one_cannot_check_gives_cannot_check(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
