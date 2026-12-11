@@ -39,10 +39,10 @@ def _is_io(module: str) -> bool:
 
 
 def _is_js_io(module: str) -> bool:
-    # JS: any node:* builtin, or a bare I/O builtin module (fs.promises -> "fs").
+    # JS: any node:* builtin, or a bare I/O builtin module (fs/promises -> "fs").
     if module.startswith("node:"):
         return True
-    return _top(module) in JS_IO_MODULES
+    return module.split("/", 1)[0] in JS_IO_MODULES
 
 
 def _same_feature(src: Place, dst: Place) -> bool:
@@ -76,6 +76,4 @@ def problem(src: Place, module: str, dst: Place | None = None) -> str | None:
     if dst.layer in banned:
         return f"{src.layer} imports {dst.layer}"
 
-    # domain/use_cases reaching an entry or another layer's file via a path-like module
-    # (JS adapters use resolved paths already as dst; covered above).
     return None

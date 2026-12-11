@@ -58,7 +58,7 @@ def expected_source(test_rel: str, stack: str, packages: dict[str, str]) -> str 
         base = _pkg_folder(packages, plugin or None, stack)
         if base is None:
             return None
-        return "/".join([base, *tail[:-1], f"{stem}.js"]) if len(tail) > 1 else f"{base}/web/{stem}.js"
+        return "/".join([base, *tail[:-1], f"{stem}.js"])
 
     if not name.startswith("test_") or not name.endswith(".py"):
         return None

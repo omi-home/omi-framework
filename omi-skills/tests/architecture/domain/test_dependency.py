@@ -120,6 +120,8 @@ class JsRule(unittest.TestCase):
         self.assertEqual(problem(JS_MODEL, "node:fs"), "model imports node:fs (I/O)")
         self.assertEqual(problem(JS_USE_CASES, "child_process"), "use-cases imports child_process (I/O)")
         self.assertEqual(problem(JS_USE_CASES, "node:child_process"), "use-cases imports node:child_process (I/O)")
+        self.assertEqual(problem(JS_MODEL, "fs/promises"), "model imports fs/promises (I/O)")
+        self.assertEqual(problem(JS_USE_CASES, "child_process/x"), "use-cases imports child_process/x (I/O)")
         self.assertEqual(problem(JS_USE_CASES, "https"), "use-cases imports https (I/O)")
         self.assertIsNone(problem(JS_MODEL, "lodash"))
 

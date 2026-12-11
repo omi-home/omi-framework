@@ -24,8 +24,6 @@ def _layer_of(rest: list[str]) -> str | None:
         if stem == "ports" or stem in PY_LAYERS:
             return stem
         return None
-    if first.endswith((".js", ".mjs")) and len(rest) == 1:
-        return None
     if first in PY_LAYERS or first in JS_LAYERS:
         return first
     return None
