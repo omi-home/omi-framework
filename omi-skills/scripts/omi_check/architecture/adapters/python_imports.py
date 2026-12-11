@@ -7,7 +7,7 @@ class PythonImports:
         """(line, absolute dotted module) per import; [] on a syntax error."""
         try:
             tree = ast.parse(text)
-        except SyntaxError:
+        except (SyntaxError, ValueError):
             return []
         found: list[tuple[int, str]] = []
         for node in ast.walk(tree):
@@ -16,15 +16,14 @@ class PythonImports:
                     found.append((node.lineno, alias.name))
             elif isinstance(node, ast.ImportFrom):
                 base = self._base(node, module)
-                # Absolute from-imports name the base module; relative ones also name
-                # each member (`from ..domain import findings` -> domain + domain.findings,
-                # `from . import ports` -> use_cases.ports only).
+                # `from X import a, b` names X and X.a/X.b (F3 ruling), so a layer
+                # rule sees `from pkg.feature import adapters` like `import pkg.feature.adapters`.
+                # `from . import ports` names only the member (no module part).
                 if node.level == 0 or node.module:
                     found.append((node.lineno, base))
-                if node.level > 0:
-                    for alias in node.names:
-                        if alias.name != "*":
-                            found.append((node.lineno, f"{base}.{alias.name}" if base else alias.name))
+                for alias in node.names:
+                    if alias.name != "*":
+                        found.append((node.lineno, f"{base}.{alias.name}" if base else alias.name))
         return found
 
     @staticmethod
