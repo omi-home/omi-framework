@@ -56,13 +56,15 @@ def _tests(repo_dir: Path) -> list[str]:
     return sorted(found)
 
 
-_RUN = re.compile(r"^\s*(?:- \[[ x]\]\s*)?Step\s+(\S+?)[:.].*$", re.M)
+_RUN = re.compile(r"^\s*(?:- \[[ x]\]\s*)?\*{0,2}Step\s+(\S+?)[:.].*$", re.M)
 _COMMAND = re.compile(r"^\s*Run:\s*`([^`]+)`", re.M)
+_STEP_CMD = re.compile(r"\*\*\s+`([^`]+)`")
 _CMD_FOLDER = re.compile(r"(?<![\w./-])([\w.-]+(?:/[\w.-]+)*/tests)(?![\w./-])")
 
 
 def _run_steps(body: str) -> list[tuple[str, str]]:
-    """(step label, command) for each Run: line in a task body, fenced blocks skipped."""
+    """(step label, command) for each Run: line in a task body, fenced blocks skipped.
+    A backticked command on the step line itself is that step's command."""
     steps, label, fenced = [], None, False
     for raw in body.splitlines():
         if raw.lstrip().startswith("```"):
@@ -72,6 +74,10 @@ def _run_steps(body: str) -> list[tuple[str, str]]:
             continue
         if m := _RUN.match(raw):
             label = m.group(1)
+            if cmd := _STEP_CMD.search(raw):
+                # command sits outside the bold span, e.g. `- [ ] **Step 4: Run** \`cmd\``
+                steps.append((label, cmd.group(1)))
+                label = None
             continue
         if label and (m := _COMMAND.match(raw)):
             steps.append((label, m.group(1)))

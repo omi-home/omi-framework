@@ -61,6 +61,21 @@ class Uses(unittest.TestCase):
         self.assertTrue(files_check.uses("tests/test_run.py", 'RUN = "run.py"', "scripts/run.py"))
 
 
+class RunSteps(unittest.TestCase):
+    def test_bold_step_with_run_line(self):
+        self.assertEqual(files_check._run_steps("- [ ] **Step 2: Run test to verify it fails**\n\n"
+                                                 "Run: `python3 -m pytest -q omi-squad/tests`"),
+                         [("2", "python3 -m pytest -q omi-squad/tests")])
+
+    def test_command_on_the_step_line(self):
+        self.assertEqual(files_check._run_steps("- [ ] **Step 4: Run** `cd omi-framework && python3 -m pytest -q omi-squad/tests/test_a.py`. Expected: PASS."),
+                         [("4", "cd omi-framework && python3 -m pytest -q omi-squad/tests/test_a.py")])
+
+    def test_plain_step_with_run_line(self):
+        self.assertEqual(files_check._run_steps("- [ ] Step 2: Run\n\nRun: `pytest -q x.py`"),
+                         [("2", "pytest -q x.py")])
+
+
 class Check(unittest.TestCase):
     def test_check_reports_missing_and_respects_files_and_unaffected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -174,6 +189,18 @@ class Check(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     found = files_check.check(plan, _repo(tmp))
                 self.assertEqual([f for f in found if f.get("serial")], [])
+
+    def test_bold_steps_report_folder_and_serial(self):
+        plan_text = PLAN + ("\n- [ ] **Step 2: Run test to verify it fails**\n\n"
+                            "Run: `python3 -m pytest -q omi-squad/tests`\nExpected: FAIL\n"
+                            "- [ ] **Step 4: Run** `cd omi-framework && python3 -m pytest -q omi-squad/tests/test_a.py`. Expected: PASS.\n")
+        plan = parse_plan(plan_text)
+        with tempfile.TemporaryDirectory() as tmp:
+            found = files_check.check(plan, _repo(tmp))
+        folder = [f for f in found if "folder" in f]
+        serial = [f for f in found if f.get("serial")]
+        self.assertEqual([(f["step"], f["folder"]) for f in folder], [("2", "omi-squad/tests")])
+        self.assertEqual([f["step"] for f in serial], ["4"])
 
     def test_files_check_needs_no_board_lock(self):
         import sqlite3
