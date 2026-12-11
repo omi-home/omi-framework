@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root
-from omi_squad import hub
+from omi_squad.plan.use_cases.init import init as plan_init
+from omi_squad.entry import wiring
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.adapters.docker import cli as docker_cli
@@ -194,7 +195,7 @@ class FakeSquad:
         ]
         for target, name, value in patches:
             self._stack.enter_context(mock.patch.object(target, name, value))
-        hub.init(self.sq, self.board, "docs/plans/p.md")
+        plan_init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
         return self
 
     def __exit__(self, *exc):

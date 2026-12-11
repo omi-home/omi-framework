@@ -1,0 +1,85 @@
+"""The next use case (plan/use_cases/next_tasks): deps, locks and TASK_KINDS, on real git."""
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+import helpers  # noqa: F401
+from fake_squad import add_account
+from helpers import PLUGIN, make_repo, make_root
+from omi_squad.entry import wiring
+from omi_squad.plan.use_cases.init import init
+from omi_squad.plan.use_cases.next_tasks import next_tasks
+from omi_squad.shared.adapters import settings_file
+from omi_squad.shared.adapters.board_client import BoardClient
+from omi_squad.shared.adapters.docker import cli as docker_cli
+from unittest import mock
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
+SETTING = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go"}]}}
+
+
+class Next(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self._tmp.name) / "ws", SETTING)
+        self.host = make_repo(self.root / "sandbox" / "api", {"a.go": "package a\n", "shared.go": "package a\n"})
+        self.sq = settings_file.load(self.root)
+        self.board = BoardClient(self.root, SCRIPT)
+        (self.root / "docs" / "plans").mkdir(parents=True)
+        shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
+        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.board.call("doc", "approve", "docs/plans/p.md")
+        add_account(self.root, "A", "tok-A", "--kind", "subscription")
+        self._daemon = mock.patch.object(docker_cli, "ensure_daemon")
+        self._daemon.start()
+
+    def tearDown(self):
+        self._daemon.stop()
+        self._tmp.cleanup()
+
+    def _next(self):
+        return next_tasks(wiring.plan_ports(self.sq, self.board), self.sq)
+
+    def test_next_respects_deps_and_locks(self):
+        init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        # Catches: `next` naming a profile, not the level the task runs at (a high-risk task with Level medium: medium).
+        extra = self.board.call("add", "task", "Gamma", "--repo", "sandbox/api", "--risk", "high",
+                                "--level", "medium")["key"]   # OMI-4
+        self.board.move_stage(extra, "ready")
+        self.board.call("depend", extra, "OMI-2")
+        # OMI-2 and OMI-3 share shared.go: import-plan already made OMI-3 depend on OMI-2.
+        self.assertEqual([t["key"] for t in self._next()], ["OMI-2"])
+        self.assertEqual(self._next()[0]["level"], "low")   # low risk, no Level
+        self.board.move_stage("OMI-2", "done")
+        listed = {t["key"]: t["level"] for t in self._next()}
+        self.assertEqual(listed, {"OMI-3": "high", extra: "medium"})
+        # a lock held by another item hides a task even when its deps are done
+        (self.root / "docs" / "plans" / "q.md").write_text(
+            "# Q\n\n### Task 1: Holder\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Modify: `shared.go`\n",
+            encoding="utf-8")
+        holder = self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"][-1]
+        self.board.lock(holder)
+        self.assertEqual([t["key"] for t in self._next()], [extra])
+
+    def test_next_hands_out_task_kinds_only(self):
+        # Catches: a plan-level item (epic, nfr, change) set to stage ready handed out to an engineer as a task.
+        init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        plan_level = [self.board.call("add", kind, f"{kind} item", "--repo", "sandbox/api")["key"]
+                      for kind in ("epic", "nfr", "change")]
+        for key in plan_level:
+            self.board.move_stage(key, "ready")
+        self.assertEqual([t["key"] for t in self._next()], ["OMI-2"])
+
+    def test_next_skips_tasks_already_done(self):
+        # Catches: a task closed by hand (`move --status done`) left at stage ready still handed out by `next`.
+        init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        self.board.move_status("OMI-2", "done")
+        self.assertEqual([t["key"] for t in self._next()], ["OMI-3"])
+        # closing as done also ends the stage (omi-board Task 3); the item must not be handed out again
+        self.assertEqual(self.board.show("OMI-2")["status"], "done")
+
+
+if __name__ == "__main__":
+    unittest.main()

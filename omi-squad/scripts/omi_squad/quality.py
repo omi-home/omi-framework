@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import hub, release
+from . import release
 from .shared.adapters.docker import volumes as docker_volumes
 from .shared.adapters.git import Git
 from .shared.domain.errors import InfraError, SquadError
@@ -383,7 +383,7 @@ def run(sq, board, repo: str) -> "object":
     key = _chore_key(board, repo)
     if not hub_path(sq, repo).exists():
         raise SquadError(f"{repo}: no hub {sq.base_branch}")
-    hub.push_base(sq, repo)
+    wiring.plan_ports(sq, board).repos.push_base(repo)
     sha = _hub_sha(sq, repo)
     features = features_since(sq, board, repo)
     criteria = [row for feature in features for row in criteria_for(sq.root, feature)]

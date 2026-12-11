@@ -13,7 +13,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import hub
+from .entry import wiring
+from .plan.use_cases.sync import sync as plan_sync
 from .shared.adapters.container_jobs import ContainerJobs
 from .shared.domain.paths import hub_path
 from .shared.adapters.docker import images as docker_images
@@ -230,7 +231,7 @@ def start(sq: Squad, board: BoardClient, repo: str) -> dict:
     if waiting:
         raise SquadError(f"tasks waiting for main: {', '.join(waiting)}; fix, merge or drop them, then release")
     host, base = sq.root / repo, sq.base_branch
-    hub.sync(sq, repo)
+    plan_sync(wiring.plan_ports(sq, board), sq, repo)
     if Git().run(host, "branch", "--show-current") != base:
         raise SquadError(f"{repo}: check out '{base}' first")
     docker_volumes.remove_group(sq, "release")   # a stale group of a release killed before its finally goes first

@@ -8,7 +8,9 @@ from unittest import mock
 from fake_squad import FakeSquad, add_account, result_json
 from helpers import STREAM_LIMIT
 from helpers import git, run_cli
-from omi_squad import hub, pipeline, release
+from omi_squad import pipeline, release
+from omi_squad.entry import wiring
+from omi_squad.plan.use_cases.next_tasks import next_tasks as plan_next_tasks
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases import dispatch as agents_dispatch_mod
 from omi_squad.agents.use_cases.collect import collect as agents_collect
@@ -667,7 +669,7 @@ class RefusedDispatch(PipelineBase):
         item = self.board.show("OMI-2")
         self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
         self.assertEqual(self.board.call("locks"), [])
-        self.assertIn("OMI-2", [t["key"] for t in hub.next_tasks(self.sq, self.board)])
+        self.assertIn("OMI-2", [t["key"] for t in plan_next_tasks(wiring.plan_ports(self.sq, self.board), self.sq)])
 
     def test_infra_before_any_run_does_not_park(self):
         # Catches: F-25, a waiting hop and a stale stage_before_wait for an item that goes straight back to ready.

@@ -12,7 +12,8 @@ import time
 from dataclasses import dataclass
 
 from .shared.adapters.harness import registry
-from . import hub, release
+from . import release
+from .plan.use_cases.sync import sync as plan_sync
 from .agents.domain.report import Outcome, parse_report
 from .agents.use_cases import dispatch as dispatch_use
 from .agents.use_cases.collect import collect as agents_collect
@@ -351,7 +352,7 @@ def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
     # stop for main, carried in state.json with the merge that could not sync; the merge itself already landed.
     stop = Stop(key, "merged", done["develop_sha"])
     try:
-        hub.sync(sq, repo)
+        plan_sync(wiring.plan_ports(sq, board), sq, repo)
     except SquadError as exc:
         stop.sync = Stop(repo, "sync", str(exc))
     _set_result(sq, key, "merged", done["develop_sha"], before_sha, sync=stop.sync)
@@ -789,11 +790,12 @@ def _finish(sq: Squad, board: BoardClient, result: list[Stop], all_merged: bool 
             if (item["stage"] == "done" or item["status"] == "cancelled") and item["key"] in held:
                 _cleanup(sq, board, item["key"], note="at finish")
         synced = {s.key for s in result if s.kind == "sync"}   # a repo the per-merge sync already reported
-        for repo in hub.repos(sq):
+        plan_p = wiring.plan_ports(sq, board)
+        for repo in plan_p.repos.repos():
             if repo in synced:
                 continue
             try:
-                hub.sync(sq, repo)
+                plan_sync(plan_p, sq, repo)
             except SquadError as exc:
                 result.append(Stop(repo, "sync", str(exc)))
         # A plan-level item's group still running is a review-plan in progress (it removes its group when done).

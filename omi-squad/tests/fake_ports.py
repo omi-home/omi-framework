@@ -229,3 +229,96 @@ def fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=Non
                  jobs=jobs or FakeJobs(), state=state or FakeState(),
                  harnesses=harnesses or FakeHarnesses(), clock=clock or FakeClock(),
                  files=files or FakeFiles(), slot_lock=slot_lock or FakeSlotLock())
+
+
+# --- plan feature fakes -------------------------------------------------------------
+
+from omi_squad.plan.ports import Ports as PlanPorts  # noqa: E402
+from omi_squad.shared.adapters.git import Git as RealGit  # noqa: E402
+
+
+class PlanFakeBoard:
+    """A board double for plan checks: scripted profiles and files-check findings."""
+
+    def __init__(self, profiles=(), files_checks=None, pick_errors=None):
+        self._profiles = list(profiles)
+        self._files_checks = dict(files_checks or {})
+        self._pick_errors = dict(pick_errors or {})
+        self.calls = []
+
+    def profiles(self):
+        self.calls.append(("profiles",))
+        return list(self._profiles)
+
+    def pick_for(self, role, level):
+        self.calls.append(("pick_for", role, level))
+        if (role, level) in self._pick_errors:
+            raise self._pick_errors[(role, level)]
+        return {"profile": f"{role}-{level}", "account": "A"}
+
+    def files_check(self, plan_rel, repo):
+        self.calls.append(("files_check", plan_rel, repo))
+        return list(self._files_checks.get(repo, []))
+
+    def call(self, *args, **kwargs):
+        self.calls.append(("call", args))
+        return []
+
+    def require_approved(self, label, path):
+        self.calls.append(("require_approved", label, path))
+
+    def tasks_of_plan(self, plan_rel):
+        self.calls.append(("tasks_of_plan", plan_rel))
+        return []
+
+    def move_stage(self, key, stage):
+        self.calls.append(("move_stage", key, stage))
+        return {}
+
+
+class PlanFakeRepos:
+    def __init__(self, names=(), pushed=()):
+        self.names = list(names)
+        self.pushed = list(pushed)
+        self.calls = []
+
+    def repos(self):
+        self.calls.append(("repos",))
+        return list(self.names)
+
+    def push_base(self, repo):
+        self.calls.append(("push_base", repo))
+        self.pushed.append(repo)
+
+    def sync(self, repo):
+        self.calls.append(("sync", repo))
+        return "x"
+
+    def plan_check(self, sq, plan_rel, tasks=None):
+        self.calls.append(("plan_check", plan_rel))
+
+
+class PlanFakeDaemon:
+    def __init__(self):
+        self.calls = 0
+
+    def ensure_daemon(self):
+        self.calls += 1
+
+
+class FakePlanCheck:
+    def __init__(self):
+        self.calls = []
+
+    def plan_check(self, sq, plan_rel, tasks=None):
+        self.calls.append(("plan_check", plan_rel))
+
+
+def plan_fake_ports(board=None, git=None, repos=None, state=None, containers=None,
+                    profiles=(), files_checks=None, pick_errors=None) -> PlanPorts:
+    """A plan Ports bundle of fakes; keyword profile scripts build a PlanFakeBoard."""
+    if board is None and (profiles or files_checks or pick_errors):
+        board = PlanFakeBoard(profiles=profiles, files_checks=files_checks, pick_errors=pick_errors)
+    return PlanPorts(board=board or PlanFakeBoard(), git=git or RealGit(),
+                     repos=repos or PlanFakeRepos(), state=state or FakeState(),
+                     containers=containers or PlanFakeDaemon())

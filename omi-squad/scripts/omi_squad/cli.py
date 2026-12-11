@@ -11,10 +11,13 @@ from pathlib import Path
 
 import shutil
 
-from . import hub, pipeline, quality, release, workspace
+from . import pipeline, quality, release, workspace
 from .agents.domain.report import Outcome
 from .agents.use_cases.collect import collect as agents_collect
 from .entry import wiring
+from .plan.use_cases.init import init as plan_init
+from .plan.use_cases.next_tasks import next_tasks as plan_next_tasks
+from .plan.use_cases.sync import sync as plan_sync
 from .shared.adapters.run_state import RunState
 from .shared.domain.kinds import TASK_KINDS
 from .shared.domain.paths import runs_dir
@@ -90,18 +93,21 @@ def _cmd_status(args, root):
 
 def _cmd_init(args, root):
     board = BoardClient(root)
-    data = hub.init(settings_file.load(root), board, Path(args.plan).as_posix())
+    sq = settings_file.load(root)
+    data = plan_init(wiring.plan_ports(sq, board), sq, Path(args.plan).as_posix())
     return data, f"repos {', '.join(data['repos'])}; ready {', '.join(data['ready']) or '-'}"
 
 
 def _cmd_next(args, root):
-    data = hub.next_tasks(settings_file.load(root), BoardClient(root))
+    sq = settings_file.load(root)
+    data = plan_next_tasks(wiring.plan_ports(sq, BoardClient(root)), sq)
     return data, "\n".join(f"{t['key']}  {t['level']}  {t['title']}" for t in data) or "(nothing ready)"
 
 
 def _cmd_sync(args, root):
     sq = settings_file.load(root)
-    data = {repo: hub.sync(sq, repo) for repo in ([args.repo] if args.repo else hub.repos(sq))}
+    p = wiring.plan_ports(sq, BoardClient(root))
+    data = {repo: plan_sync(p, sq, repo) for repo in ([args.repo] if args.repo else p.repos.repos())}
     return data, "\n".join(f"{repo} develop at {sha[:10]}" for repo, sha in data.items())
 
 
@@ -159,7 +165,7 @@ def _run_out(args, run, *a, **kw):
 def _cmd_run(args, root):
     sq, board = settings_file.load(root), BoardClient(root)
     if args.wave:
-        keys = [t["key"] for t in hub.next_tasks(sq, board)][:sq.max_parallel]
+        keys = [t["key"] for t in plan_next_tasks(wiring.plan_ports(sq, board), sq)][:sq.max_parallel]
     elif args.keys:
         keys = args.keys
     else:

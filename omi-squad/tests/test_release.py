@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root, run_cli, write_acceptance
-from omi_squad import hub, quality, release
+from omi_squad import quality, release
 from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.adapters.git import Git

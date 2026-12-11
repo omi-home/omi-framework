@@ -8,7 +8,10 @@ from unittest import mock
 
 from fake_squad import FakeSquad
 from helpers import enable_quality_control, git, make_repo, run_cli, write_acceptance
-from omi_squad import hub, quality
+from omi_squad import quality
+from omi_squad.entry import wiring
+from omi_squad.plan.use_cases.next_tasks import next_tasks as plan_next_tasks
+from omi_squad.plan.use_cases.sync import sync as plan_sync
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.domain.errors import InfraError, SquadError
 from omi_squad.quality import criteria_for, features_since, write_criteria
@@ -462,7 +465,7 @@ class QualityControlRun(unittest.TestCase):
         key = first.key
         # A later merge touching a.go (OMI-2's file) lands on hub develop.
         self.fake.push_to_develop({"a.go": "package a // touched\n"})
-        hub.sync(self.sq, "sandbox/api")
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
         new_sha = git(self.fake.hub(), "rev-parse", "develop")
         seen = []
 
@@ -494,7 +497,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(first.kind, "passed")
         # A merge touching a file no OMI-1 task owns: the PASS rows carry over, nothing is re-checked.
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
-        hub.sync(self.sq, "sandbox/api")
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
         new_sha = git(self.fake.hub(), "rev-parse", "develop")
         before = len(self.fake.qc_argvs())
 
@@ -535,7 +538,7 @@ class QualityControlRun(unittest.TestCase):
         plan_path.write_text(plan_path.read_text(encoding="utf-8").replace(
             "Two tasks that share a file.", "Two tasks that share more now."), encoding="utf-8")
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
-        hub.sync(self.sq, "sandbox/api")
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
         seen = []
 
         def rerun(key_, sha):
@@ -569,7 +572,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn(pipe_text.replace("|", "\\|"), rendered)
         # An unrelated merge moves develop; with the text unchanged every PASS must carry over.
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
-        hub.sync(self.sq, "sandbox/api")
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
 
         def rerun(key_, sha):
             raise AssertionError("agent must not run when every criterion carries over")
@@ -592,7 +595,7 @@ class QualityControlRun(unittest.TestCase):
         first = quality.run(self.sq, self.board, "sandbox/api")
         self.assertEqual(first.kind, "passed")
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
-        hub.sync(self.sq, "sandbox/api")
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
 
         def rerun(key_, sha):
             raise AssertionError("agent must not run when every criterion carries over")
@@ -616,7 +619,7 @@ class QualityControlRun(unittest.TestCase):
         rendered = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
         self.assertEqual(len([l for l in rendered.splitlines() if l.startswith("| OMI-1.1")]), 1)
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
-        hub.sync(self.sq, "sandbox/api")
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
 
         def rerun(key_, sha):
             raise AssertionError("agent must not run when every criterion carries over")
@@ -660,9 +663,8 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(seen, ["review"])
         # Fix round 2: the chore always ends done, never back to its prior stage (ready would
         # list it as a task to run), and _chore_key/_reports find it whatever its stage.
-        from omi_squad import hub
         self.assertEqual(self.board.show(stop.key)["stage"], "done")
-        self.assertNotIn(stop.key, [t["key"] for t in hub.next_tasks(self.sq, self.board)])
+        self.assertNotIn(stop.key, [t["key"] for t in plan_next_tasks(wiring.plan_ports(self.sq, self.board), self.sq)])
 
     def test_finish_keeps_report_and_criteria(self):
         # Fix round 3: after the run the chore holds no group, so pipeline._finish never _cleanups it
@@ -770,7 +772,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(first.detail, "")
         # An unrelated merge moves develop; the PASS rows carry over, no agent run.
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
-        hub.sync(self.sq, "sandbox/api")
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
         second = quality.run(self.sq, self.board, "sandbox/api")
         self.assertEqual(second.kind, "passed")
         self.assertEqual(second.detail, "")
