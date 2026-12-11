@@ -48,6 +48,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--summary", action="store_true", help="count new violations per rule, with examples")
     p.add_argument("--write-baseline", action="store_true", help="accept all current violations")
     p.add_argument("--plan", metavar="PATH", help="check a plan's Create: paths against the layout")
+    p.add_argument("--repo", metavar="PATH", help="the plan's repo folder (workspace-relative) for --plan")
+    p.add_argument("--tasks", metavar="N,N,...", help="only check these task numbers in --plan")
     return p
 
 
@@ -62,7 +64,7 @@ def _print_summary(result: CheckResult, examples: int = 3) -> None:
     print(f"omi-check: {len(result.new)} new violation(s) ({result.baselined} in baseline)")
 
 
-def _run_plan(root: Path, plan_path: str) -> int:
+def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[int] | None = None) -> int:
     """`--plan PATH`: print one line per finding; exit 1 when any, 0 when the rules are off."""
     cfg = load_config(root)
     if cfg is None or not cfg.architecture:
@@ -73,7 +75,7 @@ def _run_plan(root: Path, plan_path: str) -> int:
     except OSError as e:
         print(f"omi-check: cannot read plan {plan_path}: {e.strerror or e}", file=sys.stderr)
         return 2
-    findings = check_plan(cfg, text)
+    findings = check_plan(cfg, text, repo=repo, tasks=tasks)
     for task, path, problem, fix in findings:
         print(f"Task {task}: {path}: {problem} → {fix}")
     return 1 if findings else 0
@@ -83,7 +85,8 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.plan:
         try:
-            return _run_plan(Path(args.root), args.plan)
+            task_set = {int(x) for x in args.tasks.split(",") if x.strip()} if args.tasks else None
+            return _run_plan(Path(args.root), args.plan, repo=args.repo, tasks=task_set)
         except ConfigError as e:
             print(f"omi-check: {e}", file=sys.stderr)
             return 2

@@ -97,19 +97,26 @@ def _check_tests(board: Board, plan_rel: str, tasks: list[dict]) -> None:
         raise SquadError("\n".join([f"plan {plan_rel} has tests missing from Files:", *(f["line"] for f in missing)]))
 
 
-def _check_plan(sq: Squad, plan_rel: str) -> None:
+def _check_plan(sq: Squad, plan_rel: str, tasks: list[dict]) -> None:
     """Refuse (before any push) a plan creating a file outside the layout, when the
-    architecture rules are on; omi-check --plan exits 1 with one line per finding."""
+    architecture rules are on; omi-check --plan exits 1 with one line per finding.
+    Plan paths are repo-relative, so each `--repo` used by the plan is passed."""
     plan = sq.root / plan_rel
     if not plan.is_file():
         return
     script = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR") / "scripts" / "omi-check.py"
-    result = subprocess.run([sys.executable, str(script), "--root", str(sq.root), "--plan", str(plan)],
-                            capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if result.returncode == 1:
-        raise SquadError(result.stdout.strip() or result.stderr.strip() or "plan check failed")
-    if result.returncode != 0:
-        raise SquadError(f"plan check failed: {(result.stderr.strip().splitlines() or ['?'])[-1]}")
+    for repo in dict.fromkeys(t["repo"] for t in tasks if t.get("repo")):
+        numbers = ",".join(str(t["plan_task_number"]) for t in tasks if t.get("repo") == repo
+                           and t.get("plan_task_number") is not None)
+        argv = [sys.executable, str(script), "--root", str(sq.root), "--plan", str(plan), "--repo", repo]
+        if numbers:
+            argv += ["--tasks", numbers]
+        result = subprocess.run(argv,
+                                capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if result.returncode == 1:
+            raise SquadError(result.stdout.strip() or result.stderr.strip() or "plan check failed")
+        if result.returncode != 0:
+            raise SquadError(f"plan check failed: {(result.stderr.strip().splitlines() or ['?'])[-1]}")
 
 
 def init(sq: Squad, board: Board, plan_rel: str) -> dict:
@@ -118,7 +125,7 @@ def init(sq: Squad, board: Board, plan_rel: str) -> dict:
     _check_repos(tasks, plan_rel)   # before any push
     _check_levels(board, tasks)   # before any push
     _check_tests(board, plan_rel, tasks)   # before any push
-    _check_plan(sq, plan_rel)   # before any push
+    _check_plan(sq, plan_rel, tasks)   # before any push
     docker.ensure_daemon()
     names = repos(sq)
     for repo in names:

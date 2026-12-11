@@ -154,21 +154,24 @@ def check_tree(cfg) -> list[Violation]:
                 continue
             stem = _test_stem(rel)
             candidates = [s for s in by_stem.get(stem, []) if not _is_test_file(s)]
-            # A single existing module of that stem -> name its mirrored test.
-            fix = "test one module per file"
-            distinct = sorted(set(candidates))
-            if len(distinct) == 1:
-                if app.stack == "plugin":
-                    fix = f"rename to {mirror.expected_test(distinct[0], app.stack, packages)}"
-                else:
-                    src_app_rel = distinct[0]
-                    if app.path != "." and src_app_rel.startswith(app.path + "/"):
-                        src_app_rel = src_app_rel[len(app.path) + 1:]
-                    fix = "rename to " + app.project_path(mirror.expected_test(src_app_rel, app.stack, packages))
+            fix = _mirror_fix(stem, candidates, app, packages)
             out.append(Violation("mirror", prel, None,
                                  f"test does not mirror an existing module (expected {expected})",
                                  fix))
     return out
+
+
+def _mirror_fix(stem: str, candidates: list[str], app, packages: dict[str, str]) -> str:
+    """One distinct existing source module of `stem` -> name its mirrored test; else generic."""
+    distinct = sorted(set(candidates))
+    if len(distinct) != 1:
+        return "test one module per file"
+    if app.stack == "plugin":
+        return f"rename to {mirror.expected_test(distinct[0], app.stack, packages)}"
+    src_app_rel = distinct[0]
+    if app.path != "." and src_app_rel.startswith(app.path + "/"):
+        src_app_rel = src_app_rel[len(app.path) + 1:]
+    return "rename to " + app.project_path(mirror.expected_test(src_app_rel, app.stack, packages))
 
 
 def _is_test_file(rel: str) -> bool:
