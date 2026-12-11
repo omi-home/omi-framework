@@ -199,6 +199,25 @@ class Docker(unittest.TestCase):
         self.assertEqual(fake.named("rmi"), [["docker", "rmi", stale]])
         self.assertEqual(fake.named("build")[0][3], mine)
 
+    def test_rebuild_keeps_browser_image_and_its_container(self):
+        # Catches: a build while quality control runs (a harness layer built on first need, a
+        # version bump) treating the browser-image container as stale: `docker rm -f` mid-run
+        # and `docker rmi` of the browser image under it.
+        versions = docker.versions(self.sq)
+        qc = docker.image_name(self.sq, *versions, "claudecode", ("browser",))
+        oc = docker.image_name(self.sq, *versions, "opencode", ("browser",))
+        stale = "omi-agent-go-postgres:old111111111"
+        answers = {("docker", "image", "inspect"): (1, ""),
+                   ("docker", "ps"): (0, f"omi-qc-ws-quality-control-engineer-1 {qc}\n"
+                                        f"omi-qc2-ws-quality-control-engineer-2 {oc}\n"
+                                        f"omi-old-ws-gate {stale}\n"),
+                   ("docker", "image", "ls"): (0, f"{qc}\n{oc}\n{stale}\n")}
+        fake = FakeDocker(answers)
+        with mock.patch.object(docker, "run", fake), self._fake_jobs():
+            docker.ensure_image(self.sq)   # building the base image while quality control runs
+        self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-old-ws-gate"]])
+        self.assertEqual(fake.named("rmi"), [["docker", "rmi", stale]])
+
     def _fake_jobs(self):
         jobs = self.tmp / "jobs"
         jobs.mkdir(exist_ok=True)

@@ -230,7 +230,7 @@ def _take_lock(lock: Path, image: str) -> bool:
 
 def ensure_image(sq: Squad, harness: str | None = None, extra: tuple[str, ...] = ()) -> str:
     """Build the harness's image if missing; a rebuild removes the workspace's containers on other images and older
-    images (every harness's current image stays). Returns its name.
+    images (every harness's current image stays, browser variant included). Returns its name.
     A lock file serialises builds: a command that waited finds the image built and does nothing more."""
     ensure_daemon()
     image = image_name(sq, *versions(sq), harness, extra)
@@ -246,6 +246,7 @@ def ensure_image(sq: Squad, harness: str | None = None, extra: tuple[str, ...] =
         build_context(sq, context, harness, extra)
         run(["docker", "build", "-t", image, "--label", _label(sq), str(context)])
         current = {image_name(sq, *versions(sq), h) for h in (None, *ADAPTERS)}
+        current |= {image_name(sq, *versions(sq), h, ("browser",)) for h in (None, *ADAPTERS)}
         current.add(image)
         listed = [c.split() for c in _lines(run(["docker", "ps", "-a", "--filter", f"label={_label(sq)}",
                                                  "--format", "{{.Names}} {{.Image}}"]))]
