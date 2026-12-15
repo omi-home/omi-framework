@@ -1,8 +1,6 @@
 """Wiring: build each feature's Ports from the workspace's adapters (the only place that builds a Ports)."""
 from datetime import datetime
 
-from .. import release
-
 from ..agents.ports import Ports as AgentsPorts
 from ..agents.use_cases import agent_run as agents_agent_run
 from ..agents.use_cases import collect as agents_collect
@@ -82,6 +80,7 @@ class _Agents:
 
 class _ReleaseSuite:
     def full_suite(self, sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]:
+        from .. import release   # release imports this module: imported at call time to break the cycle
         return release.full_suite(sq, repo, owner=owner)
 
 
