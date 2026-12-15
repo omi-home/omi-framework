@@ -1,6 +1,8 @@
 """PythonImports: imports of one Python text via ast."""
 import ast
 
+from ..domain.dependency import PATH_IO_METHODS, IoCall
+
 
 class PythonImports:
     def imports(self, text: str, module: str) -> list[tuple[int, str]]:
@@ -38,3 +40,63 @@ class PythonImports:
         if node.module:
             base += node.module.split(".")
         return ".".join(base)
+
+    def io_calls(self, text: str) -> list[IoCall]:
+        """Calls of the builtin `open` and of path I/O methods; [] on a syntax error."""
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return []
+        ports = {(a.asname or a.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                 and (n.module or "").split(".")[-1] == "ports" for a in n.names}
+        ports |= {(a.asname or a.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                  for a in n.names if a.name == "ports"}
+        open_shadowed = self._defines_open(tree)
+        found: list[IoCall] = []
+
+        def visit(node, port_params: frozenset) -> None:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                a = node.args
+                typed = [x for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if x]
+                port_params = port_params | {x.arg for x in typed if self._is_port(x.annotation, ports)}
+            if isinstance(node, ast.Call):
+                f = node.func
+                if isinstance(f, ast.Name) and f.id == "open" and not open_shadowed:
+                    found.append(IoCall(node.lineno, "open", False))
+                elif isinstance(f, ast.Attribute) and f.attr in PATH_IO_METHODS:
+                    found.append(IoCall(node.lineno, f.attr, self._root(f.value) in port_params))
+            for child in ast.iter_child_nodes(node):
+                visit(child, port_params)
+
+        visit(tree, frozenset())
+        return sorted(found, key=lambda c: c.line)
+
+    @staticmethod
+    def _is_port(annotation, ports: set) -> bool:
+        """The annotation is a name imported from a `ports` module (`Ports`, `ports.Ports`)."""
+        node = annotation
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        return isinstance(node, ast.Name) and node.id in ports
+
+    @staticmethod
+    def _root(node) -> str | None:
+        """The name a receiver chain starts at (`p` for `p.runs`); None at a call or value."""
+        while isinstance(node, (ast.Attribute, ast.Subscript)):
+            node = node.value
+        return node.id if isinstance(node, ast.Name) else None
+
+    @staticmethod
+    def _defines_open(tree) -> bool:
+        """The module binds the name `open` itself (def, class, assignment, import, parameter)."""
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == "open":
+                return True
+            if isinstance(n, ast.Name) and n.id == "open" and isinstance(n.ctx, (ast.Store, ast.Del)):
+                return True
+            if isinstance(n, ast.arg) and n.arg == "open":
+                return True
+            if isinstance(n, (ast.Import, ast.ImportFrom)) and any(
+                    (a.asname or a.name).split(".")[0] == "open" for a in n.names):
+                return True
+        return False

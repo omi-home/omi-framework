@@ -2,6 +2,8 @@
 import posixpath
 import re
 
+from ..domain.dependency import IoCall
+
 # shortcut: regex also matches imports inside comments and strings; switch to a tokenizer if that causes false layers violations.
 _FROM = re.compile(r"""^\s*(?:import|export)\b[^;'"]*?\bfrom\s*["']([^"']+)["']""", re.MULTILINE)
 _DYNAMIC = re.compile(r"""\bimport\s*\(\s*["']([^"']+)["']\s*\)""")
@@ -19,6 +21,10 @@ class JsImports:
             for match in pattern.finditer(text):
                 found.append((text.count("\n", 0, match.start()) + 1, self._resolve(match.group(1), module)))
         return sorted(found)
+
+    def io_calls(self, text: str) -> list[IoCall]:
+        """No path I/O check for JavaScript."""
+        return []
 
     @staticmethod
     def _resolve(spec: str, module: str) -> str:

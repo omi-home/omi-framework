@@ -67,5 +67,44 @@ class PythonImportsTest(unittest.TestCase):
         self.assertEqual(imports("x = 1\x00"), [])
 
 
+def io_calls(text):
+    return [(c.line, c.name, c.receiver_is_port) for c in PythonImports().io_calls(text)]
+
+
+class PythonIoCallsTest(unittest.TestCase):
+    def test_path_method_calls(self):
+        # Catches: Path(x).read_text() and (folder / "a").write_text() not seen.
+        text = "def f(x, folder, t):\n    Path(x).read_text()\n    (folder / 'a').write_text(t)\n"
+        self.assertEqual(io_calls(text), [(2, "read_text", False), (3, "write_text", False)])
+
+    def test_builtin_open_only_when_not_shadowed(self):
+        # Catches: open() missed, or a module's own open() flagged.
+        self.assertEqual(io_calls("open(f)\n"), [(1, "open", False)])
+        self.assertEqual(io_calls("def open(f): ...\nopen(f)\n"), [])
+        self.assertEqual(io_calls("from x import open\nopen(f)\n"), [])
+        self.assertEqual(io_calls("open = 1\nopen(f)\n"), [])
+
+    def test_port_receivers(self):
+        # Catches: calls through a ports-typed parameter flagged.
+        text = ("from ..ports import Ports, FileSource\n"
+                "def f(p: Ports, files: FileSource, q: Other):\n"
+                "    p.files.exists(x)\n    files.exists(x)\n    q.exists(x)\n")
+        self.assertEqual(io_calls(text), [(3, "exists", True), (4, "exists", True), (5, "exists", False)])
+
+    def test_annotation_not_from_ports_is_not_a_port(self):
+        # Catches: any annotation counting as a port.
+        text = "from .model import Ports\ndef f(p: Ports):\n    p.exists(x)\n"
+        self.assertEqual(io_calls(text), [(3, "exists", False)])
+
+    def test_names_outside_the_set_are_ignored(self):
+        # Catches: str.replace, datetime.replace, re groups flagged.
+        text = "a = 'a-b'.replace('-', '_')\nnow.replace(hour=1)\nre.match(x, y).group(1)\n"
+        self.assertEqual(io_calls(text), [])
+
+    def test_syntax_error_is_empty(self):
+        # Catches: a broken file crashing the check.
+        self.assertEqual(io_calls("def (:\n"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -78,7 +78,11 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
             else:
                 imports = js_reader.imports(text, rel)
                 is_js = True
+            # `from pathlib import PurePath` also names bare `pathlib`; only `import pathlib` is I/O.
+            imports = [(ln, m) for ln, m in imports
+                       if not (m == "pathlib" and any(ln == l2 and m2.startswith("pathlib.") for l2, m2 in imports))]
             seen: set[tuple[int, str]] = set()
+            seen_io: set[tuple[int, str]] = set()
             for line, mod in imports:
                 if is_js:
                     dst = None if (not mod or mod.startswith("node:")) else place_of(
@@ -97,6 +101,13 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
                 seen.add(key)
                 out.append(Violation("layers", prel, line, problem,
                                      layers_fix(p, dst, mod, is_js)))
+            reader = js_reader if is_js else py_reader
+            for call in reader.io_calls(text):
+                problem = dependency.io_call_problem(p, call)
+                if problem is not None and (call.line, call.name) not in seen_io:
+                    seen_io.add((call.line, call.name))
+                    out.append(Violation("layers", prel, call.line, problem,
+                                         "move the file access behind a port"))
         # mirror: a test file whose expected source does not exist.
         # domain.mirror expects app-relative paths for the python stack and
         # project-relative paths for plugin (it picks the plugin by prefix).

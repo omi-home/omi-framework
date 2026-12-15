@@ -1,9 +1,22 @@
 """The dependency rule: what a layer may import (pure)."""
+from dataclasses import dataclass
+
 from .place import Place
 
 IO_MODULES = frozenset({
     "subprocess", "sqlite3", "socket", "urllib", "http", "shutil", "tempfile",
     "threading", "asyncio", "multiprocessing", "os", "requests", "webbrowser",
+})
+
+# Whole modules that are I/O; `pathlib` is I/O only through its concrete classes.
+PATH_IO_MODULES = frozenset({"glob", "io"})
+PATH_IO_CLASSES = frozenset({"pathlib", "pathlib.Path", "pathlib.PosixPath", "pathlib.WindowsPath"})
+
+# Not `replace` or `stat`: str.replace and datetime.replace are everywhere in pure code.
+PATH_IO_METHODS = frozenset({
+    "read_text", "write_text", "read_bytes", "write_bytes", "open", "mkdir", "makedirs", "unlink",
+    "rmdir", "touch", "iterdir", "glob", "rglob", "exists", "is_file", "is_dir", "rename", "chmod",
+    "symlink_to",
 })
 
 JS_IO_MODULES = frozenset({"fs", "child_process", "http", "https", "net", "os"})
@@ -35,7 +48,7 @@ def _top(module: str) -> str:
 
 def _is_io(module: str) -> bool:
     # import os.path / from os import path -> top-level "os"; urllib.request -> "urllib"
-    return _top(module) in IO_MODULES
+    return _top(module) in IO_MODULES or _top(module) in PATH_IO_MODULES or module in PATH_IO_CLASSES
 
 
 def _is_js_io(module: str) -> bool:
@@ -76,4 +89,21 @@ def problem(src: Place, module: str, dst: Place | None = None) -> str | None:
     if dst.layer in banned:
         return f"{src.layer} imports {dst.layer}"
 
+    return None
+
+
+@dataclass(frozen=True)
+class IoCall:
+    """A file I/O looking call: `name` is `open` for the builtin, else the method name."""
+    line: int
+    name: str
+    receiver_is_port: bool
+
+
+def io_call_problem(src: Place, call: IoCall) -> str | None:
+    """None when the call is allowed, else the problem text (domain/use_cases do no path I/O)."""
+    if src.layer not in ("domain", "use_cases"):
+        return None
+    if call.name == "open" or (call.name in PATH_IO_METHODS and not call.receiver_is_port):
+        return f"{src.layer} does file I/O ({call.name})"
     return None

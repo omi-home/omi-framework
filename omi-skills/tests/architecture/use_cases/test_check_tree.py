@@ -116,6 +116,31 @@ class CheckTree(unittest.TestCase):
         self.assertEqual(layers[0].path, f"{APP}/{PKG}/pipeline/domain/findings.py")
         self.assertEqual(layers[0].line, 2)
 
+    def _layers_of(self, rel, text):
+        _, vs = violations({**CLEAN, f"{PKG}/pipeline/{rel}": text}, True)
+        return [(v.line, v.problem) for v in vs if v.rule == "layers"]
+
+    def test_layers_path_io_calls(self):
+        # Catches: Path I/O in use_cases/domain missed by the import rule.
+        for text, expected in (
+            ("def f(x):\n    return Path(x).read_text()\n", [(2, "use_cases does file I/O (read_text)")]),
+            ("def f(d, t):\n    (d / 'a').write_text(t)\n", [(2, "use_cases does file I/O (write_text)")]),
+            ("def f(x):\n    open(x)\n", [(2, "use_cases does file I/O (open)")]),
+            ("from ..ports import Ports\ndef f(p: Ports, x):\n    p.files.exists(x)\n", []),
+            ("from ..ports import FileSource\ndef f(files: FileSource, x):\n    files.exists(x)\n", []),
+            ("from pathlib import PurePosixPath\n", []),
+            ("a = 'a-b'.replace('-', '_')\nnow.replace(hour=1)\nre.match(x, y).group(1)\n", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self._layers_of("use_cases/gate.py", text), expected)
+
+    def test_layers_pathlib_import_in_domain(self):
+        # Catches: `from pathlib import Path` / `import pathlib` allowed in domain.
+        self.assertEqual([m for _, m in self._layers_of("domain/findings.py", "from pathlib import Path\n")],
+                         ["domain imports pathlib.Path (I/O)"])
+        self.assertEqual([m for _, m in self._layers_of("domain/findings.py", "import pathlib\n")],
+                         ["domain imports pathlib (I/O)"])
+
     def test_layers_use_cases_imports_adapters(self):
         # Catches: use_cases reaching its own adapters (`..adapters.git`) instead of ports.
         files = {**CLEAN, f"{PKG}/pipeline/use_cases/gate.py": "from ..adapters.git import run_git\n"}

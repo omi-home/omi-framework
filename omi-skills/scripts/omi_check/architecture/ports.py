@@ -2,12 +2,18 @@
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from .domain.dependency import IoCall
+
 
 @runtime_checkable
 class ImportReader(Protocol):
     """(line, absolute module) per import; `module` is the importing file's own name."""
 
     def imports(self, text: str, module: str) -> list[tuple[int, str]]:
+        ...
+
+    def io_calls(self, text: str) -> list[IoCall]:
+        """File I/O looking calls of one source text (none for languages not read)."""
         ...
 
 

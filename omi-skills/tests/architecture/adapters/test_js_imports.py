@@ -16,6 +16,10 @@ def imports(text, module=LIST):
 
 
 class JsImportsTest(unittest.TestCase):
+    def test_io_calls_is_empty(self):
+        # Catches: the regex reader inventing I/O calls for JavaScript.
+        self.assertEqual(JsImports().io_calls("fs.readFileSync(x); a.exists()\n"), [])
+
     def test_implements_import_reader(self):
         # Catches: JsImports drifting from the ports.ImportReader surface.
         self.assertIsInstance(JsImports(), ImportReader)

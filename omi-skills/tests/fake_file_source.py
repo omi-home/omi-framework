@@ -50,6 +50,9 @@ class FakeImportReader:
         self.calls.append((text, module))
         return list(self._by_module.get(module, []))
 
+    def io_calls(self, text):
+        return []
+
 
 def fake_readers(py=None, js=None):
     return FakeImportReader(py), FakeImportReader(js)

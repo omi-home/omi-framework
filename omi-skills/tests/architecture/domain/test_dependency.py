@@ -47,6 +47,32 @@ class DomainRule(unittest.TestCase):
         self.assertIsNone(problem(DOMAIN, "omi_squad.pipeline.domain.findings", DOMAIN))
 
 
+class PathIoRule(unittest.TestCase):
+    def test_pathlib_concrete_glob_and_io_imports_are_io(self):
+        # Catches: Path I/O imported into domain/use_cases (OMI-306, OMI-309).
+        for module in ("pathlib.Path", "pathlib.PosixPath", "pathlib.WindowsPath", "pathlib", "glob", "io"):
+            for layer in (DOMAIN, USE_CASES):
+                with self.subTest(module=module, layer=layer.layer):
+                    self.assertEqual(problem(layer, module), f"{layer.layer} imports {module} (I/O)")
+
+    def test_pure_paths_are_not_io(self):
+        # Catches: PurePath flavours banned though they touch no file.
+        for module in ("pathlib.PurePath", "pathlib.PurePosixPath", "pathlib.PureWindowsPath"):
+            with self.subTest(module=module):
+                self.assertIsNone(problem(USE_CASES, module))
+
+    def test_io_call_problem(self):
+        # Catches: a path method or builtin open in domain/use_cases passing; a port call failing.
+        call = dependency.IoCall
+        self.assertEqual(dependency.io_call_problem(USE_CASES, call(3, "read_text", False)),
+                         "use_cases does file I/O (read_text)")
+        self.assertEqual(dependency.io_call_problem(DOMAIN, call(3, "open", False)),
+                         "domain does file I/O (open)")
+        self.assertIsNone(dependency.io_call_problem(USE_CASES, call(3, "exists", True)))
+        self.assertIsNone(dependency.io_call_problem(USE_CASES, call(3, "replace", False)))
+        self.assertIsNone(dependency.io_call_problem(ADAPTERS, call(3, "read_text", False)))
+
+
 class UseCasesRule(unittest.TestCase):
     def test_use_cases_imports_io_is_a_problem(self):
         # Catches: a use case reaching os/subprocess directly instead of via a port.
