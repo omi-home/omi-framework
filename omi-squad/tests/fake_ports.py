@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import fnmatch
 from pathlib import PurePosixPath
 
+import helpers  # noqa: F401  puts scripts/ on sys.path, so a test file run alone imports omi_squad
 from omi_squad.agents.ports import Ports
 from omi_squad.pipeline.ports import Ports as PipelinePorts
 from omi_squad.plan.ports import Ports as PlanPorts
