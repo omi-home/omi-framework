@@ -3,7 +3,6 @@ import json
 import re
 import sys
 
-from ...shared.domain.squad import Squad
 from ..domain.report import Outcome, parse_report
 from ..ports import Ports
 
@@ -69,7 +68,7 @@ def _summary(p: Ports, key: str, report: dict) -> None:
     p.files.write(key, "summary.md", "\n".join(lines))
 
 
-def collect(p: Ports, sq: Squad, key: str) -> Outcome:
+def collect(p: Ports, key: str) -> Outcome:
     """Record unrecorded runs, then read the latest one and the report. Safe to run again."""
     state = p.state.load(key)
     files = run_names(p, key)

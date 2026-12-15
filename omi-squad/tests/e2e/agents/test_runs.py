@@ -134,7 +134,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(outcome.kind, "infra")
         self.assertIn("no JSON", outcome.detail)
         self.assertTrue(list(self.fake.runs("OMI-2").glob("run-*.json")))
-        self.assertEqual(collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2").kind, "infra")
+        self.assertEqual(collect(wiring.agents_ports(self.sq, self.board), "OMI-2").kind, "infra")
         self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
 
     def harness_stderr(self, stderr):
@@ -160,7 +160,7 @@ class Runs(unittest.TestCase):
         run_file = json.loads(next(self.fake.runs("OMI-2").glob("run-*.json")).read_text(encoding="utf-8"))
         self.assertEqual(len(run_file["stderr"]), 2000)
         self.assertTrue(run_file["stderr"].endswith("Invalid API key"))
-        self.assertIn("Invalid API key", collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2").detail)
+        self.assertIn("Invalid API key", collect(wiring.agents_ports(self.sq, self.board), "OMI-2").detail)
 
     def test_stderr_on_the_stop_line_is_one_line(self):
         # Catches: a multi-line stderr breaking the one-line-per-stop output main reads.
@@ -302,7 +302,7 @@ class Runs(unittest.TestCase):
 
     def test_collect_idempotent(self):
         self.dispatch()
-        self.assertEqual(collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2").kind, "ok")
+        self.assertEqual(collect(wiring.agents_ports(self.sq, self.board), "OMI-2").kind, "ok")
         self.assertEqual(len(self.board.call("agent-run", "list", "OMI-2")["runs"]), 1)
         state = json.loads((self.fake.runs("OMI-2") / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(len(state["recorded"]), 1)
@@ -371,7 +371,7 @@ class Runs(unittest.TestCase):
         self.dispatch()
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
         resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
-        collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2")
+        collect(wiring.agents_ports(self.sq, self.board), "OMI-2")
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual(len(rows), 2)
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055), ("ok", 0.055)])
@@ -383,7 +383,7 @@ class Runs(unittest.TestCase):
                 "slot": "eng-1", "role": "engineer"}
         from fake_squad import result_json
         (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
-        collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2")
+        collect(wiring.agents_ports(self.sq, self.board), "OMI-2")
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])
 
@@ -467,7 +467,7 @@ class Runs(unittest.TestCase):
         meta = {"profile": "engineer", "model": "sonnet", "effort": "medium", "slot": "engineer", "role": "engineer"}
         from fake_squad import result_json
         (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
-        collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2")
+        collect(wiring.agents_ports(self.sq, self.board), "OMI-2")
         self.assertEqual(RunState(self.sq).load("OMI-2")["engineer_session"], "s-1")
         other = self.other_harness()
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="o-1")
@@ -505,7 +505,7 @@ class Runs(unittest.TestCase):
         from fake_squad import result_json
         (folder / "run-1.json").write_text(json.dumps({"meta": meta, "stdout": result_json()}), encoding="utf-8")
         with mock.patch.object(claudecode, "parse_result", wraps=claudecode.parse_result) as parse:
-            collect(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2")
+            collect(wiring.agents_ports(self.sq, self.board), "OMI-2")
         parse.assert_called()
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
         self.assertEqual([(r["outcome"], r["cost_usd"]) for r in rows], [("ok", 0.055)])

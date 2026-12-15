@@ -110,7 +110,7 @@ class _Agents:
         return agents_agent_run.agent_run(agents_ports(self.sq, self.board), self.sq, key, **kwargs)
 
     def collect(self, key: str):
-        return agents_collect.collect(agents_ports(self.sq, self.board), self.sq, key)
+        return agents_collect.collect(agents_ports(self.sq, self.board), key)
 
     def dispatch(self, key: str, profile: str | None, model: str | None, effort: str | None):
         return agents_dispatch.dispatch(agents_ports(self.sq, self.board), self.sq, key, profile, model, effort)

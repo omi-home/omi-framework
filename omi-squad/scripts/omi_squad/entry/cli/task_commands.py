@@ -23,7 +23,7 @@ from .output import EXIT_NEEDS_MAIN, _outcome_out, _run_out, _stops_out
 def _cmd_collect(args, root):
     board = BoardClient(root)
     sq = settings_file.load(root)
-    outcome = agents_collect(wiring.agents_ports(sq, board), sq, args.key)
+    outcome = agents_collect(wiring.agents_ports(sq, board), args.key)
     if outcome.kind == "no_report":
         # Outside the pipeline a missing report is the blocked stop it was before no_report existed: move the
         # item and print blocked, so finish/waits_for_main park it instead of treating it as still active.

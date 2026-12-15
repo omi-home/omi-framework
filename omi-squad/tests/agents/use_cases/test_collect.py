@@ -28,18 +28,18 @@ class CollectFakes(unittest.TestCase):
 
     def test_collect_without_run_is_infra(self):
         ports = fake_ports(board=self.board, state=FakeState(), files=self.files)
-        outcome = collect(ports, self.sq, "OMI-2")
+        outcome = collect(ports, "OMI-2")
         self.assertEqual(outcome.kind, "infra")
 
     def test_collect_records_once_and_reads_report(self):
         self._run_file()
         state = FakeState()
         ports = fake_ports(board=self.board, state=state, files=self.files)
-        outcome = collect(ports, self.sq, "OMI-2")
+        outcome = collect(ports, "OMI-2")
         self.assertEqual(outcome.kind, "ok")
         self.assertEqual(state.load("OMI-2")["engineer_session"], "s-1")
         self.assertEqual(len([c for c in self.board.calls if c[0] == "agent_run"]), 1)
-        again = collect(ports, self.sq, "OMI-2")
+        again = collect(ports, "OMI-2")
         self.assertEqual(again.kind, "ok")
         self.assertEqual(len([c for c in self.board.calls if c[0] == "agent_run"]), 1)
 
@@ -49,7 +49,7 @@ class CollectFakes(unittest.TestCase):
         self._run_file(session="s-10", n=10)
         self.files.write("OMI-2", "finish.json", json.dumps({"files": ["a.go"]}))
         state = FakeState()
-        self.assertEqual(collect(fake_ports(board=self.board, state=state, files=self.files), self.sq, "OMI-2").kind,
+        self.assertEqual(collect(fake_ports(board=self.board, state=state, files=self.files), "OMI-2").kind,
                          "ok")
         self.assertEqual(state.load("OMI-2")["engineer_session"], "s-10")
         self.assertEqual(state.load("OMI-2")["recorded"], ["run-2.json", "run-10.json"])
@@ -58,7 +58,7 @@ class CollectFakes(unittest.TestCase):
 
     def test_no_report_file(self):
         self._run_file(report=None)
-        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), self.sq, "OMI-2")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
         self.assertEqual(outcome.kind, "no_report")
 
 
