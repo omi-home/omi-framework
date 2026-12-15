@@ -260,6 +260,24 @@ class GateJob(JobRepos):
         self.assertEqual(code, 0, data)
         self.assertEqual(data["duplicates"], [])
 
+    def test_tests_command_reports_only_new_duplicate_not_base_pair(self):
+        # Base has pair (test_z, test_y) at end; branch adds test_b copying test_a near top.
+        # Old branch_pairs[len(base_pairs):] would report the pre-existing (test_z, test_y).
+        base = ("def test_a():\n    assert f(1) == 2\n\n"
+                "def test_y():\n    assert g(3) == 4\n\n"
+                "def test_z():\n    assert g(3) == 4\n")
+        self.task_commit("OMI-9", {"tests/test_a.py": base})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        branch = ("def test_a():\n    assert f(1) == 2\n\n"
+                  "def test_b():\n    assert f(1) == 2\n\n"
+                  "def test_y():\n    assert g(3) == 4\n\n"
+                  "def test_z():\n    assert g(3) == 4\n")
+        self.task_commit("OMI-1", {"tests/test_a.py": branch})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["duplicates"],
+                         [{"path": "tests/test_a.py", "test": "test_b", "copy_of": "test_a"}])
+
     def test_bad_branch_is_error_json(self):
         code, data = self.gate("rebase", "--branch", "task/missing")
         self.assertEqual(code, 1)
