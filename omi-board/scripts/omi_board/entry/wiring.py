@@ -7,12 +7,24 @@ from ..coordination.use_cases.locks import unlock
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
 from ..items.ports import Ports
+from ..items.use_cases.show_item import get_item as show_get_item
 from ..milestones.adapters.sqlite_milestones import SqliteMilestones
 from ..milestones.ports import Ports as MilestonesPorts
 
 
+class _CoordinationItems:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def get_item(self, key):
+        return show_get_item(items_ports(self.conn), key)
+
+    def log_event(self, item_id, actor, field, old, new):
+        items_ports(self.conn).items.log_event(item_id, actor, field, old, new)
+
+
 def coordination_ports(conn: sqlite3.Connection, root: Path | None = None) -> CoordinationPorts:
-    return CoordinationPorts(coordination=SqliteCoordination(conn), items=SqliteItems(conn))
+    return CoordinationPorts(coordination=SqliteCoordination(conn), items=_CoordinationItems(conn))
 
 
 def milestones_ports(conn: sqlite3.Connection, root: Path | None = None) -> MilestonesPorts:

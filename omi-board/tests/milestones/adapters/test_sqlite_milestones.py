@@ -27,7 +27,7 @@ def test_sqlite_milestones_round_trip(conn):
         assert repo.row_of("v0.1.0")["state"] == "closed"
 
 
-def test_sqlite_milestones_unknown_raises_via_use_case_path(conn):
+def test_sqlite_milestones_require_unknown_raises(conn):
     repo = SqliteMilestones(conn)
     with pytest.raises(BoardError, match="unknown milestone nope"):
         repo.require("nope")

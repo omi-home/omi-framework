@@ -32,4 +32,4 @@ def test_milestones_and_coordination_ports_bind_sqlite(conn):
     assert isinstance(milestones_ports(conn).milestones, SqliteMilestones)
     cp = coordination_ports(conn)
     assert isinstance(cp.coordination, SqliteCoordination)
-    assert isinstance(cp.items, SqliteItems)
+    assert hasattr(cp.items, "get_item") and hasattr(cp.items, "log_event") and not isinstance(cp.items, SqliteItems)

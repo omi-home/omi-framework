@@ -8,15 +8,8 @@ class SqliteCoordination:
     def transaction(self):
         return transaction(self.conn)
 
-    def item_id_of(self, key):
-        row = self.conn.execute("SELECT id FROM items WHERE key=?", (key,)).fetchone()
-        return None if row is None else row[0]
-
     def items_files_of(self, item_id):
         return [r[0] for r in self.conn.execute("SELECT path FROM item_files WHERE item_id=? ORDER BY id", (item_id,))]
-
-    def files_of(self, item_id):
-        return self.items_files_of(item_id)
 
     def lock_holder(self, repo_path, path, exclude_item_id):
         row = self.conn.execute("SELECT i.key FROM file_locks l JOIN items i ON i.id=l.item_id"

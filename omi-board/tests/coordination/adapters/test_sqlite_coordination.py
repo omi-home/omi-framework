@@ -22,8 +22,8 @@ def board(tmp_path):
 def test_sqlite_coordination_locks_queue_and_files(board):
     repo = SqliteCoordination(board)
     with transaction(board):
-        item_id = repo.item_id_of("OMI-1")
-        assert repo.files_of(item_id) == ["a.py"]
+        item_id = items_ports(board).items.get_item("OMI-1")["id"]
+        assert repo.items_files_of(item_id) == ["a.py"]
         assert repo.lock_holder("", "a.py", item_id) is None
         assert repo.insert_lock(item_id, "", "a.py")
         assert repo.lock_holder("", "a.py", 999) == "OMI-1"

@@ -31,6 +31,20 @@ def test_list_milestones_orders_and_counts(board):
         "v0.1.0", "2026-12-31", "open", 1, 1)
 
 
+def test_list_milestones_counts_cancelled_as_closed(board):
+    conn, p = board
+    ip = items_ports(conn)
+    with transaction(conn):
+        add_milestone(p, "v0.2.0", None)
+        add_item(ip, "OMI", "task", "A")
+        add_item(ip, "OMI", "task", "B")
+        set_fields(ip, "OMI-1", "main", milestone="v0.2.0")
+        set_fields(ip, "OMI-2", "main", milestone="v0.2.0")
+        set_fields(ip, "OMI-1", "main", reason="dropped", status="cancelled")
+        (ms,) = list_milestones(p)
+    assert (ms["open_items"], ms["done_items"]) == (1, 1)
+
+
 def test_list_milestones_empty(board):
     conn, p = board
     assert list_milestones(p) == []
