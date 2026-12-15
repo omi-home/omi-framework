@@ -68,28 +68,29 @@ def _body_key(fn) -> str:
 
 
 def duplicate_tests(text: str) -> list[tuple[str, str]]:
-    """Pairs (later, earlier) of test names with equal bodies, in file order. Unparsable files yield []."""
+    """Pairs (later, earlier) of qualified test names (`Class.test_x`; module-level: bare) with equal bodies
+    within the same class or among module-level tests, in file order. Unparsable files yield []."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return []
-    ordered = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    for node in tree.body:
-        if not isinstance(node, ast.ClassDef):
-            continue
-        ordered += [n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    ordered.sort(key=lambda n: (n.lineno, n.col_offset))
-    seen: dict[str, str] = {}
-    pairs: list[tuple[str, str]] = []
-    for node in ordered:
-        if not node.name.startswith("test_"):
-            continue
-        key = _body_key(node)
-        if key in seen:
-            pairs.append((node.name, seen[key]))
-        else:
-            seen[key] = node.name
-    return pairs
+    funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
+    scopes = [("", [n for n in tree.body if isinstance(n, funcs)])]
+    scopes += [(f"{c.name}.", [n for n in c.body if isinstance(n, funcs)])
+               for c in tree.body if isinstance(c, ast.ClassDef)]
+    pairs: list[tuple[str, str, int]] = []
+    for prefix, nodes in scopes:
+        seen: dict[str, str] = {}
+        for node in nodes:
+            if not node.name.startswith("test_"):
+                continue
+            key = _body_key(node)
+            if key in seen:
+                pairs.append((prefix + node.name, seen[key], node.lineno))
+            else:
+                seen[key] = prefix + node.name
+    pairs.sort(key=lambda p: p[2])
+    return [(later, earlier) for later, earlier, _ in pairs]
 
 
 def count_tests(diff_text: str) -> list[dict]:
@@ -161,16 +162,21 @@ def _changed_paths(repo, base: str, branch: str) -> list[str]:
     return lines(git(repo, "diff", "--name-only", "--no-renames", f"origin/{base}...origin/{branch}"))
 
 
+def _fork_point(repo, base: str, branch: str) -> str:
+    return git(repo, "merge-base", f"origin/{base}", f"origin/{branch}")
+
+
 def tests(args) -> dict:
     git(args.repo, "fetch", "-q", "--prune", "origin")
     diff = git(args.repo, "diff", "--no-renames", "-U0", f"origin/{args.base}...origin/{args.branch}")
     files = count_tests(diff)
     duplicates: list[dict] = []
+    fork = _fork_point(args.repo, args.base, args.branch)
     for path in _changed_paths(args.repo, args.base, args.branch):
         if not (_is_test_file(path) and path.endswith(".py")):
             continue
         branch_pairs = duplicate_tests(_show(args.repo, f"origin/{args.branch}", path))
-        base_pairs = duplicate_tests(_show(args.repo, f"origin/{args.base}", path))
+        base_pairs = duplicate_tests(_show(args.repo, fork, path))
         # Report branch pairs not already on the base, only when the branch has more.
         extra = [p for p in branch_pairs if p not in base_pairs] if len(branch_pairs) > len(base_pairs) else []
         for test, copy_of in extra:

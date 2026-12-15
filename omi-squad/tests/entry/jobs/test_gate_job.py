@@ -278,6 +278,42 @@ class GateJob(JobRepos):
         self.assertEqual(data["duplicates"],
                          [{"path": "tests/test_a.py", "test": "test_b", "copy_of": "test_a"}])
 
+    def test_duplicate_tests_same_body_in_different_classes_not_duplicate(self):
+        text = ("class TestA(Base):\n    def test_roundtrip(self):\n        self.check()\n\n"
+                "class TestB(Base):\n    def test_roundtrip(self):\n        self.check()\n")
+        self.assertEqual(gate_job.duplicate_tests(text), [])
+
+    def test_duplicate_tests_same_class_uses_qualified_names(self):
+        text = ("class TestA(Base):\n    def test_y(self):\n        self.check()\n\n"
+                "    def test_x(self):\n        self.check()\n")
+        self.assertEqual(gate_job.duplicate_tests(text), [("TestA.test_x", "TestA.test_y")])
+
+    def test_tests_command_base_removed_pair_after_fork_not_reported(self):
+        pair = ("def test_one():\n    assert f(1) == 2\n\n"
+                "def test_two():\n    assert f(1) == 2\n")
+        self.task_commit("OMI-9", {"tests/test_a.py": pair})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        self.task_commit("OMI-1", {"tests/test_a.py": pair + "# comment\n"})  # forks with the pair
+        self.task_commit("OMI-8", {"tests/test_a.py": "def test_one():\n    assert f(1) == 2\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-8")[1]["ok"])
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["duplicates"], [])
+
+    def test_tests_command_base_added_pair_after_fork_own_copy_reported(self):
+        seed = "def test_one():\n    assert f(1) == 2\n"
+        self.task_commit("OMI-9", {"tests/test_a.py": seed})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        own = seed + "\ndef test_own():\n    assert f(1) == 2\n"
+        self.task_commit("OMI-1", {"tests/test_a.py": own})  # forks before develop moves
+        theirs = seed + "\ndef test_g():\n    assert g(3) == 4\n\ndef test_h():\n    assert g(3) == 4\n"
+        self.task_commit("OMI-8", {"tests/test_a.py": theirs})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-8")[1]["ok"])
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["duplicates"],
+                         [{"path": "tests/test_a.py", "test": "test_own", "copy_of": "test_one"}])
+
     def test_bad_branch_is_error_json(self):
         code, data = self.gate("rebase", "--branch", "task/missing")
         self.assertEqual(code, 1)
