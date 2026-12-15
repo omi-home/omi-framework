@@ -7,8 +7,8 @@ from pathlib import Path
 
 from helpers import make_root
 from omi_board import squad_config as sc
-from omi_board.agent_runs import start_run
-from omi_board.entry.wiring import items_ports
+from omi_board.runs.use_cases.record_run import start_run
+from omi_board.entry.wiring import items_ports, runs_ports
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError, RootError
@@ -37,8 +37,14 @@ class SquadConfig(unittest.TestCase):
         self._tmp.cleanup()
 
     def do(self, fn, *args, **kwargs):
+        if fn is add_item:
+            ports = items_ports(self.conn)
+        elif fn is start_run:
+            ports = runs_ports(self.conn)
+        else:
+            ports = self.conn
         with transaction(self.conn):
-            return fn(items_ports(self.conn) if fn is add_item else self.conn, *args, **kwargs)
+            return fn(ports, *args, **kwargs)
 
     def sub(self, name, **kwargs):
         kwargs.setdefault("models", ["sonnet", "opus", "haiku"])

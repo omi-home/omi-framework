@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, documents, files_check, plan_import, quota
+from . import documents, files_check, plan_import, quota
 from .findings.domain.quick_format import parse_quick
 from .findings.use_cases.add_finding import add_finding
 from .findings.use_cases.lifecycle import dismiss, plan, release, resolve
@@ -21,6 +21,8 @@ from . import squad_config as sc
 from .coordination.use_cases import locks as locks_case, queue as queue_case
 from .entry import wiring
 from .milestones.use_cases import add_milestone as add_milestone_case, close_milestone as close_milestone_case, list_milestones as list_milestones_case
+from .runs.domain.run_fields import COLUMNS, skills_json
+from .runs.use_cases import list_runs as list_runs_case, record_run
 from .items.domain import catalog, sections
 from .items.use_cases import add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, show_item, template as template_case
 from .shared.adapters.sqlite.backup import backup
@@ -43,6 +45,10 @@ def _coordination(conn):
 
 def _findings(conn):
     return wiring.findings_ports(conn)
+
+
+def _runs(conn):
+    return wiring.runs_ports(conn)
 
 
 NONE_WORDS = ("none", "")
@@ -280,20 +286,20 @@ def _cmd_agent_run(args, conn, root):
     if args.action in ("add", "start"):
         if not args.key:
             raise BoardError(f"agent-run {args.action} needs an item key")
-        fields = {column: getattr(args, column) for column in agent_runs.COLUMNS
+        fields = {column: getattr(args, column) for column in COLUMNS
                   if column not in ("harness_session", "cost_usd", "skills") and getattr(args, column) is not None}
         fields.update({c: v for c, v in (("harness_session", args.session), ("cost_usd", args.cost)) if v is not None})
         if args.skills is not None:
-            fields["skills"] = agent_runs.skills_json(args.skills)
+            fields["skills"] = skills_json(args.skills)
         if args.action == "start":
-            run_id = agent_runs.start_run(conn, args.key, **fields)
+            run_id = record_run.start_run(_runs(conn), args.key, **fields)
             return {"key": args.key, "run": run_id}, f"{args.key}: run {run_id} started"
         if args.run_id is not None:
-            agent_runs.finish_run(conn, args.key, args.run_id, **fields)
+            record_run.finish_run(_runs(conn), args.key, args.run_id, **fields)
             return {"key": args.key, "run": args.run_id}, f"{args.key}: run {args.run_id} updated"
-        run_id = agent_runs.add_run(conn, args.key, **fields)
+        run_id = record_run.add_run(_runs(conn), args.key, **fields)
         return {"key": args.key, "run": run_id}, f"{args.key}: run {run_id} recorded"
-    data = {"runs": agent_runs.list_runs(conn, args.key), "totals": agent_runs.totals(conn, args.key)}
+    data = {"runs": list_runs_case.list_runs(_runs(conn), args.key), "totals": list_runs_case.totals(_runs(conn), args.key)}
     t = data["totals"]
     text = (f"{t['runs']} runs, input {t['input_tokens']}, output {t['output_tokens']}, "
             f"cache read {t['cache_read_tokens']}, cache creation {t['cache_creation_tokens']}, ${t['cost_usd']}")

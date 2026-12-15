@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 
 from . import documents
-from .agent_runs import list_runs, totals
+from .runs.use_cases.list_runs import list_runs, totals
 from .coordination.use_cases.locks import locks
 from .coordination.use_cases.queue import queue_list
 from .entry import wiring
@@ -41,8 +41,8 @@ def _item_extra(conn, row, stage_events) -> dict:
                and events[entry]["old_value"] == events[entry - 1]["new_value"]):
             entry -= 2
     first = events[entry] if events else None
-    runs = list_runs(conn, key)
-    t = totals(conn, key)
+    runs = list_runs(wiring.runs_ports(conn), key)
+    t = totals(wiring.runs_ports(conn), key)
     last = runs[-1] if runs else None
     data.update(
         stage_since=first["created_at"] if first else None,
@@ -86,7 +86,7 @@ def snapshot(conn) -> dict:
         "findings": _unhandled_findings(conn),
         "documents": documents.list_docs(conn),
         "events": events,
-        "totals": {**totals(conn, None), "today_cost_usd": round(today, 6)},
+        "totals": {**totals(wiring.runs_ports(conn), None), "today_cost_usd": round(today, 6)},
     }
 
 
@@ -112,6 +112,6 @@ def _item_documents(conn, data) -> list[dict]:
 def item_detail(conn, key: str) -> dict:
     data = item_dict(_ports(conn), get_item(_ports(conn), key), full=True)
     data["documents"] = _item_documents(conn, data)
-    data.update(history=history(_ports(conn), key), runs=list_runs(conn, key), totals=totals(conn, key),
+    data.update(history=history(_ports(conn), key), runs=list_runs(wiring.runs_ports(conn), key), totals=totals(wiring.runs_ports(conn), key),
                 findings=list_findings(wiring.findings_ports(conn), item=key))
     return data

@@ -10,11 +10,12 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
-from omi_board import agent_runs, items, quota
+from omi_board import items, quota
 from omi_board.harnesses import claudecode
 from omi_board.providers import claude_subscription
 from omi_board import squad_config as sc
-from omi_board.entry.wiring import items_ports
+from omi_board.entry.wiring import items_ports, runs_ports
+from omi_board.runs.use_cases.record_run import add_run
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -91,8 +92,9 @@ class Quota(unittest.TestCase):
         self._tmp.cleanup()
 
     def do(self, fn, *args, **kwargs):
+        ports = runs_ports(self.conn) if fn is add_run else self.conn
         with transaction(self.conn):
-            return fn(self.conn, *args, **kwargs)
+            return fn(ports, *args, **kwargs)
 
     def samples(self):
         return self.conn.execute("SELECT window, utilization, resets_at, observed_at FROM account_usage_samples"
@@ -198,7 +200,7 @@ class Quota(unittest.TestCase):
                 ("A", "2026-11-30T00:00:00.000Z", 1, 1.0),      # before the 7d window (since 12-06 05:00)
                 ("B", "2026-12-07T09:30:00.000Z", 1000, 9.0)]   # another account
         for account, at, tokens, cost in runs:
-            run_id = self.do(agent_runs.add_run, key, account=account, input_tokens=tokens, output_tokens=tokens,
+            run_id = self.do(add_run, key, account=account, input_tokens=tokens, output_tokens=tokens,
                              cache_read_tokens=0, cache_creation_tokens=0, cost_usd=cost)
             self.conn.execute("UPDATE agent_runs SET created_at=? WHERE id=?", (at, run_id))
         squad = quota.current(self.conn, "A", NOW)["squad"]

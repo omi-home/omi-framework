@@ -12,6 +12,8 @@ from ..items.ports import Ports
 from ..items.use_cases.show_item import get_item as show_get_item
 from ..milestones.adapters.sqlite_milestones import SqliteMilestones
 from ..milestones.ports import Ports as MilestonesPorts
+from ..runs.adapters.sqlite_runs import SqliteRuns
+from ..runs.ports import Ports as RunsPorts
 
 
 class _ItemsBridge:
@@ -35,6 +37,10 @@ def findings_ports(conn: sqlite3.Connection, root: Path | None = None) -> Findin
 
 def milestones_ports(conn: sqlite3.Connection, root: Path | None = None) -> MilestonesPorts:
     return MilestonesPorts(milestones=SqliteMilestones(conn))
+
+
+def runs_ports(conn: sqlite3.Connection, root: Path | None = None) -> RunsPorts:
+    return RunsPorts(runs=SqliteRuns(conn), items=_ItemsBridge(conn))
 
 
 class _CoordinationLocks:

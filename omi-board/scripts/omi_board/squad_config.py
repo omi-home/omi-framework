@@ -258,7 +258,8 @@ def edit_account(conn, name: str, actor: str, **fields) -> dict:
         changes["name"] = new_name
         _log(conn, actor, "account", name, "name", name, new_name)
         # agent_runs.account holds the name, not the id: keep the run history with the account.
-        conn.execute("UPDATE agent_runs SET account=? WHERE account=?", (new_name, name))
+        from .entry.wiring import runs_ports
+        runs_ports(conn).runs.rename_account(new_name, name)
     update_row(conn, "accounts", row["id"], **changes)
     _check_profiles(conn)
     return _account_dict(conn, _account(conn, new_name))
@@ -622,11 +623,12 @@ def _order(conn, candidates: list, threshold_usage: dict | None, now: str) -> li
     if mode == "priority":
         return sorted(candidates, key=lambda c: not below(c[1]))
     if mode == "least_used":
-        running = {r[0]: r[1] for r in conn.execute(
-            "SELECT account, COUNT(*) FROM agent_runs WHERE outcome='running' GROUP BY account")}
+        from .entry.wiring import runs_ports
+        running = runs_ports(conn).runs.running_counts()
         mode_key = lambda a: (running.get(a["name"], 0), usage.get(a["name"]) or 0.0)
     else:
-        last = {r[0]: r[1] for r in conn.execute("SELECT account, MAX(created_at) FROM agent_runs GROUP BY account")}
+        from .entry.wiring import runs_ports
+        last = runs_ports(conn).runs.last_run_by_account()
         mode_key = lambda a: (last.get(a["name"]) or "",)
     return sorted(candidates, key=lambda c: (not below(c[1]), c[1]["kind"] != "subscription", *mode_key(c[1])))
 
