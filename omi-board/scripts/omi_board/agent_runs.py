@@ -1,8 +1,10 @@
 """Agent runs: what each agent session cost, per item and in total, and the skills it used."""
 import json
 
-get_item = lambda conn, key: SqliteItems(conn).get_item(key)
+from .items.adapters.sqlite_items import SqliteItems
 from .shared.adapters.sqlite.connection import update_row
+
+get_item = lambda conn, key: SqliteItems(conn).get_item(key)
 from .shared.domain.errors import BoardError
 
 COLUMNS = ("slot", "profile", "harness", "model", "effort", "harness_session", "input_tokens", "output_tokens",

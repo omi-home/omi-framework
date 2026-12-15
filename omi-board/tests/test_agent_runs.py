@@ -5,6 +5,7 @@ import unittest
 from helpers import make_root, run_cli, run_cli_json
 from omi_board import squad_config as sc
 from omi_board.agent_runs import finish_run, list_runs, start_run
+from omi_board.entry.wiring import items_ports
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 
@@ -82,7 +83,7 @@ class AgentRunPricing(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.conn = open_board(make_root(self._tmp.name))
         with transaction(self.conn):
-            self.key = add_item(self.conn, "OMI", "task", "A")
+            self.key = add_item(items_ports(self.conn), "OMI", "task", "A")
 
     def tearDown(self):
         self.conn.close()

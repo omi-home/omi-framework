@@ -3,10 +3,12 @@ its own files only (at most 3, only nits, oldest first), then planned -> fixed, 
 """
 import re
 
-get_item = lambda conn, key: SqliteItems(conn).get_item(key)
-log_event = lambda conn, item_id, actor, field, old, new: SqliteItems(conn).log_event(item_id, actor, field, old, new)
+from .items.adapters.sqlite_items import SqliteItems
 from .shared.adapters.sqlite.connection import update_row
 from .shared.domain.errors import BoardError
+
+get_item = lambda conn, key: SqliteItems(conn).get_item(key)
+log_event = lambda conn, item_id, actor, field, old, new: SqliteItems(conn).log_event(item_id, actor, field, old, new)
 
 SEVERITIES = ("bug", "risk", "nit", "q")
 _QUICK = re.compile(r"^[-*]?\s*`?(?:(?P<file>[^\s:`]+):)?L(?P<a>\d+)(?:-L?(?P<b>\d+))?: "

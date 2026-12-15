@@ -7,7 +7,7 @@ from .findings import list_findings
 from .items.adapters.sqlite_items import SqliteItems
 get_item = lambda conn, key: SqliteItems(conn).get_item(key)
 history = lambda conn, key: SqliteItems(conn).history(key)
-item_dict = lambda conn, row: SqliteItems(conn).item_dict(row)
+item_dict = lambda conn, row, full=False: SqliteItems(conn).item_dict(row, full)
 list_items = lambda conn: SqliteItems(conn).list_items()
 from .milestones import list_milestones
 
