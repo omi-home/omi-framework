@@ -41,3 +41,12 @@ def test_api_account_and_bad_priority_refused(board):
     with pytest.raises(BoardError, match="priority"):
         with transaction(conn):
             move_account(p, "C", "²", "t")
+
+
+def test_move_by_show_order(board):
+    conn, p = board
+    with transaction(conn):
+        move_account(p, "C", 1, "t")
+    assert [(a["name"], a["priority"]) for a in
+            (p.accounts.account_dict(p.accounts.account(n)) for n in p.accounts.subscription_names())] \
+        == [("C", 1), ("A", 2), ("B", 3)]

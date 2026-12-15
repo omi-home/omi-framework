@@ -284,16 +284,6 @@ class SquadConfig(unittest.TestCase):
                       [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
         self.assertEqual(self.do(secret_of_case, "A"), "sk-xyz98765")
 
-    def test_secret_change_and_clear_logged(self):
-        # Catches: clearing or replacing a secret leaving no history row.
-        self.do(add_account_case, "A", "subscription", "t", secret=SECRET, models=["sonnet", "opus", "haiku"])
-        self.do(edit_account_case, "A", "t", secret="sk-xyz98765")
-        self.do(edit_account_case, "A", "t", secret=None)
-        rows = [tuple(r) for r in self.conn.execute(
-            "SELECT old_value, new_value FROM settings_events WHERE field='secret' ORDER BY id")]
-        self.assertEqual(rows, [(None, "changed"), ("changed", "changed"), ("changed", None)])
-        self.assertFalse(sc.show(self.conn, NOW)["accounts"][0]["has_secret"])
-
     def test_profile_pin_rules(self):
         self.do(add_account_case, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
                 models=["gpt-x"])
@@ -332,16 +322,6 @@ class SquadConfig(unittest.TestCase):
             self.do(sc.add_profile, "x", "engineer", "claude-opus-5-5", "high", "t")
         with self.assertRaisesRegex(BoardError, "engineer"):
             self.do(set_models_case, "A", "t", remove=["sonnet"])
-
-    def test_set_models_fast(self):
-        self.sub("A")
-        with self.assertRaisesRegex(BoardError, "x"):
-            self.do(set_models_case, "A", "t", fast="x")
-        self.do(set_models_case, "A", "t", add=["claude-haiku-4-5"], fast="claude-haiku-4-5")
-        self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["fast_model"], "claude-haiku-4-5")
-        self.do(set_models_case, "A", "t", remove=["claude-haiku-4-5"])
-        shown = sc.show(self.conn, NOW)["accounts"][0]
-        self.assertEqual((shown["fast_model"], shown["models"]), (None, ["sonnet", "opus", "haiku"]))
 
     def test_remove_pinned_account_refused(self):
         self.sub("A")
@@ -554,16 +534,6 @@ class SquadConfig(unittest.TestCase):
                          [("engineer-deep", "high", 1), ("reviewer", "high", 1), ("engineer", "medium", 1),
                           ("mine", "medium", 2)])
 
-    def test_account_rename_moves_run_history(self):
-        # Catches: runs of a renamed account left under a name no account has any more.
-        self.sub("A"); self.sub("C")
-        key = self.do(add_item, "OMI", "task", "t")
-        for account in ("A", "A", "C"):
-            self.do(start_run, key, account=account)
-        self.do(edit_account_case, "A", "t", rename="B")
-        self.assertEqual([r[0] for r in self.conn.execute("SELECT account FROM agent_runs ORDER BY id")],
-                         ["B", "B", "C"])
-
     def test_pinned_disabled_is_quota(self):
         # Catches: a turned-off pinned account stopping omi-squad as an error instead of a quota stop.
         self.sub("A")
@@ -574,15 +544,6 @@ class SquadConfig(unittest.TestCase):
         self.do(edit_account_case, "A", "t", enabled=True, secret=None)
         with self.assertRaisesRegex(BoardError, "^account 'A' pinned by profile pinned has no secret$"):
             sc.pick(self.conn, "pinned", NOW)
-
-    def test_move_account_renumbers(self):
-        for name in ("A", "B", "C"):
-            self.sub(name)
-        with self.assertRaisesRegex(BoardError, "priority"):   # isdigit() but not int(): no ValueError
-            self.do(move_account_case, "C", "²", "t")
-        self.do(move_account_case, "C", 1, "t")
-        self.assertEqual([(a["name"], a["priority"]) for a in sc.show(self.conn, NOW)["accounts"]],
-                         [("C", 1), ("A", 2), ("B", 3)])
 
     def test_pick_order_and_resting(self):
         self.sub("A"); self.sub("B")

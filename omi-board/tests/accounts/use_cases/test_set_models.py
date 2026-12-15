@@ -33,3 +33,18 @@ def test_fast_model_follows_the_list(board):
     with pytest.raises(BoardError, match="^account 'ds' has no model 'zz'$"):
         with transaction(conn):
             set_models(p, "ds", "t", remove=["zz"])
+
+
+def test_fast_model_on_a_subscription(board):
+    conn, p = board
+    with transaction(conn):
+        add_account(p, "A", "subscription", "t", secret="tok-A-0000", models=["sonnet", "opus", "haiku"])
+    with pytest.raises(BoardError, match="x"):
+        with transaction(conn):
+            set_models(p, "A", "t", fast="x")
+    with transaction(conn):
+        shown = set_models(p, "A", "t", add=["claude-haiku-4-5"], fast="claude-haiku-4-5")
+    assert shown["fast_model"] == "claude-haiku-4-5"
+    with transaction(conn):
+        shown = set_models(p, "A", "t", remove=["claude-haiku-4-5"])
+    assert (shown["fast_model"], shown["models"]) == (None, ["sonnet", "opus", "haiku"])

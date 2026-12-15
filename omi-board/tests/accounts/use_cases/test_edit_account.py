@@ -70,3 +70,17 @@ def test_rename_moves_run_history_and_refuses_a_taken_name(board):
     with pytest.raises(BoardError, match="^cannot edit account field kind$"):
         with transaction(conn):
             edit_account(p, "deep", "t", kind="subscription")
+
+
+def test_rename_moves_every_run_of_the_account(board):
+    # Catches: runs of a renamed account left under a name no account has any more.
+    conn = board
+    p = accounts_ports(conn)
+    with transaction(conn):
+        add_account(p, "A", "subscription", "t")
+        add_account(p, "C", "subscription", "t")
+        key = add_item(items_ports(conn), "OMI", "task", "t")
+        for account in ("A", "A", "C"):
+            start_run(runs_ports(conn), key, account=account)
+        edit_account(p, "A", "t", rename="B")
+    assert [r[0] for r in conn.execute("SELECT account FROM agent_runs ORDER BY id")] == ["B", "B", "C"]
