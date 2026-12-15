@@ -47,6 +47,8 @@ class DocFiles:
         return sorted(found)
 
     def exists(self, rel: str, kind: str) -> bool:
+        if self.root is None:   # no workspace: nothing is reported missing
+            return True
         path = self.root / rel
         return path.is_dir() if kind == "design" else path.is_file()
 

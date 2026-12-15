@@ -17,7 +17,13 @@ class SqliteDocuments:
 
     def find(self, ref: str):
         ref = str(ref)
-        path = norm(ref) if not ref.isdigit() else ref
+        if ref.isdigit():
+            path = ref
+        else:
+            try:
+                path = norm(ref)
+            except BoardError:
+                return None
         return self.conn.execute("SELECT * FROM documents WHERE project_id=? AND (path=? OR (? AND id=?))",
                                  (PROJECT_ID, path, ref.isdigit(), int(ref) if ref.isdigit() else 0)).fetchone()
 

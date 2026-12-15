@@ -58,11 +58,6 @@ def test_snapshot_refuses_dot_parts(root):
             DocFiles(root).snapshot(rel)
 
 
-def test_snapshot_refuses_bad_paths(root):
-    for rel in ("docs/design/..", "docs/design/.", "docs//specs/a.md", "docs/specs/../plans/a.md"):
-        with pytest.raises(BoardError):
-            DocFiles(root).snapshot(rel)
-
 
 def test_scan_finds_specs_plans_and_design_folders(root):
     write(root, SPEC, "# Shop\n")

@@ -11,5 +11,5 @@ def approve(p: Ports, rel: str, by="user", actor="main") -> dict:
     latest = p.documents.latest_version(row["id"])
     p.documents.set_approved(row["id"], latest, by)
     data = p.documents.full_dict(p.documents.require(rel))
-    data["missing"] = (not p.files.exists(data["path"], data["kind"])) if getattr(p.files, "root", None) is not None else False
+    data["missing"] = not p.files.exists(data["path"], data["kind"])
     return data

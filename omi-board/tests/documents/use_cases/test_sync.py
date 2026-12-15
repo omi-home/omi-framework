@@ -112,6 +112,15 @@ class Sync(unittest.TestCase):
         self.assertEqual([(d["path"], d["missing"]) for d in listed], [(SPEC, True)])
         self.assertNotIn("content", listed[0])
 
+    def test_crlf_then_lf_adds_no_version(self):
+        # Catches: sync adding a new version when only the line endings change.
+        path = self.root / SPEC
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"# Shop\r\nbody\r\n")
+        sync(self.p, [SPEC])
+        path.write_bytes(b"# Shop\nbody\n")
+        self.assertEqual(sync(self.p, [SPEC])["versioned"], [])
+
     def test_path_outside_doc_folders_refused(self):
         self.write("README.md", "# R\n")
         with self.assertRaises(BoardError):

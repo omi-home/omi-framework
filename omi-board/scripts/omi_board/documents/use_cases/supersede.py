@@ -8,5 +8,5 @@ def supersede(p: Ports, old_ref: str, new_ref: str, actor="main") -> dict:
         raise BoardError("a document cannot supersede itself")
     p.documents.set_superseded(old["id"], new["id"])
     data = p.documents.full_dict(p.documents.require(old["path"]))
-    data["missing"] = (not p.files.exists(data["path"], data["kind"])) if getattr(p.files, "root", None) is not None else False
+    data["missing"] = not p.files.exists(data["path"], data["kind"])
     return data
