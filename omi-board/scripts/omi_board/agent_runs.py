@@ -1,11 +1,18 @@
 """Agent runs: what each agent session cost, per item and in total, and the skills it used."""
 import json
 
-from .items.adapters.sqlite_items import SqliteItems
+from .entry import wiring
+from .items.use_cases.show_item import get_item
 from .shared.adapters.sqlite.connection import update_row
-
-get_item = lambda conn, key: SqliteItems(conn).get_item(key)
 from .shared.domain.errors import BoardError
+
+
+def _ports(conn):
+    return wiring.items_ports(conn)
+
+
+def _item(conn, key):
+    return get_item(_ports(conn), key)
 
 COLUMNS = ("slot", "profile", "harness", "model", "effort", "harness_session", "input_tokens", "output_tokens",
            "cache_read_tokens", "cache_creation_tokens", "cost_usd", "duration_ms", "outcome", "account", "skills")
@@ -25,7 +32,7 @@ def skills_json(text: str) -> str:
 
 
 def add_run(conn, key: str, **fields) -> int:
-    item = SqliteItems(conn).get_item(key)
+    item = _item(conn, key)
     unknown = set(fields) - set(COLUMNS)
     if unknown:
         raise ValueError(f"unknown agent_runs fields: {sorted(unknown)}")
@@ -46,7 +53,7 @@ def finish_run(conn, key: str, run_id: int, **fields) -> None:
     unknown = set(fields) - set(COLUMNS)
     if unknown:
         raise ValueError(f"unknown agent_runs fields: {sorted(unknown)}")
-    item = SqliteItems(conn).get_item(key)
+    item = _item(conn, key)
     if not conn.execute("SELECT 1 FROM agent_runs WHERE id=? AND item_id=?", (run_id, item["id"])).fetchone():
         raise BoardError(f"run {run_id} is not a run of {key}")
     update_row(conn, "agent_runs", run_id, **fields)
@@ -67,7 +74,7 @@ def _price(conn, run_id: int) -> None:
 
 
 def _where(conn, key):
-    return ("WHERE r.item_id=?", (get_item(conn, key)["id"],)) if key else ("", ())
+    return ("WHERE r.item_id=?", (_item(conn, key)["id"],)) if key else ("", ())
 
 
 def list_runs(conn, key: str | None) -> list[dict]:

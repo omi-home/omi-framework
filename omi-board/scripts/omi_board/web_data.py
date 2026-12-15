@@ -3,15 +3,18 @@ from datetime import datetime, timezone
 
 from . import coordination, documents
 from .agent_runs import list_runs, totals
+from .entry import wiring
 from .findings import list_findings
-from .items.adapters.sqlite_items import SqliteItems
-get_item = lambda conn, key: SqliteItems(conn).get_item(key)
-history = lambda conn, key: SqliteItems(conn).history(key)
-item_dict = lambda conn, row, full=False: SqliteItems(conn).item_dict(row, full)
-list_items = lambda conn: SqliteItems(conn).list_items()
+from .items.use_cases.history import history
+from .items.use_cases.list_items import list_items
+from .items.use_cases.show_item import get_item, item_dict
 from .milestones import list_milestones
 
 EVENT_LIMIT = 30
+
+
+def _ports(conn):
+    return wiring.items_ports(conn)
 
 
 def _agent(runs, prefix):
@@ -23,7 +26,7 @@ def _agent(runs, prefix):
 
 def _item_extra(conn, row, stage_events) -> dict:
     key, item_id = row["key"], row["id"]
-    data = item_dict(conn, row)
+    data = item_dict(_ports(conn), row)
     events = stage_events.get(item_id, [])
     trail, reworks = {}, {}
     for e in events:
@@ -75,7 +78,7 @@ def snapshot(conn) -> dict:
         "project": project["name"] if project else "",
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "milestones": list_milestones(conn),
-        "items": [_item_extra(conn, r, stage_events) for r in list_items(conn)],
+        "items": [_item_extra(conn, r, stage_events) for r in list_items(_ports(conn))],
         "locks": coordination.locks(conn),
         "queue": coordination.queue_list(conn),
         "findings": _unhandled_findings(conn),
@@ -89,7 +92,7 @@ def _item_documents(conn, data) -> list[dict]:
     """The item's and its parent's spec/plan/design links, each with the document's status (None: not synced yet)."""
     links = list(data["links"])
     if data["parent"]:
-        links += item_dict(conn, get_item(conn, data["parent"]))["links"]
+        links += item_dict(_ports(conn), get_item(_ports(conn), data["parent"]))["links"]
     out, seen = [], set()
     for link in links:
         if link["kind"] not in ("spec", "plan", "design"):
@@ -105,8 +108,8 @@ def _item_documents(conn, data) -> list[dict]:
 
 
 def item_detail(conn, key: str) -> dict:
-    data = item_dict(conn, get_item(conn, key), full=True)
+    data = item_dict(_ports(conn), get_item(_ports(conn), key), full=True)
     data["documents"] = _item_documents(conn, data)
-    data.update(history=history(conn, key), runs=list_runs(conn, key), totals=totals(conn, key),
+    data.update(history=history(_ports(conn), key), runs=list_runs(conn, key), totals=totals(conn, key),
                 findings=list_findings(conn, item=key))
     return data
