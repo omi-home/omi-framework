@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import files_check, plan_import, quota
+from . import quota
 from .documents.adapters.doc_files import DocFiles
 from .documents.use_cases.approve import approve as approve_doc
 from .documents.use_cases.diff import diff as diff_doc
@@ -27,6 +27,10 @@ from . import squad_config as sc
 from .coordination.use_cases import locks as locks_case, queue as queue_case
 from .entry import wiring
 from .milestones.use_cases import add_milestone as add_milestone_case, close_milestone as close_milestone_case, list_milestones as list_milestones_case
+from .plans.domain.plan_parser import parse_plan
+from .plans.domain.run_steps import line as check_line
+from .plans.use_cases.files_check import check as files_check
+from .plans.use_cases.import_plan import import_plan
 from .runs.domain.run_fields import COLUMNS, skills_json
 from .runs.use_cases import list_runs as list_runs_case, record_run
 from .items.domain import catalog, sections
@@ -237,14 +241,14 @@ def _cmd_import_plan(args, conn, root):
     if conn.execute("SELECT 1 FROM items LIMIT 1").fetchone():
         backup(root)   # snapshot of the committed board, taken before this transaction writes
     plan = Path(args.plan)   # relative to the workspace, as the board skill writes it, not to the shell's cwd
-    data = plan_import.import_plan(conn, root, plan if plan.is_absolute() else root / plan, repo=args.repo,
-                                   actor=args.actor)
+    data = import_plan(wiring.plans_ports(conn, root), plan if plan.is_absolute() else root / plan, repo=args.repo,
+                       actor=args.actor)
     text = (f"feature {data['feature']}; created {', '.join(data['created']) or '-'}; "
             f"updated {', '.join(data['updated']) or '-'}")
     if data["missing"]:
         text += f"; in the board but not in the plan: Task {', Task '.join(map(str, data['missing']))}"
     repo, tasks = data.pop("repo"), data.pop("tasks")
-    data["warnings"] = [files_check.line(f) for f in files_check.check({"tasks": tasks}, root / repo)]
+    data["warnings"] = [check_line(f) for f in files_check(wiring.plans_ports(conn, root, root / repo), {"tasks": tasks})]
     for warning in data["warnings"]:
         text += f"\nwarning: {warning}"
     return data, text
@@ -252,13 +256,9 @@ def _cmd_import_plan(args, conn, root):
 
 def _cmd_files_check(args, conn, root):
     plan = Path(args.plan)
-    path = plan if plan.is_absolute() else root / plan
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise BoardError(f"cannot read plan {path}: {exc.strerror}") from None
-    found = files_check.check(plan_import.parse_plan(text, args.plan), root / args.repo)
-    return {"missing": found}, "\n".join(files_check.line(f) for f in found) or "(no missing tests)"
+    ports = wiring.plans_ports(conn, root, root / args.repo)
+    found = files_check(ports, parse_plan(ports.files.read_plan(plan if plan.is_absolute() else root / plan), args.plan))
+    return {"missing": found}, "\n".join(check_line(f) for f in found) or "(no missing tests)"
 
 
 def _cmd_lock(args, conn, root):
@@ -424,11 +424,11 @@ def _cmd_doc_approve(args, conn, root):
             (args.path,))}
         if args.repo is None:
             warning = "\nwarning: Files not checked: pass --repo <repo>"
-        elif found := files_check.check(plan_import.parse_plan(snap[2], args.path), root / args.repo):
+        elif found := files_check(wiring.plans_ports(conn, root, root / args.repo), parse_plan(snap[2], args.path)):
             stale = [f for f in found if f["task"] not in closed_tasks]
             if stale:
-                raise BoardError("\n".join(files_check.line(f) for f in stale))
-            warning = "".join(f"\nwarning: {files_check.line(f)} ({closed_tasks[f['task']]} task)" for f in found)
+                raise BoardError("\n".join(check_line(f) for f in stale))
+            warning = "".join(f"\nwarning: {check_line(f)} ({closed_tasks[f['task']]} task)" for f in found)
     data = approve_doc(_documents(conn, root), args.path, by=args.by, actor=args.actor)
     return data, f"{data['path']}: approved v{data['approved_number']} by {args.by}{warning}"
 

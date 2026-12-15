@@ -1,0 +1,47 @@
+"""plans.domain.run_steps: a task's Run steps and the line of a files-check finding."""
+import unittest
+
+from helpers import CHECK_MODULE as ITEMS
+from omi_board.plans.domain.run_steps import _run_steps, _runs_serially, _runs_whole_folder, line
+
+
+class RunSteps(unittest.TestCase):
+    def test_bold_step_with_run_line(self):
+        self.assertEqual(_run_steps("- [ ] **Step 2: Run test to verify it fails**\n\n"
+                                    "Run: `python3 -m pytest -q omi-squad/tests`"),
+                         [("2", "python3 -m pytest -q omi-squad/tests")])
+
+    def test_command_on_the_step_line(self):
+        self.assertEqual(_run_steps("- [ ] **Step 4: Run** `cd omi-framework && python3 -m pytest -q omi-squad/tests/test_a.py`. Expected: PASS."),
+                         [("4", "cd omi-framework && python3 -m pytest -q omi-squad/tests/test_a.py")])
+
+    def test_plain_step_with_run_line(self):
+        self.assertEqual(_run_steps("- [ ] Step 2: Run\n\nRun: `pytest -q x.py`"),
+                         [("2", "pytest -q x.py")])
+
+
+class Commands(unittest.TestCase):
+    def test_whole_folder_needs_a_plugin_and_no_pattern(self):
+        self.assertEqual(_runs_whole_folder("python3 -m pytest -q omi-squad/tests"), "omi-squad/tests")
+        self.assertIsNone(_runs_whole_folder("python3 -m unittest discover -s omi-squad/tests -p test_hub.py"))
+        self.assertIsNone(_runs_whole_folder("python3 -m pytest -q omi-squad/tests/test_hub.py"))
+
+    def test_serial_is_a_whole_pytest_file_without_n(self):
+        self.assertTrue(_runs_serially("pytest -q omi-squad/tests/test_pipeline.py"))
+        self.assertFalse(_runs_serially("pytest -q -n 10 omi-squad/tests/test_pipeline.py"))
+        self.assertFalse(_runs_serially("python3 -m unittest omi-squad.tests.test_pipeline"))
+
+
+class Line(unittest.TestCase):
+    def test_each_finding_kind_has_its_line(self):
+        self.assertEqual(line({"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS}),
+                         f"Task 1: omi-board/tests/test_c.py uses {ITEMS}: add it to Files or mark it Unaffected")
+        self.assertEqual(line({"task": 2, "step": "4", "folder": "omi-squad/tests"}),
+                         "Task 2: Step 4 runs the whole folder omi-squad/tests:"
+                         " run only the task's test files (the gate runs the suites)")
+        self.assertEqual(line({"task": 3, "step": "4", "serial": True}),
+                         "Task 3: Step 4 runs test files serially: add -n 10 --dist worksteal, or name test ids")
+
+
+if __name__ == "__main__":
+    unittest.main()

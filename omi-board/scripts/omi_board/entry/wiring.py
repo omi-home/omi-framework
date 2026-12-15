@@ -13,9 +13,13 @@ from ..findings.ports import Ports as FindingsPorts
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
 from ..items.ports import Ports
+from ..items.use_cases import add_item, dependencies, labels, links, set_fields, set_files
 from ..items.use_cases.show_item import get_item as show_get_item
 from ..milestones.adapters.sqlite_milestones import SqliteMilestones
 from ..milestones.ports import Ports as MilestonesPorts
+from ..plans.adapters.repo_files import RepoFiles
+from ..plans.adapters.sqlite_plans import SqlitePlans
+from ..plans.ports import Ports as PlansPorts
 from ..runs.adapters.sqlite_runs import SqliteRuns
 from ..runs.ports import Ports as RunsPorts
 
@@ -78,3 +82,60 @@ class _CoordinationLocks:
 
 def items_ports(conn: sqlite3.Connection, root: Path | None = None) -> Ports:
     return Ports(items=SqliteItems(conn), templates=TemplateFiles(), locks=_CoordinationLocks(conn))
+
+
+class _PlansItems:
+    """The items use cases a plan import calls, each with the items Ports of the same connection."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def add_item(self, prefix, kind, title, *, body, risk, level, repo, parent, actor):
+        return add_item.add_item(items_ports(self.conn), prefix, kind, title, body=body, risk=risk, level=level,
+                                 repo=repo, parent=parent, actor=actor)
+
+    def get_item(self, key):
+        return show_get_item(items_ports(self.conn), key)
+
+    def set_fields(self, key, actor, **fields):
+        return set_fields.set_fields(items_ports(self.conn), key, actor, **fields)
+
+    def set_files(self, key, files, actor):
+        return set_files.set_files(items_ports(self.conn), key, files, actor)
+
+    def add_label(self, key, label, actor):
+        return labels.add_label(items_ports(self.conn), key, label, actor)
+
+    def remove_label(self, key, label, actor):
+        return labels.remove_label(items_ports(self.conn), key, label, actor)
+
+    def add_link(self, key, kind, target, actor):
+        return links.add_link(items_ports(self.conn), key, kind, target, actor)
+
+    def remove_link(self, key, kind, target, actor):
+        return links.remove_link(items_ports(self.conn), key, kind, target, actor)
+
+    def add_dependency(self, key, on_key, actor):
+        return dependencies.add_dependency(items_ports(self.conn), key, on_key, actor)
+
+    def remove_dependency(self, key, on_key, actor):
+        return dependencies.remove_dependency(items_ports(self.conn), key, on_key, actor)
+
+    def log_event(self, item_id, actor, field, old, new):
+        items_ports(self.conn).items.log_event(item_id, actor, field, old, new)
+
+
+class _MilestoneNames:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def exists(self, name):
+        return milestones_ports(self.conn).milestones.exists(name)
+
+
+def plans_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Path | None = None) -> PlansPorts:
+    """`repo_dir` is the repo files-check reads; files-check runs with no board (conn None)."""
+    root = root if root is not None else _root_of(conn)
+    return PlansPorts(plans=SqlitePlans(conn), files=RepoFiles(root, repo_dir), items=_PlansItems(conn),
+                      milestones=_MilestoneNames(conn),
+                      documents=_DocumentsSyncer(lambda: documents_ports(conn, root)))

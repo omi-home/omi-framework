@@ -1,0 +1,143 @@
+"""plans.use_cases.files_check: tests that use a modified module but are missing from a task's Files."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import CHECK_MODULE as ITEMS, CHECK_PLAN as PLAN, make_check_repo as _repo
+from omi_board.entry.wiring import plans_ports
+from omi_board.plans.domain.plan_parser import parse_plan
+from omi_board.plans.domain.run_steps import line
+from omi_board.plans.use_cases.files_check import check
+
+
+def _check(plan, repo_dir):
+    return check(plans_ports(None, Path(repo_dir).parent, repo_dir), plan)
+
+
+def _plan_with_step(step):
+    return PLAN + f"\n- [ ] Step 4: Run\n\nRun: `{step}`\nExpected: PASS\n"
+
+
+class Check(unittest.TestCase):
+    def test_check_reports_missing_and_respects_files_and_unaffected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(parse_plan(PLAN), _repo(tmp))
+        self.assertEqual([{k: f[k] for k in ("task", "test", "module")} for f in found],
+                         [{"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS}])
+        self.assertEqual(line(found[0]), "Task 1: omi-board/tests/test_c.py uses "
+                         f"{ITEMS}: add it to Files or mark it Unaffected")
+
+    def test_tests_in_hidden_venv_and_node_modules_are_not_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            for rel in (".venv/lib/x/tests/test_v.py", "node_modules/y/tests/test_n.py"):
+                (repo / rel).parent.mkdir(parents=True)
+                (repo / rel).write_text("from omi_board import items\n", encoding="utf-8")
+            found = _check(parse_plan(PLAN), repo)
+        self.assertEqual([f["test"] for f in found], ["omi-board/tests/test_c.py"])
+
+    def test_create_paths_are_not_checked(self):
+        plan = parse_plan(PLAN.replace("- Modify:", "- Create:"))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(_check(plan, _repo(tmp)), [])
+
+    def test_missing_repo_dir_gives_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(_check(parse_plan(PLAN), Path(tmp) / "nope"), [])
+
+    def test_skips_build_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            for rel in ("build/tests/test_b.py", "dist/tests/test_d.py", "target/tests/test_t.py"):
+                (repo / rel).parent.mkdir(parents=True)
+                (repo / rel).write_text("from omi_board import items\n", encoding="utf-8")
+            found = _check(parse_plan(PLAN), repo)
+        self.assertEqual([f["test"] for f in found], ["omi-board/tests/test_c.py"])
+
+    def test_finding_has_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(parse_plan(PLAN), _repo(tmp))
+        self.assertEqual([f["line"] for f in found], [line(f) for f in found])
+        self.assertTrue(found)
+
+    def test_folder_step_reports_the_folder(self):
+        plan = parse_plan(_plan_with_step("python3 -m pytest -q omi-squad/tests"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        folder = [f for f in found if "folder" in f]
+        self.assertEqual(len(folder), 1)
+        self.assertEqual(folder[0]["folder"], "omi-squad/tests")
+        self.assertEqual(folder[0]["task"], 1)
+        self.assertIn("line", folder[0])
+        self.assertEqual(line(folder[0]),
+                         "Task 1: Step 4 runs the whole folder omi-squad/tests:"
+                         " run only the task's test files (the gate runs the suites)")
+
+    def test_test_file_step_gives_no_folder_finding(self):
+        plan = parse_plan(_plan_with_step("python3 -m pytest -q omi-squad/tests/test_hub.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        self.assertEqual([f for f in found if "folder" in f], [])
+
+    def test_discover_folder_with_pattern_gives_none(self):
+        plan = parse_plan(_plan_with_step("python3 -m unittest discover -s omi-squad/tests -p test_hub.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        self.assertEqual([f for f in found if "folder" in f], [])
+
+    def test_discover_folder_without_pattern_reports_it(self):
+        plan = parse_plan(_plan_with_step("python3 -m unittest discover -s omi-squad/tests"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        folder = [f for f in found if "folder" in f]
+        self.assertEqual([f["folder"] for f in folder], ["omi-squad/tests"])
+
+    def test_serial_pytest_file_step_reports_serial(self):
+        for command in ("python3 -m pytest -q omi-squad/tests/test_pipeline.py",
+                        "pytest -q omi-squad/tests/test_pipeline.py"):
+            with self.subTest(command=command):
+                plan = parse_plan(_plan_with_step(command))
+                with tempfile.TemporaryDirectory() as tmp:
+                    found = _check(plan, _repo(tmp))
+                serial = [f for f in found if f.get("serial")]
+                self.assertEqual(len(serial), 1)
+                self.assertEqual(serial[0]["task"], 1)
+                self.assertEqual(serial[0]["step"], "4")
+                self.assertEqual(line(serial[0]),
+                                 "Task 1: Step 4 runs test files serially:"
+                                 " add -n 10 --dist worksteal, or name test ids")
+
+    def test_pytest_file_step_with_parallel_or_test_id_gives_no_serial_finding(self):
+        for command in ("python3 -m pytest -q -n 10 --dist worksteal omi-squad/tests/test_pipeline.py",
+                        "python3 -m pytest -q omi-squad/tests/test_pipeline.py::Pipeline::test_x",
+                        "python3 -m pytest -q -k name omi-squad/tests/test_pipeline.py"):
+            with self.subTest(command=command):
+                plan = parse_plan(_plan_with_step(command))
+                with tempfile.TemporaryDirectory() as tmp:
+                    found = _check(plan, _repo(tmp))
+                self.assertEqual([f for f in found if f.get("serial")], [])
+
+    def test_non_pytest_file_step_gives_no_serial_finding(self):
+        for command in ("python3 -m unittest omi-squad.tests.test_pipeline",
+                        "npm test -- omi-squad/tests/test_pipeline.py"):
+            with self.subTest(command=command):
+                plan = parse_plan(_plan_with_step(command))
+                with tempfile.TemporaryDirectory() as tmp:
+                    found = _check(plan, _repo(tmp))
+                self.assertEqual([f for f in found if f.get("serial")], [])
+
+    def test_bold_steps_report_folder_and_serial(self):
+        plan_text = PLAN + ("\n- [ ] **Step 2: Run test to verify it fails**\n\n"
+                            "Run: `python3 -m pytest -q omi-squad/tests`\nExpected: FAIL\n"
+                            "- [ ] **Step 4: Run** `cd omi-framework && python3 -m pytest -q omi-squad/tests/test_a.py`. Expected: PASS.\n")
+        plan = parse_plan(plan_text)
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        folder = [f for f in found if "folder" in f]
+        serial = [f for f in found if f.get("serial")]
+        self.assertEqual([(f["step"], f["folder"]) for f in folder], [("2", "omi-squad/tests")])
+        self.assertEqual([f["step"] for f in serial], ["4"])
+
+
+if __name__ == "__main__":
+    unittest.main()

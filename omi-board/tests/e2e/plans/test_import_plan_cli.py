@@ -1,58 +1,14 @@
-"""omi_board.plan_import: parse a plan, import it as a feature + tasks, re-import without losing board state."""
+"""`import-plan` end to end: a plan imported as a feature and tasks, re-imported without losing board state."""
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import make_root, run_cli, run_cli_json
-from omi_board.plan_import import parse_plan
+from helpers import make_root, run_cli, run_cli_json, workspace
 from omi_board.shared.adapters.sqlite.connection import open_board
-from omi_board.shared.domain.errors import BoardError
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 FIXTURE = FIXTURES / "plan.md"
-
-
-class ParsePlan(unittest.TestCase):
-    def test_parse_fixture(self):
-        plan = parse_plan(FIXTURE.read_text(encoding="utf-8"))
-        self.assertEqual((plan["title"], plan["goal"], plan["spec"]),
-                         ("Shop", "Sell things online.", "`docs/specs/shop.md`, section 2."))
-        beta = plan["tasks"][1]
-        # Catches: metadata or files read from a fenced example inside the task.
-        self.assertEqual((beta["number"], beta["title"], beta["files"], beta["depends"], beta["risk"]),
-                         (2, "Beta", [("modify", "b.py")], [1], "high"))
-        self.assertEqual(plan["tasks"][2]["design"], "docs/design/orders/list.html")
-
-    def test_files_bullet_stops_at_sentence_end(self):
-        # Catches (0.1.0 bug): prose after the paths (`setUp` in the C0 plan, Task 4) stored as a file and locked.
-        text = ("### Task 1: A\n\n**Files:**\n"
-                "- Create: `a/x.py`, `Dockerfile` (title `# T`; `**Design:** \\`d/l.html\\``). Later tasks"
-                " (Tasks 5, 7) import this plan in `setUp`: OMI-1 feature.\n"
-                "- Modify: `b.py:12-40` (keep `run`), `c/y.py`\n")
-        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
-                         [("create", "a/x.py"), ("create", "Dockerfile"), ("modify", "b.py"), ("modify", "c/y.py")])
-
-    def test_parse_plan_on_real_plan(self):
-        plan = parse_plan((FIXTURES / "real-plan.md").read_text(encoding="utf-8"))
-        self.assertEqual(len(plan["tasks"]), 7)
-        t4, t5, t6 = plan["tasks"][3], plan["tasks"][4], plan["tasks"][5]
-        self.assertEqual((t4["risk"], t4["depends"]), ("high", [1, 2]))
-        self.assertEqual(t5["depends"], [])                     # the template line in its code block is not read
-        self.assertEqual(t6["depends"], [1, 2, 3, 4, 5])        # "Task 1–5"
-        paths = [p for _, p in t6["files"]]
-        # Catches: backtick text inside "(...)" taken as a file, or a ":82,99" line suffix kept.
-        self.assertIn("scripts/omi_db_docs.py", paths); self.assertIn("skills/setup/references/config.md", paths)
-        self.assertNotIn(".omi/omi-setting.json", paths)
-
-
-def workspace(tmp, *repos):
-    """A workspace root whose `skills.apps` are the given folders, each a git repo."""
-    for repo in repos:
-        (Path(tmp) / repo).mkdir(parents=True)
-        subprocess.run(["git", "init", "-q", str(Path(tmp) / repo)], check=True)
-    return make_root(tmp, {"skills": {"apps": [{"path": repo} for repo in repos]}})
 
 
 class ImportPlan(unittest.TestCase):
@@ -269,18 +225,6 @@ class ImportPlan(unittest.TestCase):
 class Unaffected(unittest.TestCase):
     TASK = "### Task 1: A\n\n**Files:**\n- Modify: `a/m.py`\n{extra}\n"
 
-    def test_unaffected_is_not_a_file(self):
-        task = parse_plan(self.TASK.format(extra="- Unaffected: `a/t.py` (fixtures only)"))["tasks"][0]
-        self.assertEqual((task["files"], task["unaffected"]), ([("modify", "a/m.py")], ["a/t.py"]))
-
-    def test_unaffected_needs_a_reason(self):
-        with self.assertRaisesRegex(BoardError, r"plan: Task 1: Unaffected needs a reason in \(\.\.\.\)"):
-            parse_plan(self.TASK.format(extra="- Unaffected: `a/t.py`"))
-
-    def test_unaffected_in_fence_is_ignored(self):
-        task = parse_plan(self.TASK.format(extra="```\n- Unaffected: `a/t.py`\n```"))["tasks"][0]
-        self.assertEqual(task["unaffected"], [])
-
     def test_import_plan_text_has_the_finding_line(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = workspace(tmp, "r")
@@ -362,31 +306,6 @@ class RepoAndFilesGuards(unittest.TestCase):
         self.assertIn("docs/plans/shop.md: Task 1: Files line not understood: '- Modify (note): `b.py`'"
                       " (use - Create:, - Modify:, - Test: or - Unaffected:)", err)
         self.assertEqual(run_cli_json(root, "list"), [])
-
-    def test_indented_continuation_is_allowed(self):
-        text = "### Task 1: A\n\n**Files:**\n- Create: `a.py`\n  more words\n- Test: `t.py`\n"
-        self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("create", "a.py"), ("test", "t.py")])
-        # Catches: a bold line right after a Files block (no blank line) refused as an unknown bullet.
-        task = parse_plan(text + "**Depends:** none\n")["tasks"][0]
-        self.assertEqual((task["files"], task["depends"]), ([("create", "a.py"), ("test", "t.py")], []))
-
-    def test_every_fixture_plan_and_the_plan_template_parses(self):
-        # The gate runs this suite, so it reads the fixtures and the task template of the omi-skills plan skill
-        # (from its first `### Task` line to the end of its ```` fenced block), not a workspace's docs/plans.
-        texts = {path.name: path.read_text(encoding="utf-8") for path in sorted(FIXTURES.glob("*plan*.md"))}
-        lines = (Path(__file__).resolve().parents[2] / "omi-skills/skills/plan/SKILL.md").read_text(
-            encoding="utf-8").splitlines()
-        start = next(i for i, line in enumerate(lines) if line.startswith("### Task "))
-        end = next(i for i in range(start, len(lines)) if lines[i].strip() == "````")
-        # `N` is the template's placeholder; 1 makes its heading a task heading the parser reads.
-        texts["omi-skills plan template"] = "\n".join(lines[start:end]).replace("### Task N:", "### Task 1:", 1)
-        self.assertEqual(len(texts), 3)
-        for name, text in texts.items():
-            with self.subTest(plan=name):
-                try:
-                    self.assertTrue(parse_plan(text, name)["tasks"])
-                except BoardError as exc:
-                    self.fail(str(exc))
 
 
 if __name__ == "__main__":
