@@ -2,7 +2,11 @@
 import sys
 import unittest
 
-from helpers import JobRepos, git, job
+from helpers import JOBS, JobRepos, commit, git, job
+
+if str(JOBS) not in sys.path:
+    sys.path.insert(0, str(JOBS))
+import gate_job  # noqa: E402
 
 
 class GateJob(JobRepos):
@@ -96,6 +100,75 @@ class GateJob(JobRepos):
         self.assertEqual(data["exit"], 3)
         self.assertIn("x", data["tail"])
         self.assertIn("x", log.read_text(encoding="utf-8"))
+
+    def test_count_tests_python_moved_file_nets_zero(self):
+        def header(old, new):
+            return (f"diff --git a/{old} b/{new}\n"
+                    f"--- a/{old}\n+++ b/{new}\n@@ -1 +1 @@\n")
+        diff = (header("tests/test_a.py", "tests/test_a.py")
+                + "-def test_one():\n-def test_two():\n"
+                + header("tests/e2e/test_a.py", "tests/e2e/test_a.py")
+                + "+def test_one():\n+def test_two():\n")
+        # deleted-file header form: --- a/tests/test_a.py, +++ /dev/null
+        diff2 = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                 "--- a/tests/test_a.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n"
+                 "-def test_one():\n-def test_two():\n"
+                 "diff --git a/tests/e2e/test_a.py b/tests/e2e/test_a.py\n"
+                 "--- /dev/null\n+++ b/tests/e2e/test_a.py\n@@ -0,0 +1,2 @@\n"
+                 "+def test_one():\n+def test_two():\n")
+        for text in (diff, diff2):
+            rows = gate_job.count_tests(text)
+            self.assertEqual(sum(r["removed"] for r in rows), 2)
+            self.assertEqual(sum(r["added"] for r in rows), 2)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows, sorted(rows, key=lambda r: r["path"]))
+            self.assertIn({"path": "tests/test_a.py", "removed": 2, "added": 0}, rows)
+            self.assertIn({"path": "tests/e2e/test_a.py", "removed": 0, "added": 2}, rows)
+
+    def test_count_tests_deleted_file(self):
+        diff = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n+++ /dev/null\n@@ -1,3 +0,0 @@\n"
+                "-def test_one():\n-def test_two():\n-async def test_three():\n")
+        rows = gate_job.count_tests(diff)
+        self.assertEqual(rows, [{"path": "tests/test_a.py", "removed": 3, "added": 0}])
+
+    def test_count_tests_js_go_dotnet(self):
+        diff = ("diff --git a/tests/foo.test.js b/tests/foo.test.js\n"
+                "--- a/tests/foo.test.js\n+++ b/tests/foo.test.js\n@@ -0,0 +1 @@\n"
+                "+test('one', () => {})\n"
+                "diff --git a/tests/bar.test.mjs b/tests/bar.test.mjs\n"
+                "--- a/tests/bar.test.mjs\n+++ b/tests/bar.test.mjs\n@@ -0,0 +1 @@\n"
+                "+it.only('two', () => {})\n"
+                "diff --git a/foo_test.go b/foo_test.go\n"
+                "--- a/foo_test.go\n+++ b/foo_test.go\n@@ -0,0 +1 @@\n"
+                "+func TestX(t *testing.T) {}\n"
+                "diff --git a/FooTests.cs b/FooTests.cs\n"
+                "--- a/FooTests.cs\n+++ b/FooTests.cs\n@@ -0,0 +1 @@\n"
+                "+[Fact]\n")
+        rows = gate_job.count_tests(diff)
+        self.assertEqual(sum(r["added"] for r in rows), 4)
+        self.assertEqual(sum(r["removed"] for r in rows), 0)
+        self.assertEqual(len(rows), 4)
+
+    def test_count_tests_ignores_non_test_files(self):
+        diff = ("diff --git a/src/app.py b/src/app.py\n"
+                "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +0,0 @@\n"
+                "-def test_x():\n")
+        self.assertEqual(gate_job.count_tests(diff), [])
+
+    def test_tests_command_counts_deleted_test_file(self):
+        # Seed a test file on develop, then a branch that deletes it.
+        self.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        path, _ = self.clone("OMI-1")
+        (path / "tests" / "test_a.py").unlink()
+        code, fin = job("slot_job", "finish", "--repo", path, "--branch", "task/OMI-1",
+                        "--message", "feat: OMI-1")
+        self.assertEqual(code, 0, fin)
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertTrue(data["ok"])
+        self.assertGreater(data["removed"], 0)
 
     def test_bad_branch_is_error_json(self):
         code, data = self.gate("rebase", "--branch", "task/missing")

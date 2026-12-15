@@ -1,12 +1,15 @@
 """Gate slot work: scope check, verify commands, rebase on develop (lockfiles regenerated), fast-forward develop.
 
 python3 gate_job.py scope  --repo DIR --branch task/KEY --files PATH... [--base develop]
+python3 gate_job.py tests  --repo DIR --branch task/KEY [--base develop]
 python3 gate_job.py verify --cwd DIR --log FILE -- COMMAND
 python3 gate_job.py rebase --repo DIR --branch task/KEY [--base develop]
 python3 gate_job.py ff     --repo DIR --branch task/KEY [--base develop]
 """
 import argparse
+import fnmatch
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -25,6 +28,60 @@ def _checkout(repo, branch: str) -> None:
     git(repo, "checkout", "-q", "-f", "-B", branch, f"origin/{branch}")
 
 
+_TEST_PATTERNS = (
+    re.compile(r"^\s*(async\s+)?def\s+test\w*\s*\("),
+    re.compile(r"^\s*(test|it)(\.\w+)?\s*\("),
+    re.compile(r"^func\s+Test\w*\s*\("),
+    re.compile(r"^\s*\[(Fact|Theory|Test|TestMethod|TestCase)\b"),
+)
+_TEST_FILE_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*.test.mjs", "*.test.js",
+                    "*.test.ts", "*.test.tsx", "*Tests.cs")
+
+
+def _is_test_file(path: str | None) -> bool:
+    if not path:
+        return False
+    parts = PurePosixPath(path).parts
+    if "tests" in parts or "test" in parts:
+        return True
+    name = PurePosixPath(path).name
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in _TEST_FILE_GLOBS)
+
+
+def count_tests(diff_text: str) -> list[dict]:
+    """Per-file test-definition counts from a unified diff; only files with a change, sorted by path."""
+    removed: dict[str, int] = {}
+    added: dict[str, int] = {}
+    old_path: str | None = None
+    new_path: str | None = None
+
+    def header(path: str) -> str | None:
+        return None if path == "/dev/null" else path
+
+    for line in diff_text.splitlines():
+        if line.startswith("--- "):
+            rest = line[4:].strip()
+            old_path = header(rest[2:] if rest.startswith("a/") else rest)
+            new_path = None
+            continue
+        if line.startswith("+++ "):
+            rest = line[4:].strip()
+            new_path = header(rest[2:] if rest.startswith("b/") else rest)
+            continue
+        if line.startswith("+") or line.startswith("-"):
+            body = line[1:]
+            if not any(p.search(body) for p in _TEST_PATTERNS):
+                continue
+            if line.startswith("-"):
+                if _is_test_file(old_path):
+                    removed[old_path] = removed.get(old_path, 0) + 1
+            elif line.startswith("+"):
+                if _is_test_file(new_path):
+                    added[new_path] = added.get(new_path, 0) + 1
+    paths = sorted(set(removed) | set(added))
+    return [{"path": p, "removed": removed.get(p, 0), "added": added.get(p, 0)} for p in paths]
+
+
 def scope(args) -> dict:
     git(args.repo, "fetch", "-q", "--prune", "origin")
     changed = lines(git(args.repo, "diff", "--name-only", f"origin/{args.base}...origin/{args.branch}"))
@@ -32,6 +89,14 @@ def scope(args) -> dict:
     outside = [path for path in changed
                if not any(path == a or (a.endswith("/") and path.startswith(a)) for a in allowed)]
     return {"ok": not outside, "outside": outside}
+
+
+def tests(args) -> dict:
+    git(args.repo, "fetch", "-q", "--prune", "origin")
+    diff = git(args.repo, "diff", "--no-renames", "-U0", f"origin/{args.base}...origin/{args.branch}")
+    files = count_tests(diff)
+    return {"ok": True, "removed": sum(f["removed"] for f in files),
+            "added": sum(f["added"] for f in files), "files": files}
 
 
 def verify(args) -> dict:
@@ -98,7 +163,7 @@ def ff(args) -> dict:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="gate_job.py")
-    p.add_argument("command", choices=("scope", "verify", "rebase", "ff"))
+    p.add_argument("command", choices=("scope", "tests", "verify", "rebase", "ff"))
     p.add_argument("--repo")
     p.add_argument("--branch")
     p.add_argument("--base", default="develop")
@@ -109,4 +174,4 @@ def parser() -> argparse.ArgumentParser:
 
 
 if __name__ == "__main__":
-    sys.exit(run({"scope": scope, "verify": verify, "rebase": rebase, "ff": ff}, parser()))
+    sys.exit(run({"scope": scope, "tests": tests, "verify": verify, "rebase": rebase, "ff": ff}, parser()))
