@@ -2,7 +2,7 @@
 import sys
 import unittest
 
-from helpers import JOBS, JobRepos, commit, git, job
+from helpers import JOBS, JobRepos, git, job
 
 if str(JOBS) not in sys.path:
     sys.path.insert(0, str(JOBS))
@@ -169,6 +169,16 @@ class GateJob(JobRepos):
         self.assertEqual(code, 0, data)
         self.assertTrue(data["ok"])
         self.assertGreater(data["removed"], 0)
+
+    def test_count_tests_content_line_not_header(self):
+        # A removed line `-- comment` appears as `--- comment` inside the hunk; it must not
+        # be taken as a `--- a/path` header for the following +-lines.
+        diff = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,2 @@\n"
+                "--- comment\n"
+                "+def test_x():\n")
+        self.assertEqual(gate_job.count_tests(diff),
+                         [{"path": "tests/test_a.py", "removed": 0, "added": 1}])
 
     def test_bad_branch_is_error_json(self):
         code, data = self.gate("rebase", "--branch", "task/missing")

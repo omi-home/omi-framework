@@ -58,16 +58,24 @@ def count_tests(diff_text: str) -> list[dict]:
     def header(path: str) -> str | None:
         return None if path == "/dev/null" else path
 
+    in_hunk = False
     for line in diff_text.splitlines():
-        if line.startswith("--- "):
-            rest = line[4:].strip()
-            old_path = header(rest[2:] if rest.startswith("a/") else rest)
-            new_path = None
+        if line.startswith("diff --git "):
+            in_hunk = False
             continue
-        if line.startswith("+++ "):
-            rest = line[4:].strip()
-            new_path = header(rest[2:] if rest.startswith("b/") else rest)
+        if line.startswith("@@"):
+            in_hunk = True
             continue
+        if not in_hunk:
+            if line.startswith("--- "):
+                rest = line[4:].strip()
+                old_path = header(rest[2:] if rest.startswith("a/") else rest)
+                new_path = None
+                continue
+            if line.startswith("+++ "):
+                rest = line[4:].strip()
+                new_path = header(rest[2:] if rest.startswith("b/") else rest)
+                continue
         if line.startswith("+") or line.startswith("-"):
             body = line[1:]
             if not any(p.search(body) for p in _TEST_PATTERNS):
