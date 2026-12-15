@@ -11,7 +11,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, documents, files_check, findings, plan_import, quota
+from . import agent_runs, documents, files_check, plan_import, quota
+from .findings.domain.quick_format import parse_quick
+from .findings.use_cases.add_finding import add_finding
+from .findings.use_cases.lifecycle import dismiss, plan, release, resolve
+from .findings.use_cases.list_findings import list_findings, show
+from .findings.use_cases.match import match
 from . import squad_config as sc
 from .coordination.use_cases import locks as locks_case, queue as queue_case
 from .entry import wiring
@@ -34,6 +39,10 @@ def _milestones(conn):
 
 def _coordination(conn):
     return wiring.coordination_ports(conn)
+
+
+def _findings(conn):
+    return wiring.findings_ports(conn)
 
 
 NONE_WORDS = ("none", "")
@@ -310,7 +319,7 @@ def _cmd_finding_add(args, conn, root):
             text = Path(args.source).read_text(encoding="utf-8-sig")
         except OSError as exc:
             raise BoardError(f"cannot read {args.source}: {exc.strerror}") from None
-        parsed = findings.parse_quick(text, args.file)
+        parsed = parse_quick(text, args.file)
         if not parsed:
             raise BoardError(f"{args.source}: no '<file>:L<n>: <severity>: <text>' lines")
     else:
@@ -322,38 +331,38 @@ def _cmd_finding_add(args, conn, root):
             raise BoardError(f"--line '{args.line}' must be N or N-M")
         parsed = [{"file": args.file, "line_start": int(m.group(1)), "line_end": int(m.group(2)) if m.group(2) else None,
                    "severity": args.severity, "text": args.text}]
-    return _keys_out([findings.add_finding(conn, item=args.item, repo=args.repo, actor=args.actor, **f) for f in parsed])
+    return _keys_out([add_finding(_findings(conn), item=args.item, repo=args.repo, actor=args.actor, **f) for f in parsed])
 
 
 def _cmd_finding_list(args, conn, root):
-    return _findings_out(findings.list_findings(conn, status=args.status, repo=args.repo, file=args.file, item=args.item))
+    return _findings_out(list_findings(_findings(conn), status=args.status, repo=args.repo, file=args.file, item=args.item))
 
 
 def _cmd_finding_show(args, conn, root):
-    data = findings.show(conn, args.key)
+    data = show(_findings(conn), args.key)
     return data, _show_text(data)
 
 
 def _cmd_finding_match(args, conn, root):
-    return _findings_out(findings.match(conn, args.key))
+    return _findings_out(match(_findings(conn), args.key))
 
 
 def _cmd_finding_plan(args, conn, root):
-    return _keys_out(findings.plan(conn, args.keys, args.item, args.actor))
+    return _keys_out(plan(_findings(conn), args.keys, args.item, args.actor))
 
 
 def _cmd_finding_release(args, conn, root):
     if bool(args.keys) == bool(args.item):
         raise BoardError("finding release takes either finding keys or --item")
-    return _keys_out(findings.release(conn, findings=args.keys, item=args.item, actor=args.actor))
+    return _keys_out(release(_findings(conn), findings=args.keys, item=args.item, actor=args.actor))
 
 
 def _cmd_finding_resolve(args, conn, root):
-    return _keys_out(findings.resolve(conn, args.item, args.actor))
+    return _keys_out(resolve(_findings(conn), args.item, args.actor))
 
 
 def _cmd_finding_dismiss(args, conn, root):
-    findings.dismiss(conn, args.key, args.reason, args.actor)
+    dismiss(_findings(conn), args.key, args.reason, args.actor)
     return {"key": args.key}, f"{args.key}: dismissed"
 
 

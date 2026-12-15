@@ -6,7 +6,7 @@ from .agent_runs import list_runs, totals
 from .coordination.use_cases.locks import locks
 from .coordination.use_cases.queue import queue_list
 from .entry import wiring
-from .findings import list_findings
+from .findings.use_cases.list_findings import list_findings
 from .items.use_cases.history import history
 from .items.use_cases.list_items import list_items
 from .items.use_cases.show_item import get_item, item_dict
@@ -61,7 +61,7 @@ def _unhandled_findings(conn) -> list[dict]:
     created = {r["key"]: r["created_at"] for r in conn.execute("SELECT key, created_at FROM findings")}
     return [{k: f[k] for k in ("key", "status", "severity", "repo", "file", "line_start", "line_end", "text",
                                "found_in", "fixed_by")} | {"created_at": created[f["key"]]}
-            for f in list_findings(conn) if f["status"] in ("open", "planned")]
+            for f in list_findings(wiring.findings_ports(conn)) if f["status"] in ("open", "planned")]
 
 
 def snapshot(conn) -> dict:
@@ -113,5 +113,5 @@ def item_detail(conn, key: str) -> dict:
     data = item_dict(_ports(conn), get_item(_ports(conn), key), full=True)
     data["documents"] = _item_documents(conn, data)
     data.update(history=history(_ports(conn), key), runs=list_runs(conn, key), totals=totals(conn, key),
-                findings=list_findings(conn, item=key))
+                findings=list_findings(wiring.findings_ports(conn), item=key))
     return data

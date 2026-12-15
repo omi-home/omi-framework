@@ -4,6 +4,8 @@ from pathlib import Path
 from ..coordination.adapters.sqlite_coordination import SqliteCoordination
 from ..coordination.ports import Ports as CoordinationPorts
 from ..coordination.use_cases.locks import unlock
+from ..findings.adapters.sqlite_findings import SqliteFindings
+from ..findings.ports import Ports as FindingsPorts
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
 from ..items.ports import Ports
@@ -25,6 +27,10 @@ class _CoordinationItems:
 
 def coordination_ports(conn: sqlite3.Connection, root: Path | None = None) -> CoordinationPorts:
     return CoordinationPorts(coordination=SqliteCoordination(conn), items=_CoordinationItems(conn))
+
+
+def findings_ports(conn: sqlite3.Connection, root: Path | None = None) -> FindingsPorts:
+    return FindingsPorts(findings=SqliteFindings(conn), items=_CoordinationItems(conn))
 
 
 def milestones_ports(conn: sqlite3.Connection, root: Path | None = None) -> MilestonesPorts:

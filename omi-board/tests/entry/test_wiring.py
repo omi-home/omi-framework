@@ -2,7 +2,8 @@ import pytest
 from helpers import make_root
 
 from omi_board.coordination.adapters.sqlite_coordination import SqliteCoordination
-from omi_board.entry.wiring import coordination_ports, items_ports, milestones_ports
+from omi_board.entry.wiring import coordination_ports, findings_ports, items_ports, milestones_ports
+from omi_board.findings.adapters.sqlite_findings import SqliteFindings
 from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.milestones.adapters.sqlite_milestones import SqliteMilestones
 from omi_board.items.adapters.template_files import TemplateFiles
@@ -33,3 +34,9 @@ def test_milestones_and_coordination_ports_bind_sqlite(conn):
     cp = coordination_ports(conn)
     assert isinstance(cp.coordination, SqliteCoordination)
     assert hasattr(cp.items, "get_item") and hasattr(cp.items, "log_event") and not isinstance(cp.items, SqliteItems)
+
+
+def test_findings_ports_binds_sqlite(conn):
+    fp = findings_ports(conn)
+    assert isinstance(fp.findings, SqliteFindings)
+    assert hasattr(fp.items, "get_item") and hasattr(fp.items, "log_event")

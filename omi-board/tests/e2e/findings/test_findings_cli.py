@@ -5,24 +5,9 @@ import unittest
 from pathlib import Path
 
 from helpers import make_root, run_cli, run_cli_json
-from omi_board.findings import parse_quick
 from omi_board.shared.domain.errors import BoardError
 
-FIXTURE = Path(__file__).resolve().parent / "fixtures" / "plan.md"
-
-
-class ParseQuick(unittest.TestCase):
-    def test_lines_and_default_file(self):
-        got = parse_quick("- `api/x.go:L42: 🔵 nit: name too short.`\nL5-7: q: why?\nprose\n", "api/y.go")
-        self.assertEqual([(f["file"], f["line_start"], f["line_end"], f["severity"], f["text"]) for f in got],
-                         [("api/x.go", 42, None, "nit", "name too short."), ("api/y.go", 5, 7, "q", "why?")])
-        with self.assertRaises(BoardError):
-            parse_quick("L5: nit: x. y.", None)
-
-    def test_range_with_repeated_l(self):
-        # Catches: a reviewer writing `L9-L22` (seen in the first real squad run) being dropped as prose.
-        got = parse_quick("internal/o.go:L9-L22: nit: map is write-only.", None)
-        self.assertEqual([(f["file"], f["line_start"], f["line_end"]) for f in got], [("internal/o.go", 9, 22)])
+FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "plan.md"
 
 
 class Findings(unittest.TestCase):
