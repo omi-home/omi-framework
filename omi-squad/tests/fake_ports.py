@@ -221,7 +221,10 @@ class FakeFiles:
             any(f.startswith(f"{self.path(key, name)}/") for f in self.files)
 
     def names(self, key, pattern):
-        return sorted(n for n in self.runs.get(key, {}) if fnmatch.fnmatchcase(n, pattern))
+        """As a glob in the run folder: a pattern of one segment matches the top-level names (a folder once)."""
+        depth = pattern.count("/") + 1
+        found = {"/".join(n.split("/")[:depth]) for n in self.runs.get(key, {})}
+        return sorted(n for n in found if fnmatch.fnmatchcase(n, pattern))
 
     def move(self, key, src, dst):
         self.write(key, dst, self.runs[key].pop(src))
@@ -364,10 +367,22 @@ class FakeMergeLock:
         self.held.discard(handle)
 
 
+class FakeTrees:
+    """The pipeline's `files` port: records each run file or folder removed by host path."""
+
+    def __init__(self):
+        self.removed = []
+
+    def remove(self, path):
+        self.removed.append(str(path))
+
+
 def pipeline_fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=None,
-                        merge_lock=None) -> PipelinePorts:
-    """A pipeline Ports bundle of fakes; ports a test does not reach are None, so a call to one fails loudly."""
+                        merge_lock=None, runs=None, files=None, agents=None, release_suite=None) -> PipelinePorts:
+    """A pipeline Ports bundle of fakes; ports a test does not reach are None, so a call to one fails loudly.
+    `runs` is an in-memory run folder (FakeFiles) unless given."""
     return PipelinePorts(board=board or FakeBoard(), containers=containers or FakeContainers(),
-                         jobs=jobs or FakeJobs(), state=state or FakeState(), agents=None, repos=None,
-                         release_suite=None, git=None, plan=None, harnesses=harnesses or FakeHarnesses(),
-                         images=None, files=None, merge_lock=merge_lock or FakeMergeLock(), parallel=None)
+                         jobs=jobs or FakeJobs(), state=state or FakeState(), agents=agents, repos=None,
+                         release_suite=release_suite, git=None, plan=None, harnesses=harnesses or FakeHarnesses(),
+                         images=None, files=files, runs=runs if runs is not None else FakeFiles(),
+                         merge_lock=merge_lock or FakeMergeLock(), parallel=None)

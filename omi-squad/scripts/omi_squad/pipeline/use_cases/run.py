@@ -6,7 +6,6 @@ from ..domain.stops import ACTIVE, Stop, waits_for_main
 from ..ports import Ports
 from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.kinds import TASK_KINDS
-from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
 
@@ -20,7 +19,7 @@ def _free(p: Ports, key: str, stop: Stop) -> Stop:
 
 def _free_unstarted(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
     """A refused/infra stop before any engineer run started (no run file): release locks, back to ready/todo."""
-    if not any(runs_dir(sq, key).glob("run-*.json")):
+    if not p.runs.names(key, "run-*.json"):
         _free(p, key, stop)
     return stop
 
@@ -35,7 +34,7 @@ def _safe(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
         stop = run_task_use.run_task(p, sq, key, **opts)
     except InfraError as exc:
         stop = Stop(key, "infra", str(exc))
-        if any(runs_dir(sq, key).glob("run-*.json")):   # started work waits for main, like an infra Stop
+        if p.runs.names(key, "run-*.json"):   # started work waits for main, like an infra Stop
             try:
                 return run_task_use._stop(p, sq, key, stop)
             except InfraError:   # the board itself is down or busy: report the stop, unparked
@@ -47,10 +46,8 @@ def _safe(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
         retries = p.state.load(key).get("retries") or []
         if len(retries) > retries_before:
             line = f"retry: attempts reset by main (was {retries[-1]})"
-            summary = runs_dir(sq, key) / "summary.md"
-            text = summary.read_text(encoding="utf-8") if summary.exists() else ""
-            if line not in text:
-                run_task_use._log_retry(sq, key, retries[-1])
+            if line not in (p.runs.read(key, "summary.md") or ""):
+                run_task_use._log_retry(p, key, retries[-1])
     if stop.kind in ("infra", "refused"):
         return _free_unstarted(p, sq, key, stop)
     if stop.kind == "quota":   # every subscription resting: back to ready even mid-pipeline, `run` again later

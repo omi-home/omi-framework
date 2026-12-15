@@ -1,8 +1,12 @@
 """The merge queue (pipeline/use_cases/merge): drain, interrupted merges, hand-queued keys, the owner lock, cleanup."""
+import dataclasses
+import shutil
 import unittest
 from unittest import mock
+from pathlib import PurePosixPath
+from types import SimpleNamespace
 
-from fake_ports import FakeBoard, FakeMergeLock, pipeline_fake_ports
+from fake_ports import FakeBoard, FakeContainers, FakeFiles, FakeMergeLock, FakeTrees, pipeline_fake_ports
 from fake_squad import PipelineBase
 from helpers import HUB_LOG, git, run_cli
 from omi_squad.entry import wiring
@@ -11,6 +15,7 @@ from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import merge
 from omi_squad.pipeline.use_cases.run import run
 from omi_squad.shared.adapters.run_state import RunState
+from omi_squad.shared.domain.errors import InfraError
 
 
 class DrainLock(unittest.TestCase):
@@ -21,6 +26,45 @@ class DrainLock(unittest.TestCase):
         self.assertEqual(merge.drain_queue(p, None), [])
         self.assertEqual(board.calls, [])
         self.assertEqual(lock.calls, [("lock", "merge")])
+
+
+class RunFolderInMemory(unittest.TestCase):
+    """Cleanup and the requeue note reach the run folder only through `p.runs` (and `p.files` for removal)."""
+
+    def setUp(self):
+        self.runs = FakeFiles(runs={"OMI-2": {"acceptance.md": "a", "criteria.md": "c", "report.md": "r",
+                                              "scratch.txt": "x", "context/plan/p.md": "p", "summary.md": "s\n"}})
+        self.trees = FakeTrees()
+
+    def test_cleanup_removes_all_but_the_kept_files(self):
+        # Catches: cleanup removing a kept file (acceptance.md, report.md...), or leaving a temporary one.
+        p = pipeline_fake_ports(runs=self.runs, files=self.trees,
+                                containers=SimpleNamespace(remove_group=lambda owner: None))
+        merge._cleanup(p, None, "OMI-2")
+        self.assertEqual(self.trees.removed, [self.runs.path("OMI-2", "context"), self.runs.path("OMI-2", "scratch.txt")])
+
+    def test_cleanup_failure_is_logged_in_summary(self):
+        # Catches: a cleanup failure raised as a stop, or logged anywhere but runs/<KEY>/summary.md.
+        def remove_group(owner):
+            raise InfraError("docker down")
+        p = pipeline_fake_ports(runs=self.runs, files=self.trees, containers=SimpleNamespace(remove_group=remove_group))
+        merge._cleanup(p, None, "OMI-2", note="at finish")
+        self.assertEqual(self.runs.read("OMI-2", "summary.md"),
+                         "s\n\n## Cleanup\n\nfailed at finish (clean removes what is left): docker down\n")
+        self.assertEqual(self.trees.removed, [])
+
+    def test_requeued_merge_is_noted_in_summary(self):
+        # Catches: the requeue of an interrupted merge not noted in runs/<KEY>/summary.md.
+        class QueueBoard(FakeBoard):
+            def queue(self, action, key=None):
+                self.calls.append(("queue", action, key))
+                return [{"key": "OMI-2", "state": "merging"}] if action == "list" else None
+
+        agents = SimpleNamespace(release_held=lambda kind, key: None)
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123")
+        p = pipeline_fake_ports(board=QueueBoard(), containers=FakeContainers(), runs=self.runs, agents=agents)
+        self.assertEqual(merge.drain_queue(p, sq), [])
+        self.assertEqual(self.runs.read("OMI-2", "summary.md"), "s\n\nrequeued after an interrupted merge\n")
 
 
 class Merge(PipelineBase):
@@ -319,47 +363,30 @@ class Merge(PipelineBase):
 
     def test_cleanup_tolerates_a_concurrent_cleanup(self):
         # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `finish` cleans the same
-        # key) where the second loses the unlink/rmtree race and errors. Delete the paths after `iterdir` has
-        # listed them (F-63): patch `paths.runs_dir` so `iterdir` yields a path that no longer exists.
-        import shutil as _shutil
-        from omi_squad.shared.domain import paths as _packet
+        # key) where the second loses the unlink/rmtree race and errors. The run folder's names are listed,
+        # then deleted before the removal (F-63), with two that never existed.
         runs_dir = self.fake.runs("OMI-2")
         runs_dir.mkdir(parents=True, exist_ok=True)
         (runs_dir / "sub").mkdir(exist_ok=True)
         (runs_dir / "sub" / "x.md").write_text("x\n", encoding="utf-8")
         (runs_dir / "run-1.json").write_text("{}\n", encoding="utf-8")
-        real_runs_dir = _packet.runs_dir
+        p = wiring.pipeline_ports(self.sq, self.board)
 
-        class StaleFolder:
-            """Stands in for the runs folder: `exists` is true, `iterdir` lists entries already deleted."""
+        class StaleRuns:
+            """The real run files, whose `names` lists entries a concurrent cleanup already deleted."""
 
-            def __init__(self, real):
-                self._real = real
-                self._stale = [real / "sub", real / "run-1.json",
-                               real / "phantom-dir", real / "phantom-file"]
+            def __getattr__(self, name):
+                return getattr(p.runs, name)
 
-            def exists(self):
-                return True
+            def names(self, key, pattern):
+                listed = p.runs.names(key, pattern)
+                shutil.rmtree(runs_dir / "sub", ignore_errors=True)
+                (runs_dir / "run-1.json").unlink(missing_ok=True)
+                return [*listed, "phantom-dir", "phantom-file"]
 
-            def iterdir(self):
-                _shutil.rmtree(self._real / "sub", ignore_errors=True)
-                (self._real / "run-1.json").unlink(missing_ok=True)
-                return iter(list(self._stale))
-
-            def __truediv__(self, name):
-                return self._real / name
-
-            def mkdir(self, *a, **kw):
-                return self._real.mkdir(*a, **kw)
-
-        def stale_runs_dir(sq, key=None):
-            return StaleFolder(real_runs_dir(sq, key))
-
-        with mock.patch.object(merge, "runs_dir", stale_runs_dir):
-            merge._cleanup(wiring.pipeline_ports(self.sq, self.board), self.sq, "OMI-2")   # must not raise on the vanished paths
+        merge._cleanup(dataclasses.replace(p, runs=StaleRuns()), self.sq, "OMI-2")   # must not raise on the vanished paths
         self.assertFalse((runs_dir / "sub").exists())
         self.assertFalse((runs_dir / "run-1.json").exists())
-
 
 if __name__ == "__main__":
     unittest.main()

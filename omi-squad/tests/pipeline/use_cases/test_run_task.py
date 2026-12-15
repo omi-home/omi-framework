@@ -1,8 +1,12 @@
-"""run_task: the one free nudge for a missing report."""
+"""run_task: the one free nudge for a missing report; its run-folder files (and review's) through `p.runs`."""
 import unittest
+from types import SimpleNamespace
 
+from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
 from fake_squad import PipelineBase
-from omi_squad.pipeline.use_cases.run_task import run_task
+from omi_squad.agents.domain.report import Outcome
+from omi_squad.pipeline.use_cases.review import review
+from omi_squad.pipeline.use_cases.run_task import _log_nudge, _log_retry, _names, _scope_stop, _stop, run_task
 from omi_squad.shared.adapters.run_state import RunState
 
 
@@ -64,6 +68,112 @@ class ReportNudge(PipelineBase):
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # the gate-fail round counts; the nudge does not
         self.assertEqual(len(self.fake.harness_argvs()), 3)
         self.assertIn("report nudge", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
+
+ITEM = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high", "stage": "gate",
+        "files": [], "parent": None}
+
+
+class RunFolderInMemory(unittest.TestCase):
+    """run_task reads and writes the run folder only through `p.runs`: same names, same texts."""
+
+    def setUp(self):
+        self.runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        self.state = FakeState()
+        self.board = FakeBoard(item=dict(ITEM))
+        self.p = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs)
+
+    def test_retry_line_appended_to_summary(self):
+        # Catches: the retry line written anywhere but runs/<KEY>/summary.md, or replacing the summary.
+        _log_retry(self.p, "OMI-2", 3)
+        _log_retry(self.p, "OMI-2", None)   # no reset: nothing written
+        self.assertEqual(self.runs.read("OMI-2", "summary.md"),
+                         "# OMI-2 summary\n\nretry: attempts reset by main (was 3)\n")
+
+    def test_nudge_line_appended_when_this_pipeline_nudged(self):
+        # Catches: `report nudge` missing from summary.md after a nudge, or written when none happened.
+        _log_nudge(self.p, None, "OMI-2", 0)
+        self.assertEqual(self.runs.read("OMI-2", "summary.md"), "# OMI-2 summary\n")
+        self.state.save("OMI-2", {"report_nudges": 1})
+        _log_nudge(self.p, None, "OMI-2", 0)
+        self.assertEqual(self.runs.read("OMI-2", "summary.md"), "# OMI-2 summary\n\nreport nudge\n")
+
+    def test_scope_stop_names_the_engineers_ruling_from_report(self):
+        # Catches: the scope stop not reading runs/<KEY>/report.md, so main never sees the engineer's reason.
+        self.runs.write("OMI-2", "report.md", "Status: DONE\nRulings: Ruling: b.go needed for the wiring\n")
+        stop = _scope_stop(self.p, "OMI-2", ["b.go"])
+        self.assertEqual(stop.detail, "b.go; engineer's reason: Ruling: b.go needed for the wiring")
+        self.assertEqual(_scope_stop(self.p, "OMI-3", ["b.go"]).detail, "b.go; engineer's reason: none")
+
+    def test_stop_parks_only_started_work_at_an_infra_stop(self):
+        # Catches: started work (a run-<n>.json in the run folder) not found, so an infra stop is not parked.
+        from omi_squad.pipeline.domain.stops import Stop
+        _stop(self.p, None, "OMI-2", Stop("OMI-2", "infra", "down"))
+        self.assertNotIn(("move_stage", "OMI-2", "waiting"), self.board.calls)
+        self.runs.write("OMI-2", "run-1.json", "{}\n")
+        _stop(self.p, None, "OMI-2", Stop("OMI-2", "infra", "down"))
+        self.assertIn(("move_stage", "OMI-2", "waiting"), self.board.calls)
+        self.assertEqual(self.state.load("OMI-2")["stage_before_wait"], "gate")
+
+    def test_names_lists_the_run_folder(self):
+        # Catches: a numbered message (gate-fail-<n>.md) overwriting an earlier one because names were missed.
+        self.runs.write("OMI-2", "gate-fail-1.md", "x")
+        self.runs.write("OMI-2", "context/plan/p.md", "x")
+        self.assertEqual(_names(self.p, "OMI-2"), {"summary.md", "gate-fail-1.md", "context"})
+        self.assertEqual(_names(self.p, "OMI-9"), set())
+
+
+class ReviewAgents:
+    """The agents port of a reviewer that writes `review` (None: writes nothing) into the run folder."""
+
+    def __init__(self, runs, review=None):
+        self.runs, self.review, self.runs_called = runs, review, []
+
+    def last_run(self, key, role):
+        return None
+
+    def agent_run(self, key, **kwargs):
+        self.runs_called.append(kwargs)
+        if self.review is not None:
+            self.runs.write(key, "review.md", self.review)
+        return Outcome("ok", "")
+
+
+class ReviewInMemory(unittest.TestCase):
+    """review keeps the previous review, lists the gate logs and reads review.md through `p.runs`."""
+
+    def setUp(self):
+        self.runs = FakeFiles(runs={"OMI-2": {"review.md": "a.go:L1: bug: old\n", "gate-omi-check.log": "",
+                                              "gate-api-1.log": "", "summary.md": ""}})
+        self.state = FakeState({"OMI-2": {"gated_sha": "g1"}})
+        self.sq = SimpleNamespace(base_branch="develop")
+
+    def ports(self, review_text):
+        self.agents = ReviewAgents(self.runs, review_text)
+        return pipeline_fake_ports(board=FakeBoard(item=dict(ITEM)), state=self.state, runs=self.runs,
+                                   agents=self.agents)
+
+    def test_clean_review_moves_previous_and_names_gate_logs(self):
+        # Catches: review.md not moved to review-previous.md, or the request missing the gate logs.
+        self.assertIsNone(review(self.ports("No findings.\n"), self.sq, "OMI-2"))
+        self.assertEqual(self.runs.read("OMI-2", "review-previous.md"), "a.go:L1: bug: old\n")
+        self.assertEqual(self.runs.read("OMI-2", "review.md"), "No findings.\n")
+        request = self.runs.read("OMI-2", "review-request.md")
+        self.assertIn("Gate logs (tests already ran; do not re-run them): "
+                      "/runs/OMI-2/gate-api-1.log, /runs/OMI-2/gate-omi-check.log\n", request)
+        self.assertIn("Diff to review: `git diff origin/develop...HEAD`", request)
+        self.assertEqual(self.state.load("OMI-2")["reviewed_sha"], "g1")
+
+    def test_findings_stop_names_review_md(self):
+        # Catches: a review with findings read from anywhere but runs/<KEY>/review.md.
+        stop = review(self.ports("a.go:L2: bug: new\n"), self.sq, "OMI-2")
+        self.assertEqual((stop.kind, stop.detail), ("findings", "runs/OMI-2/review.md"))
+
+    def test_no_review_md_blocks_and_forgets_the_session(self):
+        # Catches: a reviewer that wrote nothing passing the review, or its session kept for a resume.
+        stop = review(self.ports(None), self.sq, "OMI-2")
+        self.assertEqual((stop.kind, stop.detail), ("blocked", "reviewer wrote no review.md"))
+        self.assertIsNone(self.state.load("OMI-2")["reviewed_sha"])
 
 
 if __name__ == "__main__":

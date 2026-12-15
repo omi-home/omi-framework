@@ -14,7 +14,6 @@ from ..domain.findings import _numbered
 from ..domain.stops import WAIT_FOR_MAIN, Stop
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
-from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
 
@@ -27,9 +26,7 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None) -> Stop |
     the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed."""
     if stop is None or stop.kind != "no_report":
         return stop
-    folder = runs_dir(sq, key)
-    folder.mkdir(parents=True, exist_ok=True)
-    message = _write(sq, key, "report-nudge.md",
+    message = _write(p, key, "report-nudge.md",
                      f"Your run ended without /runs/{key}/report.md. Do not change code unless the task is "
                      f"unfinished; write the report in the format task.md gives, then finish.\n")
     # summary.md is rewritten wholesale by the next valid report's collect: count the nudge in state now,
@@ -56,7 +53,7 @@ def _stop(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
     state = p.state.load(key)
     state["last_stop"] = stop.kind
     state.pop("hand_queued", None)   # parked again: a later hand `queue add` sets it anew
-    started = any(runs_dir(sq, key).glob("run-*.json"))
+    started = bool(p.runs.names(key, "run-*.json"))
     # an infra stop before any run is freed back to ready by `_safe`: no park, no stale stage_before_wait
     parks = stop.kind in WAIT_FOR_MAIN and (started or stop.kind != "infra")
     stage = p.board.show(key)["stage"] if parks else None
@@ -68,14 +65,10 @@ def _stop(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
     return stop
 
 
-def _scope_stop(sq: Squad, key: str, outside: list[str]) -> Stop:
+def _scope_stop(p: Ports, key: str, outside: list[str]) -> Stop:
     """The change is outside Files: stop for main (not an attempt), naming the paths and the engineer's reason
     from its report's Ruling lines that name one of them whole (`none` when it gave none)."""
-    try:
-        report_text = (runs_dir(sq, key) / "report.md").read_text(encoding="utf-8")
-    except OSError:
-        report_text = ""
-    report = parse_report(report_text)
+    report = parse_report(p.runs.read(key, "report.md") or "")
     reasons = [r for r in report["rulings"]
                if any(re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-])", r) for path in outside)]
     reason = "; ".join(reasons) if reasons else "none"
@@ -113,7 +106,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         stop = _nudge_no_report(p, sq, key, _outcome_stop(key, p.agents.dispatch(key, profile, model, effort)))
 
     def done(stop: Stop) -> Stop:
-        _log_retry(sq, key, reset)
+        _log_retry(p, key, reset)
         _log_nudge(p, sq, key, nudges_before)
         return _stop(p, sq, key, stop)
 
@@ -125,8 +118,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         gated = False
         if not ok:
             if outside:   # outside Files: main decides (extend Files, or undo) — never a counted round
-                return done(_scope_stop(sq, key, outside))
-            message = _write(sq, key, _numbered(_names(sq, key), "gate-fail"), text)
+                return done(_scope_stop(p, key, outside))
+            message = _write(p, key, _numbered(_names(p, key), "gate-fail"), text)
             stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message))
             if stop:
                 return done(stop)
@@ -141,35 +134,28 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                 merged.sync = Stop(result["sync"]["key"], result["sync"]["kind"], result["sync"]["detail"])
             return done(merged)
         stop = _nudge_no_report(p, sq, key,
-                                fix_round_use.fix_round(p, sq, key, _write(sq, key, _numbered(_names(sq, key), "conflict"),
+                                fix_round_use.fix_round(p, sq, key, _write(p, key, _numbered(_names(p, key), "conflict"),
                                                                            result["detail"])))
         if stop:
             return done(stop)
 
 
-def _names(sq: Squad, key: str) -> set[str]:
+def _names(p: Ports, key: str) -> set[str]:
     """The file names in runs/<KEY>/ (none when it does not exist yet)."""
-    folder = runs_dir(sq, key)
-    return {path.name for path in folder.iterdir()} if folder.exists() else set()
+    return set(p.runs.names(key, "*"))
 
 
-def _log_retry(sq: Squad, key: str, reset: int | None) -> None:
+def _log_retry(p: Ports, key: str, reset: int | None) -> None:
     """Append the retry line to summary.md when this pipeline reset attempts. Called at every stop return
     (via `done`), after the last summary.md rewrite of the round, so the line survives a valid report's
     wholesale rewrite of summary.md; `_safe`'s finally writes it when the round errored out as well."""
     if reset is None:
         return
-    folder = runs_dir(sq, key)
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-        f.write(f"\nretry: attempts reset by main (was {reset})\n")
+    p.runs.append(key, "summary.md", f"\nretry: attempts reset by main (was {reset})\n")
 
 
 def _log_nudge(p: Ports, sq: Squad, key: str, nudges_before: int) -> None:
     """Append `report nudge` to summary.md when this pipeline nudged. Called at every stop return, after the
     last summary.md rewrite of the round (a valid report's collect rewrites the file wholesale)."""
     if p.state.load(key).get("report_nudges", 0) > nudges_before:
-        folder = runs_dir(sq, key)
-        folder.mkdir(parents=True, exist_ok=True)
-        with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-            f.write("\nreport nudge\n")
+        p.runs.append(key, "summary.md", "\nreport nudge\n")

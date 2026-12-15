@@ -1,8 +1,14 @@
-"""run's finish: the idle step keeps the groups of a plan-level review and of a release."""
+"""run's finish: the idle step keeps the groups of a plan-level review and of a release; `_safe` and the run
+folder through `p.runs`."""
 import unittest
+from unittest import mock
 
+from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
 from fake_squad import PipelineBase
-from omi_squad.pipeline.use_cases.run import finish, run
+from omi_squad.pipeline.domain.stops import Stop
+from omi_squad.pipeline.use_cases import run_task as run_task_use
+from omi_squad.pipeline.use_cases.run import _free_unstarted, _safe, finish, run
+from omi_squad.shared.domain.errors import InfraError
 
 
 class FinishKeepsPlanGroups(PipelineBase):
@@ -30,6 +36,48 @@ class FinishKeepsPlanGroups(PipelineBase):
         # Catches: a finishing run stopping the release container while a release is still running.
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "merged")])
         self.assertIn("release", self.fake.stop_keeps[-1])
+
+
+class UnlockingBoard(FakeBoard):
+    def unlock(self, key):
+        self.calls.append(("unlock", key))
+        return []
+
+
+class SafeInMemory(unittest.TestCase):
+    """`_safe` finds started work and the retry line through `p.runs`."""
+
+    def setUp(self):
+        self.runs = FakeFiles()
+        self.state = FakeState()
+        self.board = UnlockingBoard(item={"key": "OMI-2", "stage": "gate"})
+        self.p = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs)
+
+    def _retry_then_infra(self, p, sq, key, **opts):
+        """A retry round that resets attempts (recorded in state), then errors out on infrastructure."""
+        state = p.state.load(key)
+        state["retries"] = [3]
+        p.state.save(key, state)
+        raise InfraError("docker down")
+
+    def test_free_unstarted_frees_only_without_a_run_file(self):
+        # Catches: a stop after an engineer run started (run-<n>.json) freed back to ready, losing its work.
+        self.runs.write("OMI-2", "run-1.json", "{}\n")
+        _free_unstarted(self.p, None, "OMI-2", Stop("OMI-2", "refused", "x"))
+        self.assertNotIn(("unlock", "OMI-2"), self.board.calls)
+        _free_unstarted(self.p, None, "OMI-3", Stop("OMI-3", "refused", "x"))
+        self.assertIn(("unlock", "OMI-3"), self.board.calls)
+
+    def test_errored_retry_round_writes_the_retry_line_once(self):
+        # Catches: a retry round that raised leaving no retry line in summary.md, or writing it twice.
+        self.runs.write("OMI-2", "run-1.json", "{}\n")
+        with mock.patch.object(run_task_use, "run_task", self._retry_then_infra):
+            stop = _safe(self.p, None, "OMI-2", {})
+            self.assertEqual((stop.kind, stop.detail), ("infra", "docker down"))
+            self.assertEqual(self.runs.read("OMI-2", "summary.md"), "\nretry: attempts reset by main (was 3)\n")
+            self.state.save("OMI-2", {"retries": []})
+            _safe(self.p, None, "OMI-2", {})   # the line is already there: not written again
+        self.assertEqual(self.runs.read("OMI-2", "summary.md"), "\nretry: attempts reset by main (was 3)\n")
 
 
 if __name__ == "__main__":

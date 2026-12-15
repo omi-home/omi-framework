@@ -3,6 +3,9 @@ import dataclasses
 import unittest
 from unittest import mock
 
+from types import SimpleNamespace
+
+from fake_ports import FakeFiles, FakeState, pipeline_fake_ports
 from fake_squad import PipelineBase
 from helpers import git, run_cli
 from omi_squad.entry import wiring
@@ -79,6 +82,29 @@ class PlanReview(PipelineBase):
         self.assertIsNone(review_plan(self.ports(suite=suite), self.sq, "docs/plans/p.md"))
         suite.assert_called_once()
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+
+
+class PlanBoard:
+    def tasks_of_plan(self, plan_rel):
+        return [{"key": "OMI-2", "parent": "OMI-1", "repo": "sandbox/api"}]
+
+
+class PlanCopyInMemory(unittest.TestCase):
+    """The plan copy, the old review's removal and the request reach the run folder only through `p.runs`."""
+
+    def test_plan_copied_and_old_review_removed(self):
+        # Catches: the reviewer seeing an old review.md, or no copy of the plan in runs/<KEY>/plan.md.
+        runs = FakeFiles(runs={"OMI-1": {"review.md": "old\n"}}, workspace={"docs/plans/p.md": "# Plan\n"})
+        p = pipeline_fake_ports(board=PlanBoard(), state=FakeState({"OMI-1": {"base_sha": "b0"}}), runs=runs,
+                                containers=SimpleNamespace(remove_group=lambda owner: None),
+                                release_suite=SimpleNamespace(full_suite=lambda sq, repo, owner: (False, "red")))
+        stop = review_plan(p, SimpleNamespace(base_branch="develop"), "docs/plans/p.md")
+        self.assertEqual((stop.kind, stop.detail), ("suite_fail", "OMI-1: full suite fails on develop:\nred"))
+        self.assertEqual(runs.read("OMI-1", "plan.md"), "# Plan\n")
+        self.assertIsNone(runs.read("OMI-1", "review.md"))
+        request = runs.read("OMI-1", "review-request.md")
+        self.assertTrue(request.startswith("# Plan review: docs/plans/p.md\n"))
+        self.assertIn("`git diff b0..origin/develop`", request)
 
 
 if __name__ == "__main__":

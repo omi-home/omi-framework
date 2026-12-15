@@ -2,13 +2,12 @@
 from ..domain.findings import has_findings
 from ..domain.stops import Stop
 from ..ports import Ports
-from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
 
-def _write(sq: Squad, key: str, name: str, text: str) -> str:
+def _write(p: Ports, key: str, name: str, text: str) -> str:
     """A message file in runs/<KEY>/; returns its container path."""
-    (runs_dir(sq, key) / name).write_text(text, encoding="utf-8", newline="\n")
+    p.runs.write(key, name, text)
     return f"/runs/{key}/{name}"
 
 
@@ -18,13 +17,11 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         return None
     p.board.move_stage(key, "review")
     state = p.state.load(key)
-    folder = runs_dir(sq, key)
-    previous = folder / "review.md"
     # Nothing committed since the last review (`gate` on an item stopped at findings): review the whole diff again.
     again = bool(state["reviewer_session"] and state["reviewed_sha"] and state["reviewed_sha"] != state["gated_sha"])
-    if previous.exists():
-        previous.replace(folder / "review-previous.md")
-    logs = sorted(path.name for path in folder.glob("gate-*.log"))
+    if p.runs.exists(key, "review.md"):
+        p.runs.move(key, "review.md", "review-previous.md")
+    logs = p.runs.names(key, "gate-*.log")
 
     def text(since: bool) -> str:
         diff = f"git diff {state['reviewed_sha']}..HEAD" if since else f"git diff origin/{sq.base_branch}...HEAD"
@@ -42,13 +39,13 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
                   "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
         return "\n".join(lines) + "\n"
-    request = _write(sq, key, "review-request.md", text(again))
+    request = _write(p, key, "review-request.md", text(again))
     # A re-review that cannot resume its session runs fresh: that reviewer never saw the earlier diff.
-    full = _write(sq, key, "review-request-full.md", text(False)) if again else None
+    full = _write(p, key, "review-request-full.md", text(False)) if again else None
     stop = _run_reviewer(p, sq, key, request, state["reviewer_session"] if again else None,
                          level=item["risk"], full=full)
     state = p.state.load(key)
-    if (folder / "review.md").exists():
+    if p.runs.exists(key, "review.md"):
         state["reviewed_sha"] = state["gated_sha"]
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
         state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
@@ -71,10 +68,9 @@ def _run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | No
                                  else None) or p.agents.collect(key)
     if outcome.kind != "ok":
         return Stop(key, outcome.kind, outcome.detail)
-    written = runs_dir(sq, key) / "review.md"
-    if not written.exists():
+    written = p.runs.read(key, "review.md")
+    if written is None:
         return Stop(key, "blocked", "reviewer wrote no review.md")
-    before = written.with_name("review-previous.md")
-    if has_findings(written.read_text(encoding="utf-8"), before.read_text(encoding="utf-8") if before.exists() else ""):
+    if has_findings(written, p.runs.read(key, "review-previous.md") or ""):
         return Stop(key, "findings", f"runs/{key}/review.md")
     return None

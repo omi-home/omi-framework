@@ -1,6 +1,4 @@
 """Features to check: done features with a task merged after the release tag that would contain it."""
-from pathlib import Path
-
 from ..ports import Ports
 from ...shared.domain.squad import Squad
 
@@ -10,8 +8,7 @@ def features_since(p: Ports, sq: Squad, repo: str) -> list[dict]:
 
     On a marketplace repo a merge counts as released only in the tag of a unit whose folder it
     touched: another unit's later tag must not release it."""
-    root = Path(sq.root)
-    host = root / repo
+    host = sq.root / repo
     items = p.board.call("list", "--status", "done", "--repo", repo)
     features = [item for item in items if item.get("kind") in ("feature", "nfr", "change")
                 and item.get("status") == "done"]

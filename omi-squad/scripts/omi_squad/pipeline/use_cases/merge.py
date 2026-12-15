@@ -12,7 +12,7 @@ from ..domain.findings import KEEP
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.errors import InfraError, SquadError
-from ...shared.domain.paths import hub_path, runs_dir
+from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 
 POLL_SECONDS = 10
@@ -39,15 +39,11 @@ def _cleanup(p: Ports, sq: Squad, key: str, note: str = "after the merge") -> No
                 h = p.harnesses.adapter(state[f"{role}_session_harness"])
                 p.containers.on_home(home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
         p.containers.remove_group(key)
-        folder = runs_dir(sq, key)
-        for path in folder.iterdir() if folder.exists() else ():
-            if path.name not in KEEP:
-                p.files.remove(path)
+        for name in p.runs.names(key, "*"):
+            if name not in KEEP:
+                p.files.remove(p.runs.path(key, name))
     except InfraError as exc:
-        folder = runs_dir(sq, key)
-        folder.mkdir(parents=True, exist_ok=True)
-        with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-            f.write(f"\n## Cleanup\n\nfailed {note} (clean removes what is left): {exc}\n")
+        p.runs.append(key, "summary.md", f"\n## Cleanup\n\nfailed {note} (clean removes what is left): {exc}\n")
 
 
 def merge_one(p: Ports, sq: Squad, key: str) -> Stop | None:
@@ -147,10 +143,7 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
             p.agents.release_held("gate", key)
             _stop_gate(p, sq, key)
             p.board.queue("requeue", key)
-            folder = runs_dir(sq, key)
-            folder.mkdir(parents=True, exist_ok=True)
-            with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-                f.write("\nrequeued after an interrupted merge\n")
+            p.runs.append(key, "summary.md", "\nrequeued after an interrupted merge\n")
         while (popped := p.board.queue("next")) is not None:
             key = popped["key"]
             state = p.state.load(key)

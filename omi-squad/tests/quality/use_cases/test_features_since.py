@@ -165,5 +165,24 @@ class FeaturesSinceTests(unittest.TestCase):
                              ["OMI-range"])
 
 
+class HostPathOnly(unittest.TestCase):
+    def test_host_repo_is_a_path_value_passed_to_the_ports(self):
+        # Catches: the use case building a concrete Path (file I/O in a use case) instead of handing the
+        # workspace's `<root>/<repo>` to the release and git ports as it is.
+        from pathlib import PurePosixPath
+        seen = []
+        feature = {"key": "OMI-9", "kind": "feature", "status": "done"}
+        task = {"key": "OMI-20", "kind": "task", "status": "done", "parent": "OMI-9"}
+        p = SimpleNamespace(board=SimpleNamespace(call=lambda *a: [feature, task]),
+                            state=SimpleNamespace(merge_sha=lambda key: ("s1", None)),
+                            release=SimpleNamespace(plugins=lambda host: seen.append(("plugins", host)),
+                                                    last_tag=lambda host, pattern: seen.append(("tag", host))),
+                            git=SimpleNamespace(before=lambda host, sha, tag: True))
+        sq = SimpleNamespace(root=PurePosixPath("/w"))
+        self.assertEqual(features_since(p, sq, "repo"), [feature])
+        self.assertEqual(seen, [("plugins", PurePosixPath("/w/repo")), ("tag", PurePosixPath("/w/repo"))])
+        self.assertEqual({type(host) for _, host in seen}, {PurePosixPath})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,6 @@ from .review import _run_reviewer, _write
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.errors import SquadError
-from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
 
@@ -17,11 +16,12 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
     if not start:
         raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
     p.containers.remove_group(key)   # a stale group of an earlier interrupted review-plan goes first
-    folder = runs_dir(sq, key)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "review.md").unlink(missing_ok=True)
-    (folder / "plan.md").write_bytes((sq.root / plan_rel).read_bytes())   # the plan lives in the workspace
-    request = _write(sq, key, "review-request.md", "\n".join([
+    p.runs.remove(key, "review.md")
+    plan = p.runs.read_workspace(plan_rel)   # the plan lives in the workspace
+    if plan is None:
+        raise SquadError(f"{plan_rel}: no such plan file")
+    p.runs.write(key, "plan.md", plan)
+    request = _write(p, key, "review-request.md", "\n".join([
         f"# Plan review: {plan_rel}", "",
         f"Repository: /ws/{repo}. Review the whole plan's change: `git diff {start}..origin/{sq.base_branch}`.",
         f"The plan: /runs/{key}/plan.md.",
