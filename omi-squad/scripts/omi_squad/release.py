@@ -71,7 +71,7 @@ def full_suite(sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]
     lines, ok = [], True
     commands = [(app, cmd) for app in sq.apps if repo_of(sq.root, app["path"]) == repo
                 for cmd, _ in verify_entries(app)]
-    for i, (app, cmd) in enumerate(commands, start=1):   # one log per command, named as pipeline.gate names its logs
+    for i, (app, cmd) in enumerate(commands, start=1):   # one log per command, named as the pipeline gate names its logs
         log = f"{owner}-{repo.replace('/', '--')}-{i}.log"
         done = jobs.job(name, "gate_job", "verify", "--cwd", f"/ws/{app['path']}",
                         "--log", f"/runs/{log}", "--", cmd)

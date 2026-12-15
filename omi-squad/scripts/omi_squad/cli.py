@@ -11,10 +11,12 @@ from pathlib import Path
 
 import shutil
 
-from . import pipeline, quality, release, workspace
+from . import pipeline_flow, quality, release, workspace
 from .agents.domain.report import Outcome
 from .agents.use_cases.collect import collect as agents_collect
 from .entry import wiring
+from .pipeline.domain.stops import needs_main, stage_before_wait, waits_for_main
+from .pipeline.use_cases.gate import gate
 from .plan.use_cases.init import init as plan_init
 from .plan.use_cases.next_tasks import next_tasks as plan_next_tasks
 from .plan.use_cases.sync import sync as plan_sync
@@ -65,7 +67,7 @@ def _cmd_clean(args, root):
     """A task waiting for main with a stored session keeps the session volumes; --all removes them anyway and
     clears those sessions, so the task's next fix or review starts fresh instead of resuming a lost one."""
     sq, board = settings_file.load(root), BoardClient(root)
-    holders = [i["key"] for i in board.call("list") if i["kind"] in TASK_KINDS and pipeline._waits_for_main(sq, i)
+    holders = [i["key"] for i in board.call("list") if i["kind"] in TASK_KINDS and waits_for_main(i)
                and any(RunState(sq).load(i["key"])[f"{r}_session"] for r in ("engineer", "reviewer"))]
     if args.all:   # before the volumes go: a stopped clean never leaves a session id that points nowhere
         for key in holders:
@@ -145,7 +147,7 @@ def _stops_out(stops, streamed=()):
     decide, else 0."""
     data = [{"key": s.key, "kind": s.kind, "detail": s.detail} for s in stops]
     text = "\n".join(_stop_line(s) for s in stops if s not in streamed)
-    code = 3 if any(s.kind == "infra" for s in stops) else EXIT_NEEDS_MAIN if any(map(pipeline.needs_main, stops)) else 0
+    code = 3 if any(s.kind == "infra" for s in stops) else EXIT_NEEDS_MAIN if any(map(needs_main, stops)) else 0
     return data, text if text or stops else "(nothing to run)", code
 
 
@@ -174,7 +176,7 @@ def _cmd_run(args, root):
         raise SquadError(f"unknown profile '{args.profile}'; known: {', '.join(sq.profiles)}")
     if not keys:
         return [], "(nothing ready)", 0
-    return _run_out(args, pipeline.run, sq, board, keys, profile=args.profile, model=args.model, effort=args.effort)
+    return _run_out(args, pipeline_flow.run, sq, board, keys, profile=args.profile, model=args.model, effort=args.effort)
 
 
 def _cmd_fix(args, root):
@@ -192,7 +194,7 @@ def _cmd_fix(args, root):
         target = folder / f"fix-{n}.md"
         shutil.copy2(source, target)
         source = target
-    return _run_out(args, pipeline.run, sq, board, [args.key], start="fix", retry=args.retry,
+    return _run_out(args, pipeline_flow.run, sq, board, [args.key], start="fix", retry=args.retry,
                     message_file=f"/runs/{args.key}/{source.name}")
 
 
@@ -216,7 +218,7 @@ def _cmd_quality_control(args, root):
 
 
 def _cmd_review_plan(args, root):
-    data, text, code = _stops_out(pipeline.run_plan_review(settings_file.load(root), BoardClient(root), Path(args.plan).as_posix()))
+    data, text, code = _stops_out(pipeline_flow.run_plan_review(settings_file.load(root), BoardClient(root), Path(args.plan).as_posix()))
     return data, text if data else "no findings", code
 
 
@@ -251,7 +253,7 @@ def _cmd_gate(args, root):
     item = board.show(args.key)
     # Before gate() moves the stage. An item parked at review findings waits for main and is not stuck;
     # an item at stage `review` whose re-review died is stuck too, whatever `last_stop` still says.
-    stage = pipeline.stage_before_wait(sq, item)
+    stage = stage_before_wait(item, RunState(sq).load(args.key))
     last_stop = RunState(sq).load(args.key).get("last_stop")
     stuck = item["status"] != "blocked" and (
         stage == "gate" or (stage == "review" and not (item["stage"] == "waiting" and last_stop == "findings")))
@@ -264,17 +266,17 @@ def _cmd_gate(args, root):
             board.move_status(args.key, item["status"])
 
     try:
-        ok, text, _ = pipeline.gate(sq, board, args.key)
+        ok, text, _ = gate(wiring.pipeline_ports(sq, board), sq, args.key)
     except InfraError:
         restore()
         raise
     if ok and stuck:
-        return _run_out(args, pipeline.run, sq, board, [args.key], start="review")
+        return _run_out(args, pipeline_flow.run, sq, board, [args.key], start="review")
     restore()
-    synced = pipeline._finish(sq, board, [])   # like run/merge: drain, sync and stop the containers when idle
+    synced = pipeline_flow._finish(sq, board, [])   # like run/merge: drain, sync and stop the containers when idle
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]
     code = 3 if any(s.kind == "infra" for s in synced) else \
-        0 if ok and not any(map(pipeline.needs_main, synced)) else EXIT_NEEDS_MAIN
+        0 if ok and not any(map(needs_main, synced)) else EXIT_NEEDS_MAIN
     return ({"key": args.key, "ok": ok, "detail": text,
              "stops": [{"key": s.key, "kind": s.kind, "detail": s.detail} for s in synced]},
             "\n".join([f"{args.key} gate {'ok' if ok else 'FAIL'}\n{text}".strip(), *lines]),
@@ -282,7 +284,7 @@ def _cmd_gate(args, root):
 
 
 def _cmd_merge(args, root):
-    return _stops_out(pipeline.merge_queued(settings_file.load(root), BoardClient(root)))
+    return _stops_out(pipeline_flow.merge_queued(settings_file.load(root), BoardClient(root)))
 
 
 # ---- parser -----------------------------------------------------------------------------------------------

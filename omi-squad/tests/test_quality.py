@@ -667,9 +667,9 @@ class QualityControlRun(unittest.TestCase):
         self.assertNotIn(stop.key, [t["key"] for t in plan_next_tasks(wiring.plan_ports(self.sq, self.board), self.sq)])
 
     def test_finish_keeps_report_and_criteria(self):
-        # Fix round 3: after the run the chore holds no group, so pipeline._finish never _cleanups it
+        # Fix round 3: after the run the chore holds no group, so pipeline_flow._finish never _cleanups it
         # (which would delete acceptance.md/criteria.md); accept still finds the report.
-        from omi_squad import pipeline
+        from omi_squad import pipeline_flow
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
@@ -679,7 +679,7 @@ class QualityControlRun(unittest.TestCase):
         folder = self.fake.runs(stop.key)
         self.assertTrue((folder / "acceptance.md").exists())
         self.assertTrue((folder / "criteria.md").exists())
-        pipeline._finish(self.sq, self.board, [])
+        pipeline_flow._finish(self.sq, self.board, [])
         self.assertTrue((folder / "acceptance.md").exists(), "acceptance.md must survive _finish")
         self.assertTrue((folder / "criteria.md").exists(), "criteria.md must survive _finish")
         result = quality.accept(self.sq, self.board, "sandbox/api", None, "checked by hand")

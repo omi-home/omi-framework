@@ -1,0 +1,56 @@
+"""Pipeline ports: the outside capabilities the pipeline use cases call (protocols + the Ports bundle)."""
+from dataclasses import dataclass
+from typing import Protocol
+
+from ..agents.domain.report import Outcome
+from ..shared.domain.squad import Squad
+
+
+class Board(Protocol):
+    def show(self, key: str) -> dict: ...
+    def move_stage(self, key: str, stage: str) -> dict: ...
+    def tasks_of_plan(self, plan_rel: str) -> list[dict]: ...
+
+
+class Containers(Protocol):
+    def ensure(self, owner: str, display: str, *, home: str | None, work: bool) -> str: ...
+    def stop(self, name: str) -> None: ...
+    def remove_group(self, owner: str) -> None: ...
+
+
+class Jobs(Protocol):
+    def job(self, name: str, job_name: str, *args: str) -> dict: ...
+    def prepare_slot(self, name: str, repo: str, key: str) -> dict: ...
+
+
+class State(Protocol):
+    def load(self, key: str) -> dict: ...
+    def save(self, key: str, state: dict) -> None: ...
+
+
+class Agents(Protocol):
+    """The agents use cases the pipeline calls, bound to this workspace."""
+    def claim(self, kind: str, key: str) -> str: ...
+    def release(self, slot: str) -> None: ...
+    def last_run(self, key: str, role: str) -> dict | None: ...
+    def agent_run(self, key: str, **kwargs) -> Outcome | None: ...
+    def collect(self, key: str) -> Outcome: ...
+
+
+class GitPort(Protocol):
+    def repo_of(self, app_path: str) -> str: ...
+
+
+class ReleaseSuite(Protocol):
+    def full_suite(self, sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]: ...
+
+
+@dataclass(frozen=True)
+class Ports:
+    board: Board
+    containers: Containers
+    jobs: Jobs
+    state: State
+    agents: Agents
+    git: GitPort
+    release_suite: ReleaseSuite

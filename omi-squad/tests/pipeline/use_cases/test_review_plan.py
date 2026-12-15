@@ -1,0 +1,110 @@
+"""review_plan: the whole plan's review after its full suite, on the fake Docker; and `_finish` keeping plan groups."""
+import dataclasses
+import unittest
+from unittest import mock
+
+from fake_squad import PipelineBase
+from helpers import git, run_cli
+from omi_squad import pipeline_flow
+from omi_squad.entry import wiring
+from omi_squad.pipeline.use_cases.review_plan import review_plan
+from omi_squad.shared.adapters.run_state import RunState
+from omi_squad.shared.domain.errors import InfraError
+
+
+class PlanReview(PipelineBase):
+    def ports(self, suite=None, remove_group=None):
+        """The workspace's pipeline Ports, with a fake full suite and a fake group removal when given."""
+        p = wiring.pipeline_ports(self.sq, self.board)
+        if suite:
+            p = dataclasses.replace(p, release_suite=mock.Mock(full_suite=suite))
+        if remove_group:
+            p = dataclasses.replace(p, containers=mock.Mock(wraps=p.containers, remove_group=remove_group))
+        return p
+
+    def test_finish_keeps_review_plan_group(self):
+        # Catches: a finishing run stopping the review-plan container of a plan-level item while its review runs.
+        # The fixture's feature item is OMI-1 (the packet names OMI-3; the fixture has no OMI-3 feature).
+        reviewer = f"omi-1-ws-reviewer-{self.sq.label}"
+        self.fake.docker.running.add(reviewer)
+        self.fake.docker.labels[reviewer] = {f"omi.squad={self.sq.label}", "omi.task=OMI-1"}
+        self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertIn("OMI-1", self.fake.stop_keeps[-1])
+        self.assertNotIn("OMI-2", self.fake.stop_keeps[-1])
+        self.assertIn(reviewer, self.fake.docker.running)
+
+    def test_finish_ignores_a_plan_level_item_at_an_active_stage(self):
+        # Catches: a change (plan-level, not a task) at an active stage counted as a running task, so _finish
+        # never syncs the repos or stops the containers.
+        key = self.board.call("add", "change", "Reshape", "--repo", "sandbox/api")["key"]
+        self.board.move_stage(key, "gate")
+        pipeline_flow._finish(self.sq, self.board, [])
+        self.assertEqual(len(self.fake.stop_alls), 1)
+        self.assertIn(key, self.fake.stop_keeps[-1])
+
+    def test_finish_keeps_release_group(self):
+        # Catches: a finishing run stopping the release container while a release is still running.
+        self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertIn("release", self.fake.stop_keeps[-1])
+
+    def test_review_plan_clears_stale_group(self):
+        # Catches: a review-plan starting on the containers an earlier interrupted review-plan left behind.
+        pipeline_flow.run(self.sq, self.board, ["OMI-2"])
+        order = []
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        p = self.ports(suite=mock.Mock(side_effect=lambda *a, **k: order.append("suite") or (True, "ok")),
+                       remove_group=mock.Mock(side_effect=lambda key: order.append(("rm", key))))
+        self.assertIsNone(review_plan(p, self.sq, "docs/plans/p.md"))
+        self.assertEqual(order[0], ("rm", "OMI-1"))
+
+    def test_review_plan_diff_since_init(self):
+        # Spec 6.7 step 7: one quick review of the whole plan's diff against develop at the start.
+        start = RunState(self.sq).load("OMI-1")["base_sha"]
+        self.assertEqual(start, git(self.fake.host, "rev-parse", "develop"))
+        pipeline_flow.run(self.sq, self.board, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
+        stop = review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-1", "findings", "runs/OMI-1/review.md"))
+        request = (self.fake.runs("OMI-1") / "review-request.md").read_text(encoding="utf-8")
+        self.assertIn(f"git diff {start}..origin/develop", request)
+        # Catches: the reviewer judging scope blind because the plan lives outside the repo (first real run).
+        self.assertIn("/runs/OMI-1/plan.md", request)
+        self.assertEqual((self.fake.runs("OMI-1") / "plan.md").read_bytes(),
+                         (self.sq.root / "docs/plans/p.md").read_bytes())
+        self.assertEqual(self.board.show("OMI-1")["stage"], None)   # the feature item gets no stage
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
+        code, out, err = run_cli(self.sq.root, "review-plan", "docs/plans/p.md")
+        self.assertEqual((code, out.strip()), (0, "no findings"), err)
+
+    def test_review_plan_stops_on_failing_full_suite(self):
+        # Catches: the whole plan's review spending tokens on a develop whose full suite is already red.
+        pipeline_flow.run(self.sq, self.board, ["OMI-2"])
+        p = self.ports(suite=mock.Mock(return_value=(False, "test-squad: FAIL exit 1")))
+        stop = review_plan(p, self.sq, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind), ("OMI-1", "suite_fail"))
+        self.assertIn("test-squad: FAIL exit 1", stop.detail)
+        self.assertEqual(self.fake.harness_argvs("reviewer"), [])
+        self.assertEqual(self.board.show("OMI-1")["stage"], None)
+
+    def test_review_plan_suite_runs_in_plan_group_and_is_removed(self):
+        # Catches: review-plan's suite using the release group, or leaking its own container when the suite raises.
+        pipeline_flow.run(self.sq, self.board, ["OMI-2"])
+        suite, rm = mock.Mock(side_effect=InfraError("docker down")), mock.Mock()
+        with self.assertRaises(InfraError):
+            review_plan(self.ports(suite=suite, remove_group=rm), self.sq, "docs/plans/p.md")
+        self.assertEqual(suite.call_args.kwargs["owner"], "OMI-1")
+        self.assertEqual([c.args for c in rm.call_args_list], [("OMI-1",)] * 2)   # the stale clear, then the finally
+        self.assertNotIn("release", [c.args[0] for c in rm.call_args_list])
+
+    def test_review_plan_runs_reviewer_after_passing_suite(self):
+        pipeline_flow.run(self.sq, self.board, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        suite = mock.Mock(return_value=(True, "test-squad: ok"))
+        self.assertIsNone(review_plan(self.ports(suite=suite), self.sq, "docs/plans/p.md"))
+        suite.assert_called_once()
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

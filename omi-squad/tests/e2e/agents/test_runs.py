@@ -18,7 +18,7 @@ from omi_squad.agents.use_cases import dispatch as dispatch_use
 from omi_squad.entry import wiring
 from omi_squad.shared.adapters.harness import claudecode
 from omi_squad.shared.adapters.harness import registry as harness
-from omi_squad import pipeline
+from omi_squad import pipeline_flow
 from omi_squad.shared.adapters.container_jobs import ContainerJobs
 from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.adapters import settings_file
@@ -493,7 +493,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-2.md").kind, "ok")
         self.assertIn("--resume", self.fake.harness_argvs()[-1])   # the Claude Code session goes on
         with mock.patch.object(DockerContainers, "on_home") as on_home:
-            pipeline._cleanup(self.sq, self.board, "OMI-2")
+            pipeline_flow._cleanup(self.sq, self.board, "OMI-2")
         self.assertEqual(on_home.call_args.args[-1], "claudecode")
         self.assertEqual(on_home.call_args.args[1][-1], f"rm -f {claudecode.transcript_glob('s-1')}")
 

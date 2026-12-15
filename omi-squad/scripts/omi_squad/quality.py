@@ -12,9 +12,8 @@ from .agents.domain.packet_text import plan_sections
 from .agents.use_cases.agent_run import agent_run as agents_agent_run
 from .agents.use_cases.collect import collect as agents_collect
 from .entry import wiring
+from .pipeline.domain.stops import Stop
 from .shared.domain.paths import hub_path, runs_dir
-
-# Stop is pipeline.Stop; imported lazily in run() to avoid a cycle (pipeline imports release imports quality).
 
 ROLE = "quality-control-engineer"
 LABEL = "quality-control"
@@ -379,7 +378,6 @@ def _sync_bug_files(board, bug_key: str, files: list[dict]) -> None:
 
 
 def run(sq, board, repo: str) -> "object":
-    from .pipeline import Stop
     key = _chore_key(board, repo)
     if not hub_path(sq, repo).exists():
         raise SquadError(f"{repo}: no hub {sq.base_branch}")

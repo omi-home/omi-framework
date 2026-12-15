@@ -10,7 +10,8 @@ if str(SKILLS_SCRIPTS) not in sys.path:
 
 MIGRATED: tuple[str, ...] = ("omi-squad/scripts/omi_squad/shared/", "omi-squad/tests/shared/",
                       "omi-squad/scripts/omi_squad/agents/", "omi-squad/tests/agents/",
-                      "omi-squad/scripts/omi_squad/plan/", "omi-squad/tests/plan/")
+                      "omi-squad/scripts/omi_squad/plan/", "omi-squad/tests/plan/",
+                      "omi-squad/scripts/omi_squad/pipeline/", "omi-squad/tests/pipeline/")
 
 
 class Architecture(unittest.TestCase):

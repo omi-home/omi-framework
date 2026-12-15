@@ -7,11 +7,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root
+from omi_squad import pipeline_flow
 from omi_squad.plan.use_cases.init import init as plan_init
 from omi_squad.entry import wiring
 from omi_squad.shared.adapters import settings_file
@@ -19,6 +22,7 @@ from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters.docker import images as docker_images
 from omi_squad.shared.adapters.docker.containers import DockerContainers
+from omi_squad.shared.domain.errors import InfraError
 
 REAL_STOP_ALL = DockerContainers.stop_all   # the real one runs on the fake host
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -330,3 +334,33 @@ class FakeSquad:
         for name, text in files.items():
             (scratch / name).write_text(text, encoding="utf-8")
         git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")
+
+
+class PipelineBase(unittest.TestCase):
+    """A FakeSquad per test, with the merge poll shortened; shared by the pipeline test files."""
+    plan = "plan-two-tasks.md"
+    squad = None
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fake = FakeSquad(Path(self._tmp.name), plan=self.plan, squad=self.squad).__enter__()
+        self.board, self.sq = self.fake.board, self.fake.sq
+        self._poll = mock.patch.object(pipeline_flow, "POLL_SECONDS", 0.05)
+        self._poll.start()
+
+    def tearDown(self):
+        self._poll.stop()
+        self.fake.__exit__(None, None, None)
+        self._tmp.cleanup()
+
+    def kinds(self, stops):
+        return [(s.key, s.kind) for s in stops]
+
+    def _infra_at_gate(self, key="OMI-2"):
+        def broken(p, sq, key):
+            p.board.move_stage(key, "gate")
+            raise InfraError("slot gone")
+
+        with mock.patch.object(pipeline_flow, "gate", broken):
+            self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, [key])), [(key, "infra")])
+        self.assertEqual(self.board.show(key)["stage"], "waiting")
