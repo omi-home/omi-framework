@@ -3,7 +3,6 @@ from ..domain.findings import _slug
 from ..domain.verify_commands import _verify_commands
 from ..ports import Ports
 from ...shared.domain import naming
-from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
 
@@ -13,7 +12,6 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str]]:
     p.board.move_stage(key, "gate")
     item = p.board.show(key)
     repo = item["repo"] or ""
-    folder = runs_dir(sq, key)
     slot = p.agents.claim("gate", key)
     results = []
     try:
@@ -45,8 +43,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str]]:
     finally:
         _stop_gate(p, sq, key)
         p.agents.release(slot)
-        with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-            f.write("\n## Gate\n\n" + "\n".join(results) + "\n")
+        p.runs.append(key, "summary.md", "\n## Gate\n\n" + "\n".join(results) + "\n")
 
 
 def _stop_gate(p: Ports, sq: Squad, key: str) -> None:

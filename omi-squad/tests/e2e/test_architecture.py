@@ -34,7 +34,7 @@ class Architecture(unittest.TestCase):
         found = []
         for path in sorted((PLUGIN / "scripts" / "omi_squad").glob("*/*/*.py")):
             rel = path.relative_to(PLUGIN / "scripts" / "omi_squad").as_posix()
-            if rel.split("/")[1] not in ("domain", "use_cases") or rel in OUTSIDE_TASK:
+            if rel.split("/")[1] not in ("domain", "use_cases"):
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if not isinstance(node, ast.Call):
@@ -48,8 +48,6 @@ class Architecture(unittest.TestCase):
 
 PATH_IO = {"read_text", "write_text", "read_bytes", "write_bytes", "open", "mkdir", "unlink", "iterdir", "glob",
            "exists", "is_file", "is_dir", "touch", "rename"}
-# shortcut: the gate's summary.md append is outside OMI-323's Files; Task 11's `layers` rule covers it.
-OUTSIDE_TASK = {"pipeline/use_cases/gate.py"}
 
 
 def _root(node) -> str | None:
