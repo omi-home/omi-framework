@@ -213,8 +213,6 @@ class Documents(unittest.TestCase):
         self.assertEqual([r["approved_by"] for r in rows], ["bob"])
         self.assertEqual(run_cli_json(self.root, "doc", "show", SPEC)["content"], "# Shop\n")
 
-    # ---- approving a plan runs the Files check ----
-
     def plan_missing(self, extra=""):
         return ("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
                 f"- Modify: `{MODULE}`\n"
