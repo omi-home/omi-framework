@@ -180,5 +180,45 @@ class JsRule(unittest.TestCase):
         self.assertIsNone(problem(a, "web/b/model/y.js", b_model))
 
 
+class PrivateImportRule(unittest.TestCase):
+    SRC = Place("pkg", "feat", "use_cases")
+    DST_USE_CASES = Place("pkg", "feat", "use_cases")
+    DST_DOMAIN = Place("pkg", "feat", "domain")
+
+    def private_problem(self, src, src_module, imported, dst):
+        return dependency.private_import_problem(src, src_module, imported, dst)
+
+    def test_use_case_importing_private_use_case_name_is_a_problem(self):
+        # Catches: a use case reaching into a sibling use case's private helper.
+        self.assertEqual(
+            self.private_problem(self.SRC, "pkg.feat.use_cases.review",
+                                 "pkg.feat.use_cases.gate._stop_gate", self.DST_USE_CASES),
+            "use_cases imports private _stop_gate from pkg.feat.use_cases.gate")
+
+    def test_private_name_from_domain_is_ok(self):
+        # Catches: private domain helpers (allowed) flagged like private use-case ones.
+        self.assertIsNone(
+            self.private_problem(self.SRC, "pkg.feat.use_cases.review",
+                                 "pkg.feat.domain.findings._slug", self.DST_DOMAIN))
+
+    def test_dunder_name_is_ok(self):
+        # Catches: a dunder name (starts with two underscores) treated as private.
+        self.assertIsNone(
+            self.private_problem(self.SRC, "pkg.feat.use_cases.review",
+                                 "pkg.feat.use_cases.gate.__helper__", self.DST_USE_CASES))
+
+    def test_entry_importing_private_use_case_name_is_ok(self):
+        # Catches: entry wiring flagged though only use_cases files are restricted.
+        self.assertIsNone(
+            self.private_problem(ENTRY, "pkg.entry.cli.run",
+                                 "pkg.feat.use_cases.gate._stop_gate", self.DST_USE_CASES))
+
+    def test_own_module_private_name_is_ok(self):
+        # Catches: a module importing its own private name flagged as cross-module.
+        self.assertIsNone(
+            self.private_problem(self.SRC, "pkg.feat.use_cases.gate",
+                                 "pkg.feat.use_cases.gate._stop_gate", self.DST_USE_CASES))
+
+
 if __name__ == "__main__":
     unittest.main()

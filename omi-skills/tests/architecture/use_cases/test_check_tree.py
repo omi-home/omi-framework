@@ -141,6 +141,43 @@ class CheckTree(unittest.TestCase):
         self.assertEqual([m for _, m in self._layers_of("domain/findings.py", "import pathlib\n")],
                          ["domain imports pathlib (I/O)"])
 
+    def test_private_use_case_import_is_a_layers_violation(self):
+        # Catches: a use case importing a sibling's _helper passing unchecked.
+        files = {**CLEAN,
+                 f"{PKG}/pipeline/use_cases/gate.py": "from .other import _helper\n",
+                 f"{PKG}/pipeline/use_cases/other.py": "def _helper(): ...\n"}
+        _, vs = violations(files, True)
+        layers = [v for v in vs if v.rule == "layers"]
+        self.assertEqual(len(layers), 1)
+        self.assertEqual((layers[0].path, layers[0].line), (f"{APP}/{PKG}/pipeline/use_cases/gate.py", 1))
+        self.assertEqual(layers[0].problem,
+                         "use_cases imports private _helper from pkg.pipeline.use_cases.other")
+        self.assertEqual(layers[0].fix, "make _helper public, or move it to the feature's domain/")
+
+    def test_unused_port_method_is_a_ports_violation(self):
+        # Catches: a Protocol method no use case names lingering in ports.py.
+        files = {**CLEAN,
+                 f"{PKG}/pipeline/ports.py": ("from typing import Protocol\n"
+                                             "class Gate(Protocol):\n"
+                                             "    def check(self, x): ...\n"),
+                 f"{PKG}/pipeline/use_cases/gate.py": "def f(): ...\n"}
+        _, vs = violations(files, True)
+        ports = [v for v in vs if v.rule == "ports"]
+        self.assertEqual(len(ports), 1)
+        self.assertEqual((ports[0].path, ports[0].line), (f"{APP}/{PKG}/pipeline/ports.py", 3))
+        self.assertEqual(ports[0].problem, "Gate.check is called by no use case of pipeline")
+        self.assertEqual(ports[0].fix, "remove it from the Protocol; keep it on the adapter")
+
+    def test_unused_transaction_only_is_no_ports_violation(self):
+        # Catches: `transaction` (exempt) flagged unused though use cases go through it.
+        files = {**CLEAN,
+                 f"{PKG}/pipeline/ports.py": ("from typing import Protocol\n"
+                                             "class Gate(Protocol):\n"
+                                             "    def transaction(self): ...\n"),
+                 f"{PKG}/pipeline/use_cases/gate.py": "def f(): ...\n"}
+        _, vs = violations(files, True)
+        self.assertEqual([v for v in vs if v.rule == "ports"], [])
+
     def test_layers_use_cases_imports_adapters(self):
         # Catches: use_cases reaching its own adapters (`..adapters.git`) instead of ports.
         files = {**CLEAN, f"{PKG}/pipeline/use_cases/gate.py": "from ..adapters.git import run_git\n"}

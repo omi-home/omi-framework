@@ -1,6 +1,6 @@
-"""check_tree: rules layers/flat/mirror/sections over each plugin/python app's tree."""
+"""check_tree: rules layers/flat/mirror/sections/ports over each plugin/python app's tree."""
 from ...model import Violation
-from ..domain import dependency, divider, mirror
+from ..domain import dependency, divider, mirror, port_use
 from ..domain.layout import (
     flat_fix, is_flat, is_test_file, layers_fix, mirror_fix, packages, test_stem,
 )
@@ -87,6 +87,14 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
                 else:
                     dst = module_place(mod, pkg_map, app.stack)
                 problem = dependency.problem(p, mod, dst)
+                if problem is None and not is_js:
+                    src_module = _python_module(app.stack, rel)
+                    problem = dependency.private_import_problem(p, src_module, mod, dst)
+                    if problem is not None:
+                        name = mod.rsplit(".", 1)[-1]
+                        out.append(Violation("layers", prel, line, problem,
+                                             f"make {name} public, or move it to the feature's domain/"))
+                        continue
                 if problem is None:
                     continue
                 if is_js:
@@ -105,6 +113,32 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
                     seen_io.add((call.line, call.name))
                     out.append(Violation("layers", prel, call.line, problem,
                                          "move the file access behind a port"))
+        # ports: a Protocol method of a feature's ports.py no use case of that feature names.
+        features = {(p.package, p.feature) for p in [place_of(r, app.stack, pkg_names) for r in rels]
+                    if p is not None and p.layer == "use_cases" and p.feature is not None}
+        for rel, prel in zip(rels, proj_rels):
+            p = place_of(rel, app.stack, pkg_names)
+            if p is None or p.layer != "ports" or p.feature is None \
+                    or (p.package, p.feature) not in features or not rel.endswith(".py"):
+                continue
+            used: set[str] = set()
+            for u_rel, u_prel in zip(rels, proj_rels):
+                up = place_of(u_rel, app.stack, pkg_names)
+                if up is None or up.package != p.package or up.feature != p.feature \
+                        or up.layer != "use_cases" or not u_rel.endswith(".py"):
+                    continue
+                try:
+                    used |= py_reader.attribute_names(files.read(cfg.root / u_prel))
+                except OSError:
+                    continue
+            try:
+                methods = py_reader.protocol_methods(files.read(cfg.root / prel))
+            except OSError:
+                continue
+            for ln, cls, meth in port_use.unused_methods(methods, used):
+                out.append(Violation("ports", prel, ln,
+                                     f"{cls}.{meth} is called by no use case of {p.feature}",
+                                     "remove it from the Protocol; keep it on the adapter"))
         # mirror: a test file whose expected source does not exist.
         # domain.mirror expects app-relative paths for the python stack and
         # project-relative paths for plugin (it picks the plugin by prefix).

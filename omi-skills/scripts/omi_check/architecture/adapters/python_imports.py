@@ -30,6 +30,39 @@ class PythonImports:
                         found.append((node.lineno, f"{base}.{alias.name}" if base else alias.name))
         return found
 
+    def protocol_methods(self, text: str) -> list[tuple[int, str, str]]:
+        """(line, class, method) per method of a class inheriting Protocol (or typing.Protocol)."""
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return []
+        found: list[tuple[int, str, str]] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef) or not self._is_protocol(node):
+                continue
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    found.append((item.lineno, node.name, item.name))
+        return sorted(found)
+
+    @staticmethod
+    def _is_protocol(node: ast.ClassDef) -> bool:
+        for base in node.bases:
+            if isinstance(base, ast.Name) and base.id == "Protocol":
+                return True
+            if isinstance(base, ast.Attribute) and base.attr == "Protocol" \
+                    and isinstance(base.value, ast.Name) and base.value.id == "typing":
+                return True
+        return False
+
+    def attribute_names(self, text: str) -> set[str]:
+        """Attribute names of `x.<name>` accesses in one source text."""
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return set()
+        return {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+
     @staticmethod
     def _base(node: ast.ImportFrom, module: str) -> str:
         """Absolute module of a from-import, resolving leading dots against `module`."""

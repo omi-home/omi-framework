@@ -20,6 +20,11 @@ class JsImportsTest(unittest.TestCase):
         # Catches: the regex reader inventing I/O calls for JavaScript.
         self.assertEqual(JsImports().io_calls("fs.readFileSync(x); a.exists()\n"), [])
 
+    def test_protocol_methods_and_attribute_names_are_empty(self):
+        # Catches: the port-use rule applying to JavaScript (Python only).
+        self.assertEqual(JsImports().protocol_methods("class R { find() {} }\n"), [])
+        self.assertEqual(JsImports().attribute_names("p.items.get_item(k)\n"), set())
+
     def test_implements_import_reader(self):
         # Catches: JsImports drifting from the ports.ImportReader surface.
         self.assertIsInstance(JsImports(), ImportReader)
