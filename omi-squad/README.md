@@ -23,7 +23,7 @@ Squad settings (runner, base branch, max parallel, max attempts, quota threshold
 
 Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every command (exit 2) until you run `python omi-board/scripts/omi_board.py squad-config import-setting` once; it moves the section to the board and keeps `omi-setting.json.bak`.
 
-`omi_squad.py` finds omi-board and omi-skills in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` (plugin folders), the workspace's install in `~/.claude/plugins/installed_plugins.json`, then the sibling folder in this repo.
+`omi_squad.py` finds omi-board and omi-skills in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` (plugin folders), then the sibling folder in this repo (only a checkout has one), then the workspace's install in `~/.claude/plugins/installed_plugins.json`.
 
 ## Commands
 
