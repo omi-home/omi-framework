@@ -10,12 +10,12 @@ from ..domain.usage_limit import reset_stamp
 from ..ports import Ports
 from . import build_packet
 from . import slots as slots_use
-from .collect import _finish_row, _forward_usage_of_finished, _record_usage_limit
+from .collect import finish_row, forward_usage_of_finished, record_usage_limit
 
 
 def _dispatch_resumable(*args):
-    from .dispatch import _resumable   # dispatch imports this module; lazy breaks the cycle
-    return _resumable(*args)
+    from .dispatch import resumable   # dispatch imports this module; lazy breaks the cycle
+    return resumable(*args)
 
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
 AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
@@ -138,11 +138,11 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     return stalled
                 parsed = h.parse_result(result.stdout)
                 if resuming and not parsed["session_id"] and h.session_gone(result.stdout, result.stderr):
-                    _finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
+                    finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
                     session, continued = None, False   # once fresh, on the same pick: its account was not used up
                     continue
                 if not parsed["ok"] and _usage_limited(p.board, answer["account"], parsed, p.clock.now()):
-                    _record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
+                    record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
                                         _numbered_file(p, key, "limited", ".json"), result.stdout)
                     if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
                         message = _numbered_file(p, key, "usage-limit", ".md")
@@ -165,7 +165,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 p.board.agent_run(key, run=run["run_id"], outcome="error")   # never leave the row "running"
                 raise
             if parsed["ok"]:   # after the run file and the push: nothing here can lose the finished run
-                _forward_usage_of_finished(p, key, answer["account"], parsed)
+                forward_usage_of_finished(p, key, answer["account"], parsed)
             return None
     finally:
         if name:

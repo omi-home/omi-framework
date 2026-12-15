@@ -15,7 +15,7 @@ def last_run(p: Ports, sq: Squad, key: str, role: str) -> dict | None:
     return next((m for m in reversed(metas) if m.get("role") == role), None)
 
 
-def _resumable(p: Ports, answer: dict, model: str, old_model: str | None, old_harness: str | None) -> bool:
+def resumable(p: Ports, answer: dict, model: str, old_model: str | None, old_harness: str | None) -> bool:
     """A session goes on under a newly picked profile only on the same harness (None: a session older than the
     adapter split, Claude Code's) and model, through an account the harness can resume with; otherwise the step
     runs fresh."""

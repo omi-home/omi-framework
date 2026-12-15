@@ -80,7 +80,7 @@ def _start_plugins(p: Ports, sq: Squad, repo: str, units: list[dict]) -> dict:
     return {"units": released, "pr": pr}
 
 
-def _removes_release_group(fn):
+def removes_release_group(fn):
     """Remove the `release` group afterwards: it belongs to no task, so nothing waits on it."""
     @functools.wraps(fn)
     def wrapper(p, sq, *args, **kwargs):
@@ -91,7 +91,7 @@ def _removes_release_group(fn):
     return wrapper
 
 
-@_removes_release_group
+@removes_release_group
 def start(p: Ports, sq: Squad, repo: str) -> dict:
     items = p.board.call("list")
     busy = [i["key"] for i in items if i["stage"] in ACTIVE]

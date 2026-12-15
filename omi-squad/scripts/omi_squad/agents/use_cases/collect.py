@@ -13,7 +13,7 @@ def _forward_usage(board, account: str, parsed: dict) -> dict | None:
     return board.usage(account, "\n".join(parsed["rate_limit_events"])) if parsed["rate_limit_events"] else None
 
 
-def _forward_usage_of_finished(p: Ports, key: str, account: str, parsed: dict) -> None:
+def forward_usage_of_finished(p: Ports, key: str, account: str, parsed: dict) -> None:
     """For a finished run: a board error only costs the quota samples, never the run (logged, not raised)."""
     from ...shared.domain.errors import InfraError, SquadError
     try:
@@ -22,7 +22,7 @@ def _forward_usage_of_finished(p: Ports, key: str, account: str, parsed: dict) -
         print(f"omi-squad: {key}: usage events of {account} not recorded: {exc}", file=sys.stderr)
 
 
-def _finish_row(p: Ports, key: str, meta: dict, parsed: dict, outcome: str) -> None:
+def finish_row(p: Ports, key: str, meta: dict, parsed: dict, outcome: str) -> None:
     p.board.agent_run(key, run=meta.get("run_id"), slot=meta["slot"], profile=meta["profile"],
                     harness=p.harnesses.adapter(meta.get("harness")).NAME,
                     model=parsed["model"] or meta["model"], effort=meta["effort"], account=meta.get("account"),
@@ -33,11 +33,11 @@ def _finish_row(p: Ports, key: str, meta: dict, parsed: dict, outcome: str) -> N
                     duration_ms=parsed["duration_ms"], outcome=outcome, skills=json.dumps(parsed["skills"]))
 
 
-def _record_usage_limit(p: Ports, key: str, meta: dict, parsed: dict, name: str, stdout: str) -> None:
+def record_usage_limit(p: Ports, key: str, meta: dict, parsed: dict, name: str, stdout: str) -> None:
     """A run stopped by a usage limit: its row ends `usage_limit` and its stdout goes to `name` (limited-<n>.json in
     the run folder), out of `collect`'s way (it never counts and never sets the session)."""
     p.files.write(key, name, json.dumps({"meta": meta, "stdout": stdout}))
-    _finish_row(p, key, meta, parsed, "usage_limit")
+    finish_row(p, key, meta, parsed, "usage_limit")
 
 
 def _record(p: Ports, key: str, state: dict, run_file: str) -> dict:
@@ -47,7 +47,7 @@ def _record(p: Ports, key: str, state: dict, run_file: str) -> dict:
     if data.get("stderr"):
         parsed["error"] = f"{parsed['error']}; stderr: {' '.join(data['stderr'].split())}"   # one stop line
     if run_file not in state["recorded"]:
-        _finish_row(p, key, meta, parsed, "ok" if parsed["ok"] else "error")
+        finish_row(p, key, meta, parsed, "ok" if parsed["ok"] else "error")
         if parsed["session_id"]:
             state[f"{meta['role']}_session"] = parsed["session_id"]
             state[f"{meta['role']}_session_harness"] = p.harnesses.adapter(meta.get("harness")).NAME

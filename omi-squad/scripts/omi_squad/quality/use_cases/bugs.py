@@ -8,7 +8,7 @@ def _repo_of(board: Board, key: str) -> str:
     return board.show(key).get("repo") or ""
 
 
-def _bug_files(board: Board, feature_key: str, row: dict | None = None) -> list[dict] | None:
+def bug_files(board: Board, feature_key: str, row: dict | None = None) -> list[dict] | None:
     """Files for a FAIL bug: the done task under the feature whose Files match the row's files cell;
     else the union of the done tasks' Files; None when no done task has Files."""
     repo = _repo_of(board, feature_key)
@@ -44,7 +44,7 @@ def _open_bug(board: Board, repo: str, feature: str, title: str) -> str | None:
     return None
 
 
-def _create_bug(board: Board, repo: str, row: dict, files: list[dict] | None) -> str | None:
+def create_bug(board: Board, repo: str, row: dict, files: list[dict] | None) -> str | None:
     feature = row["id"].rsplit(".", 1)[0]
     title = f"Quality control {row['id']} failed"
     existing = _open_bug(board, repo, feature, title)
@@ -57,7 +57,7 @@ def _create_bug(board: Board, repo: str, row: dict, files: list[dict] | None) ->
     return key
 
 
-def _sync_bug_files(board: Board, bug_key: str, files: list[dict]) -> None:
+def sync_bug_files(board: Board, bug_key: str, files: list[dict]) -> None:
     """Set the bug's Files through the board CLI (`edit --file`), so it logs a `files` event, waits
     on the busy timeout, and drops repeated paths instead of breaking UNIQUE(item_id, path)."""
     board.call("edit", bug_key, *[x for f in files for x in ("--file", f"{f.get('action', 'modify')}:{f['path']}")])

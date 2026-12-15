@@ -3,7 +3,7 @@ agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows).""
 from ..domain.criteria import criteria_for
 from ..domain.report import _carried_rows, _render_report
 from ..ports import Board, Ports
-from .bugs import _bug_files, _create_bug, _sync_bug_files
+from .bugs import bug_files, create_bug, sync_bug_files
 from .features_since import features_since
 from ...pipeline.domain.stops import Stop
 from ...shared.domain.errors import InfraError, SquadError
@@ -129,10 +129,10 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
         detail_parts = []
         for row in failed:
             # F11: Files come from the owning plan task only; none found -> `needs plan` below.
-            files = _bug_files(p.board, row["id"].rsplit(".", 1)[0], row)
-            bug = _create_bug(p.board, repo, row, files)
+            files = bug_files(p.board, row["id"].rsplit(".", 1)[0], row)
+            bug = create_bug(p.board, repo, row, files)
             if files:
-                _sync_bug_files(p.board, bug, files)
+                sync_bug_files(p.board, bug, files)
                 detail_parts.append(f"{row['id']} -> {bug}")
             else:
                 detail_parts.append(f"{row['id']} needs plan")

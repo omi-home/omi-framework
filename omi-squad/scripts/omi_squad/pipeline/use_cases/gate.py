@@ -50,10 +50,10 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str]]:
         p.state.save(key, state)
         return True, "", []
     finally:
-        _stop_gate(p, sq, key)
+        stop_gate(p, sq, key)
         p.agents.release(slot)
         p.runs.append(key, "summary.md", "\n## Gate\n\n" + "\n".join(results) + "\n")
 
 
-def _stop_gate(p: Ports, sq: Squad, key: str) -> None:
+def stop_gate(p: Ports, sq: Squad, key: str) -> None:
     p.containers.stop(naming.container_name(sq, key, "gate"))

@@ -1,5 +1,5 @@
 """Spec 6.7 step 7: the whole plan's review, after its full suite passes on develop."""
-from .review import _run_reviewer, _write
+from .review import run_reviewer, write
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.errors import SquadError
@@ -21,7 +21,7 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
     if plan is None:
         raise SquadError(f"{plan_rel}: no such plan file")
     p.runs.write(key, "plan.md", plan)
-    request = _write(p, key, "review-request.md", "\n".join([
+    request = write(p, key, "review-request.md", "\n".join([
         f"# Plan review: {plan_rel}", "",
         f"Repository: /ws/{repo}. Review the whole plan's change: `git diff {start}..origin/{sq.base_branch}`.",
         f"The plan: /runs/{key}/plan.md.",
@@ -33,6 +33,6 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
         ok, suite = p.release_suite.full_suite(sq, repo, owner=key)
         if not ok:
             return Stop(key, "suite_fail", f"{key}: full suite fails on develop:\n{suite}")
-        return _run_reviewer(p, sq, key, request, None, level="high")
+        return run_reviewer(p, sq, key, request, None, level="high")
     finally:
         p.containers.remove_group(key)   # the plan's own group: nothing waits on it

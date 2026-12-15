@@ -9,7 +9,7 @@ import re
 from . import fix_round as fix_round_use
 from . import merge
 from .gate import gate
-from .review import _write, review
+from .review import write, review
 from ..domain.findings import _numbered
 from ..domain.stops import WAIT_FOR_MAIN, Stop
 from ..ports import Ports
@@ -26,7 +26,7 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None) -> Stop |
     the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed."""
     if stop is None or stop.kind != "no_report":
         return stop
-    message = _write(p, key, "report-nudge.md",
+    message = write(p, key, "report-nudge.md",
                      f"Your run ended without /runs/{key}/report.md. Do not change code unless the task is "
                      f"unfinished; write the report in the format task.md gives, then finish.\n")
     # summary.md is rewritten wholesale by the next valid report's collect: count the nudge in state now,
@@ -119,7 +119,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         if not ok:
             if outside:   # outside Files: main decides (extend Files, or undo) — never a counted round
                 return done(_scope_stop(p, key, outside))
-            message = _write(p, key, _numbered(_names(p, key), "gate-fail"), text)
+            message = write(p, key, _numbered(_names(p, key), "gate-fail"), text)
             stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message))
             if stop:
                 return done(stop)
@@ -134,7 +134,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                 merged.sync = Stop(result["sync"]["key"], result["sync"]["kind"], result["sync"]["detail"])
             return done(merged)
         stop = _nudge_no_report(p, sq, key,
-                                fix_round_use.fix_round(p, sq, key, _write(p, key, _numbered(_names(p, key), "conflict"),
+                                fix_round_use.fix_round(p, sq, key, write(p, key, _numbered(_names(p, key), "conflict"),
                                                                            result["detail"])))
         if stop:
             return done(stop)
