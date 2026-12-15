@@ -210,6 +210,9 @@ class FakeFiles:
     def write(self, key, name, text):
         self.runs.setdefault(key, {})[name] = text
 
+    def append(self, key, name, text):
+        self.write(key, name, (self.read(key, name) or "") + text)
+
     def remove(self, key, name):
         self.runs.get(key, {}).pop(name, None)
 
@@ -223,6 +226,9 @@ class FakeFiles:
         depth = pattern.count("/") + 1
         found = {"/".join(n.split("/")[:depth]) for n in self.runs.get(key, {})}
         return sorted(n for n in found if fnmatch.fnmatchcase(n, pattern))
+
+    def move(self, key, src, dst):
+        self.write(key, dst, self.runs[key].pop(src))
 
     def path(self, key, name):
         return f"{self.root}/.omi/squad/runs/{key}/{name}"
