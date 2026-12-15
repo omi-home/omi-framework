@@ -16,4 +16,4 @@ class _CoordinationLocks:
 
 
 def items_ports(conn: sqlite3.Connection, root: Path | None = None) -> Ports:
-    return Ports(items=SqliteItems(conn), templates=TemplateFiles(root), locks=_CoordinationLocks(conn))
+    return Ports(items=SqliteItems(conn), templates=TemplateFiles(), locks=_CoordinationLocks(conn))

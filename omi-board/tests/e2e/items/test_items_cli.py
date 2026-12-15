@@ -528,6 +528,54 @@ class Items(unittest.TestCase):
         self.assertEqual(run_cli(self.root, "finding", "add", "--file")[0], 1)
         self.assertEqual(run_cli(self.root, "add", "task", "T", "--file", "x")[0], 1)
 
+    def test_epic_template_text_is_develops(self):
+        expected = (
+            "## Goal\n\n"
+            "<The outcome the features under this epic add up to.>\n\n"
+            "## Features (optional)\n\n"
+            "- <A feature, NFR or CR this epic groups; link them with `--parent`.>\n\n"
+            "## Done when\n\n"
+            "- [ ] <A check that shows the whole epic is done.>\n"
+        )
+        code, out, err = run_cli(self.root, "template", "epic")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, expected)
+        self.assertEqual(run_cli_json(self.root, "add", "epic", "E")["key"], "OMI-1")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["body"], expected)
+
+    def test_cancel_without_reason_at_running_reports_reason_first(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "running")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-1: cancelled needs a reason (--reason <text>)", err)
+        self.assertNotIn("while the squad works on it", err)
+
+    def test_edit_parent_onto_epic_with_task_reports_epic_rule(self):
+        run_cli(self.root, "add", "epic", "E")
+        run_cli(self.root, "add", "task", "T")
+        code, _, err = run_cli(self.root, "edit", "OMI-2", "--parent", "OMI-1")
+        self.assertEqual(code, 1)
+        self.assertIn("a task cannot be in epic OMI-1: an epic holds only feature, nfr, change; "
+                      "put it under one of those", err)
+
+    def test_edit_parent_on_an_epic_reports_epic_rule(self):
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "add", "epic", "E")
+        code, _, err = run_cli(self.root, "edit", "OMI-2", "--parent", "OMI-1")
+        self.assertEqual(code, 1)
+        self.assertIn("an epic cannot have a parent", err)
+
+    def test_unknown_template_kind_is_one_line_error(self):
+        code, _, err = run_cli(self.root, "template", "nope")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+
+    def test_unknown_add_kind_is_one_line_error(self):
+        code, _, err = run_cli(self.root, "add", "nope", "t")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(self.root), "add", "task", f"t{i}", "--json"],

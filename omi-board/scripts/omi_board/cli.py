@@ -25,6 +25,7 @@ from .shared.domain.errors import BoardError, RootError
 def _items(conn, root):
     return wiring.items_ports(conn, root)
 
+
 NONE_WORDS = ("none", "")
 
 

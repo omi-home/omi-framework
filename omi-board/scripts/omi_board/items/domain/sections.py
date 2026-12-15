@@ -1,7 +1,5 @@
 import re
 
-from .catalog import KINDS, check_value
-
 _SECTION = re.compile(r"^##\s+(.+?)\s*$", re.M)
 _OPTIONAL = re.compile(r"\s*\(optional\)$", re.I)
 _EPIC_TEMPLATE = """## Goal
@@ -10,7 +8,7 @@ _EPIC_TEMPLATE = """## Goal
 
 ## Features (optional)
 
-- <A feature, NFR or CR this epic groups; link them with `--parent`>.
+- <A feature, NFR or CR this epic groups; link them with `--parent`.>
 
 ## Done when
 

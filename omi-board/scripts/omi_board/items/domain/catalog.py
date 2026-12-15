@@ -23,3 +23,12 @@ def effective_level(level, risk) -> str:
 
 def tagged(kind: str, title: str) -> str:
     return f"[{KIND_TAG.get(kind, kind)}] {title}"
+
+def check_parent(kind: str, parent_row) -> None:
+    if parent_row is None:
+        return
+    if kind == "epic":
+        raise BoardError("an epic cannot have a parent")
+    if parent_row["kind"] == "epic" and kind not in EPIC_CHILD_KINDS:
+        raise BoardError(f"a {kind} cannot be in epic {parent_row['key']}: an epic holds only "
+                         f"{', '.join(EPIC_CHILD_KINDS)}; put it under one of those")

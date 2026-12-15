@@ -1,4 +1,4 @@
-from ..domain.catalog import _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, check_value
+from ..domain.catalog import _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, check_parent, check_value
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
@@ -16,11 +16,11 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
     if fields.get("status") == "done" and "stage" not in fields and item["stage"] is not None:
         fields["stage"] = "done"
     cancelling = fields.get("status") == "cancelled"
+    if cancelling and not (reason and str(reason).strip()):
+        raise BoardError(f"{key}: cancelled needs a reason (--reason <text>)")
     closing = cancelling or (hand_done and item["status"] != "done")
     if closing and item["stage"] in _ACTIVE_STAGES and item["status"] != "blocked":
         raise BoardError(f"{key}: cannot {'cancel' if cancelling else 'set done'} while the squad works on it (stage {item['stage']}); wait for it to stop")
-    if cancelling and not (reason and str(reason).strip()):
-        raise BoardError(f"{key}: cancelled needs a reason (--reason <text>)")
     if closing and p.items.queue_state(item["id"]) == "merging":
         raise BoardError(f"{key}: cannot {'cancel' if cancelling else 'set done'} while it is merging")
     if reason is not None and not cancelling:
@@ -44,8 +44,7 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
             parent = p.items.get_item(value) if value else None
             if parent and parent["id"] == item["id"]:
                 raise BoardError(f"{key} cannot be its own parent")
-            if parent and (item["kind"] == "epic" or (parent["kind"] == "epic" and item["kind"] not in ("feature", "nfr", "change"))):
-                raise BoardError("invalid epic parent")
+            check_parent(item["kind"], parent)
             value = parent["id"] if parent else None
             old_show, new_show = p.items.key_of(item[column]), fields[name]
         elif name == "milestone":
