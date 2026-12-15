@@ -50,5 +50,5 @@ def _cmd_clean(args, root):
 def _cmd_setup(args, root):
     sq = Squad(root=Path(root).resolve(), base_branch="", max_parallel=0, max_attempts=0, gate_slots=0, profiles={},
                apps=[], label=label_of(str(root)))   # setup needs only the root: it must run before and without squad settings
-    changed = workspace_setup(wiring.workspace_ports(sq, BoardClient(root)), sq)
+    changed = workspace_setup(wiring.workspace_ports(sq, None), sq)
     return {"changed": changed}, "\n".join(changed) or "already set up"
