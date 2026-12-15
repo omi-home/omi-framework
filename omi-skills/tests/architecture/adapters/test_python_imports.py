@@ -106,6 +106,8 @@ class PythonIoCallsTest(unittest.TestCase):
         self.assertEqual(imports("import pathlib\n"), [(1, "pathlib")])
         self.assertEqual(imports("from pathlib import Path, PurePath\n"),
                          [(1, "pathlib.Path"), (1, "pathlib.PurePath")])
+        # F-108: a star import emits the bare base too (nothing else names it).
+        self.assertEqual(imports("from pathlib import *\n"), [(1, "pathlib")])
 
     def test_annotation_not_from_ports_is_not_a_port(self):
         # Catches: any annotation counting as a port.

@@ -23,7 +23,7 @@ class PythonImports:
                 # `from . import ports` names only the member (no module part).
                 if node.level == 0 or node.module:
                     # `pathlib` alone is I/O, but `from pathlib import Pure*` is not.
-                    if base != "pathlib":
+                    if base != "pathlib" or any(a.name == "*" for a in node.names):
                         found.append((node.lineno, base))
                 for alias in node.names:
                     if alias.name != "*":
