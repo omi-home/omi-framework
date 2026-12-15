@@ -153,29 +153,23 @@ def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) 
             fields["status"] = STAGE_STATUS[fields["stage"]]
     if fields.get("status") == "done" and "stage" not in fields and item["stage"] is not None:
         fields["stage"] = "done"
-    if hand_done and item["status"] != "done":
-        # Hand-closing while the squad works would free its locks and queue row under a live pipeline.
-        # A blocked item has stopped (as with `cancelled`), so the guard skips it.
-        if item["stage"] in ("running", "fixing", "gate", "review", "merging") and item["status"] != "blocked":
-            raise BoardError(f"{key}: cannot set done while the squad works on it (stage {item['stage']}); "
-                             "wait for it to stop")
-        queued = conn.execute("SELECT state FROM merge_queue WHERE item_id=?", (item["id"],)).fetchone()
-        if queued is not None and queued[0] == "merging":
-            raise BoardError(f"{key}: cannot set done while it is merging")
     cancelling = fields.get("status") == "cancelled"
     if reason is not None and not cancelling:
         raise BoardError("a cancel reason needs --status cancelled")
-    if cancelling:
-        if not reason or not str(reason).strip():
-            raise BoardError(f"{key}: cancelled needs a reason (--reason <text>)")
-        # A blocked item has stopped (max_attempts/no report keep its stage), though its stage is active:
-        # it is the main reason to cancel, so the squad-at-work guard skips it.
+    if cancelling and not (reason and str(reason).strip()):
+        raise BoardError(f"{key}: cancelled needs a reason (--reason <text>)")
+    closing_by_hand = cancelling or (hand_done and item["status"] != "done")
+    if closing_by_hand:
+        # Hand-closing while the squad works would free its locks and queue row under a live pipeline.
+        # A blocked item has stopped (max_attempts/no report keep its stage), so the guard skips it.
+        verb = "cancel" if cancelling else "set done"
         if item["stage"] in ("running", "fixing", "gate", "review", "merging") and item["status"] != "blocked":
-            raise BoardError(f"{key}: cannot cancel while the squad works on it (stage {item['stage']}); "
+            raise BoardError(f"{key}: cannot {verb} while the squad works on it (stage {item['stage']}); "
                              "wait for it to stop")
         queued = conn.execute("SELECT state FROM merge_queue WHERE item_id=?", (item["id"],)).fetchone()
         if queued is not None and queued[0] == "merging":
-            raise BoardError(f"{key}: cannot cancel while it is merging")
+            raise BoardError(f"{key}: cannot {verb} while it is merging")
+    if cancelling:
         dependents = [r[0] for r in conn.execute(
             "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.item_id"
             " WHERE d.depends_on_item_id=? AND i.status NOT IN ('done','cancelled') ORDER BY i.number",
@@ -216,14 +210,9 @@ def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) 
     if changes.get("status") == "cancelled":
         log_event(conn, item["id"], actor, "cancelled", None, cancelled_reason)
         shown.append("cancelled")
-        # A queued row left behind would let a later drain_queue merge a cancelled task into develop;
+    if closing_by_hand and changes.get("status") in ("done", "cancelled"):
+        # A queued row left behind would let a later drain merge a task closed by hand into develop;
         # a merging row was refused above, so only `queued` can remain here. Removed in this transaction.
-        if conn.execute("DELETE FROM merge_queue WHERE item_id=? AND state='queued'", (item["id"],)).rowcount:
-            log_event(conn, item["id"], actor, "queue", "queued", None)
-            shown.append("queue")
-    if hand_done and changes.get("status") == "done":
-        # Same as a cancel above: only `queued` can remain (a merging row was refused), and a later
-        # drain must never merge a task already closed by hand.
         if conn.execute("DELETE FROM merge_queue WHERE item_id=? AND state='queued'", (item["id"],)).rowcount:
             log_event(conn, item["id"], actor, "queue", "queued", None)
             shown.append("queue")
