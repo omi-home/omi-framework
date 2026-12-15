@@ -56,9 +56,9 @@ def _get(url: str, headers: dict, opener) -> dict:
         raise _fail(exc.code) from None
     except urllib.error.URLError as exc:
         raise _fail(exc.reason if isinstance(exc.reason, str) else type(exc.reason).__name__) from None
-    except ValueError:
+    except ValueError:   # bad JSON or bad UTF-8
         raise _fail("bad JSON") from None
-    except OSError as exc:
+    except OSError as exc:   # timeout, reset connection
         raise _fail(type(exc).__name__) from None
     if not isinstance(data, dict):
         raise _fail("unexpected answer")
