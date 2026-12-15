@@ -194,6 +194,7 @@ class _UtcDate:
 
 def release_ports(sq: Squad, board: BoardClient) -> ReleasePorts:
     containers = _Containers(sq)
+    files = PluginFiles(sq)
     return ReleasePorts(board=board, git=HostGit(), containers=containers, jobs=ContainerJobs(sq, containers),
                         images=_Images(sq), repos=_AppRepos(sq), plan=_Plan(sq, board), quality=_Quality(sq, board),
-                        units=PluginFiles(sq), files=PluginFiles(sq), clock=_UtcDate())
+                        units=files, files=files, clock=_UtcDate())
