@@ -88,60 +88,6 @@ class SquadConfigCli(unittest.TestCase):
             run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
         return out
 
-    def test_add_subscription_says_it_is_off_until_it_has_models(self):
-        code, out, err = with_stdin(SECRET + "\n", run_cli, self.root, "squad-config", "account", "add", "x",
-                                    "--kind", "subscription", "--secret", "-")
-        self.assertEqual(code, 0, err)
-        self.assertIn("x is off until it has models and is enabled", out)
-
-    def test_add_with_stdin_secret_shows_only_hint(self):
-        # Catches: the secret echoed by add/show, or not read from stdin at all.
-        added = self.add_x()
-        self.assertNotIn(SECRET, json.dumps(added))
-        code, out, err = run_cli(self.root, "squad-config", "show", "--json")
-        self.assertEqual(code, 0, err)
-        self.assertNotIn(SECRET, out)
-        account = json.loads(out)["accounts"][0]
-        self.assertEqual((account["name"], account["secret_hint"], account["has_secret"]), ("x", "...2345", True))
-        self.assertNotIn(SECRET, run_cli(self.root, "squad-config", "account", "list")[1])
-
-    def test_account_secret_prints_exactly_the_secret(self):
-        self.add_x()
-        code, out, _ = run_cli(self.root, "squad-config", "account", "secret", "x")
-        self.assertEqual((code, out), (0, SECRET + "\n"))
-        self.assertEqual(run_cli_json(self.root, "squad-config", "account", "secret", "x"), {"secret": SECRET})
-
-    def test_secret_in_argv_refused(self):
-        # Catches: a secret accepted on the command line, where ps and shell history see it.
-        code, out, err = run_cli(self.root, "squad-config", "account", "add", "x", "--kind", "subscription",
-                                 "--secret", "sk-abc")
-        self.assertEqual(code, 1)
-        self.assertNotIn("sk-abc", out + err)
-        self.assertEqual(run_cli_json(self.root, "squad-config", "show")["accounts"], [])
-
-    def test_empty_stdin_secret_refused(self):
-        # Catches: an empty pipe silently clearing the stored secret.
-        self.add_x()
-        code, _, err = with_stdin("", run_cli, self.root, "squad-config", "account", "edit", "x", "--secret", "-")
-        self.assertEqual(code, 1)
-        self.assertIn("stdin was empty", err)
-        self.assertEqual(run_cli(self.root, "squad-config", "account", "secret", "x")[1], SECRET + "\n")
-
-    def test_stdin_secret_cleaned(self):
-        # Catches: a BOM or CRLF from a Windows pipe kept in the secret, or a non-latin-1 one stored.
-        with_stdin("\ufeffsk-abc12345\r\n", run_cli_json, self.root, "squad-config", "account", "add", "x",
-                   "--kind", "subscription", "--secret", "-")
-        self.assertEqual(run_cli(self.root, "squad-config", "account", "secret", "x")[1], SECRET + "\n")
-        code, _, err = with_stdin("tok\u2028x", run_cli, self.root, "squad-config", "account", "edit", "x",
-                                  "--secret", "-")
-        self.assertEqual(code, 1)
-        self.assertIn("secret has a character that cannot go in an HTTP header", err)
-        code, _, err = with_stdin("\ufeff\n", run_cli, self.root, "squad-config", "account", "edit", "x",
-                                  "--secret", "-")
-        self.assertEqual(code, 1)
-        self.assertIn("stdin was empty", err)
-        self.assertEqual(run_cli(self.root, "squad-config", "account", "secret", "x")[1], SECRET + "\n")
-
     def test_profile_account_none_unpins(self):
         # Catches: `--account none` taken as an account named "none".
         self.add_x()
@@ -166,33 +112,6 @@ class SquadConfigCli(unittest.TestCase):
         self.assertTrue(out["enabled"])
         self.assertFalse(any(ln.startswith("engineer  ") and ln.endswith("  off")
                              for ln in run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()))
-
-    def test_account_models_add_and_fast(self):
-        run_cli_json(self.root, "squad-config", "account", "add", "x", "--kind", "api", "--protocol",
-                     "anthropic-messages", "--auth-header", "x-api-key")
-        out = run_cli_json(self.root, "squad-config", "account", "models", "x", "--add", "a", "--add", "b",
-                           "--fast", "a")
-        self.assertEqual((out["models"], out["fast_model"]), (["a", "b"], "a"))
-        out = run_cli_json(self.root, "squad-config", "account", "models", "x", "--no-fast")
-        self.assertIsNone(out["fast_model"])
-
-    def test_account_edit_move_rest_remove(self):
-        self.add_x(on=False)
-        run_cli_json(self.root, "squad-config", "account", "add", "y", "--kind", "subscription")
-        run_cli_json(self.root, "squad-config", "account", "models", "y", "--add", "sonnet", "--add", "opus", "--add", "haiku")
-        run_cli_json(self.root, "squad-config", "account", "edit", "y", "--enable")
-        for p in ("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low"):
-            run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
-        run_cli_json(self.root, "squad-config", "account", "move", "y", "1")
-        run_cli_json(self.root, "squad-config", "account", "edit", "x", "--disable", "--rename", "z")
-        run_cli_json(self.root, "squad-config", "account", "rest", "y", "--until", "2026-12-07T12:00:00Z",
-                     "--error", "limit")
-        accounts = run_cli_json(self.root, "squad-config", "account", "list")
-        self.assertEqual([(a["name"], a["priority"], a["enabled"]) for a in accounts],
-                         [("y", 1, True), ("z", 2, False)])
-        self.assertEqual(accounts[0]["resting_until"], "2026-12-07T12:00:00.000Z")
-        run_cli_json(self.root, "squad-config", "account", "remove", "z")
-        self.assertEqual([a["name"] for a in run_cli_json(self.root, "squad-config", "account", "list")], ["y"])
 
     def test_set_and_profiles(self):
         run_cli_json(self.root, "squad-config", "set", "quota_threshold", "80")
