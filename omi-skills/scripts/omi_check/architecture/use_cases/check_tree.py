@@ -120,7 +120,7 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
                 continue
             stem = test_stem(rel)
             candidates = [s for s in by_stem.get(stem, []) if not is_test_file(s)]
-            fix = mirror_fix(stem, candidates, app, pkg_map)
+            fix = mirror_fix(stem, candidates, app, pkg_map, prel)
             out.append(Violation("mirror", prel, None,
                                  f"test does not mirror an existing module (expected {', '.join(expecteds)})",
                                  fix))

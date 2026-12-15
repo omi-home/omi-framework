@@ -27,7 +27,7 @@ PY_RULES = {
     "domain": ("use_cases", "adapters", "entry", "ports"),
     "use_cases": ("adapters", "entry"),
     "adapters": ("entry",),
-    "ports": (),
+    "ports": ("use_cases", "adapters", "entry"),
     "entry": (),
     None: (),
 }

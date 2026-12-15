@@ -51,17 +51,22 @@ def is_flat(stack: str, rel: str, p: Place) -> bool:
     return True
 
 
-def mirror_fix(stem: str, candidates: list[str], app, packages_map: dict[str, str]) -> str:
+def mirror_fix(stem: str, candidates: list[str], app, packages_map: dict[str, str],
+               test_path: str | None = None) -> str:
     """One distinct existing source module of `stem` -> name its mirrored test; else generic."""
     distinct = sorted(set(candidates))
     if len(distinct) != 1:
         return "test one module per file"
     if app.stack == "plugin":
-        return f"rename to {mirror.expected_test(distinct[0], app.stack, packages_map)}"
-    src_app_rel = distinct[0]
-    if app.path != "." and src_app_rel.startswith(app.path + "/"):
-        src_app_rel = src_app_rel[len(app.path) + 1:]
-    return "rename to " + app.project_path(mirror.expected_test(src_app_rel, app.stack, packages_map))
+        expected = mirror.expected_test(distinct[0], app.stack, packages_map)
+    else:
+        src_app_rel = distinct[0]
+        if app.path != "." and src_app_rel.startswith(app.path + "/"):
+            src_app_rel = src_app_rel[len(app.path) + 1:]
+        expected = app.project_path(mirror.expected_test(src_app_rel, app.stack, packages_map))
+    if test_path is not None and expected == test_path:
+        return "test one module per file"
+    return f"rename to {expected}"
 
 
 def is_test_file(rel: str) -> bool:
@@ -81,6 +86,8 @@ def test_stem(rel: str) -> str:
 
 
 def layers_fix(src: Place, dst: Place | None, mod: str, is_js: bool) -> str:
+    if src.layer is None:
+        return "move into a layer folder first"
     if dst is not None and dst.layer is not None:
         if src.layer in ("domain", "model"):
             return "depend on domain only; move I/O and cross-layer use behind ports"

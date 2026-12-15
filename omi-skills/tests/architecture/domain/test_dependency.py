@@ -88,6 +88,19 @@ class UseCasesRule(unittest.TestCase):
         self.assertEqual(problem(USE_CASES, "omi_squad.pipeline.adapters.git", ADAPTERS),
                          "use_cases imports adapters")
 
+    def test_ports_layer_may_not_import_use_cases_adapters_or_entry(self):
+        # Catches (OMI-325): PY_RULES["ports"] empty, so a ports.py importing its own
+        # use_cases/adapters/entry (and thereby their I/O) passed the layers rule.
+        for dst, module in ((USE_CASES, "omi_squad.pipeline.use_cases.gate"),
+                            (ADAPTERS, "omi_squad.pipeline.adapters.git"),
+                            (ENTRY, "omi_squad.entry.cli.run")):
+            with self.subTest(module=module):
+                self.assertEqual(problem(PORTS, module, dst),
+                                 f"ports imports {dst.layer}")
+        # Allowed: ports referencing domain (pure data) and pure stdlib signatures.
+        self.assertIsNone(problem(PORTS, "omi_squad.pipeline.domain.findings", DOMAIN))
+        self.assertIsNone(problem(PORTS, "typing"))
+
     def test_use_cases_imports_other_feature_ports_is_ok(self):
         # Catches: a feature's port interface (allowed cross-feature) flagged.
         self.assertIsNone(problem(USE_CASES, "omi_squad.quality.ports", QUALITY_PORTS))

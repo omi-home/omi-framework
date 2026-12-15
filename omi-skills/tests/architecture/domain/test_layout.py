@@ -81,6 +81,13 @@ class MirrorFix(unittest.TestCase):
                          {"pkg": "plug/scripts/pkg"})
         self.assertEqual(fix, "rename to plug/tests/pipeline/use_cases/test_gate.py")
 
+    def test_entry_script_candidate_is_not_a_rename_to_itself(self):
+        # Catches (OMI-325): a top-level test whose only existing stem module is the
+        # entry script it already mirrors (scripts/x.py) told to rename to itself.
+        fix = mirror_fix("omi_debt", ["plug/scripts/omi_debt.py"], app(path="plug"),
+                         {"pkg": "plug/scripts/pkg"}, "plug/tests/test_omi_debt.py")
+        self.assertEqual(fix, "test one module per file")
+
     def test_no_or_many_candidates_is_generic(self):
         self.assertEqual(mirror_fix("misc", [], app(path="plug"), {}), "test one module per file")
         many = ["a/gate.py", "b/gate.py"]
@@ -99,6 +106,14 @@ class LayersFix(unittest.TestCase):
             layers_fix(Place("pkg", "pipeline", "use_cases"),
                        Place("pkg", "pipeline", "adapters"), "os", False),
             "depend on use_cases's allowed layers (domain/ports), not adapters")
+
+    def test_flat_source_moves_into_a_layer_folder_first(self):
+        # Catches (OMI-325): a flat file (layer None, e.g. omi_check/cli.py) told to
+        # "depend on None's allowed layers" instead of moving into a layer first.
+        self.assertEqual(
+            layers_fix(Place("pkg", "cli", None),
+                       Place("pkg", "architecture", "adapters"), "os", False),
+            "move into a layer folder first")
 
     def test_io_points_behind_a_port(self):
         self.assertEqual(

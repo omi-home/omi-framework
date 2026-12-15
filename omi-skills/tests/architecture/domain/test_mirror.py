@@ -70,6 +70,20 @@ class ExpectedSource(unittest.TestCase):
             mirror.expected_sources("tests/orders/use_cases/test_place.py", "python", {"app": "src/app"}),
             ["src/app/features/orders/use_cases/place.py"])
 
+    def test_top_level_test_also_proposes_the_entry_script(self):
+        # Catches (OMI-325): a top-level test of an entry script (tests/test_omi_new.py)
+        # mirrored only to <pkg>/omi_new.py, so every entry script's test was refused.
+        self.assertIn("omi-skills/scripts/omi_new.py",
+                      mirror.expected_sources("omi-skills/tests/test_omi_new.py", "plugin", PACKAGES))
+        self.assertIn("omi-squad/scripts/hub.py",
+                      mirror.expected_sources("omi-squad/tests/test_hub.py", "plugin", PACKAGES))
+        # No package known yet (a brand-new plugin): the entry script is still proposed.
+        self.assertEqual(mirror.expected_sources("omi-skills/tests/test_omi_new.py", "plugin", {}),
+                         ["omi-skills/scripts/omi_new.py"])
+        # A layered test does not gain an entry-script candidate.
+        layered = mirror.expected_sources("omi-squad/tests/pipeline/use_cases/test_gate.py", "plugin", PACKAGES)
+        self.assertEqual(layered, ["omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py"])
+
     def test_python_shared_and_entry(self):
         # Catches (review L58-66): tests/shared/... forced under features/, entry likewise.
         pkgs = {"app": "src/app"}
@@ -110,6 +124,15 @@ class ExpectedTest(unittest.TestCase):
                          "tests/shared/adapters/test_db.py")
         self.assertEqual(mirror.expected_test("src/app/entry/cli.py", "python", pkgs),
                          "tests/entry/test_cli.py")
+
+    def test_entry_script_is_inverse_of_top_level_test(self):
+        # Catches (OMI-325): expected_test for <plugin>/scripts/x.py not giving
+        # <plugin>/tests/test_x.py, so mirror_fix renamed a test onto itself.
+        entry = "omi-skills/scripts/omi_new.py"
+        self.assertEqual(mirror.expected_test(entry, "plugin", PACKAGES),
+                         "omi-skills/tests/test_omi_new.py")
+        self.assertIn(entry, mirror.expected_sources(mirror.expected_test(entry, "plugin", PACKAGES),
+                                                     "plugin", PACKAGES))
 
     def test_js_round_trip(self):
         # Catches (fix-1 ruling): JS mirror keeps plugin+package prefix like Python does.

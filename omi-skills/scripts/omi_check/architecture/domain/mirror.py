@@ -83,8 +83,12 @@ def expected_sources(test_rel: str, stack: str, packages: dict[str, str]) -> lis
     i = parts.index("tests")
     plugin = "/".join(parts[:i])
     tail = parts[i + 1:]
-    return ["/".join([base, *tail[:-1], f"{stem}.py"]) if len(tail) > 1 else f"{base}/{stem}.py"
-            for base in _pkg_folders(packages, plugin or None, stack)]
+    out = ["/".join([base, *tail[:-1], f"{stem}.py"]) if len(tail) > 1 else f"{base}/{stem}.py"
+           for base in _pkg_folders(packages, plugin or None, stack)]
+    if len(tail) == 1:
+        # A top-level test may also mirror an entry script run by path.
+        out.append("/".join([plugin, "scripts", f"{stem}.py"]) if plugin else f"scripts/{stem}.py")
+    return out
 
 
 def expected_test(source_rel: str, stack: str, packages: dict[str, str]) -> str:
@@ -126,7 +130,10 @@ def expected_test(source_rel: str, stack: str, packages: dict[str, str]) -> str:
     if "scripts" in parts:
         i = parts.index("scripts")
         plugin = "/".join(parts[:i])
-        tail = parts[i + 2:]  # after <pkg>
         head = f"{plugin}/tests" if plugin else "tests"
+        # Entry script run by path: <plugin>/scripts/x.py -> <plugin>/tests/test_x.py.
+        if i + 2 == len(parts):
+            return f"{head}/test_{stem}.py"
+        tail = parts[i + 2:]  # after <pkg>
         return "/".join([head, *tail[:-1], f"test_{stem}.py"]) if len(tail) > 1 else f"{head}/test_{stem}.py"
     return f"tests/test_{stem}.py"

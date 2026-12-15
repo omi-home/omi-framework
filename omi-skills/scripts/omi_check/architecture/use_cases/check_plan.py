@@ -256,5 +256,5 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
                            else c.rsplit("/", 1)[-1].rsplit(".", 1)[0]) == stem]
         out.append((task, path,
                     f"test does not mirror an existing module (expected {expected_proj}): mirror",
-                    mirror_fix(stem, candidates, app, pkg_map)))
+                    mirror_fix(stem, candidates, app, pkg_map, proj)))
     return out

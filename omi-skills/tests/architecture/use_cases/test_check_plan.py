@@ -215,6 +215,16 @@ class CheckPlan(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("flat", found[0][2])
 
+    def test_entry_script_pair_is_clean(self):
+        # Catches (OMI-325): Create: omi-skills/scripts/omi_new.py +
+        # Create: omi-skills/tests/test_omi_new.py refused as unmirrored because
+        # the top-level test only proposed <pkg>/omi_new.py.
+        files = {**BASE, "omi-skills/scripts/omi_check/__init__.py": ""}
+        found = findings(plan(
+            "- Create: `omi-skills/scripts/omi_new.py`",
+            "- Create: `omi-skills/tests/test_omi_new.py`"), files=files)
+        self.assertEqual(found, [])
+
     def test_plan_created_folder_counts_as_package(self):
         # Catches (fix-1 #3): a folder the plan creates under scripts/ is a package even
         # with no __init__.py line, so a flat file in it is refused as flat.
