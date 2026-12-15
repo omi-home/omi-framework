@@ -253,8 +253,9 @@ def _cmd_gate(args, root):
     item = board.show(args.key)
     # Before gate() moves the stage. An item parked at review findings waits for main and is not stuck;
     # an item at stage `review` whose re-review died is stuck too, whatever `last_stop` still says.
-    stage = stage_before_wait(item, RunState(sq).load(args.key))
-    last_stop = RunState(sq).load(args.key).get("last_stop")
+    state = RunState(sq).load(args.key)
+    stage = stage_before_wait(item, state)
+    last_stop = state.get("last_stop")
     stuck = item["status"] != "blocked" and (
         stage == "gate" or (stage == "review" and not (item["stage"] == "waiting" and last_stop == "findings")))
     docker_images.ensure_image(sq)
