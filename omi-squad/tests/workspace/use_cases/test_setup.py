@@ -8,7 +8,6 @@ from unittest import mock
 
 from helpers import PLUGIN, make_root, run_cli
 from omi_squad.entry import wiring
-from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.domain.squad import Squad
 from omi_squad.workspace.domain.status_text import MAIN_DENY
 from omi_squad.workspace.use_cases.setup import setup
@@ -30,7 +29,7 @@ class Setup(unittest.TestCase):
     def setup(self):
         sq = Squad(root=self.root, base_branch="", max_parallel=0, max_attempts=0, gate_slots=0, profiles={},
                    apps=[], label="")   # setup needs only the root, even when the setting still has a squad section
-        return setup(wiring.workspace_ports(sq, BoardClient(self.root)), sq)
+        return setup(wiring.workspace_ports(sq, None), sq)
 
     def settings(self):
         return json.loads((self.root / ".claude" / "settings.json").read_text(encoding="utf-8"))
