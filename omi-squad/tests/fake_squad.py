@@ -259,7 +259,9 @@ class FakeSquad:
             if a.endswith("gate_job.py") and i + 1 < len(argv) and argv[i + 1] == "tests":
                 if self.tests_plan:
                     return subprocess.CompletedProcess(argv, 0, json.dumps(self.tests_plan.pop(0)), "")
-                return subprocess.CompletedProcess(argv, 0, '{"ok": true, "removed": 0, "added": 0, "files": []}', "")
+                return subprocess.CompletedProcess(argv, 0,
+                    '{"ok": true, "removed": 0, "added": 0, "asserts_removed": 0, "asserts_added": 0, '
+                    '"duplicates": [], "files": []}', "")
         if argv[0] in ("python3", "git"):
             mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
             result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True)
