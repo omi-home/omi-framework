@@ -3,13 +3,16 @@ import dataclasses
 import unittest
 
 from fake_squad import PipelineBase
-from omi_squad import pipeline_flow
+from omi_squad.agents.use_cases.dispatch import dispatch
+from omi_squad.entry import wiring
+from omi_squad.pipeline.use_cases.gate import gate
 
 
 class GateSelectsByFiles(PipelineBase):
     def _run(self, verify):
         sq = dataclasses.replace(self.sq, apps=[dict(self.sq.apps[0], verify=verify)])
-        pipeline_flow.run(sq, self.board, ["OMI-2"])
+        dispatch(wiring.agents_ports(sq, self.board), sq, "OMI-2", None, None, None)   # the engineer's branch
+        gate(wiring.pipeline_ports(sq, self.board), sq, "OMI-2")
         calls = [argv for _, argv in self.fake.calls if "gate_job.py" in " ".join(argv) and "verify" in argv]
         return sq, [argv[argv.index("--") + 1] for argv in calls]
 
