@@ -58,7 +58,8 @@ class Refusal(unittest.TestCase):
         text = refusal({"removed": 1, "added": 1, "asserts_removed": 3, "asserts_added": 1, "files": [
             {"path": "tests/test_a.py", "removed": 1, "added": 1, "asserts_removed": 3, "asserts_added": 1},
             {"path": "tests/test_b.py", "removed": 0, "added": 0, "asserts_removed": 0, "asserts_added": 2}]})
-        self.assertIn("It removes 3 assertion lines and adds 1.", text)
+        self.assertTrue(text.startswith("The gate refused the change:\nIt removes 3 assertion lines and adds 1."),
+                        text)
         self.assertIn("- tests/test_a.py: -3 +1", text)
         self.assertNotIn("- tests/test_b.py:", text)
         self.assertIn("Restore the tests at their new paths (a moved test keeps its assertions), "
@@ -69,7 +70,9 @@ class Refusal(unittest.TestCase):
         text = refusal({"removed": 0, "added": 1, "asserts_removed": 0, "asserts_added": 2,
                         "duplicates": [{"path": "tests/test_a.py", "test": "test_b", "copy_of": "test_a"}],
                         "files": []})
-        self.assertIn("- tests/test_a.py: test_b duplicates test_a", text)
+        self.assertTrue(text.startswith("The gate refused the change:\n- tests/test_a.py: test_b duplicates test_a"), text)
+        self.assertLess(text.index("test_b duplicates test_a"), text.index("Remove or change each duplicate test."))
+        self.assertLess(text.index("Remove or change each duplicate test."), text.index("Restore the tests"))
         self.assertIn("Restore the tests at their new paths (a moved test keeps its assertions), "
                       "or ask main to allow it in the plan.", text)
 
@@ -85,6 +88,7 @@ class Refusal(unittest.TestCase):
             "It removes 3 assertion lines and adds 1.",
             "- tests/test_a.py: -3 +1",
             "- tests/test_a.py: test_b duplicates test_a",
+            "Remove or change each duplicate test.",
             "Restore the tests")]
         self.assertEqual(positions, sorted(positions))
 

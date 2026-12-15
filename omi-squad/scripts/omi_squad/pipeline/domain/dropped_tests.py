@@ -14,12 +14,13 @@ def refusal(counts: dict) -> str | None:
     duplicates = counts.get("duplicates") or []
     if removed <= added and asserts_removed <= asserts_added and not duplicates:
         return None
-    lines = []
     if removed > added:
-        lines.append(f"The gate refused the change: it removes {removed} test definitions and adds {added}.")
+        lines = [f"The gate refused the change: it removes {removed} test definitions and adds {added}."]
         for f in counts.get("files", []):
             if f["removed"] > f["added"]:
                 lines.append(f"- {f['path']}: -{f['removed']} +{f['added']}")
+    else:
+        lines = ["The gate refused the change:"]
     if asserts_removed > asserts_added:
         lines.append(f"It removes {asserts_removed} assertion lines and adds {asserts_added}.")
         for f in counts.get("files", []):
@@ -27,6 +28,8 @@ def refusal(counts: dict) -> str | None:
                 lines.append(f"- {f['path']}: -{f['asserts_removed']} +{f['asserts_added']}")
     for d in duplicates:
         lines.append(f"- {d['path']}: {d['test']} duplicates {d['copy_of']}")
+    if duplicates:
+        lines.append("Remove or change each duplicate test.")
     lines.append("Restore the tests at their new paths (a moved test keeps its assertions), "
                  "or ask main to allow it in the plan.")
     return "\n".join(lines)

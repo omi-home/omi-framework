@@ -32,13 +32,12 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str]]:
         removed, added = counts["removed"], counts["added"]
         asserts_removed, asserts_added = counts.get("asserts_removed", 0), counts.get("asserts_added", 0)
         duplicates = len(counts.get("duplicates") or [])
+        detail = f"-{removed} +{added}, asserts -{asserts_removed} +{asserts_added}, duplicates {duplicates}"
         text = refusal(counts)
         if text is not None and not allows_drop(item.get("body")):
-            results.append(f"tests: FAIL -{removed} +{added}, asserts -{asserts_removed} +{asserts_added}, "
-                           f"duplicates {duplicates}")
+            results.append(f"tests: FAIL {detail}")
             return False, text, []
-        results.append(f"tests: ok -{removed} +{added}, asserts -{asserts_removed} +{asserts_added}, "
-                       f"duplicates {duplicates}")
+        results.append(f"tests: ok {detail}")
         selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, [f["path"] for f in item["files"]])
         results.extend(f"skipped: {cmd}" for cmd in skipped)
         checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]

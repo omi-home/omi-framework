@@ -33,13 +33,14 @@ class GateSelectsByFiles(PipelineBase):
 
 
 class GateRefusesDroppedTests(unittest.TestCase):
-    def _gate(self, body):
+    def _gate(self, body, counts=None):
         # Catches: a branch deleting tests passing the gate because the remaining suite is green (OMI-330).
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": body,
                                 "files": [{"path": "a.go"}]})
-        counts = {"ok": True, "removed": 5, "added": 0,
-                  "files": [{"path": "a_test.go", "removed": 5, "added": 0}]}
+        if counts is None:
+            counts = {"ok": True, "removed": 5, "added": 0,
+                      "files": [{"path": "a_test.go", "removed": 5, "added": 0}]}
         jobs = FakeJobs(job_results=[{"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""}])
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
@@ -63,28 +64,17 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("tests: ok -5 +0, asserts -0 +0, duplicates 0", runs.read("OMI-2", "summary.md"))
 
-    def _gate_counts(self, body, counts):
-        # Catches: a duplicate or assertion loss passing the gate, or the marker not exempting them.
-        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
-        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": body,
-                                "files": [{"path": "a.go"}]})
-        jobs = FakeJobs(job_results=[{"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""}])
-        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
-        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
-        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents),
-                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
-        ok, text, outside = gate(ports, sq, "OMI-2")
-        return ok, text, outside, jobs, runs
-
     def test_duplicate_refuses_with_new_summary(self):
         # Catches: a copied test failing the gate silently, or the summary not naming asserts/duplicates.
         counts = {"ok": True, "removed": 0, "added": 1, "asserts_removed": 0, "asserts_added": 2,
                   "duplicates": [{"path": "tests/test_a.py", "test": "test_b", "copy_of": "test_a"}],
                   "files": [{"path": "tests/test_a.py", "removed": 0, "added": 1,
                              "asserts_removed": 0, "asserts_added": 2}]}
-        ok, text, outside, jobs, runs = self._gate_counts("build it", counts)
+        ok, text, outside, jobs, runs = self._gate("build it", counts)
         self.assertFalse(ok)
+        self.assertTrue(text.startswith("The gate refused the change:\n"), text)
         self.assertIn("- tests/test_a.py: test_b duplicates test_a", text)
+        self.assertIn("Remove or change each duplicate test.", text)
         self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("tests: FAIL -0 +1, asserts -0 +2, duplicates 1", runs.read("OMI-2", "summary.md"))
 
@@ -93,7 +83,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
                   "duplicates": [{"path": "tests/test_a.py", "test": "test_b", "copy_of": "test_a"}],
                   "files": [{"path": "tests/test_a.py", "removed": 0, "added": 1,
                              "asserts_removed": 0, "asserts_added": 2}]}
-        ok, _, _, jobs, runs = self._gate_counts("build it\n\n**Tests:** may drop (feature removed)", counts)
+        ok, _, _, jobs, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)", counts)
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("tests: ok -0 +1, asserts -0 +2, duplicates 1", runs.read("OMI-2", "summary.md"))
@@ -104,8 +94,9 @@ class GateRefusesDroppedTests(unittest.TestCase):
                   "duplicates": [],
                   "files": [{"path": "tests/test_a.py", "removed": 1, "added": 1,
                              "asserts_removed": 3, "asserts_added": 1}]}
-        ok, text, _, _, runs = self._gate_counts("build it", counts)
+        ok, text, _, _, runs = self._gate("build it", counts)
         self.assertFalse(ok)
+        self.assertTrue(text.startswith("The gate refused the change:\n"), text)
         self.assertIn("It removes 3 assertion lines and adds 1.", text)
         self.assertIn("tests: FAIL -1 +1, asserts -3 +1, duplicates 0", runs.read("OMI-2", "summary.md"))
 
