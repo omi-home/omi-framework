@@ -15,7 +15,7 @@ def _price(p: Ports, run_id: int) -> None:
     if run["cost_usd"] is not None or run["account"] is None:
         return
     acc = p.runs.account_prices(run["account"])
-    cost = price(dict(run), {k: acc[f"price_{k}"] for k in ("input", "output", "cache_read", "cache_write")}) if acc else None
+    cost = price(dict(run), acc) if acc else None
     if cost is not None:
         p.runs.update_run(run_id, cost_usd=cost)
 

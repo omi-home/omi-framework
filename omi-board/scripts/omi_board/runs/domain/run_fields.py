@@ -24,8 +24,7 @@ def skills_json(text: str) -> str:
 def price(tokens: dict, prices: dict) -> float | None:
     """Cost of a run from its account's per-million prices; None when unreported, tokenless or unpriced.
 
-    `cost_usd` in `tokens` is the caller wiring's business: a reported cost wins, so the use case
-    checks it before calling this.
+    A reported cost wins; record_run checks `cost_usd` before calling this.
     """
     if all(tokens.get(t) is None for t in TOKEN_COLUMNS):
         return None

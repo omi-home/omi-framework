@@ -42,7 +42,7 @@ class SqliteRunsTest(unittest.TestCase):
             self.conn.execute("INSERT INTO accounts(name, kind, protocol, secret, price_input, price_output,"
                               " price_cache_read, price_cache_write) VALUES ('oa','api','openai-chat','t', 1, 2, .5, 0)")
             prices = self.repo.account_prices("oa")
-            self.assertEqual((prices["price_input"], prices["price_output"], prices["price_cache_read"], prices["price_cache_write"]),
+            self.assertEqual((prices["input"], prices["output"], prices["cache_read"], prices["cache_write"]),
                              (1.0, 2.0, 0.5, 0.0))
             self.assertIsNone(self.repo.account_prices("nope"))
 
@@ -52,7 +52,6 @@ class SqliteRunsTest(unittest.TestCase):
             run_id = self.repo.insert_run(item_id, account="A", outcome="running")
             self.repo.rename_account("B", "A")   # (new_name, name)
             self.assertEqual(self.repo.run(run_id)["account"], "B")
-            # the squad_config pick reads (_counts_by_account / last_run_by_account) stay on the flat module until Task 10.
             self.assertEqual(self.repo.running_counts()["B"], 1)
             self.assertIn("B", self.repo.last_run_by_account())
 

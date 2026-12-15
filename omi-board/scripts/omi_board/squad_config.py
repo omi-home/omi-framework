@@ -6,6 +6,7 @@ transaction(), so the change and its history commit together. A secret is never 
 from datetime import datetime, timezone
 
 from . import harnesses, providers, quota, secret_box
+from .entry import wiring
 from .items.domain.catalog import LEVELS
 from .shared.adapters.sqlite.connection import update_row
 from .shared.domain.errors import BoardError
@@ -258,8 +259,7 @@ def edit_account(conn, name: str, actor: str, **fields) -> dict:
         changes["name"] = new_name
         _log(conn, actor, "account", name, "name", name, new_name)
         # agent_runs.account holds the name, not the id: keep the run history with the account.
-        from .entry.wiring import runs_ports
-        runs_ports(conn).runs.rename_account(new_name, name)
+        wiring.runs_ports(conn).runs.rename_account(new_name, name)
     update_row(conn, "accounts", row["id"], **changes)
     _check_profiles(conn)
     return _account_dict(conn, _account(conn, new_name))
@@ -623,12 +623,10 @@ def _order(conn, candidates: list, threshold_usage: dict | None, now: str) -> li
     if mode == "priority":
         return sorted(candidates, key=lambda c: not below(c[1]))
     if mode == "least_used":
-        from .entry.wiring import runs_ports
-        running = runs_ports(conn).runs.running_counts()
+        running = wiring.runs_ports(conn).runs.running_counts()
         mode_key = lambda a: (running.get(a["name"], 0), usage.get(a["name"]) or 0.0)
     else:
-        from .entry.wiring import runs_ports
-        last = runs_ports(conn).runs.last_run_by_account()
+        last = wiring.runs_ports(conn).runs.last_run_by_account()
         mode_key = lambda a: (last.get(a["name"]) or "",)
     return sorted(candidates, key=lambda c: (not below(c[1]), c[1]["kind"] != "subscription", *mode_key(c[1])))
 

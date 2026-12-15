@@ -26,8 +26,10 @@ class SqliteRuns:
         update_row(self.conn, "agent_runs", run_id, **fields)
 
     def account_prices(self, account):
-        acc = self.conn.execute("SELECT * FROM accounts WHERE name=?", (account,)).fetchone()
-        return dict(acc) if acc else None
+        acc = self.conn.execute(
+            "SELECT price_input, price_output, price_cache_read, price_cache_write FROM accounts WHERE name=?",
+            (account,)).fetchone()
+        return {"input": acc[0], "output": acc[1], "cache_read": acc[2], "cache_write": acc[3]} if acc else None
 
     def runs_for(self, item_id):
         where, params = ("WHERE r.item_id=?", (item_id,)) if item_id is not None else ("", ())
