@@ -90,7 +90,14 @@ def collect(p: Ports, key: str) -> Outcome:
         return Outcome(report["status"].lower(), report["question"])
     planned = {f["key"] for f in p.board.finding("list", "--item", key, "--status", "planned") if f["fixed_by"] == key}
     skipped = [k for k in report["skips"] if k in planned]
-    if skipped:
-        p.board.finding("release", *skipped)
+    plain = [k for k in skipped if k not in report["outside"]]
+    if plain:
+        p.board.finding("release", *plain)
+    by_path: dict[str, list[str]] = {}
+    for k in skipped:
+        if path := report["outside"].get(k):
+            by_path.setdefault(path, []).append(k)
+    for path, keys in by_path.items():
+        p.board.finding("release", *keys, "--outside", path)
     _summary(p, key, report)
     return Outcome("ok", "")

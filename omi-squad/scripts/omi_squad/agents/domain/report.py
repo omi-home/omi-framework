@@ -12,13 +12,14 @@ class Outcome:
 
 
 def parse_report(text: str) -> dict:
-    report = {"status": None, "rulings": [], "skips": [], "question": ""}
+    report = {"status": None, "rulings": [], "skips": [], "outside": {}, "question": ""}
     m = re.search(r"^Status:\s*(\S+)", text, re.M)
     if not m or m.group(1) not in STATUSES:
         return report
     report["status"] = m.group(1)
     report["rulings"] = [line.strip() for line in re.findall(r"^(?:Rulings:\s*)?(Ruling:.*)$", text, re.M)]
     report["skips"] = re.findall(r"Ruling:\s*skip\s+(F-\d+)", text)
+    report["outside"] = dict(re.findall(r"Ruling:\s*skip\s+(F-\d+)\s+outside Files:\s*(\S+)", text))
     q = re.search(r"^Question:\s*(.*)", text, re.M | re.S)
     report["question"] = q.group(1).strip() if q else ""
     return report

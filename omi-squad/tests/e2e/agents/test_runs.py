@@ -228,6 +228,18 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.dispatch().kind, "ok")
         self.assertEqual(self.board.finding("show", key)["status"], "open")
 
+    def test_skip_outside_releases_finding_marked(self):
+        # Catches: an outside skip released without the marker (it would match the next task again),
+        # or left planned instead of reopened.
+        key = self.board.finding("add", "--repo", "sandbox/api", "--file", "a.go", "--line", "1",
+                                 "--severity", "nit", "--text", "name")["keys"][0]
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "y\n"}, rulings=[f"Ruling: skip {key} outside Files: omi-squad/x.py"])
+        self.assertEqual(self.dispatch().kind, "ok")
+        finding = self.board.finding("show", key)
+        self.assertEqual(finding["status"], "open")
+        self.assertIn("outside Files: omi-squad/x.py", finding["text"])
+
     def test_resume_uses_session(self):
         self.dispatch()
         message = self.fake.runs("OMI-2") / "fix-1.md"

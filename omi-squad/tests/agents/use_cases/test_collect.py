@@ -56,6 +56,24 @@ class CollectFakes(unittest.TestCase):
         self.assertEqual(self.files.read("OMI-2", "summary.md"),
                          "# OMI-2 summary\n\n## Files changed\n\n- a.go\n\n## Rulings\n\nnone\n")
 
+    def test_skipped_outside_finding_released_with_marker(self):
+        # Catches: an outside skip released without --outside (it would be matched to the next task again),
+        # or one plain skip sharing/merging the call with it.
+        planned = [{"key": "F-3", "status": "planned", "fixed_by": "OMI-2"},
+                   {"key": "F-4", "status": "planned", "fixed_by": "OMI-2"},
+                   {"key": "F-5", "status": "planned", "fixed_by": "OMI-2"}]
+        board = FakeBoard(findings=planned)
+        self._run_file(report="Status: DONE\n"
+                              "Ruling: skip F-3 outside Files: omi-squad/x.py\n"
+                              "Ruling: skip F-4 too wide\n"
+                              "Ruling: skip F-5 outside Files: omi-squad/x.py\n")
+        outcome = collect(fake_ports(board=board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        releases = [(action, *args) for kind, action, args in board.calls if kind == "finding" and action == "release"]
+        self.assertIn(("release", "F-3", "F-5", "--outside", "omi-squad/x.py"), releases)
+        self.assertIn(("release", "F-4"), releases)
+        self.assertEqual(len(releases), 2)
+
     def test_no_report_file(self):
         self._run_file(report=None)
         outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
