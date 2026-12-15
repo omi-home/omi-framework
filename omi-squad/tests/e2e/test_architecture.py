@@ -13,7 +13,8 @@ MIGRATED: tuple[str, ...] = ("omi-squad/scripts/omi_squad/shared/", "omi-squad/t
                       "omi-squad/scripts/omi_squad/plan/", "omi-squad/tests/plan/",
                       "omi-squad/scripts/omi_squad/pipeline/", "omi-squad/tests/pipeline/",
                       "omi-squad/scripts/omi_squad/quality/", "omi-squad/tests/quality/",
-                      "omi-squad/scripts/omi_squad/release/", "omi-squad/tests/release/")
+                      "omi-squad/scripts/omi_squad/release/", "omi-squad/tests/release/",
+                      "omi-squad/scripts/omi_squad/workspace/", "omi-squad/tests/workspace/")
 
 
 class Architecture(unittest.TestCase):

@@ -32,6 +32,8 @@ from ..shared.adapters.run_state import RunState
 from ..agents.adapters.files import RealFiles
 from ..agents.adapters.slot_lock import SlotLock
 from ..shared.domain.squad import Squad
+from ..workspace.adapters.omi_setup import OmiSetup
+from ..workspace.ports import Ports as WorkspacePorts
 
 
 class _Harnesses:
@@ -198,3 +200,8 @@ def release_ports(sq: Squad, board: BoardClient) -> ReleasePorts:
     return ReleasePorts(board=board, git=HostGit(), containers=containers, jobs=ContainerJobs(sq, containers),
                         images=_Images(sq), repos=_AppRepos(sq), plan=_Plan(sq, board), quality=_Quality(sq, board),
                         units=files, files=files, clock=_UtcDate())
+
+
+def workspace_ports(sq: Squad, board: BoardClient) -> WorkspacePorts:
+    return WorkspacePorts(board=board, containers=DockerContainers(sq), state=RunState(sq), git=Git(),
+                          omi_setup=OmiSetup(sq))

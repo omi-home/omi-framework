@@ -11,7 +11,6 @@ from pathlib import Path
 
 import shutil
 
-from . import workspace
 from .agents.domain.report import Outcome
 from .agents.use_cases.collect import collect as agents_collect
 from .entry import wiring
@@ -36,6 +35,10 @@ from .shared.adapters.docker.containers import DockerContainers
 from .shared.adapters import settings_file
 from .shared.adapters.board_client import BoardClient
 from .shared.domain.errors import ConfigError, InfraError, SquadError
+from .shared.domain.squad import Squad, label_of
+from .workspace.domain.status_text import status_text
+from .workspace.use_cases.setup import setup as workspace_setup
+from .workspace.use_cases.status import status as workspace_status
 
 EXIT_NEEDS_MAIN = 10
 
@@ -84,19 +87,22 @@ def _cmd_clean(args, root):
     else:
         notes = [f"{key}: session volumes kept (it waits for main); clean --all removes them" for key in holders]
     removed = docker_volumes.clean(sq, args.all, keep_tasks=set(holders))
-    kept = workspace.status(sq, board)["kept"]
+    kept = workspace_status(wiring.workspace_ports(sq, board), sq)["kept"]
     text = "\n".join(removed + notes + [f"kept {k['key']}: {k['reason']}" for k in kept]) or "nothing to remove"
     return {"removed": removed, "waiting": holders, "sessions_cleared": bool(args.all and holders), "kept": kept}, text
 
 
 def _cmd_setup(args, root):
-    changed = workspace.setup(root)
+    sq = Squad(root=Path(root).resolve(), base_branch="", max_parallel=0, max_attempts=0, gate_slots=0, profiles={},
+               apps=[], label=label_of(str(root)))   # setup needs only the root: it must run before and without squad settings
+    changed = workspace_setup(wiring.workspace_ports(sq, BoardClient(root)), sq)
     return {"changed": changed}, "\n".join(changed) or "already set up"
 
 
 def _cmd_status(args, root):
-    data = workspace.status(settings_file.load(root), BoardClient(root))
-    return data, workspace.status_text(data)
+    sq, board = settings_file.load(root), BoardClient(root)
+    data = workspace_status(wiring.workspace_ports(sq, board), sq)
+    return data, status_text(data)
 
 
 def _cmd_init(args, root):

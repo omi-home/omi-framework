@@ -1,0 +1,36 @@
+"""status: what runs, what it cost, Docker's resources and the work kept on blocked tasks."""
+from ...shared.domain.errors import InfraError
+from ...shared.domain.kinds import TASK_KINDS
+from ...shared.domain.paths import hub_path
+from ...shared.domain.squad import Squad
+from ..ports import Ports
+
+
+def _branch_on_hub(p: Ports, sq: Squad, repo: str, key: str) -> bool:
+    return bool(p.git.run(hub_path(sq, repo), "rev-parse", "--verify", "-q", f"task/{key}", check=False))
+
+
+def status(p: Ports, sq: Squad) -> dict:
+    tasks = [i for i in p.board.call("list") if i["kind"] in TASK_KINDS and i["stage"] is not None]
+    agent = p.board.call("agent-run", "list")
+    per_item = {}
+    for r in agent["runs"]:
+        sums = per_item.setdefault(r["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})
+        sums["cost_usd"] = round(sums["cost_usd"] + (r["cost_usd"] or 0), 6)
+        sums["input_tokens"] += r["input_tokens"] or 0
+        sums["output_tokens"] += r["output_tokens"] or 0
+        for name, count in (r.get("skills") or {}).items():
+            sums["skills"][name] = sums["skills"].get(name, 0) + count
+    states = {i["key"]: p.state.load(i["key"]) for i in tasks}
+    items = [{"key": i["key"], "status": i["status"], "stage": i["stage"], "assignee": i["assignee"],
+              "attempts": states[i["key"]]["attempts"], "last_stop": states[i["key"]].get("last_stop"),
+              **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})}
+             for i in tasks]
+    try:
+        p.containers.ensure_daemon()
+        resources = p.containers.resources()
+    except InfraError:
+        resources = None
+    kept = [{"key": i["key"], "reason": f"blocked: branch task/{i['key']} and its session kept"}
+            for i in tasks if i["status"] == "blocked" and _branch_on_hub(p, sq, i["repo"] or "", i["key"])]
+    return {"items": items, "totals": agent["totals"], "docker": resources, "kept": kept}
