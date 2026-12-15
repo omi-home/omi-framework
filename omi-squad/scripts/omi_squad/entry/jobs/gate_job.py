@@ -45,6 +45,18 @@ _ASSERT_PATTERNS = (
     re.compile(r"\b(require|assert)\.\w+\s*\("),
     re.compile(r"\bAssert\.\w+\s*\("),
 )
+_TEST_FILE_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*.test.mjs", "*.test.js",
+                    "*.test.ts", "*.test.tsx", "*Tests.cs")
+
+
+def _is_test_file(path: str | None) -> bool:
+    if not path:
+        return False
+    parts = PurePosixPath(path).parts
+    if "tests" in parts or "test" in parts:
+        return True
+    name = PurePosixPath(path).name
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in _TEST_FILE_GLOBS)
 
 
 def _body_key(fn) -> str:
@@ -70,7 +82,7 @@ def duplicate_tests(text: str) -> list[tuple[str, str]]:
     seen: dict[str, str] = {}
     pairs: list[tuple[str, str]] = []
     for node in ordered:
-        if not node.name.startswith("test"):
+        if not node.name.startswith("test_"):
             continue
         key = _body_key(node)
         if key in seen:
@@ -78,18 +90,6 @@ def duplicate_tests(text: str) -> list[tuple[str, str]]:
         else:
             seen[key] = node.name
     return pairs
-_TEST_FILE_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*.test.mjs", "*.test.js",
-                    "*.test.ts", "*.test.tsx", "*Tests.cs")
-
-
-def _is_test_file(path: str | None) -> bool:
-    if not path:
-        return False
-    parts = PurePosixPath(path).parts
-    if "tests" in parts or "test" in parts:
-        return True
-    name = PurePosixPath(path).name
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in _TEST_FILE_GLOBS)
 
 
 def count_tests(diff_text: str) -> list[dict]:
@@ -128,12 +128,12 @@ def count_tests(diff_text: str) -> list[dict]:
             is_test_def = any(p.search(body) for p in _TEST_PATTERNS)
             if not is_test_def and not is_assert_line:
                 continue
-            if line.startswith("-") and old_path and _is_test_file(old_path):
+            if line.startswith("-") and _is_test_file(old_path):
                 if is_test_def:
                     removed[old_path] = removed.get(old_path, 0) + 1
                 if is_assert_line:
                     asserts_removed[old_path] = asserts_removed.get(old_path, 0) + 1
-            elif line.startswith("+") and new_path and _is_test_file(new_path):
+            elif line.startswith("+") and _is_test_file(new_path):
                 if is_test_def:
                     added[new_path] = added.get(new_path, 0) + 1
                 if is_assert_line:
@@ -171,8 +171,8 @@ def tests(args) -> dict:
             continue
         branch_pairs = duplicate_tests(_show(args.repo, f"origin/{args.branch}", path))
         base_pairs = duplicate_tests(_show(args.repo, f"origin/{args.base}", path))
-        # Report only pairs beyond the base count, in file order.
-        extra = branch_pairs[len(base_pairs):] if len(branch_pairs) > len(base_pairs) else []
+        # Report branch pairs not already on the base, only when the branch has more.
+        extra = [p for p in branch_pairs if p not in base_pairs] if len(branch_pairs) > len(base_pairs) else []
         for test, copy_of in extra:
             duplicates.append({"path": path, "test": test, "copy_of": copy_of})
     duplicates.sort(key=lambda d: (d["path"], d["test"]))

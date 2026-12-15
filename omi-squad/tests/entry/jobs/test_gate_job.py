@@ -198,9 +198,11 @@ class GateJob(JobRepos):
         self.assertEqual(sum(r["asserts_added"] for r in rows), 3)
 
     def test_count_tests_assert_line_counts_once(self):
+        # `assert expect(a)` matches ^\s*assert\b and \bexpect\s*\( (and assert(...)):
+        # one diff line counts once regardless of how many patterns match.
         diff = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
                 "--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -0,0 +1,2 @@\n"
-                "+    self.assertEqual(a, b)  # assert\n"
+                "+    assert expect(a)\n"
                 "+    assert a == b\n")
         rows = gate_job.count_tests(diff)
         by_path = {r["path"]: r for r in rows}
@@ -252,7 +254,7 @@ class GateJob(JobRepos):
                 "def test_one_copy():\n    assert f(1) == 2\n")
         self.task_commit("OMI-9", {"tests/test_a.py": body})
         self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
-        changed = body.replace("assert f(1) == 2", "assert f(1) == 2", 1) + "# comment\n"
+        changed = body + "# comment\n"
         self.task_commit("OMI-1", {"tests/test_a.py": changed})
         code, data = self.gate("tests", "--branch", "task/OMI-1")
         self.assertEqual(code, 0, data)
