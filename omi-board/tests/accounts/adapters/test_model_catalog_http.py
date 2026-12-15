@@ -100,10 +100,10 @@ class Fetch(unittest.TestCase):
     def test_user_agent_sent(self):
         # Catches: urllib's default "Python-urllib/3.x" agent, which Cloudflare-fronted gateways refuse (error 1010).
         version = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
-        self.assertEqual(model_catalog_http.USER_AGENT, f"omi-board/{version}")
+        self.assertEqual(model_catalog_http.user_agent(), f"omi-board/{version}")
         http = FakeHttp({"data": [{"id": "gpt-a"}]})
         _fetch(api("openai-chat", "https://revidapi.com/v1"), KEY, opener=http)
-        self.assertEqual(http.calls[0][1]["user-agent"], model_catalog_http.USER_AGENT)
+        self.assertEqual(http.calls[0][1]["user-agent"], model_catalog_http.user_agent())
 
     def test_explicit_user_agent_kept(self):
         # Catches: the module agent overriding a caller's own User-Agent header.

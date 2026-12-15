@@ -5,6 +5,7 @@ ones the user keeps (`accounts.use_cases.set_models`).
 reason, never a header, so the secret cannot leak through them. urllib.request loads only when a fetch runs, so
 the CLI's import stays free of it.
 """
+import functools
 import json
 import urllib.error
 import urllib.parse
@@ -17,9 +18,14 @@ ANTHROPIC_VERSION = "2023-06-01"
 OAUTH_BETA = "oauth-2025-04-20"
 TIMEOUT = 15
 MAX_PAGES = 10
-# urllib's default agent ("Python-urllib/3.x") is refused by Cloudflare-fronted gateways (error 1010).
-USER_AGENT = "omi-board/" + json.loads(
-    (Path(__file__).resolve().parents[4] / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+
+
+@functools.cache
+def user_agent() -> str:
+    # urllib's default agent ("Python-urllib/3.x") is refused by Cloudflare-fronted gateways (error 1010).
+    # Computed on first fetch, so importing this module (as the CLI does) reads no plugin.json.
+    return "omi-board/" + json.loads(
+        (Path(__file__).resolve().parents[4] / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
 
 
 def _fail(reason) -> BoardError:
@@ -39,7 +45,7 @@ def _open(request, timeout):
 
 def _get(url: str, headers: dict, opener) -> dict:
     import urllib.request
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **headers})
+    request = urllib.request.Request(url, headers={"User-Agent": user_agent(), **headers})
     try:
         with opener(request, timeout=TIMEOUT) as response:
             if response.status != 200:
