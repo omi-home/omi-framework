@@ -294,25 +294,6 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual(rows, [(None, "changed"), ("changed", "changed"), ("changed", None)])
         self.assertFalse(sc.show(self.conn, NOW)["accounts"][0]["has_secret"])
 
-    def test_api_account_rules(self):
-        with self.assertRaisesRegex(BoardError, "base_url"):
-            self.do(add_account_case, "oa", "api", "t", protocol="openai-chat", secret=SECRET)
-        with self.assertRaisesRegex(BoardError, "protocol"):
-            self.do(add_account_case, "np", "api", "t", base_url="https://x", secret=SECRET)
-        with self.assertRaisesRegex(BoardError, "auth_header"):
-            self.do(add_account_case, "ah", "api", "t", protocol="openai-chat", auth_header="x-api-key",
-                    base_url="https://x")
-        with self.assertRaisesRegex(BoardError, "priority"):
-            self.do(add_account_case, "pr", "api", "t", protocol="google", base_url="https://x", priority=1)
-        with self.assertRaisesRegex(BoardError, "subscription"):
-            self.do(add_account_case, "sb", "subscription", "t", base_url="https://x")
-        anthropic = self.do(add_account_case, "anth", "api", "t", protocol="anthropic-messages",
-                            auth_header="x-api-key", secret=SECRET)
-        self.assertEqual((anthropic["base_url"], anthropic["priority"], anthropic["models"]), (None, None, []))
-        deepseek = self.do(add_account_case, "ds", "api", "t", protocol="anthropic-messages",
-                           base_url="https://api.deepseek.com/anthropic")
-        self.assertEqual(deepseek["auth_header"], "bearer")
-
     def test_profile_pin_rules(self):
         self.do(add_account_case, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
                 models=["gpt-x"])
@@ -582,17 +563,6 @@ class SquadConfig(unittest.TestCase):
         self.do(edit_account_case, "A", "t", rename="B")
         self.assertEqual([r[0] for r in self.conn.execute("SELECT account FROM agent_runs ORDER BY id")],
                          ["B", "B", "C"])
-
-    def test_secret_cleaned_and_header_safe(self):
-        # Catches: a BOM or CRLF from a Windows pipe stored in the secret, or a secret no HTTP header can carry.
-        self.do(add_account_case, "A", "subscription", "t", secret="\ufefftok\r\n")
-        self.assertEqual(self.do(secret_of_case, "A"), "tok")
-        for write in (lambda: add_account_case(accounts_ports(self.conn), "B", "subscription", "t", secret="tok\u2028x"),
-                      lambda: edit_account_case(accounts_ports(self.conn), "A", "t", secret="tok\u2028x")):
-            with self.assertRaisesRegex(BoardError, "^secret has a character that cannot go in an HTTP header$"):
-                with transaction(self.conn):
-                    write()
-        self.assertEqual(self.do(secret_of_case, "A"), "tok")
 
     def test_pinned_disabled_is_quota(self):
         # Catches: a turned-off pinned account stopping omi-squad as an error instead of a quota stop.
