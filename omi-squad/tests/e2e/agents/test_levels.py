@@ -8,11 +8,8 @@ from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases.dispatch import dispatch, resume
 from omi_squad.entry import wiring
 from omi_squad.shared.adapters import settings_file
-from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters.docker.containers import DockerContainers
 from omi_squad.shared.domain.errors import InfraError
-REAL_EXEC = DockerContainers.exec_   # captured before FakeSquad patches DockerContainers.exec_
-REAL_RUN = docker_cli.run     # likewise: FakeSquad replaces cli.run per test
 
 from e2e.agents import test_runs
 

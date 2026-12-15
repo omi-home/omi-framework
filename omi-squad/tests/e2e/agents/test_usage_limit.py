@@ -10,11 +10,7 @@ from omi_squad.shared.adapters.harness import claudecode
 from omi_squad.shared.adapters.harness import registry as harness
 from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.adapters import settings_file
-from omi_squad.shared.adapters.docker import cli as docker_cli
-from omi_squad.shared.adapters.docker.containers import DockerContainers
 from omi_squad.shared.domain.errors import SquadError
-REAL_EXEC = DockerContainers.exec_   # captured before FakeSquad patches DockerContainers.exec_
-REAL_RUN = docker_cli.run     # likewise: FakeSquad replaces cli.run per test
 
 LIMITED = STREAM_LIMIT
 EVENT = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": '
