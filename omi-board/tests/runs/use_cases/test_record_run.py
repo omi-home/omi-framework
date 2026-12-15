@@ -4,7 +4,10 @@ import unittest
 
 from helpers import make_root
 from omi_board import squad_config as sc
-from omi_board.entry.wiring import items_ports, runs_ports
+from omi_board.accounts.use_cases.add_account import add_account as add_account_case
+from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
+from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
+from omi_board.entry.wiring import accounts_ports, items_ports, runs_ports
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.runs.use_cases.list_runs import list_runs
 from omi_board.runs.use_cases.record_run import add_run, finish_run, start_run
@@ -26,7 +29,7 @@ class AgentRunPricing(unittest.TestCase):
 
     def _run(self, prices, **fields):
         with transaction(self.conn):
-            sc.add_account(self.conn, "oa", "api", "t", protocol="openai-chat", base_url="https://x",
+            add_account_case(accounts_ports(self.conn), "oa", "api", "t", protocol="openai-chat", base_url="https://x",
                            secret="sk-abc12345", prices=prices)
             run = start_run(runs_ports(self.conn), self.key, account="oa")
             finish_run(runs_ports(self.conn), self.key, run, input_tokens=1000, output_tokens=500,
@@ -46,7 +49,7 @@ class AgentRunPricing(unittest.TestCase):
     def test_no_tokens_stays_unpriced(self):
         # Catches: a run with no token counts priced at 0 although its account has prices.
         with transaction(self.conn):
-            sc.add_account(self.conn, "oa", "api", "t", protocol="openai-chat", base_url="https://x",
+            add_account_case(accounts_ports(self.conn), "oa", "api", "t", protocol="openai-chat", base_url="https://x",
                            secret="sk-abc12345", prices={"input": 1.0, "output": 2.0, "cache_read": 0.5, "cache_write": 0})
             run = start_run(runs_ports(self.conn), self.key, account="oa")
             finish_run(runs_ports(self.conn), self.key, run, outcome="done")

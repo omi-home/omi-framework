@@ -1,9 +1,9 @@
-"""omi-squad configuration on the board: settings, accounts (sealed secret, protocol, model list), profiles, and
-the account a run uses. Writers take `actor` and log one settings_events row per change; callers run them inside
-transaction(), so the change and its history commit together. A secret is never returned (only by
-`secret_of`) nor logged: its event is field `secret` with value NULL or "changed".
+"""omi-squad configuration on the board: settings, profiles, and the account a run uses (accounts live in the
+`accounts` feature). Writers take `actor` and log one settings_events row per change; callers run them inside
+transaction(), so the change and its history commit together. Profile checks that name an account go through
+`accounts_ports`; `show` fills each account with quota.current at `now`.
 """
-from . import secret_box
+from .accounts.domain.account_rules import blank as _blank, usable_by as _usable_by
 from .entry import wiring
 from .items.domain.catalog import LEVELS
 from .quota.adapters.readers import PROVIDERS
@@ -12,10 +12,9 @@ from .shared.adapters.sqlite.connection import update_row
 from .shared.adapters.sqlite.settings_history import _HISTORY, log_change
 from .shared.domain.errors import BoardError
 from .shared.domain.harnesses import HARNESSES, describe
-from .shared.domain.providers import provider_of, subscriptions
+from .shared.domain.providers import subscriptions
 from .shared.domain.stamps import utc_stamp
 
-KEEP = object()   # "leave this field as it is" for optional keyword arguments where None means "clear"
 
 DEFAULTS = {"runner": "docker", "base_branch": "develop", "max_parallel": 2, "max_attempts": 2, "quota_threshold": 90,
             "account_pick": "priority", "gate_slots": 2, "quota_refresh_minutes": 10}
@@ -37,13 +36,9 @@ DEFAULT_PROFILES = [
 QUALITY_CONTROL_PROFILE = {"name": "quality-control-engineer", "role": "quality-control-engineer",
                           "harness": "claudecode", "model": "opus", "effort": "high", "account": None,
                           "level": "high", "position": 1, "enabled": False}
-PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
-AUTH_HEADERS = ("bearer", "x-api-key")
-KINDS = ("subscription", "api")
 ROLES = ("engineer", "reviewer", "quality-control-engineer")
 REQUIRED_ROLES = ("engineer", "reviewer")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-_PRICES = ("input", "output", "cache_read", "cache_write")
 
 
 # --- settings ---------------------------------------------------------------------------------------------------
@@ -75,267 +70,6 @@ def set_setting(conn, key: str, value, actor: str) -> None:
     conn.execute("INSERT INTO squad_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET"
                  " value=excluded.value, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", (key, text))
     log_change(conn, actor, "setting", key, "value", old, text)
-
-
-# --- accounts ---------------------------------------------------------------------------------------------------
-
-def _account(conn, name: str):
-    row = conn.execute("SELECT * FROM accounts WHERE name=?", (name,)).fetchone()
-    if row is None:
-        raise BoardError(f"unknown account '{name}'")
-    return row
-
-
-def _models(conn, account_id: int) -> list[str]:
-    return [r[0] for r in conn.execute("SELECT model FROM account_models WHERE account_id=? ORDER BY id", (account_id,))]
-
-
-def _account_dict(conn, r) -> dict:
-    return {"name": r["name"], "kind": r["kind"], "protocol": r["protocol"], "auth_header": r["auth_header"],
-            "base_url": r["base_url"], "secret_hint": r["secret_hint"], "has_secret": r["secret"] is not None,
-            "fast_model": r["fast_model"], "models": _models(conn, r["id"]), "priority": r["priority"],
-            "enabled": bool(r["enabled"]), "resting_until": r["resting_until"], "last_error": r["last_error"],
-            "prices": {p: r[f"price_{p}"] for p in _PRICES}, "usage": {}, **_provider_info(r)}
-
-
-def _provider_info(r) -> dict:
-    provider = provider_of(r)
-    return {"provider": provider, "read_cost": getattr(PROVIDERS.get(provider), "READ_COST", None)}
-
-
-def _accounts(conn) -> list:
-    """Subscriptions by priority, then api accounts by name."""
-    return conn.execute("SELECT * FROM accounts ORDER BY kind='api', priority, name").fetchall()
-
-
-def _check_account(kind, protocol, auth_header, base_url, priority) -> str | None:
-    """The cross-field rules of an account; returns the auth_header to store (api + anthropic-messages: bearer)."""
-    if kind not in KINDS:
-        raise BoardError(f"kind '{kind}' must be subscription or api")
-    if kind == "subscription":
-        if protocol is not None or base_url is not None or auth_header is not None:
-            raise BoardError("a subscription account has no protocol, base_url or auth_header")
-        return None
-    if protocol is None:
-        raise BoardError("an api account needs a protocol: " + ", ".join(PROTOCOLS))
-    if protocol not in PROTOCOLS:
-        raise BoardError(f"protocol '{protocol}' must be one of {', '.join(PROTOCOLS)}")
-    if priority is not None:
-        raise BoardError("an api account has no priority: it is used only by a profile that pins it")
-    if protocol != "anthropic-messages":
-        if auth_header is not None:
-            raise BoardError(f"auth_header is only for anthropic-messages accounts, not {protocol}")
-    else:
-        auth_header = auth_header or "bearer"
-        if auth_header not in AUTH_HEADERS:
-            raise BoardError(f"auth_header '{auth_header}' must be bearer or x-api-key")
-    if base_url is None and not (protocol == "anthropic-messages" and auth_header == "x-api-key"):
-        raise BoardError(f"an api account with protocol {protocol} needs a base_url"
-                         " (only anthropic-messages with x-api-key defaults to api.anthropic.com)")
-    return auth_header
-
-
-def _blank(value):
-    return value.strip() or None if isinstance(value, str) else value
-
-
-def _check_prices(prices) -> dict:
-    prices = prices or {}
-    unknown = set(prices) - set(_PRICES)
-    if unknown:
-        raise BoardError(f"unknown price {', '.join(sorted(unknown))}: use {', '.join(_PRICES)}")
-    for key, value in prices.items():
-        if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0):
-            raise BoardError(f"price {key} must be a number ≥ 0")
-    return prices
-
-
-def clean_secret(secret):
-    """A secret without a leading BOM or surrounding whitespace (a Windows pipe adds both); None when blank.
-    It goes in an HTTP header, so a character outside latin-1 is refused here, at write time."""
-    secret = _blank(secret.lstrip("\ufeff") if isinstance(secret, str) else secret)
-    if secret is not None:
-        try:
-            secret.encode("latin-1")
-        except UnicodeEncodeError:
-            raise BoardError("secret has a character that cannot go in an HTTP header") from None
-    return secret
-
-
-def _secret_fields(secret) -> dict:
-    secret = clean_secret(secret)
-    if secret is None:
-        return {"secret": None, "secret_hint": None}
-    return {"secret": secret_box.seal(secret), "secret_hint": secret_box.hint(secret)}
-
-
-def _renumber(conn, names: list[str]) -> None:
-    for number, name in enumerate(names, start=1):
-        conn.execute(f"UPDATE accounts SET priority=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')"
-                     " WHERE name=? AND priority IS NOT ?", (number, name, number))
-
-
-def _subscription_names(conn) -> list[str]:
-    return [r[0] for r in conn.execute("SELECT name FROM accounts WHERE kind='subscription' ORDER BY priority, id")]
-
-
-def add_account(conn, name: str, kind: str, actor: str, protocol=None, auth_header=None, base_url=None, secret=None,
-                priority=None, prices=None, models=None) -> dict:
-    name = (name or "").strip()
-    if not name:
-        raise BoardError("account name cannot be empty")
-    if conn.execute("SELECT 1 FROM accounts WHERE name=?", (name,)).fetchone():
-        raise BoardError(f"account '{name}' already exists")
-    protocol, auth_header, base_url = _blank(protocol), _blank(auth_header), _blank(base_url)
-    secret = clean_secret(secret)
-    auth_header = _check_account(kind, protocol, auth_header, base_url, priority if kind == "api" else None)
-    prices = _check_prices(prices)
-    last = len(_subscription_names(conn)) if kind == "subscription" else None
-    models = _clean_models(models or ())
-    # A subscription with no models is off until its models are set: an enabled profile needs its model on it.
-    enabled = 0 if kind == "subscription" and not models else 1
-    cur = conn.execute(
-        "INSERT INTO accounts(name, kind, protocol, auth_header, base_url, secret, secret_hint, priority,"
-        " price_input, price_output, price_cache_read, price_cache_write, enabled) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (name, kind, protocol, auth_header, base_url, *_secret_fields(secret).values(),
-         None if last is None else last + 1, *(prices.get(p) for p in _PRICES), enabled))
-    for model in models:
-        conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (cur.lastrowid, model))
-    log_change(conn, actor, "account", name, "account", None, kind)
-    if secret is not None:
-        log_change(conn, actor, "account", name, "secret", None, "changed")
-    if kind == "subscription" and priority is not None:
-        move_account(conn, name, priority, actor)
-    _check_profiles(conn)
-    return _account_dict(conn, _account(conn, name))
-
-
-def edit_account(conn, name: str, actor: str, **fields) -> dict:
-    allowed = {"secret", "base_url", "protocol", "auth_header", "enabled", "prices", "rename"}
-    unknown = set(fields) - allowed
-    if unknown:
-        raise BoardError(f"cannot edit account field {', '.join(sorted(unknown))}")
-    row = _account(conn, name)
-    changes = {}
-    protocol = _blank(fields["protocol"]) if "protocol" in fields else row["protocol"]
-    base_url = _blank(fields["base_url"]) if "base_url" in fields else row["base_url"]
-    if "auth_header" in fields:
-        auth_header = _blank(fields["auth_header"])
-    elif protocol != row["protocol"]:
-        auth_header = None   # a new protocol takes its own default
-    else:
-        auth_header = row["auth_header"]
-    auth_header = _check_account(row["kind"], protocol, auth_header, base_url, None)
-    for column, value in (("protocol", protocol), ("auth_header", auth_header), ("base_url", base_url)):
-        if value != row[column]:
-            changes[column] = value
-            log_change(conn, actor, "account", name, column, row[column], value)
-    if "enabled" in fields:
-        enabled = 1 if fields["enabled"] else 0
-        if enabled != row["enabled"]:
-            changes["enabled"] = enabled
-            log_change(conn, actor, "account", name, "enabled", bool(row["enabled"]), bool(enabled))
-    for key, value in _check_prices(fields.get("prices")).items():
-        if value != row[f"price_{key}"]:
-            changes[f"price_{key}"] = value
-            log_change(conn, actor, "account", name, f"price_{key}", row[f"price_{key}"], value)
-    if "secret" in fields:
-        changes.update(_secret_fields(fields["secret"]))
-        # A replaced secret logs "changed" -> "changed": the row is the history, the values never hold the secret.
-        log_change(conn, actor, "account", name, "secret", "changed" if row["secret"] is not None else None,
-             None if changes["secret"] is None else "changed", always=changes["secret"] is not None)
-    new_name = name
-    if fields.get("rename") is not None and fields["rename"].strip() != name:
-        new_name = fields["rename"].strip()
-        if not new_name:
-            raise BoardError("account name cannot be empty")
-        if conn.execute("SELECT 1 FROM accounts WHERE name=?", (new_name,)).fetchone():
-            raise BoardError(f"account '{new_name}' already exists")
-        changes["name"] = new_name
-        log_change(conn, actor, "account", name, "name", name, new_name)
-        # agent_runs.account holds the name, not the id: keep the run history with the account.
-        wiring.runs_ports(conn).runs.rename_account(new_name, name)
-    update_row(conn, "accounts", row["id"], **changes)
-    _check_profiles(conn)
-    return _account_dict(conn, _account(conn, new_name))
-
-
-def remove_account(conn, name: str, actor: str) -> None:
-    row = _account(conn, name)
-    pinned = [r[0] for r in conn.execute("SELECT name FROM profiles WHERE account_id=? ORDER BY id", (row["id"],))]
-    if pinned:
-        raise BoardError(f"account '{name}' is pinned by profile {', '.join(pinned)}: unpin or remove it first")
-    conn.execute("DELETE FROM accounts WHERE id=?", (row["id"],))   # models and usage samples cascade
-    log_change(conn, actor, "account", name, "account", row["kind"], None)
-    if row["kind"] == "subscription":
-        _renumber(conn, _subscription_names(conn))
-    _check_profiles(conn)
-
-
-def move_account(conn, name: str, priority, actor: str) -> None:
-    row = _account(conn, name)
-    if row["kind"] != "subscription":
-        raise BoardError(f"account '{name}' is an api account: only subscriptions have a priority")
-    if isinstance(priority, bool) or not str(priority).strip().isdecimal() or int(priority) < 1:
-        raise BoardError(f"priority '{priority}' must be a whole number ≥ 1")
-    names = [n for n in _subscription_names(conn) if n != name]
-    position = min(int(priority), len(names) + 1)
-    names.insert(position - 1, name)
-    _renumber(conn, names)
-    log_change(conn, actor, "account", name, "priority", row["priority"], position)
-
-
-def rest_account(conn, name: str, until: str | None, error: str | None, actor: str) -> None:
-    row = _account(conn, name)
-    until = None if until is None else utc_stamp(until)
-    update_row(conn, "accounts", row["id"], resting_until=until, last_error=error)
-    log_change(conn, actor, "account", name, "resting_until", row["resting_until"], until)
-    log_change(conn, actor, "account", name, "last_error", row["last_error"], error)
-
-
-def secret_of(conn, name: str) -> str:
-    row = _account(conn, name)
-    if row["secret"] is None:
-        raise BoardError(f"account '{name}' has no secret")
-    return secret_box.open_(row["secret"])
-
-
-def _clean_models(models) -> list[str]:
-    out = []
-    for model in models:
-        model = (model or "").strip()
-        if not model:
-            raise BoardError("a model name cannot be empty")
-        if model not in out:
-            out.append(model)
-    return out
-
-
-def set_models(conn, name: str, actor: str, add=(), remove=(), fast=KEEP) -> dict:
-    row = _account(conn, name)
-    current = _models(conn, row["id"])
-    for model in _clean_models(remove):
-        if model not in current:
-            raise BoardError(f"account '{name}' has no model '{model}'")
-        conn.execute("DELETE FROM account_models WHERE account_id=? AND model=?", (row["id"], model))
-        current.remove(model)
-        log_change(conn, actor, "account", name, "model", model, None)
-    for model in _clean_models(add):
-        if model not in current:
-            conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (row["id"], model))
-            current.append(model)
-            log_change(conn, actor, "account", name, "model", None, model)
-    new_fast = row["fast_model"] if fast is KEEP else _blank(fast)
-    if new_fast is not None and new_fast not in current:
-        if fast is KEEP:
-            new_fast = None   # its model was removed
-        else:
-            raise BoardError(f"fast model '{new_fast}' is not in account '{name}' models: {', '.join(current)}")
-    if new_fast != row["fast_model"]:
-        update_row(conn, "accounts", row["id"], fast_model=new_fast)
-        log_change(conn, actor, "account", name, "fast_model", row["fast_model"], new_fast)
-    _check_profiles(conn)
-    return _account_dict(conn, _account(conn, name))
 
 
 # --- profiles ---------------------------------------------------------------------------------------------------
@@ -396,7 +130,7 @@ def _default_position(conn, role: str, level: str, account: str | None, without:
     ascending, an unknown price last (after equal prices: the newer goes second)."""
     group = _group(conn, role, level, without)
     after_subs = max((i + 1 for i, r in enumerate(group) if r["kind"] in (None, "subscription")), default=0)
-    pinned = None if account is None else _account(conn, account)
+    pinned = None if account is None else wiring.accounts_ports(conn).accounts.account(account)
     if pinned is None or pinned["kind"] == "subscription":
         return after_subs + 1
     if pinned["price_input"] is None or pinned["price_output"] is None:
@@ -415,10 +149,6 @@ def _place(conn, name: str, role: str, level: str, position: int) -> int:
     names.insert(position - 1, name)
     _number_profiles(conn, names)
     return position
-
-
-def _usable_by(account, harness: str) -> bool:
-    return provider_of(account) in HARNESSES[harness].ACCOUNTS
 
 
 def _check_profile_shape(p: dict) -> None:
@@ -443,16 +173,16 @@ def _check_profile(conn, p: dict) -> None:
     _check_profile_shape(p)
     name = p["name"]
     if p["account"] is not None:
-        account = _account(conn, p["account"])
+        account = wiring.accounts_ports(conn).accounts.account(p["account"])
         if not _usable_by(account, p["harness"]):
             what = "a subscription" if account["kind"] == "subscription" else f"protocol {account['protocol']}"
             raise BoardError(f"profile {name}: harness {p['harness']} cannot use account '{account['name']}'"
                              f" ({what})")
-        if p["model"] not in _models(conn, account["id"]):
+        if p["model"] not in wiring.accounts_ports(conn).accounts.models(account["id"]):
             raise BoardError(f"profile {name}: model '{p['model']}' is not in account '{account['name']}' models")
         return
     for account in conn.execute("SELECT * FROM accounts WHERE kind='subscription' AND enabled=1 ORDER BY priority"):
-        if p["model"] not in _models(conn, account["id"]):
+        if p["model"] not in wiring.accounts_ports(conn).accounts.models(account["id"]):
             raise BoardError(f"profile {name}: model '{p['model']}' is not in subscription '{account['name']}'"
                              " models (an unpinned profile's model must be on every enabled subscription)")
 
@@ -484,7 +214,7 @@ def add_profile(conn, name: str, role: str, model: str, effort: str, actor: str,
     p = {"name": name, "role": role, "harness": harness, "model": (model or "").strip(), "effort": effort,
          "account": _blank(account), "level": level}
     _check_profile(conn, p)
-    account_id = _account(conn, p["account"])["id"] if p["account"] else None
+    account_id = wiring.accounts_ports(conn).accounts.account(p["account"])["id"] if p["account"] else None
     position = _default_position(conn, role, level, p["account"])
     conn.execute("INSERT INTO profiles(name, role, harness, model, effort, account_id, level, position)"
                  " VALUES (?,?,?,?,?,?,?,?)", (name, role, harness, p["model"], effort, account_id, level, position))
@@ -523,7 +253,7 @@ def edit_profile(conn, name: str, actor: str, **fields) -> dict:
     if new["enabled"] != old["enabled"]:
         changes["enabled"] = int(new["enabled"])
     if new["account"] != old["account"]:
-        changes["account_id"] = _account(conn, new["account"])["id"] if new["account"] else None
+        changes["account_id"] = wiring.accounts_ports(conn).accounts.account(new["account"])["id"] if new["account"] else None
     if new["name"] != name:
         changes["name"] = new["name"]
     update_row(conn, "profiles", row["id"], **changes)
@@ -565,7 +295,9 @@ def show(conn, now: str) -> dict:
     history = [{"at": r["created_at"], "actor": r["actor"], "entity": r["entity"], "name": r["name"],
                 "field": r["field"], "old": r["old_value"], "new": r["new_value"]}
                for r in conn.execute("SELECT * FROM settings_events ORDER BY id DESC LIMIT ?", (_HISTORY,))]
-    accounts = [{**_account_dict(conn, r), "usage": current(wiring.quota_ports(conn), r["name"], now)} for r in _accounts(conn)]
+    accounts = [{**wiring.accounts_ports(conn).accounts.account_dict(r),
+                 "usage": current(wiring.quota_ports(conn), r["name"], now)}
+                for r in wiring.accounts_ports(conn).accounts.all_accounts()]
     return {"settings": _settings(conn), "accounts": accounts, "profiles": _profiles(conn), "history": history,
             "harnesses": describe(), "subscriptions": subscriptions()}
 
@@ -625,7 +357,7 @@ def pick(conn, profile: str, now: str, threshold_usage: dict[str, float] | None 
         raise BoardError(f"profile {profile} is off")
     now = utc_stamp(now)
     if p["account"] is not None:
-        account = _account(conn, p["account"])
+        account = wiring.accounts_ports(conn).accounts.account(p["account"])
         if not account["enabled"]:
             raise BoardError(f"quota: account '{account['name']}' pinned by profile {profile} is turned off")
         if account["secret"] is None:
@@ -663,7 +395,7 @@ def pick_for(conn, role: str, level: str, now: str, threshold_usage: dict[str, f
         elif p["account"] is None:
             accounts, reason = subscriptions, "no subscription ready"
         else:
-            account = _account(conn, p["account"])
+            account = wiring.accounts_ports(conn).accounts.account(p["account"])
             reason = ("account off" if not account["enabled"] else "no secret" if account["secret"] is None
                       else f"resting until {account['resting_until']}" if _resting(account, now) else None)
             accounts = [] if reason else [account]

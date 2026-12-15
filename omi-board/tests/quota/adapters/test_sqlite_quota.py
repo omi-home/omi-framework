@@ -4,6 +4,10 @@ import unittest
 
 from helpers import make_root
 from omi_board import squad_config as sc
+from omi_board.accounts.use_cases.add_account import add_account as add_account_case
+from omi_board.entry.wiring import accounts_ports
+from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
+from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
 from omi_board.quota.adapters.sqlite_quota import SqliteQuota
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -17,11 +21,11 @@ class SqliteQuotaTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.conn = open_board(make_root(self._tmp.name))
         with transaction(self.conn):
-            sc.add_account(self.conn, "A", "subscription", "t", secret="tok-A-secret-0000")
-            sc.add_account(self.conn, "off", "subscription", "t", secret="tok-B-secret-0000")
-            sc.edit_account(self.conn, "A", "t", enabled=True)
+            add_account_case(accounts_ports(self.conn), "A", "subscription", "t", secret="tok-A-secret-0000")
+            add_account_case(accounts_ports(self.conn), "off", "subscription", "t", secret="tok-B-secret-0000")
+            edit_account_case(accounts_ports(self.conn), "A", "t", enabled=True)
         self.quota = SqliteQuota(self.conn)
-        self.id = sc._account(self.conn, "A")["id"]
+        self.id = accounts_ports(self.conn).accounts.account( "A")["id"]
 
     def tearDown(self):
         self.conn.close()

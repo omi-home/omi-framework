@@ -15,6 +15,9 @@ from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
 from omi_board import web
+from omi_board.accounts.adapters.model_catalog_http import ModelCatalogHttp
+from omi_board.accounts.use_cases.secret_of import secret_of as secret_of_case
+from omi_board.entry.wiring import accounts_ports
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, open_board as board_open, open_readonly
 from omi_board.shared.domain.errors import RootError
@@ -450,10 +453,9 @@ class SettingsApi(unittest.TestCase):
         account = next(a for a in data["accounts"] if a["name"] == "sub")
         self.assertTrue(account["has_secret"])
         self.assertEqual(account["secret_hint"][-4:], "2345")
-        from omi_board import squad_config
         conn = open_board(self.root)
         try:
-            self.assertEqual(squad_config.secret_of(conn, "sub"), "sk-abc12345")
+            self.assertEqual(secret_of_case(accounts_ports(conn), "sub"), "sk-abc12345")
             self.assertEqual(conn.execute("SELECT actor FROM settings_events LIMIT 1").fetchone()[0], "web")
         finally:
             conn.close()
@@ -606,15 +608,14 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual(status, 403)
         seen = []
 
-        def fake(account, secret):
+        def fake(self, account, secret):
             seen.append((account["kind"], secret))
             return ["claude-a", "claude-b"]
-        with mock.patch.object(web.provider_models, "fetch", side_effect=fake):
+        with mock.patch.object(ModelCatalogHttp, "fetch", fake):
             status, data = self.write("POST", "/api/settings/account/sub/fetch-models", {})
         self.assertEqual((status, data), (200, {"models": ["claude-a", "claude-b"]}))
         self.assertEqual(seen, [("subscription", "tok-0000")])
-        with mock.patch.object(web.provider_models, "fetch",
-                               side_effect=web.BoardError("could not fetch models: 401")):
+        with mock.patch.object(ModelCatalogHttp, "fetch", side_effect=web.BoardError("could not fetch models: 401")):
             status, data = self.write("POST", "/api/settings/account/sub/fetch-models", {})
         self.assertEqual((status, data), (400, {"error": "could not fetch models: 401"}))
         status, data = self.write("POST", "/api/settings/account/sub/fetch-models", {"add": ["x"]})

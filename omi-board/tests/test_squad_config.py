@@ -8,8 +8,15 @@ from pathlib import Path
 from helpers import make_root
 from omi_board import squad_config as sc
 from omi_board.runs.use_cases.record_run import start_run
-from omi_board.entry.wiring import items_ports, quota_ports, runs_ports
+from omi_board.entry.wiring import accounts_ports, items_ports, quota_ports, runs_ports
 from omi_board.quota.use_cases.record import record
+from omi_board.accounts.use_cases.add_account import add_account as add_account_case
+from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
+from omi_board.accounts.use_cases.move_account import move_account as move_account_case
+from omi_board.accounts.use_cases.remove_account import remove_account as remove_account_case
+from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
+from omi_board.accounts.use_cases.secret_of import secret_of as secret_of_case
+from omi_board.accounts.use_cases.set_models import set_models as set_models_case
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError, RootError
@@ -46,6 +53,9 @@ class SquadConfig(unittest.TestCase):
             ports = runs_ports(self.conn)
         elif fn is record:
             ports = quota_ports(self.conn)
+        elif fn in (add_account_case, edit_account_case, move_account_case, remove_account_case,
+                    rest_account_case, secret_of_case, set_models_case):
+            ports = accounts_ports(self.conn)
         else:
             ports = self.conn
         with transaction(self.conn):
@@ -54,7 +64,7 @@ class SquadConfig(unittest.TestCase):
     def sub(self, name, **kwargs):
         kwargs.setdefault("models", ["sonnet", "opus", "haiku"])
         self.turn_on_defaults()
-        return self.do(sc.add_account, name, "subscription", "t", secret=f"tok-{name}-0000", **kwargs)
+        return self.do(add_account_case, name, "subscription", "t", secret=f"tok-{name}-0000", **kwargs)
 
     def two_medium(self):
         self.sub("s")
@@ -62,25 +72,25 @@ class SquadConfig(unittest.TestCase):
 
     def test_second_subscription_without_models_is_added_off(self):
         # Catches: a second subscription refused because the unpinned profile's model is not on it yet.
-        self.do(sc.add_account, "a", "subscription", "t", secret="tok-a-0000", models=["claude-sonnet-5-5", "opus"])
-        self.do(sc.edit_account, "a", "t", enabled=True)
+        self.do(add_account_case, "a", "subscription", "t", secret="tok-a-0000", models=["claude-sonnet-5-5", "opus"])
+        self.do(edit_account_case, "a", "t", enabled=True)
         self.do(sc.edit_profile, "engineer", "t", model="claude-sonnet-5-5", enabled=True)
-        b = self.do(sc.add_account, "b", "subscription", "t", secret="tok-b-0000")
+        b = self.do(add_account_case, "b", "subscription", "t", secret="tok-b-0000")
         self.assertFalse(b["enabled"])
         with self.assertRaises(BoardError):
-            self.do(sc.edit_account, "b", "t", enabled=True)
-        self.assertFalse(sc._account_dict(self.conn, sc._account(self.conn, "b"))["enabled"])
-        self.do(sc.set_models, "b", "t", add=["claude-sonnet-5-5"])
-        self.assertTrue(self.do(sc.edit_account, "b", "t", enabled=True)["enabled"])
+            self.do(edit_account_case, "b", "t", enabled=True)
+        self.assertFalse(accounts_ports(self.conn).accounts.account_dict(accounts_ports(self.conn).accounts.account("b"))["enabled"])
+        self.do(set_models_case, "b", "t", add=["claude-sonnet-5-5"])
+        self.assertTrue(self.do(edit_account_case, "b", "t", enabled=True)["enabled"])
 
     def test_second_subscription_takes_the_unpinned_alias_model(self):
         # Catches: the wizard's second subscription refused because the default engineer runs 'sonnet', not a full id.
-        self.do(sc.add_account, "A", "subscription", "t", secret="tok-A-0000", models=["sonnet", "opus"])
-        self.do(sc.edit_account, "A", "t", enabled=True)
+        self.do(add_account_case, "A", "subscription", "t", secret="tok-A-0000", models=["sonnet", "opus"])
+        self.do(edit_account_case, "A", "t", enabled=True)
         self.do(sc.edit_profile, "engineer", "t", enabled=True)
-        self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-0000")
-        self.do(sc.set_models, "B", "t", add=["sonnet", "claude-sonnet-5-5"])
-        self.assertTrue(self.do(sc.edit_account, "B", "t", enabled=True)["enabled"])
+        self.do(add_account_case, "B", "subscription", "t", secret="tok-B-0000")
+        self.do(set_models_case, "B", "t", add=["sonnet", "claude-sonnet-5-5"])
+        self.assertTrue(self.do(edit_account_case, "B", "t", enabled=True)["enabled"])
 
     def test_pick_skips_profile_that_is_off(self):
         self.two_medium()
@@ -95,11 +105,11 @@ class SquadConfig(unittest.TestCase):
         self.conn.execute("DELETE FROM profiles WHERE role='quality-control-engineer'")
         sc._check_profiles(self.conn)
         self.do(sc.add_profile, "quality-control-engineer", "quality-control-engineer", "opus", "high", "t", level="high")
-        self.do(sc.add_account, "s", "subscription", "t", secret="tok-s-0000", models=["opus"])
+        self.do(add_account_case, "s", "subscription", "t", secret="tok-s-0000", models=["opus"])
         self.do(sc.edit_profile, "quality-control-engineer", "t", enabled=True)
         self.assertEqual(sc.pick_for(self.conn, "quality-control-engineer", "high", NOW)["profile"], "quality-control-engineer")
         with self.assertRaisesRegex(BoardError, "profile quality-control-engineer: model 'opus' is not in subscription 's2'"):
-            self.do(sc.add_account, "s2", "subscription", "t", secret="tok-s2-0000", models=["sonnet"])
+            self.do(add_account_case, "s2", "subscription", "t", secret="tok-s2-0000", models=["sonnet"])
 
     def test_invalid_profile_role_error_is_quoted(self):
         with self.assertRaisesRegex(BoardError, "role 'invalid' must be one of"):
@@ -108,13 +118,13 @@ class SquadConfig(unittest.TestCase):
     def test_off_profile_skips_model_check(self):
         self.do(sc.add_profile, "x", "engineer", "m9", "high", "t", level="medium")
         self.do(sc.edit_profile, "x", "t", enabled=False)
-        self.do(sc.add_account, "s", "subscription", "t", secret="tok-s-0000", models=["sonnet", "opus"])
+        self.do(add_account_case, "s", "subscription", "t", secret="tok-s-0000", models=["sonnet", "opus"])
         self.assertFalse(sc._profile(self.conn, "x")["enabled"])
 
     def test_turning_on_rechecks(self):
         self.do(sc.add_profile, "x", "engineer", "m9", "high", "t", level="medium")
         self.do(sc.edit_profile, "x", "t", enabled=False)
-        self.do(sc.add_account, "s", "subscription", "t", secret="tok-s-0000", models=["sonnet", "opus"])
+        self.do(add_account_case, "s", "subscription", "t", secret="tok-s-0000", models=["sonnet", "opus"])
         with self.assertRaisesRegex(BoardError, "model 'm9' is not in subscription 's'"):
             self.do(sc.edit_profile, "x", "t", enabled=True)
         self.assertFalse(sc._profile(self.conn, "x")["enabled"])
@@ -186,7 +196,7 @@ class SquadConfig(unittest.TestCase):
                           ("engineer-low", "sonnet", "low", "low", 1)])
 
     def test_show_fills_usage(self):
-        self.do(sc.add_account, "A", "subscription", "t", secret="tok-A-secret-0000", models=["sonnet"])
+        self.do(add_account_case, "A", "subscription", "t", secret="tok-A-secret-0000", models=["sonnet"])
         self.do(record, "A", RATE_LIMIT_EVENT, "squad", NOW)
         usage = sc.show(self.conn, NOW)["accounts"][0]["usage"]
         self.assertEqual(usage["five_hour"]["utilization"], 0.2)
@@ -194,7 +204,7 @@ class SquadConfig(unittest.TestCase):
 
     def test_show_has_harness_registry(self):
         self.sub("main")
-        self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="http://x/anthropic")
+        self.do(add_account_case, "ds", "api", "t", protocol="anthropic-messages", base_url="http://x/anthropic")
         shown = sc.show(self.conn, NOW)
         self.assertEqual(shown["harnesses"]["claudecode"]["accounts"], ["api:anthropic-messages", "claude-subscription"])
         by = {a["name"]: a for a in shown["accounts"]}
@@ -208,9 +218,9 @@ class SquadConfig(unittest.TestCase):
     def test_defaults_are_off_and_subscription_gets_no_model(self):
         self.assertTrue(all(not p["enabled"] for p in sc.show(self.conn, NOW)["profiles"]
                             if p["role"] != "quality-control-engineer"))
-        a = self.do(sc.add_account, "s", "subscription", "user")
+        a = self.do(add_account_case, "s", "subscription", "user")
         self.assertEqual(a["models"], [])
-        self.do(sc.add_account, "t", "subscription", "user", models=["claude-sonnet-5-5"])
+        self.do(add_account_case, "t", "subscription", "user", models=["claude-sonnet-5-5"])
         self.assertTrue(all(not p["enabled"] for p in sc.show(self.conn, NOW)["profiles"]
                             if p["role"] != "quality-control-engineer"))
 
@@ -260,8 +270,8 @@ class SquadConfig(unittest.TestCase):
             self.assertEqual(str(cm.exception), f"quota_refresh_minutes '{value}' must be a whole number 0..1440")
 
     def test_secret_never_in_show_or_history(self):
-        account = self.do(sc.add_account, "A", "subscription", "t", secret=SECRET, models=["sonnet", "opus", "haiku"])
-        self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")
+        account = self.do(add_account_case, "A", "subscription", "t", secret=SECRET, models=["sonnet", "opus", "haiku"])
+        self.do(edit_account_case, "A", "t", secret="sk-xyz98765")
         blob = json.dumps([account, sc.show(self.conn, NOW)])
         events = json.dumps([tuple(r) for r in self.conn.execute("SELECT * FROM settings_events")])
         for text in (blob, events):
@@ -272,13 +282,13 @@ class SquadConfig(unittest.TestCase):
         self.assertEqual(shown["priority"], 1)
         self.assertIn(("secret", None, "changed"),
                       [(h["field"], h["old"], h["new"]) for h in sc.show(self.conn, NOW)["history"]])
-        self.assertEqual(sc.secret_of(self.conn, "A"), "sk-xyz98765")
+        self.assertEqual(self.do(secret_of_case, "A"), "sk-xyz98765")
 
     def test_secret_change_and_clear_logged(self):
         # Catches: clearing or replacing a secret leaving no history row.
-        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET, models=["sonnet", "opus", "haiku"])
-        self.do(sc.edit_account, "A", "t", secret="sk-xyz98765")
-        self.do(sc.edit_account, "A", "t", secret=None)
+        self.do(add_account_case, "A", "subscription", "t", secret=SECRET, models=["sonnet", "opus", "haiku"])
+        self.do(edit_account_case, "A", "t", secret="sk-xyz98765")
+        self.do(edit_account_case, "A", "t", secret=None)
         rows = [tuple(r) for r in self.conn.execute(
             "SELECT old_value, new_value FROM settings_events WHERE field='secret' ORDER BY id")]
         self.assertEqual(rows, [(None, "changed"), ("changed", "changed"), ("changed", None)])
@@ -286,29 +296,29 @@ class SquadConfig(unittest.TestCase):
 
     def test_api_account_rules(self):
         with self.assertRaisesRegex(BoardError, "base_url"):
-            self.do(sc.add_account, "oa", "api", "t", protocol="openai-chat", secret=SECRET)
+            self.do(add_account_case, "oa", "api", "t", protocol="openai-chat", secret=SECRET)
         with self.assertRaisesRegex(BoardError, "protocol"):
-            self.do(sc.add_account, "np", "api", "t", base_url="https://x", secret=SECRET)
+            self.do(add_account_case, "np", "api", "t", base_url="https://x", secret=SECRET)
         with self.assertRaisesRegex(BoardError, "auth_header"):
-            self.do(sc.add_account, "ah", "api", "t", protocol="openai-chat", auth_header="x-api-key",
+            self.do(add_account_case, "ah", "api", "t", protocol="openai-chat", auth_header="x-api-key",
                     base_url="https://x")
         with self.assertRaisesRegex(BoardError, "priority"):
-            self.do(sc.add_account, "pr", "api", "t", protocol="google", base_url="https://x", priority=1)
+            self.do(add_account_case, "pr", "api", "t", protocol="google", base_url="https://x", priority=1)
         with self.assertRaisesRegex(BoardError, "subscription"):
-            self.do(sc.add_account, "sb", "subscription", "t", base_url="https://x")
-        anthropic = self.do(sc.add_account, "anth", "api", "t", protocol="anthropic-messages",
+            self.do(add_account_case, "sb", "subscription", "t", base_url="https://x")
+        anthropic = self.do(add_account_case, "anth", "api", "t", protocol="anthropic-messages",
                             auth_header="x-api-key", secret=SECRET)
         self.assertEqual((anthropic["base_url"], anthropic["priority"], anthropic["models"]), (None, None, []))
-        deepseek = self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages",
+        deepseek = self.do(add_account_case, "ds", "api", "t", protocol="anthropic-messages",
                            base_url="https://api.deepseek.com/anthropic")
         self.assertEqual(deepseek["auth_header"], "bearer")
 
     def test_profile_pin_rules(self):
-        self.do(sc.add_account, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
+        self.do(add_account_case, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
                 models=["gpt-x"])
         with self.assertRaisesRegex(BoardError, "openai-chat"):
             self.do(sc.add_profile, "p", "engineer", "gpt-x", "high", "t", account="oa")
-        self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d",
+        self.do(add_account_case, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d",
                 secret=SECRET, models=["deepseek-chat"])
         with self.assertRaisesRegex(BoardError, "opus"):
             self.do(sc.add_profile, "p", "engineer", "opus", "high", "t", account="ds")
@@ -318,7 +328,7 @@ class SquadConfig(unittest.TestCase):
                                          "reviewer", "reviewer-medium"])
 
     def _oa(self):
-        self.do(sc.add_account, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
+        self.do(add_account_case, "oa", "api", "t", protocol="openai-chat", base_url="https://x", secret=SECRET,
                 models=["m1"])
 
     def test_opencode_profile_needs_pin(self):
@@ -340,15 +350,15 @@ class SquadConfig(unittest.TestCase):
         with self.assertRaisesRegex(BoardError, "A"):
             self.do(sc.add_profile, "x", "engineer", "claude-opus-5-5", "high", "t")
         with self.assertRaisesRegex(BoardError, "engineer"):
-            self.do(sc.set_models, "A", "t", remove=["sonnet"])
+            self.do(set_models_case, "A", "t", remove=["sonnet"])
 
     def test_set_models_fast(self):
         self.sub("A")
         with self.assertRaisesRegex(BoardError, "x"):
-            self.do(sc.set_models, "A", "t", fast="x")
-        self.do(sc.set_models, "A", "t", add=["claude-haiku-4-5"], fast="claude-haiku-4-5")
+            self.do(set_models_case, "A", "t", fast="x")
+        self.do(set_models_case, "A", "t", add=["claude-haiku-4-5"], fast="claude-haiku-4-5")
         self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["fast_model"], "claude-haiku-4-5")
-        self.do(sc.set_models, "A", "t", remove=["claude-haiku-4-5"])
+        self.do(set_models_case, "A", "t", remove=["claude-haiku-4-5"])
         shown = sc.show(self.conn, NOW)["accounts"][0]
         self.assertEqual((shown["fast_model"], shown["models"]), (None, ["sonnet", "opus", "haiku"]))
 
@@ -356,9 +366,9 @@ class SquadConfig(unittest.TestCase):
         self.sub("A")
         self.do(sc.add_profile, "pinned", "engineer", "opus", "high", "t", account="A")
         with self.assertRaisesRegex(BoardError, "pinned"):
-            self.do(sc.remove_account, "A", "t")
+            self.do(remove_account_case, "A", "t")
         self.do(sc.edit_profile, "pinned", "t", account=None)
-        self.do(sc.remove_account, "A", "t")
+        self.do(remove_account_case, "A", "t")
         self.assertEqual(self.conn.execute("SELECT count(*) FROM account_models").fetchone()[0], 0)
 
     def test_required_names_free(self):
@@ -376,7 +386,7 @@ class SquadConfig(unittest.TestCase):
 
     def api(self, name, price_in=None, price_out=None, model="m"):
         prices = {k: v for k, v in (("input", price_in), ("output", price_out)) if v is not None}
-        return self.do(sc.add_account, name, "api", "t", protocol="anthropic-messages", base_url="https://x",
+        return self.do(add_account_case, name, "api", "t", protocol="anthropic-messages", base_url="https://x",
                        secret=SECRET, prices=prices, models=[model])
 
     def group(self, role="engineer", level="medium"):
@@ -427,7 +437,7 @@ class SquadConfig(unittest.TestCase):
         self.sub("A"); self.sub("off")
         self.do(sc.add_profile, "first", "engineer", "opus", "high", "t", account="off")
         self.do(sc.move_profile, "first", 1, "t")
-        self.do(sc.edit_account, "off", "t", enabled=False)
+        self.do(edit_account_case, "off", "t", enabled=False)
         picked = sc.pick_for(self.conn, "engineer", "medium", NOW)
         self.assertEqual((picked["profile"], picked["account"], picked["level"], picked["model"]),
                          ("engineer", "A", "medium", "sonnet"))
@@ -437,14 +447,14 @@ class SquadConfig(unittest.TestCase):
     def test_pick_for_none_is_quota(self):
         # Catches: no profile of the level running without a quota stop that says why for each profile.
         self.sub("A"); self.sub("off"); self.api("nosecret"); self.api("rest")
-        self.do(sc.edit_account, "nosecret", "t", secret=None)
+        self.do(edit_account_case, "nosecret", "t", secret=None)
         self.do(sc.add_profile, "p-off", "engineer", "opus", "low", "t", account="off", level="low")
         self.do(sc.add_profile, "p-nosecret", "engineer", "m", "low", "t", account="nosecret", level="low")
         self.do(sc.add_profile, "p-rest", "engineer", "m", "low", "t", account="rest", level="low")
         self.do(sc.add_profile, "p-sub", "engineer", "sonnet", "low", "t", level="low")
-        self.do(sc.edit_account, "off", "t", enabled=False)
-        self.do(sc.rest_account, "rest", LATER, "limit", "t")
-        self.do(sc.rest_account, "A", LATER, "limit", "t")
+        self.do(edit_account_case, "off", "t", enabled=False)
+        self.do(rest_account_case, "rest", LATER, "limit", "t")
+        self.do(rest_account_case, "A", LATER, "limit", "t")
         with self.assertRaises(BoardError) as caught:
             sc.pick_for(self.conn, "engineer", "low", NOW)
         self.assertEqual(str(caught.exception),
@@ -509,7 +519,7 @@ class SquadConfig(unittest.TestCase):
     def _sub_and_api(self):
         self.key = self.do(add_item, "OMI", "task", "t")
         self.sub("A")
-        self.do(sc.add_account, "API", "api", "t", protocol="anthropic-messages", auth_header="x-api-key", secret="sk-api-0000", models=["sonnet"])
+        self.do(add_account_case, "API", "api", "t", protocol="anthropic-messages", auth_header="x-api-key", secret="sk-api-0000", models=["sonnet"])
         self.do(sc.add_profile, "papi", "engineer", "sonnet", "medium", "t", account="API")
         self.do(sc.move_profile, "papi", 1, "t")   # the API profile first: only the mode can put A before it
 
@@ -569,29 +579,29 @@ class SquadConfig(unittest.TestCase):
         key = self.do(add_item, "OMI", "task", "t")
         for account in ("A", "A", "C"):
             self.do(start_run, key, account=account)
-        self.do(sc.edit_account, "A", "t", rename="B")
+        self.do(edit_account_case, "A", "t", rename="B")
         self.assertEqual([r[0] for r in self.conn.execute("SELECT account FROM agent_runs ORDER BY id")],
                          ["B", "B", "C"])
 
     def test_secret_cleaned_and_header_safe(self):
         # Catches: a BOM or CRLF from a Windows pipe stored in the secret, or a secret no HTTP header can carry.
-        self.do(sc.add_account, "A", "subscription", "t", secret="\ufefftok\r\n")
-        self.assertEqual(sc.secret_of(self.conn, "A"), "tok")
-        for write in (lambda: sc.add_account(self.conn, "B", "subscription", "t", secret="tok\u2028x"),
-                      lambda: sc.edit_account(self.conn, "A", "t", secret="tok\u2028x")):
+        self.do(add_account_case, "A", "subscription", "t", secret="\ufefftok\r\n")
+        self.assertEqual(self.do(secret_of_case, "A"), "tok")
+        for write in (lambda: add_account_case(accounts_ports(self.conn), "B", "subscription", "t", secret="tok\u2028x"),
+                      lambda: edit_account_case(accounts_ports(self.conn), "A", "t", secret="tok\u2028x")):
             with self.assertRaisesRegex(BoardError, "^secret has a character that cannot go in an HTTP header$"):
                 with transaction(self.conn):
                     write()
-        self.assertEqual(sc.secret_of(self.conn, "A"), "tok")
+        self.assertEqual(self.do(secret_of_case, "A"), "tok")
 
     def test_pinned_disabled_is_quota(self):
         # Catches: a turned-off pinned account stopping omi-squad as an error instead of a quota stop.
         self.sub("A")
         self.do(sc.add_profile, "pinned", "engineer", "opus", "high", "t", account="A")
-        self.do(sc.edit_account, "A", "t", enabled=False)
+        self.do(edit_account_case, "A", "t", enabled=False)
         with self.assertRaisesRegex(BoardError, "^quota: account 'A' pinned by profile pinned is turned off$"):
             sc.pick(self.conn, "pinned", NOW)
-        self.do(sc.edit_account, "A", "t", enabled=True, secret=None)
+        self.do(edit_account_case, "A", "t", enabled=True, secret=None)
         with self.assertRaisesRegex(BoardError, "^account 'A' pinned by profile pinned has no secret$"):
             sc.pick(self.conn, "pinned", NOW)
 
@@ -599,39 +609,39 @@ class SquadConfig(unittest.TestCase):
         for name in ("A", "B", "C"):
             self.sub(name)
         with self.assertRaisesRegex(BoardError, "priority"):   # isdigit() but not int(): no ValueError
-            self.do(sc.move_account, "C", "²", "t")
-        self.do(sc.move_account, "C", 1, "t")
+            self.do(move_account_case, "C", "²", "t")
+        self.do(move_account_case, "C", 1, "t")
         self.assertEqual([(a["name"], a["priority"]) for a in sc.show(self.conn, NOW)["accounts"]],
                          [("C", 1), ("A", 2), ("B", 3)])
 
     def test_pick_order_and_resting(self):
         self.sub("A"); self.sub("B")
         self.assertEqual(sc.pick(self.conn, "engineer", NOW)["account"], "A")
-        self.do(sc.rest_account, "A", LATER, "limit", "t")
+        self.do(rest_account_case, "A", LATER, "limit", "t")
         self.assertEqual(sc.pick(self.conn, "engineer", NOW)["account"], "B")
-        self.do(sc.rest_account, "A", PAST, "limit", "t")
+        self.do(rest_account_case, "A", PAST, "limit", "t")
         picked = sc.pick(self.conn, "engineer", NOW)
         self.assertEqual(picked["account"], "A")
         self.assertEqual({k: picked[k] for k in ("profile", "role", "harness", "model", "effort", "kind")},
                          {"profile": "engineer", "role": "engineer", "harness": "claudecode", "model": "sonnet",
                           "effort": "medium", "kind": "subscription"})
-        self.do(sc.rest_account, "A", LATEST, "limit", "t")
-        self.do(sc.rest_account, "B", LATER, "limit", "t")
+        self.do(rest_account_case, "A", LATEST, "limit", "t")
+        self.do(rest_account_case, "B", LATER, "limit", "t")
         with self.assertRaisesRegex(BoardError, f"quota: every subscription resting until {LATER_STORED}"):
             sc.pick(self.conn, "engineer", NOW)
 
     def test_rest_until_normalised(self):
         # Catches: "+00:00" or fractional-second times compared as text against a "Z" now giving the wrong order.
         self.sub("A"); self.sub("B")
-        self.do(sc.rest_account, "A", "2026-12-07T14:00:00+02:00", "limit", "t")   # 12:00 UTC
+        self.do(rest_account_case, "A", "2026-12-07T14:00:00+02:00", "limit", "t")   # 12:00 UTC
         self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["resting_until"], LATER_STORED)
-        self.do(sc.rest_account, "A", "2026-12-07T10:00:00.500Z", "limit", "t")
+        self.do(rest_account_case, "A", "2026-12-07T10:00:00.500Z", "limit", "t")
         self.assertEqual(sc.pick(self.conn, "engineer", "2026-12-07T10:00:00Z")["account"], "B")   # still resting
         self.assertEqual(sc.pick(self.conn, "engineer", "2026-12-07T10:00:00.600+00:00")["account"], "A")
         for bad in ("2026-12-07T12:00:00", "tomorrow"):
             with self.assertRaisesRegex(BoardError, "time"):
-                self.do(sc.rest_account, "A", bad, "limit", "t")
-        self.do(sc.rest_account, "A", None, None, "t")   # clears
+                self.do(rest_account_case, "A", bad, "limit", "t")
+        self.do(rest_account_case, "A", None, None, "t")   # clears
         self.assertIsNone(sc.show(self.conn, NOW)["accounts"][0]["resting_until"])
 
     def test_pick_threshold(self):
@@ -647,9 +657,9 @@ class SquadConfig(unittest.TestCase):
             sc.pick(self.conn, "engineer", NOW)
 
     def test_pinned_api_only_by_its_profile(self):
-        self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d",
+        self.do(add_account_case, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d",
                 secret=SECRET, models=["deepseek-chat"], )
-        self.do(sc.set_models, "ds", "t", fast="deepseek-chat")
+        self.do(set_models_case, "ds", "t", fast="deepseek-chat")
         self.do(sc.add_profile, "cheap", "engineer", "deepseek-chat", "high", "t", account="ds")
         self.turn_on_defaults()
         with self.assertRaisesRegex(BoardError, "^quota:"):
@@ -657,7 +667,7 @@ class SquadConfig(unittest.TestCase):
         picked = sc.pick(self.conn, "cheap", NOW)
         self.assertEqual((picked["account"], picked["protocol"], picked["auth_header"], picked["base_url"],
                           picked["fast_model"]), ("ds", "anthropic-messages", "bearer", "https://d", "deepseek-chat"))
-        self.do(sc.rest_account, "ds", LATER, "limit", "t")
+        self.do(rest_account_case, "ds", LATER, "limit", "t")
         with self.assertRaisesRegex(BoardError, f"quota: ds resting until {LATER_STORED}"):
             sc.pick(self.conn, "cheap", NOW)
 

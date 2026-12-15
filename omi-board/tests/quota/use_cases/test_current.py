@@ -5,7 +5,10 @@ from pathlib import Path
 
 from helpers import make_root
 from omi_board import squad_config as sc
-from omi_board.entry.wiring import items_ports, quota_ports, runs_ports
+from omi_board.accounts.use_cases.add_account import add_account as add_account_case
+from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
+from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
+from omi_board.entry.wiring import accounts_ports, items_ports, quota_ports, runs_ports
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.quota.adapters.sqlite_quota import SqliteQuota
 from omi_board.quota.use_cases.current import current
@@ -24,15 +27,15 @@ class Current(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(self._tmp.name)
         self.conn = open_board(self.root)
-        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET, models=["sonnet"])
-        self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-secret-0000", models=["sonnet"])
+        self.do(add_account_case, "A", "subscription", "t", secret=SECRET, models=["sonnet"])
+        self.do(add_account_case, "B", "subscription", "t", secret="tok-B-secret-0000", models=["sonnet"])
 
     def tearDown(self):
         self.conn.close()
         self._tmp.cleanup()
 
     def do(self, fn, *args, **kwargs):
-        ports = runs_ports(self.conn) if fn is add_run else quota_ports(self.conn) if fn is record else self.conn
+        ports = runs_ports(self.conn) if fn is add_run else quota_ports(self.conn) if fn is record else accounts_ports(self.conn) if fn in (add_account_case, edit_account_case, rest_account_case) else self.conn
         with transaction(self.conn):
             return fn(ports, *args, **kwargs)
 
@@ -48,7 +51,7 @@ class Current(unittest.TestCase):
     def test_current_source_is_newest_sample(self):
         # Catches: the source taken from the live window's sample, so a read newer than the run still says "run".
         self.do(record, "A", EVENT, "squad", NOW)
-        account_id = sc._account(self.conn, "A")["id"]
+        account_id = accounts_ports(self.conn).accounts.account( "A")["id"]
         self.do(lambda conn, *args: SqliteQuota(conn).store_samples(*args), account_id,
                 [{"window": "five_hour", "utilization": 0.5, "resets_at": None, "status": "allowed"}],
                 "2026-12-07T10:05:00.000Z", "read")

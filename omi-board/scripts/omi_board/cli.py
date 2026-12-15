@@ -23,6 +23,8 @@ from .findings.use_cases.lifecycle import dismiss, plan, release, resolve
 from .findings.use_cases.list_findings import list_findings, show
 from .findings.use_cases.match import match
 from . import squad_config as sc
+from .accounts.domain.account_rules import KINDS, clean_secret
+from .accounts.use_cases import add_account as add_account_case, edit_account as edit_account_case, fetch_models, move_account as move_account_case, remove_account as remove_account_case, rest_account as rest_account_case, secret_of as secret_of_case, set_models as set_models_case
 from .coordination.use_cases import locks as locks_case, queue as queue_case
 from .entry import wiring
 from .milestones.use_cases import add_milestone as add_milestone_case, close_milestone as close_milestone_case, list_milestones as list_milestones_case
@@ -451,7 +453,7 @@ def _stdin_secret(value):
         return None
     if value != "-":
         raise BoardError("--secret takes only '-' (read from stdin): a secret on the command line leaks")
-    secret = sc.clean_secret(sys.stdin.read())
+    secret = clean_secret(sys.stdin.read())
     if secret is None:
         raise BoardError("--secret -: stdin was empty")
     return secret
@@ -498,7 +500,7 @@ _OFF_HINT = ("{name} is off until it has models and is enabled: "
 
 
 def _cmd_sc_account_add(args, conn, root):
-    data, text = _account_out(sc.add_account(conn, args.name, args.kind, args.actor, protocol=args.protocol,
+    data, text = _account_out(add_account_case.add_account(wiring.accounts_ports(conn), args.name, args.kind, args.actor, protocol=args.protocol,
                                              auth_header=args.auth_header, base_url=args.base_url,
                                              secret=_stdin_secret(args.secret), prices=_prices(args)))
     if args.kind == "subscription":
@@ -515,16 +517,16 @@ def _cmd_sc_account_edit(args, conn, root):
         fields["enabled"] = args.enabled
     if prices := _prices(args):
         fields["prices"] = prices
-    return _account_out(sc.edit_account(conn, args.name, args.actor, **fields))
+    return _account_out(edit_account_case.edit_account(wiring.accounts_ports(conn), args.name, args.actor, **fields))
 
 
 def _cmd_sc_account_remove(args, conn, root):
-    sc.remove_account(conn, args.name, args.actor)
+    remove_account_case.remove_account(wiring.accounts_ports(conn), args.name, args.actor)
     return {"name": args.name, "removed": True}, f"{args.name}: removed"
 
 
 def _cmd_sc_account_move(args, conn, root):
-    sc.move_account(conn, args.name, args.priority, args.actor)
+    move_account_case.move_account(wiring.accounts_ports(conn), args.name, args.priority, args.actor)
     return _cmd_sc_account_list(args, conn, root)
 
 
@@ -534,12 +536,12 @@ def _cmd_sc_account_list(args, conn, root):
 
 
 def _cmd_sc_account_secret(args, conn, root):
-    secret = sc.secret_of(conn, args.name)
+    secret = secret_of_case.secret_of(wiring.accounts_ports(conn), args.name)
     return {"secret": secret}, secret
 
 
 def _cmd_sc_account_rest(args, conn, root):
-    sc.rest_account(conn, args.name, _nullable(args.until), _nullable(args.error), args.actor)
+    rest_account_case.rest_account(wiring.accounts_ports(conn), args.name, _nullable(args.until), _nullable(args.error), args.actor)
     a = next(a for a in sc.show(conn, _now())["accounts"] if a["name"] == args.name)
     return a, _account_line(a)
 
@@ -570,11 +572,10 @@ def _cmd_sc_account_models(args, conn, root):
     if args.fetch:
         if args.add or args.remove or args.fast is not None or args.no_fast:
             raise BoardError("--fetch only lists the provider's models: save them with --add in a second call")
-        from . import provider_models
-        names = provider_models.for_account(conn, args.name)
+        names = fetch_models.for_account(wiring.accounts_ports(conn), args.name)
         return {"models": names}, "\n".join(names) or "(no models)"
-    fast = sc.KEEP if args.fast is None and not args.no_fast else args.fast
-    return _account_out(sc.set_models(conn, args.name, args.actor, add=args.add, remove=args.remove, fast=fast))
+    fast = set_models_case.KEEP if args.fast is None and not args.no_fast else args.fast
+    return _account_out(set_models_case.set_models(wiring.accounts_ports(conn), args.name, args.actor, add=args.add, remove=args.remove, fast=fast))
 
 
 def _cmd_sc_profile_add(args, conn, root):
@@ -664,7 +665,7 @@ def _cmd_sc_import_setting(args, conn, root):
                            **fields)
     # The account gets only the models the file's profiles use.
     models = list(dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()))
-    account = sc.add_account(conn, "default", "subscription", args.actor,
+    account = add_account_case.add_account(wiring.accounts_ports(conn), "default", "subscription", args.actor,
                              secret=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), models=models)
     rest = {k: v for k, v in setting.items() if k != "squad"}
     try:
@@ -837,7 +838,7 @@ def build_parser() -> argparse.ArgumentParser:
     def account_fields(ap, edit):
         ap.add_argument("name")
         if not edit:
-            ap.add_argument("--kind", required=True, choices=sc.KINDS)
+            ap.add_argument("--kind", required=True, choices=KINDS)
         ap.add_argument("--protocol"); ap.add_argument("--auth-header"); ap.add_argument("--base-url")
         ap.add_argument("--secret", help="only '-': read the secret from stdin")
         for price in ("input", "output", "cache-read", "cache-write"):

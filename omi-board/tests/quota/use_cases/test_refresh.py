@@ -8,7 +8,10 @@ from pathlib import Path
 from fake_http import MESSAGES_HEADERS, FakeHttp, _http_error, _Response
 from helpers import make_root
 from omi_board import squad_config as sc
-from omi_board.entry.wiring import quota_ports
+from omi_board.accounts.use_cases.add_account import add_account as add_account_case
+from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
+from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
+from omi_board.entry.wiring import accounts_ports, quota_ports
 from omi_board.quota.adapters.claude_subscription_api import MESSAGES_URL, USAGE_URL
 from omi_board.quota.use_cases.current import current
 from omi_board.quota.use_cases.record import record
@@ -28,15 +31,15 @@ class Refresh(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(self._tmp.name)
         self.conn = open_board(self.root)
-        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET, models=["sonnet"])
-        self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-secret-0000", models=["sonnet"])
+        self.do(add_account_case, "A", "subscription", "t", secret=SECRET, models=["sonnet"])
+        self.do(add_account_case, "B", "subscription", "t", secret="tok-B-secret-0000", models=["sonnet"])
 
     def tearDown(self):
         self.conn.close()
         self._tmp.cleanup()
 
     def do(self, fn, *args, **kwargs):
-        ports = quota_ports(self.conn) if fn is record else self.conn
+        ports = quota_ports(self.conn) if fn is record else accounts_ports(self.conn) if fn in (add_account_case, edit_account_case, rest_account_case) else self.conn
         with transaction(self.conn):
             return fn(ports, *args, **kwargs)
 
@@ -95,7 +98,7 @@ class Refresh(unittest.TestCase):
         with self.assertRaisesRegex(BoardError, "offline") as caught:
             refresh(quota_ports(self.conn, opener=http), "A", "t", NOW)
         self.assertNotIn(SECRET, str(caught.exception))
-        self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d", secret="k")
+        self.do(add_account_case, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d", secret="k")
         with self.assertRaisesRegex(BoardError, "account 'ds' has no quota read"):
             refresh(quota_ports(self.conn, opener=http), "ds", "t", NOW)
 
@@ -127,7 +130,7 @@ class Refresh(unittest.TestCase):
 
     def test_refresh_failure_keeps_rest_reason(self):
         # Catches: a failed ⟳ on a resting account overwriting why it rests (the usage limit) with the read's error.
-        self.do(sc.rest_account, "A", "2026-12-07T12:00:00Z", "usage limit: five_hour rejected", "t")
+        self.do(rest_account_case, "A", "2026-12-07T12:00:00Z", "usage limit: five_hour rejected", "t")
         http = FakeHttp(usage=lambda: _http_error(USAGE_URL, 401, {}),
                         messages=lambda: _http_error(MESSAGES_URL, 401, {}))
         with self.assertRaisesRegex(BoardError, "HTTP 401"):

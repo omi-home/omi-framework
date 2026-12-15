@@ -21,7 +21,8 @@ from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import provider_models, squad_config
+from . import squad_config
+from .accounts.use_cases import add_account as add_account_case, edit_account as edit_account_case, fetch_models, move_account as move_account_case, remove_account as remove_account_case, set_models as set_models_case
 from .documents.use_cases.diff import diff as diff_doc
 from .documents.use_cases.show_docs import get_doc, version_content
 from .entry import wiring
@@ -49,7 +50,7 @@ def _is_str_list(value) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
-# JSON type of every body field, checked before squad_config sees it: "false" or "x" (a list of chars) never slips in.
+# JSON type of every body field, checked before the use case sees it: "false" or "x" (a list of chars) never slips in.
 _TYPES = {
     **dict.fromkeys(("kind", "role", "model", "effort", "level"), ("a string", lambda v: isinstance(v, str))),
     **dict.fromkeys(("protocol", "auth_header", "base_url", "secret", "account", "harness", "fast"),
@@ -90,8 +91,8 @@ _PROFILE_EDIT = {"role", "harness", "model", "effort", "account", "rename", "lev
 
 def _models(conn, body, name):
     body = _fields(body, {"add", "remove", "fast"})
-    squad_config.set_models(conn, name, ACTOR, add=body.get("add") or (), remove=body.get("remove") or (),
-                            fast=body.get("fast", squad_config.KEEP))
+    set_models_case.set_models(wiring.accounts_ports(conn), name, ACTOR, add=body.get("add") or (), remove=body.get("remove") or (),
+                            fast=body.get("fast", set_models_case.KEEP))
 
 
 def _refresh(conn, body, name):
@@ -103,7 +104,7 @@ def _refresh(conn, body, name):
 def _fetch_models(conn, body, name):
     """Runs outside the request transaction (see _write) and answers the names instead of the show: nothing is saved."""
     _fields(body, set())
-    return {"models": provider_models.for_account(conn, name)}
+    return {"models": fetch_models.for_account(wiring.accounts_ports(conn), name)}
 
 
 # (method, path regex, handler(conn, body, *groups)).
@@ -111,14 +112,14 @@ _ROUTES = [
     ("PUT", r"/api/settings/setting/([^/]+)",
      lambda conn, body, key: squad_config.set_setting(conn, key, _fields(body, set(), ("value",))["value"], ACTOR)),
     ("POST", r"/api/settings/account",
-     lambda conn, body: squad_config.add_account(conn, actor=ACTOR, **_fields(body, _ACCOUNT_ADD, ("name", "kind")))),
+     lambda conn, body: add_account_case.add_account(wiring.accounts_ports(conn), actor=ACTOR, **_fields(body, _ACCOUNT_ADD, ("name", "kind")))),
     ("PUT", r"/api/settings/account/([^/]+)",
-     lambda conn, body, name: squad_config.edit_account(conn, name, ACTOR, **_fields(body, _ACCOUNT_EDIT))),
+     lambda conn, body, name: edit_account_case.edit_account(wiring.accounts_ports(conn), name, ACTOR, **_fields(body, _ACCOUNT_EDIT))),
     ("DELETE", r"/api/settings/account/([^/]+)",
-     lambda conn, body, name: squad_config.remove_account(conn, name, ACTOR)),
+     lambda conn, body, name: remove_account_case.remove_account(wiring.accounts_ports(conn), name, ACTOR)),
     ("PUT", r"/api/settings/account/([^/]+)/priority",
-     lambda conn, body, name: squad_config.move_account(
-         conn, name, _fields(body, set(), ("priority",))["priority"], ACTOR)),
+     lambda conn, body, name: move_account_case.move_account(
+         wiring.accounts_ports(conn), name, _fields(body, set(), ("priority",))["priority"], ACTOR)),
     ("PUT", r"/api/settings/account/([^/]+)/models", _models),
     ("POST", r"/api/settings/profile",
      lambda conn, body: squad_config.add_profile(

@@ -15,7 +15,9 @@ class CliImports(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-300:])
         loaded = set(r.stdout.split())
-        for mod in ("urllib.request", "http.client", "omi_board.web", "omi_board.provider_models"):
+        # The catalog adapter module itself is fine (it defers urllib.request to a fetch);
+        # what must stay out is the network stack and the web server.
+        for mod in ("urllib.request", "http.client", "omi_board.web"):
             self.assertNotIn(mod, loaded)
 
 

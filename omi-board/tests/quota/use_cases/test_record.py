@@ -6,7 +6,10 @@ from pathlib import Path
 
 from helpers import make_root
 from omi_board import squad_config as sc
-from omi_board.entry.wiring import quota_ports
+from omi_board.accounts.use_cases.add_account import add_account as add_account_case
+from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
+from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
+from omi_board.entry.wiring import accounts_ports, quota_ports
 from omi_board.quota.use_cases.record import record
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -32,15 +35,15 @@ class Record(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(self._tmp.name)
         self.conn = open_board(self.root)
-        self.do(sc.add_account, "A", "subscription", "t", secret=SECRET, models=["sonnet"])
-        self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-secret-0000", models=["sonnet"])
+        self.do(add_account_case, "A", "subscription", "t", secret=SECRET, models=["sonnet"])
+        self.do(add_account_case, "B", "subscription", "t", secret="tok-B-secret-0000", models=["sonnet"])
 
     def tearDown(self):
         self.conn.close()
         self._tmp.cleanup()
 
     def do(self, fn, *args, **kwargs):
-        ports = quota_ports(self.conn) if fn is record else self.conn
+        ports = quota_ports(self.conn) if fn is record else accounts_ports(self.conn) if fn in (add_account_case, edit_account_case, rest_account_case) else self.conn
         with transaction(self.conn):
             return fn(ports, *args, **kwargs)
 
@@ -84,11 +87,11 @@ class Record(unittest.TestCase):
 
     def test_record_never_shortens_a_rest(self):
         # Catches: a run's 5h limit overwriting an operator's longer rest.
-        self.do(sc.rest_account, "A", "2026-12-08T10:00:00Z", "operator", "web")
+        self.do(rest_account_case, "A", "2026-12-08T10:00:00Z", "operator", "web")
         self.do(record, "A", event("rejected", five=1.0), "squad", NOW)
         account = sc.show(self.conn, NOW)["accounts"][0]
         self.assertEqual((account["resting_until"], account["last_error"]), ("2026-12-08T10:00:00.000Z", "operator"))
-        self.do(sc.rest_account, "B", "2026-12-07T09:00:00Z", "old", "web")   # already past: replaced
+        self.do(rest_account_case, "B", "2026-12-07T09:00:00Z", "old", "web")   # already past: replaced
         self.do(record, "B", event("rejected", five=1.0), "squad", NOW)
         self.assertEqual(sc.show(self.conn, NOW)["accounts"][1]["resting_until"], FIVE_RESET)
 

@@ -6,6 +6,10 @@ import unittest
 from fake_http import MESSAGES_HEADERS, FakeHttp, _http_error, _Response
 from helpers import make_root
 from omi_board import squad_config as sc
+from omi_board.accounts.use_cases.add_account import add_account as add_account_case
+from omi_board.entry.wiring import accounts_ports
+from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
+from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
 from omi_board.quota.adapters.claude_subscription_api import MESSAGES_URL, USAGE_URL, ClaudeSubscriptionApi
 from omi_board.quota.adapters.sqlite_quota import SqliteQuota
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
@@ -20,7 +24,7 @@ class ClaudeSubscriptionApiTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.conn = open_board(make_root(self._tmp.name))
         with transaction(self.conn):
-            sc.add_account(self.conn, "A", "subscription", "t", secret=SECRET)
+            add_account_case(accounts_ports(self.conn), "A", "subscription", "t", secret=SECRET)
 
     def tearDown(self):
         self.conn.close()
