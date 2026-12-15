@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from omi_squad.agents.ports import Ports
+from omi_squad.pipeline.ports import Ports as PipelinePorts
 from omi_squad.plan.ports import Ports as PlanPorts
 from omi_squad.shared.adapters.git import Git as RealGit
 from omi_squad.shared.adapters.harness import registry as harness_registry
@@ -298,3 +299,31 @@ def plan_fake_ports(board=None, git=None, repos=None, state=None, containers=Non
     return PlanPorts(board=board or PlanFakeBoard(), git=git or RealGit(),
                      repos=repos or PlanFakeRepos(), state=state or FakeState(),
                      containers=containers or PlanFakeDaemon())
+
+
+class FakeMergeLock:
+    """Named locks in memory: `held` names are taken by another process."""
+
+    def __init__(self, held=()):
+        self.held = set(held)
+        self.calls = []
+
+    def lock(self, name="merge"):
+        self.calls.append(("lock", name))
+        if name in self.held:
+            return None, False
+        self.held.add(name)
+        return name, True
+
+    def unlock(self, handle):
+        self.calls.append(("unlock", handle))
+        self.held.discard(handle)
+
+
+def pipeline_fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=None,
+                        merge_lock=None) -> PipelinePorts:
+    """A pipeline Ports bundle of fakes; ports a test does not reach are None, so a call to one fails loudly."""
+    return PipelinePorts(board=board or FakeBoard(), containers=containers or FakeContainers(),
+                         jobs=jobs or FakeJobs(), state=state or FakeState(), agents=None, repos=None,
+                         release_suite=None, git=None, plan=None, harnesses=harnesses or FakeHarnesses(),
+                         images=None, files=None, merge_lock=merge_lock or FakeMergeLock(), flow=None)

@@ -15,6 +15,8 @@ from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root
 from omi_squad import pipeline_flow
+from omi_squad.pipeline.domain.stops import Stop
+from omi_squad.pipeline.use_cases import merge
 from omi_squad.plan.use_cases.init import init as plan_init
 from omi_squad.entry import wiring
 from omi_squad.shared.adapters import settings_file
@@ -22,6 +24,7 @@ from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters.docker import images as docker_images
 from omi_squad.shared.adapters.docker.containers import DockerContainers
+from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.domain.errors import InfraError
 
 REAL_STOP_ALL = DockerContainers.stop_all   # the real one runs on the fake host
@@ -337,7 +340,8 @@ class FakeSquad:
 
 
 class PipelineBase(unittest.TestCase):
-    """A FakeSquad per test, with the merge poll shortened; shared by the pipeline test files."""
+    """A FakeSquad per test, with the merge poll shortened; shared by the pipeline test files, with the
+    scenario setups they share."""
     plan = "plan-two-tasks.md"
     squad = None
 
@@ -345,7 +349,7 @@ class PipelineBase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.fake = FakeSquad(Path(self._tmp.name), plan=self.plan, squad=self.squad).__enter__()
         self.board, self.sq = self.fake.board, self.fake.sq
-        self._poll = mock.patch.object(pipeline_flow, "POLL_SECONDS", 0.05)
+        self._poll = mock.patch.object(merge, "POLL_SECONDS", 0.05)
         self._poll.start()
 
     def tearDown(self):
@@ -364,3 +368,48 @@ class PipelineBase(unittest.TestCase):
         with mock.patch.object(pipeline_flow, "gate", broken):
             self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, [key])), [(key, "infra")])
         self.assertEqual(self.board.show(key)["stage"], "waiting")
+
+    def _queued_at_merging(self, key="OMI-2"):
+        """A published branch on the hub and a queue row left at merging, as a killed drainer left it."""
+        runs_dir = self.fake.runs(key)
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        (runs_dir / "summary.md").write_text(f"# {key} summary\n", encoding="utf-8")
+        self.board.move_stage(key, "merging")
+        self.board.queue("add", key)
+        popped = self.board.queue("next")
+        assert popped == {"key": key}, popped
+        assert self.board.queue("list") == [{"position": 1, "key": key, "state": "merging"}]
+        return runs_dir
+
+    def _findings_stop(self):
+        """OMI-3 stopped at review findings: it waits for main."""
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
+        self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "findings")])
+
+    def _conflicting_merge_one(self):
+        """merge_one that stops every key at a rebase conflict, as the real one does (stage merging, queue done)."""
+        def merge_one(p, sq, key):
+            p.board.move_stage(key, "merging")
+            p.board.queue("done", key)
+            merge._set_result(p, key, "conflict", "rebase conflicts")
+            return Stop(key, "conflict", "rebase conflicts")
+        return merge_one
+
+    def _parked_a_and_b(self):
+        """OMI-2 (A) parked at the gate with a started run to resume; OMI-3 (B) parked at `waiting`, gated:
+        its branch on the hub and gated_sha set, as a findings stop left it. B is built by hand, like
+        `_queued_at_merging`: A and B share shared.go, so B cannot dispatch after A."""
+        self._infra_at_gate("OMI-2")
+        self.fake.runs("OMI-3").mkdir(parents=True, exist_ok=True)
+        agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        agent("ignored", ["/runs/OMI-3/task.md", "/opt/omi/engineer"], self.fake.host)
+        git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
+            "HEAD:refs/heads/task/OMI-3")
+        state = RunState(self.sq).load("OMI-3")
+        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
+        state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
+        state["last_stop"] = "findings"
+        RunState(self.sq).save("OMI-3", state)
+        self.board.move_stage("OMI-3", "waiting")
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("still blocked\n", encoding="utf-8")

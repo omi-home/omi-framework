@@ -17,6 +17,7 @@ from .agents.use_cases.collect import collect as agents_collect
 from .entry import wiring
 from .pipeline.domain.stops import needs_main, stage_before_wait, waits_for_main
 from .pipeline.use_cases.gate import gate
+from .pipeline.use_cases.merge import merge_queued
 from .plan.use_cases.init import init as plan_init
 from .plan.use_cases.next_tasks import next_tasks as plan_next_tasks
 from .plan.use_cases.sync import sync as plan_sync
@@ -285,7 +286,8 @@ def _cmd_gate(args, root):
 
 
 def _cmd_merge(args, root):
-    return _stops_out(pipeline_flow.merge_queued(settings_file.load(root), BoardClient(root)))
+    sq = settings_file.load(root)
+    return _stops_out(merge_queued(wiring.pipeline_ports(sq, BoardClient(root)), sq))
 
 
 # ---- parser -----------------------------------------------------------------------------------------------

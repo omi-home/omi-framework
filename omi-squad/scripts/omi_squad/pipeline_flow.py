@@ -1,278 +1,30 @@
 """The run/fix pipeline: dispatch -> gate -> review (medium or high risk) -> merge queue, with fix rounds, until a stop point.
 
 A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts go back to the engineer without
-waking main, until max_attempts. Whichever process pops an item from the merge queue merges it and leaves the
-result in the item's state.json (`merge_result`) for the process that owns the item.
+waking main, until max_attempts. The merge queue itself is `pipeline/use_cases/merge.py`.
 """
-import os
 import re
-import shutil
 import threading
-import time
 
-from .shared.adapters.harness import registry
 from .plan.use_cases.sync import sync as plan_sync
 from .agents.domain.report import Outcome, parse_report
 from .agents.use_cases import dispatch as dispatch_use
 from .agents.use_cases.dispatch import resume as agents_resume
-from .agents.use_cases.slots import claim as slots_claim, release as slots_release, release_held as slots_release_held
 from .entry import wiring
-from .pipeline.domain.findings import KEEP, _numbered
+from .pipeline.domain.findings import _numbered
 from .pipeline.domain.stops import ACTIVE, WAIT_FOR_MAIN, Stop, waits_for_main
-from .pipeline.use_cases.gate import _stop_gate, gate
+from .pipeline.use_cases import merge as merge_use
+from .pipeline.use_cases.gate import gate
 from .pipeline.use_cases.review import _write, review
 from .pipeline.use_cases.review_plan import review_plan
 from .shared.adapters.docker import images as docker_images
-from .shared.adapters.docker import volumes as docker_volumes
 from .shared.adapters.docker.containers import DockerContainers
 from .shared.adapters.board_client import BoardClient
-from .shared.adapters.git import Git
 from .shared.domain.errors import InfraError, SquadError
 from .shared.domain.squad import Squad
-from .shared.adapters.container_jobs import ContainerJobs
 from .shared.adapters.run_state import RunState
 from .shared.domain.kinds import TASK_KINDS
-from .shared.domain.paths import hub_path, runs_dir
-
-POLL_SECONDS = 10
-
-
-# ---- merge --------------------------------------------------------------------------------------------------
-
-def _set_result(sq: Squad, key: str, kind: str, detail: str, before_sha: str | None = None,
-                sync: Stop | None = None) -> None:
-    state = RunState(sq).load(key)
-    state["merge_result"] = {"kind": kind, "detail": detail,
-                             **({"before_sha": before_sha} if before_sha else {}),
-                             **({"sync": {"key": sync.key, "kind": sync.kind, "detail": sync.detail}}
-                                if sync else {})}
-    RunState(sq).save(key, state)
-
-
-def _cleanup(sq: Squad, board: BoardClient, key: str, note: str = "after the merge") -> None:
-    """After a merge, or for a task closed by hand at `done`: sessions' transcripts, the task's containers
-    and work volume, the run's temporary files. A cleanup failure is logged in summary.md, never raised:
-    the merge (or the finished run that called `_finish`) must not turn into a stop for it."""
-    try:
-        state = RunState(sq).load(key)
-        for role, home in (("engineer", "eng"), ("reviewer", "rev")):
-            if state[f"{role}_session"]:   # the session's harness keeps its transcript
-                h = registry.adapter(state[f"{role}_session_harness"])
-                DockerContainers(sq).on_home(home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
-        docker_volumes.remove_group(sq, key)
-        folder = runs_dir(sq, key)
-        for path in folder.iterdir() if folder.exists() else ():
-            if path.name not in KEEP:
-                shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
-    except InfraError as exc:
-        folder = runs_dir(sq, key)
-        folder.mkdir(parents=True, exist_ok=True)
-        with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-            f.write(f"\n## Cleanup\n\nfailed {note} (clean removes what is left): {exc}\n")
-
-
-def merge_one(sq: Squad, board: BoardClient, key: str) -> Stop | None:
-    """Rebase on develop, re-gate unless nothing changed, fast-forward develop. Result also goes to state.json.
-    A conflict or failed re-gate returns Stop `conflict`/`gate_fail`; a pipeline waiting on the item sends it
-    back to the engineer instead (`_merge` reads state.json)."""
-    board.move_stage(key, "merging")
-    item = board.show(key)
-    repo = item["repo"] or ""
-    state = RunState(sq).load(key)
-    jobs = ContainerJobs(sq, DockerContainers(sq))
-    slot = slots_claim(wiring.agents_ports(sq, board), sq, "gate", key)
-    try:
-        name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
-        jobs.prepare_slot(name, repo, key)
-        rebased = jobs.job(name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
-                           "--base", sq.base_branch)
-        if not rebased["ok"]:
-            log = DockerContainers(sq).exec_(name, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
-                               workdir=f"/ws/{repo}", check=False).stdout.strip()
-            text = ("Rebasing your branch on the latest develop conflicts in:\n"
-                    + "\n".join(f"- {p}" for p in rebased["conflicts"])
-                    + f"\n\nNew commits on develop since your branch started:\n```\n{log or '(see git log)'}\n```\n\n"
-                    f"Fetch, rebase task/{key} on origin/{sq.base_branch}, resolve the conflicts and commit.")
-            board.queue("done", key)
-            _set_result(sq, key, "conflict", text)
-            return Stop(key, "conflict", text)
-    finally:
-        _stop_gate(wiring.pipeline_ports(sq, board), sq, key)
-        slots_release(wiring.agents_ports(sq, board), sq, slot)
-    # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
-    # range, not just the tip commit). Read it on the host hub before the ff moves develop (the gate
-    # container is already stopped above, so no exec_ there).
-    before_sha = Git().run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
-    before_sha = before_sha if len(before_sha) == 40 else None
-    if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
-        ok, text, _ = gate(wiring.pipeline_ports(sq, board), sq, key)
-        board.move_stage(key, "merging")
-        if not ok:
-            board.queue("done", key)
-            _set_result(sq, key, "gate_fail", text)
-            return Stop(key, "gate_fail", text)
-    slot = slots_claim(wiring.agents_ports(sq, board), sq, "gate", key)
-    try:
-        name = DockerContainers(sq).ensure(key, "gate", home=None, work=False)
-        done = jobs.job(name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
-                        "--base", sq.base_branch)
-        if not done["ok"]:
-            board.queue("requeue", key)   # develop moved since the rebase: try again from the end of the queue
-            return None
-        board.queue("done", key)
-        board.unlock(key)
-        board.finding("resolve", "--item", key)
-        board.move_stage(key, "done")
-    finally:
-        _stop_gate(wiring.pipeline_ports(sq, board), sq, key)
-        slots_release(wiring.agents_ports(sq, board), sq, slot)
-    _cleanup(sq, board, key)   # the merge has landed: a cleanup failure is logged there, never a stop
-    # The host follows every merge at once, not only at idle: overlapping runs would otherwise leave it behind
-    # the hub for as long as they overlap. A refused sync (uncommitted changes, not a fast-forward) is a `sync`
-    # stop for main, carried in state.json with the merge that could not sync; the merge itself already landed.
-    stop = Stop(key, "merged", done["develop_sha"])
-    try:
-        plan_sync(wiring.plan_ports(sq, board), sq, repo)
-    except SquadError as exc:
-        stop.sync = Stop(repo, "sync", str(exc))
-    _set_result(sq, key, "merged", done["develop_sha"], before_sha, sync=stop.sync)
-    return stop
-
-
-def _os_lock(sq: Squad, name: str = "merge"):
-    """(handle, acquired) for `.omi/squad/<name>.lock`: an OS flock (msvcrt.locking on Windows), non-blocking.
-
-    The OS frees it when the holder dies."""
-    path = sq.root / ".omi" / "squad" / f"{name}.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(path, "a+", encoding="utf-8")
-    try:
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        handle.close()
-        return None, False
-    return handle, True
-
-
-def _os_unlock(handle) -> None:
-    if handle is None:
-        return
-    try:
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    finally:
-        handle.close()
-
-
-def drain_queue(sq: Squad, board: BoardClient, all_merged: bool = False) -> list[Stop]:
-    """Merge every queued key. No pipeline waits on a key main queued from `waiting`: whoever drains it, its
-    non-merged stop (conflict or failed re-gate included, under its own kind, so the next `fix` counts as an
-    attempt) parks it again. Every other key belongs to a `run` that reads its result from state.json.
-    Returns the stops of hand-queued keys and of the dead-drainer rows requeued below; with `all_merged`
-    (the `merge` recovery, whose caller has no pipeline behind it) also every `merged` stop, so `merge`
-    reports every key it merges, including one a killed run left queued.
-
-    Holds `.omi/squad/merge.lock` (an OS lock the OS frees when this process dies) for the whole drain, so
-    two live drainers never merge at once: the second returns `[]`, as when `queue next` returns None. With
-    the lock held, a row still at `merging` belongs to a dead drainer: requeue it (and log it) first.
-    A requeued key's failed merge parks only when no run owns it any more: `_merge` holds
-    `owner-<key>.lock` while it waits, so a drainer that can take that lock itself (then releases it)
-    knows the owner is gone; a live owner handles its own conflict through state.json.
-    shortcut: one merge lock per workspace, enough while one host runs the squad."""
-    handle, held = _os_lock(sq)
-    if not held:
-        return []
-    try:
-        stops = []
-        merging = [r for r in board.queue("list") if r["state"] == "merging"]
-        requeued = {r["key"] for r in merging}
-        for row in merging:
-            key = row["key"]
-            # A drainer killed inside merge_one also left its claimed gate slot (and gate container) behind:
-            # stage merging is active, so slots._stale never frees that lock and merge_one would wait on it
-            # forever. Release every gate slot naming this key and stop its gate container first.
-            slots_release_held(wiring.agents_ports(sq, board), sq, "gate", key)
-            _stop_gate(wiring.pipeline_ports(sq, board), sq, key)
-            board.queue("requeue", key)
-            folder = runs_dir(sq, key)
-            folder.mkdir(parents=True, exist_ok=True)
-            with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
-                f.write("\nrequeued after an interrupted merge\n")
-        while (popped := board.queue("next")) is not None:
-            key = popped["key"]
-            state = RunState(sq).load(key)
-            # remembered in state.json: after a lost fast-forward race the requeued key comes back at `merging`
-            hand_queued = state.get("hand_queued") or board.show(key)["stage"] == "waiting"
-            if hand_queued and not state.get("hand_queued"):
-                state["hand_queued"] = True
-                RunState(sq).save(key, state)
-            # Probed before merge_one (which writes merge_result): a live owner is still inside `_merge`
-            # holding `owner-<key>.lock` at this point; after the write it may release the lock and start
-            # its fix round before this drainer looks, which would park a key the owner is handling.
-            parks = hand_queued
-            if key in requeued and not parks:
-                owner, taken = _os_lock(sq, f"owner-{key}")
-                if taken:
-                    _os_unlock(owner)
-                    parks = True
-            try:
-                stop = merge_one(sq, board, key)
-            except (InfraError, SquadError) as exc:
-                board.queue("done", key)   # never leave the queue blocked behind a broken item
-                _set_result(sq, key, "infra", str(exc))
-                stop = Stop(key, "infra", str(exc))
-            if stop and stop.kind != "merged" and parks:
-                stop = _stop(sq, board, key, stop)
-            elif stop and hand_queued:
-                _clear_hand_queued(sq, key)
-            # Reported: hand-queued and parked stops, a requeued key's merged stop (its recovery reports
-            # it), and every merged stop under `all_merged`. A live owner's failed requeued merge is not
-            # reported: the owner reads it from state.json and handles it.
-            if stop and (parks or (key in requeued and stop.kind == "merged")
-                         or (all_merged and stop.kind == "merged")):
-                stops.append(stop)
-        return stops
-    finally:
-        _os_unlock(handle)
-
-
-def _clear_hand_queued(sq: Squad, key: str) -> None:
-    state = RunState(sq).load(key)
-    if state.pop("hand_queued", None) is not None:
-        RunState(sq).save(key, state)
-
-
-def _merge(sq: Squad, board: BoardClient, key: str) -> dict:
-    """Queue the item, help drain the queue, and wait until the item's merge result appears."""
-    state = RunState(sq).load(key)
-    state.pop("merge_result", None)
-    state.pop("hand_queued", None)   # a stale flag from a killed `merge`: this run owns the key
-    RunState(sq).save(key, state)
-    # Held until this returns: a later drainer that requeues this key parks its failure only when it can
-    # take this lock itself, i.e. this owner is gone (the OS frees the lock when the owner dies).
-    # Another live `_merge` of the same key would be a bug upstream; its untaken lock makes its own
-    # later failure look ownerless, which parks like a dead owner's.
-    handle, _ = _os_lock(sq, f"owner-{key}")
-    try:
-        board.queue("add", key)
-        while True:
-            drain_queue(sq, board)
-            result = RunState(sq).load(key).get("merge_result")
-            if result:
-                return result
-            time.sleep(POLL_SECONDS)
-    finally:
-        _os_unlock(handle)
-
+from .shared.domain.paths import runs_dir
 
 # ---- fix rounds and the pipeline ----------------------------------------------------------------------------
 
@@ -419,7 +171,7 @@ def pipeline(sq: Squad, board: BoardClient, key: str, start: str = "dispatch", p
         stop = review(wiring.pipeline_ports(sq, board), sq, key)
         if stop:
             return done(stop)
-        result = _merge(sq, board, key)
+        result = merge_use._merge(wiring.pipeline_ports(sq, board), sq, key)
         if result["kind"] in ("merged", "infra"):
             merged = Stop(key, result["kind"], result["detail"])
             if result["kind"] == "merged" and result.get("sync"):   # a refused per-merge sync for main
@@ -539,13 +291,6 @@ def run_plan_review(sq: Squad, board: BoardClient, plan_rel: str) -> list[Stop]:
     return _finish(sq, board, [stop] if stop else [])
 
 
-def merge_queued(sq: Squad, board: BoardClient) -> list[Stop]:
-    """The `merge` recovery: image ready, then `_finish` drains the queue with `all_merged` (reporting every
-    key it merges) and stops the containers if idle."""
-    docker_images.ensure_image(sq)
-    return _finish(sq, board, [], all_merged=True)
-
-
 def _finish(sq: Squad, board: BoardClient, result: list[Stop], all_merged: bool = False) -> list[Stop]:
     """A run drains the merge queue before it ends: an item main queued from `waiting` while the run was
     live merges here, its stop joining the result. Then, when nothing runs any more: clean up a task closed
@@ -555,7 +300,7 @@ def _finish(sq: Squad, board: BoardClient, result: list[Stop], all_merged: bool 
     # drain_queue decides which stops are this run's to report: hand-queued keys (decided per key when it
     # pops one, so a key queued while the drain runs is included) and dead-drainer rows it requeues; the
     # `merge` recovery passes all_merged so it reports every key it merges.
-    result.extend(drain_queue(sq, board, all_merged=all_merged))
+    result.extend(merge_use.drain_queue(wiring.pipeline_ports(sq, board), sq, all_merged=all_merged))
     for stop in list(result):   # a per-merge `sync` stop riding on a merged stop, unpacked beside it
         if stop.sync:
             result.insert(result.index(stop) + 1, stop.sync)
@@ -567,7 +312,7 @@ def _finish(sq: Squad, board: BoardClient, result: list[Stop], all_merged: bool 
         held = DockerContainers(sq).owners()
         for item in tasks:
             if (item["stage"] == "done" or item["status"] == "cancelled") and item["key"] in held:
-                _cleanup(sq, board, item["key"], note="at finish")
+                merge_use._cleanup(wiring.pipeline_ports(sq, board), sq, item["key"], note="at finish")
         synced = {s.key for s in result if s.kind == "sync"}   # a repo the per-merge sync already reported
         plan_p = wiring.plan_ports(sq, board)
         for repo in plan_p.repos.repos():

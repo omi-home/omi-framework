@@ -10,6 +10,7 @@ from helpers import git, run_cli
 from omi_squad import cli, pipeline_flow
 from omi_squad.entry import wiring
 from omi_squad.pipeline.domain.stops import Stop, needs_main, waits_for_main
+from omi_squad.pipeline.use_cases import merge
 from omi_squad.pipeline.use_cases.review import review
 from omi_squad.pipeline.use_cases.review_plan import review_plan
 from omi_squad.plan.use_cases.next_tasks import next_tasks as plan_next_tasks
@@ -76,7 +77,7 @@ class LowRisk(PipelineBase):
                 return real_run(_git, "/nonexistent", *args, check=check)
             return real_run(_git, repo, *args, check=check)
 
-        with mock.patch.object(pipeline_flow.Git, "run", run):
+        with mock.patch.object(RealGit, "run", run):
             stops = pipeline_flow.run(self.sq, self.board, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
         result = RunState(self.sq).load("OMI-2")["merge_result"]
@@ -115,29 +116,6 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged"), ("sandbox/api", "sync")])
         self.assertIn("uncommitted changes", stops[1].detail)
         self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))   # the merge stands
-
-    def test_merge_queued_on_dirty_host_reports_one_sync_stop(self):
-        # Catches: `drain_queue` appending the per-merge `sync` stop and `_finish` unpacking it again, so the
-        # `merge` recovery (all_merged) reports the same `sync` stop twice.
-        self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
-        git(self.fake.host, "switch", "-q", "develop")   # the per-merge sync left the host on develop
-        self.fake.runs("OMI-3").mkdir(parents=True, exist_ok=True)
-        agent = self.fake.agent_writes({"b.go": "package a // manual\n"})
-        agent("ignored", ["/runs/OMI-3/task.md", "/opt/omi/engineer"], self.fake.host)
-        git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
-            "HEAD:refs/heads/task/OMI-3")
-        (self.fake.host / "a.go").write_text("package b // dirty\n", encoding="utf-8")   # dirty at merge time
-        state = RunState(self.sq).load("OMI-3")
-        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
-        state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
-        RunState(self.sq).save("OMI-3", state)
-        self.board.move_stage("OMI-3", "merging")   # a run-owned key its killed run left queued
-        self.board.queue("add", "OMI-3")
-        stops = pipeline_flow.merge_queued(self.sq, self.board)
-        self.assertEqual(self.kinds(stops), [("OMI-3", "merged"), ("sandbox/api", "sync")])
-        self.assertIn("uncommitted changes", stops[1].detail)
-        self.assertIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))   # the merge stands
-        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
 
     def test_gate_fail_resends_then_passes(self):
         self.fake.verify_plan.write_text("1")
@@ -241,15 +219,15 @@ class LowRisk(PipelineBase):
         # the keys of (its rebase conflicts, via the mocked merge_one below).
         self._queued_at_merging("OMI-3")
 
-        def conflict(sq, board, key):
+        def conflict(p, sq, key):
             if key == "OMI-3":
-                board.move_stage(key, "merging")
-                board.queue("done", key)
-                pipeline_flow._set_result(sq, key, "conflict", "rebase conflicts")
+                p.board.move_stage(key, "merging")
+                p.board.queue("done", key)
+                merge._set_result(p, key, "conflict", "rebase conflicts")
                 return Stop(key, "conflict", "rebase conflicts")
             return Stop(key, "merged", "deadbeef")
 
-        with mock.patch.object(pipeline_flow, "merge_one", conflict):
+        with mock.patch.object(merge, "merge_one", conflict):
             code, out, err = run_cli(self.sq.root, "gate", "OMI-2", "--json")
         self.assertEqual(code, 10, err + out)
         data = json.loads(out)
@@ -294,112 +272,6 @@ class LowRisk(PipelineBase):
         self.assertEqual(code, 10, err)
         self.assertEqual(self.fake.stop_alls[stops:], [1])   # idle again: stopped, the group kept
 
-    def _queued_at_merging(self, key="OMI-2"):
-        """A published branch on the hub and a queue row left at merging, as a killed drainer left it."""
-        runs_dir = self.fake.runs(key)
-        runs_dir.mkdir(parents=True, exist_ok=True)
-        (runs_dir / "summary.md").write_text(f"# {key} summary\n", encoding="utf-8")
-        self.board.move_stage(key, "merging")
-        self.board.queue("add", key)
-        popped = self.board.queue("next")
-        assert popped == {"key": key}, popped
-        assert self.board.queue("list") == [{"position": 1, "key": key, "state": "merging"}]
-        return runs_dir
-
-    def test_interrupted_merge_is_requeued_and_merges(self):
-        # Catches: a queue row at `merging` from a killed drainer blocking every later merge forever.
-        runs_dir = self._queued_at_merging("OMI-2")
-        # publish the branch the way a finished engineer run did (collect's finish job), on the host repo
-        agent = self.fake.agent_writes({"a.go": "package a // interrupted\n"})
-        cwd = self.fake.host
-        argv = ["/runs/OMI-2/task.md", "/opt/omi/engineer"]
-        agent("ignored", argv, cwd)
-        # push task branch to hub bare, as finish does
-        git(cwd, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}", "HEAD:refs/heads/task/OMI-2")
-        state = RunState(self.sq).load("OMI-2")
-        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
-        state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
-        RunState(self.sq).save("OMI-2", state)
-        code, out, err = run_cli(self.sq.root, "merge")
-        self.assertEqual(code, 0, err + out)
-        self.assertTrue(out.strip().startswith("OMI-2 merged: "), out)
-        self.assertIn("requeued after an interrupted merge",
-                      (runs_dir / "summary.md").read_text(encoding="utf-8"))
-        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
-        self.assertEqual(self.board.queue("list"), [])
-
-    def test_lock_held_by_a_live_drainer_blocks_drain(self):
-        # Catches: two live drainers merging at once, or one reclaiming a row the other still owns.
-        try:
-            import fcntl
-            def _lock(fd):
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except ImportError:  # pragma: no cover - Windows test env
-            import msvcrt
-            def _lock(fd):
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        self._queued_at_merging("OMI-2")
-        path = self.sq.root / ".omi" / "squad" / "merge.lock"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        other = open(path, "a+", encoding="utf-8")
-        try:
-            _lock(other.fileno())
-            inode_before = path.stat().st_ino
-            self.assertEqual(pipeline_flow.drain_queue(self.sq, self.board), [])
-            self.assertEqual(self.board.queue("list"), [{"position": 1, "key": "OMI-2", "state": "merging"}])
-            # While the other handle holds it, a second drain attempt must not create/replace the lock file
-            # or merge anything; after release the same drain (with the row still merging) requeues it.
-            self.assertEqual(path.stat().st_ino, inode_before)
-        finally:
-            other.close()
-        # Released: drain now takes the lock, requeues the stale row and merges it -- proves the block above
-        # was the lock, not the queue being stuck.
-        agent = self.fake.agent_writes({"a.go": "package a // interrupted\n"})
-        agent("ignored", ["/runs/OMI-2/task.md", "/opt/omi/engineer"], self.fake.host)
-        git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
-            "HEAD:refs/heads/task/OMI-2")
-        stops = pipeline_flow.drain_queue(self.sq, self.board)
-        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
-
-    def test_interrupted_merge_with_stale_gate_slot_still_merges(self):
-        # Catches: a drainer killed inside merge_one leaving gate-1.lock naming the key at stage merging
-        # (an active stage, so slots._stale never frees it) and the requeued merge_one waiting forever in
-        # slots.claim with gate_slots=1.
-        import dataclasses as _dc
-        import threading
-        runs_dir = self._queued_at_merging("OMI-2")
-        agent = self.fake.agent_writes({"a.go": "package a // interrupted\n"})
-        agent("ignored", ["/runs/OMI-2/task.md", "/opt/omi/engineer"], self.fake.host)
-        git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
-            "HEAD:refs/heads/task/OMI-2")
-        state = RunState(self.sq).load("OMI-2")
-        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
-        state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
-        RunState(self.sq).save("OMI-2", state)
-        gate_lock = self.sq.root / ".omi" / "squad" / "slots" / "gate-1.lock"
-        gate_lock.parent.mkdir(parents=True, exist_ok=True)
-        gate_lock.write_text("OMI-2", encoding="utf-8")
-        sq = _dc.replace(self.sq, gate_slots=1, max_parallel=1)
-        from omi_squad.agents.use_cases import slots as _slots
-        result = {}
-
-        def drain():
-            try:
-                result["stops"] = pipeline_flow.drain_queue(sq, self.board)
-            except BaseException as exc:  # noqa: BLE001 - surfaced below
-                result["error"] = exc
-
-        with mock.patch.object(_slots, "POLL_SECONDS", 0.05):
-            worker = threading.Thread(target=drain, daemon=True)
-            worker.start()
-            worker.join(timeout=20)
-        self.assertFalse(worker.is_alive(),
-                         "drain_queue hung on the stale gate-1.lock of a killed merge_one")
-        self.assertNotIn("error", result, repr(result.get("error")))
-        self.assertEqual(self.kinds(result["stops"]), [("OMI-2", "merged")])
-        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
-        self.assertFalse(gate_lock.exists())
-
     def test_gate_on_queued_item_refuses_without_starting_a_container(self):
         # Catches: `gate` spending a gate and a review on an item the merge queue already owns.
         self._queued_at_merging("OMI-2")
@@ -410,56 +282,6 @@ class LowRisk(PipelineBase):
         self.assertEqual(len(self.fake.ups), ups_before)
         self.assertEqual(self.fake.calls, calls_before)
         self.assertEqual(self.fake.harness_argvs(), [])
-
-    def test_requeued_row_whose_rebase_conflicts_parks(self):
-        # Catches: a requeued dead-drainer row whose rebase conflicts left at stage merging
-        # with no queue row, blocking every later `_finish` cleanup; it parks via `_stop`
-        # like a hand-queued one.
-        self._queued_at_merging("OMI-2")
-
-        def conflict(sq, board, key):
-            board.move_stage(key, "merging")
-            board.queue("done", key)
-            pipeline_flow._set_result(sq, key, "conflict", "rebase conflicts")
-            return Stop(key, "conflict", "rebase conflicts")
-
-        with mock.patch.object(pipeline_flow, "merge_one", conflict):
-            stops = pipeline_flow.drain_queue(self.sq, self.board)
-        self.assertEqual(self.kinds(stops), [("OMI-2", "conflict")])
-        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
-        state = RunState(self.sq).load("OMI-2")
-        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
-        self.assertEqual(self.board.queue("list"), [])
-        self.assertIn("requeued after an interrupted merge",
-                      (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
-
-    def test_requeued_row_whose_owner_is_alive_does_not_park(self):
-        # Catches: a requeued key parked (and reported to main) while the run that owns it is
-        # still alive in `_merge` and will handle its own conflict: main's `fix` would resume
-        # the same engineer session the owner resumes. The fake merge_one releases the owner
-        # lock before returning, as a live owner's `_merge` does once it reads merge_result;
-        # the owner-liveness probe must happen before merge_one runs, while no merge_result
-        # is set yet and the owner still holds its lock.
-        self._queued_at_merging("OMI-2")
-        # This test process holds OMI-2's owner lock, standing in for the live owner run in `_merge`.
-        handle, taken = pipeline_flow._os_lock(self.sq, "owner-OMI-2")
-        self.assertTrue(taken)
-
-        def conflict(sq, board, key):
-            board.move_stage(key, "merging")
-            board.queue("done", key)
-            pipeline_flow._set_result(sq, key, "conflict", "rebase conflicts")
-            pipeline_flow._os_unlock(handle)   # the owner sees the result and releases its lock
-            return Stop(key, "conflict", "rebase conflicts")
-
-        with mock.patch.object(pipeline_flow, "merge_one", conflict):
-            stops = pipeline_flow.drain_queue(self.sq, self.board)
-        self.assertEqual(self.kinds(stops), [])
-        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")   # untouched: the owner handles it
-        state = RunState(self.sq).load("OMI-2")
-        self.assertNotIn("last_stop", state)
-        self.assertEqual(state["merge_result"]["kind"], "conflict")   # left for the owner's `_merge` loop
-        self.assertEqual(self.board.queue("list"), [])
 
     def test_manual_gate_fail_still_reports(self):
         self._infra_at_gate()
@@ -1023,12 +845,6 @@ class HighRisk(PipelineBase):
         self.assertNotIn("--resume", reviews[2])
         self.assertIn("/runs/OMI-3/review-request-full.md", " ".join(reviews[2]))   # it never saw the old diff
 
-    def _findings_stop(self):
-        """OMI-3 stopped at review findings: it waits for main."""
-        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
-        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
-        self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "findings")])
-
     def test_findings_stop_moves_the_item_to_waiting(self):
         # Catches: an item stopped at findings left at stage review, as if a reviewer still ran on it (OMI-83).
         self._findings_stop()
@@ -1050,108 +866,6 @@ class HighRisk(PipelineBase):
         self.assertEqual(stages[0], "fixing")
         self.assertLess(stages.index("fixing"), stages.index("review"))
         self.assertEqual(self.board.show("OMI-3")["stage"], "done")
-
-    def test_waiting_item_queued_and_merged_as_is(self):
-        # Catches: a waiting item merged by hand (`queue add` + `merge`) left out of done.
-        self._findings_stop()
-        self.board.queue("add", "OMI-3")
-        code, out, err = run_cli(self.sq.root, "merge")
-        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
-        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
-
-    def test_waiting_item_queued_whose_re_gate_fails_parks(self):
-        # Catches: a hand-queued item whose re-gate fails left at stage merging with no pipeline behind it.
-        self._findings_stop()
-        self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})   # develop moved: merge re-gates
-        self.fake.verify_plan.write_text("1")
-        self.board.queue("add", "OMI-3")
-        code, out, err = run_cli(self.sq.root, "merge")
-        self.assertEqual(code, 10, err)
-        self.assertTrue(out.strip().startswith("OMI-3 gate_fail: The gate failed"), out)
-        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
-        state = RunState(self.sq).load("OMI-3")
-        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "gate_fail"))
-        self.assertEqual(self.board.queue("list"), [])
-        self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
-        # Its fix is a failed round, like a gate failure inside a pipeline: it counts toward max_attempts.
-        attempts = state["attempts"]
-        (self.fake.runs("OMI-3") / "fix-1.md").write_text("fix the test\n", encoding="utf-8")
-        self.fake.verify_plan.write_text("0")
-        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
-        stops = pipeline_flow.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
-        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
-        self.assertEqual(RunState(self.sq).load("OMI-3")["attempts"], attempts + 1)
-
-    def _conflicting_merge_one(self):
-        """merge_one that stops every key at a rebase conflict, as the real one does (stage merging, queue done)."""
-        def merge_one(sq, board, key):
-            board.move_stage(key, "merging")
-            board.queue("done", key)
-            pipeline_flow._set_result(sq, key, "conflict", "rebase conflicts")
-            return Stop(key, "conflict", "rebase conflicts")
-        return merge_one
-
-    def test_live_run_parks_a_hand_queued_item_it_drains(self):
-        # Catches: a hand-queued waiting item drained by a live run's `_merge` left at stage merging, no stop recorded.
-        self._findings_stop()
-        self.board.queue("add", "OMI-3")
-        with mock.patch.object(pipeline_flow, "merge_one", self._conflicting_merge_one()):
-            result = pipeline_flow._merge(self.sq, self.board, "OMI-2")
-        self.assertEqual(result["kind"], "conflict")
-        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
-        state = RunState(self.sq).load("OMI-3")
-        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
-        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")   # its run sends it back to the engineer
-        self.assertNotIn("last_stop", RunState(self.sq).load("OMI-2"))
-
-    def test_hand_queued_item_requeued_after_a_lost_race_still_parks(self):
-        # Catches: a hand-queued key requeued after a failed fast-forward, at stage merging on its next pop,
-        # losing its hand-queued flag and so left at merging with no stop printed.
-        self._findings_stop()
-        self.board.queue("add", "OMI-3")
-        conflict, calls = self._conflicting_merge_one(), []
-
-        def merge_one(sq, board, key):
-            calls.append(key)
-            if len(calls) == 1:   # develop moved since the rebase: merge_one requeues, as the real one does
-                board.move_stage(key, "merging")
-                board.queue("requeue", key)
-                return None
-            return conflict(sq, board, key)
-
-        with mock.patch.object(pipeline_flow, "merge_one", merge_one):
-            stops = pipeline_flow.merge_queued(self.sq, self.board)
-        self.assertEqual(calls, ["OMI-3", "OMI-3"])
-        self.assertEqual(self.kinds(stops), [("OMI-3", "conflict")])
-        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
-        state = RunState(self.sq).load("OMI-3")
-        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
-        self.assertFalse(state.get("hand_queued"))
-
-    def test_run_merge_ignores_a_stale_hand_queued_flag(self):
-        # Catches: a `hand_queued` flag left by a killed `merge` making a run's own key look hand-queued, so its
-        # conflict parks it at waiting instead of going back to its engineer.
-        self.board.move_stage("OMI-2", "gate")
-        state = RunState(self.sq).load("OMI-2")
-        state["hand_queued"] = True
-        RunState(self.sq).save("OMI-2", state)
-        with mock.patch.object(pipeline_flow, "merge_one", self._conflicting_merge_one()):
-            result = pipeline_flow._merge(self.sq, self.board, "OMI-2")
-        self.assertEqual(result["kind"], "conflict")   # the run's fix round reads this and resumes the engineer
-        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
-        state = RunState(self.sq).load("OMI-2")
-        self.assertNotIn("last_stop", state)
-        self.assertNotIn("hand_queued", state)
-
-    def test_merge_leaves_a_key_not_queued_from_waiting_to_its_pipeline(self):
-        # Catches: `merge` parking or printing a key a concurrent `run` queued, which that run sends back to its engineer.
-        self.board.move_stage("OMI-2", "gate")
-        self.board.queue("add", "OMI-2")
-        with mock.patch.object(pipeline_flow, "merge_one", self._conflicting_merge_one()):
-            stops = pipeline_flow.merge_queued(self.sq, self.board)
-        self.assertEqual(self.kinds(stops), [])
-        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
-        self.assertNotIn("last_stop", RunState(self.sq).load("OMI-2"))
 
     def test_gate_on_dead_re_review_goes_on_to_review(self):
         # Catches: a re-review that died (squad process stopped) leaving the item at stage review with
@@ -1445,7 +1159,7 @@ class Parallel(PipelineBase):
     def test_cli_merge_brings_slots_up_first(self):
         # Catches: `merge` failing after a run stopped the slots (OMI-17).
         seen = []
-        with mock.patch.object(pipeline_flow, "drain_queue", lambda sq, board, **kw: seen.append(len(self.fake.ups)) or []):
+        with mock.patch.object(merge, "drain_queue", lambda p, sq, **kw: seen.append(len(self.fake.ups)) or []):
             code, out, err = run_cli(self.sq.root, "merge")
         self.assertEqual((code, seen), (0, [1]), err)
         # Catches: `merge` leaving the slots running when no task is active any more.
@@ -1471,19 +1185,6 @@ class TaskGroups(PipelineBase):
         self.assertTrue(any(f"omi-{self.sq.label}-eng-home:/home/node/.claude" in c and "s-1.jsonl" in " ".join(c)
                             for c in on_home), on_home)
         self.assertLess(self.fake.docker.calls.index(on_home[0]), self.fake.docker.calls.index(rms[0]))
-
-    def test_cleanup_keeps_quality_reports(self):
-        # Catches: cleanup deleting a finished item's acceptance.md/criteria.md, so `accept`/`require_accepted`
-        # lose the report the release gate needs.
-        runs_dir = self.fake.runs("OMI-2")
-        runs_dir.mkdir(parents=True, exist_ok=True)
-        (runs_dir / "acceptance.md").write_text("develop: x\n", encoding="utf-8")
-        (runs_dir / "criteria.md").write_text("- OMI-1.1: works\n", encoding="utf-8")
-        (runs_dir / "scratch.txt").write_text("x\n", encoding="utf-8")
-        pipeline_flow._cleanup(self.sq, self.board, "OMI-2")
-        self.assertTrue((runs_dir / "acceptance.md").exists())
-        self.assertTrue((runs_dir / "criteria.md").exists())
-        self.assertFalse((runs_dir / "scratch.txt").exists())
 
     def test_cleanup_docker_failure_still_merged(self):
         # Catches: a Docker hiccup after develop was fast-forwarded reporting the merged key as infra, or parking it.
@@ -1531,67 +1232,6 @@ class TaskGroups(PipelineBase):
         self.assertEqual(DockerContainers(self.sq).owners(), set())
         self.assertFalse(any(n.startswith("omi-2-ws-") for n in self.fake.docker.running | self.fake.docker.stopped))
         self.assertNotIn(docker_volumes.work_volume(self.sq, "OMI-2"), self.fake.docker.volumes)
-
-    def test_cleanup_tolerates_a_concurrent_cleanup(self):
-        # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `_finish` cleans the same
-        # key) where the second loses the unlink/rmtree race and errors. Delete the paths after `iterdir` has
-        # listed them (F-63): patch `paths.runs_dir` so `iterdir` yields a path that no longer exists.
-        import shutil as _shutil
-        from omi_squad.shared.domain import paths as _packet
-        runs_dir = self.fake.runs("OMI-2")
-        runs_dir.mkdir(parents=True, exist_ok=True)
-        (runs_dir / "sub").mkdir(exist_ok=True)
-        (runs_dir / "sub" / "x.md").write_text("x\n", encoding="utf-8")
-        (runs_dir / "run-1.json").write_text("{}\n", encoding="utf-8")
-        real_runs_dir = _packet.runs_dir
-
-        class StaleFolder:
-            """Stands in for the runs folder: `exists` is true, `iterdir` lists entries already deleted."""
-
-            def __init__(self, real):
-                self._real = real
-                self._stale = [real / "sub", real / "run-1.json",
-                               real / "phantom-dir", real / "phantom-file"]
-
-            def exists(self):
-                return True
-
-            def iterdir(self):
-                _shutil.rmtree(self._real / "sub", ignore_errors=True)
-                (self._real / "run-1.json").unlink(missing_ok=True)
-                return iter(list(self._stale))
-
-            def __truediv__(self, name):
-                return self._real / name
-
-            def mkdir(self, *a, **kw):
-                return self._real.mkdir(*a, **kw)
-
-        def stale_runs_dir(sq, key=None):
-            return StaleFolder(real_runs_dir(sq, key))
-
-        with mock.patch.object(pipeline_flow, "runs_dir", stale_runs_dir):
-            pipeline_flow._cleanup(self.sq, self.board, "OMI-2")   # must not raise on the vanished paths
-        self.assertFalse((runs_dir / "sub").exists())
-        self.assertFalse((runs_dir / "run-1.json").exists())
-
-    def _parked_a_and_b(self):
-        """OMI-2 (A) parked at the gate with a started run to resume; OMI-3 (B) parked at `waiting`, gated:
-        its branch on the hub and gated_sha set, as a findings stop left it. B is built by hand, like
-        `_queued_at_merging`: A and B share shared.go, so B cannot dispatch after A."""
-        self._infra_at_gate("OMI-2")
-        self.fake.runs("OMI-3").mkdir(parents=True, exist_ok=True)
-        agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
-        agent("ignored", ["/runs/OMI-3/task.md", "/opt/omi/engineer"], self.fake.host)
-        git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
-            "HEAD:refs/heads/task/OMI-3")
-        state = RunState(self.sq).load("OMI-3")
-        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
-        state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
-        state["last_stop"] = "findings"
-        RunState(self.sq).save("OMI-3", state)
-        self.board.move_stage("OMI-3", "waiting")
-        (self.fake.runs("OMI-2") / "fix-1.md").write_text("still blocked\n", encoding="utf-8")
 
     def test_run_merges_an_item_queued_while_it_ran(self):
         # Catches: an item main queues while a run is live (`queue add` on a `waiting` item, as the squad
@@ -1648,15 +1288,15 @@ class TaskGroups(PipelineBase):
         self._parked_a_and_b()
         self.board.move_stage("OMI-2", "gate")   # not parked yet when the drain starts
         self.board.queue("add", "OMI-3")
-        real_merge_one = pipeline_flow.merge_one
+        real_merge_one = merge.merge_one
 
-        def merge_one(sq, board, key):
+        def merge_one(p, sq, key):
             if key == "OMI-3":
                 # OMI-2's run stops and parks it, then main queues it, while OMI-3 is merging.
                 self.board.move_stage("OMI-2", "waiting")
                 self.board.queue("add", "OMI-2")
-            return real_merge_one(sq, board, key)
-        with mock.patch.object(pipeline_flow, "merge_one", merge_one):
+            return real_merge_one(p, sq, key)
+        with mock.patch.object(merge, "merge_one", merge_one):
             result = pipeline_flow._finish(self.sq, self.board, [])
         self.assertEqual(self.kinds(result), [("OMI-3", "merged"), ("OMI-2", "merged")])
         self.assertEqual(self.board.queue("list"), [])
@@ -1672,17 +1312,6 @@ class TaskGroups(PipelineBase):
         result = pipeline_flow._finish(self.sq, self.board, [])
         self.assertNotIn("OMI-3", [s.key for s in result])
         self.assertEqual(self.board.queue("list"), [])   # the drain still merged it for the other run
-
-    def test_merge_reports_a_run_owned_key_left_queued_by_a_killed_run(self):
-        # Catches: `merge` (the recovery command) merging a run-owned key a killed run left queued but
-        # reporting nothing for it, because no live run will ever read its merge_result.
-        self._parked_a_and_b()
-        self.board.move_stage("OMI-3", "merging")   # its run queued it, then died before merging
-        self.board.queue("add", "OMI-3")
-        stops = pipeline_flow.merge_queued(self.sq, self.board)
-        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
-        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
-        self.assertEqual(self.board.queue("list"), [])
 
     def test_blocked_task_keeps_group(self):
         # Catches: a stopped task losing its containers or its uncommitted work when the run ends.

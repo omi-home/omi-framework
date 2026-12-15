@@ -1,0 +1,223 @@
+"""The merge queue: rebase, re-gate and fast-forward each queued task onto develop, under the merge lock.
+
+Whichever process pops an item from the merge queue merges it and leaves the result in the item's state.json
+(`merge_result`) for the process that owns the item.
+"""
+import time
+
+from .gate import _stop_gate, gate
+from ..domain.findings import KEEP
+from ..domain.stops import Stop
+from ..ports import Ports
+from ...shared.domain.errors import InfraError, SquadError
+from ...shared.domain.paths import hub_path, runs_dir
+from ...shared.domain.squad import Squad
+
+POLL_SECONDS = 10
+
+
+def _set_result(p: Ports, key: str, kind: str, detail: str, before_sha: str | None = None,
+                sync: Stop | None = None) -> None:
+    state = p.state.load(key)
+    state["merge_result"] = {"kind": kind, "detail": detail,
+                             **({"before_sha": before_sha} if before_sha else {}),
+                             **({"sync": {"key": sync.key, "kind": sync.kind, "detail": sync.detail}}
+                                if sync else {})}
+    p.state.save(key, state)
+
+
+def _cleanup(p: Ports, sq: Squad, key: str, note: str = "after the merge") -> None:
+    """After a merge, or for a task closed by hand at `done`: sessions' transcripts, the task's containers
+    and work volume, the run's temporary files. A cleanup failure is logged in summary.md, never raised:
+    the merge (or the finished run that called `_finish`) must not turn into a stop for it."""
+    try:
+        state = p.state.load(key)
+        for role, home in (("engineer", "eng"), ("reviewer", "rev")):
+            if state[f"{role}_session"]:   # the session's harness keeps its transcript
+                h = p.harnesses.adapter(state[f"{role}_session_harness"])
+                p.containers.on_home(home, ["sh", "-c", f"rm -f {h.transcript_glob(state[f'{role}_session'])}"], h.NAME)
+        p.containers.remove_group(key)
+        folder = runs_dir(sq, key)
+        for path in folder.iterdir() if folder.exists() else ():
+            if path.name not in KEEP:
+                p.files.remove(path)
+    except InfraError as exc:
+        folder = runs_dir(sq, key)
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f"\n## Cleanup\n\nfailed {note} (clean removes what is left): {exc}\n")
+
+
+def merge_one(p: Ports, sq: Squad, key: str) -> Stop | None:
+    """Rebase on develop, re-gate unless nothing changed, fast-forward develop. Result also goes to state.json.
+    A conflict or failed re-gate returns Stop `conflict`/`gate_fail`; a pipeline waiting on the item sends it
+    back to the engineer instead (`_merge` reads state.json)."""
+    p.board.move_stage(key, "merging")
+    item = p.board.show(key)
+    repo = item["repo"] or ""
+    state = p.state.load(key)
+    slot = p.agents.claim("gate", key)
+    try:
+        name = p.containers.ensure(key, "gate", home=None, work=False)
+        p.jobs.prepare_slot(name, repo, key)
+        rebased = p.jobs.job(name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                             "--base", sq.base_branch)
+        if not rebased["ok"]:
+            log = p.containers.exec_(name, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
+                                     workdir=f"/ws/{repo}", check=False).stdout.strip()
+            text = ("Rebasing your branch on the latest develop conflicts in:\n"
+                    + "\n".join(f"- {path}" for path in rebased["conflicts"])
+                    + f"\n\nNew commits on develop since your branch started:\n```\n{log or '(see git log)'}\n```\n\n"
+                    f"Fetch, rebase task/{key} on origin/{sq.base_branch}, resolve the conflicts and commit.")
+            p.board.queue("done", key)
+            _set_result(p, key, "conflict", text)
+            return Stop(key, "conflict", text)
+    finally:
+        _stop_gate(p, sq, key)
+        p.agents.release(slot)
+    # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
+    # range, not just the tip commit). Read it on the host hub before the ff moves develop (the gate
+    # container is already stopped above, so no exec_ there).
+    before_sha = p.git.run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
+    before_sha = before_sha if len(before_sha) == 40 else None
+    if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
+        ok, text, _ = gate(p, sq, key)
+        p.board.move_stage(key, "merging")
+        if not ok:
+            p.board.queue("done", key)
+            _set_result(p, key, "gate_fail", text)
+            return Stop(key, "gate_fail", text)
+    slot = p.agents.claim("gate", key)
+    try:
+        name = p.containers.ensure(key, "gate", home=None, work=False)
+        done = p.jobs.job(name, "gate_job", "ff", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                          "--base", sq.base_branch)
+        if not done["ok"]:
+            p.board.queue("requeue", key)   # develop moved since the rebase: try again from the end of the queue
+            return None
+        p.board.queue("done", key)
+        p.board.unlock(key)
+        p.board.finding("resolve", "--item", key)
+        p.board.move_stage(key, "done")
+    finally:
+        _stop_gate(p, sq, key)
+        p.agents.release(slot)
+    _cleanup(p, sq, key)   # the merge has landed: a cleanup failure is logged there, never a stop
+    # The host follows every merge at once, not only at idle: overlapping runs would otherwise leave it behind
+    # the hub for as long as they overlap. A refused sync (uncommitted changes, not a fast-forward) is a `sync`
+    # stop for main, carried in state.json with the merge that could not sync; the merge itself already landed.
+    stop = Stop(key, "merged", done["develop_sha"])
+    try:
+        p.plan.sync(repo)
+    except SquadError as exc:
+        stop.sync = Stop(repo, "sync", str(exc))
+    _set_result(p, key, "merged", done["develop_sha"], before_sha, sync=stop.sync)
+    return stop
+
+
+def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
+    """Merge every queued key. No pipeline waits on a key main queued from `waiting`: whoever drains it, its
+    non-merged stop (conflict or failed re-gate included, under its own kind, so the next `fix` counts as an
+    attempt) parks it again. Every other key belongs to a `run` that reads its result from state.json.
+    Returns the stops of hand-queued keys and of the dead-drainer rows requeued below; with `all_merged`
+    (the `merge` recovery, whose caller has no pipeline behind it) also every `merged` stop, so `merge`
+    reports every key it merges, including one a killed run left queued.
+
+    Holds `.omi/squad/merge.lock` (an OS lock the OS frees when this process dies) for the whole drain, so
+    two live drainers never merge at once: the second returns `[]`, as when `queue next` returns None. With
+    the lock held, a row still at `merging` belongs to a dead drainer: requeue it (and log it) first.
+    A requeued key's failed merge parks only when no run owns it any more: `_merge` holds
+    `owner-<key>.lock` while it waits, so a drainer that can take that lock itself (then releases it)
+    knows the owner is gone; a live owner handles its own conflict through state.json.
+    shortcut: one merge lock per workspace, enough while one host runs the squad."""
+    handle, held = p.merge_lock.lock()
+    if not held:
+        return []
+    try:
+        stops = []
+        merging = [r for r in p.board.queue("list") if r["state"] == "merging"]
+        requeued = {r["key"] for r in merging}
+        for row in merging:
+            key = row["key"]
+            # A drainer killed inside merge_one also left its claimed gate slot (and gate container) behind:
+            # stage merging is active, so slots._stale never frees that lock and merge_one would wait on it
+            # forever. Release every gate slot naming this key and stop its gate container first.
+            p.agents.release_held("gate", key)
+            _stop_gate(p, sq, key)
+            p.board.queue("requeue", key)
+            folder = runs_dir(sq, key)
+            folder.mkdir(parents=True, exist_ok=True)
+            with (folder / "summary.md").open("a", encoding="utf-8", newline="\n") as f:
+                f.write("\nrequeued after an interrupted merge\n")
+        while (popped := p.board.queue("next")) is not None:
+            key = popped["key"]
+            state = p.state.load(key)
+            # remembered in state.json: after a lost fast-forward race the requeued key comes back at `merging`
+            hand_queued = state.get("hand_queued") or p.board.show(key)["stage"] == "waiting"
+            if hand_queued and not state.get("hand_queued"):
+                state["hand_queued"] = True
+                p.state.save(key, state)
+            # Probed before merge_one (which writes merge_result): a live owner is still inside `_merge`
+            # holding `owner-<key>.lock` at this point; after the write it may release the lock and start
+            # its fix round before this drainer looks, which would park a key the owner is handling.
+            parks = hand_queued
+            if key in requeued and not parks:
+                owner, taken = p.merge_lock.lock(f"owner-{key}")
+                if taken:
+                    p.merge_lock.unlock(owner)
+                    parks = True
+            try:
+                stop = merge_one(p, sq, key)
+            except (InfraError, SquadError) as exc:
+                p.board.queue("done", key)   # never leave the queue blocked behind a broken item
+                _set_result(p, key, "infra", str(exc))
+                stop = Stop(key, "infra", str(exc))
+            if stop and stop.kind != "merged" and parks:
+                stop = p.flow.park(key, stop)
+            elif stop and hand_queued:
+                _clear_hand_queued(p, key)
+            # Reported: hand-queued and parked stops, a requeued key's merged stop (its recovery reports
+            # it), and every merged stop under `all_merged`. A live owner's failed requeued merge is not
+            # reported: the owner reads it from state.json and handles it.
+            if stop and (parks or (key in requeued and stop.kind == "merged")
+                         or (all_merged and stop.kind == "merged")):
+                stops.append(stop)
+        return stops
+    finally:
+        p.merge_lock.unlock(handle)
+
+
+def _clear_hand_queued(p: Ports, key: str) -> None:
+    state = p.state.load(key)
+    if state.pop("hand_queued", None) is not None:
+        p.state.save(key, state)
+
+
+def _merge(p: Ports, sq: Squad, key: str) -> dict:
+    """Queue the item, help drain the queue, and wait until the item's merge result appears."""
+    state = p.state.load(key)
+    state.pop("merge_result", None)
+    state.pop("hand_queued", None)   # a stale flag from a killed `merge`: this run owns the key
+    p.state.save(key, state)
+    # Held until this returns: a later drainer that requeues this key parks its failure only when it can
+    # take this lock itself, i.e. this owner is gone (the OS frees the lock when the owner dies).
+    # Another live `_merge` of the same key would be a bug upstream; its untaken lock makes its own
+    # later failure look ownerless, which parks like a dead owner's.
+    handle, _ = p.merge_lock.lock(f"owner-{key}")
+    try:
+        p.board.queue("add", key)
+        while True:
+            drain_queue(p, sq)
+            result = p.state.load(key).get("merge_result")
+            if result:
+                return result
+            time.sleep(POLL_SECONDS)
+    finally:
+        p.merge_lock.unlock(handle)
+
+
+def merge_queued(p: Ports, sq: Squad) -> list[Stop]:
+    """The `merge` recovery: image ready, then `_finish` drains the queue with `all_merged` (reporting every
+    key it merges) and stops the containers if idle."""
+    p.images.ensure_image()
+    return p.flow.finish([], all_merged=True)
