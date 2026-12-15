@@ -15,6 +15,7 @@ from omi_board.harnesses import claudecode
 from omi_board.providers import claude_subscription
 from omi_board import squad_config as sc
 from omi_board.entry.wiring import items_ports
+from omi_board.items.use_cases.add_item import add_item
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
 
@@ -191,7 +192,7 @@ class Quota(unittest.TestCase):
     def test_current_squad_sums_only_this_account_in_window(self):
         # Catches: other accounts' runs, or runs before the window started, counted as this window's usage.
         self.do(quota.record, "A", EVENT, "squad", NOW)
-        key = self.do(lambda conn, *args: items_ports(conn).items.add_item(*args), "OMI", "chore", "x")
+        key = self.do(lambda conn, *args: add_item(items_ports(conn), *args), "OMI", "chore", "x")
         runs = [("A", "2026-12-07T09:00:00.000Z", 100, 0.5),    # inside 5h (since 08:00) and 7d
                 ("A", "2026-12-07T07:00:00.000Z", 10, 0.25),    # inside 7d only
                 ("A", "2026-11-30T00:00:00.000Z", 1, 1.0),      # before the 7d window (since 12-06 05:00)

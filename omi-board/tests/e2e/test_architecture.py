@@ -8,7 +8,7 @@ SKILLS_SCRIPTS = PLUGIN.parent / "omi-skills" / "scripts"
 if str(SKILLS_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SKILLS_SCRIPTS))
 
-MIGRATED: tuple[str, ...] = ("omi-board/scripts/omi_board/shared/", "omi-board/tests/shared/")
+MIGRATED: tuple[str, ...] = ("omi-board/scripts/omi_board/shared/", "omi-board/tests/shared/", "omi-board/scripts/omi_board/items/", "omi-board/tests/items/", "omi-board/scripts/omi_board/entry/wiring.py")
 
 
 class Architecture(unittest.TestCase):

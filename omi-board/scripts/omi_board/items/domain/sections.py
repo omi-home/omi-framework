@@ -1,5 +1,4 @@
 import re
-from pathlib import Path
 
 from .catalog import KINDS, check_value
 
@@ -11,20 +10,16 @@ _EPIC_TEMPLATE = """## Goal
 
 ## Features (optional)
 
-- <A feature, NFR or CR this epic groups; link them with `--parent`.>
+- <A feature, NFR or CR this epic groups; link them with `--parent`>.
 
 ## Done when
 
 - [ ] <A check that shows the whole epic is done.>
 """
+# shortcut: templates remain package data, until a template registry is needed.
 
-def template_text(kind: str, root: Path | None = None) -> str:
-    check_value("kind", kind, KINDS)
-    if kind == "epic":
-        return _EPIC_TEMPLATE
-    base = root or Path(__file__).resolve().parents[2]
-    return (base / "templates" / f"{kind}.md").read_text(encoding="utf-8")
 
 def missing_sections(template_text_value: str, body: str) -> list[str]:
-    have = {_OPTIONAL.sub("", h).rstrip(":").strip().lower() for h in _SECTION.findall(body)}
-    return [h for h in _SECTION.findall(template_text_value) if not _OPTIONAL.search(h) and h.lower() not in have]
+    have = {_OPTIONAL.sub("", heading).rstrip(":").strip().lower() for heading in _SECTION.findall(body)}
+    return [heading for heading in _SECTION.findall(template_text_value)
+            if not _OPTIONAL.search(heading) and heading.lower() not in have]

@@ -18,20 +18,6 @@ from .shared.adapters.sqlite.connection import update_row
 from .shared.adapters.workspace_root import id_prefix
 from .shared.domain.errors import BoardError
 
-items = type("ItemsFacade", (), {
-    "RISKS": RISKS, "LEVELS": LEVELS,
-    "add_item": staticmethod(lambda conn, *a, **kw: add_item.add_item(items_ports(conn), *a, **kw)),
-    "get_item": staticmethod(lambda conn, key: show_item.get_item(items_ports(conn), key)),
-    "set_fields": staticmethod(lambda conn, key, actor, **kw: set_fields.set_fields(items_ports(conn), key, actor, **kw)),
-    "set_files": staticmethod(lambda conn, key, files, actor: set_files.set_files(items_ports(conn), key, files, actor)),
-    "add_link": staticmethod(lambda conn, key, kind, target, actor: links.add_link(items_ports(conn), key, kind, target, actor)),
-    "remove_link": staticmethod(lambda conn, key, kind, target, actor: links.remove_link(items_ports(conn), key, kind, target, actor)),
-    "add_dependency": staticmethod(lambda conn, key, other, actor: dependencies.add_dependency(items_ports(conn), key, other, actor)),
-    "remove_dependency": staticmethod(lambda conn, key, other, actor: dependencies.remove_dependency(items_ports(conn), key, other, actor)),
-    "add_label": staticmethod(lambda conn, key, label, actor: labels.add_label(items_ports(conn), key, label, actor)),
-    "remove_label": staticmethod(lambda conn, key, label, actor: labels.remove_label(items_ports(conn), key, label, actor)),
-    "log_event": staticmethod(lambda conn, iid, actor, field, old, new: items_ports(conn).items.log_event(iid, actor, field, old, new)),
-})
 _TITLE = re.compile(r"^# (.+?)(?:\s+(?:Implementation\s+)?Plan)?\s*$")
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
@@ -125,18 +111,18 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
             task["depends"], got_depends = _depends(m.group(1)), True
         if task["risk"] is None and (m := _RISK.search(line)):
             risk = m.group(1).strip("*`.,").lower()
-            if risk not in items.RISKS:
+            if risk not in RISKS:
                 raise BoardError(f"Task {number}: risk '{risk}' must be low, medium or high")
             task["risk"] = risk
         if task["level"] is None and (m := _LEVEL.search(line)):
             level = m.group(1).strip("*`.,").lower()
-            if level not in items.LEVELS:
+            if level not in LEVELS:
                 raise BoardError(f"Task {number}: level '{level}' must be low, medium or high")
             task["level"] = level
             reason = (m.group(2) or "").strip()
         if task["design"] is None and (m := _DESIGN.search(line)):
             task["design"] = m.group(1)
-    if task["level"] and task["risk"] and items.LEVELS.index(task["level"]) < items.RISKS.index(task["risk"]):
+    if task["level"] and task["risk"] and LEVELS.index(task["level"]) < RISKS.index(task["risk"]):
         if not reason:
             raise BoardError(f"{plan_name}: Task {number}: Level {task['level']} is below Risk {task['risk']}:"
                              f" raise it or give the reason, e.g. **Level:** {task['level']} (cherry-pick only)")
@@ -191,37 +177,39 @@ def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, level, repo
         fields["milestone"] = milestone
     if repo is not None and not (fill_repo and row and row["repo"]):   # fill_repo: keep a repo the item has
         fields["repo"] = repo
+    p = items_ports(conn)
     if row is None:
-        key = items.add_item(conn, prefix, kind, title, body=body, risk=risk, level=level, repo=repo,
-                             parent=fields.get("parent"), actor=actor)
-        item_id = items.get_item(conn, key)["id"]
+        key = add_item.add_item(p, prefix, kind, title, body=body, risk=risk, level=level, repo=repo,
+                                 parent=fields.get("parent"), actor=actor)
+        item_id = show_item.get_item(p, key)["id"]
         update_row(conn, "items", item_id, plan_path=plan_rel, plan_task_number=number)
         if fields.get("milestone"):
-            items.set_fields(conn, key, actor, milestone=fields["milestone"])
+            set_fields.set_fields(p, key, actor, milestone=fields["milestone"])
         return key, True, False
     changed = False
     if row["kind"] != kind:
-        item_id = items.get_item(conn, row["key"])["id"]
+        item_id = show_item.get_item(p, row["key"])["id"]
         update_row(conn, "items", item_id, kind=kind)
-        items.log_event(conn, item_id, actor, "kind", row["kind"], kind)
+        p.items.log_event(item_id, actor, "kind", row["kind"], kind)
         changed = True
-    return row["key"], False, bool(items.set_fields(conn, row["key"], actor, **fields)) or changed
+    return row["key"], False, bool(set_fields.set_fields(p, row["key"], actor, **fields)) or changed
 
 
 def _sync_files(conn, key, files, actor) -> bool:
-    return items.set_files(conn, key, files, actor)
+    return set_files.set_files(items_ports(conn), key, files, actor)
 
 
 def _sync_links(conn, key, wanted: set, actor) -> bool:
-    item_id = items.get_item(conn, key)["id"]
+    p = items_ports(conn)
+    item_id = show_item.get_item(p, key)["id"]
     current = {(r["kind"], r["target"]) for r in conn.execute(
         f"SELECT kind, target FROM item_links WHERE item_id=? AND kind IN ({','.join('?' * len(PLAN_LINK_KINDS))})",
         (item_id, *PLAN_LINK_KINDS))}
     changed = False
     for kind, target in sorted(current - wanted):
-        changed |= items.remove_link(conn, key, kind, target, actor)
+        changed |= links.remove_link(p, key, kind, target, actor)
     for kind, target in sorted(wanted - current):
-        changed |= items.add_link(conn, key, kind, target, actor)
+        changed |= links.add_link(p, key, kind, target, actor)
     return changed
 
 
@@ -239,13 +227,16 @@ def _sync_dependencies(conn, plan_rel: str, task_keys: dict[int, str], wanted: d
         number = owned[item_id][0]
         if number in current:
             current[number].add(owned[on_id][0])
+    p = items_ports(conn)
     changed = set()
     for number, key in task_keys.items():
         for on in sorted(current[number] - wanted[number]):
-            items.remove_dependency(conn, key, key_of[on], actor); changed.add(key)
+            dependencies.remove_dependency(p, key, key_of[on], actor)
+            changed.add(key)
     for number, key in task_keys.items():
         for on in sorted(wanted[number] - current[number]):
-            items.add_dependency(conn, key, task_keys[on], actor); changed.add(key)
+            dependencies.add_dependency(p, key, task_keys[on], actor)
+            changed.add(key)
     return changed
 
 
@@ -272,7 +263,7 @@ def _header_values(conn, plan: dict) -> tuple[str, object, object]:
     epic = milestone = _KEEP
     if plan["epic"]:
         epic = plan["epic"].strip("`*. ")
-        row = items.get_item(conn, epic)
+        row = show_item.get_item(items_ports(conn), epic)
         if row["kind"] != "epic":
             raise BoardError(f"**Epic:** {epic} is a {row['kind']}, not an epic")
     if plan["milestone"]:
@@ -386,7 +377,7 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
                                     fill_repo=inferred)
         did |= _sync_files(conn, key, task["files"], actor)
         did |= _sync_links(conn, key, base_links | ({("design", task["design"])} if task["design"] else set()), actor)
-        did |= (items.add_label if task["design"] else items.remove_label)(conn, key, "ui", actor)
+        did |= (labels.add_label if task["design"] else labels.remove_label)(items_ports(conn), key, "ui", actor)
         record(key, created, did)
         task_keys[task["number"]] = key
         paths = {p for _, p in task["files"]}

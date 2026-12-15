@@ -14,17 +14,16 @@ from pathlib import Path
 from . import agent_runs, coordination, documents, files_check, findings, milestones, plan_import, quota
 from . import squad_config as sc
 from .entry import wiring
-from .items.domain import catalog
+from .items.domain import catalog, sections
 from .items.use_cases import add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, show_item, template as template_case
-
-
-def _items(conn, root):
-    return wiring.items_ports(conn, root)
-
 from .shared.adapters.sqlite.backup import backup
 from .shared.adapters.sqlite.connection import open_board, transaction
 from .shared.adapters.workspace_root import id_prefix
 from .shared.domain.errors import BoardError, RootError
+
+
+def _items(conn, root):
+    return wiring.items_ports(conn, root)
 
 NONE_WORDS = ("none", "")
 
@@ -103,7 +102,7 @@ def _cmd_add(args, conn, root):
     body = _read_text(args.body_file) if args.body_file is not None else args.body
     if body is None:
         body = template_case.template(p, args.kind)
-    elif missing := __import__('omi_board.items.domain.sections', fromlist=['missing_sections']).missing_sections(template_case.template(p, args.kind), body):
+    elif missing := sections.missing_sections(template_case.template(p, args.kind), body):
         raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; see `template {args.kind}` for the sections")
     key = add_item_case.add_item(p, id_prefix(root), args.kind, args.title, body=body, priority=args.priority, risk=args.risk, level=args.level, repo=args.repo, parent=args.parent, actor=args.actor)
     return {"key": key}, key
