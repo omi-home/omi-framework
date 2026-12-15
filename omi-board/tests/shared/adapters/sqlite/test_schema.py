@@ -1,17 +1,15 @@
-"""omi_board.store and schema: conventions, migrations, root checks, backups."""
+"""omi_board.shared.adapters.sqlite.schema: migrations."""
 import os
 import re
 import sqlite3
-import stat
 import tempfile
-import threading
 import unittest
 from unittest import mock
 
 from helpers import PLUGIN, make_root, run_cli, run_cli_json
-from omi_board import schema, store
-from omi_board.store import RootError, open_board
-
+from omi_board.shared.adapters.sqlite import schema
+from omi_board.shared.adapters.sqlite.connection import open_board
+from omi_board.shared.domain.errors import RootError
 
 def _columns(conn, tables):
     """Each table's current columns, so a later migration that adds a column does not break the before/after match."""
@@ -22,42 +20,13 @@ def _rows(conn, columns):
     return {t: [tuple(r) for r in conn.execute(f"SELECT {c} FROM {t} ORDER BY id")] for t, c in columns.items()}
 
 
-class Store(unittest.TestCase):
+class Schema(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = self._tmp.name
 
     def tearDown(self):
         self._tmp.cleanup()
-
-    def test_creates_db_with_conventions(self):
-        # Catches: a table without PK/timestamps or a reference without a real FK.
-        conn = open_board(make_root(self.tmp))
-        self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
-        self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
-        for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
-            cols = {r["name"]: r for r in conn.execute(f"PRAGMA table_info({table})")}
-            self.assertEqual(cols["id"]["pk"], 1, table)
-            self.assertIn("created_at", cols, table); self.assertIn("updated_at", cols, table)
-            fks = {r["from"] for r in conn.execute(f"PRAGMA foreign_key_list({table})")}
-            self.assertEqual({c for c in cols if c.endswith("_id")} - fks, set(), table)
-        conn.close()
-
-    def test_first_open_waits_for_wal_switch(self):
-        # Catches (race found after 0.1.0, ~4% of 8 parallel first opens): `PRAGMA journal_mode=WAL` does not wait
-        # on busy_timeout while another process holds the write lock, so it failed at once.
-        root = make_root(self.tmp)
-        (root / ".omi/board").mkdir(parents=True)
-        other = sqlite3.connect(root / ".omi/board/board.db", isolation_level=None, check_same_thread=False)
-        other.execute("CREATE TABLE x(y)"); other.execute("BEGIN IMMEDIATE")   # another process writing
-        timer = threading.Timer(0.3, lambda: (other.execute("COMMIT"), other.close()))
-        timer.start()
-        try:
-            conn = open_board(root)
-        finally:
-            timer.join()
-        self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
-        conn.close()
 
     def test_migrate_twice_keeps_data(self):          # Review Focus 5
         root = make_root(self.tmp)
@@ -93,29 +62,6 @@ class Store(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(err, f"omi-board: {expected}\n")
 
-    def test_board_at_current_version_opens(self):
-        # Catches: a board at the code's version being refused.
-        root = make_root(self.tmp)
-        conn = open_board(root); conn.close()
-        conn = open_board(root)
-        try:
-            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
-                             list(range(1, len(schema.MIGRATIONS) + 1)))
-        finally:
-            conn.close()
-
-    def test_older_board_migrates_on_open(self):
-        # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
-        root = make_root(self.tmp)
-        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
-            conn = open_board(root); conn.close()        # the patch has exited: reopening applies the remaining migrations
-        conn = open_board(root)
-        try:
-            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
-                             list(range(1, len(schema.MIGRATIONS) + 1)))
-        finally:
-            conn.close()
-
     def _board_at_8(self, with_account, with_profile=False):
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:8]):
@@ -126,7 +72,7 @@ class Store(unittest.TestCase):
             conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
                          " VALUES ('mine', 'engineer', 'claudecode', 'sonnet', 'low', 'low', 1, 0)")
         conn.commit(); conn.close()
-        return open_board(root)   # applies migration 9
+        return open_board(root)
 
     def test_defaults_migration_turns_defaults_on_for_a_board_with_accounts(self):
         # Catches: an upgraded board reading its default profiles off, so the squad stops picking work.
@@ -479,54 +425,17 @@ class Store(unittest.TestCase):
         self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
         conn.close()
 
-    @unittest.skipIf(os.name == "nt", "POSIX file modes")
-    def test_open_board_makes_db_files_private(self):
-        # Catches: account secrets (plain text off Windows) readable by other users of the machine.
+    def test_older_board_migrates_on_open(self):
+        # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
         root = make_root(self.tmp)
-        open_board(root).close()
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
+            conn = open_board(root); conn.close()        # the patch has exited: reopening applies the remaining migrations
         conn = open_board(root)
-        for name in ("board.db", "board.db-wal", "board.db-shm"):
-            path = root / ".omi/board" / name
-            if path.exists():
-                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, name)
-        self.assertTrue((root / ".omi/board/board.db").exists())
-        conn.close()
-
-    def test_refuses_repo_root_and_bad_prefix(self):
-        root = make_root(self.tmp); (root / ".git").mkdir()
-        self.assertEqual(run_cli(root, "backup")[0], 2)
-        root2 = make_root(tempfile.mkdtemp(dir=self.tmp), {"version": 1, "board": {"idPrefix": "omi"}})
-        code, _, err = run_cli(root2, "backup")
-        self.assertEqual(code, 2); self.assertIn("board.idPrefix 'omi'", err)
-
-    def test_id_prefix_default_and_setting(self):
-        self.assertEqual(store.id_prefix(make_root(self.tmp)), "OMI")
-        root2 = make_root(tempfile.mkdtemp(dir=self.tmp), {"version": 1, "board": {"idPrefix": "SHOP2"}})
-        self.assertEqual(store.id_prefix(root2), "SHOP2")
-
-    def test_backup_keeps_ten(self):
-        root = make_root(self.tmp)
-        for _ in range(12):
-            store.backup(root)     # names must differ: include microseconds when the second repeats
-        self.assertEqual(len(list((root / ".omi/board/backups").glob("board-*.db"))), 10)
-        if os.name != "nt":   # a backup holds the same plain-text secrets as board.db
-            for path in (root / ".omi/board/backups").glob("board-*.db"):
-                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path.name)
-
-    def test_backup_cli_json(self):
-        root = make_root(self.tmp)
-        code, out, _ = run_cli(root, "backup", "--json")
-        self.assertEqual(code, 0); self.assertIn("board-", out)
-
-    def test_docs_list_every_table(self):
-        # Catches: a schema change that forgets docs/database/board.md.
-        conn = open_board(make_root(self.tmp))
-        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
-        conn.close()
-        doc = (PLUGIN / "docs/database/board.md").read_text(encoding="utf-8")
-        self.assertRegex(doc, r"```mermaid\s+erDiagram")
-        for table in tables:
-            self.assertRegex(doc, rf"\b{re.escape(table)}\b", table)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

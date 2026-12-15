@@ -1,7 +1,8 @@
 """Milestones of project 1: add, list with item counts, close, and set an item's milestone."""
 from datetime import date
 
-from .store import BoardError, update_row
+from .shared.adapters.sqlite.connection import update_row
+from .shared.domain.errors import BoardError
 
 
 def _row(conn, name: str):

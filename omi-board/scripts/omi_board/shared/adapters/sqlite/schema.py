@@ -506,8 +506,7 @@ def _widen_stage(conn) -> None:
 
 
 def _check_not_newer(conn) -> None:
-    # Local import: store imports this module, so a top-level import would be circular.
-    from .store import RootError
+    from ...domain.errors import RootError
     applied = _applied(conn)
     if applied:
         db_version = max(applied)

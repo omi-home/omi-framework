@@ -1,9 +1,9 @@
 """Web view of the board: static page, JSON snapshot, SSE pushes when board.db changes, and the settings write API.
 
 Binds 127.0.0.1 only. While it runs, the `quota-poller` thread refreshes each account whose quota went stale
-(quota.due), one at a time, on its own connection. GET everywhere, each request on its own read-only connection (web_data.open_readonly);
+(quota.due), one at a time, on its own connection. GET everywhere, each request on its own read-only connection (open_readonly);
 writes only under /api/settings (_ROUTES), each guarded by Host, the per-server CSRF token, Origin, a JSON
-content type and a 64 KiB body cap, run in one store.transaction as actor `web`. Items stay read-only.
+content type and a 64 KiB body cap, run in one transaction as actor `web`. Items stay read-only.
 """
 import hmac
 import json
@@ -21,9 +21,10 @@ from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import documents, provider_models, quota, squad_config, store
-from .store import BoardError
-from .web_data import item_detail, open_readonly, snapshot
+from . import documents, provider_models, quota, squad_config
+from .shared.adapters.sqlite.connection import open_board, open_readonly, transaction
+from .shared.domain.errors import BoardError
+from .web_data import item_detail, snapshot
 
 _PACKAGE = os.path.dirname(os.path.abspath(__file__)) + os.sep
 
@@ -257,7 +258,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         handler, groups = route
         try:
-            conn = store.open_board(self.server.root)
+            conn = open_board(self.server.root)
             try:
                 if handler is _fetch_models:   # reads only; never holds the write lock while it waits
                     self._json(200, handler(conn, body, *groups))
@@ -265,7 +266,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if handler is _refresh:   # commits its own writes; never holds the write lock while it waits
                     handler(conn, body, *groups)
                 else:
-                    with store.transaction(conn):
+                    with transaction(conn):
                         handler(conn, body, *groups)
                 self._json(200, squad_config.show(conn, _now()))
             finally:
@@ -377,7 +378,7 @@ def _poll(server) -> None:
     try:
         while not server.stopping.wait(POLLER_SECONDS):
             try:
-                conn = conn or store.open_board(server.root)
+                conn = conn or open_board(server.root)
                 _poll_tick(conn, last_try)
             except Exception:   # a locked board, a board that fails to open, anything unexpected
                 if conn is not None:
@@ -405,7 +406,7 @@ def make_server(root: Path, port: int = 8765) -> ThreadingHTTPServer:
 
 def serve(root: Path, port: int, open_browser: bool) -> None:
     open_readonly(root).close()          # no board: the standard error, never a new board
-    store.open_board(root).close()       # migrate once (a board from an older omi-board) before serving read-only
+    open_board(root).close()       # migrate once (a board from an older omi-board) before serving read-only
     server = make_server(root, port)
     url = f"http://{HOST}:{server.server_address[1]}/"
     print(f"omi-board web: {url}  (Ctrl+C to stop)", flush=True)

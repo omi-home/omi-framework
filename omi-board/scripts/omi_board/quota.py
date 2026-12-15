@@ -7,8 +7,9 @@ the network, so it must get a connection outside any transaction and commits its
 """
 from datetime import datetime, timedelta, timezone
 
-from . import harnesses, providers, squad_config, store
-from .store import BoardError
+from . import harnesses, providers, squad_config
+from .shared.adapters.sqlite.connection import transaction, update_row
+from .shared.domain.errors import BoardError
 
 KEEP_SAMPLES = timedelta(days=8)
 REST_WITHOUT_RESET = timedelta(hours=1)
@@ -119,10 +120,10 @@ def refresh(conn, account: str, actor: str, now: str, opener=None) -> dict:
         source, samples = read(conn, account, squad_config.secret_of(conn, account), now, opener)
     except BoardError as exc:
         if not _resting(row, now):   # a resting account keeps why it rests
-            with store.transaction(conn):
+            with transaction(conn):
                 _set_error(conn, account, str(exc), actor)
         raise
-    with store.transaction(conn):
+    with transaction(conn):
         row = squad_config._account(conn, account)
         if row["last_error"] is not None and not _resting(row, now):
             _set_error(conn, account, None, actor)
@@ -136,7 +137,7 @@ def _resting(row, now: str) -> bool:
 
 def _set_error(conn, account: str, error: str | None, actor: str) -> None:
     row = squad_config._account(conn, account)
-    store.update_row(conn, "accounts", row["id"], last_error=error)
+    update_row(conn, "accounts", row["id"], last_error=error)
     squad_config._log(conn, actor, "account", account, "last_error", row["last_error"], error)
 
 

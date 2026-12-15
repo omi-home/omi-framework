@@ -1,9 +1,10 @@
 """File locks (all of an item's files or none) and the serialized merge queue (one item `merging` at a time).
 
-Run inside store.transaction(): BEGIN IMMEDIATE makes check-then-insert atomic across processes.
+Run inside transaction(): BEGIN IMMEDIATE makes check-then-insert atomic across processes.
 """
 from .items import get_item, log_event
-from .store import BoardError, update_row
+from .shared.adapters.sqlite.connection import update_row
+from .shared.domain.errors import BoardError
 
 
 def _files(conn, item) -> list[str]:

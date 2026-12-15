@@ -12,7 +12,8 @@ from pathlib import Path
 from helpers import SCRIPT, make_root, run_cli, run_cli_json
 from omi_board import items
 from omi_board.items import effective_level
-from omi_board.store import BoardError, open_board, transaction
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+from omi_board.shared.domain.errors import BoardError
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "plan.md"
 

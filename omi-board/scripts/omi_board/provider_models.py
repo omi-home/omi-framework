@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from . import squad_config
-from .store import BoardError
+from .shared.domain.errors import BoardError
 
 ANTHROPIC_BASE = "https://api.anthropic.com"
 ANTHROPIC_VERSION = "2023-06-01"

@@ -14,9 +14,12 @@ import urllib.request
 from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
-from omi_board import schema, web
-from omi_board.store import RootError
-from omi_board.web_data import open_readonly, snapshot
+from omi_board import web
+from omi_board.shared.adapters.sqlite import schema
+from omi_board.shared.adapters.sqlite.connection import open_board
+from omi_board.shared.adapters.sqlite.connection import open_board as board_open, open_readonly
+from omi_board.shared.domain.errors import RootError
+from omi_board.web_data import snapshot
 
 
 @contextlib.contextmanager
@@ -345,7 +348,7 @@ class Poller(unittest.TestCase):
         # open) silently ending the poller thread, so the quota goes stale until the server restarts.
         dues, refreshes, ticked = [], [], threading.Event()
         opens = []
-        real_open = web.store.open_board
+        real_open = board_open
 
         def open_board(root):
             opens.append(root)
@@ -365,7 +368,7 @@ class Poller(unittest.TestCase):
 
         with mock.patch.object(web, "POLLER_SECONDS", 0.05), mock.patch.object(web.quota, "due", side_effect=due), \
                 mock.patch.object(web.quota, "refresh", side_effect=refresh), \
-                mock.patch.object(web.store, "open_board", side_effect=open_board):
+                mock.patch.object(web, "open_board", side_effect=open_board):
             server = web.make_server(self.root, 0)
             try:
                 poller = next(t for t in threading.enumerate() if t.name == "quota-poller")
@@ -448,8 +451,8 @@ class SettingsApi(unittest.TestCase):
         account = next(a for a in data["accounts"] if a["name"] == "sub")
         self.assertTrue(account["has_secret"])
         self.assertEqual(account["secret_hint"][-4:], "2345")
-        from omi_board import squad_config, store
-        conn = store.open_board(self.root)
+        from omi_board import squad_config
+        conn = open_board(self.root)
         try:
             self.assertEqual(squad_config.secret_of(conn, "sub"), "sk-abc12345")
             self.assertEqual(conn.execute("SELECT actor FROM settings_events LIMIT 1").fetchone()[0], "web")

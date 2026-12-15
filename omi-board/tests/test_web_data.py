@@ -1,12 +1,12 @@
 """Read-only snapshot for the web view."""
 import os
-import sqlite3
 import tempfile
 import unittest
 
 from helpers import make_root, run_cli, run_cli_json
-from omi_board.store import BoardError
-from omi_board.web_data import item_detail, open_readonly, snapshot
+from omi_board.shared.domain.errors import BoardError
+from omi_board.shared.adapters.sqlite.connection import open_readonly
+from omi_board.web_data import item_detail, snapshot
 
 
 class WebData(unittest.TestCase):
@@ -34,21 +34,7 @@ class WebData(unittest.TestCase):
     def items(self):
         return {i["key"]: i for i in snapshot(self.conn)["items"]}
 
-    def test_no_board(self):
-        with tempfile.TemporaryDirectory() as empty:
-            with self.assertRaises(BoardError) as cm:
-                open_readonly(make_root(empty))
-        self.assertIn("no board yet", str(cm.exception))
 
-    def test_relative_root(self):
-        parent = os.path.dirname(self.root.resolve())
-        cwd = os.getcwd()
-        os.chdir(parent)
-        try:
-            conn = open_readonly(type(self.root)(os.path.basename(self.root)))
-            conn.close()
-        finally:
-            os.chdir(cwd)
 
     def test_documents_in_snapshot_and_item_detail(self):
         # Catches: docs missing from the snapshot, or an item's spec/plan links not resolved to document status.
@@ -74,9 +60,6 @@ class WebData(unittest.TestCase):
         docs = item_detail(self.conn, self.t1)["documents"]
         self.assertEqual([(d["kind"], d["path"], d["status"]) for d in docs], [("design", "docs/design/f", "draft")])
 
-    def test_readonly(self):
-        with self.assertRaises(sqlite3.OperationalError):
-            self.conn.execute("UPDATE items SET title='x'")
 
     def test_stage_since_and_run(self):
         items = self.items()

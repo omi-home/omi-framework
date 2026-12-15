@@ -10,7 +10,7 @@ from unittest import mock
 
 from helpers import PLUGIN, make_root, run_cli, run_cli_json
 from omi_board import provider_models
-from omi_board.store import BoardError
+from omi_board.shared.domain.errors import BoardError
 
 KEY = "sk-secret-key-0000"
 

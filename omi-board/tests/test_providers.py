@@ -9,7 +9,8 @@ from helpers import SCRIPTS, make_root
 from test_quota import MESSAGES_HEADERS, NOW, SECRET, FakeHttp, _http_error, _Response
 from omi_board import harnesses, providers, quota
 from omi_board import squad_config as sc
-from omi_board.store import BoardError, open_board, transaction
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+from omi_board.shared.domain.errors import BoardError
 
 
 class Providers(unittest.TestCase):

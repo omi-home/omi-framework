@@ -1,13 +1,14 @@
 """omi-squad configuration on the board: settings, accounts (sealed secret, protocol, model list), profiles, and
 the account a run uses. Writers take `actor` and log one settings_events row per change; callers run them inside
-store.transaction(), so the change and its history commit together. A secret is never returned (only by
+transaction(), so the change and its history commit together. A secret is never returned (only by
 `secret_of`) nor logged: its event is field `secret` with value NULL or "changed".
 """
 from datetime import datetime, timezone
 
 from . import harnesses, providers, quota, secret_box
 from .items import LEVELS
-from .store import BoardError, update_row
+from .shared.adapters.sqlite.connection import update_row
+from .shared.domain.errors import BoardError
 
 KEEP = object()   # "leave this field as it is" for optional keyword arguments where None means "clear"
 
@@ -289,7 +290,7 @@ def move_account(conn, name: str, priority, actor: str) -> None:
 
 
 def utc_stamp(value: str) -> str:
-    """An ISO-8601 time with a timezone ("Z" or an offset) in the board stamp format (store.NOW_SQL,
+    """An ISO-8601 time with a timezone ("Z" or an offset) in the board stamp format (NOW_SQL,
     `YYYY-MM-DDTHH:MM:SS.mmmZ`), so stored rest times and `now` compare correctly as text."""
     try:
         parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00").replace("z", "+00:00"))

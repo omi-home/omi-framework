@@ -4,7 +4,8 @@ import difflib
 import hashlib
 from pathlib import Path
 
-from .store import NOW_SQL, BoardError, update_row
+from .shared.adapters.sqlite.connection import NOW_SQL, update_row
+from .shared.domain.errors import BoardError
 
 FOLDERS = {"docs/specs": "spec", "docs/plans": "plan", "docs/design": "design"}
 TEXT_SUFFIXES = {".md", ".html", ".css", ".js", ".txt"}

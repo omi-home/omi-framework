@@ -1,11 +1,12 @@
 """Work items: create, read, change fields (one item_events row per change), list, history.
 
-Callers run these inside store.transaction(): the next number is read under the write lock.
+Callers run these inside transaction(): the next number is read under the write lock.
 """
 import re
 from pathlib import Path
 
-from .store import BoardError, update_row
+from .shared.adapters.sqlite.connection import update_row
+from .shared.domain.errors import BoardError
 
 KINDS = ("epic", "feature", "nfr", "change", "task", "bug", "chore")
 KIND_TAG = {"epic": "Epic", "feature": "FR", "nfr": "NFR", "change": "CR", "task": "Task", "bug": "Bug", "chore": "Chore"}

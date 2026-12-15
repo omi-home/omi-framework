@@ -14,7 +14,8 @@ from omi_board import agent_runs, items, quota
 from omi_board.harnesses import claudecode
 from omi_board.providers import claude_subscription
 from omi_board import squad_config as sc
-from omi_board.store import BoardError, open_board, transaction
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+from omi_board.shared.domain.errors import BoardError
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "rate_limit_event.jsonl"
 EVENT = FIXTURE.read_text(encoding="utf-8").splitlines()[1]

@@ -4,7 +4,8 @@ import unittest
 
 from helpers import make_plan_repo, make_root, run_cli, run_cli_json
 from omi_board import documents
-from omi_board.store import BoardError, open_board
+from omi_board.shared.adapters.sqlite.connection import open_board
+from omi_board.shared.domain.errors import BoardError
 
 SPEC = "docs/specs/shop.md"
 PLAN = "docs/plans/p.md"

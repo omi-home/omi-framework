@@ -11,7 +11,9 @@ import subprocess
 from pathlib import Path
 
 from . import documents, items
-from .store import BoardError, id_prefix, update_row
+from .shared.adapters.sqlite.connection import update_row
+from .shared.adapters.workspace_root import id_prefix
+from .shared.domain.errors import BoardError
 
 _TITLE = re.compile(r"^# (.+?)(?:\s+(?:Implementation\s+)?Plan)?\s*$")
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")

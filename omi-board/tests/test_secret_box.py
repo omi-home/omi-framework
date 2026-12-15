@@ -4,7 +4,7 @@ import unittest
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
 from omi_board import secret_box
-from omi_board.store import BoardError
+from omi_board.shared.domain.errors import BoardError
 
 WINDOWS = sys.platform == "win32"
 

@@ -11,9 +11,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, coordination, documents, files_check, findings, items, milestones, plan_import, quota, store
+from . import agent_runs, coordination, documents, files_check, findings, items, milestones, plan_import, quota
 from . import squad_config as sc
-from .store import BoardError, RootError
+from .shared.adapters.sqlite.backup import backup
+from .shared.adapters.sqlite.connection import open_board, transaction
+from .shared.adapters.workspace_root import id_prefix
+from .shared.domain.errors import BoardError, RootError
 
 NONE_WORDS = ("none", "")
 
@@ -76,7 +79,7 @@ def _show_text(data: dict) -> str:
 # ---- handlers ---------------------------------------------------------------------------------------------
 
 def _cmd_backup(args, conn, root):
-    path = store.backup(root)
+    path = backup(root)
     return {"path": path.as_posix()}, path.as_posix()
 
 
@@ -94,7 +97,7 @@ def _cmd_add(args, conn, root):
     elif missing := items.missing_sections(args.kind, body):
         raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; "
                          f"see `template {args.kind}` for the sections")
-    key = items.add_item(conn, store.id_prefix(root), args.kind, args.title, body=body,
+    key = items.add_item(conn, id_prefix(root), args.kind, args.title, body=body,
                          priority=args.priority, risk=args.risk, level=args.level,
                          repo=args.repo, parent=args.parent, actor=args.actor)
     return {"key": key}, key
@@ -189,7 +192,7 @@ def _cmd_milestone(args, conn, root):
 
 def _cmd_import_plan(args, conn, root):
     if conn.execute("SELECT 1 FROM items LIMIT 1").fetchone():
-        store.backup(root)   # snapshot of the committed board, taken before this transaction writes
+        backup(root)   # snapshot of the committed board, taken before this transaction writes
     plan = Path(args.plan)   # relative to the workspace, as the board skill writes it, not to the shell's cwd
     data = plan_import.import_plan(conn, root, plan if plan.is_absolute() else root / plan, repo=args.repo,
                                    actor=args.actor)
@@ -856,11 +859,11 @@ def build_parser() -> argparse.ArgumentParser:
 def _run(args, root: Path):
     if args.run in (_cmd_backup, _cmd_template, _cmd_files_check):   # backup opens its own connection; template and files-check need no board
         return args.run(args, None, root)
-    conn = store.open_board(root)
+    conn = open_board(root)
     try:
         if args.run is _cmd_sc_account_refresh or getattr(args, "fetch", False):   # never hold the lock while waiting
             return args.run(args, conn, root)
-        with store.transaction(conn):
+        with transaction(conn):
             return args.run(args, conn, root)
     finally:
         conn.close()

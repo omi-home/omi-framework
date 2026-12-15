@@ -9,7 +9,8 @@ from helpers import make_root
 from omi_board import squad_config as sc
 from omi_board.agent_runs import start_run
 from omi_board.items import add_item
-from omi_board.store import BoardError, RootError, open_board, transaction
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+from omi_board.shared.domain.errors import BoardError, RootError
 
 NOW = "2026-12-07T10:00:00Z"
 PAST = "2026-12-07T09:00:00Z"
@@ -522,7 +523,7 @@ class SquadConfig(unittest.TestCase):
         # Catches: a dev board that applied an earlier draft of migration 4 failing to open, or its profiles
         # left without a level or position.
         from unittest import mock
-        from omi_board import schema
+        from omi_board.shared.adapters.sqlite import schema
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
         root = make_root(tmp.name)
         draft = schema.MIGRATIONS[3].replace("    level TEXT NOT NULL CHECK (level IN ('low','medium','high')),\n", "")
@@ -643,7 +644,7 @@ class SquadConfig(unittest.TestCase):
 
     def test_newer_board_squad_config_refuses_to_open(self):
         # Catches: reading squad config off a newer board crashing on an unknown role instead of refusing at open.
-        from omi_board import schema
+        from omi_board.shared.adapters.sqlite import schema
         self.conn.close()
         newer = len(schema.MIGRATIONS) + 1
         raw = sqlite3.connect(Path(self._tmp.name) / ".omi/board/board.db")

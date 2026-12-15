@@ -1,28 +1,13 @@
 """Read-only view of the board for the web page: one snapshot dict, one item detail."""
-import sqlite3
 from datetime import datetime, timezone
-from pathlib import Path
 
-from . import coordination, documents, store
+from . import coordination, documents
 from .agent_runs import list_runs, totals
 from .findings import list_findings
 from .items import get_item, history, item_dict, list_items
 from .milestones import list_milestones
-from .store import BoardError
 
 EVENT_LIMIT = 30
-
-
-def open_readonly(root: Path) -> sqlite3.Connection:
-    """Open board.db read-only; never creates or migrates (unlike store.open_board)."""
-    store.check_root(root)
-    path = (store.board_dir(root) / "board.db").resolve()
-    if not path.exists():
-        raise BoardError(f"no board yet in {root}; import a plan first")
-    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=5000")
-    return conn
 
 
 def _agent(runs, prefix):

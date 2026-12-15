@@ -2,7 +2,8 @@
 import json
 
 from .items import get_item
-from .store import BoardError, update_row
+from .shared.adapters.sqlite.connection import update_row
+from .shared.domain.errors import BoardError
 
 COLUMNS = ("slot", "profile", "harness", "model", "effort", "harness_session", "input_tokens", "output_tokens",
            "cache_read_tokens", "cache_creation_tokens", "cost_usd", "duration_ms", "outcome", "account", "skills")

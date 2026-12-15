@@ -1,7 +1,7 @@
 """Seal account secrets for board.db: Windows DPAPI (bound to the Windows user), plain UTF-8 elsewhere."""
 import sys
 
-from .store import BoardError
+from .shared.domain.errors import BoardError
 
 _DESCRIPTION = "omi-board"
 _UNDECRYPTABLE = "secret cannot be decrypted by this Windows user"

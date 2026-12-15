@@ -3,8 +3,9 @@
 import json
 from datetime import datetime, timedelta, timezone
 
-from .. import squad_config, store
-from ..store import BoardError
+from .. import squad_config
+from ..shared.adapters.sqlite.connection import transaction, update_row
+from ..shared.domain.errors import BoardError
 
 WINDOWS = {"five_hour": timedelta(hours=5), "seven_day": timedelta(days=7)}
 READ_COST = "~8 input tokens per read"
@@ -93,8 +94,8 @@ def _ask_usage_endpoint(conn, account: str, secret: str, now: str, opener) -> li
             code, retry_headers = exc.code, exc.headers
         if code == 429:
             retry = _stamp(_parse_stamp(now) + timedelta(seconds=_retry_after(retry_headers)))
-            with store.transaction(conn):
-                store.update_row(conn, "accounts", squad_config._account(conn, account)["id"],
+            with transaction(conn):
+                update_row(conn, "accounts", squad_config._account(conn, account)["id"],
                                  usage_retry_after=retry)
         return []
     except (OSError, ValueError):   # URLError, timeout, bad JSON

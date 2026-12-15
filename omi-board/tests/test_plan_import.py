@@ -7,7 +7,8 @@ from pathlib import Path
 
 from helpers import make_root, run_cli, run_cli_json
 from omi_board.plan_import import parse_plan
-from omi_board.store import BoardError, open_board
+from omi_board.shared.adapters.sqlite.connection import open_board
+from omi_board.shared.domain.errors import BoardError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 FIXTURE = FIXTURES / "plan.md"
