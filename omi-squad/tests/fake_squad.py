@@ -14,7 +14,6 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root
-from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import merge, run_task
 from omi_squad.pipeline.use_cases.run import run
 from omi_squad.plan.use_cases.init import init as plan_init
@@ -390,15 +389,6 @@ class PipelineBase(unittest.TestCase):
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "findings")])
-
-    def _conflicting_merge_one(self):
-        """merge_one that stops every key at a rebase conflict, as the real one does (stage merging, queue done)."""
-        def merge_one(p, sq, key):
-            p.board.move_stage(key, "merging")
-            p.board.queue("done", key)
-            merge._set_result(p, key, "conflict", "rebase conflicts")
-            return Stop(key, "conflict", "rebase conflicts")
-        return merge_one
 
     def _parked_a_and_b(self):
         """OMI-2 (A) parked at the gate with a started run to resume; OMI-3 (B) parked at `waiting`, gated:

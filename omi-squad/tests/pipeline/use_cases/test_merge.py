@@ -24,6 +24,15 @@ class DrainLock(unittest.TestCase):
 
 
 class Merge(PipelineBase):
+    def _conflicting_merge_one(self):
+        """merge_one that stops every key at a rebase conflict, as the real one does (stage merging, queue done)."""
+        def merge_one(p, sq, key):
+            p.board.move_stage(key, "merging")
+            p.board.queue("done", key)
+            merge._set_result(p, key, "conflict", "rebase conflicts")
+            return Stop(key, "conflict", "rebase conflicts")
+        return merge_one
+
     def test_merge_queued_on_dirty_host_reports_one_sync_stop(self):
         # Catches: `drain_queue` appending the per-merge `sync` stop and `finish` unpacking it again, so the
         # `merge` recovery (all_merged) reports the same `sync` stop twice.
