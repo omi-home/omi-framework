@@ -10,11 +10,28 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import documents, items
+from . import documents
+from .entry.wiring import items_ports
+from .items.domain.catalog import LEVELS, RISKS
+from .items.use_cases import add_item, dependencies, labels, links, set_fields, set_files, show_item
 from .shared.adapters.sqlite.connection import update_row
 from .shared.adapters.workspace_root import id_prefix
 from .shared.domain.errors import BoardError
 
+items = type("ItemsFacade", (), {
+    "RISKS": RISKS, "LEVELS": LEVELS,
+    "add_item": staticmethod(lambda conn, *a, **kw: add_item.add_item(items_ports(conn), *a, **kw)),
+    "get_item": staticmethod(lambda conn, key: show_item.get_item(items_ports(conn), key)),
+    "set_fields": staticmethod(lambda conn, key, actor, **kw: set_fields.set_fields(items_ports(conn), key, actor, **kw)),
+    "set_files": staticmethod(lambda conn, key, files, actor: set_files.set_files(items_ports(conn), key, files, actor)),
+    "add_link": staticmethod(lambda conn, key, kind, target, actor: links.add_link(items_ports(conn), key, kind, target, actor)),
+    "remove_link": staticmethod(lambda conn, key, kind, target, actor: links.remove_link(items_ports(conn), key, kind, target, actor)),
+    "add_dependency": staticmethod(lambda conn, key, other, actor: dependencies.add_dependency(items_ports(conn), key, other, actor)),
+    "remove_dependency": staticmethod(lambda conn, key, other, actor: dependencies.remove_dependency(items_ports(conn), key, other, actor)),
+    "add_label": staticmethod(lambda conn, key, label, actor: labels.add_label(items_ports(conn), key, label, actor)),
+    "remove_label": staticmethod(lambda conn, key, label, actor: labels.remove_label(items_ports(conn), key, label, actor)),
+    "log_event": staticmethod(lambda conn, iid, actor, field, old, new: items_ports(conn).items.log_event(iid, actor, field, old, new)),
+})
 _TITLE = re.compile(r"^# (.+?)(?:\s+(?:Implementation\s+)?Plan)?\s*$")
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")

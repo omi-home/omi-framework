@@ -1,7 +1,7 @@
 """Agent runs: what each agent session cost, per item and in total, and the skills it used."""
 import json
 
-from .items import get_item
+get_item = lambda conn, key: SqliteItems(conn).get_item(key)
 from .shared.adapters.sqlite.connection import update_row
 from .shared.domain.errors import BoardError
 
@@ -23,7 +23,7 @@ def skills_json(text: str) -> str:
 
 
 def add_run(conn, key: str, **fields) -> int:
-    item = get_item(conn, key)
+    item = SqliteItems(conn).get_item(key)
     unknown = set(fields) - set(COLUMNS)
     if unknown:
         raise ValueError(f"unknown agent_runs fields: {sorted(unknown)}")
@@ -44,7 +44,7 @@ def finish_run(conn, key: str, run_id: int, **fields) -> None:
     unknown = set(fields) - set(COLUMNS)
     if unknown:
         raise ValueError(f"unknown agent_runs fields: {sorted(unknown)}")
-    item = get_item(conn, key)
+    item = SqliteItems(conn).get_item(key)
     if not conn.execute("SELECT 1 FROM agent_runs WHERE id=? AND item_id=?", (run_id, item["id"])).fetchone():
         raise BoardError(f"run {run_id} is not a run of {key}")
     update_row(conn, "agent_runs", run_id, **fields)

@@ -4,7 +4,11 @@ from datetime import datetime, timezone
 from . import coordination, documents
 from .agent_runs import list_runs, totals
 from .findings import list_findings
-from .items import get_item, history, item_dict, list_items
+from .items.adapters.sqlite_items import SqliteItems
+get_item = lambda conn, key: SqliteItems(conn).get_item(key)
+history = lambda conn, key: SqliteItems(conn).history(key)
+item_dict = lambda conn, row: SqliteItems(conn).item_dict(row)
+list_items = lambda conn: SqliteItems(conn).list_items()
 from .milestones import list_milestones
 
 EVENT_LIMIT = 30

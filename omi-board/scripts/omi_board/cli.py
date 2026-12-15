@@ -11,8 +11,16 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, coordination, documents, files_check, findings, items, milestones, plan_import, quota
+from . import agent_runs, coordination, documents, files_check, findings, milestones, plan_import, quota
 from . import squad_config as sc
+from .entry import wiring
+from .items.domain import catalog
+from .items.use_cases import add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, show_item, template as template_case
+
+
+def _items(conn, root):
+    return wiring.items_ports(conn, root)
+
 from .shared.adapters.sqlite.backup import backup
 from .shared.adapters.sqlite.connection import open_board, transaction
 from .shared.adapters.workspace_root import id_prefix
@@ -44,7 +52,7 @@ def _file_arg(value):
     if value.lower() == "none":
         return ("none", None)
     action, sep, path = value.partition(":")
-    if not sep or action not in items.FILE_ACTIONS or not path:
+    if not sep or action not in catalog.FILE_ACTIONS or not path:
         raise argparse.ArgumentTypeError(
             f"'{value}' must be <create|modify|test>:<path> or none (e.g. modify:a.py)")
     return (action, path)
@@ -63,7 +71,7 @@ def _table(rows: list[dict]) -> str:
     if not rows:
         return "(no items)"
     cols = ("key", "status", "stage", "level", "kind", "title")
-    shown = {"title": lambda r: items.tagged(r["kind"], r["title"]), "level": lambda r: r["effective_level"]}
+    shown = {"title": lambda r: catalog.tagged(r["kind"], r["title"]), "level": lambda r: r["effective_level"]}
     cells = [[str((shown[c](r) if c in shown else r[c]) or "-") for c in cols] for r in rows]
     widths = [max(len(c.upper()), *(len(row[i]) for row in cells)) for i, c in enumerate(cols)]
     lines = ["  ".join(c.upper().ljust(w) for c, w in zip(cols, widths)).rstrip()]
@@ -91,33 +99,33 @@ def _read_text(path: str) -> str:
 
 
 def _cmd_add(args, conn, root):
+    p = _items(conn, root)
     body = _read_text(args.body_file) if args.body_file is not None else args.body
     if body is None:
-        body = items.template(args.kind)
-    elif missing := items.missing_sections(args.kind, body):
-        raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; "
-                         f"see `template {args.kind}` for the sections")
-    key = items.add_item(conn, id_prefix(root), args.kind, args.title, body=body,
-                         priority=args.priority, risk=args.risk, level=args.level,
-                         repo=args.repo, parent=args.parent, actor=args.actor)
+        body = template_case.template(p, args.kind)
+    elif missing := __import__('omi_board.items.domain.sections', fromlist=['missing_sections']).missing_sections(template_case.template(p, args.kind), body):
+        raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; see `template {args.kind}` for the sections")
+    key = add_item_case.add_item(p, id_prefix(root), args.kind, args.title, body=body, priority=args.priority, risk=args.risk, level=args.level, repo=args.repo, parent=args.parent, actor=args.actor)
     return {"key": key}, key
 
 
 def _cmd_show(args, conn, root):
-    data = items.item_dict(conn, items.get_item(conn, args.key), full=True)
-    return data, _show_text({**data, "title": items.tagged(data["kind"], data["title"])})
+    p = _items(conn, root)
+    data = show_item.item_dict(p, show_item.get_item(p, args.key), full=True)
+    return data, _show_text({**data, "title": catalog.tagged(data["kind"], data["title"])})
 
 
 def _cmd_template(args, conn, root):
-    text = items.template(args.kind)
+    text = template_case.template(_items(conn, root), args.kind)
     return {"kind": args.kind, "template": text}, text.rstrip("\n")
 
 
 def _cmd_list(args, conn, root):
-    rows = items.list_items(conn, status=args.status, stage=args.stage, kind=args.kind, assignee=args.assignee,
-                            milestone=args.milestone, label=args.label, repo=args.repo)
-    data = [items.item_dict(conn, r) for r in rows]
+    p = _items(conn, root)
+    rows = list_items_case.list_items(p, status=args.status, stage=args.stage, kind=args.kind, assignee=args.assignee, milestone=args.milestone, label=args.label, repo=args.repo)
+    data = [show_item.item_dict(p, r) for r in rows]
     return data, _table(data)
+
 
 
 def _cmd_edit(args, conn, root):
@@ -125,26 +133,26 @@ def _cmd_edit(args, conn, root):
               if getattr(args, name) is not None}
     fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "level", "repo", "parent", "milestone")
                    if getattr(args, name) is not None})
-    changed = items.set_fields(conn, args.key, args.actor, **fields)
+    changed = set_fields.set_fields(_items(conn, root), args.key, args.actor, **fields)
     given = getattr(args, "file", None)
     if given is not None:
         files = [] if any(action == "none" for action, _ in given) else list(given)
-        if items.set_files(conn, args.key, files, args.actor):
+        if set_files.set_files(_items(conn, root), args.key, files, args.actor):
             changed.append("files")
     return _changed(args.key, changed)
 
 
 def _cmd_move(args, conn, root):
     fields = {"status": args.status} if args.status is not None else {"stage": args.stage}
-    return _changed(args.key, items.set_fields(conn, args.key, args.actor, reason=args.reason, **fields))
+    return _changed(args.key, set_fields.set_fields(_items(conn, root), args.key, args.actor, reason=args.reason, **fields))
 
 
 def _cmd_assign(args, conn, root):
-    return _changed(args.key, items.set_fields(conn, args.key, args.actor, assignee=_nullable(args.who)))
+    return _changed(args.key, set_fields.set_fields(_items(conn, root), args.key, args.actor, assignee=_nullable(args.who)))
 
 
 def _cmd_history(args, conn, root):
-    data = items.history(conn, args.key)
+    data = history_case.history(_items(conn, root), args.key)
     text = "\n".join(f"{e['at']}  {e['actor']}  {e['field']}: {e['old']} -> {e['new']}" for e in data)
     return data, text
 
@@ -155,21 +163,21 @@ def _changed(key, changed):
 
 def _cmd_label(args, conn, root):
     if args.remove:
-        done = items.remove_label(conn, args.key, args.label, args.actor)
+        done = labels.remove_label(_items(conn, root), args.key, args.label, args.actor)
     else:
-        done = items.add_label(conn, args.key, args.label, args.actor)
+        done = labels.add_label(_items(conn, root), args.key, args.label, args.actor)
     return _changed(args.key, ["label"] if done else [])
 
 
 def _cmd_link(args, conn, root):
-    return _changed(args.key, ["link"] if items.add_link(conn, args.key, args.kind, args.target, args.actor) else [])
+    return _changed(args.key, ["link"] if links.add_link(_items(conn, root), args.key, args.kind, args.target, args.actor) else [])
 
 
 def _cmd_depend(args, conn, root):
     if args.remove:
-        done = items.remove_dependency(conn, args.key, args.on_key, args.actor)
+        done = dependencies.remove_dependency(_items(conn, root), args.key, args.on_key, args.actor)
     else:
-        done = items.add_dependency(conn, args.key, args.on_key, args.actor)
+        done = dependencies.add_dependency(_items(conn, root), args.key, args.on_key, args.actor)
     return _changed(args.key, ["depends_on"] if done else [])
 
 

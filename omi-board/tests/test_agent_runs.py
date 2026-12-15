@@ -5,7 +5,7 @@ import unittest
 from helpers import make_root, run_cli, run_cli_json
 from omi_board import squad_config as sc
 from omi_board.agent_runs import finish_run, list_runs, start_run
-from omi_board.items import add_item
+from omi_board.items.use_cases.add_item import add_item
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 
 

@@ -6,7 +6,7 @@ transaction(), so the change and its history commit together. A secret is never 
 from datetime import datetime, timezone
 
 from . import harnesses, providers, quota, secret_box
-from .items import LEVELS
+from .items.domain.catalog import LEVELS
 from .shared.adapters.sqlite.connection import update_row
 from .shared.domain.errors import BoardError
 
