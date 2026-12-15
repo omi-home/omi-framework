@@ -28,7 +28,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str]]:
             results.append("scope: FAIL " + ", ".join(scope["outside"]))
             return False, text, list(scope["outside"])
         results.append("scope: ok")
-        selected, skipped = _verify_commands(sq, repo, p.git.repo_of, [f["path"] for f in item["files"]])
+        selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, [f["path"] for f in item["files"]])
         results.extend(f"skipped: {cmd}" for cmd in skipped)
         checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]
         checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/skills/scripts/omi-check.py --root /ws"))

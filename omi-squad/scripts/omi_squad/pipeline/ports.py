@@ -37,7 +37,7 @@ class Agents(Protocol):
     def collect(self, key: str) -> Outcome: ...
 
 
-class GitPort(Protocol):
+class Repos(Protocol):
     def repo_of(self, app_path: str) -> str: ...
 
 
@@ -52,5 +52,5 @@ class Ports:
     jobs: Jobs
     state: State
     agents: Agents
-    git: GitPort
+    repos: Repos
     release_suite: ReleaseSuite

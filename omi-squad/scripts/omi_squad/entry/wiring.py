@@ -88,4 +88,4 @@ class _ReleaseSuite:
 def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
     containers = _PipelineContainers(sq)
     return PipelinePorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers), state=RunState(sq),
-                         agents=_Agents(sq, board), git=_AppRepos(sq), release_suite=_ReleaseSuite())
+                         agents=_Agents(sq, board), repos=_AppRepos(sq), release_suite=_ReleaseSuite())
