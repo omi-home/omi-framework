@@ -8,7 +8,7 @@ SKILLS_SCRIPTS = PLUGIN.parent / "omi-skills" / "scripts"
 if str(SKILLS_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SKILLS_SCRIPTS))
 
-MIGRATED: tuple[str, ...] = ("omi-board/scripts/omi_board/shared/", "omi-board/tests/shared/", "omi-board/scripts/omi_board/items/", "omi-board/tests/items/", "omi-board/scripts/omi_board/entry/wiring.py", "omi-board/scripts/omi_board/milestones/", "omi-board/tests/milestones/", "omi-board/scripts/omi_board/coordination/", "omi-board/tests/coordination/", "omi-board/scripts/omi_board/findings/", "omi-board/tests/findings/", "omi-board/scripts/omi_board/runs/", "omi-board/tests/runs/", "omi-board/tests/e2e/runs/")
+MIGRATED: tuple[str, ...] = ("omi-board/scripts/omi_board/shared/", "omi-board/tests/shared/", "omi-board/scripts/omi_board/items/", "omi-board/tests/items/", "omi-board/scripts/omi_board/entry/wiring.py", "omi-board/scripts/omi_board/milestones/", "omi-board/tests/milestones/", "omi-board/scripts/omi_board/coordination/", "omi-board/tests/coordination/", "omi-board/scripts/omi_board/findings/", "omi-board/tests/findings/", "omi-board/scripts/omi_board/runs/", "omi-board/tests/runs/", "omi-board/tests/e2e/runs/", "omi-board/scripts/omi_board/documents/", "omi-board/tests/documents/", "omi-board/tests/e2e/documents/")
 
 
 class Architecture(unittest.TestCase):

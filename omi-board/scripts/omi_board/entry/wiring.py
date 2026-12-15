@@ -4,6 +4,10 @@ from pathlib import Path
 from ..coordination.adapters.sqlite_coordination import SqliteCoordination
 from ..coordination.ports import Ports as CoordinationPorts
 from ..coordination.use_cases.locks import unlock
+from ..documents.adapters.doc_files import DocFiles
+from ..documents.adapters.sqlite_documents import SqliteDocuments
+from ..documents.ports import Ports as DocumentsPorts
+from ..documents.use_cases.sync import sync as sync_documents
 from ..findings.adapters.sqlite_findings import SqliteFindings
 from ..findings.ports import Ports as FindingsPorts
 from ..items.adapters.sqlite_items import SqliteItems
@@ -37,6 +41,21 @@ def findings_ports(conn: sqlite3.Connection, root: Path | None = None) -> Findin
 
 def milestones_ports(conn: sqlite3.Connection, root: Path | None = None) -> MilestonesPorts:
     return MilestonesPorts(milestones=SqliteMilestones(conn))
+
+
+class _DocumentsSyncer:
+    def __init__(self, ports):
+        self.ports = ports
+
+    def sync(self, paths=None, actor="main"):
+        return sync_documents(self.ports, paths, actor)
+
+
+def documents_ports(conn: sqlite3.Connection, root: Path | None = None) -> DocumentsPorts:
+    files = DocFiles(root) if root is not None else DocFiles(SqliteDocuments(conn).root)
+    ports = DocumentsPorts(documents=SqliteDocuments(conn, root), files=files, syncer=None)
+    return DocumentsPorts(documents=ports.documents, files=ports.files,
+                          syncer=_DocumentsSyncer(ports))
 
 
 def runs_ports(conn: sqlite3.Connection, root: Path | None = None) -> RunsPorts:

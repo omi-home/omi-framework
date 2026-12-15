@@ -2,7 +2,9 @@ import pytest
 from helpers import make_root
 
 from omi_board.coordination.adapters.sqlite_coordination import SqliteCoordination
-from omi_board.entry.wiring import coordination_ports, findings_ports, items_ports, milestones_ports
+from omi_board.documents.adapters.doc_files import DocFiles
+from omi_board.documents.adapters.sqlite_documents import SqliteDocuments
+from omi_board.entry.wiring import coordination_ports, documents_ports, findings_ports, items_ports, milestones_ports
 from omi_board.findings.adapters.sqlite_findings import SqliteFindings
 from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.milestones.adapters.sqlite_milestones import SqliteMilestones
@@ -40,3 +42,10 @@ def test_findings_ports_binds_sqlite(conn):
     fp = findings_ports(conn)
     assert isinstance(fp.findings, SqliteFindings)
     assert hasattr(fp.items, "get_item") and hasattr(fp.items, "log_event")
+
+
+def test_documents_ports_binds_sqlite_and_files(conn):
+    dp = documents_ports(conn)
+    assert isinstance(dp.documents, SqliteDocuments)
+    assert isinstance(dp.files, DocFiles)
+    assert hasattr(dp.syncer, "sync")

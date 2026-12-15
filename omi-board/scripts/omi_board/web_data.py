@@ -1,7 +1,7 @@
 """Read-only view of the board for the web page: one snapshot dict, one item detail."""
 from datetime import datetime, timezone
 
-from . import documents
+from .documents.use_cases.show_docs import list_docs
 from .runs.use_cases.list_runs import list_runs, totals
 from .coordination.use_cases.locks import locks
 from .coordination.use_cases.queue import queue_list
@@ -84,7 +84,7 @@ def snapshot(conn) -> dict:
         "locks": locks(wiring.coordination_ports(conn)),
         "queue": queue_list(wiring.coordination_ports(conn)),
         "findings": _unhandled_findings(conn),
-        "documents": documents.list_docs(conn),
+        "documents": list_docs(wiring.documents_ports(conn)),
         "events": events,
         "totals": {**totals(wiring.runs_ports(conn), None), "today_cost_usd": round(today, 6)},
     }

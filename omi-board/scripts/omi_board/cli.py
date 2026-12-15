@@ -11,7 +11,13 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import documents, files_check, plan_import, quota
+from . import files_check, plan_import, quota
+from .documents.adapters.doc_files import DocFiles
+from .documents.use_cases.approve import approve as approve_doc
+from .documents.use_cases.diff import diff as diff_doc
+from .documents.use_cases.show_docs import get_doc, list_docs, version_content
+from .documents.use_cases.supersede import supersede as supersede_doc
+from .documents.use_cases.sync import sync as sync_doc
 from .findings.domain.quick_format import parse_quick
 from .findings.use_cases.add_finding import add_finding
 from .findings.use_cases.lifecycle import dismiss, plan, release, resolve
@@ -45,6 +51,10 @@ def _coordination(conn):
 
 def _findings(conn):
     return wiring.findings_ports(conn)
+
+
+def _documents(conn, root):
+    return wiring.documents_ports(conn, root)
 
 
 def _runs(conn):
@@ -376,12 +386,12 @@ def _cmd_finding_dismiss(args, conn, root):
 
 
 def _cmd_doc_sync(args, conn, root):
-    data = documents.sync(conn, root, actor=args.actor)
+    data = sync_doc(_documents(conn, root), actor=args.actor)
     return data, "; ".join(f"{k} {', '.join(v) or '-'}" for k, v in data.items())
 
 
 def _cmd_doc_list(args, conn, root):
-    rows = documents.list_docs(conn, kind=args.kind, status=args.status)
+    rows = list_docs(_documents(conn, root), kind=args.kind, status=args.status)
     if not rows:
         return rows, "(no documents)"
     cells = [[r["kind"], r["status"], "missing" if r["missing"] else "yes" if r["changed_since_approval"] else "-",
@@ -392,22 +402,22 @@ def _cmd_doc_list(args, conn, root):
 
 
 def _cmd_doc_show(args, conn, root):
-    data = documents.get_doc(conn, args.ref)
+    data = get_doc(_documents(conn, root), args.ref)
     if args.version:
         data["version"] = args.version
-        data["content"] = documents.version_content(conn, args.ref, args.version)
+        data["content"] = version_content(_documents(conn, root), args.ref, args.version)
     return data, data["content"].rstrip("\n")
 
 
 def _cmd_doc_diff(args, conn, root):
-    text = documents.diff(conn, args.ref, args.from_n, args.to_n)
+    text = diff_doc(_documents(conn, root), args.ref, args.from_n, args.to_n)
     return {"diff": text}, text.rstrip("\n") or "(no changes)"
 
 
 def _cmd_doc_approve(args, conn, root):
     warning = ""
     closed_tasks = {}
-    snap = documents.snapshot(root, args.path)   # a bad path raises here, as approve would
+    snap = DocFiles(root).snapshot(args.path)   # a bad path raises here, as approve would
     if snap and snap[0] == "plan":
         closed_tasks = {r[0]: r[1] for r in conn.execute(
             "SELECT plan_task_number, status FROM items WHERE plan_path=? AND status IN ('done','cancelled')",
@@ -419,12 +429,12 @@ def _cmd_doc_approve(args, conn, root):
             if stale:
                 raise BoardError("\n".join(files_check.line(f) for f in stale))
             warning = "".join(f"\nwarning: {files_check.line(f)} ({closed_tasks[f['task']]} task)" for f in found)
-    data = documents.approve(conn, root, args.path, by=args.by, actor=args.actor)
+    data = approve_doc(_documents(conn, root), args.path, by=args.by, actor=args.actor)
     return data, f"{data['path']}: approved v{data['approved_number']} by {args.by}{warning}"
 
 
 def _cmd_doc_supersede(args, conn, root):
-    data = documents.supersede(conn, args.old, args.by, args.actor)
+    data = supersede_doc(_documents(conn, root), args.old, args.by, args.actor)
     return data, f"{data['path']}: superseded by {data['superseded_by']}"
 
 

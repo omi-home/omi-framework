@@ -10,8 +10,9 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import documents
-from .entry.wiring import items_ports
+from .documents.domain.doc_paths import kind_of, norm
+from .documents.use_cases.sync import sync as sync_documents
+from .entry.wiring import documents_ports, items_ports
 from .items.domain.catalog import LEVELS, RISKS
 from .items.use_cases import add_item, dependencies, labels, links, set_fields, set_files, show_item
 from .shared.adapters.sqlite.connection import update_row
@@ -277,7 +278,7 @@ def _document_paths(root: Path, plan_rel: str, spec: str | None, tasks: list[dic
     """Plan, its spec when the file exists, and each distinct design folder (docs/design/<feature>) of the tasks;
     a plan outside docs/plans (imported from elsewhere) records no documents at all."""
     try:
-        documents._kind(documents._norm(plan_rel))
+        kind_of(norm(plan_rel))
     except BoardError:
         return []
     wanted = [plan_rel]
@@ -289,7 +290,7 @@ def _document_paths(root: Path, plan_rel: str, spec: str | None, tasks: list[dic
     out = []
     for rel in wanted:
         try:
-            documents._kind(documents._norm(rel))
+            kind_of(norm(rel))
         except BoardError:
             continue
         if rel not in out:
@@ -391,6 +392,6 @@ def import_plan(conn, root: Path, plan_path: Path, *, repo: str | None, actor: s
         "SELECT plan_task_number FROM items WHERE plan_path=? AND plan_task_number > 0 ORDER BY plan_task_number",
         (plan_rel,)) if r[0] not in numbers]
     doc_paths = _document_paths(root, plan_rel, spec, plan["tasks"])
-    result["documents"] = (documents.sync(conn, root, doc_paths, actor) if doc_paths
+    result["documents"] = (sync_documents(documents_ports(conn, root), doc_paths, actor) if doc_paths
                            else {"added": [], "versioned": [], "missing": []})   # a plan outside docs/ has none
     return result

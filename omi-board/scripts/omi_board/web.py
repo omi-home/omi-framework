@@ -21,7 +21,10 @@ from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import documents, provider_models, quota, squad_config
+from . import provider_models, quota, squad_config
+from .documents.use_cases.diff import diff as diff_doc
+from .documents.use_cases.show_docs import get_doc, version_content
+from .entry import wiring
 from .shared.adapters.sqlite.connection import open_board, open_readonly, transaction
 from .shared.domain.errors import BoardError
 from .web_data import item_detail, snapshot
@@ -201,7 +204,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, self._read(self._doc))
             elif path == "/api/doc-diff":
                 ref = self._query("path")
-                self._json(200, {"diff": self._read(lambda conn: documents.diff(conn, ref))})
+                self._json(200, {"diff": self._read(lambda conn: diff_doc(wiring.documents_ports(conn, self.server.root), ref))})
             elif path == "/api/settings":
                 self._json(200, {**self._read(lambda conn: squad_config.show(conn, _now())), "csrf": self.server.csrf})
             elif path == "/api/events":
@@ -292,11 +295,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _doc(self, conn):
         ref, version = self._query("path"), self._query("version")
-        doc = documents.get_doc(conn, ref)
+        doc = get_doc(wiring.documents_ports(conn, self.server.root), ref)
         if version:
             if not version.isdigit():
                 raise BoardError(f"bad version {version}")
-            doc["content"] = documents.version_content(conn, ref, int(version))
+            doc["content"] = version_content(wiring.documents_ports(conn, self.server.root), ref, int(version))
             doc["version"] = int(version)
         return doc
 
