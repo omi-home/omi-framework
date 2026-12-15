@@ -7,6 +7,7 @@ python3 gate_job.py rebase --repo DIR --branch task/KEY [--base develop]
 python3 gate_job.py ff     --repo DIR --branch task/KEY [--base develop]
 """
 import argparse
+import ast
 import fnmatch
 import os
 import re
@@ -34,6 +35,49 @@ _TEST_PATTERNS = (
     re.compile(r"^func\s+Test\w*\s*\("),
     re.compile(r"^\s*\[(Fact|Theory|Test|TestMethod|TestCase)\b"),
 )
+_ASSERT_PATTERNS = (
+    re.compile(r"^\s*assert\b"),
+    re.compile(r"\bself\.assert\w*\s*\("),
+    re.compile(r"\bpytest\.raises\s*\("),
+    re.compile(r"\bexpect\s*\("),
+    re.compile(r"\bassert(\.\w+)?\s*\("),
+    re.compile(r"\bt\.(Error|Errorf|Fatal|Fatalf)\s*\("),
+    re.compile(r"\b(require|assert)\.\w+\s*\("),
+    re.compile(r"\bAssert\.\w+\s*\("),
+)
+
+
+def _body_key(fn) -> str:
+    body = list(fn.body)
+    if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)):
+        body = body[1:]
+    return ast.dump(ast.Module(body=body, type_ignores=[]))
+
+
+def duplicate_tests(text: str) -> list[tuple[str, str]]:
+    """Pairs (later, earlier) of test names with equal bodies, in file order. Unparsable files yield []."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    ordered = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        ordered += [n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    ordered.sort(key=lambda n: (n.lineno, n.col_offset))
+    seen: dict[str, str] = {}
+    pairs: list[tuple[str, str]] = []
+    for node in ordered:
+        if not node.name.startswith("test"):
+            continue
+        key = _body_key(node)
+        if key in seen:
+            pairs.append((node.name, seen[key]))
+        else:
+            seen[key] = node.name
+    return pairs
 _TEST_FILE_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*.test.mjs", "*.test.js",
                     "*.test.ts", "*.test.tsx", "*Tests.cs")
 
@@ -49,9 +93,11 @@ def _is_test_file(path: str | None) -> bool:
 
 
 def count_tests(diff_text: str) -> list[dict]:
-    """Per-file test-definition counts from a unified diff; only files with a change, sorted by path."""
+    """Per-file test-definition and assertion counts from a unified diff; only files with a change, sorted by path."""
     removed: dict[str, int] = {}
     added: dict[str, int] = {}
+    asserts_removed: dict[str, int] = {}
+    asserts_added: dict[str, int] = {}
     old_path: str | None = None
     new_path: str | None = None
 
@@ -78,16 +124,24 @@ def count_tests(diff_text: str) -> list[dict]:
                 continue
         if line.startswith("+") or line.startswith("-"):
             body = line[1:]
-            if not any(p.search(body) for p in _TEST_PATTERNS):
+            is_assert_line = any(p.search(body) for p in _ASSERT_PATTERNS)
+            is_test_def = any(p.search(body) for p in _TEST_PATTERNS)
+            if not is_test_def and not is_assert_line:
                 continue
-            if line.startswith("-"):
-                if _is_test_file(old_path):
+            if line.startswith("-") and old_path and _is_test_file(old_path):
+                if is_test_def:
                     removed[old_path] = removed.get(old_path, 0) + 1
-            elif line.startswith("+"):
-                if _is_test_file(new_path):
+                if is_assert_line:
+                    asserts_removed[old_path] = asserts_removed.get(old_path, 0) + 1
+            elif line.startswith("+") and new_path and _is_test_file(new_path):
+                if is_test_def:
                     added[new_path] = added.get(new_path, 0) + 1
-    paths = sorted(set(removed) | set(added))
-    return [{"path": p, "removed": removed.get(p, 0), "added": added.get(p, 0)} for p in paths]
+                if is_assert_line:
+                    asserts_added[new_path] = asserts_added.get(new_path, 0) + 1
+    paths = sorted(set(removed) | set(added) | set(asserts_removed) | set(asserts_added))
+    return [{"path": p, "removed": removed.get(p, 0), "added": added.get(p, 0),
+             "asserts_removed": asserts_removed.get(p, 0),
+             "asserts_added": asserts_added.get(p, 0)} for p in paths]
 
 
 def scope(args) -> dict:
@@ -99,12 +153,34 @@ def scope(args) -> dict:
     return {"ok": not outside, "outside": outside}
 
 
+def _show(repo, ref: str, path: str) -> str:
+    return git(repo, "show", f"{ref}:{path}", check=False) or ""
+
+
+def _changed_paths(repo, base: str, branch: str) -> list[str]:
+    return lines(git(repo, "diff", "--name-only", "--no-renames", f"origin/{base}...origin/{branch}"))
+
+
 def tests(args) -> dict:
     git(args.repo, "fetch", "-q", "--prune", "origin")
     diff = git(args.repo, "diff", "--no-renames", "-U0", f"origin/{args.base}...origin/{args.branch}")
     files = count_tests(diff)
+    duplicates: list[dict] = []
+    for path in _changed_paths(args.repo, args.base, args.branch):
+        if not (_is_test_file(path) and path.endswith(".py")):
+            continue
+        branch_pairs = duplicate_tests(_show(args.repo, f"origin/{args.branch}", path))
+        base_pairs = duplicate_tests(_show(args.repo, f"origin/{args.base}", path))
+        # Report only pairs beyond the base count, in file order.
+        extra = branch_pairs[len(base_pairs):] if len(branch_pairs) > len(base_pairs) else []
+        for test, copy_of in extra:
+            duplicates.append({"path": path, "test": test, "copy_of": copy_of})
+    duplicates.sort(key=lambda d: (d["path"], d["test"]))
     return {"ok": True, "removed": sum(f["removed"] for f in files),
-            "added": sum(f["added"] for f in files), "files": files}
+            "added": sum(f["added"] for f in files), "files": files,
+            "asserts_removed": sum(f["asserts_removed"] for f in files),
+            "asserts_added": sum(f["asserts_added"] for f in files),
+            "duplicates": duplicates}
 
 
 def verify(args) -> dict:
