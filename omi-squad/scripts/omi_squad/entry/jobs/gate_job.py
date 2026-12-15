@@ -177,10 +177,14 @@ def tests(args) -> dict:
             continue
         branch_pairs = duplicate_tests(_show(args.repo, f"origin/{args.branch}", path))
         base_pairs = duplicate_tests(_show(args.repo, fork, path))
-        # Report branch pairs not already on the base, only when the branch has more.
-        extra = [p for p in branch_pairs if p not in base_pairs] if len(branch_pairs) > len(base_pairs) else []
-        for test, copy_of in extra:
-            duplicates.append({"path": path, "test": test, "copy_of": copy_of})
+        # Only when the branch has more pairs; report tests not already in a duplicate group on the base.
+        in_base = {name for pair in base_pairs for name in pair}
+        reported: set[str] = set()
+        for later, earlier in branch_pairs if len(branch_pairs) > len(base_pairs) else []:
+            fresh = [(t, o) for t, o in ((later, earlier), (earlier, later)) if t not in in_base]
+            if fresh and fresh[0][0] not in reported:
+                reported.add(fresh[0][0])
+                duplicates.append({"path": path, "test": fresh[0][0], "copy_of": fresh[0][1]})
     duplicates.sort(key=lambda d: (d["path"], d["test"]))
     return {"ok": True, "removed": sum(f["removed"] for f in files),
             "added": sum(f["added"] for f in files), "files": files,
