@@ -75,6 +75,8 @@ def run_cli(root, *args):
     return code, out.getvalue(), err.getvalue()
 
 
+HUB_LOG = ("log", "--format=%s", "develop")   # the hub develop's commit subjects, for `git(hub, *HUB_LOG)`
+
 # stream-json capture (shape observed 2026-12-07): init, rate_limit_event, ..., result.
 STREAM_LIMIT = """\
 {"type": "system", "subtype": "init", "session_id": "s-9", "model": "claude-sonnet-5-5"}

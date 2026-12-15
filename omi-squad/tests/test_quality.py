@@ -667,9 +667,9 @@ class QualityControlRun(unittest.TestCase):
         self.assertNotIn(stop.key, [t["key"] for t in plan_next_tasks(wiring.plan_ports(self.sq, self.board), self.sq)])
 
     def test_finish_keeps_report_and_criteria(self):
-        # Fix round 3: after the run the chore holds no group, so pipeline_flow._finish never _cleanups it
+        # Fix round 3: after the run the chore holds no group, so the run's finish never _cleanups it
         # (which would delete acceptance.md/criteria.md); accept still finds the report.
-        from omi_squad import pipeline_flow
+        from omi_squad.pipeline.use_cases.run import finish
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
@@ -679,9 +679,9 @@ class QualityControlRun(unittest.TestCase):
         folder = self.fake.runs(stop.key)
         self.assertTrue((folder / "acceptance.md").exists())
         self.assertTrue((folder / "criteria.md").exists())
-        pipeline_flow._finish(self.sq, self.board, [])
-        self.assertTrue((folder / "acceptance.md").exists(), "acceptance.md must survive _finish")
-        self.assertTrue((folder / "criteria.md").exists(), "criteria.md must survive _finish")
+        finish(wiring.pipeline_ports(self.sq, self.board), self.sq, [])
+        self.assertTrue((folder / "acceptance.md").exists(), "acceptance.md must survive finish")
+        self.assertTrue((folder / "criteria.md").exists(), "criteria.md must survive finish")
         result = quality.accept(self.sq, self.board, "sandbox/api", None, "checked by hand")
         self.assertEqual(result["accepted"], ["OMI-1.2"])
 
@@ -717,7 +717,7 @@ class QualityControlRun(unittest.TestCase):
 
     def test_agent_raising_still_removes_group_and_propagates(self):
         # Catches: remove_group() moved out of the finally leaving the chore's group behind when
-        # the run raises (e.g. the browser image build fails); _finish then _cleanups the chore
+        # the run raises (e.g. the browser image build fails); finish then _cleanups the chore
         # and deletes criteria.md/acceptance.md.
         with mock.patch.object(quality, "agents_agent_run", side_effect=InfraError("docker run: boom")), \
                 mock.patch.object(docker_volumes, "remove_group") as remove:

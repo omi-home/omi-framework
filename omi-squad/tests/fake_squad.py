@@ -14,9 +14,9 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root
-from omi_squad import pipeline_flow
 from omi_squad.pipeline.domain.stops import Stop
-from omi_squad.pipeline.use_cases import merge
+from omi_squad.pipeline.use_cases import merge, run_task
+from omi_squad.pipeline.use_cases.run import run
 from omi_squad.plan.use_cases.init import init as plan_init
 from omi_squad.entry import wiring
 from omi_squad.shared.adapters import settings_file
@@ -357,6 +357,10 @@ class PipelineBase(unittest.TestCase):
         self.fake.__exit__(None, None, None)
         self._tmp.cleanup()
 
+    def ports(self):
+        """The workspace's pipeline Ports, built by the wiring as the CLI builds them."""
+        return wiring.pipeline_ports(self.sq, self.board)
+
     def kinds(self, stops):
         return [(s.key, s.kind) for s in stops]
 
@@ -365,8 +369,8 @@ class PipelineBase(unittest.TestCase):
             p.board.move_stage(key, "gate")
             raise InfraError("slot gone")
 
-        with mock.patch.object(pipeline_flow, "gate", broken):
-            self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, [key])), [(key, "infra")])
+        with mock.patch.object(run_task, "gate", broken):
+            self.assertEqual(self.kinds(run(self.ports(), self.sq, [key])), [(key, "infra")])
         self.assertEqual(self.board.show(key)["stage"], "waiting")
 
     def _queued_at_merging(self, key="OMI-2"):
@@ -385,7 +389,7 @@ class PipelineBase(unittest.TestCase):
         """OMI-3 stopped at review findings: it waits for main."""
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
-        self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, ["OMI-3"])), [("OMI-3", "findings")])
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "findings")])
 
     def _conflicting_merge_one(self):
         """merge_one that stops every key at a rebase conflict, as the real one does (stage merging, queue done)."""

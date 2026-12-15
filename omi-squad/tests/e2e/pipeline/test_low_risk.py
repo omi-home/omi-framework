@@ -1,0 +1,358 @@
+"""A low-risk task through the whole pipeline on the fake Docker: merge, gate fails, scope, manual gate, fix."""
+from pathlib import Path
+from unittest import mock
+
+from fake_squad import PipelineBase
+from helpers import HUB_LOG, git, run_cli
+from omi_squad import cli
+from omi_squad.pipeline.domain.stops import Stop, needs_main
+from omi_squad.pipeline.use_cases import merge
+from omi_squad.pipeline.use_cases import run as run_use
+from omi_squad.pipeline.use_cases.run import run
+from omi_squad.agents.domain.report import Outcome
+from omi_squad.agents.use_cases import dispatch as agents_dispatch_mod
+from omi_squad.agents.use_cases.dispatch import resume as agents_resume
+from omi_squad.shared.adapters.run_state import RunState
+from omi_squad.shared.domain.paths import hub_path
+from omi_squad.shared.domain import naming as docker_naming
+from omi_squad.shared.domain.errors import InfraError
+
+
+class LowRisk(PipelineBase):
+    def test_low_risk_task_merges(self):
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+        self.assertEqual(self.board.call("locks"), [])
+        self.assertEqual(self.board.queue("list"), [])
+        self.assertNotIn("task/OMI-2", git(self.fake.hub(), "branch"))
+        runs_dir = self.fake.runs("OMI-2")
+        self.assertEqual(sorted(p.name for p in runs_dir.iterdir()), ["report.md", "state.json", "summary.md"])
+        self.assertIn("verify ran", (runs_dir / "summary.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.fake.stop_alls, [1])        # idle: every container stopped
+        self.assertEqual(git(self.fake.host, "rev-parse", "develop"), git(self.fake.hub(), "rev-parse", "develop"))
+        transcript_rm = [argv for argv in self.fake.docker.named("run") if "s-1.jsonl" in " ".join(argv)]
+        self.assertTrue(transcript_rm)
+        self.assertEqual(self.fake.harness_argvs("reviewer"), [])   # low risk: no reviewer
+
+    def test_merge_records_before_sha(self):
+        # Catches (fix-2 #1): develop's sha before the ff read by exec'ing the already-stopped gate
+        # container, so before_sha was always None and quality kept the sha^..sha fallback.
+        before = git(self.fake.hub(), "rev-parse", "develop")
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        result = RunState(self.sq).load("OMI-2")["merge_result"]
+        self.assertEqual(result["kind"], "merged")
+        self.assertEqual(len(result.get("before_sha", "")), 40)
+        self.assertEqual(result["before_sha"], before)
+        # The read must not go through the stopped gate container's exec_ (the fake docker runs git
+        # regardless of stopped state, so assert the call never happened on that container).
+        gate = docker_naming.container_name(self.sq, "OMI-2", "gate")
+        self.assertFalse(any(slot == gate and argv[:3] == ["git", "-C", f"/hub/{hub_path(self.sq, 'sandbox/api').name}"]
+                             for slot, argv in self.fake.calls))
+
+    def test_merge_without_before_sha_still_merges(self):
+        # Catches (fix-1 #1): a failed hub rev-parse raising out of merge_one instead of falling back to
+        # before_sha=None (quality then uses its sha^..sha fallback, as before the Git adapter).
+        from omi_squad.shared.adapters.git import Git as RealGit
+
+        real_run, sq = RealGit.run, self.sq
+
+        def git_run(_git, repo, *args, check=True):
+            if args[:2] == ("rev-parse", f"refs/heads/{sq.base_branch}"):
+                return real_run(_git, "/nonexistent", *args, check=check)
+            return real_run(_git, repo, *args, check=check)
+
+        with mock.patch.object(RealGit, "run", git_run):
+            stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        result = RunState(self.sq).load("OMI-2")["merge_result"]
+        self.assertEqual(result["kind"], "merged")
+        self.assertNotIn("before_sha", result)
+
+    def test_host_follows_each_merge_while_another_run_is_active(self):
+        # Catches: the host's develop lagging every merge while runs overlap, because `finish` syncs it only
+        # when nothing is active (the local repo ended two merges behind the hub on 2026-12-11).
+        self.board.move_stage("OMI-3", "running")   # another run (its own process) is still going
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(self.board.show("OMI-3")["stage"], "running")   # B untouched, still active
+        self.assertEqual(self.fake.stop_alls, [])       # the idle step did not run: the merge itself synced
+        self.assertEqual(git(self.fake.host, "rev-parse", "develop"), git(self.fake.hub(), "rev-parse", "develop"))
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+
+    def test_dirty_host_gets_a_sync_stop_and_the_merge_stands(self):
+        # Catches: a per-merge sync refused by a dirty host being lost (no sync stop for main) while another
+        # run is active, or the refusal undoing a merge that already landed on the hub.
+        (self.fake.host / "a.go").write_text("package b // dirty\n", encoding="utf-8")
+        self.board.move_stage("OMI-3", "running")   # another run, so `finish`'s idle sync does not run either
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged"), ("sandbox/api", "sync")])
+        self.assertIn("uncommitted changes", stops[1].detail)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))   # the merge stands
+        self.assertEqual((self.board.show("OMI-2")["status"], self.board.show("OMI-2")["stage"]), ("done", "done"))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["merge_result"]["kind"], "merged")
+        self.assertNotEqual(git(self.fake.host, "rev-parse", "develop"), git(self.fake.hub(), "rev-parse", "develop"))
+
+    def test_dirty_host_alone_gets_one_sync_stop(self):
+        # Catches: with nothing else active, the idle `hub.sync` loop adding a second `sync` stop for the same
+        # repo and error on top of the per-merge one.
+        (self.fake.host / "a.go").write_text("package b // dirty\n", encoding="utf-8")
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged"), ("sandbox/api", "sync")])
+        self.assertIn("uncommitted changes", stops[1].detail)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))   # the merge stands
+
+    def test_gate_fail_resends_then_passes(self):
+        self.fake.verify_plan.write_text("1")
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        engineer = self.fake.harness_argvs()
+        self.assertEqual(len(engineer), 2)
+        self.assertIn("--resume", engineer[1])
+        message = [a for a in engineer[1] if "gate-fail-1.md" in a]
+        self.assertTrue(message)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
+
+    def test_scope_stop_then_gate_after_files_extended_merges(self):
+        # Catches: a change outside Files costing the engineer a round (or being told to undo a needed file),
+        # instead of stopping for main with attempts unchanged; and `gate` not continuing after Files grow.
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"},
+                                                  rulings=["Ruling: needed extra.go — the reviewer asked for it — none",
+                                                            "Ruling: unrelated to the task — none"])
+        self.fake.verify_plan.write_text("0")
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
+        self.assertIn("extra.go", stops[0].detail)
+        self.assertIn("engineer's reason:", stops[0].detail)
+        self.assertIn("needed extra.go", stops[0].detail)
+        self.assertNotIn("unrelated to the task", stops[0].detail)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # no round spent
+        self.assertEqual(len(self.fake.harness_argvs()), 1)                       # no fix round ran
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        self.assertTrue(needs_main(stops[0]))
+        # Main extends the task's Files in the plan, approves and re-imports, then `gate` continues to merge.
+        plan = self.sq.root / "docs" / "plans" / "p.md"
+        text = plan.read_text(encoding="utf-8")
+        plan.write_text(text.replace("- Create: `a.go`", "- Create: `a.go`\n- Modify: `extra.go`", 1), encoding="utf-8")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.assertIn("extra.go", [f["path"] for f in self.board.show("OMI-2")["files"]])
+        # On the second gate pass the fix history still shows the parked item (waiting); gate must continue.
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
+        self.assertEqual(len(self.fake.harness_argvs()), 1)
+
+    def test_scope_stop_without_reason_says_none(self):
+        # Catches: a scope stop with no engineer ruling claiming a reason it never gave.
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"})
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
+        self.assertIn("extra.go; engineer's reason: none", stops[0].detail)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
+        self.assertEqual(len(self.fake.harness_argvs()), 1)
+
+    def test_manual_gate_after_infra_continues_to_merge(self):
+        # Catches: a passing `gate` leaving the item in stage gate, which no command resumes (OMI-8).
+        self._infra_at_gate()
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(len(self.fake.harness_argvs()), 1)   # no second dispatch
+
+    def test_manual_gate_on_blocked_item_does_not_merge(self):
+        # Catches: `gate` merging an item that waits for main's answer.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+
+    def test_manual_gate_brings_slots_up_first(self):
+        # Catches: `gate` failing after a run stopped the slots.
+        self._infra_at_gate()
+        seen, real_gate = [], cli.gate
+
+        def gate(p, sq, key):
+            seen.append(len(self.fake.ups))
+            return real_gate(p, sq, key)
+
+        before = len(self.fake.ups)
+        with mock.patch.object(cli, "gate", gate):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, seen[0]), (0, before + 1), err)
+
+    def test_manual_gate_fail_ends_with_the_idle_step(self):
+        # Catches: `gate` skipping run/merge's idle step, so slots it started are never stopped.
+        self._infra_at_gate()
+        self.fake.verify_plan.write_text("1")
+        seen = []
+        with mock.patch.object(run_use, "finish", lambda p, sq, result: seen.append(result) or result):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, seen), (10, [[]]), err)
+
+    def test_gate_json_stops_have_no_sync_key(self):
+        # Catches: `gate --json` building stop dicts with vars(s), so a Stop's riding `sync` field leaks a
+        # `"sync": null` key (or a nested Stop that cannot serialize) into the JSON output.
+        import json
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        # A dead-drainer row at merging, so `gate`'s idle drain produces one stop to check
+        # the keys of (its rebase conflicts, via the mocked merge_one below).
+        self._queued_at_merging("OMI-3")
+
+        def conflict(p, sq, key):
+            if key == "OMI-3":
+                p.board.move_stage(key, "merging")
+                p.board.queue("done", key)
+                merge._set_result(p, key, "conflict", "rebase conflicts")
+                return Stop(key, "conflict", "rebase conflicts")
+            return Stop(key, "merged", "deadbeef")
+
+        with mock.patch.object(merge, "merge_one", conflict):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2", "--json")
+        self.assertEqual(code, 10, err + out)
+        data = json.loads(out)
+        self.assertEqual(set(data), {"key", "ok", "detail", "stops"})
+        self.assertEqual(len(data["stops"]), 1)
+        self.assertEqual(set(data["stops"][0]), {"key", "kind", "detail"})
+        self.assertEqual(data["stops"][0]["key"], "OMI-3")
+        self.assertEqual(data["stops"][0]["kind"], "conflict")
+
+    def test_manual_gate_keeps_a_blocked_item_blocked(self):
+        # Catches: a manual gate on a blocked item clearing `blocked`, so main's open question is lost.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("waiting", "blocked"))
+
+    def test_manual_gate_infra_error_restores_the_item(self):
+        # Catches: an InfraError in a manual gate leaving a blocked item moved off `blocked`.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+
+        def broken(p, sq, key):
+            p.board.move_stage(key, "review")
+            p.board.move_status(key, "todo")
+            raise InfraError("slot gone")
+
+        with mock.patch.object(cli, "gate", broken):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 3, err)
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("waiting", "blocked"))
+
+    def test_manual_gate_fail_with_nothing_active_stops_slots(self):
+        # Catches: `gate` leaving the slots it started running when no task is active.
+        self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
+        self.fake.verify_plan.write_text("1")
+        stops = len(self.fake.stop_alls)   # the parked infra stop already stopped them once
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertEqual(self.fake.stop_alls[stops:], [1])   # idle again: stopped, the group kept
+
+    def test_gate_on_queued_item_refuses_without_starting_a_container(self):
+        # Catches: `gate` spending a gate and a review on an item the merge queue already owns.
+        self._queued_at_merging("OMI-2")
+        ups_before, calls_before = len(self.fake.ups), list(self.fake.calls)
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 1, err + out)
+        self.assertIn("OMI-2 is in the merge queue: run merge", err + out)
+        self.assertEqual(len(self.fake.ups), ups_before)
+        self.assertEqual(self.fake.calls, calls_before)
+        self.assertEqual(self.fake.harness_argvs(), [])
+
+    def test_manual_gate_fail_still_reports(self):
+        self._infra_at_gate()
+        self.fake.verify_plan.write_text("1")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertTrue(out.startswith("OMI-2 gate FAIL"), out)
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+
+    def test_cli_gate_prints_stop_lines_as_they_happen(self):
+        # Catches: `gate` recovery holding its stop lines until the end, unlike `run` and `fix`.
+        from omi_squad import cli
+        self._infra_at_gate()
+        printed = []
+        real = cli._print_stop
+        with mock.patch.object(cli, "_print_stop", lambda stop: printed.append(stop.key) or real(stop)):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, printed), (0, ["OMI-2"]), err)
+        self.assertEqual(out.strip(), f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}")
+
+    def test_needs_decision_stops(self):
+        self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual([(s.kind, s.detail) for s in stops], [("needs_decision", "which table?")])
+        self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
+        self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
+        self.assertEqual(self.fake.stop_alls, [1])          # idle: stopped (the waiting task keeps its group)
+
+    def test_fix_after_decision_does_not_count(self):
+        self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
+        run(self.ports(), self.sq, ["OMI-2"])
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("use orders\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"a.go": "y\n"})
+        stops = run(self.ports(), self.sq, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # an answer is not a failed round
+
+    def test_stalled_dispatch_parks_and_fix_resumes(self):
+        # Catches: a hung run stopping somewhere other than `waiting`, or a stalled fix round not counting.
+        detail = "engineer run passed 60 min with no result; see /runs/OMI-2"
+        with mock.patch.object(agents_dispatch_mod, "dispatch", mock.Mock(return_value=Outcome("stalled", detail))):
+            stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual([(s.key, s.kind, s.detail) for s in stops], [("OMI-2", "stalled", detail)])
+        from omi_squad.cli import _stop_line
+        self.assertTrue(_stop_line(stops[0]).startswith("OMI-2 stalled: "), _stop_line(stops[0]))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["last_stop"], "stalled")
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("run the tests in the foreground\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"a.go": "y\n"})
+        stops = run(self.ports(), self.sq, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # a stalled fix round counts
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+
+    def test_conflict_goes_back_to_engineer(self):
+        # The first run's change to a.go meets another a.go change that lands on develop meanwhile.
+        def elsewhere(key, cwd):
+            if not (self.fake.tmp / "pushed").exists():
+                (self.fake.tmp / "pushed").write_text("1")
+                self.fake.push_to_develop({"a.go": "package a // elsewhere\n"})
+
+        def resolve(key, cwd):
+            git(cwd, "fetch", "-q", "origin")
+            git(cwd, "reset", "-q", "--hard", "origin/develop")
+            (cwd / "a.go").write_text("package a // both\n", encoding="utf-8")
+
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"}, also=elsewhere)
+        real_resume = agents_resume
+        seen = {}
+
+        def resume(ports, sq, key, message_file, role="engineer"):
+            seen["text"] = (self.fake.runs(key) / Path(message_file).name).read_text(encoding="utf-8")
+            self.fake.agent = self.fake.agent_writes({}, also=resolve)
+            return real_resume(ports, sq, key, message_file, role)
+
+        with mock.patch.object(agents_dispatch_mod, "resume", resume):
+            stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertIn("a.go", seen["text"])
+        self.assertIn("feat: elsewhere", seen["text"])
+        self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // both")
+        self.assertEqual(git(self.fake.hub(), "log", "--merges", "--oneline", "develop"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

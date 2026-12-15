@@ -290,7 +290,7 @@ class Runs(unittest.TestCase):
 
     def test_cli_collect_no_report_prints_blocked_and_blocks(self):
         # Catches: `collect OMI-n` (a caller other than the pipeline) printing no_report and leaving the item
-        # in-progress/running, so _finish never stops its containers or syncs the hubs.
+        # in-progress/running, so finish never stops its containers or syncs the hubs.
         from helpers import run_cli
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status=None)
         outcome = self.dispatch()

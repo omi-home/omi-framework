@@ -326,4 +326,4 @@ def pipeline_fake_ports(board=None, containers=None, jobs=None, state=None, harn
     return PipelinePorts(board=board or FakeBoard(), containers=containers or FakeContainers(),
                          jobs=jobs or FakeJobs(), state=state or FakeState(), agents=None, repos=None,
                          release_suite=None, git=None, plan=None, harnesses=harnesses or FakeHarnesses(),
-                         images=None, files=None, merge_lock=merge_lock or FakeMergeLock(), flow=None)
+                         images=None, files=None, merge_lock=merge_lock or FakeMergeLock(), parallel=None)

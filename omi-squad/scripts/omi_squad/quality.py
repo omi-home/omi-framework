@@ -403,7 +403,7 @@ def run(sq, board, repo: str) -> "object":
     board.move_stage(key, "review")
 
     def remove_group() -> None:
-        # hold no group, so pipeline._finish never _cleanups this chore (which would delete
+        # hold no group, so the run's finish never _cleanups this chore (which would delete
         # acceptance.md/criteria.md that accept/require_accepted still need); a dead daemon must never
         # abort the run before acceptance.md is rewritten (F-70), so the InfraError is swallowed here.
         try:
@@ -417,7 +417,7 @@ def run(sq, board, repo: str) -> "object":
             wiring.agents_ports(sq, board), sq, key, kind="rev", role=ROLE, level="high", finish=False, extra=("browser",),
             fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or agents_collect(wiring.agents_ports(sq, board), sq, key)
     except BaseException:
-        remove_group()   # hold no group even when the run raises, so _finish never _cleanups this chore
+        remove_group()   # hold no group even when the run raises, so finish never _cleanups this chore
         raise
     finally:
         board.move_stage(key, "done")

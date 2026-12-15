@@ -1,5 +1,6 @@
 """Wiring: build each feature's Ports from the workspace's adapters (the only place that builds a Ports)."""
 import shutil
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -9,7 +10,6 @@ from ..agents.use_cases import collect as agents_collect
 from ..agents.use_cases import dispatch as agents_dispatch
 from ..agents.use_cases import slots as agents_slots
 from ..pipeline.adapters.merge_lock import MergeLock
-from ..pipeline.domain.stops import Stop
 from ..pipeline.ports import Ports as PipelinePorts
 from ..plan.adapters.hub_repos import HubRepos
 from ..plan.ports import Ports as PlanPorts
@@ -86,6 +86,12 @@ class _Agents:
     def collect(self, key: str):
         return agents_collect.collect(agents_ports(self.sq, self.board), self.sq, key)
 
+    def dispatch(self, key: str, profile: str | None, model: str | None, effort: str | None):
+        return agents_dispatch.dispatch(agents_ports(self.sq, self.board), self.sq, key, profile, model, effort)
+
+    def resume(self, key: str, message_file: str):
+        return agents_dispatch.resume(agents_ports(self.sq, self.board), self.sq, key, message_file)
+
 
 class _ReleaseSuite:
     def full_suite(self, sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]:
@@ -101,6 +107,9 @@ class _Plan:
 
     def sync(self, repo: str) -> None:
         plan_sync.sync(plan_ports(self.sq, self.board), self.sq, repo)
+
+    def repos(self) -> list[str]:
+        return plan_ports(self.sq, self.board).repos.repos()
 
 
 class _Images:
@@ -118,19 +127,22 @@ class _RunFiles:
         shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
 
 
-class _Flow:
-    """The run-flow steps still in `pipeline_flow` (Task 9 moves them into use cases)."""
+class _Threads:
+    """Each key's work in its own thread; `done` calls are serialised by one lock."""
 
-    def __init__(self, sq: Squad, board: BoardClient):
-        self.sq, self.board = sq, board
+    def each(self, work, keys, done) -> None:
+        lock = threading.Lock()
 
-    def park(self, key: str, stop: Stop) -> Stop:
-        from .. import pipeline_flow   # pipeline_flow imports this module: imported at call time to break the cycle
-        return pipeline_flow._stop(self.sq, self.board, key, stop)
+        def one(key):
+            stop = work(key)
+            with lock:
+                done(key, stop)
 
-    def finish(self, result: list[Stop], all_merged: bool = False) -> list[Stop]:
-        from .. import pipeline_flow   # see park
-        return pipeline_flow._finish(self.sq, self.board, result, all_merged=all_merged)
+        threads = [threading.Thread(target=one, args=(k,)) for k in keys]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
 
 
 def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
@@ -138,4 +150,4 @@ def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
     return PipelinePorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers), state=RunState(sq),
                          agents=_Agents(sq, board), repos=_AppRepos(sq), release_suite=_ReleaseSuite(), git=Git(),
                          plan=_Plan(sq, board), harnesses=_Harnesses(), images=_Images(sq), files=_RunFiles(),
-                         merge_lock=MergeLock(sq), flow=_Flow(sq, board))
+                         merge_lock=MergeLock(sq), parallel=_Threads())

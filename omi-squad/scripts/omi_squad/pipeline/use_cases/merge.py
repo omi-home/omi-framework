@@ -5,6 +5,8 @@ Whichever process pops an item from the merge queue merges it and leaves the res
 """
 import time
 
+from . import run as run_use
+from . import run_task as run_task_use
 from .gate import _stop_gate, gate
 from ..domain.findings import KEEP
 from ..domain.stops import Stop
@@ -29,7 +31,7 @@ def _set_result(p: Ports, key: str, kind: str, detail: str, before_sha: str | No
 def _cleanup(p: Ports, sq: Squad, key: str, note: str = "after the merge") -> None:
     """After a merge, or for a task closed by hand at `done`: sessions' transcripts, the task's containers
     and work volume, the run's temporary files. A cleanup failure is logged in summary.md, never raised:
-    the merge (or the finished run that called `_finish`) must not turn into a stop for it."""
+    the merge (or the finished run that called `finish`) must not turn into a stop for it."""
     try:
         state = p.state.load(key)
         for role, home in (("engineer", "eng"), ("reviewer", "rev")):
@@ -173,7 +175,7 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
                 _set_result(p, key, "infra", str(exc))
                 stop = Stop(key, "infra", str(exc))
             if stop and stop.kind != "merged" and parks:
-                stop = p.flow.park(key, stop)
+                stop = run_task_use._stop(p, sq, key, stop)
             elif stop and hand_queued:
                 _clear_hand_queued(p, key)
             # Reported: hand-queued and parked stops, a requeued key's merged stop (its recovery reports
@@ -217,7 +219,7 @@ def _merge(p: Ports, sq: Squad, key: str) -> dict:
 
 
 def merge_queued(p: Ports, sq: Squad) -> list[Stop]:
-    """The `merge` recovery: image ready, then `_finish` drains the queue with `all_merged` (reporting every
+    """The `merge` recovery: image ready, then `finish` drains the queue with `all_merged` (reporting every
     key it merges) and stops the containers if idle."""
     p.images.ensure_image()
-    return p.flow.finish([], all_merged=True)
+    return run_use.finish(p, sq, [], all_merged=True)

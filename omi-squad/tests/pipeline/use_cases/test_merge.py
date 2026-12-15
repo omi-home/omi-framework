@@ -4,15 +4,13 @@ from unittest import mock
 
 from fake_ports import FakeBoard, FakeMergeLock, pipeline_fake_ports
 from fake_squad import PipelineBase
-from helpers import git, run_cli
-from omi_squad import pipeline_flow
+from helpers import HUB_LOG, git, run_cli
 from omi_squad.entry import wiring
 from omi_squad.pipeline.adapters.merge_lock import MergeLock
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import merge
+from omi_squad.pipeline.use_cases.run import run
 from omi_squad.shared.adapters.run_state import RunState
-
-HUB_LOG = ("log", "--format=%s", "develop")
 
 
 class DrainLock(unittest.TestCase):
@@ -27,9 +25,9 @@ class DrainLock(unittest.TestCase):
 
 class Merge(PipelineBase):
     def test_merge_queued_on_dirty_host_reports_one_sync_stop(self):
-        # Catches: `drain_queue` appending the per-merge `sync` stop and `_finish` unpacking it again, so the
+        # Catches: `drain_queue` appending the per-merge `sync` stop and `finish` unpacking it again, so the
         # `merge` recovery (all_merged) reports the same `sync` stop twice.
-        self.assertEqual(self.kinds(pipeline_flow.run(self.sq, self.board, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "merged")])
         git(self.fake.host, "switch", "-q", "develop")   # the per-merge sync left the host on develop
         self.fake.runs("OMI-3").mkdir(parents=True, exist_ok=True)
         agent = self.fake.agent_writes({"b.go": "package a // manual\n"})
@@ -145,7 +143,7 @@ class Merge(PipelineBase):
 
     def test_requeued_row_whose_rebase_conflicts_parks(self):
         # Catches: a requeued dead-drainer row whose rebase conflicts left at stage merging
-        # with no queue row, blocking every later `_finish` cleanup; it parks via `_stop`
+        # with no queue row, blocking every later `finish` cleanup; it parks via `_stop`
         # like a hand-queued one.
         self._queued_at_merging("OMI-2")
 
@@ -220,7 +218,7 @@ class Merge(PipelineBase):
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("fix the test\n", encoding="utf-8")
         self.fake.verify_plan.write_text("0")
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")
-        stops = pipeline_flow.run(self.sq, self.board, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
         self.assertEqual(RunState(self.sq).load("OMI-3")["attempts"], attempts + 1)
 
@@ -311,7 +309,7 @@ class Merge(PipelineBase):
         self.assertFalse((runs_dir / "scratch.txt").exists())
 
     def test_cleanup_tolerates_a_concurrent_cleanup(self):
-        # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `_finish` cleans the same
+        # Catches: two `_cleanup` calls on one key racing (a merge sets `done`, then `finish` cleans the same
         # key) where the second loses the unlink/rmtree race and errors. Delete the paths after `iterdir` has
         # listed them (F-63): patch `paths.runs_dir` so `iterdir` yields a path that no longer exists.
         import shutil as _shutil

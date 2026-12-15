@@ -11,12 +11,13 @@ from pathlib import Path
 
 import shutil
 
-from . import pipeline_flow, quality, release, workspace
+from . import quality, release, workspace
 from .agents.domain.report import Outcome
 from .agents.use_cases.collect import collect as agents_collect
 from .entry import wiring
 from .pipeline.domain.stops import needs_main, stage_before_wait, waits_for_main
 from .pipeline.use_cases.gate import gate
+from .pipeline.use_cases import run as run_use
 from .pipeline.use_cases.merge import merge_queued
 from .plan.use_cases.init import init as plan_init
 from .plan.use_cases.next_tasks import next_tasks as plan_next_tasks
@@ -129,7 +130,7 @@ def _cmd_collect(args, root):
     outcome = agents_collect(wiring.agents_ports(sq, board), sq, args.key)
     if outcome.kind == "no_report":
         # Outside the pipeline a missing report is the blocked stop it was before no_report existed: move the
-        # item and print blocked, so _finish/_waits_for_main park it instead of treating it as still active.
+        # item and print blocked, so finish/waits_for_main park it instead of treating it as still active.
         board.move_status(args.key, "blocked")
         outcome = Outcome("blocked", outcome.detail)
     return _outcome_out(args.key, outcome.kind, outcome.detail)
@@ -154,7 +155,7 @@ def _stops_out(stops, streamed=()):
 
 def _run_out(args, run, *a, **kw):
     """Run pipelines; without --json each stop line is printed (and flushed) the moment its task stops, and
-    any stop `_finish` adds afterwards (a drained hand-queued merge) is printed here."""
+    any stop `finish` adds afterwards (a drained hand-queued merge) is printed here."""
     streamed = not args.json
     seen = []
 
@@ -177,7 +178,7 @@ def _cmd_run(args, root):
         raise SquadError(f"unknown profile '{args.profile}'; known: {', '.join(sq.profiles)}")
     if not keys:
         return [], "(nothing ready)", 0
-    return _run_out(args, pipeline_flow.run, sq, board, keys, profile=args.profile, model=args.model, effort=args.effort)
+    return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, keys, profile=args.profile, model=args.model, effort=args.effort)
 
 
 def _cmd_fix(args, root):
@@ -195,7 +196,7 @@ def _cmd_fix(args, root):
         target = folder / f"fix-{n}.md"
         shutil.copy2(source, target)
         source = target
-    return _run_out(args, pipeline_flow.run, sq, board, [args.key], start="fix", retry=args.retry,
+    return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="fix", retry=args.retry,
                     message_file=f"/runs/{args.key}/{source.name}")
 
 
@@ -219,7 +220,9 @@ def _cmd_quality_control(args, root):
 
 
 def _cmd_review_plan(args, root):
-    data, text, code = _stops_out(pipeline_flow.run_plan_review(settings_file.load(root), BoardClient(root), Path(args.plan).as_posix()))
+    sq = settings_file.load(root)
+    data, text, code = _stops_out(run_use.run_plan_review(wiring.pipeline_ports(sq, BoardClient(root)), sq,
+                                                          Path(args.plan).as_posix()))
     return data, text if data else "no findings", code
 
 
@@ -273,9 +276,9 @@ def _cmd_gate(args, root):
         restore()
         raise
     if ok and stuck:
-        return _run_out(args, pipeline_flow.run, sq, board, [args.key], start="review")
+        return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="review")
     restore()
-    synced = pipeline_flow._finish(sq, board, [])   # like run/merge: drain, sync and stop the containers when idle
+    synced = run_use.finish(wiring.pipeline_ports(sq, board), sq, [])   # like run/merge: drain, sync and stop the containers when idle
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]
     code = 3 if any(s.kind == "infra" for s in synced) else \
         0 if ok and not any(map(needs_main, synced)) else EXIT_NEEDS_MAIN
