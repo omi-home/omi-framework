@@ -3,6 +3,7 @@ import pytest
 from helpers import make_root
 
 from omi_board.documents.adapters.doc_files import DocFiles
+from omi_board.shared.domain.errors import BoardError
 
 SPEC = "docs/specs/shop.md"
 
@@ -50,9 +51,14 @@ def test_snapshot_design_folder_skips_marker_and_binary(root):
     assert DocFiles(root).snapshot("docs/design/gone") is None
 
 
-def test_snapshot_refuses_bad_paths(root):
-    from omi_board.shared.domain.errors import BoardError
+def test_snapshot_refuses_dot_parts(root):
+    # Catches: `docs/design/..` taken as a design folder named ".." (the whole docs/ tree).
+    for rel in ("docs/design/..", "docs/design/.", "docs//specs/a.md", "docs/specs/../plans/a.md"):
+        with pytest.raises(BoardError):
+            DocFiles(root).snapshot(rel)
 
+
+def test_snapshot_refuses_bad_paths(root):
     for rel in ("docs/design/..", "docs/design/.", "docs//specs/a.md", "docs/specs/../plans/a.md"):
         with pytest.raises(BoardError):
             DocFiles(root).snapshot(rel)
@@ -76,3 +82,17 @@ def test_exists_and_has_legacy_marker(root):
     assert files.has_legacy_marker("docs/design/orders")
     assert files.exists("docs/design/orders", "design")
     assert not files.exists("docs/design/orders", "spec")
+
+
+def test_crlf_and_cr_stored_as_lf_with_same_sha(root):
+    # Catches: Windows text-mode CRLF changing content and sha256 of the same file.
+    for rel, lf, target in ((SPEC, b"# Shop\nbody\n", SPEC), ("docs/design/f/a.html", b"<p>hi</p>\n", "docs/design/f")):
+        path = write(root, rel, "")
+        path.write_bytes(lf.replace(b"\n", b"\r\n"))
+        crlf = DocFiles(root).snapshot(target)
+        path.write_bytes(lf)
+        assert "\r" not in crlf[2]
+        assert crlf == DocFiles(root).snapshot(target)
+    path = write(root, SPEC, "")
+    path.write_bytes(b"# Shop\rbody\r")
+    assert DocFiles(root).snapshot(SPEC)[2] == "# Shop\nbody\n"

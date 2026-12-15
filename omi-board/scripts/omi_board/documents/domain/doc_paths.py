@@ -4,7 +4,6 @@ FOLDERS = {"docs/specs": "spec", "docs/plans": "plan", "docs/design": "design"}
 TEXT_SUFFIXES = {".md", ".html", ".css", ".js", ".txt"}
 MAX_FILE_BYTES = 512 * 1024
 LEGACY_MARKER = "approved"   # design folders approved before 0.3.0 hold this file
-PROJECT_ID = 1
 
 
 def norm(rel: str) -> str:
@@ -22,6 +21,14 @@ def kind_of(rel: str) -> str:
     if len(parts) == 3 and rel.endswith(".md") and "/".join(parts[:2]) in ("docs/specs", "docs/plans"):
         return FOLDERS["/".join(parts[:2])]
     raise BoardError(f"{rel} is not a docs/specs/*.md, docs/plans/*.md or docs/design/<feature> path")
+
+
+def doc_rel(rel: str) -> str:
+    """The document a path belongs to: `norm`, with a file inside a design folder cut to the folder."""
+    rel = norm(rel)
+    if kind_of(rel) == "design":
+        return "/".join(rel.split("/")[:3])
+    return rel
 
 
 def title_of(text: str, fallback: str) -> str:

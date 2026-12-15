@@ -295,11 +295,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _doc(self, conn):
         ref, version = self._query("path"), self._query("version")
-        doc = get_doc(wiring.documents_ports(conn, self.server.root), ref)
+        p = wiring.documents_ports(conn, self.server.root)
+        doc = get_doc(p, ref)
         if version:
             if not version.isdigit():
                 raise BoardError(f"bad version {version}")
-            doc["content"] = version_content(wiring.documents_ports(conn, self.server.root), ref, int(version))
+            doc["content"] = version_content(p, ref, int(version))
             doc["version"] = int(version)
         return doc
 

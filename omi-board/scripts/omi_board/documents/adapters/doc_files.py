@@ -26,8 +26,6 @@ class DocFiles:
         """(kind, title, content) of a workspace-relative spec/plan file or design folder; None when it is gone."""
         rel = norm(rel)
         kind = kind_of(rel)
-        if kind == "design":
-            rel = "/".join(rel.split("/")[:3])
         path = self.root / rel
         if kind == "design":
             return (kind, path.name, self._design_content(path)) if path.is_dir() else None

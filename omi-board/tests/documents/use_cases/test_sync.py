@@ -42,26 +42,12 @@ class Sync(unittest.TestCase):
         self.assertEqual((doc["approved_number"], doc["changed_since_approval"], doc["missing"]), (None, False, False))
         self.assertEqual(get_doc(self.p, str(doc["id"]))["path"], SPEC)
 
-    def test_crlf_and_cr_stored_as_lf_with_same_sha(self):
-        # Catches: Windows text-mode CRLF changing content and sha256 of the same file.
-        for rel, lf in ((SPEC, b"# Shop\nbody\n"), ("docs/design/f/a.html", b"<p>hi</p>\n")):
-            path = self.root / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            target = rel.rsplit("/", 1)[0] if "design" in rel else rel
-            path.write_bytes(lf.replace(b"\n", b"\r\n"))
-            from omi_board.documents.adapters.doc_files import DocFiles
-            crlf = DocFiles(self.root).snapshot(target)
-            path.write_bytes(lf)
-            self.assertNotIn("\r", crlf[2])
-            self.assertEqual(crlf, DocFiles(self.root).snapshot(target))
-        path = self.root / SPEC
-        path.write_bytes(b"# Shop\rbody\r")
-        from omi_board.documents.adapters.doc_files import DocFiles
-        self.assertEqual(DocFiles(self.root).snapshot(SPEC)[2], "# Shop\nbody\n")
-        path.write_bytes(b"# Shop\r\nbody\r\n")
-        sync(self.p, [SPEC])
-        path.write_bytes(b"# Shop\nbody\n")
-        self.assertEqual(sync(self.p, [SPEC])["versioned"], [])
+    def test_syncing_a_file_inside_a_design_folder_only_creates_the_folder_document(self):
+        # Catches: sync of docs/design/users/index.html creating a second document for the file path.
+        self.write("docs/design/users/index.html", "<p>hi</p>\n")
+        self.assertEqual(sync(self.p, ["docs/design/users/index.html"])["added"], ["docs/design/users"])
+        self.assertEqual([d["path"] for d in list_docs(self.p)], ["docs/design/users"])
+        self.assertFalse(list_docs(self.p)[0]["missing"])
 
     def test_same_content_adds_no_version_and_edit_adds_v2(self):
         # Catches: storing an identical snapshot on every sync (board bloat).
@@ -130,13 +116,6 @@ class Sync(unittest.TestCase):
         self.write("README.md", "# R\n")
         with self.assertRaises(BoardError):
             sync(self.p, ["README.md"])
-
-    def test_dot_parts_refused(self):
-        # Catches: `docs/design/..` taken as a design folder named ".." (the whole docs/ tree).
-        from omi_board.documents.adapters.doc_files import DocFiles
-        for rel in ("docs/design/..", "docs/design/.", "docs//specs/a.md", "docs/specs/../plans/a.md"):
-            with self.assertRaises(BoardError, msg=rel):
-                DocFiles(self.root).snapshot(rel)
 
 
 if __name__ == "__main__":

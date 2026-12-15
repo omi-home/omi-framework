@@ -1,13 +1,15 @@
-from ..domain.doc_paths import norm
+from ..domain.doc_paths import doc_rel
 from ..ports import Ports
 
 
 def approve(p: Ports, rel: str, by="user", actor="main") -> dict:
     """Sync this path, then approve its latest version."""
     # shortcut: actor is not recorded (see sync).
-    rel = norm(rel)
+    rel = doc_rel(rel)
     p.syncer.sync([rel], actor)
-    row = p.documents.require_row_or_raise(rel)
-    latest = p.documents.latest_version(row["id"])[0]
+    row = p.documents.require(rel)
+    latest = p.documents.latest_version(row["id"])
     p.documents.set_approved(row["id"], latest, by)
-    return p.documents.full_dict(p.documents.require_row_or_raise(rel))
+    data = p.documents.full_dict(p.documents.require(rel))
+    data["missing"] = (not p.files.exists(data["path"], data["kind"])) if getattr(p.files, "root", None) is not None else False
+    return data

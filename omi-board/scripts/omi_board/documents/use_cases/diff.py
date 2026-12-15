@@ -6,8 +6,8 @@ from omi_board.shared.domain.errors import BoardError
 
 def diff(p: Ports, ref: str, from_n=None, to_n=None) -> str:
     """Unified diff between two versions; default approved (else empty) → latest."""
-    row = p.documents.require_row_or_raise(ref)
-    data = p.documents.doc_dict(row, root=None)
+    row = p.documents.require(ref)
+    data = p.documents.doc_dict(row)
     from_n = data["approved_number"] if from_n is None else from_n
     to_n = data["latest"] if to_n is None else to_n
     found_from = p.documents.version_content(row["id"], from_n) if from_n else ""

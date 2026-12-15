@@ -48,6 +48,13 @@ class ShowDocs(unittest.TestCase):
         with self.assertRaises(BoardError):
             version_content(self.p, SPEC, 9)
 
+    def test_version_content_takes_a_windows_ref(self):
+        # Catches: show finding the doc but --version failing on a backslash ref.
+        self.write(SPEC, "# Shop\n\nold line\n")
+        sync(self.p)
+        self.assertIn("old line", version_content(self.p, "docs\\specs\\shop.md", 1))
+
 
 if __name__ == "__main__":
     unittest.main()
+

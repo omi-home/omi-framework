@@ -44,18 +44,24 @@ def milestones_ports(conn: sqlite3.Connection, root: Path | None = None) -> Mile
 
 
 class _DocumentsSyncer:
-    def __init__(self, ports):
-        self.ports = ports
+    def __init__(self, get_ports):
+        self.get_ports = get_ports
 
     def sync(self, paths=None, actor="main"):
-        return sync_documents(self.ports, paths, actor)
+        return sync_documents(self.get_ports(), paths, actor)
+
+
+def _root_of(conn) -> Path | None:
+    """Workspace root from the board file `<root>/.omi/board/board.db` (None for an in-memory board)."""
+    file = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+    return Path(file).parents[2] if file else None
 
 
 def documents_ports(conn: sqlite3.Connection, root: Path | None = None) -> DocumentsPorts:
-    files = DocFiles(root) if root is not None else DocFiles(SqliteDocuments(conn).root)
-    ports = DocumentsPorts(documents=SqliteDocuments(conn, root), files=files, syncer=None)
-    return DocumentsPorts(documents=ports.documents, files=ports.files,
-                          syncer=_DocumentsSyncer(ports))
+    docs = SqliteDocuments(conn)
+    files = DocFiles(root if root is not None else _root_of(conn))
+    ports = DocumentsPorts(docs, files, syncer=_DocumentsSyncer(lambda: ports))
+    return ports
 
 
 def runs_ports(conn: sqlite3.Connection, root: Path | None = None) -> RunsPorts:
