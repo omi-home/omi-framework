@@ -66,8 +66,6 @@ def test_release_with_outside_marks_open_and_skips_match(board):
         text = show(p, "F-1")["text"]
         assert text.count("outside Files:") == 1, text
         assert [f["key"] for f in match(p, "OMI-1")] == []
-        with pytest.raises(BoardError, match=r"finding release --outside takes finding keys"):
-            release(p, findings=[], item="OMI-2", actor="main", outside="omi-squad/x.py")
 
 
 def test_release_by_item_and_not_planned(board):

@@ -21,8 +21,6 @@ def plan(p: Ports, finding_keys: list[str], item_key: str, actor) -> list[str]:
 
 
 def release(p: Ports, *, findings: list[str] = (), item: str | None = None, actor, outside: str | None = None) -> list[str]:
-    if outside is not None and item is not None:
-        raise BoardError("finding release --outside takes finding keys")
     if item is not None:
         rows = p.findings.planned_for_item(p.items.get_item(item)["id"])
     else:

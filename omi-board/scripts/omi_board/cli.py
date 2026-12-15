@@ -358,12 +358,12 @@ def _cmd_finding_plan(args, conn, root):
 
 
 def _cmd_finding_release(args, conn, root):
-    if getattr(args, "outside", None) is not None and args.item is not None:
+    if args.outside is not None and args.item is not None:
         raise BoardError("finding release --outside takes finding keys")
     if bool(args.keys) == bool(args.item):
         raise BoardError("finding release takes either finding keys or --item")
     return _keys_out(release(_findings(conn), findings=args.keys, item=args.item, actor=args.actor,
-                             outside=getattr(args, "outside", None)))
+                             outside=args.outside))
 
 
 def _cmd_finding_resolve(args, conn, root):
