@@ -145,6 +145,7 @@ class SkillLint(unittest.TestCase):
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("**Tests:** may drop (<reason>)", text)
         self.assertIn("gate refuses a net loss of test definitions", text)
+        self.assertIn("on its own line of the task", text)
 
     def test_plan_level_below_risk_needs_a_reason(self):
         # Catches: a plan handing a risky task to a low engineer with no written reason.

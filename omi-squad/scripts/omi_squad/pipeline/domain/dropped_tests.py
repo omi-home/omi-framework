@@ -1,10 +1,10 @@
 """Whether a task body allows dropping tests, and the gate text for a net loss of test definitions (pure)."""
 import re
 
-ALLOWS_DROP = re.compile(r"\*\*Tests:\*\*\s*may drop\s*\(\s*[^)\s][^)]*\)")
+ALLOWS_DROP = re.compile(r"(?m)^\s*\*\*Tests:\*\*\s*may drop\s*\(\s*[^)\s<][^)]*\)")
 
 
-def allows_drop(body: str) -> bool:
+def allows_drop(body: str | None) -> bool:
     return bool(ALLOWS_DROP.search(body or ""))
 
 

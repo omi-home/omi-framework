@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.test_drop import allows_drop, refusal
+from omi_squad.pipeline.domain.dropped_tests import allows_drop, refusal
 
 
 class AllowsDrop(unittest.TestCase):
@@ -16,6 +16,23 @@ class AllowsDrop(unittest.TestCase):
 
     def test_empty_body_does_not_allow(self):
         self.assertFalse(allows_drop(""))
+
+    def test_marker_on_own_line_allows(self):
+        # Catches: the marker quoted in a sentence exempting the drop check, when the plan only described
+        # the syntax (the marker is a line of the task body, quoting it does not count).
+        self.assertTrue(allows_drop("Some text.\n\n  **Tests:** may drop (feature removed)\n\nMore."))
+
+    def test_marker_inside_sentence_does_not_allow(self):
+        # Catches: a sentence mentioning the marker (with reason) in backticks counting as the marker line.
+        self.assertFalse(allows_drop("adds `**Tests:** may drop (feature removed)` when the feature goes"))
+
+    def test_placeholder_reason_does_not_allow(self):
+        # Catches: the literal placeholder reason (the plan template's <reason>) counting as a real reason.
+        self.assertFalse(allows_drop("**Tests:** may drop (<reason>)"))
+
+    def test_none_body_does_not_allow(self):
+        # Catches: gate passing a task whose body was never loaded (None) as if the marker were present.
+        self.assertIs(False, allows_drop(None))
 
 
 class Refusal(unittest.TestCase):

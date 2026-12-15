@@ -1,6 +1,6 @@
 """The gate: scope, no lost tests, each app's verify and omi-check, in the task's gate container."""
 from ..domain.findings import _slug
-from ..domain.test_drop import allows_drop, refusal
+from ..domain.dropped_tests import allows_drop, refusal
 from ..domain.verify_commands import _verify_commands
 from ..ports import Ports
 from ...shared.domain import naming
@@ -8,8 +8,8 @@ from ...shared.domain.squad import Squad
 
 
 def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str]]:
-    """Scope, each app's verify, omi-check, in the task's gate container. Returns (ok, text for the engineer when
-    not ok, paths outside Files — empty when scope passed)."""
+    """Scope, no lost tests, each app's verify, omi-check, in the task's gate container. Returns (ok, text for
+    the engineer when not ok, paths outside Files — empty when scope passed)."""
     p.board.move_stage(key, "gate")
     item = p.board.show(key)
     repo = item["repo"] or ""
@@ -31,7 +31,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str]]:
                             "--base", sq.base_branch)
         removed, added = counts["removed"], counts["added"]
         text = refusal(counts)
-        if text is not None and not allows_drop(item.get("body") or ""):
+        if text is not None and not allows_drop(item.get("body")):
             results.append(f"tests: FAIL -{removed} +{added}")
             return False, text, []
         results.append(f"tests: ok -{removed} +{added}")

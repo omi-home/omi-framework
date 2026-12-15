@@ -158,6 +158,7 @@ class FakeSquad:
         self.tmp.mkdir(parents=True, exist_ok=True)
         (self.tmp / "verify.py").write_text(VERIFY, encoding="utf-8")
         self.verify_plan = self.tmp / "verify-plan.txt"
+        self.tests_plan = []          # scripted `tests` job answers (dicts), popped one per call; empty gives the zero default
         stub = self.tmp / "omi-skills-stub" / "scripts"
         stub.mkdir(parents=True)
         (stub / "omi-check.py").write_text(OMI_CHECK, encoding="utf-8")
@@ -254,8 +255,11 @@ class FakeSquad:
         if argv[0] == "opencode":
             self.agent(slot, list(argv), cwd)   # the scripted agent still writes its files; its stdout is the fixture
             return subprocess.CompletedProcess(argv, 0, (FIXTURES / "opencode-ok.jsonl").read_text(encoding="utf-8"), "")
-        if any("gate_job.py" in a for a in argv) and "tests" in argv:
-            return subprocess.CompletedProcess(argv, 0, '{"ok": true, "removed": 0, "added": 0, "files": []}', "")
+        for i, a in enumerate(argv):
+            if a.endswith("gate_job.py") and i + 1 < len(argv) and argv[i + 1] == "tests":
+                if self.tests_plan:
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(self.tests_plan.pop(0)), "")
+                return subprocess.CompletedProcess(argv, 0, '{"ok": true, "removed": 0, "added": 0, "files": []}', "")
         if argv[0] in ("python3", "git"):
             mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
             result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True)
