@@ -7,9 +7,6 @@ class RealFiles:
     def is_file(self, path) -> bool:
         return Path(path).is_file()
 
-    def exists(self, path) -> bool:
-        return Path(path).exists()
-
     def remove_tree(self, path) -> None:
         shutil.rmtree(path)
 
