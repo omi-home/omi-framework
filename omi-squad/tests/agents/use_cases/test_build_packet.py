@@ -9,7 +9,6 @@ from helpers import PLUGIN, make_root
 from fake_ports import FakeFiles, fake_ports
 from omi_squad.agents.use_cases import build_packet
 from omi_squad.agents.use_cases.build_packet import _copy_context
-from omi_squad.shared.domain.squad import Squad
 from omi_squad.entry import wiring
 from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.adapters import settings_file
