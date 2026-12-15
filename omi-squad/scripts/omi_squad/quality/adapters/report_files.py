@@ -26,7 +26,7 @@ class ReportFiles:
         self.sq, self.board, self.git = sq, board, git
 
     def _acceptance(self, key: str) -> Path:
-        return runs_dir(self.sq, key) / "acceptance.md"
+        return Path(runs_dir(self.sq, key)) / "acceptance.md"
 
     def reports(self, repo: str) -> list[str]:
         """Keys of the repo's quality chores that have an acceptance.md, newest first by (mtime, board order)."""
@@ -40,7 +40,7 @@ class ReportFiles:
         return [key for _, key in sorted(found, reverse=True)]
 
     def make_run_folder(self, key: str) -> None:
-        runs_dir(self.sq, key).mkdir(parents=True, exist_ok=True)
+        Path(runs_dir(self.sq, key)).mkdir(parents=True, exist_ok=True)
 
     def has_report(self, key: str) -> bool:
         return self._acceptance(key).exists()
@@ -65,11 +65,11 @@ class ReportFiles:
         return m.group(1) if m else None
 
     def write_criteria(self, key: str, rows: list[dict]) -> None:
-        write_criteria(runs_dir(self.sq, key) / "criteria.md", rows)
+        write_criteria(Path(runs_dir(self.sq, key)) / "criteria.md", rows)
 
     def criterion_texts(self, key: str) -> dict[str, str]:
         """id -> criterion text from the chore's criteria.md ({} when there is none)."""
-        path = runs_dir(self.sq, key) / "criteria.md"
+        path = Path(runs_dir(self.sq, key)) / "criteria.md"
         return _criterion_texts(path.read_text(encoding="utf-8")) if path.exists() else {}
 
     def read(self, rel_path: str) -> str | None:
@@ -78,10 +78,10 @@ class ReportFiles:
         return path.read_text(encoding="utf-8") if path.is_file() else None
 
     def has_hub(self, repo: str) -> bool:
-        return hub_path(self.sq, repo).exists()
+        return Path(hub_path(self.sq, repo)).exists()
 
     def hub_sha(self, repo: str) -> str:
-        sha = self.git.run(hub_path(self.sq, repo), "rev-parse", f"refs/heads/{self.sq.base_branch}", check=False)
+        sha = self.git.run(Path(hub_path(self.sq, repo)), "rev-parse", f"refs/heads/{self.sq.base_branch}", check=False)
         if not sha:
             raise SquadError(f"{repo}: no hub {self.sq.base_branch}")
         return sha
@@ -92,7 +92,7 @@ class ReportFiles:
         `before_sha` is None for merges recorded before pipeline recorded it (then `sha^..sha` is the fallback).
         shortcut: tasks finished outside the squad are not seen, record their merge sha if that becomes common.
         """
-        state_path = runs_dir(self.sq, task_key) / "state.json"
+        state_path = Path(runs_dir(self.sq, task_key)) / "state.json"
         if not state_path.is_file():
             return None, None
         try:

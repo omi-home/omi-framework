@@ -2,7 +2,7 @@
 import json
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from omi_squad.shared.adapters.run_state import EMPTY_STATE, RunState
 from omi_squad.shared.domain.squad import Squad
@@ -46,6 +46,16 @@ class RunStateTests(unittest.TestCase):
         folder = Path(self._tmp.name) / ".omi" / "squad" / "runs" / "OMI-2"
         self.assertTrue((folder / "state.json").is_file())
         self.assertFalse((folder / "state.json.tmp").exists())
+
+    def test_accepts_a_pure_path_root(self):
+        # Catches: state file I/O failing when Squad.root is a PurePath (no exists/read_text there).
+        sq = Squad(root=PurePath(self._tmp.name), base_branch="develop", max_parallel=1, max_attempts=3,
+                   gate_slots=1, profiles={}, apps=[], label="x")
+        state = RunState(sq)
+        saved = state.load("OMI-3")
+        saved["attempts"] = 4
+        state.save("OMI-3", saved)
+        self.assertEqual(state.load("OMI-3")["attempts"], 4)
 
 
 if __name__ == "__main__":

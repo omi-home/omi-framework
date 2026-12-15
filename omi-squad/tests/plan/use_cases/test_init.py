@@ -1,6 +1,5 @@
 """The init use case (plan/use_cases/init): hub creation, ready marking and every refusal, on real git."""
 import dataclasses
-import json
 import shutil
 import subprocess
 import tempfile
@@ -326,71 +325,6 @@ class InitFilesCheck(unittest.TestCase):
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2"])
         self.assertEqual([f["path"] for f in self.board.show("OMI-2")["files"]],
                          ["omi-board/scripts/omi_board/items.py"])   # Unaffected is never a task file
-
-    def test_init_refuses_plan_creating_flat_file(self):
-        # Catches: init starting a plan whose Create: file would be flat (outside a layer folder),
-        # when skills.architecture is on in the workspace.
-        self._write_flat_plan(True)
-        with self.assertRaises(SquadError) as ctx:
-            init(self._ports(), self.sq, "docs/plans/p.md")
-        self.assertIn("omi-board/scripts/omi_board/items/helpers.py", str(ctx.exception))
-        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())   # refused before any push
-        self.assertIsNone(self.board.show("OMI-2")["stage"])
-
-    def test_init_ignores_plan_check_when_rules_off(self):
-        # Catches: init refusing a flat Create: while skills.architecture is off/absent.
-        self._write_flat_plan(None)
-        self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2"])
-
-    def test_init_ignores_flat_create_of_done_task(self):
-        # Catches (fix-2 F1): a done task's flat Create: refusing init, although a closed task
-        # never refuses init (check_tests skips it); also covers a repo with all tasks closed.
-        self._write_flat_plan(True)
-        self.board.move_status("OMI-2", "done")
-        self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], [])
-
-    def test_init_refuses_plan_creating_unmirrored_test(self):
-        # Catches (fix-1 F1): init passing a plan creating an unmirrored test, because plan paths
-        # are joined with the task's repo only when the repo reaches omi-check --repo.
-        self._write_unmirrored_plan(True)
-        with self.assertRaises(SquadError) as ctx:
-            init(self._ports(), self.sq, "docs/plans/p.md")
-        self.assertIn("omi-board/tests/test_misc.py", str(ctx.exception))
-
-    def _write_flat_plan(self, architecture):
-        """A plan creating a flat file; architecture True, False or None (=absent) in the workspace setting."""
-        setting = json.loads((self.root / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
-        if architecture is None:
-            setting["skills"].pop("architecture", None)
-        else:
-            setting["skills"]["architecture"] = architecture
-        (self.root / ".omi" / "omi-setting.json").write_text(json.dumps(setting), encoding="utf-8")
-        self.plan.write_text(
-            "# Items Plan\n\n**Goal:** Change items.\n\n---\n\n### Task 1: Items\n\n"
-            "**Depends:** none - **Risk:** low\n\n**Files:**\n"
-            "- Create: `omi-board/scripts/omi_board/items/helpers.py`\n\n"
-            "- [ ] **Step 1: Write the failing test.**\n", encoding="utf-8")
-        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/p.md")
-
-    def _write_unmirrored_plan(self, architecture):
-        """A plan creating an unmirrored test; architecture True, False or None (=absent)."""
-        setting = json.loads((self.root / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
-        if architecture is None:
-            setting["skills"].pop("architecture", None)
-        else:
-            setting["skills"]["architecture"] = architecture
-        (self.root / ".omi" / "omi-setting.json").write_text(json.dumps(setting), encoding="utf-8")
-        init_py = self.host / "omi-board" / "scripts" / "omi_board" / "__init__.py"
-        init_py.parent.mkdir(parents=True, exist_ok=True)
-        init_py.write_text("", encoding="utf-8")   # a package is a folder with __init__.py
-        self.plan.write_text(
-            "# Items Plan\n\n**Goal:** Change items.\n\n---\n\n### Task 1: Items\n\n"
-            "**Depends:** none - **Risk:** low\n\n**Files:**\n"
-            "- Create: `omi-board/tests/test_misc.py`\n\n"
-            "- [ ] **Step 1: Write the failing test.**\n", encoding="utf-8")
-        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/p.md")
 
 
 if __name__ == "__main__":

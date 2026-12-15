@@ -3,6 +3,7 @@
 Host repo branches only move here, and only by fast-forward (spec 6.10 "Host repo")."""
 import subprocess
 import sys
+from pathlib import Path
 
 from ...shared.adapters.git import Git
 from ...shared.adapters.settings_file import locate_plugin, repo_of
@@ -23,7 +24,7 @@ class HubRepos:
 
     def push_base(self, repo: str) -> None:
         sq = self.sq
-        host, hub, base = sq.root / repo, hub_path(sq, repo), sq.base_branch
+        host, hub, base = Path(sq.root) / repo, Path(hub_path(sq, repo)), sq.base_branch
         if not Git().run(host, "rev-parse", "--verify", "-q", f"refs/heads/{base}", check=False):
             raise SquadError(f"{repo}: no '{base}' branch; create it from main first")
         if not hub.exists():
@@ -42,10 +43,10 @@ class HubRepos:
         architecture rules are on; omi-check --plan exits 1 with one line per finding.
         Plan paths are repo-relative, so each `--repo` used by the plan is passed."""
         sq = self.sq
-        plan = sq.root / plan_rel
+        plan = Path(sq.root) / plan_rel
         if not plan.is_file() or not tasks:
             return
-        script = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR") / "scripts" / "omi-check.py"
+        script = Path(locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")) / "scripts" / "omi-check.py"
         for repo in dict.fromkeys(t["repo"] for t in tasks if t.get("repo")):
             # A closed task never refuses init (as in check_tests): its number is left out,
             # and a repo whose tasks are all closed is not checked at all.
