@@ -1,6 +1,8 @@
 """run_task: the one free nudge for a missing report."""
+import unittest
+
 from fake_squad import PipelineBase
-from omi_squad.pipeline.use_cases.run import run
+from omi_squad.pipeline.use_cases.run_task import run_task
 from omi_squad.shared.adapters.run_state import RunState
 
 
@@ -23,8 +25,8 @@ class ReportNudge(PipelineBase):
             self.fake.agent_writes({"a.go": "package a // mine\n"}, status=None),
             self.fake.agent_writes({"a.go": "package a // mine\n"}))
         self.fake.agent = agent
-        stops = run(self.ports(), self.sq, ["OMI-2"])
-        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # the nudge is not an attempt
         self.assertEqual(len(self.fake.harness_argvs()), 2)                       # dispatch + one resume
         # The merge cleanup removes report-nudge.md (only report/review/summary/state stay); the resume's
@@ -35,9 +37,8 @@ class ReportNudge(PipelineBase):
     def test_missing_report_twice_blocks_after_one_nudge(self):
         # Catches: a second missing report being nudged again (or counting), instead of the blocked stop for main.
         self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"}, status=None)
-        stops = run(self.ports(), self.sq, ["OMI-2"])
-        self.assertEqual([(s.key, s.kind, s.detail) for s in stops],
-                         [("OMI-2", "blocked", "engineer wrote no valid report.md")])
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-2", "blocked", "engineer wrote no valid report.md"))
         self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
         self.assertEqual(len(self.fake.harness_argvs()), 2)   # exactly one resume (the nudge)
@@ -58,8 +59,8 @@ class ReportNudge(PipelineBase):
                 return self.fake.agent_writes({"a.go": "package a // mine\n"}, status=None)(slot, argv, cwd)
             return rest(slot, argv, cwd)
         self.fake.agent = seq
-        stops = run(self.ports(), self.sq, ["OMI-2"])
-        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # the gate-fail round counts; the nudge does not
         self.assertEqual(len(self.fake.harness_argvs()), 3)
         self.assertIn("report nudge", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
