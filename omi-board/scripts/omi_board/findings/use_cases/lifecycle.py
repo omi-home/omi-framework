@@ -20,7 +20,9 @@ def plan(p: Ports, finding_keys: list[str], item_key: str, actor) -> list[str]:
     return [r["key"] for r in rows]
 
 
-def release(p: Ports, *, findings: list[str] = (), item: str | None = None, actor) -> list[str]:
+def release(p: Ports, *, findings: list[str] = (), item: str | None = None, actor, outside: str | None = None) -> list[str]:
+    if outside is not None and item is not None:
+        raise BoardError("finding release --outside takes finding keys")
     if item is not None:
         rows = p.findings.planned_for_item(p.items.get_item(item)["id"])
     else:
@@ -31,6 +33,8 @@ def release(p: Ports, *, findings: list[str] = (), item: str | None = None, acto
     for r in rows:
         _set_status(p, r, "open", actor)
         p.findings.clear_fixed_by(r["id"])
+        if outside is not None:
+            p.findings.append_outside(r["id"], outside)
     return [r["key"] for r in rows]
 
 

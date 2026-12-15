@@ -358,9 +358,12 @@ def _cmd_finding_plan(args, conn, root):
 
 
 def _cmd_finding_release(args, conn, root):
+    if getattr(args, "outside", None) is not None and args.item is not None:
+        raise BoardError("finding release --outside takes finding keys")
     if bool(args.keys) == bool(args.item):
         raise BoardError("finding release takes either finding keys or --item")
-    return _keys_out(release(_findings(conn), findings=args.keys, item=args.item, actor=args.actor))
+    return _keys_out(release(_findings(conn), findings=args.keys, item=args.item, actor=args.actor,
+                             outside=getattr(args, "outside", None)))
 
 
 def _cmd_finding_resolve(args, conn, root):
@@ -780,6 +783,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("keys", nargs="+"); p.add_argument("--item", required=True)
     p = finding_command("release", _cmd_finding_release, "planned -> open, by keys or --item")
     p.add_argument("keys", nargs="*"); p.add_argument("--item")
+    p.add_argument("--outside", metavar="PATH", help="mark each finding as needing PATH, outside the task's Files")
     finding_command("resolve", _cmd_finding_resolve, "the item's planned findings -> fixed").add_argument("--item", required=True)
     p = finding_command("dismiss", _cmd_finding_dismiss, "won't fix, with a reason")
     p.add_argument("key"); p.add_argument("--reason", required=True)

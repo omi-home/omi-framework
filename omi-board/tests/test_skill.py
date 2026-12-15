@@ -59,6 +59,8 @@ class Skill(unittest.TestCase):
         # Catches: a finding marked `outside Files:` attached by itself to a task that does not list that path.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         self.assertIn("outside Files:", body)
+        self.assertIn("finding release F-7 --outside <path>", body)
+        self.assertIn("--outside", body)
 
     def test_squad_config_account_commands_exist(self):
         # Catches: the skill teaching an account command the CLI renamed (probe became refresh).

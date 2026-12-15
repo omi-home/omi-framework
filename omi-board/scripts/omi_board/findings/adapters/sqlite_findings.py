@@ -58,3 +58,8 @@ class SqliteFindings:
 
     def clear_fixed_by(self, finding_id):
         update_row(self.conn, "findings", finding_id, fixed_by_item_id=None)
+
+    def append_outside(self, finding_id, path):
+        row = self.conn.execute("SELECT text FROM findings WHERE id=?", (finding_id,)).fetchone()
+        if row is not None and "outside Files:" not in row[0]:
+            update_row(self.conn, "findings", finding_id, text=f"{row[0]} outside Files: {path}")

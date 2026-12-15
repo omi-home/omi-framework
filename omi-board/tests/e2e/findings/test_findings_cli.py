@@ -83,6 +83,26 @@ class Findings(unittest.TestCase):
         self.assertEqual([f["key"] for f in run_cli_json(self.root, "finding", "list", "--status", "open",
                                                          "--file", "api/x.go")], ["F-1", "F-2"])
 
+    def test_release_outside_marks_finding_and_refused_with_item(self):
+        # Catches: `finding release --outside PATH` reopening a finding without the `outside Files:`
+        # marker, or silently accepting --outside with --item (where the path applies to many keys).
+        self.add("api/x.go", "nit")
+        run_cli(self.root, "finding", "plan", "F-1", "--item", "OMI-3")
+        code, _, err = run_cli(self.root, "finding", "release", "--item", "OMI-3",
+                               "--outside", "omi-squad/x.py")
+        self.assertEqual(code, 1)
+        self.assertIn("finding release --outside takes finding keys", err)
+        run_cli(self.root, "finding", "release", "F-1", "--outside", "omi-squad/x.py")
+        f1 = run_cli_json(self.root, "finding", "show", "F-1")
+        self.assertEqual(f1["status"], "open")
+        self.assertTrue(f1["text"].endswith(" outside Files: omi-squad/x.py"), f1["text"])
+        # A second release must not add the marker twice, and match must never attach it.
+        run_cli(self.root, "finding", "plan", "F-1", "--item", "OMI-3")
+        run_cli(self.root, "finding", "release", "F-1", "--outside", "omi-squad/x.py")
+        f1 = run_cli_json(self.root, "finding", "show", "F-1")
+        self.assertEqual(f1["text"].count("outside Files:"), 1)
+        self.assertEqual(run_cli_json(self.root, "finding", "match", "OMI-3"), [])
+
     def test_quick_line_without_file_needs_default(self):
         deferred = self.root / "deferred.md"
         deferred.write_text("L5: nit: x. y.\n", encoding="utf-8")

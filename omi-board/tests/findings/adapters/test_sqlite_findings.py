@@ -40,5 +40,11 @@ def test_sqlite_findings_round_trip(board):
         assert [r["key"] for r in repo.planned_for_item(item_id)] == ["F-1"]
         repo.clear_fixed_by(row["id"])
         assert repo.require("F-1")["fixed_by_item_id"] is None
+        # Catches: marking a finding outside Files not appending the marker, or duplicating it.
+        repo.append_outside(row["id"], "omi-squad/x.py")
+        assert repo.require("F-1")["text"] == "one outside Files: omi-squad/x.py"
+        repo.append_outside(row["id"], "omi-squad/y.py")
+        assert repo.require("F-1")["text"].count("outside Files:") == 1
+        assert repo.matched(item_id, "sandbox/api", 3) == []
         with pytest.raises(BoardError, match="unknown finding"):
             repo.require("F-9")
