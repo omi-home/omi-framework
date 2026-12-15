@@ -8,7 +8,8 @@ from pathlib import Path
 from helpers import make_root
 from omi_board import squad_config as sc
 from omi_board.runs.use_cases.record_run import start_run
-from omi_board.entry.wiring import items_ports, runs_ports
+from omi_board.entry.wiring import items_ports, quota_ports, runs_ports
+from omi_board.quota.use_cases.record import record
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError, RootError
@@ -19,6 +20,8 @@ LATER = "2026-12-07T12:00:00Z"
 LATEST = "2026-12-07T15:00:00Z"
 LATER_STORED = "2026-12-07T12:00:00.000Z"   # the board stamp format
 SECRET = "sk-abc12345"
+RATE_LIMIT_EVENT = (Path(__file__).resolve().parent / "fixtures" / "rate_limit_event.jsonl").read_text(
+    encoding="utf-8").splitlines()[1]
 
 
 class SquadConfig(unittest.TestCase):
@@ -41,6 +44,8 @@ class SquadConfig(unittest.TestCase):
             ports = items_ports(self.conn)
         elif fn is start_run:
             ports = runs_ports(self.conn)
+        elif fn is record:
+            ports = quota_ports(self.conn)
         else:
             ports = self.conn
         with transaction(self.conn):
@@ -179,6 +184,13 @@ class SquadConfig(unittest.TestCase):
                           ("engineer", "sonnet", "medium", "medium", 1),
                           ("reviewer-medium", "sonnet", "medium", "medium", 1),
                           ("engineer-low", "sonnet", "low", "low", 1)])
+
+    def test_show_fills_usage(self):
+        self.do(sc.add_account, "A", "subscription", "t", secret="tok-A-secret-0000", models=["sonnet"])
+        self.do(record, "A", RATE_LIMIT_EVENT, "squad", NOW)
+        usage = sc.show(self.conn, NOW)["accounts"][0]["usage"]
+        self.assertEqual(usage["five_hour"]["utilization"], 0.2)
+        self.assertEqual(usage["seven_day"]["resets_at"], "2026-12-13T05:00:00.000Z")
 
     def test_show_has_harness_registry(self):
         self.sub("main")

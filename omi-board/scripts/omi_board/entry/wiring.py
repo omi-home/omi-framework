@@ -1,6 +1,7 @@
 import sqlite3
 from pathlib import Path
 
+from .. import squad_config
 from ..coordination.adapters.sqlite_coordination import SqliteCoordination
 from ..coordination.ports import Ports as CoordinationPorts
 from ..coordination.use_cases.locks import unlock
@@ -20,6 +21,9 @@ from ..milestones.ports import Ports as MilestonesPorts
 from ..plans.adapters.repo_files import RepoFiles
 from ..plans.adapters.sqlite_plans import SqlitePlans
 from ..plans.ports import Ports as PlansPorts
+from ..quota.adapters.readers import Readers
+from ..quota.adapters.sqlite_quota import SqliteQuota
+from ..quota.ports import Ports as QuotaPorts
 from ..runs.adapters.sqlite_runs import SqliteRuns
 from ..runs.ports import Ports as RunsPorts
 
@@ -139,3 +143,28 @@ def plans_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Pa
     return PlansPorts(plans=SqlitePlans(conn), files=RepoFiles(root, repo_dir), items=_PlansItems(conn),
                       milestones=_MilestoneNames(conn),
                       documents=_DocumentsSyncer(lambda: documents_ports(conn, root)))
+
+
+class _SquadConfigAccounts:
+    """The account functions quota calls, still in the flat squad_config (the accounts feature takes them over)."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def account(self, name):
+        return squad_config._account(self.conn, name)
+
+    def secret_of(self, name):
+        return squad_config.secret_of(self.conn, name)
+
+    def rest_account(self, name, until, error, actor):
+        squad_config.rest_account(self.conn, name, until, error, actor)
+
+    def settings(self):
+        return squad_config._settings(self.conn)
+
+
+def quota_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None) -> QuotaPorts:
+    """`opener` is the HTTP opener of the quota reads (default urllib.request.urlopen, looked up per read)."""
+    quota = SqliteQuota(conn)
+    return QuotaPorts(quota=quota, accounts=_SquadConfigAccounts(conn), readers=Readers(quota, opener))

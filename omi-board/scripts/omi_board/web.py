@@ -21,12 +21,14 @@ from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import provider_models, quota, squad_config
+from . import provider_models, squad_config
 from .documents.use_cases.diff import diff as diff_doc
 from .documents.use_cases.show_docs import get_doc, version_content
 from .entry import wiring
+from .quota.use_cases import due as quota_due, refresh as quota_refresh
 from .shared.adapters.sqlite.connection import open_board, open_readonly, transaction
 from .shared.domain.errors import BoardError
+from .shared.domain.stamps import utc_stamp
 from .web_data import item_detail, snapshot
 
 _PACKAGE = os.path.dirname(os.path.abspath(__file__)) + os.sep
@@ -95,7 +97,7 @@ def _models(conn, body, name):
 def _refresh(conn, body, name):
     """⟳: runs outside the request transaction (see _write): quota.refresh waits on the network."""
     _fields(body, set())
-    quota.refresh(conn, name, ACTOR, _now())
+    quota_refresh.refresh(wiring.quota_ports(conn), name, ACTOR, _now())
 
 
 def _fetch_models(conn, body, name):
@@ -134,7 +136,7 @@ _ROUTES = [
 
 
 def _now() -> str:
-    return squad_config.utc_stamp(datetime.now(timezone.utc).isoformat())
+    return utc_stamp(datetime.now(timezone.utc).isoformat())
 
 
 class _Server(ThreadingHTTPServer):
@@ -364,10 +366,10 @@ def _poll_tick(conn, last_try: dict[str, str]) -> None:
     """Refresh every due account, one at a time. A failed read (BoardError on the account's `last_error`, or any
     unexpected error such as a broken HTTP answer) waits a full interval (`last_try`); a locked board tries nothing
     more this tick and the next tick asks again."""
-    for name in quota.due(conn, _now(), last_try):
+    for name in quota_due.due(wiring.quota_ports(conn), _now(), last_try):
         tried = _now()
         try:
-            quota.refresh(conn, name, ACTOR, tried)
+            quota_refresh.refresh(wiring.quota_ports(conn), name, ACTOR, tried)
         except sqlite3.OperationalError:
             raise
         except Exception:   # never logged: the message may hold a secret

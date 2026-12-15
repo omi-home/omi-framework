@@ -1,9 +1,5 @@
-"""Providers: where an account's quota comes from. One module per supported provider."""
+"""Providers: where an account comes from (a subscription type, or an API protocol), and the subscription types."""
 from collections.abc import Mapping
-
-from . import claude_subscription
-
-PROVIDERS = {"claude-subscription": claude_subscription}
 
 # (id, label, harness, supported) in display order. An unsupported type is only an entry: no module, no code path.
 SUBSCRIPTIONS = tuple(dict(zip(("id", "label", "harness", "supported"), t)) for t in (
@@ -19,5 +15,4 @@ def provider_of(account: Mapping) -> str:
 
 
 def subscriptions() -> list[dict]:
-    from .. import harnesses
     return [dict(s) for s in SUBSCRIPTIONS]

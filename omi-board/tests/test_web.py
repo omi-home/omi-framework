@@ -312,7 +312,7 @@ class Poller(unittest.TestCase):
         # failed account before its interval, or outliving the server.
         calls, ticked = [], threading.Event()
 
-        def due(conn, now, last_try):
+        def due(p, now, last_try):
             calls.append(("due", dict(last_try)))
             if len([c for c in calls if c[0] == "due"]) == 3:
                 ticked.set()
@@ -320,12 +320,12 @@ class Poller(unittest.TestCase):
                 raise sqlite3.OperationalError("database is locked")
             return ["sub"]
 
-        def refresh(conn, name, actor, now):
-            calls.append(("refresh", name, actor, conn.in_transaction))
+        def refresh(p, name, actor, now):
+            calls.append(("refresh", name, actor, p.quota.conn.in_transaction))
             raise web.BoardError("no rate-limit headers in the probe answer (HTTP 401)")
 
-        with mock.patch.object(web, "POLLER_SECONDS", 0.05), mock.patch.object(web.quota, "due", side_effect=due), \
-                mock.patch.object(web.quota, "refresh", side_effect=refresh):
+        with mock.patch.object(web, "POLLER_SECONDS", 0.05), mock.patch.object(web.quota_due, "due", side_effect=due), \
+                mock.patch.object(web.quota_refresh, "refresh", side_effect=refresh):
             server = web.make_server(self.root, 0)
             try:
                 poller = next(t for t in threading.enumerate() if t.name == "quota-poller")
@@ -355,18 +355,18 @@ class Poller(unittest.TestCase):
                 raise web.BoardError("no board")
             return real_open(root)
 
-        def due(conn, now, last_try):
+        def due(p, now, last_try):
             dues.append(dict(last_try))
             if len(dues) == 3:
                 ticked.set()
             return ["sub"]
 
-        def refresh(conn, name, actor, now):
+        def refresh(p, name, actor, now):
             refreshes.append(name)
             raise RuntimeError("IncompleteRead")
 
-        with mock.patch.object(web, "POLLER_SECONDS", 0.05), mock.patch.object(web.quota, "due", side_effect=due), \
-                mock.patch.object(web.quota, "refresh", side_effect=refresh), \
+        with mock.patch.object(web, "POLLER_SECONDS", 0.05), mock.patch.object(web.quota_due, "due", side_effect=due), \
+                mock.patch.object(web.quota_refresh, "refresh", side_effect=refresh), \
                 mock.patch.object(web, "open_board", side_effect=open_board):
             server = web.make_server(self.root, 0)
             try:
@@ -588,14 +588,14 @@ class SettingsApi(unittest.TestCase):
         status, _ = self.write("POST", "/api/settings/account/sub/probe", {}, **{"X-CSRF-Token": None})
         self.assertEqual(status, 403)
         seen = []
-        fake = lambda conn, name, actor, now: seen.append((conn.in_transaction, name, actor)) or {}
-        with mock.patch.object(web.quota, "refresh", side_effect=fake):
+        fake = lambda p, name, actor, now: seen.append((p.quota.conn.in_transaction, name, actor)) or {}
+        with mock.patch.object(web.quota_refresh, "refresh", side_effect=fake):
             status, data = self.write("POST", "/api/settings/account/sub/probe", {})
         self.assertEqual(status, 200, data)
         self.assertEqual([a["name"] for a in data["accounts"]], ["sub"])
         # Minutes of network must never hold the write lock: no transaction open while it runs.
         self.assertEqual(seen, [(False, "sub", "web")])
-        with mock.patch.object(web.quota, "refresh", side_effect=web.BoardError("probe request failed: offline")):
+        with mock.patch.object(web.quota_refresh, "refresh", side_effect=web.BoardError("probe request failed: offline")):
             status, data = self.write("POST", "/api/settings/account/sub/probe", {})
         self.assertEqual((status, data), (400, {"error": "probe request failed: offline"}))
 

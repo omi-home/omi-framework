@@ -1,0 +1,53 @@
+"""omi_board.quota.use_cases.due: the accounts the web server's poller reads now."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import make_root
+from omi_board import squad_config as sc
+from omi_board.entry.wiring import quota_ports
+from omi_board.quota.use_cases.due import due
+from omi_board.quota.use_cases.record import record
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+
+FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "rate_limit_event.jsonl"
+EVENT = FIXTURE.read_text(encoding="utf-8").splitlines()[1]
+NOW = "2026-12-07T10:00:00Z"
+
+
+class Due(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.conn = open_board(make_root(self._tmp.name))
+        self.do(sc.add_account, "A", "subscription", "t", secret="tok-A-secret-0000", models=["sonnet"])
+        self.do(sc.add_account, "B", "subscription", "t", secret="tok-B-secret-0000", models=["sonnet"])
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def do(self, fn, *args, **kwargs):
+        ports = quota_ports(self.conn) if fn is record else self.conn
+        with transaction(self.conn):
+            return fn(ports, *args, **kwargs)
+
+    def test_due_respects_interval_rest_and_off(self):
+        # Catches: the poller reading a fresh, resting or disabled account, retrying a failed one every tick,
+        # or reading at all once the interval is 0.
+        for name in ("C", "D"):
+            self.do(sc.add_account, name, "subscription", "t", secret=f"tok-{name}-secret-0000")
+        self.do(sc.add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d", secret="k")
+        self.do(record, "A", EVENT, "squad", "2026-12-07T09:49:00Z")   # 11 min old
+        self.do(record, "B", EVENT, "squad", "2026-12-07T09:55:00Z")   # 5 min old
+        self.do(sc.rest_account, "C", "2026-12-07T12:00:00Z", "usage limit", "t")
+        self.do(sc.edit_account, "D", "t", enabled=False)
+        p = quota_ports(self.conn)
+        self.assertEqual(due(p, NOW, {}), ["A"])
+        self.assertEqual(due(p, NOW, {"A": "2026-12-07T09:58:00.000Z"}), [])
+        self.assertEqual(due(p, NOW, {"A": "2026-12-07T09:49:00.000Z"}), ["A"])
+        self.do(sc.set_setting, "quota_refresh_minutes", 0, "t")
+        self.assertEqual(due(p, NOW, {}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

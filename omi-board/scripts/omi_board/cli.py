@@ -11,7 +11,6 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import quota
 from .documents.adapters.doc_files import DocFiles
 from .documents.use_cases.approve import approve as approve_doc
 from .documents.use_cases.diff import diff as diff_doc
@@ -31,6 +30,7 @@ from .plans.domain.plan_parser import parse_plan
 from .plans.domain.run_steps import line as check_line
 from .plans.use_cases.files_check import check as files_check
 from .plans.use_cases.import_plan import import_plan
+from .quota.use_cases import record as record_case, refresh as refresh_case, threshold_usage as threshold_usage_case
 from .runs.domain.run_fields import COLUMNS, skills_json
 from .runs.use_cases import list_runs as list_runs_case, record_run
 from .items.domain import catalog, sections
@@ -547,8 +547,8 @@ def _cmd_sc_account_rest(args, conn, root):
 def _cmd_sc_account_usage(args, conn, root):
     if args.event != "-":
         raise BoardError("--event takes only '-' (read the stream-json lines from stdin)")
-    data = quota.record(conn, args.name, sys.stdin.read(), args.actor, _now(),
-                        harness=args.harness)
+    data = record_case.record(wiring.quota_ports(conn), args.name, sys.stdin.read(), args.actor, _now(),
+                              harness=args.harness)
     return data, f"{args.name}: " + (f"limited until {data['resets_at']}" if data["limited"] else "not limited")
 
 
@@ -561,7 +561,7 @@ def _usage_text(name, usage) -> str:
 
 def _cmd_sc_account_refresh(args, conn, root):
     """Runs outside the CLI transaction (see _run): the read waits on the network."""
-    data = quota.refresh(conn, args.name, args.actor, _now())
+    data = refresh_case.refresh(wiring.quota_ports(conn), args.name, args.actor, _now())
     return data, f"{_usage_text(args.name, data['usage'])} (via {data['source']})"
 
 
@@ -617,7 +617,7 @@ def _cmd_sc_pick(args, conn, root):
     if (args.profile is not None) == by_level or (by_level and (args.role is None or args.level is None)):
         raise BoardError("pick takes a profile name, or --role and --level")
     now = _now()
-    usage = quota.threshold_usage(conn, now)
+    usage = threshold_usage_case.threshold_usage(wiring.quota_ports(conn), now)
     data = (sc.pick(conn, args.profile, now, threshold_usage=usage) if args.profile is not None
             else sc.pick_for(conn, args.role, args.level, now, threshold_usage=usage))
     return data, f"{data['profile']}: {data['account']} ({data['kind']}) {data['model']} {data['effort']}"

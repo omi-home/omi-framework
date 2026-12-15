@@ -3,13 +3,17 @@ the account a run uses. Writers take `actor` and log one settings_events row per
 transaction(), so the change and its history commit together. A secret is never returned (only by
 `secret_of`) nor logged: its event is field `secret` with value NULL or "changed".
 """
-from datetime import datetime, timezone
-
-from . import harnesses, providers, quota, secret_box
+from . import secret_box
 from .entry import wiring
 from .items.domain.catalog import LEVELS
+from .quota.adapters.readers import PROVIDERS
+from .quota.use_cases.current import current
 from .shared.adapters.sqlite.connection import update_row
+from .shared.adapters.sqlite.settings_history import _HISTORY, log_change
 from .shared.domain.errors import BoardError
+from .shared.domain.harnesses import HARNESSES, describe
+from .shared.domain.providers import provider_of, subscriptions
+from .shared.domain.stamps import utc_stamp
 
 KEEP = object()   # "leave this field as it is" for optional keyword arguments where None means "clear"
 
@@ -40,14 +44,6 @@ ROLES = ("engineer", "reviewer", "quality-control-engineer")
 REQUIRED_ROLES = ("engineer", "reviewer")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _PRICES = ("input", "output", "cache_read", "cache_write")
-_HISTORY = 20
-
-
-def _log(conn, actor, entity, name, field, old, new, always=False) -> None:
-    if old == new and not always:
-        return
-    conn.execute("INSERT INTO settings_events(actor, entity, name, field, old_value, new_value) VALUES (?,?,?,?,?,?)",
-                 (actor, entity, name, field, None if old is None else str(old), None if new is None else str(new)))
 
 
 # --- settings ---------------------------------------------------------------------------------------------------
@@ -78,7 +74,7 @@ def set_setting(conn, key: str, value, actor: str) -> None:
     old = _settings(conn)[key]
     conn.execute("INSERT INTO squad_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET"
                  " value=excluded.value, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')", (key, text))
-    _log(conn, actor, "setting", key, "value", old, text)
+    log_change(conn, actor, "setting", key, "value", old, text)
 
 
 # --- accounts ---------------------------------------------------------------------------------------------------
@@ -103,9 +99,8 @@ def _account_dict(conn, r) -> dict:
 
 
 def _provider_info(r) -> dict:
-    provider = providers.provider_of(r)
-    module = providers.PROVIDERS.get(provider)
-    return {"provider": provider, "read_cost": getattr(module, "READ_COST", None)}
+    provider = provider_of(r)
+    return {"provider": provider, "read_cost": getattr(PROVIDERS.get(provider), "READ_COST", None)}
 
 
 def _accounts(conn) -> list:
@@ -206,9 +201,9 @@ def add_account(conn, name: str, kind: str, actor: str, protocol=None, auth_head
          None if last is None else last + 1, *(prices.get(p) for p in _PRICES), enabled))
     for model in models:
         conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (cur.lastrowid, model))
-    _log(conn, actor, "account", name, "account", None, kind)
+    log_change(conn, actor, "account", name, "account", None, kind)
     if secret is not None:
-        _log(conn, actor, "account", name, "secret", None, "changed")
+        log_change(conn, actor, "account", name, "secret", None, "changed")
     if kind == "subscription" and priority is not None:
         move_account(conn, name, priority, actor)
     _check_profiles(conn)
@@ -234,20 +229,20 @@ def edit_account(conn, name: str, actor: str, **fields) -> dict:
     for column, value in (("protocol", protocol), ("auth_header", auth_header), ("base_url", base_url)):
         if value != row[column]:
             changes[column] = value
-            _log(conn, actor, "account", name, column, row[column], value)
+            log_change(conn, actor, "account", name, column, row[column], value)
     if "enabled" in fields:
         enabled = 1 if fields["enabled"] else 0
         if enabled != row["enabled"]:
             changes["enabled"] = enabled
-            _log(conn, actor, "account", name, "enabled", bool(row["enabled"]), bool(enabled))
+            log_change(conn, actor, "account", name, "enabled", bool(row["enabled"]), bool(enabled))
     for key, value in _check_prices(fields.get("prices")).items():
         if value != row[f"price_{key}"]:
             changes[f"price_{key}"] = value
-            _log(conn, actor, "account", name, f"price_{key}", row[f"price_{key}"], value)
+            log_change(conn, actor, "account", name, f"price_{key}", row[f"price_{key}"], value)
     if "secret" in fields:
         changes.update(_secret_fields(fields["secret"]))
         # A replaced secret logs "changed" -> "changed": the row is the history, the values never hold the secret.
-        _log(conn, actor, "account", name, "secret", "changed" if row["secret"] is not None else None,
+        log_change(conn, actor, "account", name, "secret", "changed" if row["secret"] is not None else None,
              None if changes["secret"] is None else "changed", always=changes["secret"] is not None)
     new_name = name
     if fields.get("rename") is not None and fields["rename"].strip() != name:
@@ -257,7 +252,7 @@ def edit_account(conn, name: str, actor: str, **fields) -> dict:
         if conn.execute("SELECT 1 FROM accounts WHERE name=?", (new_name,)).fetchone():
             raise BoardError(f"account '{new_name}' already exists")
         changes["name"] = new_name
-        _log(conn, actor, "account", name, "name", name, new_name)
+        log_change(conn, actor, "account", name, "name", name, new_name)
         # agent_runs.account holds the name, not the id: keep the run history with the account.
         wiring.runs_ports(conn).runs.rename_account(new_name, name)
     update_row(conn, "accounts", row["id"], **changes)
@@ -271,7 +266,7 @@ def remove_account(conn, name: str, actor: str) -> None:
     if pinned:
         raise BoardError(f"account '{name}' is pinned by profile {', '.join(pinned)}: unpin or remove it first")
     conn.execute("DELETE FROM accounts WHERE id=?", (row["id"],))   # models and usage samples cascade
-    _log(conn, actor, "account", name, "account", row["kind"], None)
+    log_change(conn, actor, "account", name, "account", row["kind"], None)
     if row["kind"] == "subscription":
         _renumber(conn, _subscription_names(conn))
     _check_profiles(conn)
@@ -287,27 +282,15 @@ def move_account(conn, name: str, priority, actor: str) -> None:
     position = min(int(priority), len(names) + 1)
     names.insert(position - 1, name)
     _renumber(conn, names)
-    _log(conn, actor, "account", name, "priority", row["priority"], position)
-
-
-def utc_stamp(value: str) -> str:
-    """An ISO-8601 time with a timezone ("Z" or an offset) in the board stamp format (NOW_SQL,
-    `YYYY-MM-DDTHH:MM:SS.mmmZ`), so stored rest times and `now` compare correctly as text."""
-    try:
-        parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00").replace("z", "+00:00"))
-    except ValueError as exc:
-        raise BoardError(f"time '{value}' is not ISO-8601 (e.g. 2026-12-07T12:00:00Z)") from exc
-    if parsed.tzinfo is None:
-        raise BoardError(f"time '{value}' needs a timezone (Z or +hh:mm)")
-    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{parsed.microsecond // 1000:03d}Z"
+    log_change(conn, actor, "account", name, "priority", row["priority"], position)
 
 
 def rest_account(conn, name: str, until: str | None, error: str | None, actor: str) -> None:
     row = _account(conn, name)
     until = None if until is None else utc_stamp(until)
     update_row(conn, "accounts", row["id"], resting_until=until, last_error=error)
-    _log(conn, actor, "account", name, "resting_until", row["resting_until"], until)
-    _log(conn, actor, "account", name, "last_error", row["last_error"], error)
+    log_change(conn, actor, "account", name, "resting_until", row["resting_until"], until)
+    log_change(conn, actor, "account", name, "last_error", row["last_error"], error)
 
 
 def secret_of(conn, name: str) -> str:
@@ -336,12 +319,12 @@ def set_models(conn, name: str, actor: str, add=(), remove=(), fast=KEEP) -> dic
             raise BoardError(f"account '{name}' has no model '{model}'")
         conn.execute("DELETE FROM account_models WHERE account_id=? AND model=?", (row["id"], model))
         current.remove(model)
-        _log(conn, actor, "account", name, "model", model, None)
+        log_change(conn, actor, "account", name, "model", model, None)
     for model in _clean_models(add):
         if model not in current:
             conn.execute("INSERT INTO account_models(account_id, model) VALUES (?, ?)", (row["id"], model))
             current.append(model)
-            _log(conn, actor, "account", name, "model", None, model)
+            log_change(conn, actor, "account", name, "model", None, model)
     new_fast = row["fast_model"] if fast is KEEP else _blank(fast)
     if new_fast is not None and new_fast not in current:
         if fast is KEEP:
@@ -350,7 +333,7 @@ def set_models(conn, name: str, actor: str, add=(), remove=(), fast=KEEP) -> dic
             raise BoardError(f"fast model '{new_fast}' is not in account '{name}' models: {', '.join(current)}")
     if new_fast != row["fast_model"]:
         update_row(conn, "accounts", row["id"], fast_model=new_fast)
-        _log(conn, actor, "account", name, "fast_model", row["fast_model"], new_fast)
+        log_change(conn, actor, "account", name, "fast_model", row["fast_model"], new_fast)
     _check_profiles(conn)
     return _account_dict(conn, _account(conn, name))
 
@@ -383,7 +366,7 @@ def _materialize(conn, actor: str) -> None:
                      " VALUES (?,?,?,?,?,?,?,?)",
                      (p["name"], p["role"], p["harness"], p["model"], p["effort"], p["level"], p["position"],
                       int(p["enabled"])))
-        _log(conn, actor, "profile", p["name"], "profile", None, p["role"])
+        log_change(conn, actor, "profile", p["name"], "profile", None, p["role"])
 
 
 def _profile_row(conn, name: str):
@@ -435,7 +418,7 @@ def _place(conn, name: str, role: str, level: str, position: int) -> int:
 
 
 def _usable_by(account, harness: str) -> bool:
-    return providers.provider_of(account) in harnesses.HARNESSES[harness].ACCOUNTS
+    return provider_of(account) in HARNESSES[harness].ACCOUNTS
 
 
 def _check_profile_shape(p: dict) -> None:
@@ -447,11 +430,11 @@ def _check_profile_shape(p: dict) -> None:
         raise BoardError(f"profile {name}: level '{p['level']}' must be low, medium or high")
     if p["effort"] not in EFFORTS:
         raise BoardError(f"profile {name}: effort '{p['effort']}' must be one of {', '.join(EFFORTS)}")
-    if p["harness"] not in harnesses.HARNESSES:
-        raise BoardError(f"profile {name}: unknown harness '{p['harness']}': use {', '.join(harnesses.HARNESSES)}")
+    if p["harness"] not in HARNESSES:
+        raise BoardError(f"profile {name}: unknown harness '{p['harness']}': use {', '.join(HARNESSES)}")
     if not (p["model"] or "").strip():
         raise BoardError(f"profile {name}: model cannot be empty")
-    if p["account"] is None and not any(a in providers.PROVIDERS for a in harnesses.HARNESSES[p["harness"]].ACCOUNTS):
+    if p["account"] is None and not any(a in PROVIDERS for a in HARNESSES[p["harness"]].ACCOUNTS):
         raise BoardError(f"profile {name}: harness {p['harness']} runs no subscription: it must pin an account")
 
 
@@ -506,7 +489,7 @@ def add_profile(conn, name: str, role: str, model: str, effort: str, actor: str,
     conn.execute("INSERT INTO profiles(name, role, harness, model, effort, account_id, level, position)"
                  " VALUES (?,?,?,?,?,?,?,?)", (name, role, harness, p["model"], effort, account_id, level, position))
     _place(conn, name, role, level, position)
-    _log(conn, actor, "profile", name, "profile", None, role)
+    log_change(conn, actor, "profile", name, "profile", None, role)
     return _profile(conn, name)
 
 
@@ -550,7 +533,7 @@ def edit_profile(conn, name: str, actor: str, **fields) -> dict:
         _place(conn, new["name"], new["role"], new["level"], position)
     new = _profile(conn, new["name"])
     for key in ("role", "harness", "model", "effort", "account", "level", "position", "enabled", "name"):
-        _log(conn, actor, "profile", name, key, old[key], new[key])
+        log_change(conn, actor, "profile", name, key, old[key], new[key])
     _check_profiles(conn)
     return new
 
@@ -562,7 +545,7 @@ def move_profile(conn, name: str, position, actor: str) -> dict:
     if isinstance(position, bool) or not str(position).strip().isdecimal() or int(position) < 1:
         raise BoardError(f"position '{position}' must be a whole number ≥ 1")
     new = _place(conn, name, row["role"], row["level"], int(position))
-    _log(conn, actor, "profile", name, "position", row["position"], new)
+    log_change(conn, actor, "profile", name, "position", row["position"], new)
     return _profile(conn, name)
 
 
@@ -571,7 +554,7 @@ def remove_profile(conn, name: str, actor: str) -> None:
     row = _profile_row(conn, name)
     conn.execute("DELETE FROM profiles WHERE id=?", (row["id"],))
     _number_profiles(conn, [r["name"] for r in _group(conn, row["role"], row["level"])])
-    _log(conn, actor, "profile", name, "profile", row["role"], None)
+    log_change(conn, actor, "profile", name, "profile", row["role"], None)
     _check_profiles(conn)
 
 
@@ -582,9 +565,9 @@ def show(conn, now: str) -> dict:
     history = [{"at": r["created_at"], "actor": r["actor"], "entity": r["entity"], "name": r["name"],
                 "field": r["field"], "old": r["old_value"], "new": r["new_value"]}
                for r in conn.execute("SELECT * FROM settings_events ORDER BY id DESC LIMIT ?", (_HISTORY,))]
-    accounts = [{**_account_dict(conn, r), "usage": quota.current(conn, r["name"], now)} for r in _accounts(conn)]
+    accounts = [{**_account_dict(conn, r), "usage": current(wiring.quota_ports(conn), r["name"], now)} for r in _accounts(conn)]
     return {"settings": _settings(conn), "accounts": accounts, "profiles": _profiles(conn), "history": history,
-            "harnesses": harnesses.describe(), "subscriptions": providers.subscriptions()}
+            "harnesses": describe(), "subscriptions": subscriptions()}
 
 
 def _resting(account, now: str) -> bool:
