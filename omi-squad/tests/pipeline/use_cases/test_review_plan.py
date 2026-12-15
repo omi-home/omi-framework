@@ -12,7 +12,7 @@ from omi_squad.entry import wiring
 from omi_squad.pipeline.use_cases.review_plan import review_plan
 from omi_squad.pipeline.use_cases.run import run
 from omi_squad.shared.adapters.run_state import RunState
-from omi_squad.shared.domain.errors import InfraError
+from omi_squad.shared.domain.errors import InfraError, SquadError
 
 
 class PlanReview(PipelineBase):
@@ -105,6 +105,17 @@ class PlanCopyInMemory(unittest.TestCase):
         request = runs.read("OMI-1", "review-request.md")
         self.assertTrue(request.startswith("# Plan review: docs/plans/p.md\n"))
         self.assertIn("`git diff b0..origin/develop`", request)
+
+    def test_missing_plan_file_raises_and_writes_no_plan(self):
+        # Catches: a missing plan file silently reviewed (or a partial plan.md written before the check).
+        runs = FakeFiles(runs={"OMI-1": {}}, workspace={})
+        p = pipeline_fake_ports(board=PlanBoard(), state=FakeState({"OMI-1": {"base_sha": "b0"}}), runs=runs,
+                                containers=SimpleNamespace(remove_group=lambda owner: None),
+                                release_suite=SimpleNamespace(full_suite=lambda sq, repo, owner: (False, "red")))
+        with self.assertRaises(SquadError) as raised:
+            review_plan(p, SimpleNamespace(base_branch="develop"), "docs/plans/p.md")
+        self.assertIn("no such plan file", str(raised.exception))
+        self.assertIsNone(runs.read("OMI-1", "plan.md"))
 
 
 if __name__ == "__main__":
