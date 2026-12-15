@@ -254,6 +254,8 @@ class FakeSquad:
         if argv[0] == "opencode":
             self.agent(slot, list(argv), cwd)   # the scripted agent still writes its files; its stdout is the fixture
             return subprocess.CompletedProcess(argv, 0, (FIXTURES / "opencode-ok.jsonl").read_text(encoding="utf-8"), "")
+        if any("gate_job.py" in a for a in argv) and "tests" in argv:
+            return subprocess.CompletedProcess(argv, 0, '{"ok": true, "removed": 0, "added": 0, "files": []}', "")
         if argv[0] in ("python3", "git"):
             mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
             result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True)

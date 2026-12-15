@@ -32,6 +32,38 @@ class GateSelectsByFiles(PipelineBase):
         self.assertIn("omi-check", cmds[0])
 
 
+class GateRefusesDroppedTests(unittest.TestCase):
+    def _gate(self, body):
+        # Catches: a branch deleting tests passing the gate because the remaining suite is green (OMI-330).
+        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": body,
+                                "files": [{"path": "a.go"}]})
+        counts = {"ok": True, "removed": 5, "added": 0,
+                  "files": [{"path": "a_test.go", "removed": 5, "added": 0}]}
+        jobs = FakeJobs(job_results=[{"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""}])
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents),
+                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
+        ok, text, outside = gate(ports, sq, "OMI-2")
+        return ok, text, outside, jobs, runs
+
+    def test_net_test_loss_refuses_and_no_verify_runs(self):
+        ok, text, outside, jobs, runs = self._gate("build it")
+        self.assertFalse(ok)
+        self.assertEqual(outside, [])
+        self.assertTrue(text.startswith("The gate refused the change: it removes 5 test definitions and adds 0."))
+        self.assertIn("- a_test.go: -5 +0", text)
+        self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("tests: FAIL -5 +0", runs.read("OMI-2", "summary.md"))
+
+    def test_marker_in_body_passes_to_verify(self):
+        ok, _, _, jobs, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)")
+        self.assertTrue(ok)
+        self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("tests: ok -5 +0", runs.read("OMI-2", "summary.md"))
+
+
 class GateSummaryInMemory(unittest.TestCase):
     def test_gate_result_appended_to_summary_through_runs(self):
         # Catches: the gate's result written anywhere but runs/<KEY>/summary.md, or replacing what is there.

@@ -1,5 +1,6 @@
-"""The gate: scope, each app's verify and omi-check, in the task's gate container."""
+"""The gate: scope, no lost tests, each app's verify and omi-check, in the task's gate container."""
 from ..domain.findings import _slug
+from ..domain.test_drop import allows_drop, refusal
 from ..domain.verify_commands import _verify_commands
 from ..ports import Ports
 from ...shared.domain import naming
@@ -26,6 +27,14 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str]]:
             results.append("scope: FAIL " + ", ".join(scope["outside"]))
             return False, text, list(scope["outside"])
         results.append("scope: ok")
+        counts = p.jobs.job(name, "gate_job", "tests", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                            "--base", sq.base_branch)
+        removed, added = counts["removed"], counts["added"]
+        text = refusal(counts)
+        if text is not None and not allows_drop(item.get("body") or ""):
+            results.append(f"tests: FAIL -{removed} +{added}")
+            return False, text, []
+        results.append(f"tests: ok -{removed} +{added}")
         selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, [f["path"] for f in item["files"]])
         results.extend(f"skipped: {cmd}" for cmd in skipped)
         checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]
