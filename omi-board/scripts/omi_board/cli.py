@@ -11,9 +11,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent_runs, coordination, documents, files_check, findings, milestones, plan_import, quota
+from . import agent_runs, documents, files_check, findings, plan_import, quota
 from . import squad_config as sc
+from .coordination.use_cases import locks as locks_case, queue as queue_case
 from .entry import wiring
+from .milestones.use_cases import add_milestone as add_milestone_case, close_milestone as close_milestone_case, list_milestones as list_milestones_case
 from .items.domain import catalog, sections
 from .items.use_cases import add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, show_item, template as template_case
 from .shared.adapters.sqlite.backup import backup
@@ -24,6 +26,14 @@ from .shared.domain.errors import BoardError, RootError
 
 def _items(conn, root):
     return wiring.items_ports(conn, root)
+
+
+def _milestones(conn):
+    return wiring.milestones_ports(conn)
+
+
+def _coordination(conn):
+    return wiring.coordination_ports(conn)
 
 
 NONE_WORDS = ("none", "")
@@ -189,11 +199,11 @@ def _cmd_milestone(args, conn, root):
     if args.action != "list" and not args.name:
         raise BoardError(f"milestone {args.action} needs a name")
     if args.action == "add":
-        data = milestones.add_milestone(conn, args.name, args.due)
+        data = add_milestone_case.add_milestone(_milestones(conn), args.name, args.due)
     elif args.action == "close":
-        data = milestones.close_milestone(conn, args.name)
+        data = close_milestone_case.close_milestone(_milestones(conn), args.name)
     else:
-        data = milestones.list_milestones(conn)
+        data = list_milestones_case.list_milestones(_milestones(conn))
         return data, "\n".join(_milestone_text(m) for m in data) or "(no milestones)"
     return data, _milestone_text(data)
 
@@ -227,33 +237,33 @@ def _cmd_files_check(args, conn, root):
 
 
 def _cmd_lock(args, conn, root):
-    paths = coordination.lock(conn, args.key, args.actor)
+    paths = locks_case.lock(_coordination(conn), args.key, args.actor)
     return {"key": args.key, "paths": paths}, f"{args.key} holds {', '.join(paths) or 'no files'}"
 
 
 def _cmd_unlock(args, conn, root):
-    paths = coordination.unlock(conn, args.key, args.actor)
+    paths = locks_case.unlock(_coordination(conn), args.key, args.actor)
     return {"key": args.key, "paths": paths}, f"{args.key} released {', '.join(paths) or 'nothing'}"
 
 
 def _cmd_locks(args, conn, root):
-    data = coordination.locks(conn)
+    data = locks_case.locks(_coordination(conn))
     return data, "\n".join(f"{l['repo'] or '.'}/{l['path']}  {l['key']}" for l in data) or "(no locks)"
 
 
 def _cmd_queue(args, conn, root):
     if args.action == "list":
-        data = coordination.queue_list(conn)
+        data = queue_case.queue_list(_coordination(conn))
         return data, "\n".join(f"{q['position']}. {q['key']}  {q['state']}" for q in data) or "(queue empty)"
     if args.action == "next":
-        key = coordination.queue_next(conn, args.actor)
+        key = queue_case.queue_next(_coordination(conn), args.actor)
         if key is None:
             raise BoardError("merge queue empty or busy")
         return {"key": key}, key
     if not args.key:
         raise BoardError(f"queue {args.action} needs an item key")
-    {"add": coordination.queue_add, "requeue": coordination.queue_requeue,
-     "done": coordination.queue_done}[args.action](conn, args.key, args.actor)
+    {"add": queue_case.queue_add, "requeue": queue_case.queue_requeue,
+     "done": queue_case.queue_done}[args.action](_coordination(conn), args.key, args.actor)
     return {"key": args.key}, f"{args.key}: queue {args.action}"
 
 

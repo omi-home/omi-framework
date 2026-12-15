@@ -1,14 +1,16 @@
 """Read-only view of the board for the web page: one snapshot dict, one item detail."""
 from datetime import datetime, timezone
 
-from . import coordination, documents
+from . import documents
 from .agent_runs import list_runs, totals
+from .coordination.use_cases.locks import locks
+from .coordination.use_cases.queue import queue_list
 from .entry import wiring
 from .findings import list_findings
 from .items.use_cases.history import history
 from .items.use_cases.list_items import list_items
 from .items.use_cases.show_item import get_item, item_dict
-from .milestones import list_milestones
+from .milestones.use_cases.list_milestones import list_milestones
 
 EVENT_LIMIT = 30
 
@@ -77,10 +79,10 @@ def snapshot(conn) -> dict:
     return {
         "project": project["name"] if project else "",
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "milestones": list_milestones(conn),
+        "milestones": list_milestones(wiring.milestones_ports(conn)),
         "items": [_item_extra(conn, r, stage_events) for r in list_items(_ports(conn))],
-        "locks": coordination.locks(conn),
-        "queue": coordination.queue_list(conn),
+        "locks": locks(wiring.coordination_ports(conn)),
+        "queue": queue_list(wiring.coordination_ports(conn)),
         "findings": _unhandled_findings(conn),
         "documents": documents.list_docs(conn),
         "events": events,

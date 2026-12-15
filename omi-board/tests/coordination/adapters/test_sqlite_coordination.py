@@ -1,0 +1,42 @@
+import pytest
+from helpers import make_root
+
+from omi_board.coordination.adapters.sqlite_coordination import SqliteCoordination
+from omi_board.entry.wiring import items_ports
+from omi_board.items.use_cases.add_item import add_item
+from omi_board.items.use_cases.set_files import set_files
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+
+
+@pytest.fixture
+def board(tmp_path):
+    conn = open_board(make_root(tmp_path))
+    ip = items_ports(conn)
+    with transaction(conn):
+        add_item(ip, "OMI", "task", "Alpha")
+        set_files(ip, "OMI-1", [("modify", "a.py")], "main")
+    yield conn
+    conn.close()
+
+
+def test_sqlite_coordination_locks_queue_and_files(board):
+    repo = SqliteCoordination(board)
+    with transaction(board):
+        item_id = repo.item_id_of("OMI-1")
+        assert repo.files_of(item_id) == ["a.py"]
+        assert repo.lock_holder("", "a.py", item_id) is None
+        assert repo.insert_lock(item_id, "", "a.py")
+        assert repo.lock_holder("", "a.py", 999) == "OMI-1"
+        assert repo.locked_paths(item_id) == ["a.py"]
+        assert repo.all_locks() == [{"repo": "", "path": "a.py", "key": "OMI-1"}]
+        assert repo.delete_locks(item_id) == 1
+
+        assert repo.queued_row(item_id) is None
+        repo.insert_queue(item_id)
+        assert repo.queued_row(item_id)["state"] == "queued"
+        assert repo.merging_exists() is False
+        assert repo.oldest_queued() is not None
+        repo.set_queue_state(repo.queued_row(item_id)["id"], "merging")
+        assert repo.merging_exists() is True
+        assert repo.queue_list() == [{"position": 1, "key": "OMI-1", "state": "merging"}]
+        assert repo.delete_queue(repo.queued_row(item_id)["id"]) == 1

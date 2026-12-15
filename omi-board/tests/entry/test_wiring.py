@@ -1,8 +1,10 @@
 import pytest
 from helpers import make_root
 
-from omi_board.entry.wiring import items_ports
+from omi_board.coordination.adapters.sqlite_coordination import SqliteCoordination
+from omi_board.entry.wiring import coordination_ports, items_ports, milestones_ports
 from omi_board.items.adapters.sqlite_items import SqliteItems
+from omi_board.milestones.adapters.sqlite_milestones import SqliteMilestones
 from omi_board.items.adapters.template_files import TemplateFiles
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
@@ -24,3 +26,10 @@ def test_items_ports_binds_sqlite(conn):
     with transaction(conn):
         add_item(ports, "OMI", "task", "T")
         assert ports.locks.unlock("OMI-1", "main") == []
+
+
+def test_milestones_and_coordination_ports_bind_sqlite(conn):
+    assert isinstance(milestones_ports(conn).milestones, SqliteMilestones)
+    cp = coordination_ports(conn)
+    assert isinstance(cp.coordination, SqliteCoordination)
+    assert isinstance(cp.items, SqliteItems)

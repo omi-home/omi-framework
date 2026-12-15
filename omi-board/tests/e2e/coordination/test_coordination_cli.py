@@ -8,7 +8,7 @@ from pathlib import Path
 
 from helpers import SCRIPT, make_root, run_cli, run_cli_json
 
-FIXTURE = Path(__file__).resolve().parent / "fixtures" / "plan.md"
+FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "plan.md"
 
 
 class Coordination(unittest.TestCase):
