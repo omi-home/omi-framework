@@ -1,3 +1,40 @@
+## 0.9.0 (2026-12-15)
+
+### Features
+
+- layers rule catches file I/O through paths in domain and use cases
+- the plan check refuses files created outside the layout; squad init runs it
+- layers, flat, mirror and sections rules behind skills.architecture
+- read Python and JavaScript imports for the architecture check
+- architecture domain: places, dependency rule, mirrors, dividers
+- warn when a plan step runs whole pytest files serially
+- a plan task's Level below its Risk needs a reason
+- warn when a plan step runs a whole test folder
+- quality-control skill; designs require acceptance criteria
+
+### Fixes
+
+- architecture rules handle entry scripts, flat files and ports imports
+- port-typed open, pathlib base import and squad stopgap
+- check_tree/check_plan take FileSource and import readers as parameters (F-78)
+- remove section dividers from check_tree (F-79)
+- record scripts dirs by project path; one app loop in check_plan
+- walk once per app by (path, stack); created scripts folder is a package
+- architecture rules handle several packages, script folders and JS api
+- plan check skips closed tasks; entry scripts are not packages
+- plan check joins repo paths, parses like omi-board, drops workspace scan
+- check_tree finds packages under <plugin>/scripts/<pkg> (F-1)
+- JS import line anchored at the specifier line
+- Python imports catch NUL bytes, name from-import members, __init__ relative base
+- JS I/O subpaths and dead branches in architecture domain
+- architecture domain review fixes: layer packages, shared ban, JS mirrors
+
+### Other
+
+- the architecture checker follows its own layout rules
+- SOLID and Clean Architecture in conventions, skills and the reviewer
+- nested test folders with importlib mode
+
 ## 0.8.0 (2026-12-10)
 
 ### Features
