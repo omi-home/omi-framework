@@ -44,8 +44,8 @@ class DispatchFakes(unittest.TestCase):
             f"run-{n}.json": json.dumps({"meta": {"role": role, "profile": f"p{n}"}, "stdout": ""})
             for n, role in ((9, "engineer"), (10, "engineer"), (11, "reviewer"))}})
         ports = fake_ports(files=files)
-        self.assertEqual(last_run(ports, self.sq, "OMI-2", "engineer")["profile"], "p10")
-        self.assertIsNone(last_run(ports, self.sq, "OMI-3", "engineer"))
+        self.assertEqual(last_run(ports, "OMI-2", "engineer")["profile"], "p10")
+        self.assertIsNone(last_run(ports, "OMI-3", "engineer"))
 
 
 if __name__ == "__main__":

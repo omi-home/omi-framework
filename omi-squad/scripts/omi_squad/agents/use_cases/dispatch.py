@@ -9,7 +9,7 @@ from .agent_run import agent_run
 from .collect import collect, run_names
 
 
-def last_run(p: Ports, sq: Squad, key: str, role: str) -> dict | None:
+def last_run(p: Ports, key: str, role: str) -> dict | None:
     """The meta of the role's latest kept run file (profile, model, ...); None when there is none."""
     metas = [json.loads(p.files.read(key, name))["meta"] for name in run_names(p, key)]
     return next((m for m in reversed(metas) if m.get("role") == role), None)
@@ -40,7 +40,7 @@ def resume(p: Ports, sq: Squad, key: str, message_file: str, role: str = "engine
     profile cannot go on with it) run fresh on the task packet plus the message file."""
     state = p.state.load(key)
     session = state[f"{role}_session"]
-    last = last_run(p, sq, key, role) or {}
+    last = last_run(p, key, role) or {}
 
     def fresh(h, model: str, effort: str) -> list[str]:
         task = f"/runs/{key}/task.md"

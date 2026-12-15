@@ -104,7 +104,7 @@ class _Agents:
         agents_slots.release_held(agents_ports(self.sq, self.board), self.sq, kind, key)
 
     def last_run(self, key: str, role: str) -> dict | None:
-        return agents_dispatch.last_run(agents_ports(self.sq, self.board), self.sq, key, role)
+        return agents_dispatch.last_run(agents_ports(self.sq, self.board), key, role)
 
     def agent_run(self, key: str, **kwargs):
         return agents_agent_run.agent_run(agents_ports(self.sq, self.board), self.sq, key, **kwargs)
