@@ -1,255 +1,21 @@
-import tempfile
+"""quality-control end to end on the fake Docker: criteria, the scripted agent, acceptance.md, bugs, accept."""
 import json
+import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-
 from unittest import mock
 
 from fake_squad import FakeSquad
-from helpers import enable_quality_control, git, make_repo, run_cli, write_acceptance
-from omi_squad import quality
+from helpers import enable_quality_control, git, run_cli
+from omi_squad.agents.use_cases import agent_run as agents_agent_run
 from omi_squad.entry import wiring
 from omi_squad.plan.use_cases.next_tasks import next_tasks as plan_next_tasks
 from omi_squad.plan.use_cases.sync import sync as plan_sync
+from omi_squad.quality.domain.report import parse_report
+from omi_squad.quality.use_cases.accept import accept, require_accepted
+from omi_squad.quality.use_cases.quality_control import run
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.domain.errors import InfraError, SquadError
-from omi_squad.quality import criteria_for, features_since, write_criteria
-
-
-class CriteriaTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
-        (self.root / "docs/specs").mkdir(parents=True)
-        (self.root / "docs/plans").mkdir(parents=True)
-
-    def tearDown(self):
-        self.temp.cleanup()
-
-    def test_acceptance_criteria_bullets_have_ordered_ids(self):
-        (self.root / "docs/specs/test.md").write_text(
-            "## Acceptance criteria\n- First criterion\n- Second criterion\n", encoding="utf-8")
-        feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "docs/specs/test.md"}]}
-        rows = criteria_for(self.root, feature)
-        self.assertEqual([row["id"] for row in rows], ["OMI-9.1", "OMI-9.2"])
-        self.assertEqual([row["text"] for row in rows], ["First criterion", "Second criterion"])
-
-    def test_success_and_goals_are_used_when_acceptance_missing(self):
-        (self.root / "docs/specs/test.md").write_text(
-            "## Success\nThe product works correctly.\n\n## Goals\n- First goal\n- Second goal\n",
-            encoding="utf-8")
-        feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "docs/specs/test.md"}]}
-        rows = criteria_for(self.root, feature)
-        self.assertEqual([r["text"] for r in rows], ["The product works correctly.", "First goal", "Second goal"])
-        self.assertEqual([r["source"] for r in rows],
-                         ["docs/specs/test.md:Success", "docs/specs/test.md:Goals", "docs/specs/test.md:Goals"])
-
-    def test_missing_spec_uses_plan_goal_and_global_constraints(self):
-        (self.root / "docs/plans/test.md").write_text(
-            "**Goal:** Deliver the feature.\n\n## Global Constraints\n- Preserve compatibility\n",
-            encoding="utf-8")
-        feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "none (not written)"},
-                                                {"kind": "plan", "target": "docs/plans/test.md"}]}
-        rows = criteria_for(self.root, feature)
-        self.assertEqual([r["text"] for r in rows], ["Deliver the feature.", "Preserve compatibility"])
-
-    def test_no_written_criteria_fallback(self):
-        feature = {"key": "OMI-9", "links": []}
-        self.assertEqual(criteria_for(self.root, feature)[0]["text"], "no written criteria")
-
-    def test_write_criteria_format(self):
-        path = self.root / "criteria.md"
-        write_criteria(path, [{"id": "OMI-9.1", "text": "Works", "source": "spec.md:Acceptance criteria"}])
-        self.assertEqual(path.read_text(encoding="utf-8"), "- OMI-9.1: Works (from spec.md:Acceptance criteria)\n")
-
-
-class FeaturesSinceTests(unittest.TestCase):
-    def test_only_tasks_merged_after_last_tag_qualify_their_features(self):
-        with tempfile.TemporaryDirectory() as temp:
-            host = make_repo(Path(temp) / "repo")
-            root = Path(temp)
-            git(host, "config", "user.name", "test")
-            git(host, "config", "user.email", "test@localhost")
-            (host / "before.txt").write_text("before release\n", encoding="utf-8")
-            git(host, "add", "before.txt")
-            git(host, "commit", "-q", "-m", "pre-release task")
-            before_sha = git(host, "rev-parse", "HEAD")
-            git(host, "tag", "v1.0.0")
-            (host / "after.txt").write_text("after release\n", encoding="utf-8")
-            git(host, "add", "after.txt")
-            git(host, "commit", "-q", "-m", "post-release task")
-            after_sha = git(host, "rev-parse", "HEAD")
-
-            features = [{"key": key, "kind": "feature", "repo": "repo", "status": "done", "links": []}
-                        for key in ("OMI-9", "OMI-10", "OMI-11")]
-            tasks = [{"key": "OMI-20", "kind": "task", "repo": "repo", "parent": "OMI-9",
-                      "status": "done", "stage": "done"},
-                     {"key": "OMI-21", "kind": "bug", "repo": "repo", "parent": "OMI-10",
-                      "status": "done", "stage": "done"},
-                     {"key": "OMI-22", "kind": "chore", "repo": "repo", "parent": "OMI-11",
-                      "status": "done", "stage": "done"}]
-            runs = root / ".omi/squad/runs"
-            for task, sha in zip(tasks[:2], (before_sha, after_sha)):
-                state = runs / task["key"] / "state.json"
-                state.parent.mkdir(parents=True, exist_ok=True)
-                state.write_text(json.dumps({"merge_result": {"kind": "merged", "detail": sha},
-                                             "repo": "repo"}), encoding="utf-8")
-
-            board = SimpleNamespace(call=lambda *args, **kwargs: features + tasks)
-            squad = SimpleNamespace(root=root)
-            self.assertEqual(features_since(squad, board, "repo"), [features[1]])
-
-    def test_features_since_per_plugin_tag(self):
-        # Catches: a merge touching omi-board's folder counted as released by omi-squad's later tag
-        # (any unit's tag containing it), so an omi-board feature merged between the two tags was
-        # never quality-checked.
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            host = make_repo(root / "repo", {
-                ".claude-plugin/marketplace.json": json.dumps({"name": "m", "plugins": [
-                    {"name": "omi-board", "source": "./omi-board"},
-                    {"name": "omi-squad", "source": "./omi-squad"}]}),
-                "omi-board/.claude-plugin/plugin.json": json.dumps({"name": "omi-board", "version": "1.0.0"}),
-                "omi-squad/.claude-plugin/plugin.json": json.dumps({"name": "omi-squad", "version": "1.0.0"}),
-            })
-
-            def commit(path, text, tag=None):
-                target = host / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text, encoding="utf-8")
-                git(host, "add", "-A")
-                git(host, "commit", "-q", "-m", f"feat: {path}")
-                sha = git(host, "rev-parse", "HEAD")
-                if tag:
-                    git(host, "tag", tag)
-                return sha
-
-            old_sha = commit("omi-board/old.py", "old\n", "omi-board-v1.0.0")
-            board_sha = commit("omi-board/new.py", "new\n")
-            commit("omi-squad/tool.py", "tool\n", "omi-squad-v1.0.0")
-            after_sha = commit("omi-squad/other.py", "other\n")
-
-            features = [{"key": key, "kind": "feature", "repo": "repo", "status": "done", "links": []}
-                        for key in ("OMI-old", "OMI-board", "OMI-squad")]
-            tasks = [{"key": f"T-{name}", "kind": "task", "repo": "repo", "parent": f"OMI-{name}",
-                      "status": "done", "stage": "done"}
-                     for name in ("old", "board", "squad")]
-            runs_dir = root / ".omi" / "squad" / "runs"
-            for task, sha in zip(tasks, (old_sha, board_sha, after_sha)):
-                state = runs_dir / task["key"] / "state.json"
-                state.parent.mkdir(parents=True, exist_ok=True)
-                state.write_text(json.dumps({"merge_result": {"kind": "merged", "detail": sha}}), encoding="utf-8")
-
-            board = SimpleNamespace(call=lambda *args, **kwargs: features + tasks)
-            squad = SimpleNamespace(root=root)
-            self.assertEqual([f["key"] for f in features_since(squad, board, "repo")],
-                             ["OMI-board", "OMI-squad"])
-
-    def _marketplace(self, root):
-        host = make_repo(root / "repo", {
-            ".claude-plugin/marketplace.json": json.dumps({"name": "m", "plugins": [
-                {"name": "omi-board", "source": "./omi-board"},
-                {"name": "omi-squad", "source": "./omi-squad"}]}),
-            "omi-board/.claude-plugin/plugin.json": json.dumps({"name": "omi-board", "version": "1.0.0"}),
-            "omi-squad/.claude-plugin/plugin.json": json.dumps({"name": "omi-squad", "version": "1.0.0"}),
-        })
-
-        def commit(path, text, tag=None):
-            target = host / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
-            git(host, "add", "-A")
-            git(host, "commit", "-q", "-m", f"feat: {path}")
-            sha = git(host, "rev-parse", "HEAD")
-            if tag:
-                git(host, "tag", tag)
-            return sha
-
-        return host, commit
-
-    def _merged(self, root, task_key, sha, before=None):
-        state = root / ".omi" / "squad" / "runs" / task_key / "state.json"
-        state.parent.mkdir(parents=True, exist_ok=True)
-        merge = {"kind": "merged", "detail": sha}
-        if before:
-            merge["before_sha"] = before
-        state.write_text(json.dumps({"merge_result": merge}), encoding="utf-8")
-
-    def test_features_since_root_only_merge_released_by_any_tag(self):
-        # Catches (fix-1 #3): a merge touching no plugin folder (root files only) listed forever
-        # because no unit tag could ever release it.
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            host, commit = self._marketplace(root)
-            root_sha = commit("README.md", "root only\n")
-            commit("omi-board/x.py", "x\n", "omi-board-v1.0.0")
-            commit("omi-squad/y.py", "y\n", "omi-squad-v1.0.0")
-            after_sha = commit("README.md", "root again\n")
-            features = [{"key": k, "kind": "feature", "repo": "repo", "status": "done", "links": []}
-                        for k in ("OMI-root", "OMI-root-after")]
-            tasks = [{"key": f"T-{n}", "kind": "task", "repo": "repo", "parent": f"OMI-{n}",
-                      "status": "done", "stage": "done"} for n in ("root", "root-after")]
-            self._merged(root, "T-root", root_sha)
-            self._merged(root, "T-root-after", after_sha)
-            board = SimpleNamespace(call=lambda *a, **k: features + tasks)
-            self.assertEqual([f["key"] for f in features_since(SimpleNamespace(root=root), board, "repo")],
-                             ["OMI-root-after"])
-
-    def test_features_since_uses_whole_task_range(self):
-        # Catches (fix-1 #4): a task whose earlier commit touched omi-squad and whose tip commit
-        # touches only omi-board. The `sha^` fallback sees one folder (omi-board), so omi-board's
-        # tag (on the tip) releases the whole merge — the omi-squad part included. With the
-        # recorded develop-before-ff the whole range is diffed (both folders touched): the
-        # omi-squad part is unreleased (no omi-squad tag), so the feature stays listed.
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            host, commit = self._marketplace(root)
-            base_sha = git(host, "rev-parse", "HEAD")
-            commit("omi-squad/first.py", "first\n")
-            tip_sha = commit("omi-board/fix.py", "fix\n", "omi-board-v1.0.0")
-            features = [{"key": k, "kind": "feature", "repo": "repo", "status": "done", "links": []}
-                        for k in ("OMI-range", "OMI-fallback")]
-            tasks = [{"key": f"T-{n}", "kind": "task", "repo": "repo", "parent": f"OMI-{n}",
-                      "status": "done", "stage": "done"} for n in ("range", "fallback")]
-            self._merged(root, "T-range", tip_sha, before=base_sha)
-            self._merged(root, "T-fallback", tip_sha)
-            board = SimpleNamespace(call=lambda *a, **k: features + tasks)
-            self.assertEqual([f["key"] for f in features_since(SimpleNamespace(root=root), board, "repo")],
-                             ["OMI-range"])
-
-class ReportRoundTripTests(unittest.TestCase):
-    def _roundtrip(self, rows):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "acceptance.md"
-            path.write_text(quality._render_report("abc123", rows), encoding="utf-8")
-            return quality.parse_report(path), path.read_text(encoding="utf-8")
-
-    def _row(self, text):
-        return {"id": "OMI-1.1", "result": "PASS", "evidence": "ran it", "expected_vs_seen": "",
-                "files": "", "accepted": None, "text": text}
-
-    def test_pipe_text_round_trips(self):
-        # Catches (fix-1 #1): a criterion containing `|` (this plan's own table bullet becomes one
-        # through the plan fallback) parsed back cut off, so its PASS never carried over and the
-        # release notes printed the truncated text.
-        text = "a table `| id | result |` here"
-        rows, _ = self._roundtrip([self._row(text)])
-        self.assertEqual(rows[0]["text"], text)
-        self.assertEqual(rows[0]["result"], "PASS")
-
-    def test_text_named_text_round_trips(self):
-        # Catches (fix-1 #8): a criterion whose text is literally "text" blanked by the header check.
-        rows, _ = self._roundtrip([self._row("text")])
-        self.assertEqual(rows[0]["text"], "text")
-
-    def test_multiline_text_stays_one_line(self):
-        # Catches (fix-1 #5): a multi-line Success paragraph written raw broke the table row across
-        # lines, so the parsed text was only its first line.
-        rows, rendered = self._roundtrip([self._row("first line\nsecond line")])
-        row_lines = [line for line in rendered.splitlines() if line.startswith("| OMI-1.1")]
-        self.assertEqual(len(row_lines), 1)
-        self.assertEqual(" ".join(rows[0]["text"].split()), "first line second line")
 
 
 PASS_ROWS = "| OMI-1.1 | PASS | ran the CLI, saw the output |  |  |\n| OMI-1.2 | PASS | ran the check |  |  |\n"
@@ -276,6 +42,10 @@ class QualityControlRun(unittest.TestCase):
         self.fake.__exit__(None, None, None)
         self._tmp.cleanup()
 
+    def ports(self):
+        """The workspace's quality Ports, built by the wiring as the CLI builds them."""
+        return wiring.quality_ports(self.sq, self.board)
+
     def qc_item(self):
         items = [i for i in self.board.call("list") if i["title"] == "Quality control before release of sandbox/api"]
         self.assertEqual(len(items), 1)
@@ -284,7 +54,7 @@ class QualityControlRun(unittest.TestCase):
     def test_all_pass_gives_passed(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         item = self.qc_item()
         self.assertEqual((item["kind"], item["level"], "quality-control" in item["labels"]), ("chore", "high", True))
         self.assertEqual(stop.key, item["key"])
@@ -309,7 +79,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertTrue(hub_dir.exists())
         shutil.rmtree(hub_dir)
         with self.assertRaises(SquadError) as ctx:
-            quality.run(self.sq, self.board, "sandbox/api")
+            run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(str(ctx.exception), "sandbox/api: no hub develop")
         self.assertFalse(hub_dir.exists())
 
@@ -318,7 +88,7 @@ class QualityControlRun(unittest.TestCase):
         # image without it (F-68), so browser criteria can never be checked.
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "passed")
         slots = {slot for slot, argv in self.fake.calls
                  if argv[0] == "claude" and "/opt/omi/quality-control-engineer" in argv}
@@ -334,9 +104,9 @@ class QualityControlRun(unittest.TestCase):
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "failed")
-        second = quality.run(self.sq, self.board, "sandbox/api")
+        second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
         self.assertEqual(len(bugs), 1)
@@ -348,14 +118,14 @@ class QualityControlRun(unittest.TestCase):
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
         self.assertEqual(len(bugs), 1)
         cancelled = bugs[0]
         self.board.call("move", cancelled["key"], "--status", "cancelled", "--reason", "dropped")
         self.assertEqual(self.board.show(cancelled["key"])["status"], "cancelled")
-        second = quality.run(self.sq, self.board, "sandbox/api")
+        second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
         self.assertEqual(len(bugs), 2)
@@ -373,7 +143,7 @@ class QualityControlRun(unittest.TestCase):
                              "| OMI-1.2 | FAIL | ran it | expected small | a.go |\n")
         # Hide OMI-2's files from _bug_files by moving OMI-2 to another repo would break features_since;
         # assert the fallback is gone by checking the detail still names the bug key (plan task exists here).
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "failed")
         self.assertIn("OMI-1.2 ->", stop.detail)
 
@@ -382,7 +152,7 @@ class QualityControlRun(unittest.TestCase):
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "failed")
         self.assertIn("OMI-1.2", stop.detail)
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
@@ -400,7 +170,7 @@ class QualityControlRun(unittest.TestCase):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n")
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "cannot_check")
         self.assertIn("OMI-1.2", stop.detail)
         self.assertIn("not reported", stop.detail)
@@ -411,10 +181,10 @@ class QualityControlRun(unittest.TestCase):
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | Fail ❌ | ran it | expected small, saw big |  |\n")
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertNotEqual(stop.kind, "passed")
         with self.assertRaises(SquadError):
-            quality.require_accepted(self.sq, "sandbox/api", self.sha)
+            require_accepted(self.ports(), self.sq, "sandbox/api", self.sha)
 
     def test_agent_written_accepted_does_not_pass(self):
         # F4: only `quality-control accept` may set accepted; the agent writing it must not open the gate.
@@ -422,17 +192,17 @@ class QualityControlRun(unittest.TestCase):
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | CANNOT_CHECK | accepted: ok |  |  |\n")
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "cannot_check")
         with self.assertRaises(SquadError):
-            quality.require_accepted(self.sq, "sandbox/api", self.sha)
+            require_accepted(self.ports(), self.sq, "sandbox/api", self.sha)
 
     def test_one_cannot_check_gives_cannot_check(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | CANNOT_CHECK | no browser in this env |  |  |\n")
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "cannot_check")
         self.assertIn("OMI-1.2", stop.detail)
         self.assertIn("no browser", stop.detail)
@@ -442,15 +212,15 @@ class QualityControlRun(unittest.TestCase):
             lambda key, sha: "| id | result | evidence | evidence2 | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "cannot_check")
         with self.assertRaises(SquadError):
-            quality.require_accepted(self.sq, "sandbox/api", self.sha)
-        result = quality.accept(self.sq, self.board, "sandbox/api", None, "checked by hand")
+            require_accepted(self.ports(), self.sq, "sandbox/api", self.sha)
+        result = accept(self.ports(), self.sq, "sandbox/api", None, "checked by hand")
         self.assertEqual(result["accepted"], ["OMI-1.2"])
         self.assertEqual(result["reason"], "checked by hand")
         # require_accepted passes now, and the accepted row is readable for the release notes.
-        rows = quality.require_accepted(self.sq, "sandbox/api", self.sha)
+        rows = require_accepted(self.ports(), self.sq, "sandbox/api", self.sha)
         self.assertEqual([r["id"] for r in rows], ["OMI-1.1", "OMI-1.2"])
         self.assertEqual(rows[1]["accepted"], "checked by hand")
         self.assertEqual(rows[1]["result"], "CANNOT_CHECK")
@@ -460,7 +230,7 @@ class QualityControlRun(unittest.TestCase):
     def test_rerun_carries_over_untouched_pass_and_rechecks_merged(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "passed")
         key = first.key
         # A later merge touching a.go (OMI-2's file) lands on hub develop.
@@ -475,7 +245,7 @@ class QualityControlRun(unittest.TestCase):
                     "| OMI-1.1 | PASS | rechecked |  |  |\n| OMI-1.2 | PASS | rechecked too |  |  |\n")
 
         self.fake.quality_control = self.fake.quality_control_writes(rerun)
-        second = quality.run(self.sq, self.board, "sandbox/api")
+        second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.key, key)
         self.assertEqual(seen, [new_sha])
         # The merge touched a.go (OMI-2's file), so the whole feature OMI-1 is re-checked:
@@ -486,14 +256,14 @@ class QualityControlRun(unittest.TestCase):
         text = (self.fake.runs(key) / "acceptance.md").read_text(encoding="utf-8")
         self.assertTrue(text.startswith(f"develop: {new_sha}"))
         self.assertIn("rechecked", text)
-        rows = quality.parse_report(self.fake.runs(key) / "acceptance.md")
+        rows = parse_report(self.fake.runs(key) / "acceptance.md")
         self.assertEqual([r["id"] for r in rows], ["OMI-1.1", "OMI-1.2"])
         self.assertEqual(second.kind, "passed")
 
     def test_rerun_carries_over_pass_when_merge_touches_other_feature(self):
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "passed")
         # A merge touching a file no OMI-1 task owns: the PASS rows carry over, nothing is re-checked.
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
@@ -505,7 +275,7 @@ class QualityControlRun(unittest.TestCase):
             raise AssertionError("agent must not run when every criterion carries over")
 
         self.fake.quality_control = self.fake.quality_control_writes(rerun)
-        second = quality.run(self.sq, self.board, "sandbox/api")
+        second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), before)   # F8: no agent run happened
         text = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
@@ -517,13 +287,13 @@ class QualityControlRun(unittest.TestCase):
         # F1: a stale acceptance.md from the previous run must not be reused when the agent writes nothing.
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "passed")
 
         # The scripted agent returns success but writes no acceptance.md at all.
         from fake_squad import result_json
         self.fake.quality_control = lambda slot, argv, cwd: result_json(session="qc-1")
-        second = quality.run(self.sq, self.board, "sandbox/api")
+        second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "blocked")
 
     def test_changed_criterion_text_is_rechecked(self):
@@ -531,7 +301,7 @@ class QualityControlRun(unittest.TestCase):
         # no task file touched), so the new wording was never actually checked.
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "passed")
         # The plan's goal text changes under the same OMI-1.1 id; no task file is touched.
         plan_path = self.sq.root / "docs" / "plans" / "p.md"
@@ -548,7 +318,7 @@ class QualityControlRun(unittest.TestCase):
 
         self.fake.quality_control = self.fake.quality_control_writes(rerun)
         before = len(self.fake.qc_argvs())
-        second = quality.run(self.sq, self.board, "sandbox/api")
+        second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "passed")
         self.assertGreater(len(self.fake.qc_argvs()), before)   # the agent re-checked the changed criterion
         criteria = (self.fake.runs(first.key) / "criteria.md").read_text(encoding="utf-8")
@@ -566,7 +336,7 @@ class QualityControlRun(unittest.TestCase):
             "Two tasks that share a file.", pipe_text), encoding="utf-8")
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "passed")
         rendered = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
         self.assertIn(pipe_text.replace("|", "\\|"), rendered)
@@ -579,10 +349,10 @@ class QualityControlRun(unittest.TestCase):
 
         self.fake.quality_control = self.fake.quality_control_writes(rerun)
         before = len(self.fake.qc_argvs())
-        second = quality.run(self.sq, self.board, "sandbox/api")
+        second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), before)
-        rows = quality.parse_report(self.fake.runs(first.key) / "acceptance.md")
+        rows = parse_report(self.fake.runs(first.key) / "acceptance.md")
         self.assertEqual(rows[0]["text"], pipe_text)
 
     def test_text_named_text_carries_over(self):
@@ -592,7 +362,7 @@ class QualityControlRun(unittest.TestCase):
             "Two tasks that share a file.", "text"), encoding="utf-8")
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "passed")
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
         plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
@@ -602,7 +372,7 @@ class QualityControlRun(unittest.TestCase):
 
         self.fake.quality_control = self.fake.quality_control_writes(rerun)
         before = len(self.fake.qc_argvs())
-        self.assertEqual(quality.run(self.sq, self.board, "sandbox/api").kind, "passed")
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), before)
 
     def test_multiline_criterion_text_carries_over(self):
@@ -614,7 +384,7 @@ class QualityControlRun(unittest.TestCase):
                         encoding="utf-8")
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "passed")
         rendered = (self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8")
         self.assertEqual(len([l for l in rendered.splitlines() if l.startswith("| OMI-1.1")]), 1)
@@ -626,7 +396,7 @@ class QualityControlRun(unittest.TestCase):
 
         self.fake.quality_control = self.fake.quality_control_writes(rerun)
         before = len(self.fake.qc_argvs())
-        self.assertEqual(quality.run(self.sq, self.board, "sandbox/api").kind, "passed")
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), before)
 
     def test_bug_files_from_done_task_matching_row(self):
@@ -642,7 +412,7 @@ class QualityControlRun(unittest.TestCase):
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
         self.assertEqual(len(bugs), 1)
@@ -658,7 +428,7 @@ class QualityControlRun(unittest.TestCase):
             return "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS
 
         self.fake.quality_control = self.fake.quality_control_writes(probe)
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "passed")
         self.assertEqual(seen, ["review"])
         # Fix round 2: the chore always ends done, never back to its prior stage (ready would
@@ -674,7 +444,7 @@ class QualityControlRun(unittest.TestCase):
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "cannot_check")
         folder = self.fake.runs(stop.key)
         self.assertTrue((folder / "acceptance.md").exists())
@@ -682,16 +452,16 @@ class QualityControlRun(unittest.TestCase):
         finish(wiring.pipeline_ports(self.sq, self.board), self.sq, [])
         self.assertTrue((folder / "acceptance.md").exists(), "acceptance.md must survive finish")
         self.assertTrue((folder / "criteria.md").exists(), "criteria.md must survive finish")
-        result = quality.accept(self.sq, self.board, "sandbox/api", None, "checked by hand")
+        result = accept(self.ports(), self.sq, "sandbox/api", None, "checked by hand")
         self.assertEqual(result["accepted"], ["OMI-1.2"])
 
     def test_chore_left_at_review_by_killed_run_ends_done(self):
         # Fix round 2: a chore parked at review by a killed run still ends done after a fresh run.
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.board.move_stage(first.key, "review")
-        second = quality.run(self.sq, self.board, "sandbox/api")
+        second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.key, first.key)
         self.assertEqual(self.board.show(first.key)["stage"], "done")
 
@@ -703,26 +473,26 @@ class QualityControlRun(unittest.TestCase):
                              "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | accepted: by hand |  |  |\n")
         with mock.patch.object(docker_volumes, "remove_group", side_effect=InfraError("docker ps: daemon gone")):
-            stop = quality.run(self.sq, self.board, "sandbox/api")
+            stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "cannot_check")
         item = self.qc_item()
         text = (self.fake.runs(item["key"]) / "acceptance.md").read_text(encoding="utf-8")
         self.assertTrue(text.startswith(f"develop: {self.sha}"), text)
-        rows = quality.parse_report(self.fake.runs(item["key"]) / "acceptance.md")
+        rows = parse_report(self.fake.runs(item["key"]) / "acceptance.md")
         self.assertEqual([r["id"] for r in rows], ["OMI-1.1", "OMI-1.2"])
         self.assertEqual(rows[-1]["result"], "CANNOT_CHECK")
         self.assertTrue(all(not r["accepted"] for r in rows))
         with self.assertRaises(SquadError):
-            quality.require_accepted(self.sq, "sandbox/api", self.sha)
+            require_accepted(self.ports(), self.sq, "sandbox/api", self.sha)
 
     def test_agent_raising_still_removes_group_and_propagates(self):
         # Catches: remove_group() moved out of the finally leaving the chore's group behind when
         # the run raises (e.g. the browser image build fails); finish then _cleanups the chore
         # and deletes criteria.md/acceptance.md.
-        with mock.patch.object(quality, "agents_agent_run", side_effect=InfraError("docker run: boom")), \
+        with mock.patch.object(agents_agent_run, "agent_run", side_effect=InfraError("docker run: boom")), \
                 mock.patch.object(docker_volumes, "remove_group") as remove:
             with self.assertRaises(InfraError) as ctx:
-                quality.run(self.sq, self.board, "sandbox/api")
+                run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(str(ctx.exception), "docker run: boom")
         self.assertEqual([(c.args[0], c.args[1]) for c in remove.call_args_list],
                          [(self.sq, self.qc_item()["key"])])
@@ -732,10 +502,10 @@ class QualityControlRun(unittest.TestCase):
         # Undo the setUp done marks so features_since finds nothing.
         self.board.move_status("OMI-1", "todo")
         before = len(self.fake.qc_argvs())
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), before)
-        rows = quality.require_accepted(self.sq, "sandbox/api", self.sha)
+        rows = require_accepted(self.ports(), self.sq, "sandbox/api", self.sha)
         self.assertEqual(rows, [])
 
     def test_run_checks_a_host_commit_ahead_of_the_hub(self):
@@ -755,7 +525,7 @@ class QualityControlRun(unittest.TestCase):
 
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "passed")
         text = (self.fake.runs(stop.key) / "acceptance.md").read_text(encoding="utf-8")
         self.assertTrue(text.startswith(f"develop: {host_sha}"), text)
@@ -767,13 +537,13 @@ class QualityControlRun(unittest.TestCase):
         # "quality-control <repo> passed: passed" instead of "passed".
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
-        first = quality.run(self.sq, self.board, "sandbox/api")
+        first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "passed")
         self.assertEqual(first.detail, "")
         # An unrelated merge moves develop; the PASS rows carry over, no agent run.
         self.fake.push_to_develop({"other.txt": "unrelated\n"})
         plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
-        second = quality.run(self.sq, self.board, "sandbox/api")
+        second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "passed")
         self.assertEqual(second.detail, "")
 

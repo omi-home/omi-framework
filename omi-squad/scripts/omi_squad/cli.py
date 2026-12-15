@@ -11,7 +11,7 @@ from pathlib import Path
 
 import shutil
 
-from . import quality, release, workspace
+from . import release, workspace
 from .agents.domain.report import Outcome
 from .agents.use_cases.collect import collect as agents_collect
 from .entry import wiring
@@ -22,6 +22,8 @@ from .pipeline.use_cases.merge import merge_queued
 from .plan.use_cases.init import init as plan_init
 from .plan.use_cases.next_tasks import next_tasks as plan_next_tasks
 from .plan.use_cases.sync import sync as plan_sync
+from .quality.use_cases.accept import accept as quality_accept
+from .quality.use_cases.quality_control import run as quality_run
 from .shared.adapters.run_state import RunState
 from .shared.domain.kinds import TASK_KINDS
 from .shared.domain.paths import runs_dir
@@ -207,13 +209,13 @@ def _cmd_quality_control(args, root):
             raise SquadError("quality-control accept needs the repo path")
         if not args.reason:
             raise SquadError("quality-control accept needs --reason TEXT")
-        data = quality.accept(sq, board, args.repo, args.criterion or None, args.reason)
+        data = quality_accept(wiring.quality_ports(sq, board), sq, args.repo, args.criterion or None, args.reason)
         accepted = ", ".join(data["accepted"]) or "(none)"
         return data, f"quality-control {args.repo} accepted: {accepted} ({args.reason})", 0
     if args.repo or args.rest:
         raise SquadError("usage: quality-control <repo> | "
                          "quality-control accept <repo> [--criterion ID ...] --reason TEXT")
-    stop = quality.run(sq, board, args.first)
+    stop = quality_run(wiring.quality_ports(sq, board), sq, args.first)
     data, _, code = _stops_out([stop])
     line = f"quality-control {args.first} {stop.kind}" + (f": {stop.detail}" if stop.detail else "")
     return data, line, code

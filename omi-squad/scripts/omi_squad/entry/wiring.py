@@ -14,6 +14,8 @@ from ..pipeline.ports import Ports as PipelinePorts
 from ..plan.adapters.hub_repos import HubRepos
 from ..plan.ports import Ports as PlanPorts
 from ..plan.use_cases import sync as plan_sync
+from ..quality.adapters.report_files import ReportFiles
+from ..quality.ports import Ports as QualityPorts
 from ..shared.adapters.board_client import BoardClient
 from ..shared.adapters.container_jobs import ContainerJobs
 from ..shared.adapters.docker import images as docker_images
@@ -49,7 +51,9 @@ def agents_ports(sq: Squad, board: BoardClient) -> AgentsPorts:
                        state=RunState(sq), harnesses=_Harnesses(), clock=_Clock(), files=RealFiles(), slot_lock=SlotLock(sq))
 
 
-class _PipelineContainers(DockerContainers):
+class _Containers(DockerContainers):
+    """The workspace's containers, plus removing an owner's whole group (its containers and volumes)."""
+
     def remove_group(self, owner: str) -> None:
         docker_volumes.remove_group(self.sq, owner)
 
@@ -99,6 +103,18 @@ class _ReleaseSuite:
         return release.full_suite(sq, repo, owner=owner)
 
 
+class _ReleaseUnits:
+    """The release units of a repo and their tags, read as release reads them."""
+
+    def plugins(self, host: Path) -> list[dict] | None:
+        from .. import release   # release imports this module: imported at call time to break the cycle
+        return release._plugins(host)
+
+    def last_tag(self, host: Path, pattern: str) -> str | None:
+        from .. import release
+        return release._last_tag(host, pattern)
+
+
 class _Plan:
     """The plan use cases the pipeline calls, each on a fresh plan Ports of this workspace."""
 
@@ -110,6 +126,9 @@ class _Plan:
 
     def repos(self) -> list[str]:
         return plan_ports(self.sq, self.board).repos.repos()
+
+    def push_base(self, repo: str) -> None:
+        plan_ports(self.sq, self.board).repos.push_base(repo)
 
 
 class _Images:
@@ -146,8 +165,13 @@ class _Threads:
 
 
 def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
-    containers = _PipelineContainers(sq)
+    containers = _Containers(sq)
     return PipelinePorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers), state=RunState(sq),
                          agents=_Agents(sq, board), repos=_AppRepos(sq), release_suite=_ReleaseSuite(), git=Git(),
                          plan=_Plan(sq, board), harnesses=_Harnesses(), images=_Images(sq), files=_RunFiles(),
                          merge_lock=MergeLock(sq), parallel=_Threads())
+
+
+def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:
+    return QualityPorts(board=board, agents=_Agents(sq, board), containers=_Containers(sq), plan=_Plan(sq, board),
+                        release=_ReleaseUnits(), reports=ReportFiles(sq, board, Git()))

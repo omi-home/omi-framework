@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .entry import wiring
 from .plan.use_cases.sync import sync as plan_sync
+from .quality.use_cases.accept import not_verified, require_accepted
 from .shared.adapters.container_jobs import ContainerJobs
 from .shared.domain.paths import hub_path
 from .shared.adapters.docker import images as docker_images
@@ -156,8 +157,7 @@ def _start_plugins(sq: Squad, board: BoardClient, repo: str, units: list[dict]) 
             changed.append((unit, subjects, bodies))
     if not changed:
         raise SquadError(f"{repo}: nothing to release")
-    from .quality import not_verified, require_accepted
-    rows = require_accepted(sq, repo, Git().run(host, "rev-parse", "HEAD"))
+    rows = require_accepted(wiring.quality_ports(sq, board), sq, repo, Git().run(host, "rev-parse", "HEAD"))
 
     # folder -> features whose done tasks touch it (the board list is read once for every unit).
     folder_features: dict[str, set[str]] = {}
@@ -242,8 +242,7 @@ def start(sq: Squad, board: BoardClient, repo: str) -> dict:
     subjects, bodies = _commits(host, last)
     if not subjects:
         raise SquadError(f"{repo}: nothing to release")
-    from .quality import not_verified, require_accepted
-    rows = require_accepted(sq, repo, Git().run(host, "rev-parse", "HEAD"))
+    rows = require_accepted(wiring.quality_ports(sq, board), sq, repo, Git().run(host, "rev-parse", "HEAD"))
     ok, suite = full_suite(sq, repo)
     if not ok:
         raise SquadError(f"{repo}: full suite failed, nothing released: {'; '.join(suite.splitlines())}")

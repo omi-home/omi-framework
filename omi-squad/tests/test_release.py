@@ -7,7 +7,10 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, git, make_repo, make_root, run_cli, write_acceptance
-from omi_squad import quality, release
+from omi_squad import release
+from omi_squad.entry import wiring
+from omi_squad.quality.use_cases.accept import require_accepted
+from omi_squad.quality.use_cases.quality_control import run as quality_run
 from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.adapters.git import Git
@@ -119,7 +122,7 @@ class Release(unittest.TestCase):
         host_sha = git(self.host, "rev-parse", "HEAD")
         hub_sha = git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop")
         self.assertNotEqual(host_sha, hub_sha)
-        stop = quality.run(self.sq, self.board, "sandbox/api")
+        stop = quality_run(wiring.quality_ports(self.sq, self.board), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "passed")
         folder = self.root / ".omi" / "squad" / "runs" / stop.key
         self.assertTrue((folder / "acceptance.md").read_text(encoding="utf-8").startswith(f"develop: {host_sha}"))
@@ -169,7 +172,7 @@ class Release(unittest.TestCase):
         if stale != fresh:
             t = fresh.stat().st_mtime + 100
             os.utime(stale, (t, t))
-        rows = quality.require_accepted(self.sq, "sandbox/api", sha)
+        rows = require_accepted(wiring.quality_ports(self.sq, self.board), self.sq, "sandbox/api", sha)
         self.assertEqual([r["id"] for r in rows], ["OMI-1.1"])
 
     def test_start_proceeds_with_empty_report_for_sha(self):
