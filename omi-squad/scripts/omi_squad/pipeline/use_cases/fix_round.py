@@ -1,0 +1,32 @@
+"""A fix round: resume the engineer on a message file, counted as an attempt unless it is an answer or never ran."""
+from . import run_task as run_task_use
+from ..domain.stops import Stop
+from ..ports import Ports
+from ...shared.domain.errors import InfraError
+from ...shared.domain.squad import Squad
+
+
+def fix_round(p: Ports, sq: Squad, key: str, message_file: str, count: bool = True) -> Stop | None:
+    state = p.state.load(key)
+    if count and state["attempts"] >= sq.max_attempts:
+        # A refused round is not an attempt: no count, no resume (main retries explicitly with --retry).
+        p.board.move_status(key, "blocked")
+        p.board.finding("release", "--item", key)
+        return run_task_use._max_attempts(key, state["attempts"], sq.max_attempts)
+    if count:
+        state["attempts"] += 1
+        p.state.save(key, state)
+    try:
+        p.board.move_stage(key, "fixing")
+        stop = run_task_use._outcome_stop(key, p.agents.resume(key, message_file))
+    except InfraError:
+        if count:   # an infra failure raised before any outcome is no more an attempt than an infra stop
+            state = p.state.load(key)
+            state["attempts"] -= 1
+            p.state.save(key, state)
+        raise
+    if count and stop and stop.kind in ("quota", "infra"):   # a usage limit / infra failure is never an attempt
+        state = p.state.load(key)
+        state["attempts"] -= 1
+        p.state.save(key, state)
+    return stop

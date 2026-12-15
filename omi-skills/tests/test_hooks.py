@@ -55,6 +55,8 @@ class Hooks(unittest.TestCase):
         # Catches: a check command without --root, which passes as "nothing to check" after a cd.
         self.assertIn(f'omi-check.py" --root "{Path(root).as_posix()}"', out)
         self.assertNotRegex(out, r"\{(stack|verify|check)\}")
+        # Catches: the SOLID/Clean line dropped from every session's always-on core.
+        self.assertIn("SOLID and Clean Architecture", out)
         self.assertLessEqual(len(out), 3200)
 
     def test_session_start_without_verify(self):

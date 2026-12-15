@@ -37,19 +37,22 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
    A task whose design is not approved, or changed since, is refused at dispatch the same way.
 3. `<omi-squad> next`: ready tasks (dependencies done, files free) with the level each runs at
    (the task's `**Level:**`, else its risk). Medium and high risk tasks are reviewed, at a reviewer of their risk's level; low risk tasks are not.
-4. `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the
-   background** (Bash `run_in_background`; dispatch, gate, review, merge). Each task prints its stop
-   line when it stops, before the command ends: watch the output, answer a question meanwhile:
+4. `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the background** (Bash `run_in_background`; dispatch, gate, review, merge). Each task prints its stop line when it stops, before the command ends: watch the output, answer a question meanwhile:
 
 | Stop line | Do |
 |---|---|
 | `OMI-n merged: <sha>` | next `run --wave`; when `next` is empty, the end-of-plan review |
 | `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design |
 | `OMI-n findings: runs/OMI-n/review.md` | filter with `review-feedback` |
-| `OMI-n max_attempts: ...` | split the task or order it after another; re-plan with the user if needed |
+| `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
+| `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently; reviewer stalled: `gate OMI-n` to run the review again |
+| `OMI-n scope: <paths>; engineer's reason: ...` | the change is needed → add the path to the task's Files in the plan, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, then `gate OMI-n`; not needed → `fix OMI-n <file>` telling the engineer to undo it |
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
 | `OMI-n conflict: ...` / `gate_fail: ...` | an item you hand-queued (drained by `merge` or a live `run`): send the text to the engineer with `fix` (it counts as an attempt) |
 | `OMI-n suite_fail: ...` | the plan broke a suite the gates skipped: add a plan task with the failing files, run it, then `review-plan` again |
+| `quality-control <repo> passed` | `<omi-squad> release <repo>` (its gate finds the accepted report for HEAD) |
+| `quality-control <repo> failed: <ids>` | each FAIL is a `bug` item with Files; run the bugs, then `<omi-squad> quality-control <repo>` again (re-checks only non-PASS criteria) |
+| `quality-control <repo> cannot_check: <ids>` | list them to the user; on acceptance run `<omi-squad> quality-control accept <repo> [--criterion <id> ...] --reason "<text>"`, then release |
 | `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it |
 
 Gate failures and rebase conflicts reach you only for an item you hand-queued (`queue add`); in a run the engineer gets them. After a `queue add` while a run is live, check `status` for the item: that run drains it without printing its stop.
@@ -67,6 +70,15 @@ write them in `quick` form to a file and `omi_board.py finding add --item OMI-n 
 When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one `quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`.
 Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`)
 and run like any task. Then tell the user.
+
+## Quality control
+
+When the user says release, first `<omi-squad> quality-control <repo>` in the background: the
+`quality-control-engineer` checks every feature finished since the last release tag against its written
+acceptance criteria and writes `acceptance.md` for the current `develop` sha. `passed` → release below.
+`failed` → the bug items run like any task, then quality-control again (untouched PASS rows carry over).
+`cannot_check` → list them to the user; only their explicit acceptance (`quality-control accept --reason`)
+lets the release go, and the accepted rows land in the CHANGELOG under `### Not verified`.
 
 ## Release (only when the user says so)
 
@@ -86,7 +98,7 @@ one PR for all of them.
   resources held; blocked work kept with its branch and session.
 - `run` stops the slots by itself when nothing is left (sessions of waiting tasks are kept).
   `<omi-squad> clean` removes what the squad left in Docker (`--all`: images too).
-- Recovery after an interrupted command: `<omi-squad> collect OMI-n`, `<omi-squad> merge`,
-  `<omi-squad> gate OMI-n` (when it passes it continues to review and merge, with a stop line like
-  `run`). `<omi-squad> sync` fast-forwards the host repo's `develop` from the
-  hub (it runs by itself after each wave); never edit `develop` by hand while the squad runs.
+- Recovery after an interrupted command: `<omi-squad> collect OMI-n`, `<omi-squad> merge`
+  (also takes back an interrupted merge), `<omi-squad> gate OMI-n` (when it passes it continues
+  to review and merge, with a stop line like `run`). `<omi-squad> sync` fast-forwards the host
+  repo's `develop` from the hub (after each wave); never edit `develop` by hand while the squad runs.

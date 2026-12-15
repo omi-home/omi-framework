@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, runCost, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
 } from "../../scripts/omi_board/web/board.js";
 
 const it = (key, o = {}) => ({
@@ -65,6 +65,12 @@ test("diffSnapshots", () => {
   const next = { items: [it("A", { status: "done" }), it("B", { title: "x" }), it("C")] };
   assert.deepEqual(diffSnapshots(prev, next), { added: ["C"], moved: ["A"], changed: ["B"] });
   assert.deepEqual(diffSnapshots(null, next), { added: [], moved: [], changed: [] });
+});
+
+test("runCost shows unpriced only for a finished run with no price", () => {
+  assert.equal(runCost({ cost_usd: null, outcome: "ok" }), "unpriced");
+  assert.equal(runCost({ cost_usd: null, outcome: "running" }), "$0.00");
+  assert.equal(runCost({ cost_usd: 1.17, outcome: "ok" }), "$1.17");
 });
 
 test("elapsed and money", () => {
@@ -140,6 +146,20 @@ test("containerDone", () => {
   const e = it("E", { kind: "epic" }), fr = { ...f, parent: "E" };
   assert.equal(containerDone(e, [e, fr, t("A", "done"), t("B", "todo")]), false);
   assert.equal(containerDone(e, [e, fr, t("A", "done")]), true);
+  // Done plus cancelled (no open leaf) folds too; cancelled alone does not count as done work.
+  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "cancelled")]), true);
+  assert.equal(containerDone(f, [f, t("A", "cancelled"), t("B", "cancelled")]), false);
+  assert.equal(containerDone(f, [f, t("A", "cancelled"), t("B", "todo")]), false);
+});
+
+test("filterItems hideDone hides cancelled leaves too", () => {
+  const items = [it("F", { kind: "feature" }), it("A", { parent: "F", status: "done" }),
+    it("B", { parent: "F", status: "cancelled" }), it("C", { parent: "F", status: "todo" })];
+  const f = { milestone: [], kind: [], status: [], priority: [], risk: [], hideDone: true };
+  assert.deepEqual(filterItems(items, { filter: f }).map((x) => x.key), ["F", "C"]);
+  const allClosed = [it("F", { kind: "feature" }), it("A", { parent: "F", status: "done" }),
+    it("B", { parent: "F", status: "cancelled" })];
+  assert.deepEqual(filterItems(allClosed, { filter: f }).map((x) => x.key), []);
 });
 
 const fd = (key, o = {}) => ({ key, status: "open", severity: "nit", repo: "r", file: "a.py", line_start: 1, line_end: null,
@@ -157,6 +177,14 @@ test("findingRows orders risk, nit, q, unknown last; oldest first; filters", () 
 test("findingCounts", () => {
   assert.deepEqual(findingCounts([fd("A"), fd("B", { status: "planned" }), fd("C")]), { open: 2, planned: 1 });
   assert.deepEqual(findingCounts([]), { open: 0, planned: 0 });
+});
+
+test("isClosed for done and cancelled, not for open statuses", () => {
+  assert.equal(isClosed(it("A", { status: "done" })), true);
+  assert.equal(isClosed(it("B", { status: "cancelled" })), true);
+  assert.equal(isClosed(it("C", { status: "todo" })), false);
+  assert.equal(isClosed(it("D", { status: "blocked" })), false);
+  assert.equal(isClosed(it("E", { status: "in_progress", stage: "running" })), false);
 });
 
 test("isWaiting and the waiting pill", () => {
@@ -210,6 +238,16 @@ test("the rail has three tabs and no halves", async () => {
   const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
   for (const id of ["rt-quota", "rt-activity", "rt-history"]) assert.match(js, new RegExp(`id="${id}"`));
   assert.doesNotMatch(js, /class="half"/);
+});
+
+test("History tab paints through the quota request sequence", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const tab = js.slice(js.indexOf("function setRailTab"), js.indexOf("// Filter bar state"));
+  assert.ok(tab.includes('showQuota($("#quota")).then'));
+  assert.ok(tab.includes("histShown()"));
+  assert.ok(tab.includes("historyList"));
+  assert.doesNotMatch(js, /histSeq|paintRailHist/);
 });
 
 test("stepTip: engineer running", () => {
@@ -270,6 +308,12 @@ test("the footer toggle does not re-render and the closed body is inert", async 
   assert.match(body, /inert/);
 });
 
+test("renderStrip clears a stale hidden state when another tab opened the footer", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  assert.match(js, /if \(first \|\| !closed\) bodyEl\.hidden = closed;/);
+});
+
 test("the Settings tab bar is pinned to the top of the content area", async () => {
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
@@ -304,4 +348,46 @@ test("footer rows do not clip focus and labels have their own span", async () =>
   assert.doesNotMatch(css, /\.(flow|who)\s*\{[^}]*overflow:\s*hidden/);
   assert.match(js, /class="lbl"/);
   assert.doesNotMatch(js, /histAt/);
+});
+
+test("collapsed selectors stay scoped to the sidebar or the hierarchy chevron", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = (await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8"))
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([ , sel, body]) => {
+    const parts = [];
+    let depth = 0, cur = "";
+    for (const ch of sel) {
+      if (ch === "(") depth++;
+      if (ch === ")") depth--;
+      if (ch === "," && depth === 0) { parts.push(cur.trim()); cur = ""; }
+      else cur += ch;
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    return { selectors: parts, body };
+  });
+  for (const { selectors } of rules) {
+    for (const s of selectors) {
+      if (/\.collapsed[\s>]/.test(s)) {
+        assert.ok(
+          s.startsWith(".shell.collapsed .side ") || s.startsWith(".hrow.collapsed > "),
+          `unscoped collapsed selector: ${s}`,
+        );
+      }
+    }
+  }
+  const hidden = new Set();
+  for (const { selectors, body } of rules) {
+    if (!/display:\s*none/.test(body)) continue;
+    for (const s of selectors) {
+      for (const cls of [".lbl", ".txt"]) {
+        if (s.includes(cls)) {
+          assert.ok(s.startsWith(".shell.collapsed .side "), `${cls} hidden outside sidebar: ${s}`);
+          hidden.add(cls);
+        }
+      }
+    }
+  }
+  assert.deepEqual([...hidden].sort(), [".lbl", ".txt"]);
+  assert.match(css, /\.shell\.collapsed\s*\{[^}]*grid-template-columns/);
 });

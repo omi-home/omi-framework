@@ -160,11 +160,12 @@ class SquadConfigCli(unittest.TestCase):
         out = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--disable")
         self.assertFalse(out["enabled"])
         lines = run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()
-        self.assertEqual([ln.startswith("engineer  ") for ln in lines if ln.endswith("  off")], [True])
-        self.assertEqual(sum(ln.endswith("  off") for ln in lines), 1)
+        self.assertIn("engineer", [ln.split()[0] for ln in lines if ln.endswith("  off")])
+        self.assertEqual(sum(ln.startswith("engineer  ") and ln.endswith("  off") for ln in lines), 1)
         out = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
         self.assertTrue(out["enabled"])
-        self.assertFalse(any(ln.endswith("  off") for ln in run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()))
+        self.assertFalse(any(ln.startswith("engineer  ") and ln.endswith("  off")
+                             for ln in run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()))
 
     def test_account_models_add_and_fast(self):
         run_cli_json(self.root, "squad-config", "account", "add", "x", "--kind", "api", "--protocol",
@@ -284,7 +285,8 @@ class ImportSetting(unittest.TestCase):
         self.assertTrue(json.loads(out)["imported"])
         self.assertNotIn(TOKEN, out)
         shown = run_cli_json(self.root, "squad-config", "show")
-        self.assertEqual([(p["name"], p["role"], p["model"], p["effort"]) for p in shown["profiles"]],
+        self.assertEqual([(p["name"], p["role"], p["model"], p["effort"]) for p in shown["profiles"]
+                          if p["role"] != "quality-control-engineer"],
                          [("engineer-deep", "engineer", "opus", "medium"), ("reviewer", "reviewer", "opus", "medium"),
                           ("engineer", "engineer", "sonnet", "medium"),
                           ("reviewer-medium", "reviewer", "sonnet", "medium"),
@@ -323,7 +325,7 @@ class ImportSetting(unittest.TestCase):
         code, _, err = self.import_()
         self.assertEqual(code, 0, err)
         shown = run_cli_json(self.root, "squad-config", "show")["profiles"]
-        self.assertEqual(sorted((p["name"], p["level"]) for p in shown),
+        self.assertEqual(sorted((p["name"], p["level"]) for p in shown if p["role"] != "quality-control-engineer"),
                          [("engineer", "medium"), ("engineer-deep", "high"), ("engineer-low", "low"), ("mine", "medium"),
                           ("reviewer", "high"), ("reviewer-medium", "medium")])
 

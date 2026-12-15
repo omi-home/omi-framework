@@ -60,12 +60,22 @@ class Findings(unittest.TestCase):
         self.q_key = self.add("api/x.go", "q")
         self.other_file_key = self.add("api/z.go", "nit")
         got = [f["key"] for f in run_cli_json(self.root, "finding", "match", "OMI-3")]
-        self.assertEqual(len(got), 3)
-        self.assertEqual(got[0], self.risk_key)          # risk first
-        self.assertEqual(got[1:], nits[:2])              # then the oldest nits
+        self.assertEqual(got, nits[:3])                  # only nits, oldest first
+        self.assertNotIn(self.risk_key, got)
         self.assertNotIn(self.bug_key, got); self.assertNotIn(self.q_key, got); self.assertNotIn(self.other_file_key, got)
         run_cli(self.root, "edit", "OMI-3", "--repo", "web")      # same path, other repo: not its file
         self.assertEqual(run_cli_json(self.root, "finding", "match", "OMI-3"), [])
+
+    def test_match_skips_finding_marked_outside_files(self):
+        # Catches: a nit whose fix needs a file outside the task's Files being attached by itself,
+        # so the engineer makes a change the scope check then rejects.
+        plain = self.add("api/x.go", "nit")
+        marked = run_cli_json(self.root, "finding", "add", "--item", "OMI-2", "--file", "api/x.go", "--line", "1",
+                              "--severity", "nit",
+                              "--text", "nit in api/x.go. outside Files: x/slots.py")["keys"][0]
+        got = [f["key"] for f in run_cli_json(self.root, "finding", "match", "OMI-3")]
+        self.assertEqual(got, [plain])
+        self.assertNotIn(marked, got)
 
     def test_lifecycle(self):
         self.add("api/x.go", "nit"); self.add("api/x.go", "risk")

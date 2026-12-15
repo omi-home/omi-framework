@@ -44,6 +44,22 @@ class Skill(unittest.TestCase):
             first = used.split()[0]
             self.assertTrue(used in known or first in known, used)
 
+    def test_doc_approve_shows_repo_for_plans(self):
+        # Catches: the skill approving a plan without --repo, so the Files check never runs.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("<omi-board> doc approve docs/plans/<plan>.md --repo <repo>", body)
+        self.assertIn("refuses on a missing test", body)
+
+    def test_only_nit_findings_are_attached(self):
+        # Catches: a `risk` finding reaching an engineer through `finding match` instead of a plan task.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("only `nit`", body)
+
+    def test_outside_files_findings_are_not_attached(self):
+        # Catches: a finding marked `outside Files:` attached by itself to a task that does not list that path.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("outside Files:", body)
+
     def test_squad_config_account_commands_exist(self):
         # Catches: the skill teaching an account command the CLI renamed (probe became refresh).
         _, body = _split(SKILL.read_text(encoding="utf-8"))

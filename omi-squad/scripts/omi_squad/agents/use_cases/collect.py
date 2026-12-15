@@ -1,0 +1,97 @@
+"""Collect a run: record its row, read its report, release skipped findings, write the summary."""
+import json
+import re
+import sys
+
+from ...shared.domain.squad import Squad
+from ..domain.report import Outcome, parse_report
+from ..ports import Ports
+
+
+def _forward_usage(board, account: str, parsed: dict) -> dict | None:
+    """Send the run's rate_limit_event lines to the board (it records them and rests a limited account)."""
+    return board.usage(account, "\n".join(parsed["rate_limit_events"])) if parsed["rate_limit_events"] else None
+
+
+def _forward_usage_of_finished(p: Ports, key: str, account: str, parsed: dict) -> None:
+    """For a finished run: a board error only costs the quota samples, never the run (logged, not raised)."""
+    from ...shared.domain.errors import InfraError, SquadError
+    try:
+        _forward_usage(p.board, account, parsed)
+    except (SquadError, InfraError) as exc:
+        print(f"omi-squad: {key}: usage events of {account} not recorded: {exc}", file=sys.stderr)
+
+
+def _finish_row(p: Ports, key: str, meta: dict, parsed: dict, outcome: str) -> None:
+    p.board.agent_run(key, run=meta.get("run_id"), slot=meta["slot"], profile=meta["profile"],
+                    harness=p.harnesses.adapter(meta.get("harness")).NAME,
+                    model=parsed["model"] or meta["model"], effort=meta["effort"], account=meta.get("account"),
+                    session=parsed["session_id"],
+                    input_tokens=parsed["input_tokens"], output_tokens=parsed["output_tokens"],
+                    cache_read_tokens=parsed["cache_read_tokens"],
+                    cache_creation_tokens=parsed["cache_creation_tokens"], cost=parsed["cost_usd"],
+                    duration_ms=parsed["duration_ms"], outcome=outcome, skills=json.dumps(parsed["skills"]))
+
+
+def _record_usage_limit(p: Ports, key: str, meta: dict, parsed: dict, name: str, stdout: str) -> None:
+    """A run stopped by a usage limit: its row ends `usage_limit` and its stdout goes to `name` (limited-<n>.json in
+    the run folder), out of `collect`'s way (it never counts and never sets the session)."""
+    p.files.write(key, name, json.dumps({"meta": meta, "stdout": stdout}))
+    _finish_row(p, key, meta, parsed, "usage_limit")
+
+
+def _record(p: Ports, key: str, state: dict, run_file: str) -> dict:
+    data = json.loads(p.files.read(key, run_file))
+    meta = data["meta"]
+    parsed = p.harnesses.adapter(meta.get("harness")).parse_result(data["stdout"])
+    if data.get("stderr"):
+        parsed["error"] = f"{parsed['error']}; stderr: {' '.join(data['stderr'].split())}"   # one stop line
+    if run_file not in state["recorded"]:
+        _finish_row(p, key, meta, parsed, "ok" if parsed["ok"] else "error")
+        if parsed["session_id"]:
+            state[f"{meta['role']}_session"] = parsed["session_id"]
+            state[f"{meta['role']}_session_harness"] = p.harnesses.adapter(meta.get("harness")).NAME
+        state["recorded"].append(run_file)
+    return {**parsed, "role": meta["role"]}
+
+
+def run_names(p: Ports, key: str) -> list[str]:
+    """The task's kept run files (run-<n>.json), oldest first."""
+    return sorted(p.files.names(key, "run-*.json"), key=lambda name: int(re.search(r"\d+", name).group()))
+
+
+def _summary(p: Ports, key: str, report: dict) -> None:
+    finish_text = p.files.read(key, "finish.json")
+    finish = json.loads(finish_text) if finish_text is not None else {}
+    files = [f"- {f}" for f in finish.get("files", [])] or ["(none)"]
+    lines = [f"# {key} summary", "", "## Files changed", "", *files, "",
+             "## Rulings", "", *(report["rulings"] or ["none"]), ""]
+    p.files.write(key, "summary.md", "\n".join(lines))
+
+
+def collect(p: Ports, sq: Squad, key: str) -> Outcome:
+    """Record unrecorded runs, then read the latest one and the report. Safe to run again."""
+    state = p.state.load(key)
+    files = run_names(p, key)
+    if not files:
+        return Outcome("infra", f"{key}: no agent run to collect")
+    latest = [_record(p, key, state, f) for f in files][-1]
+    p.state.save(key, state)
+    if not latest["ok"]:
+        return Outcome("infra", latest["error"])
+    if latest["role"] != "engineer":
+        return Outcome("ok", "")
+    report = parse_report(p.files.read(key, "report.md") or "")
+    if report["status"] is None:
+        # No valid report: the caller (the pipeline) asks the engineer once to write it; other callers treat
+        # this like blocked. The item is not moved to blocked here.
+        return Outcome("no_report", "engineer wrote no valid report.md")
+    if report["status"] != "DONE":
+        p.board.move_status(key, "blocked")
+        return Outcome(report["status"].lower(), report["question"])
+    planned = {f["key"] for f in p.board.finding("list", "--item", key, "--status", "planned") if f["fixed_by"] == key}
+    skipped = [k for k in report["skips"] if k in planned]
+    if skipped:
+        p.board.finding("release", *skipped)
+    _summary(p, key, report)
+    return Outcome("ok", "")

@@ -19,7 +19,7 @@ _HEADING = re.compile(r"^#{1,3} ")
 _FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):\s*(.*)$")
 _DEPENDS = re.compile(r"\*\*Depends:\*\*\s*([^·]*)")
 _RISK = re.compile(r"\*\*Risk:\*\*\s*(\S+)")
-_LEVEL = re.compile(r"\*\*Level:\*\*\s*(\S+)")
+_LEVEL = re.compile(r"\*\*Level:\*\*\s*(\S+)(\s*\([^)]+\))?")
 _DESIGN = re.compile(r"\*\*Design:\*\*\s*`([^`]+)`")
 _TASK_REF = re.compile(r"Task\s+(\d+)(?:\s*[–-]\s*(?:Task\s+)?(\d+))?")
 _LINE_SUFFIX = re.compile(r":[0-9][0-9,\-–]*$")
@@ -75,7 +75,7 @@ def _depends(text: str) -> list[int]:
 def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "plan") -> dict:
     task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "unaffected": [], "depends": [],
             "risk": None, "level": None, "design": None}
-    seen, in_files, got_depends = set(), False, False
+    seen, in_files, got_depends, reason = set(), False, False, ""
     for line, fenced in _unfenced(lines):
         if fenced:
             in_files = False
@@ -114,8 +114,13 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
             if level not in items.LEVELS:
                 raise BoardError(f"Task {number}: level '{level}' must be low, medium or high")
             task["level"] = level
+            reason = (m.group(2) or "").strip()
         if task["design"] is None and (m := _DESIGN.search(line)):
             task["design"] = m.group(1)
+    if task["level"] and task["risk"] and items.LEVELS.index(task["level"]) < items.RISKS.index(task["risk"]):
+        if not reason:
+            raise BoardError(f"{plan_name}: Task {number}: Level {task['level']} is below Risk {task['risk']}:"
+                             f" raise it or give the reason, e.g. **Level:** {task['level']} (cherry-pick only)")
     return task
 
 
@@ -185,17 +190,7 @@ def _upsert(conn, prefix, plan_rel, number, kind, title, body, risk, level, repo
 
 
 def _sync_files(conn, key, files, actor) -> bool:
-    item_id = items.get_item(conn, key)["id"]
-    current = [(r["action"], r["path"]) for r in
-               conn.execute("SELECT action, path FROM item_files WHERE item_id=? ORDER BY id", (item_id,))]
-    if current == files:
-        return False
-    conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
-    conn.executemany("INSERT INTO item_files(item_id, path, action) VALUES (?,?,?)",
-                     [(item_id, path, action) for action, path in files])
-    items.log_event(conn, item_id, actor, "files", ", ".join(p for _, p in current) or None,
-                    ", ".join(p for _, p in files) or None)
-    return True
+    return items.set_files(conn, key, files, actor)
 
 
 def _sync_links(conn, key, wanted: set, actor) -> bool:

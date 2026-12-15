@@ -1,4 +1,4 @@
-"""Command line: python omi-check.py [--root DIR] [--warn] [--json] [--summary] [--write-baseline]
+"""Command line: python omi-check.py [--root DIR] [--warn] [--json] [--summary] [--write-baseline] [--plan PATH]
 
 Exit codes: 0 clean (or warn mode / --warn), 1 new violations, 2 invalid config.
 """
@@ -10,6 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import store
+from .architecture.adapters.file_source import FileSource
+from .architecture.adapters.js_imports import JsImports
+from .architecture.adapters.python_imports import PythonImports
+from .architecture.use_cases.check_plan import check_plan
+from .architecture.use_cases.check_tree import check_tree
 from .config import SETTINGS_PATH, ConfigError, load_config
 from .dbproject import check_dbproject
 from .layout import check_layout
@@ -31,6 +36,8 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
     if cfg is None:
         return None
     found = check_layout(cfg) + check_dbproject(cfg) + check_migrations(cfg, update_state)
+    if cfg.architecture:
+        found += check_tree(cfg, FileSource(), PythonImports(), JsImports())
     found = sorted(found, key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
     new, baselined = store.filter_new(cfg.root, found)
     return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode)
@@ -43,6 +50,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--summary", action="store_true", help="count new violations per rule, with examples")
     p.add_argument("--write-baseline", action="store_true", help="accept all current violations")
+    p.add_argument("--plan", metavar="PATH", help="check a plan's Create: paths against the layout")
+    p.add_argument("--repo", metavar="PATH", help="the plan's repo folder (workspace-relative) for --plan")
+    p.add_argument("--tasks", metavar="N,N,...", help="only check these task numbers in --plan")
     return p
 
 
@@ -57,8 +67,32 @@ def _print_summary(result: CheckResult, examples: int = 3) -> None:
     print(f"omi-check: {len(result.new)} new violation(s) ({result.baselined} in baseline)")
 
 
+def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[int] | None = None) -> int:
+    """`--plan PATH`: print one line per finding; exit 1 when any, 0 when the rules are off."""
+    cfg = load_config(root)
+    if cfg is None or not cfg.architecture:
+        print("architecture rules off")
+        return 0
+    try:
+        text = Path(plan_path).read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"omi-check: cannot read plan {plan_path}: {e.strerror or e}", file=sys.stderr)
+        return 2
+    findings = check_plan(cfg, text, FileSource(), repo=repo, tasks=tasks)
+    for task, path, problem, fix in findings:
+        print(f"Task {task}: {path}: {problem} → {fix}")
+    return 1 if findings else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.plan:
+        try:
+            task_set = {int(x) for x in args.tasks.split(",") if x.strip()} if args.tasks else None
+            return _run_plan(Path(args.root), args.plan, repo=args.repo, tasks=task_set)
+        except ConfigError as e:
+            print(f"omi-check: {e}", file=sys.stderr)
+            return 2
     try:
         result = run_check(Path(args.root))
     except ConfigError as e:

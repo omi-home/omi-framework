@@ -1,24 +1,34 @@
 """A fake Docker for pipeline tests: container paths map to temp folders, jobs and git run for real on the host,
-`claude` runs a scripted engineer or reviewer. Patches omi_squad.docker (exec_, write_file, ensure_image, daemon,
-run) and counts stop_all calls (the real one runs on the fake host)."""
+`claude` runs a scripted engineer or reviewer. Patches DockerContainers (exec_, write_file, stop_all) and
+images.ensure_image / cli (daemon, run) and counts stop_all calls (the real one runs on the fake host)."""
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
-from helpers import PLUGIN, git, make_repo, make_root
-from omi_squad import config, docker, hub
-from omi_squad.board import Board
+from helpers import JOBS, PLUGIN, git, make_repo, make_root
+from omi_squad.pipeline.use_cases import merge, run_task
+from omi_squad.pipeline.use_cases.run import run
+from omi_squad.plan.use_cases.init import init as plan_init
+from omi_squad.entry import wiring
+from omi_squad.shared.adapters import settings_file
+from omi_squad.shared.adapters.board_client import BoardClient
+from omi_squad.shared.adapters.docker import cli as docker_cli
+from omi_squad.shared.adapters.docker import images as docker_images
+from omi_squad.shared.adapters.docker.containers import DockerContainers
+from omi_squad.shared.adapters.run_state import RunState
+from omi_squad.shared.domain.errors import InfraError
 
-REAL_STOP_ALL = docker.stop_all   # the real one runs on the fake host
+REAL_STOP_ALL = DockerContainers.stop_all   # the real one runs on the fake host
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
-JOBS = PLUGIN / "scripts" / "jobs"
 IDENTITY = {"GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@localhost",
             "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@localhost"}
 VERIFY = '''import pathlib, sys
@@ -83,6 +93,7 @@ class FakeHost:
 
     def __init__(self):
         self.calls, self.running, self.stopped, self.work, self.labels = [], set(), set(), {}, {}
+        self.volumes = {}   # volume name -> its --label values
 
     def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
         self.calls.append(list(argv))
@@ -92,6 +103,18 @@ class FakeHost:
             names = self.running | (self.stopped if "-a" in rest else set())
             shown = sorted(n for n in names if not wanted - self.labels.get(n, wanted))
             out = "\n".join(self._row(n, rest) for n in shown)
+        elif verb == "volume":
+            sub = rest[0] if rest else ""
+            if sub == "ls":
+                wanted = {rest[i + 1].removeprefix("label=") for i, a in enumerate(rest) if a == "--filter"}
+                names = sorted(n for n, labels in self.volumes.items() if not wanted - labels)
+                out = "\n".join(self._volume_row(n, rest) for n in names)
+            elif sub == "create":
+                labels = {rest[i + 1] for i, a in enumerate(rest) if a == "--label"}
+                self.volumes[rest[-1]] = labels
+            elif sub == "rm":
+                for name in rest[1:]:
+                    self.volumes.pop(name, None)
         elif verb == "run" and "--name" in rest:
             name = rest[rest.index("--name") + 1]
             self.running.add(name)
@@ -113,6 +136,14 @@ class FakeHost:
         if "--format" not in rest or "omi.task" not in rest[rest.index("--format") + 1]:
             return name
         owners = [label.partition("=")[2] for label in self.labels.get(name, ()) if label.startswith("omi.task=")]
+        return f"{name} {owners[0]}" if owners else name
+
+    def _volume_row(self, name, rest):
+        """`volume ls --format` naming `omi.task`: `{{.Name}} {{.Label "omi.task"}}` is name and owner;
+        `-q` (or no format) is the name alone."""
+        if "--format" not in rest or "omi.task" not in rest[rest.index("--format") + 1]:
+            return name
+        owners = [label.partition("=")[2] for label in self.volumes.get(name, ()) if label.startswith("omi.task=")]
         return f"{name} {owners[0]}" if owners else name
 
     def named(self, verb):
@@ -137,42 +168,51 @@ class FakeSquad:
         self.host = make_repo(self.root / "sandbox" / "api", {"a.go": "package a\n", "shared.go": "package a\n"})
         (self.root / "docs" / "plans").mkdir(parents=True)
         shutil.copy(FIXTURES / plan, self.root / "docs" / "plans" / "p.md")
-        self.board = Board(self.root, SCRIPT)
+        self.board = BoardClient(self.root, SCRIPT)
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("doc", "approve", "docs/plans/p.md")
         add_account(self.root, "A", "tok-A", "--kind", "subscription")   # every run picks an account
         for name, value in (squad or {}).items():   # squad settings live on the board: {"maxAttempts": 2}
             self.board.call("squad-config", "set", re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower(), value)
-        self.sq = config.load(self.root)
+        self.sq = settings_file.load(self.root)
         self.calls = []          # (slot, argv) of every exec_, container paths
         self.ups, self.stop_alls, self.stop_keeps = [], [], []
         self.docker = FakeHost()
         self.agent = self.agent_writes({"a.go": "package a // done\n"})
         self.reviewer = self.reviewer_writes("No findings.")
+        self.quality_control = self.quality_control_writes(lambda key, sha: "")
         self._stack = ExitStack()
 
-    # ---- context ----
     def __enter__(self):
         self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
-        for name, value in (("exec_", self.exec_), ("write_file", self.write_file), ("ensure_daemon", lambda: None),
-                            ("run", self.docker), ("image_name", lambda sq, *versions: "omi-agent-fake:0"),
-                            ("ensure_image", lambda sq, harness=None: self.ups.append(1) or "omi-agent-fake:0"),
-                            ("stop_all", self.stop_all)):
-            self._stack.enter_context(mock.patch.object(docker, name, value))
-        hub.init(self.sq, self.board, "docs/plans/p.md")
+        fake_image = lambda sq, *versions, extra=(), **kwargs: \
+            f"omi-agent-fake{'-' + '-'.join(extra) if extra else ''}:0"
+        patches = [
+            (DockerContainers, "exec_", lambda _c, slot, argv, **kw: self.exec_(slot, argv, **kw)),
+            (DockerContainers, "write_file", lambda _c, slot, path, text: self.write_file(slot, path, text)),
+            (DockerContainers, "stop_all", lambda _c, keep=frozenset(): self.stop_all(_c, keep)),
+            (docker_cli, "ensure_daemon", lambda: None),
+            (docker_cli, "run", self.docker),
+            (docker_images, "image_name", fake_image),
+            (docker_images, "ensure_image", lambda sq, harness=None, extra=():
+             self.ups.append(extra) or f"omi-agent-fake{'-' + '-'.join(extra) if extra else ''}:0"),
+        ]
+        for target, name, value in patches:
+            self._stack.enter_context(mock.patch.object(target, name, value))
+        plan_init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
         return self
 
     def __exit__(self, *exc):
         self._stack.close()
 
-    def stop_all(self, sq, keep=frozenset()):
+    def stop_all(self, containers, keep=frozenset()):
+        """Patched as DockerContainers.stop_all: `containers` is the DockerContainers instance."""
         self.stop_alls.append(1)
         self.stop_keeps.append(set(keep))
-        return REAL_STOP_ALL(sq, keep)
+        return REAL_STOP_ALL(containers, keep)
 
-    # ---- path mapping ----
     def cname(self, stem: str) -> str:
-        """The container name `docker.ensure` gives `stem` (group-display): the workspace label is appended."""
+        """The container name `DockerContainers.ensure` gives `stem` (group-display): the workspace label is appended."""
         return f"{stem}-{self.sq.label[:6]}"
 
     def slot_dir(self, slot) -> Path:
@@ -199,13 +239,17 @@ class FakeSquad:
         words = [f'"{sys.executable}"' if w == "python3" else self.host_path(slot, w) for w in value.split(" ")]
         return " ".join(words)
 
-    # ---- fake docker ----
-    def exec_(self, sq, slot, argv, *, workdir="/ws", timeout=None, check=True, env=None):
+    def exec_(self, slot, argv, *, workdir="/ws", timeout=None, check=True, env=None):
         self.calls.append((slot, list(argv)))
         cwd = Path(self.host_path(slot, workdir))
         cwd.mkdir(parents=True, exist_ok=True)
         if argv[0] == "claude":
-            agent = self.reviewer if "/opt/omi/reviewer" in argv else self.agent
+            if "/opt/omi/quality-control-engineer" in argv:
+                agent = self.quality_control
+            elif "/opt/omi/reviewer" in argv:
+                agent = self.reviewer
+            else:
+                agent = self.agent
             return subprocess.CompletedProcess(argv, 0, agent(slot, list(argv), cwd), "")
         if argv[0] == "opencode":
             self.agent(slot, list(argv), cwd)   # the scripted agent still writes its files; its stdout is the fixture
@@ -216,7 +260,7 @@ class FakeSquad:
             return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
         return subprocess.CompletedProcess(argv, 0, "", "")   # rm of transcripts and the like: recorded only
 
-    def write_file(self, sq, slot, path, text):
+    def write_file(self, slot, path, text):
         target = Path(self.host_path(slot, path))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
@@ -224,7 +268,6 @@ class FakeSquad:
     def runs(self, key) -> Path:
         return self.root / ".omi" / "squad" / "runs" / key
 
-    # ---- scripted agents ----
     def agent_writes(self, files, status="DONE", rulings=(), question="", session="s-1", ok=True, also=None,
                      skills=()):
         """files: dict, or a function key -> dict. also: a function (key, cwd) run before committing.
@@ -257,8 +300,26 @@ class FakeSquad:
             return result_json(session=session)
         return reviewer
 
+    def quality_control_writes(self, render):
+        """A scripted quality control agent: `render(key, sha)` returns the acceptance.md body rows (or a full
+        document starting with 'develop:'). It reads the hub develop sha itself, like a real agent would, and
+        writes /runs/<key>/acceptance.md. Never edits repo files."""
+        def agent(slot, argv, cwd):
+            key = key_of(argv)
+            sha = git(self.hub(), "rev-parse", "develop")
+            body = render(key, sha)
+            text = body if body.startswith("develop:") else f"develop: {sha}\n\n{body}"
+            folder = self.runs(key)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "acceptance.md").write_text(text.rstrip() + "\n", encoding="utf-8")
+            return result_json(session="qc-1")
+        return agent
+
     def harness_argvs(self, role="engineer"):
         return [argv for _, argv in self.calls if argv[0] == "claude" and f"/opt/omi/{role}" in argv]
+
+    def qc_argvs(self):
+        return self.harness_argvs("quality-control-engineer")
 
     def opencode_argvs(self):
         return [argv for _, argv in self.calls if argv[0] == "opencode"]
@@ -270,3 +331,74 @@ class FakeSquad:
         for name, text in files.items():
             (scratch / name).write_text(text, encoding="utf-8")
         git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")
+
+
+class PipelineBase(unittest.TestCase):
+    """A FakeSquad per test, with the merge poll shortened; shared by the pipeline test files, with the
+    scenario setups they share."""
+    plan = "plan-two-tasks.md"
+    squad = None
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fake = FakeSquad(Path(self._tmp.name), plan=self.plan, squad=self.squad).__enter__()
+        self.board, self.sq = self.fake.board, self.fake.sq
+        self._poll = mock.patch.object(merge, "POLL_SECONDS", 0.05)
+        self._poll.start()
+
+    def tearDown(self):
+        self._poll.stop()
+        self.fake.__exit__(None, None, None)
+        self._tmp.cleanup()
+
+    def ports(self):
+        """The workspace's pipeline Ports, built by the wiring as the CLI builds them."""
+        return wiring.pipeline_ports(self.sq, self.board)
+
+    def kinds(self, stops):
+        return [(s.key, s.kind) for s in stops]
+
+    def _infra_at_gate(self, key="OMI-2"):
+        def broken(p, sq, key):
+            p.board.move_stage(key, "gate")
+            raise InfraError("slot gone")
+
+        with mock.patch.object(run_task, "gate", broken):
+            self.assertEqual(self.kinds(run(self.ports(), self.sq, [key])), [(key, "infra")])
+        self.assertEqual(self.board.show(key)["stage"], "waiting")
+
+    def _queued_at_merging(self, key="OMI-2"):
+        """A published branch on the hub and a queue row left at merging, as a killed drainer left it."""
+        runs_dir = self.fake.runs(key)
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        (runs_dir / "summary.md").write_text(f"# {key} summary\n", encoding="utf-8")
+        self.board.move_stage(key, "merging")
+        self.board.queue("add", key)
+        popped = self.board.queue("next")
+        assert popped == {"key": key}, popped
+        assert self.board.queue("list") == [{"position": 1, "key": key, "state": "merging"}]
+        return runs_dir
+
+    def _findings_stop(self):
+        """OMI-3 stopped at review findings: it waits for main."""
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "findings")])
+
+    def _parked_a_and_b(self):
+        """OMI-2 (A) parked at the gate with a started run to resume; OMI-3 (B) parked at `waiting`, gated:
+        its branch on the hub and gated_sha set, as a findings stop left it. B is built by hand, like
+        `_queued_at_merging`: A and B share shared.go, so B cannot dispatch after A."""
+        self._infra_at_gate("OMI-2")
+        self.fake.runs("OMI-3").mkdir(parents=True, exist_ok=True)
+        agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        agent("ignored", ["/runs/OMI-3/task.md", "/opt/omi/engineer"], self.fake.host)
+        git(self.fake.host, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
+            "HEAD:refs/heads/task/OMI-3")
+        state = RunState(self.sq).load("OMI-3")
+        state["base_sha"] = state.get("base_sha") or git(self.fake.hub(), "rev-parse", "develop")
+        state["gated_sha"] = git(self.fake.host, "rev-parse", "HEAD")
+        state["last_stop"] = "findings"
+        RunState(self.sq).save("OMI-3", state)
+        self.board.move_stage("OMI-3", "waiting")
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("still blocked\n", encoding="utf-8")

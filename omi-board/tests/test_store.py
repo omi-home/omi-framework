@@ -10,7 +10,7 @@ from unittest import mock
 
 from helpers import PLUGIN, make_root, run_cli, run_cli_json
 from omi_board import schema, store
-from omi_board.store import open_board
+from omi_board.store import RootError, open_board
 
 
 def _columns(conn, tables):
@@ -69,6 +69,53 @@ class Store(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT count(*) FROM projects").fetchone()[0], 2)
         conn.close()
 
+    def test_newer_board_refuses_to_open(self):
+        # Catches: an older omi-board opening a newer board.db and crashing later on an unknown value.
+        root = make_root(self.tmp)
+        conn = open_board(root)
+        conn.execute("INSERT INTO projects(name) VALUES ('keep')")
+        newer = len(schema.MIGRATIONS) + 1
+        conn.execute("INSERT INTO schema_version(version) VALUES (?)", (newer,))
+        conn.commit(); conn.close()
+        expected = f"board.db is at schema v{newer}, this omi-board knows v{len(schema.MIGRATIONS)}: update omi-board"
+        with self.assertRaisesRegex(RootError, r"^" + re.escape(expected) + r"$") as caught:
+            open_board(root)
+        self.assertEqual(str(caught.exception), expected)
+        raw = sqlite3.connect(root / ".omi/board/board.db")
+        try:
+            self.assertEqual([r[0] for r in raw.execute("SELECT version FROM schema_version ORDER BY version")],
+                             [*range(1, len(schema.MIGRATIONS) + 1), newer])
+            self.assertEqual([r[0] for r in raw.execute("SELECT name FROM projects ORDER BY id")],
+                             [root.resolve().name, "keep"])
+        finally:
+            raw.close()
+        code, _, err = run_cli(root, "list")
+        self.assertEqual(code, 2)
+        self.assertEqual(err, f"omi-board: {expected}\n")
+
+    def test_board_at_current_version_opens(self):
+        # Catches: a board at the code's version being refused.
+        root = make_root(self.tmp)
+        conn = open_board(root); conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+        finally:
+            conn.close()
+
+    def test_older_board_migrates_on_open(self):
+        # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
+            conn = open_board(root); conn.close()        # the patch has exited: reopening applies the remaining migrations
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+        finally:
+            conn.close()
+
     def _board_at_8(self, with_account, with_profile=False):
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:8]):
@@ -88,10 +135,10 @@ class Store(unittest.TestCase):
                             " ORDER BY id").fetchall()
         conn.close()
         from omi_board import squad_config as sc
-        self.assertEqual([tuple(r)[:7] for r in rows],
+        self.assertEqual([tuple(r)[:7] for r in rows if r["role"] != "quality-control-engineer"],
                          [tuple(p[k] for k in ("name", "role", "harness", "model", "effort", "level", "position"))
                           for p in sc.DEFAULT_PROFILES])
-        self.assertTrue(all(r["enabled"] == 1 for r in rows))
+        self.assertTrue(all(r["enabled"] == (0 if r["role"] == "quality-control-engineer" else 1) for r in rows))
 
     def test_defaults_migration_leaves_a_fresh_board_alone(self):
         conn = self._board_at_8(False)
@@ -100,7 +147,31 @@ class Store(unittest.TestCase):
 
     def test_defaults_migration_keeps_existing_profiles(self):
         conn = self._board_at_8(True, with_profile=True)
-        self.assertEqual([(r[0], r[1]) for r in conn.execute("SELECT name, enabled FROM profiles")], [("mine", 0)])
+        self.assertEqual([(r[0], r[1]) for r in conn.execute("SELECT name, enabled FROM profiles WHERE name='mine'")], [("mine", 0)])
+        conn.close()
+
+    def test_migration_adds_quality_control_role(self):
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:9]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO accounts(name, kind) VALUES ('mine-account', 'subscription')")
+            account_id = conn.execute("SELECT id FROM accounts WHERE name='mine-account'").fetchone()[0]
+            conn.execute("INSERT INTO profiles(name, role, harness, model, effort, account_id, level, position, enabled)"
+                         " VALUES ('mine-engineer', 'engineer', 'claudecode', 'sonnet', 'medium', ?, 'medium', 1, 0)",
+                         (account_id,))
+            conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
+                         " VALUES ('mine-reviewer', 'reviewer', 'claudecode', 'opus', 'high', 'high', 1, 0)")
+            before = [tuple(r) for r in conn.execute("SELECT * FROM profiles ORDER BY id")]
+            conn.commit()
+            conn.close()
+        conn = open_board(root)
+        rows = {r["name"]: r for r in conn.execute("SELECT * FROM profiles")}
+        after = [tuple(r) for r in conn.execute("SELECT * FROM profiles WHERE name!='quality-control-engineer' ORDER BY id")]
+        self.assertEqual(after, before)
+        self.assertEqual(rows["mine-engineer"]["account_id"], account_id)
+        qc = rows["quality-control-engineer"]
+        self.assertEqual((qc["role"], qc["harness"], qc["model"], qc["effort"], qc["level"], qc["position"], qc["enabled"]),
+                         ("quality-control-engineer", "claudecode", "opus", "high", "high", 1, 0))
         conn.close()
 
     def test_kind_migration_keeps_every_row(self):
@@ -140,6 +211,47 @@ class Store(unittest.TestCase):
         conn.close()
         self.assertEqual(run_cli_json(root, "add", "epic", "E")["key"], "OMI-6")
         self.assertEqual(run_cli_json(root, "show", "OMI-3")["depends_on"], ["OMI-2"])
+
+    def test_cancelled_migration_keeps_every_row_and_accepts_cancelled(self):
+        # Catches: the items rebuild for the wider status CHECK losing rows, keys, indexes or foreign keys,
+        # or the migrated board still refusing `cancelled`.
+        root = make_root(self.tmp)
+        previous = len(schema.MIGRATIONS) - 1
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:previous]):
+            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
+            run_cli(root, "move", "OMI-3", "--stage", "running"); run_cli(root, "lock", "OMI-3")
+            run_cli(root, "queue", "add", "OMI-2")
+            run_cli(root, "finding", "add", "--item", "OMI-3", "--file", "b.py", "--line", "3", "--severity", "nit",
+                    "--text", "x")
+            conn = open_board(root)
+            try:
+                self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                                 list(range(1, previous + 1)))
+                tables = [r[0] for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
+                columns = _columns(conn, tables)
+                before = _rows(conn, columns)
+                indexes = sorted(r[0] for r in conn.execute(
+                    "SELECT sql, tbl_name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL") if r[1] in tables)
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("UPDATE items SET status='cancelled' WHERE key='OMI-2'")
+            finally:
+                conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            self.assertEqual(_rows(conn, columns), before)
+            self.assertEqual(sorted(r[0] for r in conn.execute(
+                "SELECT sql, tbl_name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL") if r[1] in tables), indexes)
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertIn("'cancelled'", conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='items'").fetchone()[0])
+            conn.execute("UPDATE items SET status='cancelled' WHERE key='OMI-2'")
+            self.assertEqual(conn.execute("SELECT status FROM items WHERE key='OMI-2'").fetchone()[0], "cancelled")
+        finally:
+            conn.close()
 
     def test_documents_migration_keeps_a_020_board(self):
         # Catches: the documents migration losing items, links or runs of a board created by omi-board 0.2.0.
@@ -302,7 +414,7 @@ class Store(unittest.TestCase):
         conn.close()
         conn = open_board(root)
         try:
-            self.assertEqual([tuple(r) for r in conn.execute("SELECT name, enabled FROM profiles")], [("a", 1)])
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT name, enabled FROM profiles WHERE name='a'")], [("a", 1)])
             with self.assertRaises(sqlite3.IntegrityError):
                 conn.execute("UPDATE profiles SET enabled=2")
         finally:

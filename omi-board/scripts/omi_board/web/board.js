@@ -20,7 +20,7 @@ const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
 function inFilter(x, filter, items) {
   if (!filter) return true;
   if (filter.hideDone && !TASK_KINDS.includes(x.kind) && containerDone(x, items)) return false;
-  if (filter.hideDone && x.status === "done") return false;
+  if (filter.hideDone && isClosed(x)) return false;
   return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(x[k]));
 }
 
@@ -46,7 +46,8 @@ export function exactKey(items, text) {
 
 export const TASK_KINDS = ["task", "bug", "chore"];
 
-// A container is done when marked done, or when it has leaves under it (any depth) and all are done.
+// A container is done when marked done, or when it has leaves under it (any depth), at least one is done,
+// and none is open (every leaf is done or cancelled).
 export function containerDone(item, items) {
   if (item.status === "done") return true;
   const leaves = [];
@@ -58,7 +59,7 @@ export function containerDone(item, items) {
     }
   };
   walk(item.key);
-  return leaves.length > 0 && leaves.every((x) => x.status === "done");
+  return leaves.length > 0 && leaves.some((x) => x.status === "done") && leaves.every(isClosed);
 }
 
 export function columns(items) {
@@ -79,6 +80,7 @@ export function pipelineItems(items) {
 }
 
 export const isWaiting = (item) => item.stage === "waiting";
+export const isClosed = (item) => item.status === "done" || item.status === "cancelled";
 
 // The text of the amber pill: an item stopped where main must act, with the time since it stopped.
 export function waitingLabel(item, nowMs) {
@@ -134,6 +136,10 @@ export function elapsed(sinceIso, nowMs) {
 
 export function money(usd) {
   return `$${(usd || 0).toFixed(2)}`;
+}
+
+export function runCost(run) {
+  return run.cost_usd == null && run.outcome !== "running" ? "unpriced" : money(run.cost_usd);
 }
 
 export function flowSteps(item, nowMs) {

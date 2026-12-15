@@ -15,6 +15,7 @@ from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
 from omi_board import schema, web
+from omi_board.store import RootError
 from omi_board.web_data import open_readonly, snapshot
 
 
@@ -702,6 +703,24 @@ class AgentSlots(unittest.TestCase):
         self.assertEqual(self.agents(self.key)["engineer"]["slot"], "engineer")
         run_cli(self.root, "agent-run", "add", self.other, "--slot", "reviewer", "--outcome", "pass")
         self.assertEqual(self.agents(self.other)["review"]["slot"], "reviewer")
+
+
+class NewerBoard(unittest.TestCase):
+    def test_web_refuses_a_newer_board(self):
+        # Catches: `web` migrating then serving a board this code cannot read (or crashing on an unknown role).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            run_cli(root, "add", "feature", "Shop")
+            newer = len(schema.MIGRATIONS) + 1
+            raw = sqlite3.connect(root / ".omi/board/board.db")
+            raw.execute("INSERT INTO schema_version(version) VALUES (?)", (newer,))
+            raw.commit(); raw.close()
+            expected = f"board.db is at schema v{newer}, this omi-board knows v{len(schema.MIGRATIONS)}: update omi-board"
+            with self.assertRaisesRegex(RootError, r"^" + expected.replace(".", r"\.") + r"$"):
+                web.serve(root, 0, False)
+            code, _, err = run_cli(root, "web", "--no-open")
+            self.assertEqual(code, 2)
+            self.assertEqual(err, f"omi-board: {expected}\n")
 
 
 if __name__ == "__main__":

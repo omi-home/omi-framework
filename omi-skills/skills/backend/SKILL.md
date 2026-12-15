@@ -2,21 +2,42 @@
 name: backend
 description: >
   Use when writing or organising server-side code in Go, Python or .NET: where a
-  feature's files go, handler → service → repository inside the feature, wiring in the
-  entry point, config, errors, logging, data access against the database project, and
-  backend tests. Also adding an endpoint or a new backend feature.
+  feature's files go, the Clean Architecture layers inside the feature (domain,
+  use_cases, ports.py, adapters), wiring in the entry point, config, errors, logging,
+  data access against the database project, and backend tests. Also adding an endpoint
+  or a new backend feature.
   Not for: tables, columns, schema or deploy scripts (use `database`), UI (`ui-design`),
   keeping a change small (`lean`), carrying out a written plan (`execute`), finding a
   bug's cause (`debug`), or creating the app's folders (`setup`).
   Từ khoá: backend, API, endpoint, máy chủ, Go, Python, .NET, C#, tổ chức code,
-  tính năng, handler, service, repository, thêm endpoint.
+  tính năng, use_cases, ports, thêm endpoint.
 ---
 
 # Backend
 
-Code is grouped by feature. A feature folder holds everything that feature needs: its
-handler, service, repository, models and tests. The entry point only wires features
-together.
+Code is grouped by feature, with Clean Architecture layers inside each feature. A
+feature folder holds everything that feature needs; the entry point only wires features
+together. The layout per stack (spec Layout section):
+
+```
+<package>/<feature>/
+  domain/        rules and data, pure: no I/O, no clock, no subprocess, no db, no network
+  use_cases/     one use case per file; uses domain and the feature's ports only
+  ports.py       the interfaces (typing.Protocol) the use cases need
+  adapters/      the feature's own implementations of its ports (optional)
+<package>/shared/
+  domain/        rules used by several features
+  adapters/      implementations used by several features (board client, docker, git, sqlite, http)
+<package>/entry/ command line, web routes, container jobs: parse input, wire adapters
+                 into use cases, print
+```
+
+Go `internal/<feature>/{domain,usecase,adapter}` with `cmd/` as entry; .NET
+`src/<App>/<Feature>/{Domain,UseCases,Adapters}` with `Api/` as entry; React
+`src/features/<feature>/{model,use-cases,api,components}` with `app/` as entry.
+Tests mirror modules one to one (Python `tests/<feature>/<layer>/test_x.py`, Go
+`x_test.go` beside `x.go`, .NET `XTests.cs` in the mirrored test project, React
+`X.test.tsx` beside `X.tsx`).
 
 ## 1. Read what applies
 
@@ -30,24 +51,32 @@ the references. Follow what is there; use a default only where nothing is chosen
 
 ## 2. Feature anatomy
 
+Inside a feature, code lives only in `domain/`, `use_cases/`, `adapters/` or `ports.py`
+(Go: `{domain,usecase,adapter}`; .NET: `{Domain,UseCases,Adapters}`). One responsibility
+per file; a new responsibility is a new file in its layer.
+
 | Part | Does | Does not |
 |---|---|---|
-| handler | parse and validate the request, call the service, map the result and errors to HTTP | hold business rules or SQL |
-| service | the business rules of the feature | know about HTTP |
-| repository | read and write the feature's tables | decide business rules |
-| model | the feature's types (request, response, domain) | live in a shared `models` folder |
+| domain | the feature's rules and data, pure | do I/O: no clock, subprocess, db, network |
+| use_cases | one use case per file; orchestrates domain through ports | import adapters or entry, or any I/O module |
+| ports.py | the interfaces (typing.Protocol) the use cases need | hold implementations |
+| adapters | the feature's own implementations of its ports (optional) | import entry |
 
-Small features can merge service into handler or skip the repository; add the layer when
-there is a second caller or the logic needs its own test, not before.
-
+- `ports.py` has only the methods its use cases call. A use case receives its ports,
+  never builds an adapter. Adding a harness, provider or quota source is a new adapter
+  file, never an `if` chain in a use case.
+- Small features can have one use case file with no `adapters/`; add the layer when
+  there is a second caller or the logic needs its own test, not before.
 - One folder per feature, named by the domain noun (`orders`, `users`), never by layer
   (`controllers/`, `services/`, `repositories/`).
 - Code used by two or more features goes to `shared` (Go `internal/platform`). One
   user is not shared: keep it in that feature.
-- A feature calls another feature through its service, never through its repository or
-  tables.
-- The entry point builds config, logger and database pool, constructs each feature and
-  registers its routes. No business logic there.
+- A feature calls another feature only through its `domain` or `ports`, or `shared`;
+  never through its `use_cases` or `adapters`.
+- The entry point (`entry/`, `cmd/`, `Api/`, `app/`) builds config, logger and database
+  pool, wires adapters into use cases and registers its routes. No business logic there.
+- No section dividers (`# ---- name`, `// ===== name`, `#region`): a divided file is
+  several files.
 
 ## 3. The database is a separate project
 
@@ -68,7 +97,9 @@ the `database` skill covers those too.
 
 ## 5. Tests
 
-Each feature has tests next to it (Go, .NET) or in the stack's test folder (Python): the
-service's rules with the repository faked, and the handler through a real HTTP test
-server. Repository tests run against a real database when the project has one for tests.
-Run the stack's test command (reference) and read the output before saying done.
+Tests mirror modules one to one: each test file tests one source module, at the
+mirrored path (Python `tests/<feature>/<layer>/test_x.py`; Go `x_test.go` beside
+`x.go`; .NET `XTests.cs` in the mirrored test project; React `X.test.tsx` beside
+`X.tsx`). Use-case tests pass fakes for the ports; entry tests go through a real HTTP
+test server. Adapter tests run against a real database when the project has one for
+tests. Run the stack's test command (reference) and read the output before saying done.

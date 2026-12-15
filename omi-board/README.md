@@ -29,7 +29,7 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 | `template <kind>` | print the kind's body template (`## ` sections; `(optional)` ones may be left out) |
 | `show <KEY>` / `list [--status --stage --kind --assignee --milestone --label --repo]` | read items; titles print with their type tag, `[FR] Login` (JSON keeps the bare title) |
 | `edit <KEY> [--title --body --priority --risk --level --estimate --repo --parent --milestone]` | change fields; `none` clears risk, level, repo, parent, milestone |
-| `move <KEY> (--status S \| --stage S)` | a stage sets its status: `ready`→`todo`, `running`/`fixing`→`in_progress`, `gate`/`review`/`merging`→`in_review`, `done`→`done`; `waiting` (stopped where main must act) keeps the item's status; `blocked` keeps the stage |
+| `move <KEY> (--status S \| --stage S) [--reason TEXT]` | a stage sets its status: `ready`→`todo`, `running`/`fixing`→`in_progress`, `gate`/`review`/`merging`→`in_review`, `done`→`done`; `waiting` (stopped where main must act) keeps the item's status; `blocked` keeps the stage; `--status cancelled` needs `--reason`, clears the stage, and is refused while an open task depends on the item |
 | `assign <KEY> <who>` / `history <KEY>` | assignee; field-by-field history |
 | `label <KEY> <label> [--remove]` / `link <KEY> <spec\|plan\|design\|branch\|pr> <target>` / `depend <KEY> <ON_KEY> [--remove]` | relations; dependency cycles are refused |
 | `milestone add <name> [--due YYYY-MM-DD]` / `milestone list` / `milestone close <name>` | milestones with open/done counts |

@@ -5,7 +5,8 @@ _NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
 _STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NULL DEFAULT {_NOW}"
 
 # items rebuilt with `waiting` in the stage CHECK (SQLite cannot widen a CHECK) and the level column last, as
-# ALTER TABLE ADD COLUMN placed it. Used by migration 4 and, with risk widened, migration 6, and by _widen_stage for a dev board that applied a draft of it.
+# ALTER TABLE ADD COLUMN placed it. Used by migration 4, with risk widened by migration 6, with status widened by
+# migration 12, and by _widen_stage for a dev board that applied a draft of it.
 _ITEMS_REBUILD = f"""
 CREATE TABLE items_new (
     id INTEGER PRIMARY KEY,
@@ -372,6 +373,38 @@ SELECT name, role, harness, model, effort, level, position, 1 FROM (
     UNION ALL SELECT 'engineer-low', 'engineer', 'claudecode', 'sonnet', 'low', 'low', 1, 5
 ) WHERE NOT EXISTS (SELECT 1 FROM profiles) AND EXISTS (SELECT 1 FROM accounts) ORDER BY ord;
 """,
+    # 10: quality control profiles; SQLite cannot widen a CHECK, so rebuild and retain every profile.
+    f"""
+CREATE TABLE profiles_new (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('engineer','reviewer','quality-control-engineer')),
+    harness TEXT NOT NULL,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL CHECK (effort IN ('low','medium','high','xhigh','max')),
+    account_id INTEGER REFERENCES accounts(id),
+    level TEXT NOT NULL CHECK (level IN ('low','medium','high')),
+    position INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    {_STAMPS}
+);
+INSERT INTO profiles_new SELECT id, name, role, harness, model, effort, account_id,
+       level, position, enabled, created_at, updated_at FROM profiles;
+DROP TABLE profiles;
+ALTER TABLE profiles_new RENAME TO profiles;
+CREATE INDEX profiles_account_id ON profiles(account_id);
+    """,
+    # 11: seed the quality-control-engineer profile on boards with existing profiles.
+    """
+INSERT OR IGNORE INTO profiles(name, role, harness, model, effort, level, position, enabled)
+SELECT 'quality-control-engineer', 'quality-control-engineer', 'claudecode', 'opus', 'high', 'high', 1, 0
+WHERE EXISTS (SELECT 1 FROM profiles)
+  AND NOT EXISTS (SELECT 1 FROM profiles WHERE role='quality-control-engineer');
+""",
+    # 12: status accepts cancelled (items rebuilt: SQLite cannot widen a CHECK); every row, key and index is kept.
+    _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").replace(
+        "status IN ('todo','in_progress','in_review','done','blocked')",
+        "status IN ('todo','in_progress','in_review','done','blocked','cancelled')").format(fill=""),
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
@@ -417,6 +450,7 @@ def migrate(conn) -> list[int]:
 
     Foreign keys are off while a migration runs (a table rebuild drops a referenced table; the pragma is a no-op
     inside a transaction) and `PRAGMA foreign_key_check` must be empty before its COMMIT."""
+    _check_not_newer(conn)
     fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
     conn.execute("PRAGMA foreign_keys=OFF")
     try:
@@ -469,6 +503,17 @@ def _widen_stage(conn) -> None:
     except BaseException:
         conn.execute("ROLLBACK")
         raise
+
+
+def _check_not_newer(conn) -> None:
+    # Local import: store imports this module, so a top-level import would be circular.
+    from .store import RootError
+    applied = _applied(conn)
+    if applied:
+        db_version = max(applied)
+        code_version = len(MIGRATIONS)
+        if db_version > code_version:
+            raise RootError(f"board.db is at schema v{db_version}, this omi-board knows v{code_version}: update omi-board")
 
 
 def _migrate(conn) -> list[int]:

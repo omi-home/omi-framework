@@ -1,0 +1,106 @@
+"""The `squad` skill and role templates: frontmatter, short bodies, and every command named exists."""
+import re
+import unittest
+
+from helpers import PLUGIN
+from omi_squad.entry.cli import main
+
+SKILL = PLUGIN / "skills" / "squad" / "SKILL.md"
+
+
+def _split(text):
+    m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
+    if not m:
+        raise AssertionError("SKILL.md has no frontmatter block")
+    return m.group(1), m.group(2)
+
+
+def _commands():
+    parser = main.build_parser()
+    return {name for action in parser._subparsers._group_actions for name in action.choices}
+
+
+class Skill(unittest.TestCase):
+    def test_skill_frontmatter_and_commands(self):
+        # Catches: the skill teaching a command the CLI does not have, or a bloated body.
+        front, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertRegex(front, r"(?m)^name: squad$")
+        self.assertIn("Use when", front); self.assertIn("Not for:", front); self.assertIn("Từ khoá:", front)
+        self.assertLessEqual(len(body.strip().splitlines()), 95)
+        known = _commands()
+        for needed in ("init", "next", "run", "fix", "status", "release", "review-plan", "quality-control"):
+            self.assertIn(needed, known)
+            self.assertIn(f"<omi-squad> {needed}", body)
+        for used in re.findall(r"<omi-squad> ([a-z-]+)", body):
+            self.assertIn(used, known)
+
+    def test_skill_documents_retry(self):
+        # Catches: main not told a task stopped at max_attempts can be retried when the cause was outside it.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "max_attempts" in line)
+        self.assertIn("develop red", row)
+        self.assertIn("fix OMI-n <file> --retry", row)
+
+    def test_skill_documents_stalled(self):
+        # Catches: main not told a hung run stops parked (or which role stalled), or the engineer template
+        # letting tests run in the background.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "stalled" in line)
+        self.assertIn("OMI-n stalled", row)
+        self.assertIn("/runs/OMI-n", row)
+        self.assertIn("engineer stalled: `fix OMI-n <file>`", row)
+        self.assertIn("reviewer stalled: `gate OMI-n`", row)
+        engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("foreground", engineer)
+        self.assertIn("test ids", engineer)
+        self.assertIn("once at the end", engineer)
+        self.assertIn("timeout", engineer)
+        self.assertIn("background", engineer)
+
+    def test_skill_documents_scope(self):
+        # Catches: main not told a change outside Files stops for a decision (extend Files, or undo), or the
+        # reviewer never naming the file its suggested fix needs outside Files.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "OMI-n scope" in line)
+        self.assertIn("add the path to the task's Files", row)
+        self.assertIn("doc approve", row)
+        self.assertIn("import-plan", row)
+        self.assertIn("--repo <repo>", row)
+        self.assertIn("gate OMI-n", row)
+        self.assertIn("undo", row)
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("outside Files:", reviewer)
+
+    def test_skill_documents_interrupted_merge(self):
+        # Catches: main not told `merge` also takes back a merge interrupted mid-way.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("interrupted merge", body)
+        self.assertIn("<omi-squad> merge", body)
+
+    def test_skill_documents_quality_control(self):
+        # Catches: main not told that a failed criterion becomes a bug to run and re-check, a cannot_check
+        # needs the user's acceptance, and release refuses without an accepted report.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("## Quality control", body)
+        for row in ("quality-control <repo> passed", "quality-control <repo> failed", "quality-control <repo> cannot_check"):
+            self.assertIn(row, body)
+        self.assertIn("<omi-squad> release <repo>", body)
+        for text in ("bug", "quality-control accept", "--reason", "Not verified"):
+            self.assertIn(text, body)
+
+    def test_reviewer_runs_architecture_check(self):
+        # Catches: the reviewer role template no longer running the review skill's Architecture check.
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Architecture check", reviewer)
+        self.assertIn("risk", reviewer)
+
+    def test_templates_short(self):
+        for role in ("main", "engineer", "reviewer"):
+            with self.subTest(role):
+                text = (PLUGIN / "templates" / role / "AGENTS.md").read_text(encoding="utf-8")
+                self.assertLessEqual(len(text.strip().splitlines()), 40)
+                self.assertIn(f"Role: {'main' if role == 'main' else 'omi-' + role}", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

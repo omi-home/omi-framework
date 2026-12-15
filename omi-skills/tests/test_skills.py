@@ -11,7 +11,7 @@ SKILLS = PLUGIN / "skills"
 EXPECTED_SKILLS = [
     "brainstorm", "plan", "execute", "debug", "lean", "review",
     "review-feedback", "audit", "ui-design", "e2e", "commit", "brief", "setup", "database",
-    "backend",
+    "backend", "quality-control",
 ]
 SOURCE_NAMES = re.compile(
     r"(?i)superpowers|ponytail|caveman|\bcave\b|lean-build|ui-ux-pro-max"
@@ -111,6 +111,13 @@ class SkillLint(unittest.TestCase):
                 if m:
                     self.fail(f"{f.relative_to(SKILLS)}:{n} mentions '{m.group(0)}'")
 
+    def test_quality_control_skill(self):
+        skill = (SKILLS / "quality-control/SKILL.md").read_text(encoding="utf-8")
+        for term in ("PASS", "FAIL", "CANNOT_CHECK", "acceptance.md"):
+            self.assertIn(term, skill)
+        brainstorm = (SKILLS / "brainstorm/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("## Acceptance criteria", brainstorm)
+
     def test_body_length(self):
         for d in skill_dirs():
             with self.subTest(skill=d.name):
@@ -122,6 +129,55 @@ class SkillLint(unittest.TestCase):
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
         for term in ("**Depends:**", "**Risk:** low | medium | high · **Level:** low | medium | high", "**Design:**"):
             self.assertIn(term, text)
+
+    def test_plan_runs_only_the_task_tests(self):
+        # Catches: a plan whose Run step names a whole test folder, so the engineer reruns a suite the gate runs.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Run steps name only the task's own test files", text)
+
+    def test_plan_pytest_files_use_parallel_xdist(self):
+        # Catches: a plan step running whole pytest files serially instead of in parallel.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("-n 10 --dist worksteal", text)
+
+    def test_plan_level_below_risk_needs_a_reason(self):
+        # Catches: a plan handing a risky task to a low engineer with no written reason.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("a lower Level needs a reason", text)
+        self.assertIn("**Level:** low (cherry-pick only)", text)
+
+    def test_core_names_solid_clean_architecture(self):
+        # Catches: the always-on conventions losing the one-responsibility rules every session starts with.
+        core = (PLUGIN / "core" / "core.md").read_text(encoding="utf-8")
+        self.assertIn("SOLID and Clean Architecture", core)
+        self.assertIn("domain never does I/O", core)
+
+    def test_backend_names_clean_layers(self):
+        # Catches: the backend skill teaching flat handler/service/repository files again.
+        text = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("use_cases/", text)
+        self.assertIn("ports.py", text)
+
+    def test_review_names_architecture_check(self):
+        # Catches: an architecture violation downgraded to a nit, which never blocks a task.
+        text = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Architecture", text)
+        self.assertIn("never nit", text)
+
+    def test_plan_names_mirrored_test(self):
+        # Catches: a plan creating a module without its mirrored test.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("mirrored test", text)
+
+    def test_lean_execute_audit_carry_single_responsibility(self):
+        # Catches: a skill telling the engineer to grow a file with another job instead of splitting it.
+        lean = (SKILLS / "lean/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("new file in its layer", lean)
+        execute = (SKILLS / "execute/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("second responsibility", execute)
+        audit = (SKILLS / "audit/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("several responsibilities", audit)
+        self.assertIn("plan tasks", audit)
 
     def test_database_references_cover_conventions(self):
         # Catches: the database skill drifting from spec 6.6 / 6.9 (PostgreSQL projects in 0.4.0).

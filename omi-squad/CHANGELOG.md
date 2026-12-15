@@ -1,3 +1,144 @@
+## 0.8.0 (2026-12-15)
+
+### Features
+
+- the plan check refuses files created outside the layout; squad init runs it
+- cancelled status, refused while an open task depends on the item
+- edit --file sets an item's Files; quality control uses it
+- quality control before release blocks the release until accepted
+- a change outside Files stops for main instead of costing an attempt
+- stop an agent run that hangs; engineers run tests in the foreground
+- retry a task stopped at max_attempts; refused rounds are not counted
+- build acceptance criteria from specs and plans
+- quality control image variant, template and role skills
+
+### Fixes
+
+- restore FakeFiles append/move for pipeline Runs port
+- delete shadowed RealFiles.exists (F-104)
+- minimal agents Files port, PurePath-safe adapters, plan_check tested at its adapter
+- port-typed open, pathlib base import and squad stopgap
+- squad path-I/O guard uses the checker's ports-typed receiver rule (F-107)
+- setup test builds workspace ports without a board, as the CLI does (F-101)
+- drop the unused Squad import in the packet test (F-92)
+- setup runs without omi-board
+- README gives the plugin lookup order the code uses (F-85)
+- release_ports builds PluginFiles once (F-98)
+- keep _conflicting_merge_one in test_merge's Merge class (F-95)
+- import release inside the wiring's full_suite to break the import cycle
+- drop unused REAL_EXEC/REAL_RUN and docker imports in e2e agents tests (F-92)
+- one needed_picks, drop fake board scripting, hoist test imports
+- pure plan checks, sync use case, DockerContainers daemon
+- stop triple-collecting Runs in e2e agents tests (fix-4)
+- reviewability of agents feature (fix-3)
+- agents domain tests insert scripts path before importing omi_squad
+- restore cleanup race test, build jobs once, drop dead imports (fix-1)
+- one docker containers query and public names across docker modules (fix-1)
+- hub rev-parse and status probes do not raise (fix-1)
+- opencode duration from event timestamps (F-59)
+- move repo_of test to settings_file, correct cycle comment
+- quality control must not create a hub
+- quality control checks the host's develop
+- a checkout's squad uses its sibling omi-board and omi-skills
+- check playwright pin by regex, not exact version (F-75)
+- drop redundant /ms-playwright assert (F-74)
+- a stalled run keeps its last output
+- probe owner lock before merge_one; rename lock helpers to _os_lock
+- owner lock replaces merge_pid for requeued-merge parking
+- park a requeued merge only when its owner run is gone
+- gate JSON test produces a stop and asserts its keys (F-77)
+- init skips step findings, a failed requeued merge parks, cancelled bugs are closed
+- report a refused per-merge sync once; gate JSON stops carry no sync field
+- sync the host's develop after every merge
+- merge reports every key it merges
+- let the drain decide which merge stops a run reports
+- report drained merges once, by the run that owns them
+- a run merges items queued while it ran
+- plan check skips closed tasks; entry scripts are not packages
+- plan check joins repo paths, parses like omi-board, drops workspace scan
+- review fixes for cancelled status (hub levels, active-stage cancel, containerDone, milestones)
+- the browser layer installs playwright for the agent user
+- gate reviews an item whose re-review died
+- doc approve does not refuse a plan for tasks already done
+- a re-review in progress keeps its container when another run ends
+- record merge before-sha on the hub; disclose unclaimed rows in every unit
+- quality control round-trip, whole-range merge, unclaimed disclosure
+- quality control per plugin tag, text-checked carry-over, kept reports
+- exit 2 only for edit --file type errors
+- remove the group when the run raises, then re-raise
+- a rebuild keeps the browser image and its container
+- rewrite the report before removing the group (F-70)
+- the quality control agent runs on the browser image
+- remove quality chore group so finish keeps its report
+- quality chore always ends done, never back to ready
+- drop quality files fallback; compute not-verified once (nits)
+- reuse open quality bug instead of duplicating it
+- only quality-control accept sets accepted
+- unknown quality result is CANNOT_CHECK and blocks the gate
+- unreported criterion is CANNOT_CHECK, not passed
+- quality run drops stale report, collects outcome, holds review stage
+- gate accepts the report for the requested sha, not the newest mtime
+- drop dead effort fallbacks in the resume wrappers (F-67)
+- keep the retry line in summary.md; approve plan edits with --repo
+- refund a fix round whose move_stage raises InfraError (F-66)
+- send the profile's effort on every OpenCode run and Claude Code resume
+- refund a fix round that raises InfraError; collect treats no_report as blocked
+- release a killed drainer's gate slot through slots.release_held (F-65)
+- ask an engineer once for a missing report before stopping for main
+- free a killed drainer's gate slot when requeueing its merge
+- race the cleanup test after iterdir lists its paths (F-63)
+- an interrupted merge never blocks the merge queue
+- race-tolerant cleanup with one shared failure note
+- a task closed by hand leaves no containers or volumes behind
+- keep a change outside Files from taking cli.py with it
+- a hung run stops as stalled, not infra
+- next skips tasks that are already done
+- run refuses a max_attempts task only at the limit
+- a retry round that errors still leaves its trace
+- honour --retry only at a max_attempts stop
+- qualify features by their task merge sha
+
+### Other
+
+- fake ports put scripts/ on sys.path
+- the gate appends its summary through the runs port
+- pipeline and quality use cases do file I/O through ports
+- agents and shared domain do file I/O through ports
+- name the skill document test after its folder
+- entry CLI per command group and container jobs; whole plugin guarded
+- workspace feature behind ports
+- release feature behind ports
+- quality domain and use cases do no file I/O
+- quality feature behind ports
+- drive fix_round and run_task directly in their mirrored tests
+- pipeline run use cases, run scenarios as e2e tests
+- pipeline merge use case and merge lock adapter
+- drive the gate use case directly in test_gate
+- load the run state once in the gate command
+- name the pipeline repo_of port Repos, as plan.ports does
+- pipeline domain, gate and review use cases
+- leftovers of OMI-306
+- plan feature (init, next, sync) behind ports
+- agents feature behind ports
+- shared paths, run state and container jobs
+- split docker into naming, stacks and docker adapters
+- board client, git and harness under shared/adapters
+- shared domain and settings file, architecture guard
+- SOLID and Clean Architecture in conventions, skills and the reviewer
+- engineers iterate on test ids and run the step's files once
+- empty quality report for sha passes the release gate
+- leftovers of OMI-251
+- Revert "test(squad): a risk finding never rides along with a task"
+- a risk finding never rides along with a task
+- gate returns a plain 3-tuple as the plan says
+- next skips a task closed as done, whatever its stage
+- Revert "chore: leftovers of OMI-244"
+- leftovers of OMI-244
+- Revert "test(squad): approve hub fixture plans against an empty repo"
+- approve hub fixture plans against an empty repo
+- share task merge lookup in features_since
+- drop duplicate pip, refresh two comments
+
 ## 0.7.1 (2026-12-10)
 
 ### Fixes

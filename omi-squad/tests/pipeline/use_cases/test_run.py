@@ -1,0 +1,84 @@
+"""run's finish: the idle step keeps the groups of a plan-level review and of a release; `_safe` and the run
+folder through `p.runs`."""
+import unittest
+from unittest import mock
+
+from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
+from fake_squad import PipelineBase
+from omi_squad.pipeline.domain.stops import Stop
+from omi_squad.pipeline.use_cases import run_task as run_task_use
+from omi_squad.pipeline.use_cases.run import _free_unstarted, _safe, finish, run
+from omi_squad.shared.domain.errors import InfraError
+
+
+class FinishKeepsPlanGroups(PipelineBase):
+    def test_finish_keeps_review_plan_group(self):
+        # Catches: a finishing run stopping the review-plan container of a plan-level item while its review runs.
+        # The fixture's feature item is OMI-1 (the packet names OMI-3; the fixture has no OMI-3 feature).
+        reviewer = f"omi-1-ws-reviewer-{self.sq.label}"
+        self.fake.docker.running.add(reviewer)
+        self.fake.docker.labels[reviewer] = {f"omi.squad={self.sq.label}", "omi.task=OMI-1"}
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertIn("OMI-1", self.fake.stop_keeps[-1])
+        self.assertNotIn("OMI-2", self.fake.stop_keeps[-1])
+        self.assertIn(reviewer, self.fake.docker.running)
+
+    def test_finish_ignores_a_plan_level_item_at_an_active_stage(self):
+        # Catches: a change (plan-level, not a task) at an active stage counted as a running task, so finish
+        # never syncs the repos or stops the containers.
+        key = self.board.call("add", "change", "Reshape", "--repo", "sandbox/api")["key"]
+        self.board.move_stage(key, "gate")
+        finish(self.ports(), self.sq, [])
+        self.assertEqual(len(self.fake.stop_alls), 1)
+        self.assertIn(key, self.fake.stop_keeps[-1])
+
+    def test_finish_keeps_release_group(self):
+        # Catches: a finishing run stopping the release container while a release is still running.
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertIn("release", self.fake.stop_keeps[-1])
+
+
+class UnlockingBoard(FakeBoard):
+    def unlock(self, key):
+        self.calls.append(("unlock", key))
+        return []
+
+
+class SafeInMemory(unittest.TestCase):
+    """`_safe` finds started work and the retry line through `p.runs`."""
+
+    def setUp(self):
+        self.runs = FakeFiles()
+        self.state = FakeState()
+        self.board = UnlockingBoard(item={"key": "OMI-2", "stage": "gate"})
+        self.p = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs)
+
+    def _retry_then_infra(self, p, sq, key, **opts):
+        """A retry round that resets attempts (recorded in state), then errors out on infrastructure."""
+        state = p.state.load(key)
+        state["retries"] = [3]
+        p.state.save(key, state)
+        raise InfraError("docker down")
+
+    def test_free_unstarted_frees_only_without_a_run_file(self):
+        # Catches: a stop after an engineer run started (run-<n>.json) freed back to ready, losing its work.
+        self.runs.write("OMI-2", "run-1.json", "{}\n")
+        _free_unstarted(self.p, None, "OMI-2", Stop("OMI-2", "refused", "x"))
+        self.assertNotIn(("unlock", "OMI-2"), self.board.calls)
+        _free_unstarted(self.p, None, "OMI-3", Stop("OMI-3", "refused", "x"))
+        self.assertIn(("unlock", "OMI-3"), self.board.calls)
+
+    def test_errored_retry_round_writes_the_retry_line_once(self):
+        # Catches: a retry round that raised leaving no retry line in summary.md, or writing it twice.
+        self.runs.write("OMI-2", "run-1.json", "{}\n")
+        with mock.patch.object(run_task_use, "run_task", self._retry_then_infra):
+            stop = _safe(self.p, None, "OMI-2", {})
+            self.assertEqual((stop.kind, stop.detail), ("infra", "docker down"))
+            self.assertEqual(self.runs.read("OMI-2", "summary.md"), "\nretry: attempts reset by main (was 3)\n")
+            self.state.save("OMI-2", {"retries": []})
+            _safe(self.p, None, "OMI-2", {})   # the line is already there: not written again
+        self.assertEqual(self.runs.read("OMI-2", "summary.md"), "\nretry: attempts reset by main (was 3)\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

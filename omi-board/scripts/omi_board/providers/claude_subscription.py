@@ -1,8 +1,6 @@
 """Claude Pro / Max subscription: reads the account's 5-hour and 7-day quota windows (usage endpoint, else a
 `max_tokens: 0` /v1/messages call whose answer carries the same windows in its rate-limit headers)."""
 import json
-import urllib.error
-import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from .. import squad_config, store
@@ -81,6 +79,8 @@ def _retry_after(headers) -> int:
 def _ask_usage_endpoint(conn, account: str, secret: str, now: str, opener) -> list[dict]:
     """Samples from the usage endpoint, or [] (refused, rate limited, offline, unknown shape). A 429 stores when
     the endpoint may be asked again."""
+    import urllib.error
+    import urllib.request
     request = urllib.request.Request(USAGE_URL, headers={"Authorization": f"Bearer {secret}",
                                                          "anthropic-beta": "oauth-2025-04-20"})
     try:
@@ -103,6 +103,8 @@ def _ask_usage_endpoint(conn, account: str, secret: str, now: str, opener) -> li
 
 def _ask_messages(secret: str, opener) -> list[dict]:
     """Samples from the rate-limit headers of a `max_tokens: 0` /v1/messages call; a 429 carries them too."""
+    import urllib.error
+    import urllib.request
     request = urllib.request.Request(MESSAGES_URL, data=json.dumps(MESSAGES_BODY).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {secret}", "anthropic-version": "2023-06-01",
                                               "anthropic-beta": "oauth-2025-04-20",

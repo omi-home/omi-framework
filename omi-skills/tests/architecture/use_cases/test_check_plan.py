@@ -1,0 +1,237 @@
+"""check_plan: a plan may only create files inside the layout (flat source / unmirrored test)."""
+import tempfile
+import unittest
+
+import helpers  # noqa: F401
+from fake_file_source import FakeFileSource
+from helpers import make_project
+
+from omi_check.architecture.use_cases.check_plan import _walks_for, check_plan
+from omi_check.config import load_config
+
+BASE = {
+    "omi-squad/scripts/omi_squad/__init__.py": "",
+    "omi-squad/scripts/omi_squad/pipeline/__init__.py": "",
+    "omi-squad/scripts/omi_squad/pipeline/use_cases/__init__.py": "",
+    "omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py": "",
+}
+
+
+def cfg_for(files, architecture=True, app_path="."):
+    tmp = tempfile.mkdtemp()
+    config = {"apps": [{"path": app_path, "stack": "plugin"}]}
+    if architecture is not None:
+        config["architecture"] = architecture
+    root = make_project(tmp, config, files)
+    cfg = load_config(root)
+    cfg._fake_source = FakeFileSource(files, root)
+    return cfg
+
+
+def plan(*bullets, task=1):
+    return (f"# Plan\n\n### Task {task}: Alpha\n\n**Depends:** none - **Risk:** low\n\n"
+            f"**Files:**\n" + "\n".join(bullets) + "\n")
+
+
+def findings(plan_text, files=None, architecture=True, repo=None, app_path="."):
+    cfg = cfg_for(files or BASE, architecture, app_path)
+    return check_plan(cfg, plan_text, cfg._fake_source, repo=repo)
+
+
+TWO_BASE = {
+    **BASE,
+    "omi-squad/scripts/harness/__init__.py": "",
+    "omi-squad/scripts/harness/claudecode.py": "",
+    "omi-squad/scripts/jobs/gate_job.py": "",
+}
+
+
+class CheckPlan(unittest.TestCase):
+    def test_two_package_pair_is_clean(self):
+        # Catches (OMI-319): with harness + omi_squad packages, a plan creating
+        # omi_squad/pipeline/use_cases/dispatch.py + its mirrored test was refused
+        # because the test was mirrored to scripts/harness/.
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`",
+            "- Create: `omi-squad/tests/pipeline/use_cases/test_dispatch.py`"), files=TWO_BASE)
+        self.assertEqual(found, [])
+
+    def test_script_folder_create_is_clean(self):
+        # Catches (OMI-319): creating scripts/jobs/gate_job.py (a script run by path,
+        # no __init__.py) reported flat by check_plan.
+        found = findings(plan("- Create: `omi-squad/scripts/jobs/slot_job.py`"), files=TWO_BASE)
+        self.assertEqual(found, [])
+
+    def test_flat_create_is_refused(self):
+        # Catches: a Create: of a flat feature file (pipeline/helpers.py) accepted by the plan check.
+        found = findings(plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`"))
+        self.assertEqual(len(found), 1)
+        task, path, problem, fix = found[0]
+        self.assertEqual((task, path), (1, "omi-squad/scripts/omi_squad/pipeline/helpers.py"))
+        self.assertIn("flat", problem)
+        self.assertIn("pipeline/{domain,use_cases,adapters}/", fix)
+
+    def test_unmirrored_test_create_is_refused(self):
+        # Catches: a Create: of tests/test_misc.py accepted although no misc module exists or is created.
+        found = findings(plan("- Create: `omi-squad/tests/test_misc.py`"))
+        self.assertEqual(len(found), 1)
+        task, path, problem, fix = found[0]
+        self.assertEqual((task, path), (1, "omi-squad/tests/test_misc.py"))
+        self.assertIn("mirror", problem)
+        self.assertEqual(fix, "test one module per file")
+
+    def test_layered_pair_is_clean(self):
+        # Catches: a layered source and its mirrored test, both created by one plan, refused.
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`",
+            "- Create: `omi-squad/tests/pipeline/use_cases/test_dispatch.py`"))
+        self.assertEqual(found, [])
+
+    def test_test_for_existing_source_is_clean(self):
+        # Catches: a Create: test refused although its source module already exists on disk.
+        found = findings(plan("- Create: `omi-squad/tests/pipeline/use_cases/test_gate.py`"))
+        self.assertEqual(found, [])
+
+    def test_modify_lines_are_never_refused(self):
+        # Catches (Review Focus): a Modify:/Test: of a flat file or an unmirrored test refused.
+        found = findings(plan(
+            "- Modify: `omi-squad/scripts/omi_squad/pipeline.py`",
+            "- Modify: `omi-squad/tests/test_misc.py`",
+            "- Test: `omi-squad/tests/test_misc.py`"))
+        self.assertEqual(found, [])
+
+    def test_task_number_is_reported(self):
+        # Catches: a finding in Task 2 blamed on Task 1 (or on no task).
+        text = plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`") + \
+               plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`", task=2)
+        found = findings(text)
+        self.assertEqual([f[0] for f in found], [2])
+
+    def test_exempt_creates_are_clean(self):
+        # Catches: __init__.py, entry scripts run by path, exempt tests and docs refused.
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/__init__.py`",
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/__init__.py`",
+            "- Create: `omi-skills/scripts/omi-check.py`",
+            "- Create: `omi-squad/tests/helpers.py`",
+            "- Create: `docs/guide.md`"))
+        self.assertEqual(found, [])
+
+    def test_check_plan_itself_does_not_gate_on_flag(self):
+        # Catches: check_plan silently returning [] when called directly on a bad plan.
+        # (The flag gates in cli; check_plan(cfg, text) checks whatever cfg it is given.)
+        found = findings(plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`"),
+                         architecture=False)
+        self.assertEqual(len(found), 1)
+
+    def test_parenthesised_prose_path_is_not_read(self):
+        # Catches: a backticked path inside (...) prose of a Create: line read as a created file
+        # (plan_import skips parenthesised text; the flat pipeline.py must not be flagged).
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` "
+            "(split out of `omi-squad/scripts/omi_squad/pipeline.py`)"))
+        self.assertEqual(found, [])
+
+    def test_sentence_prose_after_paths_is_not_read(self):
+        # Catches: a backticked path after the first sentence end read as a created file.
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`. "
+            "It replaces `omi-squad/scripts/omi_squad/pipeline.py` here."))
+        self.assertEqual(found, [])
+
+    def test_creates_outside_files_block_are_ignored(self):
+        # Catches: a Create: example in a step, or outside any Files: block, checked as a file.
+        text = plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`") + \
+            "\n- [ ] **Step 1:** run `- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py``\n"
+        self.assertEqual(findings(text), [])
+
+    def test_creates_in_code_fences_are_ignored(self):
+        # Catches: a Create: example inside a fenced block checked as a created file.
+        text = (plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`")
+                + "\n```\n- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`\n```\n")
+        self.assertEqual(findings(text), [])
+
+    def test_repo_relative_paths_under_subfolder_app(self):
+        # Catches (fix-1 F1): plan paths are repo-relative but apps are workspace-relative; with
+        # app omi-framework, `omi-squad/tests/test_misc.py` must still be mirror-checked (and its
+        # expected source probed under the workspace), and flat paths must be found.
+        files = {f"omi-framework/{rel}": text for rel, text in BASE.items()}
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`",
+            "- Create: `omi-squad/tests/test_misc.py`",
+            "- Create: `omi-squad/tests/pipeline/use_cases/test_gate.py`"),
+            files=files, repo="omi-framework", app_path="omi-framework")
+        self.assertEqual([f[1] for f in found],
+                         ["omi-squad/scripts/omi_squad/pipeline/helpers.py",
+                          "omi-squad/tests/test_misc.py"])
+        self.assertIn("flat", found[0][2])
+        self.assertIn("mirror", found[1][2])
+        self.assertEqual(found[1][3], "test one module per file")
+
+    def test_tasks_filter_scopes_multi_repo_plan(self):
+        # Catches: a multi-repo plan's per-repo invocation flagging the other repo's task files.
+        files = {**BASE, "other/scripts/other_pkg/__init__.py": ""}
+        text = plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`") + \
+            plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`", task=2)
+        cfg = cfg_for(files)
+        found = check_plan(cfg, text, cfg._fake_source, repo=None, tasks={2})
+        self.assertEqual([f[0] for f in found], [2])
+
+    def test_entry_script_under_scripts_is_not_a_package(self):
+        # Catches (fix-2 F2): an entry script run by path (scripts/omi-check.py) registered as a
+        # package named by the file, with the scripts/ folder as its package folder.
+        cfg = cfg_for(BASE)
+        packages = _walks_for(cfg, ["omi-skills/scripts/omi-check.py"], cfg._fake_source)[0]
+        self.assertNotIn("omi-check.py", packages)
+
+    def test_mirror_fix_names_renamed_test(self):
+        # Catches: a candidate source existing for the stem not suggested as the rename target
+        # (shared _mirror_fix: one distinct non-test candidate -> rename to its mirrored test).
+        files = {**BASE, "omi-squad/scripts/omi_squad/pipeline/domain/misc.py": ""}
+        found = findings(plan("- Create: `omi-squad/tests/test_misc.py`"), files=files)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][3],
+                         "rename to omi-squad/tests/pipeline/domain/test_misc.py")
+
+    def test_synthetic_app_existing_script_folder_create_is_clean(self):
+        # Catches (fix-1 #2, fix-2 #1): the configured app (omi-squad) does not cover
+        # repo/, so the synthetic app for repo/ must be built, its walk must see
+        # scripts/jobs/ already on disk without __init__.py, and creating a script
+        # there is not flat (the walk is built once and reused, keyed by (path, stack)).
+        files = {**BASE, "repo/scripts/jobs/gate_job.py": ""}
+        found = findings(plan("- Create: `scripts/jobs/slot_job.py`"), files=files,
+                         repo="repo", app_path="omi-squad")
+        self.assertEqual(found, [])
+
+    def test_script_folder_of_another_plugin_is_a_package_here(self):
+        # Catches (fix-2 #2): script folders recorded by bare name made omi-board's
+        # scripts/jobs/ look like omi-squad's script folder. With project paths,
+        # omi-board/scripts/jobs/x.py (a plan-created folder) is flat.
+        files = {
+            **BASE,
+            "omi-squad/scripts/jobs/gate_job.py": "",
+        }
+        found = findings(plan("- Create: `omi-board/scripts/jobs/x.py`"), files=files)
+        self.assertEqual(len(found), 1)
+        self.assertIn("flat", found[0][2])
+
+    def test_entry_script_pair_is_clean(self):
+        # Catches (OMI-325): Create: omi-skills/scripts/omi_new.py +
+        # Create: omi-skills/tests/test_omi_new.py refused as unmirrored because
+        # the top-level test only proposed <pkg>/omi_new.py.
+        files = {**BASE, "omi-skills/scripts/omi_check/__init__.py": ""}
+        found = findings(plan(
+            "- Create: `omi-skills/scripts/omi_new.py`",
+            "- Create: `omi-skills/tests/test_omi_new.py`"), files=files)
+        self.assertEqual(found, [])
+
+    def test_plan_created_folder_counts_as_package(self):
+        # Catches (fix-1 #3): a folder the plan creates under scripts/ is a package even
+        # with no __init__.py line, so a flat file in it is refused as flat.
+        found = findings(plan("- Create: `omi-squad/scripts/newpkg/helper.py`"))
+        self.assertEqual(len(found), 1)
+        self.assertIn("flat", found[0][2])
+
+
+if __name__ == "__main__":
+    unittest.main()

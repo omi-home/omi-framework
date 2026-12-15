@@ -1,0 +1,47 @@
+"""Finding lines, the "Previous findings" section of a re-review, and run file names."""
+import unittest
+
+import helpers  # noqa: F401
+from omi_squad.pipeline.domain.findings import FINDING, _numbered, _slug, has_findings
+
+
+class FindingLine(unittest.TestCase):
+    def test_formats_reviewers_write(self):
+        # Catches: `L9-L22`, emoji or bulleted findings not stopping the run, so they merge unseen (first real run).
+        for line in ("a.go:L1: risk: x", "internal/o.go:L9-L22: nit: x", "- `a.go:L3-4: \U0001F535 nit: x`"):
+            self.assertTrue(FINDING.search("prose\n" + line), line)
+        self.assertIsNone(FINDING.search("No findings.\nVerdict: Ship."))
+
+
+class HasFindings(unittest.TestCase):
+    def test_no_findings(self):
+        self.assertFalse(has_findings("No findings.\n"))
+
+    def test_a_restated_previous_finding_is_ignored(self):
+        # Catches: a re-review that marks an old finding fixed counted as a new finding.
+        old = "a.go:L3: bug: x\n"
+        text = "No new findings.\n\n## Previous findings\n\na.go:L3: bug: x (fixed)\n"
+        self.assertFalse(has_findings(text, old))
+
+    def test_a_new_finding_inside_the_previous_section_counts(self):
+        # Catches: any line in the "Previous findings" section skipped, so a new finding there merges unseen.
+        text = "## Previous findings\n\nb.go:L9: risk: new\n"
+        self.assertTrue(has_findings(text, "a.go:L3: bug: x\n"))
+
+    def test_the_section_ends_at_the_next_heading(self):
+        text = "## Previous findings\n\na.go:L3: bug: x\n\n## Other\n\na.go:L3: bug: x\n"
+        self.assertTrue(has_findings(text, "a.go:L3: bug: x\n"))
+
+
+class RunFileNames(unittest.TestCase):
+    def test_numbered_takes_the_first_free_number(self):
+        self.assertEqual(_numbered(set(), "gate-fail"), "gate-fail-1.md")
+        self.assertEqual(_numbered({"gate-fail-1.md", "gate-fail-2.md", "conflict-1.md"}, "gate-fail"),
+                         "gate-fail-3.md")
+
+    def test_slug(self):
+        self.assertEqual((_slug("sandbox/api"), _slug("")), ("sandbox--api", "root"))
+
+
+if __name__ == "__main__":
+    unittest.main()

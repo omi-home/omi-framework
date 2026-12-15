@@ -10,11 +10,12 @@ from .store import BoardError, update_row
 KINDS = ("epic", "feature", "nfr", "change", "task", "bug", "chore")
 KIND_TAG = {"epic": "Epic", "feature": "FR", "nfr": "NFR", "change": "CR", "task": "Task", "bug": "Bug", "chore": "Chore"}
 EPIC_CHILD_KINDS = ("feature", "nfr", "change")
-STATUSES = ("todo", "in_progress", "in_review", "done", "blocked")
+STATUSES = ("todo", "in_progress", "in_review", "done", "blocked", "cancelled")
 STAGES = ("ready", "running", "gate", "review", "merging", "done", "fixing", "waiting")
 PRIORITIES = ("p0", "p1", "p2", "p3")
 RISKS = ("low", "medium", "high")
 LEVELS = ("low", "medium", "high")
+FILE_ACTIONS = ("create", "modify", "test")
 STAGE_STATUS = {"ready": "todo", "running": "in_progress", "fixing": "in_progress", "gate": "in_review",
                 "review": "in_review", "merging": "in_review", "done": "done"}
 # `waiting` is not in STAGE_STATUS: moving there keeps the item's status.
@@ -131,13 +132,59 @@ def add_item(conn, prefix: str, kind: str, title: str, *, body="", priority="p2"
     return key
 
 
-def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
-    """Change fields by CLI name; log each real change; a stage change also sets the derived status."""
+def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) -> list[str]:
+    """Change fields by CLI name; log each real change; a stage change also sets the derived status.
+
+    `reason` is required with status `cancelled` (and refused with any other change): it goes into the
+    item's history as a `cancelled` event. Cancelling clears the stage and is refused while an item in
+    an open status depends on this one, while the squad works on it (a blocked item has stopped), or
+    while it is merging; a `queued` merge-queue row is removed in the same transaction so no drainer
+    can later merge a cancelled task. A `done` set by hand (without a `stage`) is refused the same way
+    while the squad works on it or it is merging, and a `queued` row is removed the same way; the
+    squad's own stage path to `done` after a merge is not guarded."""
     item = get_item(conn, key)
+    # A stage change (the squad's merge path) derives status `done`; a hand-set `done` is a status-only
+    # change. Capture it before the derivation below adds `status` to a stage-only change.
+    hand_done = fields.get("status") == "done" and fields.get("stage") is None
     if fields.get("stage") is not None and "status" not in fields:
         check_value("stage", fields["stage"], STAGES)
         if fields["stage"] in STAGE_STATUS:
             fields["status"] = STAGE_STATUS[fields["stage"]]
+    if fields.get("status") == "done" and "stage" not in fields and item["stage"] is not None:
+        fields["stage"] = "done"
+    if hand_done and item["status"] != "done":
+        # Hand-closing while the squad works would free its locks and queue row under a live pipeline.
+        # A blocked item has stopped (as with `cancelled`), so the guard skips it.
+        if item["stage"] in ("running", "fixing", "gate", "review", "merging") and item["status"] != "blocked":
+            raise BoardError(f"{key}: cannot set done while the squad works on it (stage {item['stage']}); "
+                             "wait for it to stop")
+        queued = conn.execute("SELECT state FROM merge_queue WHERE item_id=?", (item["id"],)).fetchone()
+        if queued is not None and queued[0] == "merging":
+            raise BoardError(f"{key}: cannot set done while it is merging")
+    cancelling = fields.get("status") == "cancelled"
+    if reason is not None and not cancelling:
+        raise BoardError("a cancel reason needs --status cancelled")
+    if cancelling:
+        if not reason or not str(reason).strip():
+            raise BoardError(f"{key}: cancelled needs a reason (--reason <text>)")
+        # A blocked item has stopped (max_attempts/no report keep its stage), though its stage is active:
+        # it is the main reason to cancel, so the squad-at-work guard skips it.
+        if item["stage"] in ("running", "fixing", "gate", "review", "merging") and item["status"] != "blocked":
+            raise BoardError(f"{key}: cannot cancel while the squad works on it (stage {item['stage']}); "
+                             "wait for it to stop")
+        queued = conn.execute("SELECT state FROM merge_queue WHERE item_id=?", (item["id"],)).fetchone()
+        if queued is not None and queued[0] == "merging":
+            raise BoardError(f"{key}: cannot cancel while it is merging")
+        dependents = [r[0] for r in conn.execute(
+            "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.item_id"
+            " WHERE d.depends_on_item_id=? AND i.status NOT IN ('done','cancelled') ORDER BY i.number",
+            (item["id"],))]
+        if dependents:
+            raise BoardError(f"{key}: cannot cancel, {', '.join(dependents)} depend on it; "
+                             "remove the dependency in the plan first")
+        if "stage" not in fields:
+            fields["stage"] = None
+    cancelled_reason = str(reason).strip() if cancelling else None
     changes, shown = {}, []
     for name, value in fields.items():
         if name not in _FIELDS:
@@ -165,7 +212,47 @@ def set_fields(conn, key: str, actor: str, **fields) -> list[str]:
         log_event(conn, item["id"], actor, name, old_shown, new_shown)
     if changes:
         update_row(conn, "items", item["id"], **changes)
+    if changes.get("status") == "cancelled":
+        log_event(conn, item["id"], actor, "cancelled", None, cancelled_reason)
+        shown.append("cancelled")
+        # A queued row left behind would let a later drain_queue merge a cancelled task into develop;
+        # a merging row was refused above, so only `queued` can remain here. Removed in this transaction.
+        if conn.execute("DELETE FROM merge_queue WHERE item_id=? AND state='queued'", (item["id"],)).rowcount:
+            log_event(conn, item["id"], actor, "queue", "queued", None)
+            shown.append("queue")
+    if hand_done and changes.get("status") == "done":
+        # Same as a cancel above: only `queued` can remain (a merging row was refused), and a later
+        # drain must never merge a task already closed by hand.
+        if conn.execute("DELETE FROM merge_queue WHERE item_id=? AND state='queued'", (item["id"],)).rowcount:
+            log_event(conn, item["id"], actor, "queue", "queued", None)
+            shown.append("queue")
+    if changes.get("stage") == "done" or changes.get("status") in ("done", "cancelled"):
+        from .coordination import unlock
+
+        unlock(conn, key, actor)
     return shown
+
+
+def set_files(conn, key: str, files: list[tuple[str, str]], actor: str) -> bool:
+    """Replace the item's Files with `files` (action, path), dropping repeated paths (first kept);
+    True when they changed, logging one `files` event. Body of plan_import._sync_files."""
+    wanted, seen = [], set()
+    for action, path in files:
+        check_value("file action", action, FILE_ACTIONS)
+        if path not in seen:
+            seen.add(path)
+            wanted.append((action, path))
+    item_id = get_item(conn, key)["id"]
+    current = [(r["action"], r["path"]) for r in
+               conn.execute("SELECT action, path FROM item_files WHERE item_id=? ORDER BY id", (item_id,))]
+    if current == wanted:
+        return False
+    conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
+    conn.executemany("INSERT INTO item_files(item_id, path, action) VALUES (?,?,?)",
+                     [(item_id, path, action) for action, path in wanted])
+    log_event(conn, item_id, actor, "files", ", ".join(p for _, p in current) or None,
+              ", ".join(p for _, p in wanted) or None)
+    return True
 
 
 def effective_level(level, risk) -> str:
@@ -179,7 +266,8 @@ def item_dict(conn, row, full=False) -> dict:
         "key": row["key"], "kind": row["kind"], "title": row["title"], "status": row["status"],
         "stage": row["stage"], "priority": row["priority"], "assignee": row["assignee"], "risk": row["risk"],
         "level": row["level"], "effective_level": effective_level(row["level"], row["risk"]),
-        "estimate": row["estimate"], "repo": row["repo_path"], "parent": _key_of(conn, row["parent_item_id"]),
+        "estimate": row["estimate"], "repo": row["repo_path"], "plan_task_number": row["plan_task_number"],
+        "parent": _key_of(conn, row["parent_item_id"]),
         "milestone": _milestone_name(conn, row["milestone_id"]),
         "labels": [r[0] for r in conn.execute("SELECT label FROM item_labels WHERE item_id=? ORDER BY label", (item_id,))],
         "files": [{"action": r[0], "path": r[1]} for r in

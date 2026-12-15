@@ -1,0 +1,160 @@
+"""Settings file adapter: board settings and profiles, the leftover squad section, locating sibling plugins."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from helpers import PLUGIN, make_repo, make_root
+from omi_squad.shared.adapters.board_client import BoardClient
+from omi_squad.shared.adapters import settings_file
+from omi_squad.shared.domain.errors import ConfigError, SquadError
+
+BASE = {"version": 1, "skills": {"apps": []}}
+
+
+class SettingsFile(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_defaults_from_board(self):
+        # Catches: a fresh board not giving the squad its default settings and profiles.
+        sq = settings_file.load(make_root(self.tmp, BASE))
+        self.assertEqual(sq.max_parallel, 2)
+        self.assertEqual(sq.max_attempts, 2)
+        self.assertEqual(sq.gate_slots, 2)
+        self.assertEqual(sq.base_branch, "develop")
+        self.assertEqual(sq.profiles["engineer-deep"], {"harness": "claudecode", "role": "engineer", "model": "opus",
+                                                        "effort": "high", "account": None})
+        self.assertEqual(sq.profiles["reviewer"]["role"], "reviewer")
+        self.assertEqual(len(sq.label), 10)
+
+    def test_settings_and_profiles_from_board_show(self):
+        # Catches: squad still reading its settings from omi-setting.json instead of `squad-config show`.
+        payload = {"settings": {"runner": "docker", "base_branch": "main", "max_parallel": 3, "max_attempts": 4,
+                                "quota_threshold": 90},
+                   "accounts": [], "history": [],
+                   "profiles": [{"name": "deep", "role": "engineer", "harness": "claudecode", "model": "opus",
+                                 "effort": "max", "account": "team"}]}
+        root = make_root(self.tmp, {**BASE, "skills": {"apps": [{"path": "sandbox/api"}]}})
+        with mock.patch("omi_squad.shared.adapters.board_client.BoardClient.call", return_value=payload) as call:
+            sq = settings_file.load(root)
+        call.assert_called_once_with("squad-config", "show")
+        self.assertEqual((sq.base_branch, sq.max_parallel, sq.max_attempts), ("main", 3, 4))
+        self.assertEqual(sq.gate_slots, 2)   # the board has no such key: default
+        payload["settings"]["gate_slots"] = 4
+        with mock.patch("omi_squad.shared.adapters.board_client.BoardClient.call", return_value=payload):
+            self.assertEqual(settings_file.load(root).gate_slots, 4)
+        self.assertEqual(sq.profiles, {"deep": {"harness": "claudecode", "role": "engineer", "model": "opus",
+                                                "effort": "max", "account": "team"}})
+        self.assertEqual(sq.apps, [{"path": "sandbox/api"}])
+
+    def test_board_edits_reach_the_squad(self):
+        # Catches: a value set with omi_board.py squad-config not reaching settings_file.load (real board CLI).
+        root = make_root(self.tmp, BASE)
+        board = BoardClient(root)
+        board.call("squad-config", "set", "max_parallel", "3")
+        board.call("squad-config", "profile", "add", "quick", "--role", "engineer", "--model", "haiku",
+                   "--effort", "low")
+        sq = settings_file.load(root)
+        self.assertEqual(sq.max_parallel, 3)
+        self.assertEqual(sq.profiles["quick"]["model"], "haiku")
+        self.assertIn("engineer", sq.profiles)
+
+    def test_leftover_squad_section_refused_before_board(self):
+        # Catches: a workspace not yet migrated silently running on board defaults instead of its own settings.
+        root = make_root(self.tmp, {**BASE, "squad": {"maxParallel": 3}})
+        with mock.patch("omi_squad.shared.adapters.board_client.BoardClient.call") as call, self.assertRaises(ConfigError) as ctx:
+            settings_file.load(root)
+        call.assert_not_called()
+        self.assertEqual(str(ctx.exception), ".omi/omi-setting.json still has a squad section: "
+                                             "run omi_board.py squad-config import-setting")
+
+    def test_root_is_absolute(self):
+        # Catches: `--root .` leaving a relative hub path that `git -C <repo>` reads against the repo (first real run).
+        root = make_root(self.tmp, BASE)
+        old = os.getcwd()
+        os.chdir(root)
+        try:
+            sq = settings_file.load(Path("."))
+        finally:
+            os.chdir(old)
+        self.assertTrue(sq.root.is_absolute())
+        self.assertEqual(sq.root, root.resolve())
+
+    def test_bad_values_refused_by_board_one_line(self):
+        # Catches: a bad setting reaching the squad, or a refusal that is a traceback or does not name the key.
+        root = make_root(self.tmp, BASE)
+        for args in (("set", "max_parallel", "0"), ("set", "runner", "host"),
+                     ("profile", "add", "x", "--role", "tester", "--model", "m", "--effort", "low"),
+                     ("profile", "add", "x", "--role", "engineer", "--model", "sonnet", "--effort", "ultra")):
+            with self.subTest(args=args), self.assertRaises(SquadError) as ctx:
+                BoardClient(root).call("squad-config", *args)
+            self.assertNotIn("\n", str(ctx.exception))
+        self.assertEqual(settings_file.load(root).max_parallel, 2)
+
+    def test_unreadable_setting(self):
+        root = make_root(self.tmp, "{not json")
+        with self.assertRaises(ConfigError) as ctx:
+            settings_file.load(root)
+        self.assertIn("omi-setting.json", str(ctx.exception))
+
+    def test_repo_of(self):
+        root = make_root(self.tmp, BASE)
+        make_repo(root / "sandbox" / "api")
+        (root / "sandbox" / "api" / "cmd").mkdir()
+        self.assertEqual(settings_file.repo_of(root, "sandbox/api"), "sandbox/api")
+        self.assertEqual(settings_file.repo_of(root, "sandbox/api/cmd"), "sandbox/api")
+        (root / "plain").mkdir()
+        with self.assertRaises(SquadError) as ctx:
+            settings_file.repo_of(root, "plain")
+        self.assertIn("plain: not inside a git repository", str(ctx.exception))
+
+    def test_locate_plugin_order(self):
+        # Catches: a checkout's squad using an installed plugin instead of the checkout's sibling
+        # (mixed versions crash on a newer board.db), picking another project's install, or ignoring the override.
+        root = make_root(self.tmp / "ws", BASE)
+        home = self.tmp / "home"
+        mine, other = self.tmp / "mine", self.tmp / "other"
+        mine.mkdir(); other.mkdir()
+        installed = home / ".claude" / "plugins" / "installed_plugins.json"
+        installed.parent.mkdir(parents=True)
+        installed.write_text(json.dumps({"version": 2, "plugins": {"omi-board@omi-framework": [
+            {"scope": "project", "projectPath": "C:\\elsewhere", "installPath": str(other)},
+            {"scope": "project", "projectPath": str(root).upper(), "installPath": str(mine)},
+        ]}}), encoding="utf-8")
+        override = self.tmp / "override"
+        override.mkdir()
+        with mock.patch.dict(os.environ, {"OMI_BOARD_DIR": ""}), \
+                mock.patch.object(settings_file, "PLUGIN_DIR", self.tmp / "nowhere" / "omi-squad"):
+            self.assertEqual(settings_file.locate_plugin("omi-board", root, "OMI_BOARD_DIR", home), mine)   # installed, no sibling
+        with mock.patch.dict(os.environ, {"OMI_BOARD_DIR": str(override)}), \
+                mock.patch.object(settings_file, "PLUGIN_DIR", self.tmp / "checkout" / "omi-squad"):
+            self.assertEqual(settings_file.locate_plugin("omi-board", root, "OMI_BOARD_DIR", home), override)
+        with mock.patch.dict(os.environ, {"OMI_BOARD_DIR": ""}):
+            self.assertEqual(settings_file.locate_plugin("omi-board", root, "OMI_BOARD_DIR", self.tmp / "nohome"),
+                             PLUGIN.parent / "omi-board")
+        # sibling present + installed here: sibling wins; without sibling: installed wins
+        sibling = self.tmp / "checkout" / "omi-board"
+        sibling.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"OMI_BOARD_DIR": ""}), \
+                mock.patch.object(settings_file, "PLUGIN_DIR", self.tmp / "checkout" / "omi-squad"):
+            self.assertEqual(settings_file.locate_plugin("omi-board", root, "OMI_BOARD_DIR", home), sibling)
+            sibling.rmdir()
+            self.assertEqual(settings_file.locate_plugin("omi-board", root, "OMI_BOARD_DIR", home), mine)
+
+    def test_locate_plugin_missing(self):
+        with mock.patch.object(settings_file, "PLUGIN_DIR", self.tmp / "nowhere" / "omi-squad"), \
+                mock.patch.dict(os.environ, {"X_DIR": ""}):
+            with self.assertRaises(ConfigError) as ctx:
+                settings_file.locate_plugin("omi-board", self.tmp, "X_DIR", self.tmp)
+        self.assertIn("omi-board", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

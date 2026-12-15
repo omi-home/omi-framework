@@ -1,5 +1,5 @@
 """Findings that do not block a merge (spec 6.16): recorded from review `quick` lines, matched to a new task by
-its own files only (at most 3, risk before nit, oldest first), then planned -> fixed, released or dismissed.
+its own files only (at most 3, only nits, oldest first), then planned -> fixed, released or dismissed.
 """
 import re
 
@@ -84,12 +84,14 @@ def list_findings(conn, *, status=None, repo=None, file=None, item=None) -> list
 
 
 def match(conn, key: str, limit: int = 3) -> list[dict]:
-    """Open risk/nit findings on the item's own files (same repo), risk first, then oldest."""
+    """Open nit findings on the item's own files (same repo), oldest first; never risk or q, and never a finding
+    whose text has an `outside Files:` marker (its fix needs a file outside the task's Files)."""
     item = get_item(conn, key)
     rows = conn.execute(
         "SELECT f.* FROM findings f JOIN item_files x ON x.item_id=? AND x.path=f.file_path"
-        " WHERE f.status='open' AND f.severity IN ('risk','nit') AND coalesce(f.repo_path,'')=?"
-        " ORDER BY f.severity='risk' DESC, f.number LIMIT ?", (item["id"], item["repo_path"] or "", limit))
+        " WHERE f.status='open' AND f.severity='nit' AND coalesce(f.repo_path,'')=?"
+        " AND f.text NOT LIKE '%outside Files:%'"
+        " ORDER BY f.number LIMIT ?", (item["id"], item["repo_path"] or "", limit))
     return [_dict(conn, r) for r in rows]
 
 

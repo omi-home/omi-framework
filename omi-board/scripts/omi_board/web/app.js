@@ -2,7 +2,7 @@
 import { render as markdown } from "./markdown.js";
 import {
   ACTIVE_STAGES, COLUMNS, agentRows, columns, containerDone, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, findingRows, flowSteps, stripChips, TASK_KINDS,
-  isWaiting, modelLabel, money, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
+  isWaiting, modelLabel, money, runCost, pipelineItems, railTab as pickRailTab, reworkSummary, stepDetail, stepTip, harnessChip, waitingLabel,
 } from "./board.js";
 import { showSettings, historyList } from "./settings.js";
 import { showQuota } from "./quota.js";
@@ -37,10 +37,9 @@ const STEP_ICON = {
 };
 // Kinds in display order with their tags (titles are stored without one). Containers group work; leaves are worked.
 const KIND_TAG = { epic: "Epic", feature: "FR", nfr: "NFR", change: "CR", task: "Task", bug: "Bug", chore: "Chore" };
-const CONTAINER = new Set(["epic", "feature", "nfr", "change"]);
-const isLeaf = (x) => !CONTAINER.has(x.kind);
-const STATUS_LABEL = { todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done", blocked: "Blocked" };
-const STATUS_VAR = { todo: "todo", in_progress: "progress", in_review: "review", done: "done", blocked: "blocked" };
+export const isLeaf = (x) => TASK_KINDS.includes(x.kind);
+const STATUS_LABEL = { todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done", blocked: "Blocked", cancelled: "Cancelled" };
+const STATUS_VAR = { todo: "todo", in_progress: "progress", in_review: "review", done: "done", blocked: "blocked", cancelled: "cancelled" };
 const STAGE_STATUS = { ready: "todo", running: "in_progress", fixing: "in_progress", gate: "in_review", review: "in_review", merging: "in_review", done: "done" };
 const STEP_COLOR = { running: "var(--st-progress)", gate: "var(--accent)", review: "var(--st-review)", merging: "var(--st-done)" };
 
@@ -82,24 +81,17 @@ function writeHash(s) {
 }
 let state = readHash();
 const railSaved = () => { try { return localStorage.getItem("omi-board.rail"); } catch { return null; } };
-let railTab = pickRailTab(railSaved()), histSeq = 0;
+let railTab = pickRailTab(railSaved());
 function setRailTab(t) {
   railTab = pickRailTab(t);
   try { localStorage.setItem("omi-board.rail", railTab); } catch {}
   render();
-  paintRailHist();
+  showQuota($("#quota")).then((data) => {
+    if (data && histShown()) $("#rail-hist").innerHTML = historyList(data.history, Date.now());
+  });
 }
-// History tab outside Settings: onBoard paints it from the quota payload; choosing the tab fetches once.
+// History tab outside Settings is painted from the quota payload.
 const histShown = () => railTab === "history" && state.view !== "settings";
-async function paintRailHist() {
-  const mine = ++histSeq;
-  try {
-    const r = await fetch("/api/settings");
-    if (!r.ok) return;
-    const d = await r.json();
-    if (mine === histSeq && histShown()) $("#rail-hist").innerHTML = historyList(d.history, Date.now());
-  } catch {}
-}
 // Filter bar state per view: kept in memory, not in the hash.
 const fstate = Object.fromEntries(Object.keys(FILTER_VIEWS).map((v) => [v, { filter: emptyFilter(v), current: null, open: null }]));
 function setState(patch) {
@@ -227,7 +219,8 @@ function renderStrip() {
     : '<span class="chip faint">idle</span>').join("");
   const q = snap.queue.map((e) => e.key);
   const t = snap.totals;
-  const pct = tasks.length ? (100 * counts.done) / tasks.length : 0;
+  const counted = tasks.filter((x) => x.status !== "cancelled");
+  const pct = counted.length ? (100 * counts.done) / counted.length : 0;
   const closed = squadClosed();
   const strip = $("#strip");
   strip.classList.toggle("closed", closed);
@@ -239,13 +232,13 @@ function renderStrip() {
   tog.setAttribute("aria-expanded", String(!closed));
   tog.title = `${closed ? "Show" : "Hide"} pipelines (\`)`;
   bodyEl.inert = closed;
-  if (first) bodyEl.hidden = closed;
+  if (first || !closed) bodyEl.hidden = closed;
   strip.querySelector(".hinfo").innerHTML = `
       <span class="ttl">Squad · ${flight.length} in flight</span>
       <span class="agents">${agents}</span>
       <span class="faint">queue ${q.length ? q.map(esc).join(", ") : "—"}</span>
       <span class="faint">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</span>
-      <span class="progress"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${tasks.length} done</span></span>`;
+      <span class="progress"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${counted.length} done</span></span>`;
   bodyEl.innerHTML = pipes || '<div class="idle">Squad is idle</div>';
   if (was && !was.id) {
     const el = [...strip.querySelectorAll("[data-tip]")].find((n) => n.dataset.tip === was.tip && n.classList.contains("k") === was.key);
@@ -323,7 +316,7 @@ function filterOptions(view) {
   return {
     milestone: (snap.milestones || []).map((m) => m.name),
     kind: kinds.map((k) => [k, KIND_TAG[k]]),
-    status: ["todo", "in_progress", "in_review", "blocked", "done"].map((s) => [s, STATUS_LABEL[s]]),
+    status: ["todo", "in_progress", "in_review", "blocked", "done", "cancelled"].map((s) => [s, STATUS_LABEL[s]]),
     priority: ["p0", "p1", "p2", "p3"], risk: ["high", "medium", "low"],
     storage: localStorage,
   };
@@ -361,7 +354,7 @@ function renderHierarchy(items) {
     <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
   const fold = (k, done) => { const v = choice.has(k) ? choice.get(k) : done(); shown.set(k, v); return v; };
   const container = (f, depth) => {
-    const under = leavesUnder(f.key, allKids), n = under.filter((c) => c.status === "done").length;
+    const under = leavesUnder(f.key, allKids).filter((c) => c.status !== "cancelled"), n = under.filter((c) => c.status === "done").length;
     const pct = under.length ? (100 * n) / under.length : 0;
     const folded = fold(f.key, () => containerDone(f, snap.items));
     let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${folded ? "collapsed" : ""}" data-key="${esc(f.key)}">
@@ -388,7 +381,7 @@ function renderHierarchy(items) {
 }
 function renderKanban(items) {
   const byKey = new Map(snap.items.map((x) => [x.key, x]));
-  const cols = columns(items.filter(isLeaf));
+  const cols = columns(items);
   const card = (c) => {
     const active = ACTIVE_STAGES.includes(c.stage), parent = byKey.get(c.parent);
     const color = { in_progress: "var(--st-progress)", in_review: "var(--st-review)" }[c.status] || "var(--accent)";
@@ -404,7 +397,7 @@ function renderKanban(items) {
         <span>${money(costOf(c))}</span></span></div></article>`;
   };
   const shownN = COLUMNS.reduce((a, c) => a + cols[c].length, 0);
-  const totalN = snap.items.filter((x) => isLeaf(x) && x.status !== "done").length;
+  const totalN = snap.items.filter((x) => isLeaf(x) && x.status !== "done" && x.status !== "cancelled").length;
   paint("kanban", `<div class="board">${COLUMNS.map((col) => `
     <section class="col ${col}" style="--c:var(--st-${STATUS_VAR[col]})">
       <header><span class="d"></span>${STATUS_LABEL[col]}<span class="count">${cols[col].length}</span></header>
@@ -489,7 +482,7 @@ async function refreshDoc() {
 function progressText(key) {
   const kids = new Map();
   for (const x of snap?.items || []) if (x.parent) kids.set(x.parent, [...(kids.get(x.parent) || []), x]);
-  const all = leavesUnder(key, kids);
+  const all = leavesUnder(key, kids).filter((c) => c.status !== "cancelled");
   return `${all.filter((c) => c.status === "done").length} / ${all.length} tasks done`;
 }
 async function openPanel(key) {
@@ -517,7 +510,7 @@ async function refreshPanel() {
     return;
   }
   if (openKey !== key) return;
-  const feat = CONTAINER.has(d.kind);
+  const feat = !isLeaf(d);
   const item = snap?.items.find((x) => x.key === key) || d;
   const kv = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   $("#panel").innerHTML = `
@@ -533,7 +526,7 @@ async function refreshPanel() {
       ${d.documents?.length ? `<section><h4>Documents</h4><ul class="files">${d.documents.map((x) => `<li><span class="ktag">${esc(x.kind)}</span> <a class="mono" href="#view=docs&doc=${encodeURIComponent(x.path)}" data-doclink>${esc(x.path)}</a> <span class="faint">${esc(x.status || "not synced")}</span></li>`).join("")}</ul></section>` : ""}
       ${d.body ? `<section><h4>Description</h4><div class="muted" style="white-space:pre-wrap">${esc(d.body)}</div></section>` : ""}
       ${feat ? "" : `${d.files?.length ? `<section><h4>Files</h4><ul class="files mono">${d.files.map((f) => `<li><span class="act">${esc(f.action)}</span>${esc(f.path)}</li>`).join("")}</ul></section>` : ""}
-      <section><h4>Agent runs</h4><ul class="runs">${(d.runs || []).map((r) => `<li><span class="chip-slot">${esc(r.slot || "—")}</span><span class="muted">${esc(modelLabel(r.model))}${r.effort ? " · " + esc(r.effort) : ""}</span><span>${esc(r.outcome || "")}</span><span>${money(r.cost_usd)}</span></li>`).join("") || '<li class="faint">No runs yet</li>'}</ul></section>
+      <section><h4>Agent runs</h4><ul class="runs">${(d.runs || []).map((r) => `<li><span class="chip-slot">${esc(r.slot || "—")}</span><span class="muted">${esc(modelLabel(r.model))}${r.effort ? " · " + esc(r.effort) : ""}</span><span>${esc(r.outcome || "")}</span><span>${runCost(r)}</span></li>`).join("") || '<li class="faint">No runs yet</li>'}</ul></section>
       ${d.findings?.length ? `<section><h4>Findings</h4><ul class="files">${d.findings.map((f) => `<li><span class="badge" style="color:var(--st-progress)">${esc(f.severity)}</span> ${esc(f.file_path || "")} — ${esc(f.summary || f.title || "")}</li>`).join("")}</ul></section>` : ""}`}
       <section><h4>History</h4><ul class="hist">${(d.history || []).slice().reverse().map((e) => `<li><span class="faint" data-ago="${esc(e.at)}">${clock(e.at)}</span><span>${esc(e.field)}: ${esc(e.old || "–")} → ${esc(e.new)} · ${esc(e.actor)}</span></li>`).join("") || '<li class="faint">—</li>'}</ul></section>
     </div>`;

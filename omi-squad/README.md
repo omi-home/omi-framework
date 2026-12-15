@@ -23,7 +23,7 @@ Squad settings (runner, base branch, max parallel, max attempts, quota threshold
 
 Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every command (exit 2) until you run `python omi-board/scripts/omi_board.py squad-config import-setting` once; it moves the section to the board and keeps `omi-setting.json.bak`.
 
-`omi_squad.py` finds omi-board and omi-skills in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` (plugin folders), the workspace's install in `~/.claude/plugins/installed_plugins.json`, then the sibling folder in this repo.
+`omi_squad.py` finds omi-board and omi-skills in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` (plugin folders), then the sibling folder in this repo (only a checkout has one), then the workspace's install in `~/.claude/plugins/installed_plugins.json`.
 
 ## Commands
 
@@ -44,6 +44,10 @@ Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every
 | `collect <KEY>` / `gate <KEY>` / `merge` / `sync [<repo>]` | recovery steps of `run`, one at a time |
 
 `run`, `fix` and `review-plan` print one line per stop: `merged`, `needs_decision`, `blocked`, `findings`, `max_attempts`, `infra`, `refused` or `sync`.
+
+## Layout
+
+`scripts/omi_squad/` holds one folder per feature, each with `domain/` (pure rules), `use_cases/`, `ports.py` and `adapters/`: `agents` (agent runs, slots, task packets), `plan` (init, next, sync), `pipeline` (gate, review, merge, the run loop), `quality` (quality control), `release` and `workspace` (setup, status). `shared/` holds what several features use: `domain/` (settings model, errors, naming, paths) and `adapters/` (board client, Docker, git, harnesses, run state). `entry/` is the outside edge: `cli/` one file per command group, `wiring.py` binding adapters into each feature's ports, and `jobs/`, the scripts copied alone into the image at `/opt/omi/jobs`. Tests mirror it under `tests/`; whole-command scenarios are in `tests/e2e/`.
 
 ## Verified
 

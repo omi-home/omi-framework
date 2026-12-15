@@ -1,14 +1,20 @@
 """omi_board.items via the CLI: keys, fields, stage-derived status, history, filters, concurrent adds."""
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import SCRIPT, make_root, run_cli, run_cli_json
+from omi_board import items
 from omi_board.items import effective_level
+from omi_board.store import BoardError, open_board, transaction
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "plan.md"
 
 
 class Items(unittest.TestCase):
@@ -60,6 +66,228 @@ class Items(unittest.TestCase):
         run_cli(self.root, "move", "OMI-1", "--stage", "running")
         self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "")[0], 1)
         self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["stage"], "running")
+
+    def test_status_done_ends_stage_and_releases_locks(self):
+        # Catches: closing by status alone leaving stage ready (still listed by `next`) and locks held.
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "move", "OMI-2", "--stage", "ready")
+        run_cli(self.root, "lock", "OMI-2")
+        self.assertEqual({l["path"] for l in run_cli_json(self.root, "locks")}, {"a.py", "b.py"})
+        self.assertEqual(run_cli(self.root, "move", "OMI-2", "--status", "done", "--actor", "main")[0], 0)
+        item = run_cli_json(self.root, "show", "OMI-2")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+        self.assertEqual(run_cli_json(self.root, "locks"), [])
+        fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-2")]
+        self.assertIn(("status", "todo", "done", "main"), fields)
+        self.assertIn(("stage", "ready", "done", "main"), fields)
+        self.assertIn(("lock", "a.py, b.py", None, "main"), fields)
+
+    def test_status_done_keeps_null_stage(self):
+        # Catches: inventing a stage on a plain item closed as done.
+        run_cli(self.root, "add", "task", "T")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "done")[0], 0)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("done", None))
+
+    def test_stage_done_releases_locks(self):
+        # Catches: the merge path (stage done) keeping the item's locks when unlock was skipped.
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "lock", "OMI-2")
+        self.assertEqual(run_cli(self.root, "move", "OMI-2", "--stage", "done", "--actor", "squad")[0], 0)
+        item = run_cli_json(self.root, "show", "OMI-2")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+        self.assertEqual(run_cli_json(self.root, "locks"), [])
+        fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-2")]
+        self.assertIn(("lock", "a.py, b.py", None, "squad"), fields)
+
+    def test_done_refused_while_squad_works_on_it(self):
+        # Catches: hand-closing a running task as done: its locks freed for `next` while _finish then
+        # cleans its containers under the live pipeline (review-plan OMI-242 finding 4).
+        run_cli(self.root, "add", "task", "T")
+        for stage in ("running", "fixing", "gate", "review", "merging"):
+            run_cli(self.root, "move", "OMI-1", "--stage", stage)
+            code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "done")
+            self.assertEqual(code, 1, stage)
+            self.assertIn(f"OMI-1: cannot set done while the squad works on it (stage {stage}); wait for it to stop", err)
+            self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+
+    def test_done_refused_while_merging_in_queue(self):
+        # Catches: hand-closing as done while a live drainer holds the queue row at merging (stage still waiting).
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        run_cli(self.root, "queue", "add", "OMI-1")
+        self.assertEqual(run_cli_json(self.root, "queue", "next")["key"], "OMI-1")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "done")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-1: cannot set done while it is merging", err)
+        self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+        self.assertEqual([(q["key"], q["state"]) for q in run_cli_json(self.root, "queue", "list")],
+                         [("OMI-1", "merging")])
+
+    def test_done_allowed_when_blocked_at_active_stage(self):
+        # Catches: closing a stopped (blocked) task as done refused as if the squad still worked on it.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "fixing")
+        run_cli(self.root, "move", "OMI-1", "--status", "blocked")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "done")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+
+    def test_done_at_waiting_removes_queued_row(self):
+        # Catches: a queued row left behind after hand-closing as done, later merged by the next drain.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        run_cli(self.root, "queue", "add", "OMI-1")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "done")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+        self.assertEqual(run_cli_json(self.root, "queue", "list"), [])
+        fields = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("queue", "queued", None), fields)
+
+    def test_stage_done_still_closes_a_merging_item(self):
+        # Catches: the hand-done guard refusing the squad's own merge path (stage merging -> done).
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "merging")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--stage", "done", "--actor", "squad")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("done", "done"))
+
+    def test_cancel_with_reason_clears_stage_and_logs_reason(self):
+        # Catches: a cancelled task keeping its stage (still queued/ready) or losing its reason.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "ready")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled",
+                               "--reason", "superseded by OMI-2", "--actor", "main")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("cancelled", None))
+        fields = [(e["field"], e["old"], e["new"], e["actor"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("status", "todo", "cancelled", "main"), fields)
+        self.assertIn(("stage", "ready", None, "main"), fields)
+        self.assertIn(("cancelled", None, "superseded by OMI-2", "main"), fields)
+
+    def test_cancel_without_reason_is_refused(self):
+        # Catches: a task cancelled with no recorded reason, via CLI or set_fields.
+        run_cli(self.root, "add", "task", "T")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled")
+        self.assertEqual(code, 1)
+        self.assertIn("cancelled", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        conn = open_board(self.root)
+        try:
+            with self.assertRaises(BoardError):
+                with transaction(conn):
+                    items.set_fields(conn, "OMI-1", "main", status="cancelled")
+        finally:
+            conn.close()
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+
+    def test_cancel_refused_while_open_task_depends_on_it(self):
+        # Catches: cancelling a task an open task still needs, stranding the dependent.
+        run_cli(self.root, "add", "task", "A")          # OMI-1
+        run_cli(self.root, "add", "task", "B")          # OMI-2
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "no longer needed")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-1: cannot cancel, OMI-2 depend on it; remove the dependency in the plan first", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        # Once the dependent is done, the cancel is allowed.
+        run_cli(self.root, "move", "OMI-2", "--status", "done")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "no longer needed")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_cancel_allowed_when_dependent_is_cancelled(self):
+        # Catches: a cancelled dependent still blocking the cancel of the task it depended on.
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        run_cli(self.root, "move", "OMI-2", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_cancel_refused_while_stage_is_active(self):
+        # Catches: cancelling a task the squad is still working on: the pipeline's next stage move would
+        # silently un-cancel it, and _finish would clean up a still-running engineer's group.
+        run_cli(self.root, "add", "task", "T")
+        for stage in ("running", "fixing", "gate", "review", "merging"):
+            run_cli(self.root, "move", "OMI-1", "--stage", stage)
+            code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+            self.assertEqual(code, 1, stage)
+            self.assertIn(f"OMI-1: cannot cancel while the squad works on it (stage {stage}); wait for it to stop", err)
+            self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+        # A waiting task is stopped where main must act, not working: cancelling it is allowed.
+        run_cli(self.root, "move", "OMI-1", "--stage", "ready")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_cancel_allowed_when_blocked_at_active_stage(self):
+        # Catches: the main reason to cancel (stuck at max attempts, status blocked at fixing/review)
+        # refused as if the squad were still working on it.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "fixing")
+        run_cli(self.root, "move", "OMI-1", "--status", "blocked")
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("blocked", "fixing"))
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(code, 0, err)
+        item = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual((item["status"], item["stage"]), ("cancelled", None))
+
+    def test_cancel_refused_while_merging_in_queue(self):
+        # Catches: cancelling a task a live drainer is merging right now.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "queue", "add", "OMI-1")
+        self.assertEqual(run_cli_json(self.root, "queue", "next")["key"], "OMI-1")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-1: cannot cancel while it is merging", err)
+        self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+        self.assertEqual([(q["key"], q["state"]) for q in run_cli_json(self.root, "queue", "list")],
+                         [("OMI-1", "merging")])
+
+    def test_cancel_removes_queued_row_and_queue_next_never_returns_it(self):
+        # Catches: a queued-but-cancelled task later popped by drain_queue and merged into develop.
+        run_cli(self.root, "add", "task", "A")          # OMI-1
+        run_cli(self.root, "add", "task", "B")          # OMI-2
+        run_cli(self.root, "queue", "add", "OMI-1")
+        run_cli(self.root, "queue", "add", "OMI-2")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([(q["key"], q["state"]) for q in run_cli_json(self.root, "queue", "list")],
+                         [("OMI-2", "queued")])
+        self.assertEqual(run_cli_json(self.root, "queue", "next")["key"], "OMI-2")
+        fields = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("queue", "queued", None), fields)
+
+    def test_cancel_already_cancelled_logs_no_second_event(self):
+        # Catches: re-cancelling a cancelled item logging a second `cancelled` event and reporting a change.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped again")
+        self.assertEqual(code, 0, err)
+        self.assertIn("no change", out)
+        fields = [e["field"] for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertEqual(fields.count("cancelled"), 1)
+
+    def test_cancel_releases_locks(self):
+        # Catches: a cancelled task keeping its file locks.
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "move", "OMI-4", "--stage", "ready")
+        run_cli(self.root, "lock", "OMI-4")
+        self.assertEqual({l["path"] for l in run_cli_json(self.root, "locks")}, {"c.py"})
+        self.assertEqual(run_cli(self.root, "move", "OMI-4", "--status", "cancelled", "--reason", "dropped")[0], 0)
+        self.assertEqual(run_cli_json(self.root, "locks"), [])
 
     def test_busy_database_exit_3_one_line(self):
         # Catches (review 3): a lock held past busy_timeout printing a traceback with exit 1, like a user error.
@@ -208,6 +436,83 @@ class Items(unittest.TestCase):
         run_cli(self.root, "edit", "OMI-1", "--level", "high")
         self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["level"], "high")
         self.assertEqual(run_cli(self.root, "edit", "OMI-1", "--level", "huge")[0], 1)
+
+    def test_set_files_replaces_and_logs(self):
+        # Catches: Files replaced without a `files` event, or a second set keeping the first rows.
+        run_cli(self.root, "add", "task", "T")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                self.assertTrue(items.set_files(conn, "OMI-1",
+                                                  [("create", "a.py"), ("modify", "b.py")], "main"))
+            with transaction(conn):
+                self.assertTrue(items.set_files(conn, "OMI-1", [("modify", "b.py")], "main"))
+            with transaction(conn):
+                self.assertFalse(items.set_files(conn, "OMI-1", [("modify", "b.py")], "main"))
+        finally:
+            conn.close()
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"], [{"action": "modify", "path": "b.py"}])
+        events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")
+                  if e["field"] == "files"]
+        self.assertEqual(events, [("files", None, "a.py, b.py"), ("files", "a.py, b.py", "b.py")])
+
+    def test_set_files_drops_repeated_paths(self):
+        # Catches: a repeated path hitting UNIQUE(item_id, path) instead of keeping the first.
+        run_cli(self.root, "add", "task", "T")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                changed = items.set_files(conn, "OMI-1",
+                                          [("modify", "a.py"), ("test", "a.py"), ("create", "b.py")], "main")
+        finally:
+            conn.close()
+        self.assertTrue(changed)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"],
+                         [{"action": "modify", "path": "a.py"}, {"action": "create", "path": "b.py"}])
+
+    def test_set_files_rejects_bad_action(self):
+        # Catches: an unknown file action reaching the CHECK instead of a clean BoardError.
+        run_cli(self.root, "add", "task", "T")
+        conn = open_board(self.root)
+        try:
+            with self.assertRaises(BoardError):
+                with transaction(conn):
+                    items.set_files(conn, "OMI-1", [("delete", "a.py")], "main")
+        finally:
+            conn.close()
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"], [])
+
+    def test_edit_file_repeatable_replaces_and_dedupes(self):
+        # Catches: `--file` appending instead of replacing, duplicates kept, or `--file none` not clearing.
+        run_cli(self.root, "add", "task", "T")
+        code, _, err = run_cli(self.root, "edit", "OMI-1", "--file", "modify:a.py", "--file", "modify:a.py")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"],
+                         [{"action": "modify", "path": "a.py"}])
+        run_cli(self.root, "edit", "OMI-1", "--file", "create:c.py", "--file", "test:t.py")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"],
+                         [{"action": "create", "path": "c.py"}, {"action": "test", "path": "t.py"}])
+        code, _, err = run_cli(self.root, "edit", "OMI-1", "--file", "none")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"], [])
+        events = [e["field"] for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertEqual(events.count("files"), 3)
+
+    def test_edit_file_bad_exits_2(self):
+        # Catches: a malformed --file silently accepted or crashing with a traceback.
+        # Ruling: exit 2 per plan Task 10 Step 1 (argparse usage error), not the board's usual 1 — see report.
+        run_cli(self.root, "add", "task", "T")
+        for bad in ("bad", "delete:a.py", "modify:", ":a.py", "none:a.py"):
+            code, _, err = run_cli(self.root, "edit", "OMI-1", "--file", bad)
+            self.assertEqual(code, 2, (bad, err))
+            self.assertIn("--file", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["files"], [])
+
+    def test_finding_file_without_value_exits_1(self):
+        # Catches: cli.py _Parser.error matching any message containing --file (so `finding add
+        # --file` with no value, or an unrecognized --file, exits 2/ConfigError instead of 1).
+        self.assertEqual(run_cli(self.root, "finding", "add", "--file")[0], 1)
+        self.assertEqual(run_cli(self.root, "add", "task", "T", "--file", "x")[0], 1)
 
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".

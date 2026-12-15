@@ -62,7 +62,11 @@ tested and fixed later. This is a report the user asked for, so give it in full.
    writes) with no test that fails when it breaks. One good test, not coverage.
 5. **Speed:** big slowdowns are problems. Small wins (work repeated in a hot
    loop) are suggestions; some software counts every millisecond.
-6. **Lean:** code that should not exist or should be smaller.
+6. **Architecture:** files with several responsibilities (one reason to change per
+   file is the rule). List each such file and propose the split as plan tasks: the
+   layer each new file belongs to (`domain/`, `use_cases/`, `ports.py`, `adapters/`,
+   `shared/`, `entry/`), its mirrored test, and the behaviour that must not change.
+7. **Lean:** code that should not exist or should be smaller.
    - delete: dead code, unused options, flags and config, speculative features
    - reuse: two helpers doing the same thing (keep one, name the path)
    - stdlib / native: the standard library or platform already does it;

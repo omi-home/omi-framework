@@ -30,11 +30,13 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   lines: `**Type:** nfr` or `change` (the plan's item kind), `**Epic:** OMI-3` (its epic) and
   `**Milestone:** v0.2.0` (on the plan's item and every task; create it first with `milestone add`).
   Fix every `warning:` line import-plan prints (add the test to Files, or `- Unaffected: \`path\` (reason)`), then run it again.
-- **After the user approves a spec, plan or design:** `<omi-board> doc approve <path>` (e.g.
-  `docs/specs/<spec>.md`, or the design folder `docs/design/<feature>`). It snapshots the file and
-  records the approval on the board; memory no longer records approvals. `<omi-board> doc list`
-  shows `CHANGED yes` for a document edited since approval, `<omi-board> doc diff <path>` what
-  changed; `doc sync` snapshots without approving, `doc supersede <old> --by <new>` retires one.
+- **After the user approves a spec, plan or design:** `<omi-board> doc approve docs/plans/<plan>.md --repo <repo>` (a spec or
+  design: `<omi-board> doc approve <path>`, e.g. `docs/specs/<spec>.md`, or the design folder
+  `docs/design/<feature>`). A plan refuses on a missing test: a test that uses a module a task modifies
+  but is not in its Files (and not `- Unaffected:`) stops the approval with `files-check`'s lines.
+  It snapshots the file and records the approval on the board; memory no longer records approvals.
+  `<omi-board> doc list` shows `CHANGED yes` for a document edited since approval, `<omi-board> doc diff
+  <path>` what changed; `doc sync` snapshots without approving, `doc supersede <old> --by <new>` retires one.
 - **The user wants to watch the board:** tell them to run `<omi-board> web` in their own terminal
   (read-only live page in the browser; it serves until Ctrl+C).
 - **What is going on:** `<omi-board> list` (filters `--status`, `--stage`, `--kind`, `--assignee`,
@@ -69,8 +71,7 @@ the web Settings tab) lists them; secrets are never shown.
 
 ## Findings to fix later
 
-A finding is a review comment the user or main decided **not** to fix before merging (usually a
-`nit`, sometimes a small `risk`). A finding that must be fixed now goes back to the task instead.
+A finding is a review comment the user or main decided **not** to fix before merging. A finding that must be fixed now goes back to the task instead.
 
 1. Copy the deferred `quick` review lines, unchanged, into a file, e.g.
    `api/orders/handler.go:L42: 🔵 nit: name too short. Rename to orderCount.`
@@ -81,8 +82,9 @@ A finding is a review comment the user or main decided **not** to fix before mer
    and put the finding keys in its body.
 
 The squad picks findings for a new task by itself (`finding match`, at most 3, only on the task's
-own files). By hand: `<omi-board> finding dismiss F-7 --reason "<why>"` when the user decides a
-finding will not be fixed.
+own files, only `nit`). A `risk` finding is fixed through a plan task, or gathered into a cleanup
+task by main. A finding with an `outside Files: <path>` marker keeps it and is never attached by
+itself: fix it through a plan task that lists that path. By hand: `<omi-board> finding dismiss F-7 --reason "<why>"`.
 
 ## Backups
 

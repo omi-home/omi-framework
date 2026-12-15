@@ -1,0 +1,183 @@
+"""Task packet building (agents/use_cases/build_packet): sections in order, context copies, design gate, findings."""
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+from pathlib import Path, PurePosixPath
+
+from helpers import PLUGIN, make_root
+from fake_ports import FakeBoard, FakeFiles, FakeTemplates, fake_ports
+from omi_squad.agents.use_cases import build_packet
+from omi_squad.agents.use_cases.build_packet import _copy_context
+from omi_squad.shared.domain.squad import Squad
+from omi_squad.entry import wiring
+from omi_squad.shared.adapters.board_client import BoardClient
+from omi_squad.shared.adapters import settings_file
+from omi_squad.shared.domain.errors import SquadError
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
+HEADINGS = ["# OMI-2: Orders list", "## Task", "## Global Constraints", "## Also fix", "## Context", "## Report"]
+
+
+class Packet(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self._tmp.name) / "ws")
+        (self.root / "docs" / "plans").mkdir(parents=True)
+        (self.root / "docs" / "specs").mkdir(parents=True)
+        shutil.copy(FIXTURES / "plan-design.md", self.root / "docs" / "plans" / "shop.md")
+        (self.root / "docs" / "specs" / "shop.md").write_text("# Shop spec\n", encoding="utf-8")
+        shutil.copytree(FIXTURES / "design", self.root / "docs" / "design")
+        self.board = BoardClient(self.root, SCRIPT)
+        self.board.call("import-plan", "docs/plans/shop.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def runs(self, key):
+        return self.root / ".omi" / "squad" / "runs" / key
+
+    def add_finding(self, file, severity="nit", text="tidy"):
+        return self.board.finding("add", "--repo", "sandbox/api", "--file", file, "--line", "3",
+                                  "--severity", severity, "--text", text)["keys"][0]
+
+    def test_packet_sections_in_order(self):
+        # Catches: the engineer missing the constraints, the branch, or where to write the report.
+        self.add_finding("web/orders.go")
+        path = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")
+        self.assertEqual(path, self.runs("OMI-2") / "task.md")
+        text = path.read_text(encoding="utf-8")
+        positions = [text.index(h + "\n") for h in HEADINGS]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("Branch: task/OMI-2 (already checked out in /ws/sandbox/api)", text)
+        self.assertIn(self.board.show("OMI-2")["body"], text)
+        self.assertIn("- Go 1.25; no new dependency.", text)
+        self.assertIn("/runs/OMI-2/report.md", text)
+        self.assertIn("Status: DONE | BLOCKED | NEEDS_DECISION", text)
+        self.assertIn("/runs/OMI-2/context/spec/shop.md", text)
+        self.assertTrue((self.runs("OMI-2") / "context" / "plan" / "shop.md").exists())
+        self.assertTrue((self.runs("OMI-2") / "context" / "spec" / "shop.md").exists())
+
+    def test_no_findings_no_also_fix(self):
+        text = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        self.assertNotIn("## Also fix", text)
+
+    def test_design_not_approved_refused(self):
+        item = self.board.show("OMI-3")
+        with self.assertRaises(SquadError) as ctx:
+            build_packet.check_design(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), item)
+        self.assertEqual(str(ctx.exception),
+                         "OMI-3: design not approved: omi_board.py doc approve docs/design/users")
+
+    def test_build_does_not_repeat_the_design_check(self):
+        # Catches: doc sync + doc show run twice per dispatch (dispatch already checks).
+        with mock.patch.object(build_packet, "check_design") as check:
+            build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-3", "task/OMI-3")
+        check.assert_not_called()
+
+    def test_design_approved_on_the_board(self):
+        self.board.call("doc", "approve", "docs/design/users")
+        build_packet.check_design(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), self.board.show("OMI-3"))
+        build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-3", "task/OMI-3")
+        self.assertTrue((self.runs("OMI-3") / "context" / "design" / "users" / "list.html").exists())
+
+    def test_design_changed_since_approval_refused(self):
+        self.board.call("doc", "approve", "docs/design/users")
+        (self.root / "docs" / "design" / "users" / "list.html").write_text("<p>new</p>\n", encoding="utf-8")
+        with self.assertRaises(SquadError) as ctx:
+            build_packet.check_design(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), self.board.show("OMI-3"))
+        self.assertEqual(str(ctx.exception), "OMI-3: design changed since approval: omi_board.py doc diff "
+                                             "docs/design/users, then doc approve docs/design/users")
+
+    def test_design_copied_when_approved(self):
+        # orders holds a legacy 'approved' file: the board's first sync takes it as approved.
+        build_packet.check_design(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), self.board.show("OMI-2"))
+        build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")
+        design = self.runs("OMI-2") / "context" / "design"
+        self.assertTrue((design / "design-system.md").exists())
+        self.assertTrue((design / "orders" / "list.html").exists())
+        self.assertTrue((design / "orders" / "notes.md").exists())
+        self.assertFalse((design / "orders" / "approved").exists())
+        self.assertEqual(self.board.doc("docs/design/orders")["approved_by"], "legacy")
+        self.assertFalse((design / "users").exists())
+
+    def test_also_fix_and_planned(self):
+        # Catches: findings on other files pulled in (scope creep), a risk riding along, or not marked planned.
+        f1 = self.add_finding("web/orders.go")
+        risk = self.add_finding("web/routes.go", "risk", "unchecked error")
+        other = self.add_finding("web/users.go")
+        text = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
+        self.assertNotIn(risk, text)
+        self.assertNotIn(other, text)
+        self.assertIn('Ruling: skip F-n <reason>', text)
+        self.assertEqual(self.board.finding("show", f1)["status"], "planned")
+        self.assertEqual(self.board.finding("show", risk)["status"], "open")
+        self.assertEqual(self.board.finding("show", other)["status"], "open")
+
+    def test_rebuild_keeps_findings(self):
+        f1 = self.add_finding("web/orders.go")
+        build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")
+        text = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
+        self.assertEqual(self.board.finding("show", f1)["fixed_by"], "OMI-2")
+
+
+class CopyContextSelection(unittest.TestCase):
+    """Packet selection with in-memory files: spec/plan links, design folders, design-system file."""
+
+    def setUp(self):
+        self.sq = Squad(root=PurePosixPath("ws"), base_branch="develop", max_parallel=1, max_attempts=3,
+                        gate_slots=1, profiles={}, apps=[], label="x")
+
+    def test_copy_context_selects_linked_files_and_design(self):
+
+        files = FakeFiles({
+            "ws/docs/specs/shop.md",
+            "ws/docs/plans/shop.md",
+            "ws/docs/design/orders/list.html",
+            "ws/docs/design/orders/approved",
+            "ws/docs/design/design-system.md",
+        })
+        ports = fake_ports(files=files)
+        item = {"key": "OMI-2", "links": [
+            {"kind": "spec", "target": "docs/specs/shop.md"},
+            {"kind": "plan", "target": "docs/plans/shop.md"},
+            {"kind": "design", "target": "docs/design/orders/list.html"},
+        ]}
+        copied = _copy_context(ports, self.sq, [item], "OMI-2")
+        dests = [str(p) for p in copied]
+        self.assertIn("ws/.omi/squad/runs/OMI-2/context/spec/shop.md", dests)
+        self.assertIn("ws/.omi/squad/runs/OMI-2/context/plan/shop.md", dests)
+        self.assertIn("ws/.omi/squad/runs/OMI-2/context/design/orders/list.html", dests)
+        self.assertNotIn("ws/.omi/squad/runs/OMI-2/context/design/orders/approved", dests)
+        self.assertIn("ws/.omi/squad/runs/OMI-2/context/design/design-system.md", dests)
+        self.assertEqual(files.trees, [("ws/docs/design/orders", "ws/.omi/squad/runs/OMI-2/context/design/orders")])
+        self.assertEqual(files.removed, [])
+
+    def test_copy_context_clears_an_earlier_context(self):
+        # Catches: a rebuilt packet keeping files of a link the item no longer has.
+        files = FakeFiles({"ws/.omi/squad/runs/OMI-2/context/spec/old.md"})
+        _copy_context(fake_ports(files=files), self.sq, [{"key": "OMI-2", "links": []}], "OMI-2")
+        self.assertEqual(files.removed, ["ws/.omi/squad/runs/OMI-2/context"])
+
+    def test_build_writes_the_packet_through_the_ports(self):
+        # Catches: the plan's constraints or the report template read past the ports, or task.md not written.
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "body": "build it",
+                                "parent": None, "effective_level": "medium", "files": [],
+                                "links": [{"kind": "plan", "target": "docs/plans/shop.md"}]})
+        files = FakeFiles({"ws/docs/plans/shop.md"},
+                          workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n"})
+        ports = fake_ports(board=board, files=files, templates=FakeTemplates({("", "report.md"): "Write `{report}`."}))
+        path = build_packet.build(ports, self.sq, "OMI-2", "task/OMI-2")
+        self.assertEqual(path, PurePosixPath("ws/.omi/squad/runs/OMI-2/task.md"))
+        self.assertEqual(files.read("OMI-2", "task.md"), "\n".join([
+            "# OMI-2: Orders list", "", "Branch: task/OMI-2 (already checked out in /ws/sandbox/api)", "",
+            "## Task", "", "build it", "", "## Global Constraints", "", "- Go 1.25", "",
+            "## Context", "", "- /runs/OMI-2/context/plan/shop.md", "",
+            "## Report", "", "Write `/runs/OMI-2/report.md`.", ""]))
+
+
+if __name__ == "__main__":
+    unittest.main()

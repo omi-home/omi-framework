@@ -50,22 +50,28 @@ export function pinState(profile, accounts) {
   return accounts.some((a) => a.name === profile.account && !a.enabled) ? "off" : "ok";
 }
 const LEVELS = [["high", "High", "var(--st-review)"], ["medium", "Medium", "var(--accent)"], ["low", "Low", "var(--st-done)"]];
-const ROLES = ["engineer", "reviewer"];
+const ROLES = ["engineer", "reviewer", "quality-control-engineer"];
 // Groups in the order high, medium, low (always all three); inside, engineers then reviewers by position.
 // `missing` lists the roles the level needs and lacks: low risk tasks are not reviewed, so low needs no reviewer.
 export function groupProfiles(profiles, accounts = []) {
   return LEVELS.map(([level]) => {
     const ps = profiles.filter((p) => p.level === level)
       .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.position - b.position);
-    const needed = level === "low" ? ["engineer"] : ROLES;
+    const needed = level === "low" ? ["engineer"] : level === "high" ? ROLES : ROLES.slice(0, 2);
     return { level, profiles: ps, missing: needed.filter((r) => !ps.some((p) => p.role === r && !isOff(p, accounts))) };
   });
 }
 // The warning under a level's heading, "" when every role the level needs is there.
 export function groupWarning({ level, missing }) {
   if (!missing.length) return "";
-  const why = missing.includes("engineer") ? `plans with ${level} tasks will not start` : `${level}-risk tasks cannot be reviewed`;
-  return `no ${missing.join(" or ")}: ${why}`;
+  const roles = missing.filter((r) => r !== "quality-control-engineer");
+  const warnings = [];
+  if (roles.length) {
+    const why = roles.includes("engineer") ? `plans with ${level} tasks will not start` : `${level}-risk tasks cannot be reviewed`;
+    warnings.push(`no ${roles.join(" or ")}: ${why}`);
+  }
+  if (missing.includes("quality-control-engineer")) warnings.push("no quality-control-engineer: releases cannot be accepted");
+  return warnings.join("; ");
 }
 // Three columns low, medium, high: `on` by position, `off` holds profiles turned off or pinned to a disabled account.
 const isOff = (p, accounts) => p.enabled === false || pinState(p, accounts) === "off";
@@ -229,7 +235,10 @@ export const refreshSeg = (v) => {
 // Mirrors squad_config.PICK_MODES: how the squad orders subscriptions and accounts for a run.
 export const PICK_MODES = [["priority", "Priority", "first by order"], ["least_used", "Least used", "lowest quota use"], ["round_robin", "Round robin", "take turns"]];
 
-const TABS = [["prov", "Providers"], ["acc", "Accounts"], ["har", "Harnesses"], ["prof", "Profiles"], ["squad", "Squad"]];
+export const TABS = [["prov", "Providers"], ["acc", "Accounts"], ["har", "Harnesses"], ["prof", "Profiles"], ["squad", "Squad"]];
+// Tab panel ids and the dialog ids: keep them disjoint, or `$("#p-acc")` returns the
+// Accounts panel and fillPins fills that instead of the Account select.
+export const TAB_PANEL_ID = (id) => `panel-${id}`;
 let data = null, csrf = "", host = null, flashName = null, editing = null, editingProf = null, kind = "subscription";
 let tab = "acc", pendingDel = null, wiz = null;
 let mlist = [], mfast = null;
@@ -410,8 +419,8 @@ function draw() {
   const panels = { prov: providersPanel(), acc: accountsPanel(now), har: harnessesPanel(), squad: squadPanel(data.settings),
     prof: `<section class="box"><header><div><h2>Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span></div></header>${profilesBoard(data)}</section>` };
   host.innerHTML = `<div class="set-wrap"><div class="col">
-    <div class="tabs" role="tablist" aria-label="Settings sections">${TABS.map(([id, l]) => `<button role="tab" id="t-${id}" aria-controls="p-${id}" aria-selected="${id === tab}" tabindex="${id === tab ? 0 : -1}" data-tab="${id}">${l}${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]] != null ? ` <span class="n">${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]]}</span>` : ""}</button>`).join("")}</div>
-    ${TABS.map(([id]) => `<section role="tabpanel" id="p-${id}" aria-labelledby="t-${id}" ${id === tab ? "" : "hidden"}>${panels[id]}</section>`).join("")}
+    <div class="tabs" role="tablist" aria-label="Settings sections">${TABS.map(([id, l]) => `<button role="tab" id="t-${id}" aria-controls="${TAB_PANEL_ID(id)}" aria-selected="${id === tab}" tabindex="${id === tab ? 0 : -1}" data-tab="${id}">${l}${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]] != null ? ` <span class="n">${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]]}</span>` : ""}</button>`).join("")}</div>
+    ${TABS.map(([id]) => `<section role="tabpanel" id="${TAB_PANEL_ID(id)}" aria-labelledby="t-${id}" ${id === tab ? "" : "hidden"}>${panels[id]}</section>`).join("")}
     <section class="box set-hist-narrow"><header><h2>History</h2><span class="sub">last 20</span></header>${historyList(data.history, now)}</section>
   </div></div>`;
   paintHistory();
@@ -423,7 +432,7 @@ function selectTab(id, focus) {
 }
 
 // ---------- dialogs ----------
-const DIALOGS = `
+export const DIALOGS = `
 <dialog id="dlg-acc" aria-labelledby="dlg-acc-t"><form method="dialog" id="f-acc"><header><h3 id="dlg-acc-t">Edit account</h3></header><div class="body">
   <div class="field full"><label for="a-name">Name</label><input id="a-name" autocomplete="off"></div>
   <div class="field api-only"><label for="a-proto">API protocol</label><select id="a-proto">${Object.entries(PROTOCOLS).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
@@ -439,7 +448,7 @@ const DIALOGS = `
   <footer><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="a-save">Save</button></footer></form></dialog>
 <dialog id="dlg-prof" aria-labelledby="dlg-prof-t"><form method="dialog" id="f-prof"><header><h3 id="dlg-prof-t">Add profile</h3></header><div class="body">
   <div class="field"><label for="p-name">Name</label><input id="p-name" autocomplete="off"></div>
-  <div class="field"><label for="p-role">Role</label><select id="p-role"><option>engineer</option><option>reviewer</option></select></div>
+  <div class="field"><label for="p-role">Role</label><select id="p-role"><option>engineer</option><option>reviewer</option><option>quality-control-engineer</option></select></div>
   <div class="field"><label for="p-h">Harness</label><select id="p-h"></select></div>
   <div class="field"><label for="p-lv">Level</label><select id="p-lv"><option>low</option><option selected>medium</option><option>high</option></select><span class="hint">tasks of this level may run on it</span></div>
   <div class="field"><label for="p-eff">Effort</label><select id="p-eff">${["low", "medium", "high", "xhigh", "max"].map((e) => `<option>${e}</option>`).join("")}</select></div>

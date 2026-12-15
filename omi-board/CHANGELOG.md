@@ -1,3 +1,47 @@
+## 0.11.0 (2026-12-15)
+
+### Features
+
+- an agent run with no price shows unpriced
+- cancelled status, refused while an open task depends on the item
+- edit --file sets an item's Files; quality control uses it
+- warn when a plan step runs whole pytest files serially
+- a plan task's Level below its Risk needs a reason
+- warn when a plan step runs a whole test folder
+- approving a plan refuses when its Files miss a test
+- quality-control-engineer role with a seeded profile
+
+### Fixes
+
+- refuse a hand-set done while the squad works on the item
+- a blocked task can be cancelled; cancelling dequeues it, never while merging
+- review fixes for cancelled status (hub levels, active-stage cancel, containerDone, milestones)
+- clarify reopen comment in older-board migration test (F-64)
+- doc approve does not refuse a plan for tasks already done
+- exit 2 only for edit --file type errors
+- Run-step checks read bold step lines and commands on the step line
+- never attach a finding whose fix needs a file outside the task
+- collapsed sidebar rules stay in the sidebar
+- refuse a board.db newer than this omi-board
+- an item closed as done ends its stage and frees its file locks
+- only an explicit --repo runs the approve Files check
+- import-setting still fills a fresh board
+- list quality-control seed on a fresh board
+- validate and seed quality control profiles
+- footer body after another tab opens it; one kind list
+- profile dialog account select opens
+- sync footer hidden state after remote open (F-54)
+- history rail paints from one sequence
+
+### Other
+
+- the CLI imports web and network modules only in the commands that use them
+- leftovers of OMI-251
+- simplify doc approve snapshot handling
+- drop unused name in migration rows check
+- restore default profile indentation
+- check dialog ids against the real markup
+
 ## 0.10.0 (2026-12-10)
 
 ### Features

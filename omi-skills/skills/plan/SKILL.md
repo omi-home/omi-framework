@@ -25,9 +25,11 @@ subsystem, each producing working, testable software on its own. Suggest the spl
 ## Files first
 
 Before tasks, list each file to create or modify and its one responsibility; this locks
-the decomposition. Small focused files, split by feature, not by layer; files that change
-together live together. In an existing codebase follow its patterns; a split of a file
-you touch that has grown unwieldy is fine.
+the decomposition. Small focused files, split by feature outside, layers inside
+(`domain/`, `use_cases/`, `ports.py`, `adapters/`); one responsibility per file. Every
+created path names its layer folder; each created module has its mirrored test as
+`Create:`. In an existing codebase follow its patterns; a split of a file you touch
+that has grown unwieldy is fine.
 
 For each file a task modifies, list every test that uses it (imports the module) as `Test:` in
 that task. A test you judge unaffected by the change goes on the task's Unaffected line instead,
@@ -46,10 +48,11 @@ test missing from both.
   - test step: the test name and assertions as code, with the spec's exact values;
   - code step: the exact signature, its file, and the values the spec pins; a body only
     for an algorithm the signature and tests leave open, or copy the spec fixes;
-  - verification step: the command and the output that means it passed;
+  - verification step: the command and the output that means it passed. Run steps name only the task's own test files (or test ids), never a whole test folder or
+    suite, because the gate runs the configured suites after the engineer; a pytest step on whole files adds `-n 10 --dist worksteal`;
   - another task's output: point to its Interfaces block, don't repeat its code.
 - Risk is high when the task touches auth, money, schema or migrations, concurrency, or input from outside; medium for a non-trivial change of behaviour in shared code or across modules; low for the rest. Depends lists the tasks whose output this one consumes; tasks sharing a file depend on each other.
-- Level is the cheapest engineer that fits: low is mechanical and fully specified; medium is an ordinary task in one module with interfaces given; high crosses modules, concurrency, security or secrets, schema, an open algorithm, or failed once at medium. Level and risk are independent: a small change to auth is Level low, Risk high.
+- Level is the cheapest engineer that fits: low is mechanical and fully specified; medium is an ordinary task in one module with interfaces given; high crosses modules, concurrency, security or secrets, schema, an open algorithm, or failed once at medium. Level and risk are independent: a small change to auth is Level low, Risk high. Level defaults to the Risk; a lower Level needs a reason: `**Level:** low (cherry-pick only)`. `import-plan` refuses a Level below the Risk with no reason in `(...)`.
 - A plan longer than its code has written the code. Lines that decide nothing ("TBD",
   "handle edge cases", "add validation", "write tests", a type no task defines) are the
   opposite failure.

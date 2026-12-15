@@ -1,0 +1,113 @@
+"""OpenCode adapter: argv it builds, its config files, and how it reads (or survives) the JSON event stream."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import helpers  # noqa: F401  (puts scripts/ on sys.path)
+from omi_squad.shared.adapters.harness import opencode
+
+FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "opencode-ok.jsonl"
+
+
+class OpenCode(unittest.TestCase):
+    def test_parse_fixture(self):
+        r = opencode.parse_result(FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual((r["session_id"], r["ok"], r["input_tokens"], r["output_tokens"], r["cache_read_tokens"],
+                          r["turns"]), ("ses_abc", True, 2700, 73, 1200, 2))
+        self.assertIsNone(r["cost_usd"])
+        self.assertEqual(r["skills"], {"lean": 1})
+
+    def test_parse_no_json(self):
+        r = opencode.parse_result("boom\n")
+        self.assertFalse(r["ok"])
+        self.assertIn("boom", r["error"])
+
+    def test_parse_error_finish(self):
+        r = opencode.parse_result('{"type": "step_finish", "sessionID": "s", "part": {"reason": "error"}}\n')
+        self.assertFalse(r["ok"])
+
+    def test_parse_not_finished(self):
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        r = opencode.parse_result("\n".join(lines[:-1]).replace('"stop"', '"tool-calls"'))
+        self.assertFalse(r["ok"])
+        err = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {"name": "APIError",
+                                                                         "data": {"message": "bad key"}}})
+        r = opencode.parse_result("\n".join([*lines, err]))
+        self.assertFalse(r["ok"])
+        self.assertIn("bad key", r["error"])
+
+    def test_error_detail_one_line(self):
+        html = '{"type":"error","sessionID":"ses_abc","error":{"message":"<html>\\n<body>' + "x" * 500 + '</body>\\n</html>"}}'
+        r = opencode.parse_result(html + "\n")
+        detail = r["error"].removeprefix("opencode run did not finish: ")
+        self.assertNotIn("\n", r["error"]); self.assertLessEqual(len(detail), 200)
+    def test_stdout_tail_one_line(self):
+        r = opencode.parse_result("line one\nline two\n")
+        self.assertEqual(r["error"], "opencode run did not finish: line one line two")
+
+    def test_session_id_skips_stray_line(self):
+        r = opencode.parse_result('{"warn": 1}\n' + FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(r["session_id"], "ses_abc")
+
+    def test_session_gone_needs_the_message(self):
+        self.assertTrue(opencode.session_gone("", "Error: Session not found"))
+        self.assertFalse(opencode.session_gone("", "Error: connect ECONNREFUSED 10.0.0.1:443"))
+
+    def test_session_gone(self):
+        self.assertTrue(opencode.session_gone("Error: session not found\n", ""))
+        self.assertFalse(opencode.session_gone(FIXTURE.read_text(encoding="utf-8"), ""))
+
+    def test_cmds(self):
+        self.assertEqual(opencode.build_cmd("/runs/K/task.md", "engineer", "vendor/m1", "high")[:6],
+                         ["opencode", "run", "--format", "json", "-m", "omi/vendor/m1"])
+        # `effort` is accepted; the argv is unchanged (the config `files_for` writes carries it).
+        self.assertEqual(opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "xhigh"),
+                         ["opencode", "run", "--format", "json", "--session", "ses_abc",
+                          "Read /runs/K/fix-1.md and act on it. "
+                          "Update the report file named in the task packet before you finish."])
+
+    def test_env_and_files(self):
+        # Catches: the effort reaching OpenCode only via `--variant` (which sends nothing) instead of the
+        # model entry's `options.reasoningEffort`.
+        acc = {"kind": "api", "protocol": "openai-chat", "base_url": "https://gw.example/v1"}
+        env = opencode.env_for(acc, "sk-1", "reviewer")
+        self.assertEqual(env["OPENCODE_API_KEY"], "sk-1")
+        self.assertEqual(env["XDG_CONFIG_HOME"], "/opt/omi/opencode/reviewer")
+        files = opencode.files_for("engineer", acc, "rules", "m1", "xhigh")
+        cfg = json.loads(files["/opt/omi/opencode/engineer/opencode/opencode.json"])
+        self.assertEqual(cfg["provider"]["omi"]["options"],
+                         {"baseURL": "https://gw.example/v1", "apiKey": "{env:OPENCODE_API_KEY}"})
+        self.assertEqual(cfg["provider"]["omi"]["models"], {"m1": {"options": {"reasoningEffort": "xhigh"}}})
+        self.assertEqual(cfg["model"], "omi/m1")
+        self.assertEqual(files["/opt/omi/opencode/engineer/opencode/AGENTS.md"], "rules")
+        self.assertNotIn("sk-1", json.dumps(files))
+        self.assertEqual(cfg["permission"], {"edit": "allow", "bash": "allow", "external_directory": "allow",
+                                             "webfetch": "deny"})
+        with self.assertRaisesRegex(ValueError, "opencode cannot use protocol"):
+            opencode.env_for({**acc, "protocol": "anthropic-messages"}, "k", "engineer")
+
+    def test_duration_from_event_timestamps(self):
+        # Catches: an OpenCode run recorded with duration_ms null although its events carry timestamps (F-59).
+        lines = [dict(e) for e in (json.loads(x) for x in FIXTURE.read_text(encoding="utf-8").splitlines())]
+        for e in lines:
+            e["timestamp"] = 1_700_000_000_000
+        lines[-1]["timestamp"] = 1_700_000_003_500
+        r = opencode.parse_result("\n".join(json.dumps(e) for e in lines))
+        self.assertEqual(r["duration_ms"], 3500)
+
+    def test_duration_none_without_timestamps(self):
+        r = opencode.parse_result(FIXTURE.read_text(encoding="utf-8"))
+        self.assertIsNone(r["duration_ms"])
+
+    def test_pack_skills(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            role_dir, dest = Path(tmp) / "role", Path(tmp) / "dest"
+            (role_dir / "skills" / "lean").mkdir(parents=True)
+            (role_dir / "skills" / "lean" / "SKILL.md").write_text("x", encoding="utf-8")
+            opencode.pack_skills(role_dir, "engineer", dest)
+            self.assertEqual((dest / "omi/opencode/engineer/opencode/skills/lean/SKILL.md").read_text(), "x")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,56 @@
+"""The squad itself: its settings and profiles, the workspace label, which verify entries cover a task's files."""
+import hashlib
+from dataclasses import dataclass
+from pathlib import PurePath
+
+from .errors import ConfigError
+
+
+@dataclass(frozen=True)
+class Squad:
+    root: PurePath
+    base_branch: str
+    max_parallel: int
+    max_attempts: int
+    gate_slots: int
+    profiles: dict
+    apps: list
+    label: str
+
+
+def label_of(path: str) -> str:
+    """Docker label value for a workspace: same folder, same label, whatever the drive letter's case."""
+    return hashlib.sha1(str(path).replace("\\", "/").lower().encode("utf-8")).hexdigest()[:10]
+
+
+def _norm(path: str) -> str:
+    path = path.strip().removeprefix("./").rstrip("/")
+    return "" if path == "." else path
+
+
+def verify_entries(app: dict) -> list[tuple[str, list[str]]]:
+    """(command, paths) per `verify` entry: a string runs always (no paths); an object may name the paths it covers."""
+    entries = []
+    for i, entry in enumerate(app.get("verify", []), 1):
+        if isinstance(entry, str):
+            entries.append((entry, []))
+        elif isinstance(entry, dict) and isinstance(entry.get("run"), str) and entry["run"]:
+            entries.append((entry["run"], [_norm(p) for p in entry.get("paths", [])]))
+        else:
+            raise ConfigError(f".omi/omi-setting.json: {app.get('path', '?')}: "
+                              f"'verify' entry {i} needs a non-empty 'run'")
+    return entries
+
+
+def covers(app_path: str, repo: str, paths: list[str], files: list[str]) -> bool:
+    """True when `paths` is empty or a task file (repo-relative) equals or lies under one of them (relative to the
+    app folder); a folder entry (ending in `/`) also matches a target inside it."""
+    if not paths:
+        return True
+    base = _norm(app_path.removeprefix(repo).lstrip("/")) if repo else _norm(app_path)
+    for path in paths:
+        target = "/".join(x for x in (base, _norm(path)) if x)
+        if not target or any(f == target or f.startswith(target + "/") or
+                             (f.endswith("/") and (target == f.rstrip("/") or target.startswith(f))) for f in files):
+            return True
+    return False

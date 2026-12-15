@@ -5,7 +5,6 @@ and `due`: the accounts the web server's poller should refresh now.
 `record`, `current` and `due` run on the caller's connection (the caller owns the transaction). `refresh` waits on
 the network, so it must get a connection outside any transaction and commits its own writes.
 """
-import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from . import harnesses, providers, squad_config, store
@@ -109,6 +108,7 @@ def refresh(conn, account: str, actor: str, now: str, opener=None) -> dict:
     ahead, else one `max_tokens: 0` /v1/messages call read from its rate-limit headers) with `opener` (default
     urllib.request.urlopen). A failed read is raised and stored as the account's `last_error` unless the account
     rests (its error is why); a good one clears a read's error (not a rest's). `conn` must not be in a transaction."""
+    import urllib.request
     opener = opener or urllib.request.urlopen   # looked up per call, not bound at import: tests patch the module
     now = squad_config.utc_stamp(now)
     row = squad_config._account(conn, account)

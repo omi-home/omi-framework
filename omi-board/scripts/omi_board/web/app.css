@@ -18,6 +18,7 @@
   --st-done: #3fb950;
   --st-blocked: #f85149;
   --st-waiting: #d29922;
+  --st-cancelled: #6b7686;
 
   --risk-high: #ff7b72;
   --risk-medium: #d29922;
@@ -88,14 +89,14 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .lt { position: relative; }
 .lt .badge { position: absolute; top: -8px; left: calc(100% + 2px); font-size: 10px; line-height: 15px; padding: 0 5px; }
 .lt .badge:empty { display: none; }
-.collapsed .lbl:not(:has(.lt)), .collapsed .txt, .collapsed .tab kbd, .collapsed .brand .name { display: none; }
-.collapsed .lt { position: static; }
-.collapsed .tab .badge { top: 2px; left: auto; right: 2px; padding: 0 4px; }
-.collapsed .live { padding: 0 14px; }
+.shell.collapsed .side .lbl:not(:has(.lt)), .shell.collapsed .side .txt, .shell.collapsed .side .tab kbd, .shell.collapsed .side .brand .name { display: none; }
+.shell.collapsed .side .lt { position: static; }
+.shell.collapsed .side .tab .badge { top: 2px; left: auto; right: 2px; padding: 0 4px; }
+.shell.collapsed .side .live { padding: 0 14px; }
 .live { margin-top: auto; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 14px; color: var(--text-muted); font-size: 12.5px; white-space: nowrap; }
 .live .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--st-done); box-shadow: 0 0 0 0 rgba(63,185,80,.6); animation: ping 2s infinite; }
 .live.off .dot { background: var(--text-faint); animation: none; }
-.collapsed .live .lbl { display: none; }
+.shell.collapsed .side .live .lbl { display: none; }
 
 /* ---------- top bar: repo | search | (balance) ---------- */
 .topbar {
@@ -281,7 +282,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .pill .d { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
 .pill.active .d { animation: pulse 1.4s var(--ease) infinite; }
 .s-todo { --c: var(--st-todo); } .s-in_progress { --c: var(--st-progress); } .s-in_review { --c: var(--st-review); }
-.s-done { --c: var(--st-done); } .s-blocked { --c: var(--st-blocked); } .s-waiting { --c: var(--st-waiting); }
+.s-done { --c: var(--st-done); } .s-blocked { --c: var(--st-blocked); } .s-waiting { --c: var(--st-waiting); } .s-cancelled { --c: var(--st-cancelled); }
 .badge { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-strong); color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
 .badge.high { color: var(--risk-high); border-color: color-mix(in srgb, var(--risk-high) 45%, transparent); }
 .badge.medium { color: var(--risk-medium); border-color: color-mix(in srgb, var(--risk-medium) 45%, transparent); }
@@ -313,7 +314,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .hrow .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .chev { border: 0; background: none; color: var(--text-muted); cursor: pointer; padding: 2px; border-radius: 4px; display: grid; place-items: center; }
 .chev svg { transition: transform var(--mid) var(--ease); }
-.collapsed .chev svg { transform: rotate(-90deg); }
+.hrow.collapsed > .chev svg { transform: rotate(-90deg); }
 .progress { display: flex; align-items: center; gap: 8px; }
 .progress .bar { flex: 1; height: 6px; background: var(--surface-3); border-radius: 99px; overflow: hidden; }
 .progress .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--st-done), #56d364); border-radius: 99px; transform-origin: left; transition: width 600ms var(--ease); }
