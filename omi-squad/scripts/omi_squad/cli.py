@@ -11,7 +11,7 @@ from pathlib import Path
 
 import shutil
 
-from . import release, workspace
+from . import workspace
 from .agents.domain.report import Outcome
 from .agents.use_cases.collect import collect as agents_collect
 from .entry import wiring
@@ -24,6 +24,8 @@ from .plan.use_cases.next_tasks import next_tasks as plan_next_tasks
 from .plan.use_cases.sync import sync as plan_sync
 from .quality.use_cases.accept import accept as quality_accept
 from .quality.use_cases.quality_control import run as quality_run
+from .release.use_cases.finish import finish as release_finish
+from .release.use_cases.start import start as release_start
 from .shared.adapters.run_state import RunState
 from .shared.domain.kinds import TASK_KINDS
 from .shared.domain.paths import runs_dir
@@ -237,13 +239,13 @@ def _cmd_release(args, root):
     if args.first == "finish":
         if not args.repo:
             raise SquadError("release finish needs the repo path, e.g. sandbox/api")
-        data = release.finish(sq, board, args.repo)
+        data = release_finish(wiring.release_ports(sq, board), sq, args.repo)
         if "units" in data:
             return data, f"{args.repo}: {_units(data)}: tagged on main, develop synced, milestones closed"
         return data, f"{args.repo} {data['version']}: tagged on main, develop synced, milestone closed"
     if args.repo:
         raise SquadError("usage: release <repo> | release finish <repo>")
-    data = release.start(sq, board, args.first)
+    data = release_start(wiring.release_ports(sq, board), sq, args.first)
     if "units" in data:
         return data, (f"{args.first}: {_units(data)}: PR #{data['pr']} open; merge it on GitHub, then "
                       f"'omi_squad.py release finish {args.first}'")

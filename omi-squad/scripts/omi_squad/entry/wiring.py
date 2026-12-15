@@ -1,7 +1,7 @@
 """Wiring: build each feature's Ports from the workspace's adapters (the only place that builds a Ports)."""
 import shutil
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from ..agents.ports import Ports as AgentsPorts
@@ -16,6 +16,10 @@ from ..plan.ports import Ports as PlanPorts
 from ..plan.use_cases import sync as plan_sync
 from ..quality.adapters.report_files import ReportFiles
 from ..quality.ports import Ports as QualityPorts
+from ..quality.use_cases import accept as quality_accept
+from ..release.adapters.plugin_files import HostGit, PluginFiles
+from ..release.ports import Ports as ReleasePorts
+from ..release.use_cases import full_suite as release_full_suite
 from ..shared.adapters.board_client import BoardClient
 from ..shared.adapters.container_jobs import ContainerJobs
 from ..shared.adapters.docker import images as docker_images
@@ -98,21 +102,13 @@ class _Agents:
 
 
 class _ReleaseSuite:
+    """release's full suite, on a fresh release Ports of this workspace."""
+
+    def __init__(self, sq: Squad, board: BoardClient):
+        self.sq, self.board = sq, board
+
     def full_suite(self, sq: Squad, repo: str, owner: str = "release") -> tuple[bool, str]:
-        from .. import release   # release imports this module: imported at call time to break the cycle
-        return release.full_suite(sq, repo, owner=owner)
-
-
-class _ReleaseUnits:
-    """The release units of a repo and their tags, read as release reads them."""
-
-    def plugins(self, host: Path) -> list[dict] | None:
-        from .. import release   # release imports this module: imported at call time to break the cycle
-        return release._plugins(host)
-
-    def last_tag(self, host: Path, pattern: str) -> str | None:
-        from .. import release
-        return release._last_tag(host, pattern)
+        return release_full_suite.full_suite(release_ports(self.sq, self.board), sq, repo, owner=owner)
 
 
 class _Plan:
@@ -167,7 +163,7 @@ class _Threads:
 def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
     containers = _Containers(sq)
     return PipelinePorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers), state=RunState(sq),
-                         agents=_Agents(sq, board), repos=_AppRepos(sq), release_suite=_ReleaseSuite(), git=Git(),
+                         agents=_Agents(sq, board), repos=_AppRepos(sq), release_suite=_ReleaseSuite(sq, board), git=Git(),
                          plan=_Plan(sq, board), harnesses=_Harnesses(), images=_Images(sq), files=_RunFiles(),
                          merge_lock=MergeLock(sq), parallel=_Threads())
 
@@ -175,4 +171,29 @@ def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
 def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:
     files = ReportFiles(sq, board, Git())
     return QualityPorts(board=board, agents=_Agents(sq, board), containers=_Containers(sq), plan=_Plan(sq, board),
-                        release=_ReleaseUnits(), reports=files, docs=files, git=files, state=files)
+                        release=PluginFiles(sq), reports=files, docs=files, git=files, state=files)
+
+
+class _Quality:
+    """The quality gate release calls, on a fresh quality Ports of this workspace."""
+
+    def __init__(self, sq: Squad, board: BoardClient):
+        self.sq, self.board = sq, board
+
+    def require_accepted(self, repo: str, sha: str) -> list[dict]:
+        return quality_accept.require_accepted(quality_ports(self.sq, self.board), self.sq, repo, sha)
+
+    def not_verified(self, rows: list[dict]) -> list[str]:
+        return quality_accept.not_verified(rows)
+
+
+class _UtcDate:
+    def today(self) -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def release_ports(sq: Squad, board: BoardClient) -> ReleasePorts:
+    containers = _Containers(sq)
+    return ReleasePorts(board=board, git=HostGit(), containers=containers, jobs=ContainerJobs(sq, containers),
+                        images=_Images(sq), repos=_AppRepos(sq), plan=_Plan(sq, board), quality=_Quality(sq, board),
+                        units=PluginFiles(sq), files=PluginFiles(sq), clock=_UtcDate())
