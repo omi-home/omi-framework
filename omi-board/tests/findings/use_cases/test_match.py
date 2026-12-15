@@ -26,8 +26,8 @@ def _add(p, file, sev, text=None):
 
 
 def test_match_only_own_files_nits_cap_and_outside_marker(board):
-    _, p = board
-    with transaction(conn := board[0]):
+    conn, p = board
+    with transaction(conn):
         nits = [_add(p, "api/x.go", "nit") for _ in range(4)]
         _add(p, "api/x.go", "risk")
         _add(p, "api/x.go", "bug")

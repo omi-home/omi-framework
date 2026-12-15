@@ -29,9 +29,8 @@ def test_sqlite_findings_round_trip(board):
         repo.insert_finding(1, "F-1", item_id, "sandbox/api", "api/x.go", 1, None, "nit", "one")
         assert repo.next_number() == 2
         row = repo.require("F-1")
-        assert repo.item_key(item_id) == "OMI-1"
-        assert repo.item_key(None) is None
         d = repo.finding_dict(row)
+        assert d["found_in"] == "OMI-1" and d["fixed_by"] is None
         assert (d["key"], d["status"], d["severity"], d["repo"], d["found_in"]) == ("F-1", "open", "nit", "sandbox/api", "OMI-1")
         assert [r["key"] for r in repo.filtered(None, None, None, None)] == ["F-1"]
         assert [r["key"] for r in repo.filtered("open", None, None, item_id)] == ["F-1"]

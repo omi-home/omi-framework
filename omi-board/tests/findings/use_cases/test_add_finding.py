@@ -3,6 +3,7 @@ from helpers import make_root
 
 from omi_board.entry.wiring import findings_ports, items_ports
 from omi_board.findings.use_cases.add_finding import add_finding
+from omi_board.findings.use_cases.list_findings import show
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -26,9 +27,6 @@ def test_add_finding_inherits_repo_from_item(board):
         key2 = add_finding(p, item=None, repo="r", file="a.py", line_start=2, line_end=3,
                            severity="risk", text="risky", actor="main")
     assert (key, key2) == ("F-1", "F-2")
-    with transaction(conn):
-        pass
-    from omi_board.findings.use_cases.list_findings import show
     assert show(p, "F-1")["repo"] == "sandbox/api"
     assert show(p, "F-1")["found_in"] == "OMI-1"
     assert show(p, "F-2")["repo"] == "r"

@@ -15,13 +15,13 @@ class SqliteFindings:
             raise BoardError(f"unknown finding {key}")
         return row
 
-    def item_key(self, item_id):
+    def _item_key(self, item_id):
         return self.conn.execute("SELECT key FROM items WHERE id=?", (item_id,)).fetchone()[0] if item_id else None
 
     def finding_dict(self, r) -> dict:
         return {"key": r["key"], "status": r["status"], "severity": r["severity"], "repo": r["repo_path"],
                 "file": r["file_path"], "line_start": r["line_start"], "line_end": r["line_end"], "text": r["text"],
-                "found_in": self.item_key(r["found_in_item_id"]), "fixed_by": self.item_key(r["fixed_by_item_id"]),
+                "found_in": self._item_key(r["found_in_item_id"]), "fixed_by": self._item_key(r["fixed_by_item_id"]),
                 "reason": r["reason"]}
 
     def next_number(self):

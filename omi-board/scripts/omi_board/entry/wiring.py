@@ -14,7 +14,7 @@ from ..milestones.adapters.sqlite_milestones import SqliteMilestones
 from ..milestones.ports import Ports as MilestonesPorts
 
 
-class _CoordinationItems:
+class _ItemsBridge:
     def __init__(self, conn):
         self.conn = conn
 
@@ -26,11 +26,11 @@ class _CoordinationItems:
 
 
 def coordination_ports(conn: sqlite3.Connection, root: Path | None = None) -> CoordinationPorts:
-    return CoordinationPorts(coordination=SqliteCoordination(conn), items=_CoordinationItems(conn))
+    return CoordinationPorts(coordination=SqliteCoordination(conn), items=_ItemsBridge(conn))
 
 
 def findings_ports(conn: sqlite3.Connection, root: Path | None = None) -> FindingsPorts:
-    return FindingsPorts(findings=SqliteFindings(conn), items=_CoordinationItems(conn))
+    return FindingsPorts(findings=SqliteFindings(conn), items=_ItemsBridge(conn))
 
 
 def milestones_ports(conn: sqlite3.Connection, root: Path | None = None) -> MilestonesPorts:
