@@ -13,7 +13,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
-from helpers import PLUGIN, git, make_repo, make_root
+from helpers import JOBS, PLUGIN, git, make_repo, make_root
 from omi_squad.pipeline.use_cases import merge, run_task
 from omi_squad.pipeline.use_cases.run import run
 from omi_squad.plan.use_cases.init import init as plan_init
@@ -29,7 +29,6 @@ from omi_squad.shared.domain.errors import InfraError
 REAL_STOP_ALL = DockerContainers.stop_all   # the real one runs on the fake host
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
-JOBS = PLUGIN / "scripts" / "jobs"
 IDENTITY = {"GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@localhost",
             "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@localhost"}
 VERIFY = '''import pathlib, sys
@@ -184,7 +183,6 @@ class FakeSquad:
         self.quality_control = self.quality_control_writes(lambda key, sha: "")
         self._stack = ExitStack()
 
-    # ---- context ----
     def __enter__(self):
         self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
         fake_image = lambda sq, *versions, extra=(), **kwargs: \
@@ -213,7 +211,6 @@ class FakeSquad:
         self.stop_keeps.append(set(keep))
         return REAL_STOP_ALL(containers, keep)
 
-    # ---- path mapping ----
     def cname(self, stem: str) -> str:
         """The container name `DockerContainers.ensure` gives `stem` (group-display): the workspace label is appended."""
         return f"{stem}-{self.sq.label[:6]}"
@@ -242,7 +239,6 @@ class FakeSquad:
         words = [f'"{sys.executable}"' if w == "python3" else self.host_path(slot, w) for w in value.split(" ")]
         return " ".join(words)
 
-    # ---- fake docker ----
     def exec_(self, slot, argv, *, workdir="/ws", timeout=None, check=True, env=None):
         self.calls.append((slot, list(argv)))
         cwd = Path(self.host_path(slot, workdir))
@@ -272,7 +268,6 @@ class FakeSquad:
     def runs(self, key) -> Path:
         return self.root / ".omi" / "squad" / "runs" / key
 
-    # ---- scripted agents ----
     def agent_writes(self, files, status="DONE", rulings=(), question="", session="s-1", ok=True, also=None,
                      skills=()):
         """files: dict, or a function key -> dict. also: a function (key, cwd) run before committing.

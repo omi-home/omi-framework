@@ -54,17 +54,17 @@ class Parallel(PipelineBase):
 
     def test_cli_prints_each_stop_line_once_as_it_happens(self):
         import threading
-        from omi_squad import cli
+        from omi_squad.entry.cli import output
         first = threading.Event()
         self.fake.agent, seen = self._early_stop_agent(first)
         printed = []
-        real = cli._print_stop
+        real = output._print_stop
 
         def spy(stop):
             printed.append(stop.key)
             real(stop)
             first.set()
-        with mock.patch.object(cli, "_print_stop", spy):
+        with mock.patch.object(output, "_print_stop", spy):
             code, out, err = run_cli(self.sq.root, "run", "OMI-2", "OMI-3")
         self.assertEqual(seen, [True], err)
         self.assertEqual(printed[0], "OMI-2")

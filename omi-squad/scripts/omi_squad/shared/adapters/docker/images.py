@@ -17,7 +17,7 @@ from ...domain.stacks import ROLE_SKILLS, stacks_of
 from . import cli as docker_cli
 
 DOCKER_DIR = PLUGIN_DIR / "docker"
-JOBS_DIR = PLUGIN_DIR / "scripts" / "jobs"
+JOBS_DIR = PLUGIN_DIR / "scripts" / "omi_squad" / "entry" / "jobs"   # copied alone into the image at /opt/omi/jobs
 LOCK_WAIT = 15 * 60    # seconds a command waits for another build before giving up
 LOCK_STALE = 30 * 60   # a lock file older than this is abandoned
 

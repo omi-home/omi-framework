@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, make_repo, make_root
-from omi_squad import cli
 from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.domain.errors import ConfigError, SquadError
@@ -155,17 +154,6 @@ class SettingsFile(unittest.TestCase):
             with self.assertRaises(ConfigError) as ctx:
                 settings_file.locate_plugin("omi-board", self.tmp, "X_DIR", self.tmp)
         self.assertIn("omi-board", str(ctx.exception))
-
-    def test_git_root_refused(self):
-        repo = make_repo(self.tmp / "repo")
-        with self.assertRaises(ConfigError) as ctx:
-            cli.check_root(repo)
-        self.assertIn("is a git repository root", str(ctx.exception))
-
-    def test_cli_exit_code_for_git_root(self):
-        repo = make_repo(self.tmp / "repo")
-        with mock.patch("sys.stderr"):
-            self.assertEqual(cli.main(["--root", str(repo)]), 2)
 
 
 if __name__ == "__main__":

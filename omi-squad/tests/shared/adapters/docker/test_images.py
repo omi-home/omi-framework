@@ -87,6 +87,15 @@ class Images(unittest.TestCase):
         self.assertTrue((dest / "Dockerfile").exists())
         self.assertFalse(any("__pycache__" in str(p) or "/tests/" in p.as_posix() for p in dest.rglob("*")))
 
+    def test_build_context_copies_entry_jobs(self):
+        # Catches: the image losing a container job, or the CLI riding along into /opt/omi/jobs.
+        dest = self.root / ".omi" / "squad" / "build"
+        images_mod.build_context(self.sq, dest)
+        jobs = dest / "omi" / "jobs"
+        self.assertEqual(sorted(p.name for p in jobs.rglob("*.py")), ["gate_job.py", "jobkit.py", "slot_job.py"])
+        self.assertFalse((jobs / "cli").exists())
+        self.assertEqual(images_mod.JOBS_DIR, PLUGIN / "scripts" / "omi_squad" / "entry" / "jobs")
+
     def test_browser_variant(self):
         self.assertEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0"),
                          "omi-agent-go-postgres:629ced2bd630")

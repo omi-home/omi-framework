@@ -3,7 +3,7 @@ import re
 import unittest
 
 from helpers import PLUGIN
-from omi_squad import cli
+from omi_squad.entry.cli import main
 
 SKILL = PLUGIN / "skills" / "squad" / "SKILL.md"
 
@@ -16,7 +16,7 @@ def _split(text):
 
 
 def _commands():
-    parser = cli.build_parser()
+    parser = main.build_parser()
     return {name for action in parser._subparsers._group_actions for name in action.choices}
 
 

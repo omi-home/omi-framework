@@ -1,13 +1,17 @@
 """Shared test helpers: throwaway workspace roots, git repos and an in-process CLI runner."""
 import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
+import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
 SCRIPTS = PLUGIN / "scripts"
+JOBS = SCRIPTS / "omi_squad" / "entry" / "jobs"   # the container jobs, copied alone into the image
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
@@ -67,11 +71,11 @@ def enable_quality_control(board):
 
 
 def run_cli(root, *args):
-    """Run cli.main in-process with --root; return (exit code, stdout, stderr)."""
-    from omi_squad import cli
+    """Run the CLI's main in-process with --root; return (exit code, stdout, stderr)."""
+    from omi_squad.entry.cli import main
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        code = cli.main(["--root", str(root), *args])
+        code = main.main(["--root", str(root), *args])
     return code, out.getvalue(), err.getvalue()
 
 
@@ -105,3 +109,63 @@ class FakeDocker:
 
     def named(self, verb):
         return [c for c in self.calls if c[1:2] == [verb] or c[1:3] == verb.split()]
+
+
+def job(name, *args, env=None):
+    """Run a container job on the host; return (exit code, parsed JSON stdout)."""
+    result = subprocess.run([sys.executable, str(JOBS / f"{name}.py"), *map(str, args)], capture_output=True,
+                            text=True, env={**os.environ, **(env or {})})
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        raise AssertionError(f"{name} {args}: no JSON\nstdout: {result.stdout}\nstderr: {result.stderr}")
+    return result.returncode, data
+
+
+def commit(repo, files, message):
+    for name, text in files.items():
+        (Path(repo) / name).parent.mkdir(parents=True, exist_ok=True)
+        (Path(repo) / name).write_text(text, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+
+
+class JobRepos(unittest.TestCase):
+    """A bare hub with develop, slot clones made by slot_job, and a gate clone for gate_job."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        host = make_repo(self.tmp / "host", {"a.txt": "a\n", "b.txt": "b\n", "go.sum": "base\n"})
+        self.hub = self.tmp / "hub.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(host), str(self.hub)], check=True)
+        self.develop0 = git(self.hub, "rev-parse", "develop")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def clone(self, name):
+        """A slot clone (as in a container) with a git identity."""
+        path = self.tmp / name
+        code, data = job("slot_job", "prepare", "--repo", path, "--hub", self.hub, "--branch", f"task/{name}")
+        self.assertEqual(code, 0, data)
+        git(path, "config", "user.name", "eng")
+        git(path, "config", "user.email", "eng@localhost")
+        return path, data
+
+    def task_commit(self, name, files):
+        """A task branch on the hub with one commit changing `files`."""
+        path, _ = self.clone(name)
+        commit(path, files, f"feat: {name}")
+        code, data = job("slot_job", "finish", "--repo", path, "--branch", f"task/{name}", "--message", "chore: x")
+        self.assertEqual(code, 0, data)
+        return path
+
+    def gate(self, *args, env=None):
+        gate = self.tmp / "gate"
+        if not (gate / ".git").exists():
+            self.assertEqual(job("slot_job", "prepare", "--repo", gate, "--hub", self.hub, "--branch",
+                                 "task/gate-init")[0], 0)
+            git(gate, "config", "user.name", "gate")
+            git(gate, "config", "user.email", "gate@localhost")
+        return job("gate_job", args[0], "--repo", gate, *args[1:], env=env)

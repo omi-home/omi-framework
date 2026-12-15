@@ -4,7 +4,7 @@ from unittest import mock
 
 from fake_squad import PipelineBase
 from helpers import HUB_LOG, git, run_cli
-from omi_squad import cli
+from omi_squad.entry.cli import output, task_commands
 from omi_squad.pipeline.domain.stops import Stop, needs_main
 from omi_squad.pipeline.use_cases import merge
 from omi_squad.pipeline.use_cases import run as run_use
@@ -177,14 +177,14 @@ class LowRisk(PipelineBase):
     def test_manual_gate_brings_slots_up_first(self):
         # Catches: `gate` failing after a run stopped the slots.
         self._infra_at_gate()
-        seen, real_gate = [], cli.gate
+        seen, real_gate = [], task_commands.gate
 
         def gate(p, sq, key):
             seen.append(len(self.fake.ups))
             return real_gate(p, sq, key)
 
         before = len(self.fake.ups)
-        with mock.patch.object(cli, "gate", gate):
+        with mock.patch.object(task_commands, "gate", gate):
             code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, seen[0]), (0, before + 1), err)
 
@@ -244,7 +244,7 @@ class LowRisk(PipelineBase):
             p.board.move_status(key, "todo")
             raise InfraError("slot gone")
 
-        with mock.patch.object(cli, "gate", broken):
+        with mock.patch.object(task_commands, "gate", broken):
             code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual(code, 3, err)
         item = self.board.show("OMI-2")
@@ -281,11 +281,10 @@ class LowRisk(PipelineBase):
 
     def test_cli_gate_prints_stop_lines_as_they_happen(self):
         # Catches: `gate` recovery holding its stop lines until the end, unlike `run` and `fix`.
-        from omi_squad import cli
         self._infra_at_gate()
         printed = []
-        real = cli._print_stop
-        with mock.patch.object(cli, "_print_stop", lambda stop: printed.append(stop.key) or real(stop)):
+        real = output._print_stop
+        with mock.patch.object(output, "_print_stop", lambda stop: printed.append(stop.key) or real(stop)):
             code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, printed), (0, ["OMI-2"]), err)
         self.assertEqual(out.strip(), f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}")
@@ -313,7 +312,7 @@ class LowRisk(PipelineBase):
         with mock.patch.object(agents_dispatch_mod, "dispatch", mock.Mock(return_value=Outcome("stalled", detail))):
             stops = run(self.ports(), self.sq, ["OMI-2"])
         self.assertEqual([(s.key, s.kind, s.detail) for s in stops], [("OMI-2", "stalled", detail)])
-        from omi_squad.cli import _stop_line
+        from omi_squad.entry.cli.output import _stop_line
         self.assertTrue(_stop_line(stops[0]).startswith("OMI-2 stalled: "), _stop_line(stops[0]))
         self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
         self.assertEqual(RunState(self.sq).load("OMI-2")["last_stop"], "stalled")
