@@ -154,8 +154,6 @@ def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) 
     if fields.get("status") == "done" and "stage" not in fields and item["stage"] is not None:
         fields["stage"] = "done"
     cancelling = fields.get("status") == "cancelled"
-    if reason is not None and not cancelling:
-        raise BoardError("a cancel reason needs --status cancelled")
     if cancelling and not (reason and str(reason).strip()):
         raise BoardError(f"{key}: cancelled needs a reason (--reason <text>)")
     closing_by_hand = cancelling or (hand_done and item["status"] != "done")
@@ -169,6 +167,8 @@ def set_fields(conn, key: str, actor: str, reason: str | None = None, **fields) 
         queued = conn.execute("SELECT state FROM merge_queue WHERE item_id=?", (item["id"],)).fetchone()
         if queued is not None and queued[0] == "merging":
             raise BoardError(f"{key}: cannot {verb} while it is merging")
+    if reason is not None and not cancelling:
+        raise BoardError("a cancel reason needs --status cancelled")
     if cancelling:
         dependents = [r[0] for r in conn.execute(
             "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.item_id"

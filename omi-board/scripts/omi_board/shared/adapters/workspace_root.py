@@ -44,4 +44,3 @@ def _make_private(folder: Path) -> None:
                 path.chmod(0o600)
         except FileNotFoundError:
             pass
-

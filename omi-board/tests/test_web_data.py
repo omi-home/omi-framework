@@ -1,5 +1,4 @@
 """Read-only snapshot for the web view."""
-import os
 import tempfile
 import unittest
 
@@ -33,8 +32,6 @@ class WebData(unittest.TestCase):
 
     def items(self):
         return {i["key"]: i for i in snapshot(self.conn)["items"]}
-
-
 
     def test_documents_in_snapshot_and_item_detail(self):
         # Catches: docs missing from the snapshot, or an item's spec/plan links not resolved to document status.

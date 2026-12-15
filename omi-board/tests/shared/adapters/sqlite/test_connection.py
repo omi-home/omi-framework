@@ -6,12 +6,11 @@ import stat
 import tempfile
 import threading
 import unittest
-from unittest import mock
-
-from helpers import PLUGIN, make_root, run_cli, run_cli_json
+from helpers import PLUGIN, make_root
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, open_readonly
-from omi_board.shared.domain.errors import BoardError, RootError
+from omi_board.shared.domain.errors import BoardError
+
 
 class Connection(unittest.TestCase):
     def setUp(self):
@@ -61,6 +60,7 @@ class Connection(unittest.TestCase):
         finally:
             conn.close()
 
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
     def test_open_board_makes_db_files_private(self):
         # Catches: account secrets (plain text off Windows) readable by other users of the machine.
         root = make_root(self.tmp)

@@ -116,6 +116,17 @@ class Items(unittest.TestCase):
             self.assertIn(f"OMI-1: cannot set done while the squad works on it (stage {stage}); wait for it to stop", err)
             self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
 
+    def test_done_with_reason_refused_while_squad_works(self):
+        # Catches: the cancel-reason check pre-empting the hand-done guard, so `--status done --reason x`
+        # on a working item reports the reason rule instead of the squad-at-work refusal.
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--stage", "running")
+        code, _, err = run_cli(self.root, "move", "OMI-1", "--status", "done", "--reason", "x")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-1: cannot set done while the squad works on it (stage running); wait for it to stop", err)
+        self.assertNotIn("a cancel reason needs --status cancelled", err)
+        self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+
     def test_done_refused_while_merging_in_queue(self):
         # Catches: hand-closing as done while a live drainer holds the queue row at merging (stage still waiting).
         run_cli(self.root, "add", "task", "T")

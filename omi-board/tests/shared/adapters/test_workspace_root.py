@@ -3,7 +3,8 @@ import tempfile
 import unittest
 
 from helpers import make_root
-from omi_board.shared.adapters.workspace_root import board_dir, check_root, id_prefix
+from omi_board.shared.adapters.workspace_root import id_prefix
+
 
 class WorkspaceRoot(unittest.TestCase):
     def setUp(self):

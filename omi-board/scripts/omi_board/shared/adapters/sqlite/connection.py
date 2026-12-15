@@ -48,7 +48,6 @@ def open_board(root: Path) -> sqlite3.Connection:
     return conn
 
 
-
 @contextmanager
 def transaction(conn):
     """One BEGIN IMMEDIATE transaction: the write lock is taken up front, so readers of max(number) never race."""
@@ -66,7 +65,6 @@ def update_row(conn, table: str, row_id: int, **fields) -> None:
     sets = ", ".join(f"{name}=?" for name in fields)
     sets = f"{sets}, updated_at={NOW_SQL}" if sets else f"updated_at={NOW_SQL}"
     conn.execute(f"UPDATE {table} SET {sets} WHERE id=?", (*fields.values(), row_id))
-
 
 
 def open_readonly(root: Path) -> sqlite3.Connection:

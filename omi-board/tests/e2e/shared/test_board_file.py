@@ -4,6 +4,7 @@ import unittest
 
 from helpers import make_root, run_cli
 
+
 class BoardFile(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

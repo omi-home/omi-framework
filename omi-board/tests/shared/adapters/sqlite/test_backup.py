@@ -7,6 +7,7 @@ import unittest
 from helpers import make_root
 from omi_board.shared.adapters.sqlite.backup import backup
 
+
 class Backup(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

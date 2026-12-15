@@ -1,5 +1,4 @@
 """omi_board.shared.adapters.sqlite.schema: migrations."""
-import os
 import re
 import sqlite3
 import tempfile
@@ -10,6 +9,7 @@ from helpers import PLUGIN, make_root, run_cli, run_cli_json
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board
 from omi_board.shared.domain.errors import RootError
+
 
 def _columns(conn, tables):
     """Each table's current columns, so a later migration that adds a column does not break the before/after match."""

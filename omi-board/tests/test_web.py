@@ -16,8 +16,7 @@ from unittest import mock
 from helpers import make_root, run_cli, run_cli_json
 from omi_board import web
 from omi_board.shared.adapters.sqlite import schema
-from omi_board.shared.adapters.sqlite.connection import open_board
-from omi_board.shared.adapters.sqlite.connection import open_board as board_open, open_readonly
+from omi_board.shared.adapters.sqlite.connection import open_board, open_board as board_open, open_readonly
 from omi_board.shared.domain.errors import RootError
 from omi_board.web_data import snapshot
 
@@ -161,7 +160,7 @@ class Web(unittest.TestCase):
 
     def test_static_traversal_refused(self):
         # Catches: a path escaping web/ and serving the plugin's Python source.
-        for path in ("/../store.py", "/%2e%2e/cli.py", "/web/../cli.py"):
+        for path in ("/../items.py", "/%2e%2e/cli.py", "/web/../cli.py"):
             status, _, body = self.get(path)
             self.assertEqual(status, 404, path)
             self.assertNotIn("def ", body, path)
