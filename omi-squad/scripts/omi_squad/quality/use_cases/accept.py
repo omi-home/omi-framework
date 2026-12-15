@@ -1,5 +1,5 @@
 """Accepting CANNOT_CHECK rows by hand, and the release gate on the newest report for a sha."""
-from ..domain.report import _render_report, _with_texts, parse_report
+from ..domain.report import _render_report, _with_texts
 from ..ports import Ports
 from ...shared.domain.errors import SquadError
 from ...shared.domain.squad import Squad
@@ -7,11 +7,10 @@ from ...shared.domain.squad import Squad
 
 def accept(p: Ports, sq: Squad, repo: str, ids: list[str] | None, reason: str) -> dict:
     reports = p.reports.reports(repo)
-    found = reports[0] if reports else None
-    if not found:
+    key = reports[0] if reports else None
+    if not key:
         raise SquadError(f"{repo}: no quality control report to accept")
-    key, path = found
-    rows = parse_report(path)
+    rows = p.reports.rows(key)
     wanted = set(ids) if ids else None
     accepted = []
     for row in rows:
@@ -21,8 +20,8 @@ def accept(p: Ports, sq: Squad, repo: str, ids: list[str] | None, reason: str) -
             accepted.append(row["id"])
     if ids and not accepted:
         raise SquadError(f"{repo}: no CANNOT_CHECK row for {', '.join(ids)}")
-    sha = p.reports.report_sha(path) or ""
-    path.write_text(_render_report(sha, rows), encoding="utf-8", newline="\n")
+    sha = p.reports.report_sha(key) or ""
+    p.reports.write_report(key, _render_report(sha, rows))
     return {"repo": repo, "key": key, "sha": sha, "accepted": accepted, "reason": reason,
             "rows": _with_texts(rows, p.reports.criterion_texts(key))}
 
@@ -34,11 +33,10 @@ def require_accepted(p: Ports, sq: Squad, repo: str, sha: str) -> list[dict]:
         raise SquadError(f"{repo}: no accepted quality control for develop {sha[:7]}; "
                          f"run 'omi_squad.py quality-control {repo}'")
     # A report for this sha wins over any newer-mtime stale report (duplicate chores, coarse mtimes).
-    found = next((r for r in p.reports.reports(repo) if p.reports.report_sha(r[1]) == sha), None)
-    if not found:
+    key = next((k for k in p.reports.reports(repo) if p.reports.report_sha(k) == sha), None)
+    if not key:
         refuse()
-    key, path = found
-    rows = _with_texts(parse_report(path), p.reports.criterion_texts(key))
+    rows = _with_texts(p.reports.rows(key), p.reports.criterion_texts(key))
     # F3/F5: refuse unless every row is PASS or accepted; an empty report for this sha is accepted (see run).
     if any(r["result"] != "PASS" and not r.get("accepted") for r in rows):
         refuse()

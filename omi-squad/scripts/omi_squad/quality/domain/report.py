@@ -1,7 +1,6 @@
 """acceptance.md: its rows (parse and render), criterion texts, and which PASS rows carry over to a re-run."""
 import re
 from collections.abc import Callable
-from pathlib import Path
 
 RESULTS = ("PASS", "FAIL", "CANNOT_CHECK")
 
@@ -26,9 +25,8 @@ def _parse_row(line: str) -> dict | None:
             "files": cells[4] if len(cells) > 4 else "", "accepted": accepted, "text": text}
 
 
-def parse_report(path: Path) -> list[dict]:
-    """Parse acceptance.md: optional `develop: <sha>` header line, then the table rows."""
-    text = Path(path).read_text(encoding="utf-8")
+def parse_report(text: str) -> list[dict]:
+    """Parse an acceptance.md body: optional `develop: <sha>` header line, then the table rows."""
     rows = []
     for line in text.splitlines():
         if line.strip().startswith("|"):

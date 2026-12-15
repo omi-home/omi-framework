@@ -1,11 +1,12 @@
-"""The quality reports on disk and the git facts they need: acceptance.md / criteria.md of the quality chores,
-the hub sha, a task's recorded merge and the folders or files a merge touched."""
+"""The quality chores' run files (acceptance.md, criteria.md), the workspace documents criteria come from,
+and the git and run-state facts quality control reads. Implements the quality Reports, Docs, GitFacts and
+RunState ports."""
 import json
 import re
 import subprocess
 from pathlib import Path
 
-from ..domain.report import _criterion_texts
+from ..domain.report import _criterion_texts, parse_report
 from ...shared.adapters.git import Git
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import hub_path, runs_dir
@@ -17,39 +18,67 @@ def write_criteria(path: Path, rows: list[dict]) -> None:
                           encoding="utf-8", newline="\n")
 
 
-def report_sha(path: Path) -> str | None:
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError:
-        return None
-    m = re.search(r"^develop:\s*(\S+)", text, re.M)
-    return m.group(1) if m else None
-
-
 class ReportFiles:
-    """`sq` is the workspace's settings; `board` finds the quality chores and the task files of a feature."""
+    """`sq` is the workspace's settings; `board` finds the quality chores.
+    Report methods take the quality chore's key: its files are `runs/<key>/acceptance.md` and `criteria.md`."""
 
     def __init__(self, sq: Squad, board, git: Git):
         self.sq, self.board, self.git = sq, board, git
 
-    write_criteria = staticmethod(write_criteria)
-    report_sha = staticmethod(report_sha)
+    def _acceptance(self, key: str) -> Path:
+        return runs_dir(self.sq, key) / "acceptance.md"
 
-    def reports(self, repo: str) -> list[tuple[str, Path]]:
-        """All (chore key, acceptance.md) for the repo, newest first by (mtime, board order)."""
+    def reports(self, repo: str) -> list[str]:
+        """Keys of the repo's quality chores that have an acceptance.md, newest first by (mtime, board order)."""
         found = []
         for item in self.board.call("list", "--repo", repo):
             if item.get("kind") != "chore" or item.get("title") != f"Quality control before release of {repo}":
                 continue
-            path = runs_dir(self.sq, item["key"]) / "acceptance.md"
+            path = self._acceptance(item["key"])
             if path.exists():
-                found.append((path.stat().st_mtime_ns, item["key"], path))
-        return [(key, path) for _, key, path in sorted(found, reverse=True)]
+                found.append((path.stat().st_mtime_ns, item["key"]))
+        return [key for _, key in sorted(found, reverse=True)]
+
+    def make_run_folder(self, key: str) -> None:
+        runs_dir(self.sq, key).mkdir(parents=True, exist_ok=True)
+
+    def has_report(self, key: str) -> bool:
+        return self._acceptance(key).exists()
+
+    def rows(self, key: str) -> list[dict]:
+        """The parsed rows of the chore's acceptance.md."""
+        return parse_report(self._acceptance(key).read_text(encoding="utf-8"))
+
+    def write_report(self, key: str, text: str) -> None:
+        self._acceptance(key).write_text(text, encoding="utf-8", newline="\n")
+
+    def remove_report(self, key: str) -> None:
+        self._acceptance(key).unlink(missing_ok=True)
+
+    def report_sha(self, key: str) -> str | None:
+        """The `develop: <sha>` header of the chore's acceptance.md; None without a report or header."""
+        try:
+            text = self._acceptance(key).read_text(encoding="utf-8")
+        except OSError:
+            return None
+        m = re.search(r"^develop:\s*(\S+)", text, re.M)
+        return m.group(1) if m else None
+
+    def write_criteria(self, key: str, rows: list[dict]) -> None:
+        write_criteria(runs_dir(self.sq, key) / "criteria.md", rows)
 
     def criterion_texts(self, key: str) -> dict[str, str]:
         """id -> criterion text from the chore's criteria.md ({} when there is none)."""
         path = runs_dir(self.sq, key) / "criteria.md"
         return _criterion_texts(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    def read(self, rel_path: str) -> str | None:
+        """A workspace document's text (a feature's linked spec or plan); None when it is not a file."""
+        path = Path(self.sq.root) / rel_path
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    def has_hub(self, repo: str) -> bool:
+        return hub_path(self.sq, repo).exists()
 
     def hub_sha(self, repo: str) -> str:
         sha = self.git.run(hub_path(self.sq, repo), "rev-parse", f"refs/heads/{self.sq.base_branch}", check=False)
@@ -108,12 +137,3 @@ class ReportFiles:
             return True
         touched = set(changed.splitlines())
         return bool(touched & files)
-
-    def feature_files(self, feature_key: str) -> set[str]:
-        """Repo-relative files of the done tasks under a feature (its task files)."""
-        files = set()
-        for item in self.board.call("list", "--repo", self.board.show(feature_key).get("repo") or ""):
-            if item.get("parent") == feature_key and item.get("kind") in ("task", "bug", "chore"):
-                for f in item.get("files", []):
-                    files.add(f["path"] if isinstance(f, dict) else str(f))
-        return files

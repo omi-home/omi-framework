@@ -1,13 +1,13 @@
 """quality-control <repo>: write the criteria of the features since the last release, run the quality control
 agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows)."""
 from ..domain.criteria import criteria_for
-from ..domain.report import _carried_rows, _render_report, parse_report
+from ..domain.report import _carried_rows, _render_report
 from ..ports import Board, Ports
 from .bugs import _bug_files, _create_bug, _sync_bug_files
 from .features_since import features_since
 from ...pipeline.domain.stops import Stop
 from ...shared.domain.errors import InfraError, SquadError
-from ...shared.domain.paths import hub_path, runs_dir
+from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 
 ROLE = "quality-control-engineer"
@@ -25,47 +25,54 @@ def _chore_key(board: Board, repo: str) -> str:
     return key
 
 
+def _feature_files(board: Board, feature_key: str) -> set[str]:
+    """Repo-relative files of the done tasks under a feature (its task files)."""
+    files = set()
+    for item in board.call("list", "--repo", board.show(feature_key).get("repo") or ""):
+        if item.get("parent") == feature_key and item.get("kind") in ("task", "bug", "chore"):
+            for f in item.get("files", []):
+                files.add(f["path"] if isinstance(f, dict) else str(f))
+    return files
+
+
 def _previous(p: Ports, sq: Squad, key: str, criteria: list[dict], new_sha: str) -> tuple[list[dict], set[str]]:
     """PASS rows from the previous report whose feature saw no merge touching its task files since.
     Returns (carried rows, ids the agent must check)."""
-    prev_path = runs_dir(sq, key) / "acceptance.md"
-    if not prev_path.exists():
+    if not p.reports.has_report(key):
         return [], {row["id"] for row in criteria}
-    prev_sha = p.reports.report_sha(prev_path)
+    prev_sha = p.reports.report_sha(key)
     if not prev_sha or prev_sha == new_sha:
         return [], {row["id"] for row in criteria}
     hb = hub_path(sq, p.board.show(key).get("repo") or "")
-    prev = {row["id"]: row for row in parse_report(prev_path)}
+    prev = {row["id"]: row for row in p.reports.rows(key)}
     feature_files: dict[str, set[str]] = {}
 
     def touched(feature: str) -> bool:
         if feature not in feature_files:
-            feature_files[feature] = p.reports.feature_files(feature)
-        return p.reports.touched(hb, prev_sha, new_sha, feature_files[feature])
+            feature_files[feature] = _feature_files(p.board, feature)
+        return p.git.touched(hb, prev_sha, new_sha, feature_files[feature])
 
     return _carried_rows(criteria, prev, p.reports.criterion_texts(key), touched)
 
 
 def run(p: Ports, sq: Squad, repo: str) -> Stop:
     key = _chore_key(p.board, repo)
-    if not hub_path(sq, repo).exists():
+    if not p.git.has_hub(repo):
         raise SquadError(f"{repo}: no hub {sq.base_branch}")
     p.plan.push_base(repo)
-    sha = p.reports.hub_sha(repo)
+    sha = p.git.hub_sha(repo)
     features = features_since(p, sq, repo)
-    criteria = [row for feature in features for row in criteria_for(sq.root, feature)]
-    folder = runs_dir(sq, key)
-    folder.mkdir(parents=True, exist_ok=True)
+    criteria = [row for feature in features for row in criteria_for(feature, p.docs.read)]
+    p.reports.make_run_folder(key)
     carried, check_ids = _previous(p, sq, key, criteria, sha)
-    path = folder / "acceptance.md"
-    p.reports.write_criteria(folder / "criteria.md", [r for r in criteria if r["id"] in check_ids])
+    p.reports.write_criteria(key, [r for r in criteria if r["id"] in check_ids])
     if not check_ids:
         # F8: everything carries over; no agent run, just refresh the sha.
         rows = sorted(carried, key=lambda r: [c["id"] for c in criteria].index(r["id"]))
-        path.write_text(_render_report(sha, rows), encoding="utf-8", newline="\n")
+        p.reports.write_report(key, _render_report(sha, rows))
         return Stop(key, "passed", "")
     # F1: the previous report must not survive into this run (carried rows are already read above).
-    path.unlink(missing_ok=True)
+    p.reports.remove_report(key)
     # F7: stage review while the rev slot is held, so slots._stale sees the lock as live.
     # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
     # _chore_key/reports find the chore whatever its stage.
@@ -94,10 +101,10 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
         remove_group()
         return Stop(key, outcome.kind, outcome.detail)
     # The agent wrote acceptance.md for the ids it checked; merge carried PASS rows back in criteria order.
-    if not path.exists():
+    if not p.reports.has_report(key):
         remove_group()
         return Stop(key, "blocked", "quality control agent wrote no acceptance.md")
-    checked = {row["id"]: row for row in parse_report(path)}
+    checked = {row["id"]: row for row in p.reports.rows(key)}
     carried_by_id = {r["id"]: r for r in carried}
     rows = []
     for crit in criteria:
@@ -114,7 +121,7 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
             rows.append({"id": crit["id"], "feature": crit["feature"], "result": "CANNOT_CHECK",
                          "evidence": "not reported by the quality control agent", "expected_vs_seen": "",
                          "files": "", "accepted": None, "text": crit["text"]})
-    path.write_text(_render_report(sha, rows), encoding="utf-8", newline="\n")
+    p.reports.write_report(key, _render_report(sha, rows))
     remove_group()   # only after the rewrite: a dead daemon cannot leave the agent's raw file trusted
     failed = [r for r in rows if r["result"] == "FAIL"]
     cannot = [r for r in rows if r["result"] == "CANNOT_CHECK" and not r.get("accepted")]

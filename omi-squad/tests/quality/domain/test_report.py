@@ -1,7 +1,5 @@
 """acceptance.md rendering and parsing round-trip a row unchanged."""
-import tempfile
 import unittest
-from pathlib import Path
 
 import helpers  # noqa: F401  (puts the plugin scripts on sys.path)
 from omi_squad.quality.domain.report import _render_report, parse_report
@@ -9,10 +7,8 @@ from omi_squad.quality.domain.report import _render_report, parse_report
 
 class ReportRoundTripTests(unittest.TestCase):
     def _roundtrip(self, rows):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "acceptance.md"
-            path.write_text(_render_report("abc123", rows), encoding="utf-8")
-            return parse_report(path), path.read_text(encoding="utf-8")
+        text = _render_report("abc123", rows)
+        return parse_report(text), text
 
     def _row(self, text):
         return {"id": "OMI-1.1", "result": "PASS", "evidence": "ran it", "expected_vs_seen": "",

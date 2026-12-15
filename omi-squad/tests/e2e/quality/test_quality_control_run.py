@@ -256,7 +256,7 @@ class QualityControlRun(unittest.TestCase):
         text = (self.fake.runs(key) / "acceptance.md").read_text(encoding="utf-8")
         self.assertTrue(text.startswith(f"develop: {new_sha}"))
         self.assertIn("rechecked", text)
-        rows = parse_report(self.fake.runs(key) / "acceptance.md")
+        rows = parse_report((self.fake.runs(key) / "acceptance.md").read_text(encoding="utf-8"))
         self.assertEqual([r["id"] for r in rows], ["OMI-1.1", "OMI-1.2"])
         self.assertEqual(second.kind, "passed")
 
@@ -352,7 +352,7 @@ class QualityControlRun(unittest.TestCase):
         second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), before)
-        rows = parse_report(self.fake.runs(first.key) / "acceptance.md")
+        rows = parse_report((self.fake.runs(first.key) / "acceptance.md").read_text(encoding="utf-8"))
         self.assertEqual(rows[0]["text"], pipe_text)
 
     def test_text_named_text_carries_over(self):
@@ -478,7 +478,7 @@ class QualityControlRun(unittest.TestCase):
         item = self.qc_item()
         text = (self.fake.runs(item["key"]) / "acceptance.md").read_text(encoding="utf-8")
         self.assertTrue(text.startswith(f"develop: {self.sha}"), text)
-        rows = parse_report(self.fake.runs(item["key"]) / "acceptance.md")
+        rows = parse_report((self.fake.runs(item["key"]) / "acceptance.md").read_text(encoding="utf-8"))
         self.assertEqual([r["id"] for r in rows], ["OMI-1.1", "OMI-1.2"])
         self.assertEqual(rows[-1]["result"], "CANNOT_CHECK")
         self.assertTrue(all(not r["accepted"] for r in rows))

@@ -18,11 +18,16 @@ class CriteriaTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def read(self, rel: str) -> str | None:
+        """A linked document's text, None when it is not a file (as the report files adapter reads it)."""
+        path = self.root / rel
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
     def test_acceptance_criteria_bullets_have_ordered_ids(self):
         (self.root / "docs/specs/test.md").write_text(
             "## Acceptance criteria\n- First criterion\n- Second criterion\n", encoding="utf-8")
         feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "docs/specs/test.md"}]}
-        rows = criteria_for(self.root, feature)
+        rows = criteria_for(feature, self.read)
         self.assertEqual([row["id"] for row in rows], ["OMI-9.1", "OMI-9.2"])
         self.assertEqual([row["text"] for row in rows], ["First criterion", "Second criterion"])
 
@@ -31,7 +36,7 @@ class CriteriaTests(unittest.TestCase):
             "## Success\nThe product works correctly.\n\n## Goals\n- First goal\n- Second goal\n",
             encoding="utf-8")
         feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "docs/specs/test.md"}]}
-        rows = criteria_for(self.root, feature)
+        rows = criteria_for(feature, self.read)
         self.assertEqual([r["text"] for r in rows], ["The product works correctly.", "First goal", "Second goal"])
         self.assertEqual([r["source"] for r in rows],
                          ["docs/specs/test.md:Success", "docs/specs/test.md:Goals", "docs/specs/test.md:Goals"])
@@ -42,12 +47,12 @@ class CriteriaTests(unittest.TestCase):
             encoding="utf-8")
         feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "none (not written)"},
                                                 {"kind": "plan", "target": "docs/plans/test.md"}]}
-        rows = criteria_for(self.root, feature)
+        rows = criteria_for(feature, self.read)
         self.assertEqual([r["text"] for r in rows], ["Deliver the feature.", "Preserve compatibility"])
 
     def test_no_written_criteria_fallback(self):
         feature = {"key": "OMI-9", "links": []}
-        self.assertEqual(criteria_for(self.root, feature)[0]["text"], "no written criteria")
+        self.assertEqual(criteria_for(feature, self.read)[0]["text"], "no written criteria")
 
     def test_write_criteria_format(self):
         path = self.root / "criteria.md"

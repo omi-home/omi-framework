@@ -173,5 +173,6 @@ def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
 
 
 def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:
+    files = ReportFiles(sq, board, Git())
     return QualityPorts(board=board, agents=_Agents(sq, board), containers=_Containers(sq), plan=_Plan(sq, board),
-                        release=_ReleaseUnits(), reports=ReportFiles(sq, board, Git()))
+                        release=_ReleaseUnits(), reports=files, docs=files, git=files, state=files)

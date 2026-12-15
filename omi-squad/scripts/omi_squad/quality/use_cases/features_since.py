@@ -22,22 +22,22 @@ def features_since(p: Ports, sq: Squad, repo: str) -> list[dict]:
     for feature in features:
         linked_tasks = [task for task in tasks if task.get("parent") == feature["key"]]
         for task in linked_tasks:
-            sha, before_sha = p.reports.merge_sha(task["key"])
+            sha, before_sha = p.state.merge_sha(task["key"])
             if not sha:
                 continue
             if units is None:
                 tag = p.release.last_tag(host, "v*")
-                if tag and p.reports.before(host, sha, tag):
+                if tag and p.git.before(host, sha, tag):
                     continue
                 result.append(feature)
                 break
-            touched = p.reports.touched_folders(host, sha, units, before_sha)
+            touched = p.git.touched_folders(host, sha, units, before_sha)
             # Released only when every touched unit's tag contains it (a merge shipping both
             # plugins stays listed until both have tagged it); a root-only merge (no folder
             # touched) is released by any unit tag that contains it.
             touched_units = [u for u in units if u["folder"] in touched]
-            released = (any(u["last"] and p.reports.before(host, sha, u["last"]) for u in units) if not touched_units
-                        else all(u["last"] and p.reports.before(host, sha, u["last"]) for u in touched_units))
+            released = (any(u["last"] and p.git.before(host, sha, u["last"]) for u in units) if not touched_units
+                        else all(u["last"] and p.git.before(host, sha, u["last"]) for u in touched_units))
             if not released:
                 result.append(feature)
                 break
