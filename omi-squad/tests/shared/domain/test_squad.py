@@ -1,8 +1,11 @@
 """Shared domain squad: verify entries, path coverage, and the workspace label."""
+import dataclasses
 import unittest
+from pathlib import PurePath
 
 from omi_squad.shared.domain.errors import ConfigError
-from omi_squad.shared.domain.squad import covers, label_of, verify_entries
+from omi_squad.shared.domain import squad
+from omi_squad.shared.domain.squad import Squad, covers, label_of, verify_entries
 
 
 class VerifyEntries(unittest.TestCase):
@@ -34,6 +37,11 @@ class SquadDomain(unittest.TestCase):
         self.assertEqual(label_of("E:/Orgs/X"), label_of("e:/orgs/x"))
         self.assertNotEqual(label_of("E:/Orgs/X"), label_of("E:/Orgs/Y"))
         self.assertRegex(label_of("E:/Orgs/X"), r"^[0-9a-f]{10}$")
+
+    def test_root_is_a_pure_path(self):
+        # Catches: the squad root typed as a concrete Path, so domain and use cases can do file I/O through it.
+        self.assertIs({f.name: f.type for f in dataclasses.fields(Squad)}["root"], PurePath)
+        self.assertFalse(hasattr(squad, "Path"))
 
 
 if __name__ == "__main__":

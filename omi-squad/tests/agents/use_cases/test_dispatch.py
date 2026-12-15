@@ -1,25 +1,21 @@
 """Dispatch with fake ports: design check, lock, stage move, then agent_run."""
-import tempfile
+import json
 import unittest
-from pathlib import Path
+from pathlib import PurePosixPath
 from unittest import mock
 
 import helpers  # noqa: F401
-from fake_ports import FakeBoard, fake_ports
+from fake_ports import FakeBoard, FakeFiles, fake_ports
 from omi_squad.agents.use_cases import dispatch as dispatch_use
 from omi_squad.agents.domain.report import Outcome
-from omi_squad.agents.use_cases.dispatch import dispatch
+from omi_squad.agents.use_cases.dispatch import dispatch, last_run
 from omi_squad.shared.domain.squad import Squad
 
 
 class DispatchFakes(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.sq = Squad(root=Path(self._tmp.name), base_branch="develop", max_parallel=1, max_attempts=3,
+        self.sq = Squad(root=PurePosixPath("ws"), base_branch="develop", max_parallel=1, max_attempts=3,
                         gate_slots=1, profiles={}, apps=[], label="x")
-
-    def tearDown(self):
-        self._tmp.cleanup()
 
     def test_dispatch_checks_design_locks_and_moves_stage_first(self):
         board = FakeBoard()
@@ -41,6 +37,15 @@ class DispatchFakes(unittest.TestCase):
                 mock.patch.object(dispatch_use, "collect", return_value="collected") as collect:
             self.assertEqual(dispatch(ports, self.sq, "OMI-2", None, None, None), "collected")
         collect.assert_called_once()
+
+    def test_last_run_is_the_roles_latest_by_number(self):
+        # Catches: run-10 taken as older than run-9 (text order), or another role's run picked.
+        files = FakeFiles(runs={"OMI-2": {
+            f"run-{n}.json": json.dumps({"meta": {"role": role, "profile": f"p{n}"}, "stdout": ""})
+            for n, role in ((9, "engineer"), (10, "engineer"), (11, "reviewer"))}})
+        ports = fake_ports(files=files)
+        self.assertEqual(last_run(ports, self.sq, "OMI-2", "engineer")["profile"], "p10")
+        self.assertIsNone(last_run(ports, self.sq, "OMI-3", "engineer"))
 
 
 if __name__ == "__main__":

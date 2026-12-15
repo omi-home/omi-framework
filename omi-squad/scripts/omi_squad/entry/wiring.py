@@ -28,6 +28,7 @@ from ..shared.adapters.docker.containers import DockerContainers
 from ..shared.adapters.git import Git
 from ..shared.adapters.harness import registry as harness_registry
 from ..shared.adapters.settings_file import repo_of
+from ..shared.adapters.run_files import RunFiles
 from ..shared.adapters.run_state import RunState
 from ..agents.adapters.files import RealFiles
 from ..agents.adapters.slot_lock import SlotLock
@@ -46,6 +47,20 @@ class _Clock:
         return datetime.now().astimezone()
 
 
+TEMPLATES = Path(__file__).resolve().parents[3] / "templates"
+
+
+class _Templates:
+    """The plugin's `templates/` texts: `<role>/<name>`, or `<name>` at the top when `role` is empty."""
+
+    def text(self, role: str, name: str) -> str:
+        return (TEMPLATES / role / name).read_text(encoding="utf-8")
+
+
+class _AgentsFiles(RunFiles, RealFiles):
+    """The packet's workspace copies (RealFiles) and the task's run folder (RunFiles, whose `exists` wins)."""
+
+
 def plan_ports(sq: Squad, board: BoardClient) -> PlanPorts:
     return PlanPorts(board=board, git=Git(), repos=HubRepos(sq), state=RunState(sq),
                      containers=DockerContainers(sq))
@@ -54,7 +69,8 @@ def plan_ports(sq: Squad, board: BoardClient) -> PlanPorts:
 def agents_ports(sq: Squad, board: BoardClient) -> AgentsPorts:
     containers = DockerContainers(sq)
     return AgentsPorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers),
-                       state=RunState(sq), harnesses=_Harnesses(), clock=_Clock(), files=RealFiles(), slot_lock=SlotLock(sq))
+                       state=RunState(sq), harnesses=_Harnesses(), clock=_Clock(), files=_AgentsFiles(sq),
+                       slot_lock=SlotLock(sq), templates=_Templates())
 
 
 class _Containers(DockerContainers):
@@ -88,7 +104,7 @@ class _Agents:
         agents_slots.release_held(agents_ports(self.sq, self.board), self.sq, kind, key)
 
     def last_run(self, key: str, role: str) -> dict | None:
-        return agents_dispatch.last_run(self.sq, key, role)
+        return agents_dispatch.last_run(agents_ports(self.sq, self.board), self.sq, key, role)
 
     def agent_run(self, key: str, **kwargs):
         return agents_agent_run.agent_run(agents_ports(self.sq, self.board), self.sq, key, **kwargs)

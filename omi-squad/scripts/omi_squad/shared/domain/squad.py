@@ -1,14 +1,14 @@
 """The squad itself: its settings and profiles, the workspace label, which verify entries cover a task's files."""
 import hashlib
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import PurePath
 
 from .errors import ConfigError
 
 
 @dataclass(frozen=True)
 class Squad:
-    root: Path
+    root: PurePath
     base_branch: str
     max_parallel: int
     max_attempts: int

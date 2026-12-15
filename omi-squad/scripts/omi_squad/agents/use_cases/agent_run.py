@@ -1,10 +1,8 @@
 """One agent run of a task: claim a slot, pick a profile, run the harness in its container, keep the stdout."""
 import json
 import re
-from pathlib import Path
 
 from ...shared.domain.naming import display_name
-from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 from ...shared.domain.errors import DockerTimeout, SquadError
 from ..domain.report import Outcome
@@ -19,15 +17,15 @@ def _dispatch_resumable(*args):
     from .dispatch import _resumable   # dispatch imports this module; lazy breaks the cycle
     return _resumable(*args)
 
-TEMPLATES = Path(__file__).resolve().parents[4] / "templates"
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
 AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
 
 
-def _numbered_file(runs: Path, prefix: str, suffix: str) -> Path:
-    numbers = [int(m.group(1)) for p in runs.glob(f"{prefix}-*{suffix}")
-               if (m := re.fullmatch(rf"{prefix}-(\d+){re.escape(suffix)}", p.name))]
-    return runs / f"{prefix}-{max(numbers, default=0) + 1}{suffix}"
+def _numbered_file(p: Ports, key: str, prefix: str, suffix: str) -> str:
+    """The next free `<prefix>-<n><suffix>` name in the task's run folder."""
+    numbers = [int(m.group(1)) for name in p.files.names(key, f"{prefix}-*{suffix}")
+               if (m := re.fullmatch(rf"{prefix}-(\d+){re.escape(suffix)}", name))]
+    return f"{prefix}-{max(numbers, default=0) + 1}{suffix}"
 
 
 
@@ -64,7 +62,6 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     repo = item["repo"] or ""
     level = level or item["effective_level"]
     workdir = f"/ws/{repo}" if repo else "/ws"
-    runs = runs_dir(sq, key)
     jobs = p.jobs
 
     def pick(first: bool) -> dict:
@@ -123,9 +120,9 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                         state["base_sha"] = prepared["base_sha"]
                         p.state.save(key, state)
                     if role == "engineer":
-                        (runs / "report.md").unlink(missing_ok=True)   # the report must come from this run
+                        p.files.remove(key, "report.md")   # the report must come from this run
                         build_packet.build(p, sq, key, f"task/{key}")
-                rules = (TEMPLATES / role / "AGENTS.md").read_text(encoding="utf-8")
+                rules = p.templates.text(role, "AGENTS.md")
                 for path, text in h.files_for(role, answer, rules, run_model, run_effort).items():
                     p.containers.write_file(name, path, text)
                 env = h.env_for(answer, p.board.secret(answer["account"]), role)
@@ -133,11 +130,10 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     result = p.containers.exec_(name, argv, workdir=workdir, check=False, env=env,
                                           timeout=AGENT_RUN_SECONDS)
                 except DockerTimeout as timed_out:
-                    log = _numbered_file(runs, "stalled", ".log")
-                    log.write_text((timed_out.stdout or "") + (timed_out.stderr or ""),
-                                   encoding="utf-8", newline="\n")
+                    log = _numbered_file(p, key, "stalled", ".log")
+                    p.files.write(key, log, (timed_out.stdout or "") + (timed_out.stderr or ""))
                     stalled = Outcome("stalled", f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
-                                                 f"see /runs/{key}/{log.name}")
+                                                 f"see /runs/{key}/{log}")
                     p.board.agent_run(key, run=run["run_id"], outcome="error")
                     return stalled
                 parsed = h.parse_result(result.stdout)
@@ -147,12 +143,12 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     continue
                 if not parsed["ok"] and _usage_limited(p.board, answer["account"], parsed, p.clock.now()):
                     _record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
-                                        _numbered_file(runs, "limited", ".json"), result.stdout)
+                                        _numbered_file(p, key, "limited", ".json"), result.stdout)
                     if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
-                        message = _numbered_file(runs, "usage-limit", ".md")
-                        message.write_text("Your previous run stopped at a usage limit. Continue the task where "
-                                           "you left off.\n", encoding="utf-8", newline="\n")
-                        session = {"id": parsed["session_id"], "message": f"/runs/{key}/{message.name}",
+                        message = _numbered_file(p, key, "usage-limit", ".md")
+                        p.files.write(key, message, "Your previous run stopped at a usage limit. Continue the task "
+                                                    "where you left off.\n")
+                        session = {"id": parsed["session_id"], "message": f"/runs/{key}/{message}",
                                    "model": run_model, "harness": answer["harness"]}
                         continued = True
                     answer = None   # the limited account now rests: the next pick passes it by
@@ -160,11 +156,11 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 record = {"meta": {**run, "slot": role, "role": role}, "stdout": result.stdout}
                 if not parsed["session_id"]:   # no JSON result: the harness stderr is the only hint why
                     record["stderr"] = (result.stderr or "")[-STDERR_KEPT:]
-                _numbered_file(runs, "run", ".json").write_text(json.dumps(record), encoding="utf-8")
+                p.files.write(key, _numbered_file(p, key, "run", ".json"), json.dumps(record))
                 if finish:
                     done = p.jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                                     "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
-                    (runs / "finish.json").write_text(json.dumps(done), encoding="utf-8")
+                    p.files.write(key, "finish.json", json.dumps(done))
             except BaseException:
                 p.board.agent_run(key, run=run["run_id"], outcome="error")   # never leave the row "running"
                 raise

@@ -1,6 +1,7 @@
 """In-memory fakes of the agents ports, for use-case tests: scripted picks, runs and slots."""
 from datetime import datetime, timezone
-from pathlib import Path
+import fnmatch
+from pathlib import PurePosixPath
 
 from omi_squad.agents.ports import Ports
 from omi_squad.pipeline.ports import Ports as PipelinePorts
@@ -168,17 +169,18 @@ class FakeHarnesses:
 
 
 class FakeFiles:
-    """In-memory filesystem: paths are strings; copy_tree records the destination."""
+    """In-memory filesystem: workspace paths are strings (copy_tree records the destination); a task's run folder
+    is `runs[key][name] -> text` (under `<root>/.omi/squad/runs/<key>/`), the workspace files a use case reads are `workspace[rel] -> text`."""
 
-    def __init__(self, files=()):
+    def __init__(self, files=(), runs=None, workspace=None, root="ws"):
+        self.root = root
         self.files = set(str(p) for p in files)
+        self.runs = {k: dict(v) for k, v in (runs or {}).items()}
+        self.workspace = dict(workspace or {})
         self.copied, self.trees, self.removed = [], [], []
 
     def is_file(self, path):
         return str(path) in self.files
-
-    def exists(self, path):
-        return any(f == str(path) or f.startswith(str(path) + "/") for f in self.files) or str(path) in self.files
 
     def remove_tree(self, path):
         self.removed.append(str(path))
@@ -195,9 +197,50 @@ class FakeFiles:
         for f in found:
             dest = str(dst) + f[len(str(src)):]
             if "approved" not in f.rsplit("/", 1)[-1]:
-                result.append(Path(dest))
+                result.append(PurePosixPath(dest))
                 self.files.add(dest)
         return result
+
+    # A task's run folder
+
+    def read(self, key, name):
+        return self.runs.get(key, {}).get(name)
+
+    def write(self, key, name, text):
+        self.runs.setdefault(key, {})[name] = text
+
+    def append(self, key, name, text):
+        self.write(key, name, (self.read(key, name) or "") + text)
+
+    def remove(self, key, name):
+        self.runs.get(key, {}).pop(name, None)
+
+    def exists(self, key, name):
+        folder = self.runs.get(key, {})
+        return name in folder or any(n.startswith(name + "/") for n in folder) or \
+            any(f.startswith(f"{self.path(key, name)}/") for f in self.files)
+
+    def names(self, key, pattern):
+        return sorted(n for n in self.runs.get(key, {}) if fnmatch.fnmatchcase(n, pattern))
+
+    def move(self, key, src, dst):
+        self.write(key, dst, self.runs[key].pop(src))
+
+    def path(self, key, name):
+        return f"{self.root}/.omi/squad/runs/{key}/{name}"
+
+    def read_workspace(self, rel):
+        return self.workspace.get(rel)
+
+
+class FakeTemplates:
+    """Template texts by (role, name); an unknown one reads as `<role>/<name>`."""
+
+    def __init__(self, texts=None):
+        self.texts = dict(texts or {})
+
+    def text(self, role, name):
+        return self.texts.get((role, name), f"{role}/{name}")
 
 
 class FakeSlotLock:
@@ -226,12 +269,13 @@ class FakeClock:
 
 
 def fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=None, clock=None,
-               files=None, slot_lock=None) -> Ports:
+               files=None, slot_lock=None, templates=None) -> Ports:
     """A Ports bundle of fakes; arguments replace the matching fake."""
     return Ports(board=board or FakeBoard(), containers=containers or FakeContainers(),
                  jobs=jobs or FakeJobs(), state=state or FakeState(),
                  harnesses=harnesses or FakeHarnesses(), clock=clock or FakeClock(),
-                 files=files or FakeFiles(), slot_lock=slot_lock or FakeSlotLock())
+                 files=files or FakeFiles(), slot_lock=slot_lock or FakeSlotLock(),
+                 templates=templates or FakeTemplates())
 
 
 class PlanFakeBoard:

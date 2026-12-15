@@ -406,7 +406,7 @@ class Runs(unittest.TestCase):
     def test_resume_not_across_harnesses(self):
         # Catches: a fix round on another harness resuming with the last harness's session id.
         self.dispatch()
-        self.assertEqual(last_run(self.sq, "OMI-2", "engineer")["harness"], "claudecode")
+        self.assertEqual(last_run(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer")["harness"], "claudecode")
         other = self.other_harness()
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"}, session="o-1")
         outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
@@ -416,7 +416,7 @@ class Runs(unittest.TestCase):
         self.assertNotIn("--resume", argv)
         self.assertIn("/runs/OMI-2/fix-1.md", " ".join(argv))
         other.resume_cmd.assert_not_called()
-        self.assertEqual(last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
+        self.assertEqual(last_run(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer")["harness"], "other")
 
     def test_engineer_on_opencode(self):
         # Catches: an OpenCode pick run with Claude Code's argv, stdin, env or files.
@@ -486,7 +486,7 @@ class Runs(unittest.TestCase):
             self.other_harness(stack)
             self.fake.agent = lambda slot, argv, cwd: ""   # fails before any session exists
             self.assertEqual(resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md").kind, "infra")
-        self.assertEqual(last_run(self.sq, "OMI-2", "engineer")["harness"], "other")
+        self.assertEqual(last_run(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer")["harness"], "other")
         state = RunState(self.sq).load("OMI-2")
         self.assertEqual((state["engineer_session"], state["engineer_session_harness"]), ("s-1", "claudecode"))
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})

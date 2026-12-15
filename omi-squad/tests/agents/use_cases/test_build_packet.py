@@ -3,12 +3,13 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from helpers import PLUGIN, make_root
-from fake_ports import FakeFiles, fake_ports
+from fake_ports import FakeBoard, FakeFiles, FakeTemplates, fake_ports
 from omi_squad.agents.use_cases import build_packet
 from omi_squad.agents.use_cases.build_packet import _copy_context
+from omi_squad.shared.domain.squad import Squad
 from omi_squad.entry import wiring
 from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.shared.adapters import settings_file
@@ -126,6 +127,10 @@ class Packet(unittest.TestCase):
 class CopyContextSelection(unittest.TestCase):
     """Packet selection with in-memory files: spec/plan links, design folders, design-system file."""
 
+    def setUp(self):
+        self.sq = Squad(root=PurePosixPath("ws"), base_branch="develop", max_parallel=1, max_attempts=3,
+                        gate_slots=1, profiles={}, apps=[], label="x")
+
     def test_copy_context_selects_linked_files_and_design(self):
 
         files = FakeFiles({
@@ -136,13 +141,12 @@ class CopyContextSelection(unittest.TestCase):
             "ws/docs/design/design-system.md",
         })
         ports = fake_ports(files=files)
-        root = Path("ws")
         item = {"key": "OMI-2", "links": [
             {"kind": "spec", "target": "docs/specs/shop.md"},
             {"kind": "plan", "target": "docs/plans/shop.md"},
             {"kind": "design", "target": "docs/design/orders/list.html"},
         ]}
-        copied = _copy_context(ports, root, [item], Path("ws/.omi/squad/runs/OMI-2/context"))
+        copied = _copy_context(ports, self.sq, [item], "OMI-2")
         dests = [str(p) for p in copied]
         self.assertIn("ws/.omi/squad/runs/OMI-2/context/spec/shop.md", dests)
         self.assertIn("ws/.omi/squad/runs/OMI-2/context/plan/shop.md", dests)
@@ -150,6 +154,29 @@ class CopyContextSelection(unittest.TestCase):
         self.assertNotIn("ws/.omi/squad/runs/OMI-2/context/design/orders/approved", dests)
         self.assertIn("ws/.omi/squad/runs/OMI-2/context/design/design-system.md", dests)
         self.assertEqual(files.trees, [("ws/docs/design/orders", "ws/.omi/squad/runs/OMI-2/context/design/orders")])
+        self.assertEqual(files.removed, [])
+
+    def test_copy_context_clears_an_earlier_context(self):
+        # Catches: a rebuilt packet keeping files of a link the item no longer has.
+        files = FakeFiles({"ws/.omi/squad/runs/OMI-2/context/spec/old.md"})
+        _copy_context(fake_ports(files=files), self.sq, [{"key": "OMI-2", "links": []}], "OMI-2")
+        self.assertEqual(files.removed, ["ws/.omi/squad/runs/OMI-2/context"])
+
+    def test_build_writes_the_packet_through_the_ports(self):
+        # Catches: the plan's constraints or the report template read past the ports, or task.md not written.
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "body": "build it",
+                                "parent": None, "effective_level": "medium", "files": [],
+                                "links": [{"kind": "plan", "target": "docs/plans/shop.md"}]})
+        files = FakeFiles({"ws/docs/plans/shop.md"},
+                          workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n"})
+        ports = fake_ports(board=board, files=files, templates=FakeTemplates({("", "report.md"): "Write `{report}`."}))
+        path = build_packet.build(ports, self.sq, "OMI-2", "task/OMI-2")
+        self.assertEqual(path, PurePosixPath("ws/.omi/squad/runs/OMI-2/task.md"))
+        self.assertEqual(files.read("OMI-2", "task.md"), "\n".join([
+            "# OMI-2: Orders list", "", "Branch: task/OMI-2 (already checked out in /ws/sandbox/api)", "",
+            "## Task", "", "build it", "", "## Global Constraints", "", "- Go 1.25", "",
+            "## Context", "", "- /runs/OMI-2/context/plan/shop.md", "",
+            "## Report", "", "Write `/runs/OMI-2/report.md`.", ""]))
 
 
 if __name__ == "__main__":

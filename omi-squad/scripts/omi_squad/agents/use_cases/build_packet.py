@@ -2,15 +2,13 @@
 
 Main never adds to the packet (spec 6.6). Paths in the packet are container paths (/runs/<KEY>/..., /ws/<repo>).
 """
-from pathlib import Path
+from pathlib import PurePath
 
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 from ..domain.packet_text import _finding_line, _links, design_feature, design_paths, plan_sections
 from ..ports import Ports
-
-REPORT_TEMPLATE = Path(__file__).resolve().parents[4] / "templates" / "report.md"
 
 
 def check_design(p: Ports, sq: Squad, item: dict) -> None:
@@ -22,11 +20,12 @@ def check_design(p: Ports, sq: Squad, item: dict) -> None:
             raise SquadError(f"{item['key']}: {exc}") from None
 
 
-def _copy_context(p: Ports, root, items: list[dict], context) -> list:
-    """Spec, plan and design of the task and its feature; returns container paths of what was copied."""
-    root = Path(root)
-    context = Path(context)
-    if p.files.exists(context):
+def _copy_context(p: Ports, sq: Squad, items: list[dict], key: str) -> list:
+    """Spec, plan and design of the task and its feature into the run folder's `context/`; returns the host paths
+    of what was copied."""
+    root = sq.root
+    context = runs_dir(sq, key) / "context"
+    if p.files.exists(key, "context"):
         p.files.remove_tree(context)
     copied = []
     for kind in ("spec", "plan"):
@@ -41,7 +40,7 @@ def _copy_context(p: Ports, root, items: list[dict], context) -> list:
         dest = context / "design" / feature.name
         copied += p.files.copy_tree(root / feature, dest)
     system = root / "docs" / "design" / "design-system.md"
-    if designs and p.files.exists(system):
+    if designs and p.files.is_file(system):
         dest = context / "design" / "design-system.md"
         p.files.copy_file(system, dest)
         copied.append(dest)
@@ -59,16 +58,15 @@ def _findings(p: Ports, key: str) -> list[dict]:
     return matched
 
 
-def build(p: Ports, sq: Squad, key: str, branch: str) -> Path:
+def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
+    """Write `runs/<KEY>/task.md`; returns its host path."""
     item = p.board.show(key)   # dispatch has already run check_design
     parent = p.board.show(item["parent"]) if item["parent"] else None
     runs = runs_dir(sq, key)
-    runs.mkdir(parents=True, exist_ok=True)
-    copied = _copy_context(p, sq.root, [item] + ([parent] if parent else []), runs / "context")
+    copied = _copy_context(p, sq, [item] + ([parent] if parent else []), key)
     plan_text = ""
     for target in _links(item, "plan")[:1]:
-        source = sq.root / target
-        plan_text = source.read_text(encoding="utf-8") if source.is_file() else ""
+        plan_text = p.files.read_workspace(target) or ""
     findings = _findings(p, key)
     report = f"/runs/{key}/report.md"
     out = [f"# {key}: {item['title']}", "",
@@ -80,7 +78,6 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> Path:
                 'Fix each in its own commit "fix: ... (F-n)", or write "Ruling: skip F-n <reason>" in the report.', ""]
     context = [f"- /runs/{key}/{p2.relative_to(runs).as_posix()}" for p2 in copied] or ["(none)"]
     out += ["## Context", "", *context, "",
-            "## Report", "", REPORT_TEMPLATE.read_text(encoding="utf-8").replace("{report}", report).strip(), ""]
-    path = runs / "task.md"
-    path.write_text("\n".join(out), encoding="utf-8", newline="\n")
-    return path
+            "## Report", "", p.templates.text("", "report.md").replace("{report}", report).strip(), ""]
+    p.files.write(key, "task.md", "\n".join(out))
+    return runs / "task.md"

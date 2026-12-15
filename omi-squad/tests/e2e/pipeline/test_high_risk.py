@@ -183,7 +183,7 @@ class HighRisk(PipelineBase):
         # Catches: a re-review that cannot resume running fresh on the since-last-review diff only, on whichever
         # reviewer profile comes first (OMI-77 risk 1).
         self._findings_stop()
-        reviewer = agents_dispatch_mod.last_run(self.sq, "OMI-3", "reviewer")["profile"]
+        reviewer = agents_dispatch_mod.last_run(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-3", "reviewer")["profile"]
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
         requests, write = {}, self.fake.reviewer_writes("No findings.")

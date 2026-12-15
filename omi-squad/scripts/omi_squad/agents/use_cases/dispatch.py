@@ -1,21 +1,17 @@
 """Dispatch (the task's first run) and resume (a role's session with a message file)."""
 import json
-import re
 
-from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 from ..domain.report import Outcome
 from ..ports import Ports
 from . import build_packet
 from .agent_run import agent_run
-from .collect import collect
+from .collect import collect, run_names
 
 
-def last_run(sq: Squad, key: str, role: str) -> dict | None:
+def last_run(p: Ports, sq: Squad, key: str, role: str) -> dict | None:
     """The meta of the role's latest kept run file (profile, model, ...); None when there is none."""
-    files = sorted(runs_dir(sq, key).glob("run-*.json"),
-                   key=lambda p: int(re.search(r"\d+", p.name).group()))
-    metas = [json.loads(f.read_text(encoding="utf-8"))["meta"] for f in files]
+    metas = [json.loads(p.files.read(key, name))["meta"] for name in run_names(p, key)]
     return next((m for m in reversed(metas) if m.get("role") == role), None)
 
 
@@ -44,7 +40,7 @@ def resume(p: Ports, sq: Squad, key: str, message_file: str, role: str = "engine
     profile cannot go on with it) run fresh on the task packet plus the message file."""
     state = p.state.load(key)
     session = state[f"{role}_session"]
-    last = last_run(sq, key, role) or {}
+    last = last_run(p, sq, key, role) or {}
 
     def fresh(h, model: str, effort: str) -> list[str]:
         task = f"/runs/{key}/task.md"

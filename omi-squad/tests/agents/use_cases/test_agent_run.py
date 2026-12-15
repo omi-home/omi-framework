@@ -1,14 +1,14 @@
 """agent_run with fake ports: a usage-limited first pick fails over to the second; one slot, rows closed."""
 import json
 import subprocess
-import tempfile
 import unittest
-from pathlib import Path
+from pathlib import PurePosixPath
 
 import helpers  # noqa: F401
-from fake_ports import FakeBoard, FakeContainers, FakeHarnesses, FakeJobs, FakeSlotLock, FakeState, fake_ports
+from fake_ports import (FakeBoard, FakeContainers, FakeFiles, FakeHarnesses, FakeJobs, FakeSlotLock, FakeState,
+                        FakeTemplates, fake_ports)
 from omi_squad.agents.use_cases.agent_run import agent_run
-from omi_squad.shared.domain.paths import runs_dir
+from omi_squad.shared.domain.errors import DockerTimeout
 from omi_squad.shared.domain.squad import Squad
 
 
@@ -32,7 +32,7 @@ class _Adapter:
         return False
 
     def files_for(self, role, account, rules, model, effort):
-        return {}
+        return {"/home/AGENTS.md": rules}
 
     def env_for(self, account, secret, role):
         return {}
@@ -50,13 +50,9 @@ def _parsed(ok=True, session="s-1", usage_text=None):
 
 class AgentRunFakes(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.sq = Squad(root=Path(self._tmp.name), base_branch="develop", max_parallel=1, max_attempts=3,
+        self.sq = Squad(root=PurePosixPath("ws"), base_branch="develop", max_parallel=1, max_attempts=3,
                         gate_slots=1, profiles={}, apps=[], label="x")
-        (runs_dir(self.sq, "OMI-2")).mkdir(parents=True, exist_ok=True)
-
-    def tearDown(self):
-        self._tmp.cleanup()
+        self.files = FakeFiles(runs={"OMI-2": {"report.md": "Status: DONE\n"}})
 
     def test_usage_limit_first_pick_second_runs_row_left_for_collect(self):
         picks = [
@@ -73,20 +69,58 @@ class AgentRunFakes(unittest.TestCase):
         ])
         slot_lock = FakeSlotLock()
         ports = fake_ports(board=board, containers=containers, jobs=FakeJobs(), state=FakeState(),
-                           harnesses=FakeHarnesses({"fake": adapter}), slot_lock=slot_lock)
+                           harnesses=FakeHarnesses({"fake": adapter}), slot_lock=slot_lock, files=self.files)
         outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
                             fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
         self.assertIsNone(outcome)   # the second pick ran to completion
         self.assertEqual(slot_lock.holders, {})   # slot released
         self.assertIn(("call", ("squad-config", "account", "rest", "A", "--until", "2026-12-07T17:00:00Z", "--error", "usage limit: resets 5pm"), None), board.calls)   # A rested
         self.assertEqual([r["outcome"] for r in board.run_rows], ["usage_limit", "running"])
-        runs = runs_dir(self.sq, "OMI-2")
-        self.assertEqual([p.name for p in runs.glob("run-*.json")], ["run-1.json"])
-        limited = json.loads(next(runs.glob("limited-*.json")).read_text(encoding="utf-8"))
+        runs = self.files.runs["OMI-2"]
+        self.assertEqual(sorted(runs), ["limited-1.json", "run-1.json", "task.md"])   # the old report is gone
+        limited = json.loads(runs["limited-1.json"])
         self.assertEqual(limited["stdout"], "limited-out")
-        stored = json.loads((runs / "run-1.json").read_text(encoding="utf-8"))
+        stored = json.loads(runs["run-1.json"])
         self.assertEqual(stored["stdout"], "ok-out")
         self.assertEqual(stored["meta"]["account"], "B")
+
+    def test_role_rules_packet_and_finish_go_through_the_ports(self):
+        # Catches: the role's AGENTS.md or the packet's report section read from somewhere else, finish.json lost.
+        templates = FakeTemplates({("engineer", "AGENTS.md"): "engineer rules",
+                                   ("", "report.md"): "Write `{report}`."})
+        picks = [{"profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        self.containers = FakeContainers(results=[subprocess.CompletedProcess([], 0, "out", "")])
+        jobs = FakeJobs(job_results=[{"files": ["a.go"], "ok": True}])
+        ports = fake_ports(board=FakeBoard(picks=picks), containers=self.containers, jobs=jobs,
+                           harnesses=FakeHarnesses({"fake": _Adapter([_parsed()])}), files=self.files,
+                           templates=templates)
+        self.assertIsNone(agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                                    fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e)))
+        self.assertEqual([w[2] for w in self.containers.written], ["engineer rules"])
+        self.assertIn("## Report\n\nWrite `/runs/OMI-2/report.md`.\n", self.files.runs["OMI-2"]["task.md"])
+        self.assertEqual(json.loads(self.files.runs["OMI-2"]["finish.json"]), {"files": ["a.go"], "ok": True})
+
+    def test_stalled_run_keeps_its_output_in_a_numbered_log(self):
+        # Catches: a second stall overwriting the first one's output, or the message naming the wrong file.
+        self.files.runs["OMI-2"]["stalled-1.log"] = "first"
+        adapter = _Adapter([])
+        picks = [{"profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        containers = FakeContainers()
+
+        def exec_(name, argv, **kw):
+            if argv == ["fresh"]:
+                raise DockerTimeout("timed out", stdout="half ", stderr="way")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        containers.exec_ = exec_
+        ports = fake_ports(board=FakeBoard(picks=picks), containers=containers,
+                           harnesses=FakeHarnesses({"fake": adapter}), files=self.files)
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+        self.assertIn("see /runs/OMI-2/stalled-2.log", outcome.detail)
+        self.assertEqual(self.files.runs["OMI-2"]["stalled-2.log"], "half way")
 
 
 if __name__ == "__main__":
