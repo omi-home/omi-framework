@@ -69,6 +69,7 @@ class PathIoRule(unittest.TestCase):
         self.assertEqual(dependency.io_call_problem(DOMAIN, call(3, "open", False)),
                          "domain does file I/O (open)")
         self.assertIsNone(dependency.io_call_problem(USE_CASES, call(3, "exists", True)))
+        self.assertIsNone(dependency.io_call_problem(USE_CASES, call(3, "open", True)))
         self.assertIsNone(dependency.io_call_problem(USE_CASES, call(3, "replace", False)))
         self.assertIsNone(dependency.io_call_problem(ADAPTERS, call(3, "read_text", False)))
 

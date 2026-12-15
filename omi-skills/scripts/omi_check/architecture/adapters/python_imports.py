@@ -22,7 +22,9 @@ class PythonImports:
                 # rule sees `from pkg.feature import adapters` like `import pkg.feature.adapters`.
                 # `from . import ports` names only the member (no module part).
                 if node.level == 0 or node.module:
-                    found.append((node.lineno, base))
+                    # `pathlib` alone is I/O, but `from pathlib import Pure*` is not.
+                    if base != "pathlib":
+                        found.append((node.lineno, base))
                 for alias in node.names:
                     if alias.name != "*":
                         found.append((node.lineno, f"{base}.{alias.name}" if base else alias.name))

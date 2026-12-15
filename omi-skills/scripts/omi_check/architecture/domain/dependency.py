@@ -104,6 +104,6 @@ def io_call_problem(src: Place, call: IoCall) -> str | None:
     """None when the call is allowed, else the problem text (domain/use_cases do no path I/O)."""
     if src.layer not in ("domain", "use_cases"):
         return None
-    if call.name == "open" or (call.name in PATH_IO_METHODS and not call.receiver_is_port):
+    if call.name in PATH_IO_METHODS and not call.receiver_is_port:
         return f"{src.layer} does file I/O ({call.name})"
     return None

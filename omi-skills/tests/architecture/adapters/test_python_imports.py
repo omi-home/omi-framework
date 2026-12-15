@@ -88,8 +88,24 @@ class PythonIoCallsTest(unittest.TestCase):
         # Catches: calls through a ports-typed parameter flagged.
         text = ("from ..ports import Ports, FileSource\n"
                 "def f(p: Ports, files: FileSource, q: Other):\n"
-                "    p.files.exists(x)\n    files.exists(x)\n    q.exists(x)\n")
-        self.assertEqual(io_calls(text), [(3, "exists", True), (4, "exists", True), (5, "exists", False)])
+                "    p.files.exists(x)\n    files.exists(x)\n    q.exists(x)\n    files.open(x)\n")
+        self.assertEqual(io_calls(text), [(3, "exists", True), (4, "exists", True), (5, "exists", False),
+                                          (6, "open", True)])
+
+    def test_port_via_from_import_ports_module(self):
+        # Catches: `from . import ports` / `p: ports.Ports` branch missed.
+        text = ("from . import ports\n"
+                "def f(p: ports.Ports, x):\n"
+                "    p.files.exists(x)\n    p.open(x)\n")
+        self.assertEqual(io_calls(text), [(3, "exists", True), (4, "open", True)])
+
+    def test_from_pathlib_does_not_emit_bare_pathlib(self):
+        # Catches: `from pathlib import PurePosixPath` making bare pathlib look like I/O.
+        self.assertEqual(imports("from pathlib import PurePosixPath\n"), [(1, "pathlib.PurePosixPath")])
+        self.assertEqual(imports("from pathlib import Path\n"), [(1, "pathlib.Path")])
+        self.assertEqual(imports("import pathlib\n"), [(1, "pathlib")])
+        self.assertEqual(imports("from pathlib import Path, PurePath\n"),
+                         [(1, "pathlib.Path"), (1, "pathlib.PurePath")])
 
     def test_annotation_not_from_ports_is_not_a_port(self):
         # Catches: any annotation counting as a port.

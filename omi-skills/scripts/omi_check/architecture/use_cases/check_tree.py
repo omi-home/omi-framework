@@ -78,9 +78,6 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
             else:
                 imports = js_reader.imports(text, rel)
                 is_js = True
-            # `from pathlib import PurePath` also names bare `pathlib`; only `import pathlib` is I/O.
-            imports = [(ln, m) for ln, m in imports
-                       if not (m == "pathlib" and any(ln == l2 and m2.startswith("pathlib.") for l2, m2 in imports))]
             seen: set[tuple[int, str]] = set()
             seen_io: set[tuple[int, str]] = set()
             for line, mod in imports:
