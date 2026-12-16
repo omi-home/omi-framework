@@ -1,0 +1,90 @@
+from ...profiles.use_cases.add_profile import add_profile as add_profile_case
+from ...profiles.use_cases.edit_profile import edit_profile as edit_profile_case
+from ...profiles.use_cases.move_profile import move_profile as move_profile_case
+from ...profiles.use_cases.pick import pick as pick_case
+from ...profiles.use_cases.pick import pick_for as pick_for_case
+from ...profiles.use_cases.remove_profile import remove_profile as remove_profile_case
+from ...quota.use_cases import threshold_usage as threshold_usage_case
+from ...settings.use_cases.show import show as show_case
+from ...shared.domain.errors import BoardError
+from .. import wiring
+from .args import _now, _nullable
+from .output import _profile_line
+from .settings_commands import _cmd_sc_profile_list
+
+
+def _cmd_sc_profile_add(args, conn, root):
+    p = add_profile_case(wiring.profiles_ports(conn), args.name, args.role, args.model, args.effort, args.actor, harness=args.harness,
+                         account=None if args.no_account else _nullable(args.account), level=args.level)
+    return p, _profile_line(p)
+
+
+def _cmd_sc_profile_edit(args, conn, root):
+    fields = {k: getattr(args, k) for k in ("role", "model", "effort", "harness", "account", "rename", "level")
+              if getattr(args, k) is not None}
+    if "account" in fields:
+        fields["account"] = _nullable(fields["account"])
+    if args.no_account:
+        fields["account"] = None
+    if args.disable or args.enable:
+        fields["enabled"] = args.enable
+    p = edit_profile_case(wiring.profiles_ports(conn), args.name, args.actor, **fields)
+    return p, _profile_line(p)
+
+
+def _cmd_sc_profile_remove(args, conn, root):
+    remove_profile_case(wiring.profiles_ports(conn), args.name, args.actor)
+    return {"name": args.name, "removed": True}, f"{args.name}: removed"
+
+
+def _cmd_sc_profile_move(args, conn, root):
+    move_profile_case(wiring.profiles_ports(conn), args.name, args.position, args.actor)
+    return _cmd_sc_profile_list(args, conn, root)
+
+
+def _cmd_sc_pick(args, conn, root):
+    """`pick <profile>` (a forced profile) or `pick --role R --level L` (the first profile of a level that can run)."""
+    by_level = args.role is not None or args.level is not None
+    if (args.profile is not None) == by_level or (by_level and (args.role is None or args.level is None)):
+        raise BoardError("pick takes a profile name, or --role and --level")
+    now = _now()
+    usage = threshold_usage_case.threshold_usage(wiring.quota_ports(conn), now)
+    data = (pick_case(wiring.profiles_ports(conn), args.profile, now, threshold_usage=usage) if args.profile is not None
+            else pick_for_case(wiring.profiles_ports(conn), args.role, args.level, now, threshold_usage=usage))
+    return data, f"{data['profile']}: {data['account']} ({data['kind']}) {data['model']} {data['effort']}"
+
+
+def register(ssub, common):
+    def leaf(subparsers, name, run, help_text):
+        sp = subparsers.add_parser(name, parents=[common], help=help_text)
+        sp.set_defaults(run=run)
+        return sp
+
+    profile = ssub.add_parser("profile", help="agent profiles: role, harness, model, effort, pinned account")
+    psub = profile.add_subparsers(dest="profile_action", required=True)
+
+    def profile_fields(pp, edit):
+        pp.add_argument("name")
+        for flag in ("role", "model", "effort"):
+            pp.add_argument(f"--{flag}", required=not edit)
+        pp.add_argument("--harness", default=None if edit else "claudecode")
+        pp.add_argument("--level", default=None if edit else "medium", help="low, medium or high")
+        pin = pp.add_mutually_exclusive_group()
+        pin.add_argument("--account", help="pin an account ('none' unpins)")
+        pin.add_argument("--no-account", action="store_true")
+
+    profile_fields(leaf(psub, "add", _cmd_sc_profile_add, "add a profile"), edit=False)
+    p = leaf(psub, "edit", _cmd_sc_profile_edit, "change a profile")
+    profile_fields(p, edit=True)
+    p.add_argument("--rename")
+    onoff = p.add_mutually_exclusive_group()
+    onoff.add_argument("--disable", action="store_true", help="turn the profile off: runs never pick it")
+    onoff.add_argument("--enable", action="store_true", help="turn the profile back on")
+    leaf(psub, "remove", _cmd_sc_profile_remove, "remove a profile").add_argument("name")
+    p = leaf(psub, "move", _cmd_sc_profile_move, "set a profile's position inside its role + level (1 = tried first)")
+    p.add_argument("name"); p.add_argument("position")
+    leaf(psub, "list", _cmd_sc_profile_list, "list profiles")
+
+    p = leaf(ssub, "pick", _cmd_sc_pick, "the profile and account a run uses now: by profile name, or the first"
+             " profile of --role and --level that can run ('quota:' error when none)")
+    p.add_argument("profile", nargs="?"); p.add_argument("--role"); p.add_argument("--level")

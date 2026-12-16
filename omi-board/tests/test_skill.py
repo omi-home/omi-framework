@@ -3,7 +3,7 @@ import re
 import unittest
 
 from helpers import PLUGIN
-from omi_board import cli
+from omi_board.entry.cli import main as cli
 
 SKILL = PLUGIN / "skills" / "board" / "SKILL.md"
 

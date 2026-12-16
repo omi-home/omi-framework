@@ -60,11 +60,11 @@ def make_check_repo(tmp):
 
 
 def run_cli(root, *args):
-    """Run cli.main in-process with --root; return (exit code, stdout, stderr)."""
-    from omi_board import cli
+    """Run entry.cli.main.main in-process with --root; return (exit code, stdout, stderr)."""
+    from omi_board.entry.cli.main import main
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        code = cli.main(["--root", str(root), *args])
+        code = main(["--root", str(root), *args])
     return code, out.getvalue(), err.getvalue()
 
 

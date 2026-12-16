@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from omi_board import cli  # noqa: E402
+from omi_board.entry.cli import main as cli  # noqa: E402
 
 if __name__ == "__main__":
     # The JSON contract is UTF-8: a piped stdout on Windows would otherwise be cp1252 and fail on "→" or Vietnamese.
