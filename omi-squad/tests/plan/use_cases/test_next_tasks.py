@@ -88,6 +88,23 @@ class Next(unittest.TestCase):
         self.assertEqual(keys_q, [other_key])
         self.assertEqual([t["key"] for t in self._next()], ["OMI-2", other_key])   # no plan: everything ready
 
+    def test_next_plan_task_depending_on_done_other_plan_task(self):
+        # Catches (fix-1 F1): `status` built from the plan-filtered items, so a task of plan A
+        # depending on a done task of plan B is never offered by `next --plan A`; and (F4) a
+        # second board `list` call via tasks_of_plan — next_tasks filters the items it has.
+        init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")
+        (self.root / "docs" / "plans" / "q.md").write_text(
+            "# Q\n\n### Task 1: Other\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Modify: `other.go`\n",
+            encoding="utf-8")
+        self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")
+        self.board.call("doc", "approve", "docs/plans/q.md")
+        other_key = [t["key"] for t in self.board.call("list", "--kind", "task") if t["title"] == "Other"][0]
+        self.board.move_status(other_key, "done")
+        self.board.call("depend", "OMI-3", other_key)   # plan A's OMI-3 also depends on plan B's done task
+        self.board.move_status("OMI-2", "done")         # OMI-3's shared.go dep is done too
+        keys = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")]
+        self.assertEqual(keys, ["OMI-3"])
+
     def test_next_skips_tasks_already_done(self):
         # Catches: a task closed by hand (`move --status done`) left at stage ready still handed out by `next`.
         init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")

@@ -35,14 +35,23 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
         # A hub develop ahead of a clean host is simply synced; an uncommitted host cannot be,
         # and init goes on as before (push_base still refuses a diverged host).
         if p.repos.hub_exists(repo):
+            before = p.git.run(sq.root / repo, "rev-parse", sq.base_branch, check=False)
             try:
-                synced[repo] = sync(p, sq, repo)
+                sha = sync(p, sq, repo)
             except SquadError as exc:
                 if "uncommitted changes" in str(exc):
                     not_synced[repo] = str(exc)
                 else:
                     raise
-        p.repos.push_base(repo)
+            else:
+                if sha != before:   # an unchanged host is not "synced" again
+                    synced[repo] = sha
+        try:
+            p.repos.push_base(repo)
+        except SquadError:
+            if repo in not_synced:   # the hub is ahead and sync could not run: say why, not "run sync"
+                raise SquadError(not_synced[repo]) from None
+            raise
     ready = []
     if tasks and tasks[0]["parent"]:
         feature, repo = tasks[0]["parent"], tasks[0]["repo"] or ""

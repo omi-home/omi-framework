@@ -67,6 +67,7 @@ class Hub(unittest.TestCase):
         self.assertIsNone(self.board.show("OMI-1")["stage"])   # the feature item is not a task
         self.board.move_stage("OMI-2", "running")
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], [])   # never resets a stage
+        self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["synced"], {})   # unchanged: not "synced" again
 
     def test_init_refuses_draft_plan(self):
         (self.root / "docs" / "plans" / "q.md").write_text("# Q\n", encoding="utf-8")
@@ -177,6 +178,7 @@ class Hub(unittest.TestCase):
         sha = self.hub_commit({"x.go": "package a\n"})
         result = init(self._ports(), self.sq, "docs/plans/p.md")
         self.assertEqual(result.get("synced"), {"sandbox/api": sha})
+        self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["synced"], {})   # re-run: sha unchanged, not "synced" again
         self.assertEqual(result.get("not_synced"), {})
         self.assertEqual(git(self.host, "rev-parse", "develop"), sha)
 
@@ -189,6 +191,17 @@ class Hub(unittest.TestCase):
         self.assertIn("sandbox/api", result.get("not_synced", {}))
         self.assertIn("uncommitted changes", result["not_synced"]["sandbox/api"])
         self.assertNotIn("sandbox/api", result.get("synced", {}))
+
+    def test_init_dirty_and_behind_host_raises_uncommitted(self):
+        # Catches: a dirty, behind-the-hub host getting push_base's "run sync" advice (which
+        # would also fail on the uncommitted changes) instead of the uncommitted-changes reason.
+        init(self._ports(), self.sq, "docs/plans/p.md")
+        self.hub_commit({"x.go": "package a\n"})
+        (self.host / "a.go").write_text("package a // dirty\n", encoding="utf-8")
+        with self.assertRaises(SquadError) as ctx:
+            init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertIn("uncommitted changes", str(ctx.exception))
+        self.assertNotIn("run 'omi_squad.py sync' first", str(ctx.exception))
 
     def test_init_refuses_missing_develop(self):
         git(self.host, "branch", "-m", "develop", "main")
