@@ -4,7 +4,7 @@ import unittest
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 
-from fake_ports import FakeBoard, FakeFiles, FakeJobs, pipeline_fake_ports
+from fake_ports import FakeBoard, FakeFiles, FakeJobs, FakeState, pipeline_fake_ports
 from fake_squad import PipelineBase
 from omi_squad.agents.use_cases.dispatch import dispatch
 from omi_squad.entry import wiring
@@ -99,6 +99,48 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertTrue(text.startswith("The gate refused the change:\n"), text)
         self.assertIn("It removes 3 assertion lines and adds 1.", text)
         self.assertIn("tests: FAIL -1 +1, asserts -3 +1, duplicates 0", runs.read("OMI-2", "summary.md"))
+
+
+class GateRefusesUnchangedSinceReview(unittest.TestCase):
+    def _gate(self, reviewed_sha):
+        # Catches: a branch the reviewer already sent back passing the gate unchanged (OMI-359).
+        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
+                                "files": [{"path": "a.go"}]})
+        head = "abcdef1234567890"
+        jobs = FakeJobs(prepared={"base_sha": "base", "head_sha": head},
+                        job_results=[{"ok": True},
+                                     {"ok": True, "removed": 0, "added": 0, "files": []},
+                                     {"ok": True, "exit": 0, "tail": ""}])
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
+        state = FakeState(states={"OMI-2": {"reviewed_sha": reviewed_sha}})
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
+                                                        state=state),
+                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
+        ok, text, outside = gate(ports, sq, "OMI-2")
+        return ok, text, outside, jobs, runs
+
+    def test_unchanged_since_review_refuses_with_text(self):
+        ok, text, outside, jobs, runs = self._gate("abcdef1234567890")
+        self.assertFalse(ok)
+        self.assertEqual(outside, [])
+        self.assertEqual(text, "The gate refused the change: the branch has no new commit since the last review "
+                               "(abcdef1). Commit your fixes, then report.")
+        self.assertIn("scope: FAIL unchanged since review", runs.read("OMI-2", "summary.md"))
+        self.assertFalse(any(call[2] for call in jobs.job_calls))
+
+    def test_no_reviewed_sha_goes_on_as_today(self):
+        ok, text, outside, jobs, runs = self._gate(None)
+        self.assertTrue(ok)
+        self.assertEqual((text, outside), ("", []))
+        self.assertIn("scope: ok", runs.read("OMI-2", "summary.md"))
+
+    def test_different_reviewed_sha_goes_on_as_today(self):
+        ok, text, outside, jobs, runs = self._gate("0000000different")
+        self.assertTrue(ok)
+        self.assertEqual((text, outside), ("", []))
+        self.assertIn("scope: ok", runs.read("OMI-2", "summary.md"))
 
 
 class GateSummaryInMemory(unittest.TestCase):

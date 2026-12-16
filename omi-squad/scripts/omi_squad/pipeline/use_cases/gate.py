@@ -18,6 +18,12 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str]]:
     try:
         name = p.containers.ensure(key, "gate", home=None, work=False)
         prepared = p.jobs.prepare_slot(name, repo, key)
+        reviewed_sha = p.state.load(key)["reviewed_sha"]
+        if reviewed_sha and reviewed_sha == prepared["head_sha"]:
+            text = (f"The gate refused the change: the branch has no new commit since the last review "
+                    f"({reviewed_sha[:7]}). Commit your fixes, then report.")
+            results.append("scope: FAIL unchanged since review")
+            return False, text, []
         scope = p.jobs.job(name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
         if not scope["ok"]:
