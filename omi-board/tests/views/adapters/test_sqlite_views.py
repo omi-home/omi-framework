@@ -42,13 +42,11 @@ class SqliteViewsTest(unittest.TestCase):
         today = self.conn.execute("SELECT substr(created_at,1,10) FROM agent_runs ORDER BY id LIMIT 1").fetchone()[0]
         self.assertEqual(repo.today_cost_usd(today), 0.31)
         self.assertEqual(repo.open_findings_count(item_id), 1)
-        self.assertEqual(repo.open_findings_count(item_id, "bogus"), 1)
         times = repo.finding_created_at()
         self.assertEqual(list(times), ["F-1"])
         self.assertEqual(repo.project_name(), self.root.name)
         self.assertEqual(repo.document_status("docs/specs/shop.md"), "draft")
         self.assertIsNone(repo.document_status("docs/specs/none.md"))
-
 
 
 if __name__ == "__main__":

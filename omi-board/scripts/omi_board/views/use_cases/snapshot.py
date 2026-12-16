@@ -45,7 +45,7 @@ def _unhandled_findings(p: Ports) -> list[dict]:
 def snapshot(p: Ports) -> dict:
     stage_events = p.views.stage_events()
     now = datetime.now(timezone.utc)
-    today = p.runs.today_cost_usd(now.strftime("%Y-%m-%d"))
+    today = p.views.today_cost_usd(now.strftime("%Y-%m-%d"))
     return {
         "project": p.views.project_name(),
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),

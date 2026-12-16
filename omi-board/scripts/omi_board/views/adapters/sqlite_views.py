@@ -22,8 +22,7 @@ class SqliteViews:
         project = self.conn.execute("SELECT name FROM projects WHERE id=1").fetchone()
         return project["name"] if project else ""
 
-    def open_findings_count(self, item_id, key=None):
-        # `key` only mirrors the use-case call shape; the count is by item id, as today's query.
+    def open_findings_count(self, item_id):
         return self.conn.execute("SELECT count(*) FROM findings WHERE found_in_item_id=? AND status='open'",
                                  (item_id,)).fetchone()[0]
 

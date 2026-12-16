@@ -11,20 +11,26 @@ from ..accounts.use_cases.rest_account import rest_account as rest_account_case
 from ..accounts.use_cases.secret_of import secret_of as secret_of_case
 from ..coordination.adapters.sqlite_coordination import SqliteCoordination
 from ..coordination.ports import Ports as CoordinationPorts
-from ..coordination.use_cases.locks import unlock
+from ..coordination.use_cases.locks import locks as locks_case, unlock
+from ..coordination.use_cases.queue import queue_list as queue_list_case
 from ..documents.adapters.doc_files import DocFiles
 from ..documents.adapters.sqlite_documents import SqliteDocuments
 from ..documents.ports import Ports as DocumentsPorts
+from ..documents.use_cases.show_docs import list_docs as list_docs_case
 from ..documents.use_cases.sync import sync as sync_documents
 from ..findings.adapters.sqlite_findings import SqliteFindings
 from ..findings.ports import Ports as FindingsPorts
+from ..findings.use_cases.list_findings import list_findings as list_findings_case
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
 from ..items.ports import Ports
 from ..items.use_cases import add_item, dependencies, labels, links, set_fields, set_files
-from ..items.use_cases.show_item import get_item as show_get_item
+from ..items.use_cases.history import history as history_case
+from ..items.use_cases.list_items import list_items as list_items_case
+from ..items.use_cases.show_item import get_item as show_get_item, item_dict as item_dict_case
 from ..milestones.adapters.sqlite_milestones import SqliteMilestones
 from ..milestones.ports import Ports as MilestonesPorts
+from ..milestones.use_cases.list_milestones import list_milestones as list_milestones_case
 from ..plans.adapters.repo_files import RepoFiles
 from ..plans.adapters.sqlite_plans import SqlitePlans
 from ..plans.ports import Ports as PlansPorts
@@ -39,6 +45,7 @@ from ..quota.ports import Ports as QuotaPorts
 from ..quota.use_cases.current import current as quota_current_case
 from ..runs.adapters.sqlite_runs import SqliteRuns
 from ..runs.ports import Ports as RunsPorts
+from ..runs.use_cases.list_runs import list_runs as list_runs_case, totals as totals_case
 from ..settings.adapters.setting_file import SettingFile
 from ..settings.adapters.sqlite_settings import SqliteSettings
 from ..settings.ports import Ports as SettingsPorts
@@ -310,37 +317,29 @@ class _ViewsItems:
         self.conn = conn
 
     def list_items(self, **filters):
-        from ..items.use_cases.list_items import list_items
-        return list_items(items_ports(self.conn), **filters)
+        return list_items_case(items_ports(self.conn), **filters)
 
     def item_dict(self, row, full=False):
-        from ..items.use_cases.show_item import item_dict
-        return item_dict(items_ports(self.conn), row, full)
+        return item_dict_case(items_ports(self.conn), row, full)
 
     def get_item(self, key):
         return show_get_item(items_ports(self.conn), key)
 
     def history(self, key):
-        from ..items.use_cases.history import history
-        return history(items_ports(self.conn), key)
+        return history_case(items_ports(self.conn), key)
 
 
 class _ViewsRuns:
-    """The runs use cases the views read, plus today's cost (a runs adapter read with no use case)."""
+    """The runs use cases the views read."""
 
     def __init__(self, conn):
         self.conn = conn
 
     def list_runs(self, key):
-        from ..runs.use_cases.list_runs import list_runs
-        return list_runs(runs_ports(self.conn), key)
+        return list_runs_case(runs_ports(self.conn), key)
 
     def totals(self, key):
-        from ..runs.use_cases.list_runs import totals
-        return totals(runs_ports(self.conn), key)
-
-    def today_cost_usd(self, day):
-        return SqliteViews(self.conn).today_cost_usd(day)
+        return totals_case(runs_ports(self.conn), key)
 
 
 class _ViewsFindings:
@@ -348,8 +347,7 @@ class _ViewsFindings:
         self.conn = conn
 
     def list_findings(self, *, status=None, repo=None, file=None, item=None):
-        from ..findings.use_cases.list_findings import list_findings
-        return list_findings(findings_ports(self.conn), status=status, repo=repo, file=file, item=item)
+        return list_findings_case(findings_ports(self.conn), status=status, repo=repo, file=file, item=item)
 
 
 class _ViewsCoordination:
@@ -357,12 +355,10 @@ class _ViewsCoordination:
         self.conn = conn
 
     def locks(self):
-        from ..coordination.use_cases.locks import locks
-        return locks(coordination_ports(self.conn))
+        return locks_case(coordination_ports(self.conn))
 
     def queue_list(self):
-        from ..coordination.use_cases.queue import queue_list
-        return queue_list(coordination_ports(self.conn))
+        return queue_list_case(coordination_ports(self.conn))
 
 
 class _ViewsDocuments:
@@ -371,8 +367,7 @@ class _ViewsDocuments:
         self.root = root
 
     def list_docs(self, kind=None, status=None):
-        from ..documents.use_cases.show_docs import list_docs
-        return list_docs(documents_ports(self.conn, self.root), kind, status)
+        return list_docs_case(documents_ports(self.conn, self.root), kind, status)
 
 
 class _ViewsMilestones:
@@ -380,12 +375,11 @@ class _ViewsMilestones:
         self.conn = conn
 
     def list_milestones(self):
-        from ..milestones.use_cases.list_milestones import list_milestones
-        return list_milestones(milestones_ports(self.conn))
+        return list_milestones_case(milestones_ports(self.conn))
 
 
 def views_ports(conn: sqlite3.Connection, root: Path | None = None) -> ViewsPorts:
-    """The web's reads: today's cost rides the runs bridge (no runs use case for it); the view rows are SqliteViews."""
+    """The web's reads."""
     return ViewsPorts(views=SqliteViews(conn), items=_ViewsItems(conn), runs=_ViewsRuns(conn),
                       findings=_ViewsFindings(conn), coordination=_ViewsCoordination(conn),
                       documents=_ViewsDocuments(conn, root), milestones=_ViewsMilestones(conn))

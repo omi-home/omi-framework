@@ -335,7 +335,7 @@ class _Handler(BaseHTTPRequestHandler):
         conn = open_readonly(self.server.root)
         try:
             version = conn.execute("PRAGMA data_version").fetchone()[0]   # read before the headers: a busy board
-            first = snapshot_case(wiring.views_ports(conn))                                          # still gets do_GET's 503 JSON
+            first = snapshot_case(wiring.views_ports(conn))               # still gets do_GET's 503 JSON
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")

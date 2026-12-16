@@ -1,7 +1,7 @@
 """omi_board.views.domain.agent_view: the last run matching a slot prefix, for the board's agent seats."""
 import unittest
 
-from omi_board.views.domain.agent_view import EVENT_LIMIT, agent
+from omi_board.views.domain.agent_view import agent
 
 
 def run(slot, model="opus"):
@@ -23,9 +23,6 @@ class AgentView(unittest.TestCase):
         self.assertIsNone(agent([], "eng"))
         self.assertIsNone(agent([run("other")], "eng"))
         self.assertIsNone(agent([run(None)], "eng"))
-
-    def test_event_limit(self):
-        self.assertEqual(EVENT_LIMIT, 30)
 
 
 if __name__ == "__main__":
