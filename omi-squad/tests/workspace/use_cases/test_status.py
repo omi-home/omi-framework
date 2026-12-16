@@ -50,6 +50,21 @@ class Status(unittest.TestCase):
         self.assertIsNone(data["docker"])
         self.assertEqual(data["kept"], [])
 
+    def test_status_counts_unpriced_runs(self):
+        # Catches: a finished run with no price (HuyIDE/OpenCode null cost) vanishing from the totals
+        # instead of counting as unpriced per item and in total; a still-running run must not count.
+        board, sq = self.fake.board, self.fake.sq
+        board.agent_run("OMI-2", slot="eng-1", input_tokens=10, output_tokens=5, cost=0.5, outcome="ok")
+        board.agent_run("OMI-2", slot="eng-1", input_tokens=1, output_tokens=1, outcome="ok")
+        board.agent_run("OMI-2", slot="eng-1", input_tokens=2, output_tokens=2, outcome="error")
+        board.agent_run("OMI-2", slot="eng-1", outcome="running")
+        board.agent_run("OMI-3", slot="eng-2", input_tokens=100, output_tokens=50, cost=1.0, outcome="ok")
+        data = self.status(DaemonOff())
+        items = {i["key"]: i for i in data["items"]}
+        self.assertEqual(items["OMI-2"]["unpriced"], 2)
+        self.assertEqual(items["OMI-3"]["unpriced"], 0)
+        self.assertEqual(data["totals"]["unpriced"], 2)
+
     def test_status_counts_only_task_kinds(self):
         # Catches: epic, nfr and change items with a stage counted as tasks (not the one list pipeline uses).
         board, sq = self.fake.board, self.fake.sq

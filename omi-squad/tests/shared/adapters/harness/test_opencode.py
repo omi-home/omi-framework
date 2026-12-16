@@ -14,9 +14,29 @@ class OpenCode(unittest.TestCase):
     def test_parse_fixture(self):
         r = opencode.parse_result(FIXTURE.read_text(encoding="utf-8"))
         self.assertEqual((r["session_id"], r["ok"], r["input_tokens"], r["output_tokens"], r["cache_read_tokens"],
-                          r["turns"]), ("ses_abc", True, 2700, 73, 1200, 2))
+                          r["turns"]), ("ses_abc", True, 2700, 93, 1200, 2))
         self.assertIsNone(r["cost_usd"])
         self.assertEqual(r["skills"], {"lean": 1})
+
+    def test_ok_fixture_counts_reasoning(self):
+        # Catches: reasoning tokens dropped from output_tokens (73 output + 20 reasoning = 93); a zero
+        # reported cost reported as unpriced instead of null cost with the tokens still counted.
+        r = opencode.parse_result(FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(r["output_tokens"], 93)
+        self.assertIsNone(r["cost_usd"])
+
+    def test_cost_summed_over_steps(self):
+        # Catches: a run priced per step ($0.25 + $0.5) recording no cost or only the last step's.
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        priced = []
+        costs = iter([0.25, 0.5])
+        for line in lines:
+            event = json.loads(line)
+            if event.get("type") == "step_finish":
+                event["part"]["cost"] = next(costs)
+            priced.append(json.dumps(event))
+        r = opencode.parse_result("\n".join(priced))
+        self.assertEqual(r["cost_usd"], 0.75)
 
     def test_parse_no_json(self):
         r = opencode.parse_result("boom\n")

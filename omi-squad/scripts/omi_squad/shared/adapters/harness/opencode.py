@@ -106,14 +106,15 @@ def parse_result(stdout: str) -> dict:
         detail = " ".join((stdout or "").split())[:200]
         return {**empty, "error": f"opencode run did not finish: {detail}"}
     finishes = [e.get("part") or {} for e in events if e.get("type") == "step_finish"]
-    totals = {"input": 0, "output": 0, "read": 0, "write": 0}
+    totals = {"input": 0, "output": 0, "read": 0, "write": 0, "cost": 0.0}
     for part in finishes:
         tokens = part.get("tokens") or {}
         cache = tokens.get("cache") or {}
         totals["input"] += tokens.get("input") or 0
-        totals["output"] += tokens.get("output") or 0
+        totals["output"] += (tokens.get("output") or 0) + (tokens.get("reasoning") or 0)
         totals["read"] += cache.get("read") or 0
         totals["write"] += cache.get("write") or 0
+        totals["cost"] += part.get("cost") or 0
     skills: dict[str, int] = {}
     for e in events:
         part = e.get("part") or {}
@@ -129,7 +130,8 @@ def parse_result(stdout: str) -> dict:
     detail = " ".join(detail.split())[:200]
     return {**empty, "duration_ms": duration_ms, "session_id": next((e["sessionID"] for e in events if e.get("sessionID")), None), "ok": ok, "input_tokens": totals["input"],
             "output_tokens": totals["output"], "cache_read_tokens": totals["read"],
-            "cache_creation_tokens": totals["write"], "turns": len(finishes), "skills": skills,
+            "cache_creation_tokens": totals["write"], "cost_usd": totals["cost"] if totals["cost"] > 0 else None,
+            "turns": len(finishes), "skills": skills,
             "error": None if ok else f"opencode run did not finish: {detail}"}
 
 
