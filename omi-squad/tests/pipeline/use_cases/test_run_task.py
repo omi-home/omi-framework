@@ -192,7 +192,11 @@ class NitOnlyReview(PipelineBase):
         first = run_task(self.ports(), self.sq, "OMI-3")
         self.assertEqual((first.key, first.kind), ("OMI-3", "merged"))
         # A second review of the same item repeating the same nit line: still one finding.
+        # Clear the stamp the merge left, or review() skips the unchanged patch without a reviewer.
+        state = RunState(self.sq).load("OMI-3"); state["reviewed_patch_id"] = None
+        RunState(self.sq).save("OMI-3", state)
         self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 2)
         open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
         self.assertEqual([(f["severity"], f["text"]) for f in open_], [("nit", "comment style")])
 
@@ -222,7 +226,11 @@ class OutsideFilesReview(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: bug: x outside Files: b.go")
         first = run_task(self.ports(), self.sq, "OMI-3")
         self.assertEqual((first.key, first.kind), ("OMI-3", "merged"))
+        # Clear the stamp the merge left, or review() skips the unchanged patch without a reviewer.
+        state = RunState(self.sq).load("OMI-3"); state["reviewed_patch_id"] = None
+        RunState(self.sq).save("OMI-3", state)
         self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 2)
         open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
         self.assertEqual(len(open_), 1)
         self.assertEqual(RunState(self.sq).load("OMI-3")["outside_recorded"], [open_[0]["key"]])
@@ -241,8 +249,21 @@ class OutsideFilesReview(PipelineBase):
         self.assertEqual(RunState(self.sq).load("OMI-3")["outside_recorded"], [open_[0]["key"]])
         self.assertIn(open_[0]["key"], stop.detail)
         # A second review repeating the empty nit does not re-record the bug as a duplicate.
+        # Clear the stamp the merge left, or review() skips the unchanged patch without a reviewer.
+        state = RunState(self.sq).load("OMI-3"); state["reviewed_patch_id"] = None
+        RunState(self.sq).save("OMI-3", state)
         self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 2)
         self.assertEqual(len(self.board.finding("list", "--item", "OMI-3", "--status", "open")), 1)
+
+    def test_empty_text_risk_still_stops(self):
+        # Catches: an empty-text risk dropped by the recording filter before the stop checks, so
+        # the task merges with the risk unreported (its explanation sits in a paragraph below).
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: risk: \n\nThe explanation follows.")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "findings"))
+        self.assertEqual(self.board.finding("list", "--item", "OMI-3", "--status", "open"), [])
 
     def test_bug_inside_files_still_stops(self):
         # Catches: a bug with no outside Files marker riding through like an outside one.

@@ -91,12 +91,7 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     # A finding whose line says `outside Files:` is work beyond this task's Files: record it like a
     # nit (verbatim, dedup) and never stop (OMI-283). Any other non-nit stops at findings.
     # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
-    # Lines with empty text (stripped to `a.go:L1: nit:`) match FINDING only with a trailing space,
-    # and the board silently skips them: drop them before recording, or the returned keys would
-    # be matched to the wrong lines and the dropped line would pend on every review. `match(line + " ")`
-    # also matches a real line; the text after it is what separates the two.
-    findings = [(sev, line) for sev, line in findings
-                if (m := FINDING.match(line + " ")) and (line + " ")[m.end():].strip()]
+    # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
     if any(severity == "nit" or "outside Files:" in line
            for severity, line in findings
            if (m := FINDING.match(line)) and not m.group(1)):
@@ -106,7 +101,14 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     if findings:
         state = p.state.load(key)
         recorded = [*state.get("nits_recorded", [])]
-        fresh_pairs = [(sev, line) for sev, line in findings if line not in recorded]
+        # Lines with empty text (stripped to `a.go:L1: nit:`) match FINDING only with a trailing space,
+        # and the board silently skips them: never record them, or the returned keys would be matched
+        # to the wrong lines and the dropped line would pend on every review. `match(line + " ")` also
+        # matches a real line; the text after it is what separates the two. Only recording is filtered:
+        # an empty-text bug/risk/q already stopped above, so none reaches here.
+        fresh_pairs = [(sev, line) for sev, line in findings
+                       if line not in recorded
+                       and (m := FINDING.match(line + " ")) and (line + " ")[m.end():].strip()]
         if fresh_pairs:
             fresh = [line for _, line in fresh_pairs]
             p.runs.write(key, "nits.md", "\n".join(fresh) + "\n")
