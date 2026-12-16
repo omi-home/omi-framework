@@ -187,6 +187,42 @@ class NitOnlyReview(PipelineBase):
         self.assertEqual([(f["severity"], f["text"]) for f in open_], [("nit", "comment style")])
 
 
+class NitRecordingGating(unittest.TestCase):
+    """nits_recorded grows only by the lines `finding add` actually returned keys for (in-memory review)."""
+
+    def setUp(self):
+        self.runs = FakeFiles(runs={"OMI-2": {"summary.md": ""}})
+        self.state = FakeState({"OMI-2": {"gated_sha": "g1", "nits_recorded": []}})
+        self.sq = SimpleNamespace(base_branch="develop")
+        self.item = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high",
+                     "stage": "gate", "files": [], "parent": None}
+
+    def ports(self, review_text, added):
+        class Board(FakeBoard):
+            def finding(self, action, *args):
+                self.calls.append(("finding", action, args))
+                if action == "add":
+                    return {"keys": added}
+                return {}
+
+        self.agents = ReviewAgents(self.runs, review_text)
+        return pipeline_fake_ports(board=Board(item=dict(self.item)), state=self.state, runs=self.runs,
+                                   agents=self.agents)
+
+    def test_recorded_extends_only_with_returned_keys(self):
+        # Catches: a line marked recorded without a board finding behind it, so a later review never retries it.
+        review_text = "a.go:L1: nit: one\nb.go:L2: nit: two\n"
+        self.assertIsNone(review(self.ports(review_text, ["F-1"]), self.sq, "OMI-2"))
+        self.assertEqual(self.state.load("OMI-2")["nits_recorded"], ["a.go:L1: nit: one"])
+        self.assertIn("review: 1 nit(s) recorded as findings", self.runs.read("OMI-2", "summary.md"))
+
+    def test_no_keys_records_nothing(self):
+        # Catches: every line marked recorded when `finding add` returned no key.
+        self.assertIsNone(review(self.ports("a.go:L1: nit: one\n", []), self.sq, "OMI-2"))
+        self.assertEqual(self.state.load("OMI-2")["nits_recorded"], [])
+        self.assertNotIn("nit(s) recorded", self.runs.read("OMI-2", "summary.md"))
+
+
 class ReviewInMemory(unittest.TestCase):
     """review keeps the previous review, lists the gate logs and reads review.md through `p.runs`."""
 

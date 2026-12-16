@@ -48,6 +48,22 @@ class NewFindings(unittest.TestCase):
             self.assertEqual(bool(new_findings(text, old)), has_findings(text, old), text)
 
 
+class FindingBoardParity(unittest.TestCase):
+    def test_squad_and_board_agree_on_finding_lines(self):
+        # Catches: a line new_findings returns that `finding add --from` rejects (or the reverse), so a
+        # nit-only review merges a line the board refused to record, or a risk line merges unseen.
+        import sys
+        from pathlib import Path
+        board_scripts = Path(__file__).resolve().parents[3].parent / "omi-board" / "scripts"
+        sys.path.insert(0, str(board_scripts))
+        from omi_board.findings.domain.quick_format import parse_quick
+        lines = ("a.go:L1: nit: x", "- `b.go:L3-4: 🔵 nit: y`", "`c.go:L2: nit: z`",
+                 "C:/x.go:L1: nit: w", "a`b.go:L1: nit: x", "L1: nit: no file",
+                 "a.go:L1: nit: `code` inside", "* a.go:L9-L22: risk: x")
+        for line in lines:
+            self.assertEqual(bool(new_findings(line)), bool(parse_quick(line, "a.go")), line)
+
+
 class RunFileNames(unittest.TestCase):
     def test_numbered_takes_the_first_free_number(self):
         self.assertEqual(_numbered(set(), "gate-fail"), "gate-fail-1.md")

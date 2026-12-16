@@ -80,9 +80,13 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
         fresh = [line for _, line in findings if line not in recorded]
         if fresh:
             p.runs.write(key, "nits.md", "\n".join(fresh) + "\n")
-            p.board.finding("add", "--item", key, "--from", p.runs.path(key, "nits.md"))
-            recorded.extend(fresh)
-            state["nits_recorded"] = recorded
-            p.state.save(key, state)
-            p.runs.append(key, "summary.md", f"\nreview: {len(fresh)} nit(s) recorded as findings\n")
+            added = p.board.finding("add", "--item", key, "--from", p.runs.path(key, "nits.md")) or {}
+            keys = added.get("keys") or []
+            # Only lines the board returned a key for count as recorded; the rest are retried next review.
+            done = fresh[:len(keys)]
+            if done:
+                recorded.extend(done)
+                state["nits_recorded"] = recorded
+                p.state.save(key, state)
+                p.runs.append(key, "summary.md", f"\nreview: {len(done)} nit(s) recorded as findings\n")
     return None
