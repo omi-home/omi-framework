@@ -42,7 +42,7 @@ def _cleanup(p: Ports, sq: Squad, key: str, note: str = "after the merge") -> No
         for name in p.runs.names(key, "*"):
             if name not in KEEP:
                 p.files.remove(p.runs.path(key, name))
-    except InfraError as exc:
+    except (InfraError, OSError) as exc:
         p.runs.append(key, "summary.md", f"\n## Cleanup\n\nfailed {note} (clean removes what is left): {exc}\n")
 
 

@@ -42,6 +42,14 @@ def _safe(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
         return _free_unstarted(p, sq, key, stop)
     except SquadError as exc:
         return _free_unstarted(p, sq, key, Stop(key, "refused", str(exc)))
+    except Exception as exc:   # a dead worker must be a stop, never a missing key in `stops`
+        stop = Stop(key, "infra", f"{type(exc).__name__}: {exc}")
+        if p.runs.names(key, "run-*.json"):   # started work waits for main, like an infra Stop
+            try:
+                return run_task_use._stop(p, sq, key, stop)
+            except Exception:   # the board itself is down or busy: report the stop, unparked
+                return stop
+        return _free_unstarted(p, sq, key, stop)
     finally:
         retries = p.state.load(key).get("retries") or []
         if len(retries) > retries_before:

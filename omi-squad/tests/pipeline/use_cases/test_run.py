@@ -60,6 +60,18 @@ class SafeInMemory(unittest.TestCase):
         p.state.save(key, state)
         raise InfraError("docker down")
 
+    def test_run_records_a_crashed_worker_as_infra(self):
+        # Catches: an unexpected exception in run_task killing the worker thread, so `run` meets a
+        # missing key in `stops` (KeyError) instead of an infra stop naming the failure.
+        def crash(p, sq, key, **opts):
+            raise RuntimeError("worker exploded")
+        with mock.patch.object(run_task_use, "run_task", crash):
+            stop = _safe(self.p, None, "OMI-2", {})   # must not raise
+        self.assertEqual(stop.key, "OMI-2")
+        self.assertEqual(stop.kind, "infra")
+        self.assertIn("RuntimeError", stop.detail)
+        self.assertIn("worker exploded", stop.detail)
+
     def test_free_unstarted_frees_only_without_a_run_file(self):
         # Catches: a stop after an engineer run started (run-<n>.json) freed back to ready, losing its work.
         self.runs.write("OMI-2", "run-1.json", "{}\n")

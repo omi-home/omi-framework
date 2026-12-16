@@ -53,6 +53,18 @@ class RunFolderInMemory(unittest.TestCase):
                          "s\n\n## Cleanup\n\nfailed at finish (clean removes what is left): docker down\n")
         self.assertEqual(self.trees.removed, [])
 
+    def test_cleanup_logs_a_locked_file_and_goes_on(self):
+        # Catches: _cleanup raising PermissionError (a file another process holds open) past its
+        # InfraError-only catch, killing the merge and the run thread with it.
+        class LockedTrees(FakeTrees):
+            def remove(self, path):
+                raise PermissionError("file locked")
+        p = pipeline_fake_ports(runs=self.runs, files=LockedTrees(),
+                                containers=SimpleNamespace(remove_group=lambda owner: None))
+        merge._cleanup(p, None, "OMI-2")   # must not raise
+        self.assertEqual(self.runs.read("OMI-2", "summary.md"),
+                         "s\n\n## Cleanup\n\nfailed after the merge (clean removes what is left): file locked\n")
+
     def test_requeued_merge_is_noted_in_summary(self):
         # Catches: the requeue of an interrupted merge not noted in runs/<KEY>/summary.md.
         class QueueBoard(FakeBoard):
