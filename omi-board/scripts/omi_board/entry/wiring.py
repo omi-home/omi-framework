@@ -38,11 +38,11 @@ from ..quota.adapters.sqlite_quota import SqliteQuota
 from ..quota.ports import Ports as QuotaPorts
 from ..quota.use_cases.current import current as quota_current_case
 from ..runs.adapters.sqlite_runs import SqliteRuns
-from ..shared.domain.errors import BoardError
 from ..runs.ports import Ports as RunsPorts
 from ..settings.adapters.setting_file import SettingFile
 from ..settings.adapters.sqlite_settings import SqliteSettings
 from ..settings.ports import Ports as SettingsPorts
+from ..shared.domain.errors import BoardError
 
 
 class _ItemsBridge:
