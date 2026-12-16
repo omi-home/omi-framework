@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { quotaCard, showQuota } from "../../scripts/omi_board/web/quota.js";
+import { quotaCard, showQuota } from "../../../../scripts/omi_board/web/quota/components/quota_page.js";
 
 const NOW = Date.parse("2026-12-08T10:00:00Z");
 test("quotaCard subscription", () => {
@@ -12,6 +12,7 @@ test("quotaCard subscription", () => {
   assert.match(c.note, /squad \$4\.12/);
   assert.match(c.note, / · squad \$4\.12$/);
 });
+
 test("quotaCard api and unknown", () => {
   assert.deepEqual(quotaCard({ name: "ds", kind: "api", has_secret: true, enabled: true }, NOW).bars, null);
   assert.equal(quotaCard({ name: "ds", kind: "api", has_secret: true, enabled: true }, NOW).note, "per token");

@@ -71,6 +71,8 @@ It shows the squad strip (one workflow row per task in flight: Ready → Enginee
 
 It is read-only: the board is opened with `mode=ro`, nothing is created or migrated, and any request other than GET answers 405. With no board yet, the command exits 1.
 
+The page code lives under `scripts/omi_board/web/`: `main.js` is the entry, and each feature (`board/`, `filters/`, `markdown/`, `settings/`, `quota/`, `shared/`) splits into `model/` (pure), `use-cases/`, `api/` (fetch only) and `components/` (HTML/DOM).
+
 ## JSON contract
 
 Command names, flags and the JSON they print with `--json` are a contract with `omi-squad`. A change to any of them bumps the omi-board version and keeps the old form working for one release. JSON is UTF-8 on stdout; errors never go to stdout.

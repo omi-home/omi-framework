@@ -80,7 +80,7 @@ Then one table, one row per criterion:
 | id | result | evidence | expected vs seen | files |
 | --- | --- | --- | --- | --- |
 | OMI-142.1 | PASS | `omi_squad.py release --dry-run` prints `ok` | | |
-| OMI-142.2 | FAIL | page at /settings, screenshot /runs/<key>/settings-900.png | expected history below 1100px; seen empty panel | omi-board/scripts/omi_board/web/settings.js |
+| OMI-142.2 | FAIL | page at /settings, screenshot /runs/<key>/settings-900.png | expected history below 1100px; seen empty panel | omi-board/scripts/omi_board/web/settings/components/settings_page.js |
 | OMI-142.3 | CANNOT_CHECK | needs a second git remote | | |
 ```
 

@@ -2,8 +2,9 @@ import { COLUMNS, columns, diffSnapshots, exactKey, filterItems, findingCounts, 
 import { isLeaf } from "./board/model/labels.js";
 import { FILTER_VIEWS, emptyFilter } from "./filters/model/filters.js";
 import { filterBarHtml, onFilterEvent } from "./filters/components/filter_bar.js";
-import { showSettings, historyList } from "./settings.js";
-import { showQuota } from "./quota.js";
+import { showSettings } from "./settings/components/settings_page.js";
+import { historyList } from "./settings/components/settings_html.js";
+import { showQuota } from "./quota/components/quota_page.js";
 import { esc } from "./shared/model/html.js";
 import { fetchDoc, fetchDocDiff, fetchItem, connectEvents } from "./board/api/board_api.js";
 import { renderHierarchy } from "./board/components/hierarchy.js";
