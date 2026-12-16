@@ -227,6 +227,23 @@ class OutsideFilesReview(PipelineBase):
         self.assertEqual(len(open_), 1)
         self.assertEqual(RunState(self.sq).load("OMI-3")["outside_recorded"], [open_[0]["key"]])
 
+    def test_empty_text_nit_before_outside_bug_does_not_misfile(self):
+        # Catches: an empty-text nit (stripped to 'a.go:L1: nit:') the board skips shifting the
+        # prefix-wise key mapping, so the outside bug's F-n is filed under the nit and never named.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes(
+            "a.go:L1: nit: \nb.go:L2: bug: y outside Files: c.go")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "merged"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual([(f["severity"], f["text"]) for f in open_],
+                         [("bug", "y outside Files: c.go")])
+        self.assertEqual(RunState(self.sq).load("OMI-3")["outside_recorded"], [open_[0]["key"]])
+        self.assertIn(open_[0]["key"], stop.detail)
+        # A second review repeating the empty nit does not re-record the bug as a duplicate.
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.board.finding("list", "--item", "OMI-3", "--status", "open")), 1)
+
     def test_bug_inside_files_still_stops(self):
         # Catches: a bug with no outside Files marker riding through like an outside one.
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})

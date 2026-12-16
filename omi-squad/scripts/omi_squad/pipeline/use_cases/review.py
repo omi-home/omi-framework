@@ -91,10 +91,15 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     # A finding whose line says `outside Files:` is work beyond this task's Files: record it like a
     # nit (verbatim, dedup) and never stop (OMI-283). Any other non-nit stops at findings.
     # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
+    # Lines with empty text (stripped to `a.go:L1: nit:`) match FINDING only with a trailing space,
+    # and the board silently skips them: drop them before recording, or the returned keys would
+    # be matched to the wrong lines and the dropped line would pend on every review. `match(line + " ")`
+    # also matches a real line; the text after it is what separates the two.
+    findings = [(sev, line) for sev, line in findings
+                if (m := FINDING.match(line + " ")) and (line + " ")[m.end():].strip()]
     if any(severity == "nit" or "outside Files:" in line
            for severity, line in findings
            if (m := FINDING.match(line)) and not m.group(1)):
-        # Recordable file-less findings cannot be recorded by the board; stop like a risk.
         return Stop(key, "findings", f"runs/{key}/review.md")
     if any(severity != "nit" and "outside Files:" not in line for severity, line in findings):
         return Stop(key, "findings", f"runs/{key}/review.md")
@@ -102,28 +107,21 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
         state = p.state.load(key)
         recorded = [*state.get("nits_recorded", [])]
         fresh_pairs = [(sev, line) for sev, line in findings if line not in recorded]
-        has_outside = any(sev != "nit" for sev, _ in fresh_pairs)
-        all_pairs = fresh_pairs
-        if all_pairs:
-            fresh = [line for _, line in all_pairs]
+        if fresh_pairs:
+            fresh = [line for _, line in fresh_pairs]
             p.runs.write(key, "nits.md", "\n".join(fresh) + "\n")
             added = p.board.finding("add", "--item", key, "--from", p.runs.path(key, "nits.md")) or {}
             keys = added.get("keys") or []
-            done = all_pairs[:len(keys)]
-            done_keys = keys[:len(done)]
+            done = fresh_pairs[:len(keys)]
             if done:
                 recorded.extend(line for _, line in done)
                 state["nits_recorded"] = recorded
-                outside_done = [k for (sev, _), k in zip(done, done_keys) if sev != "nit"]
+                outside_done = [k for (sev, _), k in zip(done, keys) if sev != "nit"]
                 if outside_done:
-                    prior = [*state.get("outside_recorded", [])]
-                    for k in outside_done:
-                        if k not in prior:
-                            prior.append(k)
-                    state["outside_recorded"] = prior
+                    state["outside_recorded"] = [*state.get("outside_recorded", []), *outside_done]
                 p.state.save(key, state)
                 n_out = sum(1 for sev, _ in done if sev != "nit")
-                if has_outside:
+                if n_out:
                     p.runs.append(key, "summary.md",
                                   f"\nreview: {len(done)} finding(s) recorded on the board ({n_out} outside Files)\n")
                 else:
