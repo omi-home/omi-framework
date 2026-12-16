@@ -41,8 +41,10 @@ class Uncollected(unittest.TestCase):
         self.assertEqual(uncollected([WEB_FILE], [(WEB_APP, f"node --test {WEB_FILE}")]), [])
 
     def test_sibling_glob_does_not_cover(self):
-        self.assertEqual(uncollected([WEB_FILE], [(WEB_APP, "node --test omi-board/tests/web/*.test.mjs")]),
-                         [WEB_FILE])
+        # Catches: a glob that matches a sibling folder being read as covering this file's folder.
+        self.assertEqual(uncollected(["omi-board/tests/web/x.test.mjs"],
+                                     [(WEB_APP, "node --test omi-board/tests/other/*.test.mjs")]),
+                         ["omi-board/tests/web/x.test.mjs"])
 
     def test_app_above_repo_file_is_not_a_path(self):
         # `unittest discover -s omi-squad/tests` runs inside its app folder: the token is app-relative.
