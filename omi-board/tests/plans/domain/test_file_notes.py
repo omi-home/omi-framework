@@ -14,7 +14,8 @@ class FileNotes(unittest.TestCase):
         for note in ("delete it", "deleted", "delete the file", "task deletes it"):
             self.assertEqual(deleted_modules(_task(note)), ["a/foo.py"], note)
         for note in ("remove the unused `bar` option", "remove the X helper",
-                     "removes the old cache", "not deleted yet, still used"):
+                     "removes the old cache", "not deleted yet, still used",
+                     "skip deleted rows in `list`", "`old`: remove it from `__all__`"):
             self.assertEqual(deleted_modules(_task(note)), [], note)
 
     def test_deleted_requires_the_path_in_files(self):

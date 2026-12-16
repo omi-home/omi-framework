@@ -5,8 +5,9 @@ import re
 
 _BACKTICK = re.compile(r"`([^`]+)`")
 _DELETE_FILE = re.compile(
-    r"\b(?:delete\s+it|deletes\s+it|deleted\b(?!\s+(?:yet|still|but))|delete\s+the\s+(?:file|module)\b"
-    r"|deletes\s+(?:the\s+)?(?:file|module)\b|remove\s+it\b|the\s+file\s+is\s+gone\b)", re.I)
+    r"\b(?:delete\s+it|deletes\s+it|delete\s+the\s+(?:file|module)\b"
+    r"|deletes\s+(?:the\s+)?(?:file|module)\b|the\s+file\s+is\s+gone\b)", re.I)
+_WHOLE_NOTE = re.compile(r"\(\s*(?:deleted|delete\s+it|remove\s+it)\s*\)\s*\.?\s*$", re.I)
 _MOVE = re.compile(r"\b(?:move|moves|moved|moving)\b", re.I)
 _STOP = ("to", "out", "into")
 
@@ -23,7 +24,7 @@ def deleted_modules(task: dict) -> list[str]:
     out = []
     listed = {path for _, path in task.get("files", [])}
     for stripped in _modify_lines(task):
-        if not _DELETE_FILE.search(stripped):
+        if not (_DELETE_FILE.search(stripped) or _WHOLE_NOTE.search(stripped)):
             continue
         for span in _BACKTICK.findall(stripped):
             path = span.strip()
