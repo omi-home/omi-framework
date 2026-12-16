@@ -11,7 +11,9 @@ class PlanPaths(unittest.TestCase):
         self.assertEqual(path_error("omi_board.items"), "is a dotted symbol, not a file path")
 
     def test_a_file_path_is_not_an_error_here(self):
-        for path in ("a.py", "extra.go", "setup.py", "pkg/mod.py", "check"):
+        # A slashed path or a bare word is a file path; a bare dotted name is judged a symbol here
+        # (existence, checked first by the use case, is what acquits an existing `go.mod`).
+        for path in ("pkg/mod.py", "check", "a/b/c.py"):
             self.assertIsNone(path_error(path), path)
 
     def test_is_test(self):

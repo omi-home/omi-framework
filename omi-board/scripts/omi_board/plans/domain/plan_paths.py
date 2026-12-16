@@ -6,11 +6,12 @@ _DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$")
 
 
 def path_error(path: str) -> str | None:
-    """Why a Modify path is not a file path, or None (existence is not judged here). A bare name with a
-    known-compiler extension (`extra.go`) is a file path; `pkg.mod`/`omi_board.items` are symbols."""
+    """Why a Modify path is not a file path, or None. Existence is judged by the use case first (an
+    existing `go.mod` is a file whatever its extension); this is only the fallback for a missing path:
+    a bare dotted name (`pkg.mod`, `omi_board.items`) reads as a symbol."""
     if path.endswith("/"):
         return "is a folder, not a file"
-    if "/" not in path and _DOTTED.search(path) and not re.fullmatch(r"[\w-]+\.(?:go|py|js|mjs|ts|tsx|json|md|html|css|sh)", path):
+    if "/" not in path and _DOTTED.search(path):
         return "is a dotted symbol, not a file path"
     return None
 

@@ -27,11 +27,10 @@ def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
             continue
         covered = {path for _, path in task_row["files"]} | set(task_row.get("unaffected", []))
         for module in dict.fromkeys(path for action, path in task_row["files"] if action == "modify"):
-            bad = path_error(module)
-            if bad or (not p.files.is_file(module)
-                       and module not in created_before[task_row["number"]]):
+            if not p.files.is_file(module) and module not in created_before[task_row["number"]]:
                 finding = {"task": task_row["number"], "kind": "path", "path": module,
-                           "reason": bad or "is not a file in the repo and no earlier task creates it"}
+                           "reason": path_error(module)
+                           or "is not a file in the repo and no earlier task creates it"}
                 out.append({**finding, "line": line(finding)})
                 continue
             for test in tests:

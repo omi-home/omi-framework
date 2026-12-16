@@ -204,6 +204,14 @@ class ImporterAndPath(unittest.TestCase):
                          "Task 1: omi-board/scripts/omi_board/nope.py is not a file in the repo"
                          " and no earlier task creates it")
 
+    def test_existing_go_mod_modify_path_is_no_error(self):
+        # A repo-root file with an unlisted extension exists, so it is a file path, not a dotted symbol.
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `go.mod`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"go.mod": "module x\n"})
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "path"], [])
+
     def test_missing_bare_modify_path_is_an_error(self):
         # A bare name (`extra.go`, `ports.py`) must exist too: it is the Task 7/13 fake-Modify shape.
         plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `ports.py`\n")
