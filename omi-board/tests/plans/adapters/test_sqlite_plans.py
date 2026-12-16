@@ -60,6 +60,19 @@ def test_has_items_false_on_empty_board_and_true_after_item(conn):
     assert SqlitePlans(conn).has_items() is True
 
 
+def test_closed_tasks_reports_done_and_cancelled_of_one_plan(conn):
+    # Catches: PlansRepo.closed_tasks missing from the port, or a plan's status leaking into another.
+    _item(conn, "A", "docs/plans/p.md", 1)
+    _item(conn, "B", "docs/plans/p.md", 2)
+    _item(conn, "C", "docs/plans/q.md", 3)
+    conn.execute("UPDATE items SET status='done' WHERE plan_task_number=1")
+    conn.execute("UPDATE items SET status='cancelled' WHERE plan_task_number=2")
+    conn.execute("UPDATE items SET status='done' WHERE plan_task_number=3")
+    conn.commit()
+    assert SqlitePlans(conn).closed_tasks("docs/plans/p.md") == {1: "done", 2: "cancelled"}
+    assert SqlitePlans(conn).closed_tasks("docs/plans/q.md") == {3: "done"}
+
+
 def test_dependencies_among(conn):
     a, a_id = _item(conn, "A")
     b, b_id = _item(conn, "B")

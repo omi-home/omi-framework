@@ -39,13 +39,22 @@ class DockerContainers:
                extra: tuple[str, ...] = ()) -> str:
         """The container `display` of the owner's group, running: reused, restarted, or created. Returns its name.
         `home` ("eng", "rev" or None) mounts the harness's session volume; `work` mounts the owner's work volume at /ws.
-        `extra` names image layers a new container must carry (e.g. "browser"), built on first need."""
+        `extra` names image layers a container must carry (e.g. "browser"), built on first need; an existing
+        container on a different image is removed and created from the layered image."""
         sq = self.sq
         grp = group(sq, owner)
         name = container_name(sq, owner, display)
-        if name in self._containers(all_=False):
+        exists = name in self._containers(all_=True)
+        if exists and extra:
+            want = images_mod.image_name(sq, *images_mod.versions(sq), harness, extra)
+            have = docker_cli.lines(docker_cli.run(
+                ["docker", "inspect", "--format", "{{.Config.Image}}", name]))[0]
+            if want != have:
+                docker_cli.run(["docker", "rm", "-f", name])
+                exists = False
+        if exists and name in self._containers(all_=False):
             return name
-        if name in self._containers(all_=True):
+        if exists:
             docker_cli.run(["docker", "start", name])
             return name
         volumes = []

@@ -2,7 +2,8 @@
 
 A token covers a file when it is a folder above it, a glob that matches it (`**` any depth, otherwise `*`
 stays within one segment), or `./...`. A command with no path token for that file's kind covers every file
-of the kind. Tokens are relative to the command's app folder, which may itself sit inside the repo.
+of the kind. Tokens are relative to the command's app folder, which may itself sit inside the repo. shortcut:
+a script path (`scripts/run_tests.sh`) is not a path token, so the command counts as tokenless for its kind.
 """
 import fnmatch
 import re
@@ -52,10 +53,20 @@ def _join(*parts):
     return "/".join(p for p in parts if p and p != ".")
 
 
-def _is_path_token(token):
-    if not token or token in (".", ".."):
+def _is_path_token(token, kind=None):
+    tok = _norm(token) if token else ""
+    if not tok or tok in (".", ".."):
         return False
-    return any(c in token for c in "*?[") or "/" in token
+    if tok.endswith((".sh", ".bash", ".zsh")):
+        return False
+    if tok == "./...":
+        return kind == "go"
+    if any(c in tok for c in "*?["):
+        return _kind_of(_test_example(tok)) == kind or kind is None
+    if "/" in tok:
+        # A folder or file: counts only when its (example) kind matches, or it has no test suffix.
+        return _kind_of(tok) is None or _kind_of(tok) == kind
+    return False
 
 
 def _words(command):
@@ -109,17 +120,33 @@ def _token_covers(token, repo_relative, app, app_relative):
     return _folder_or_glob_covers(_norm(token), repo_relative)
 
 
-def _covers(path, app_dir, command):
+def _test_example(token):
+    # A concrete example path a glob could match, for judging the token's kind.
+    out = []
+    for seg in token.split("/"):
+        if seg == "**":
+            out.append("x")
+        else:
+            out.append(seg.replace("**", "x").replace("*", "x").replace("?", "x").replace("[", "").replace("]", ""))
+    return "/".join(out)
+
+
+def _part_covers(path, app_dir, part):
     kind = _kind_of(path)
-    runner = next((name for name, pattern in _RUNNERS if pattern.search(command)), None)
+    runner = next((name for name, pattern in _RUNNERS if pattern.search(part)), None)
     if runner is not None and kind is not None and runner != kind:
         return False
     app = _norm(app_dir) if app_dir else ""
     app_relative = path[len(app) + 1:] if app and path.startswith(app + "/") else None
-    path_tokens = [t for t in _words(command) if _is_path_token(t.strip("'\""))]
+    path_tokens = [t for t in _words(part) if _is_path_token(t.strip("'\""), kind)]
     if not path_tokens:
         return True
     return any(_token_covers(token, path, app, app_relative) for token in path_tokens)
+
+
+def _covers(path, app_dir, command):
+    parts = re.split(r"\s*(?:&&|\|\||;)\s*", command)
+    return any(_part_covers(path, app_dir, part) for part in parts)
 
 
 def uncollected(test_paths: list[str], commands: list[tuple[str, str]]) -> list[str]:

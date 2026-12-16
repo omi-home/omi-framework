@@ -61,6 +61,16 @@ class Uncollected(unittest.TestCase):
                                      [("app", "python3 -m pytest -s other/tests")]),
                          ["app/tests/test_a.py"])
 
+    def test_script_path_covers_its_kind_files(self):
+        # Catches: `scripts/run_tests.sh` counted as a path token, so tests/test_x.py looked uncollected.
+        self.assertEqual(uncollected(["tests/test_x.py"], [("app", "./scripts/run_tests.sh")]), [])
+
+    def test_chained_command_second_part_covers(self):
+        # Catches: a chained command judged by its first runner only, so the node part never covers.
+        self.assertEqual(uncollected(["tests/web/a.test.mjs"],
+                                     [("app", "python3 -m pytest tests && node --test 'tests/web/**/*.test.mjs'")]),
+                         [])
+
     def test_result_keeps_input_order(self):
         files = [WEB_FILE, "b/tests/test_b.py", "a/tests/test_a.py"]
         self.assertEqual(uncollected(files, []), files)
