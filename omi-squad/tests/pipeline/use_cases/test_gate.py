@@ -103,7 +103,6 @@ class GateRefusesDroppedTests(unittest.TestCase):
 
 class GateIgnoresReviewedSha(unittest.TestCase):
     def _gate(self, reviewed_sha):
-        # Catches: a branch the reviewer already sent back passing the gate unchanged (OMI-359).
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
                                 "files": [{"path": "a.go"}]})
