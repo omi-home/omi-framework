@@ -325,6 +325,19 @@ class GateJob(JobRepos):
         self.assertEqual(data["duplicates"],
                          [{"path": "tests/test_a.py", "test": "test_new", "copy_of": "test_y"}])
 
+    def test_tests_command_copy_inserted_above_single_base_test(self):
+        # F-118: base has one test; the branch inserts an equal test above it. The member not on the base
+        # is the copy, not the base test the old fallback named.
+        body = "def test_a():\n    assert f(1) == 2\n"
+        self.task_commit("OMI-9", {"tests/test_a.py": body})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        branch = "def test_new():\n    assert f(1) == 2\n\n" + body
+        self.task_commit("OMI-1", {"tests/test_a.py": branch})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["duplicates"],
+                         [{"path": "tests/test_a.py", "test": "test_new", "copy_of": "test_a"}])
+
     def test_tests_command_reports_added_test_files(self):
         # Catches: a newly added test file not reported, so the gate cannot see it runs nowhere (OMI-360).
         self.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n"})

@@ -67,6 +67,21 @@ def _body_key(fn) -> str:
     return ast.dump(ast.Module(body=body, type_ignores=[]))
 
 
+def _test_names(text: str) -> set[str]:
+    """Every qualified `test_*` name in the text (same scoping as `duplicate_tests`); unparsable yields empty."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
+    names = {n.name for n in tree.body if isinstance(n, funcs) and n.name.startswith("test_")}
+    for c in tree.body:
+        if isinstance(c, ast.ClassDef):
+            names.update(f"{c.name}.{n.name}" for n in c.body
+                         if isinstance(n, funcs) and n.name.startswith("test_"))
+    return names
+
+
 def duplicate_tests(text: str) -> list[tuple[str, str]]:
     """Pairs (later, earlier) of qualified test names (`Class.test_x`; module-level: bare) with equal bodies
     within the same class or among module-level tests, in file order. Unparsable files yield []."""
@@ -196,13 +211,20 @@ def tests(args) -> dict:
         branch_pairs = duplicate_tests(_show(args.repo, f"origin/{args.branch}", path))
         base_pairs = duplicate_tests(_show(args.repo, fork, path))
         # Only when the branch has more pairs; report tests not already in a duplicate group on the base.
+        # Prefer the pair member absent from every base test name (a copy inserted above a base test would
+        # otherwise be reported as the base test); fall back to the current choice.
         in_base = {name for pair in base_pairs for name in pair}
+        on_base = _test_names(_show(args.repo, fork, path))
         reported: set[str] = set()
         for later, earlier in branch_pairs if len(branch_pairs) > len(base_pairs) else []:
             fresh = [(t, o) for t, o in ((later, earlier), (earlier, later)) if t not in in_base]
-            if fresh and fresh[0][0] not in reported:
-                reported.add(fresh[0][0])
-                duplicates.append({"path": path, "test": fresh[0][0], "copy_of": fresh[0][1]})
+            if not fresh:
+                continue
+            novel = [(t, o) for t, o in fresh if t not in on_base]
+            chosen = novel[0] if novel else fresh[0]
+            if chosen[0] not in reported:
+                reported.add(chosen[0])
+                duplicates.append({"path": path, "test": chosen[0], "copy_of": chosen[1]})
     duplicates.sort(key=lambda d: (d["path"], d["test"]))
     return {"ok": True, "removed": sum(f["removed"] for f in files),
             "added": sum(f["added"] for f in files), "files": files,
