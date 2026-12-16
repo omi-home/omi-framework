@@ -4,7 +4,7 @@ import re
 
 from ...shared.domain.naming import display_name
 from ...shared.domain.squad import Squad
-from ...shared.domain.errors import DockerTimeout, SquadError
+from ...shared.domain.errors import DockerTimeout, InfraError, SquadError
 from ..domain.report import Outcome
 from ..domain.usage_limit import reset_stamp
 from ..ports import Ports
@@ -132,10 +132,29 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 except DockerTimeout as timed_out:
                     log = _numbered_file(p, key, "stalled", ".log")
                     p.files.write(key, log, (timed_out.stdout or "") + (timed_out.stderr or ""))
-                    stalled = Outcome("stalled", f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
-                                                 f"see /runs/{key}/{log}")
+                    push_error = None
+                    # shortcut: a hung run keeps its commits, pushed exactly as a finished run's; when the agent
+                    # wrote its report it finished and only the harness hung, so the run goes on as finished.
+                    if finish:
+                        try:
+                            done = p.jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}",
+                                              "--branch", f"task/{key}", "--message", f"chore: leftovers of {key}",
+                                              "--base", sq.base_branch)
+                            p.files.write(key, "finish.json", json.dumps(done))
+                        except InfraError as exc:
+                            push_error = str(exc)
+                    if push_error is None and (role != "engineer" or p.files.read(key, "report.md") is not None):
+                        record = {"meta": {**run, "slot": role, "role": role}, "stdout": timed_out.stdout or ""}
+                        if timed_out.stderr:
+                            record["stderr"] = timed_out.stderr[-STDERR_KEPT:]
+                        p.files.write(key, _numbered_file(p, key, "run", ".json"), json.dumps(record))
+                        return None
+                    detail = (f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
+                              f"see /runs/{key}/{log}")
+                    if push_error is not None:
+                        detail += f"; push failed: {push_error}"
                     p.board.agent_run(key, run=run["run_id"], outcome="error")
-                    return stalled
+                    return Outcome("stalled", detail)
                 parsed = h.parse_result(result.stdout)
                 if resuming and not parsed["session_id"] and h.session_gone(result.stdout, result.stderr):
                     finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
