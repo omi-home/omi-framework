@@ -128,12 +128,20 @@ class Server(unittest.TestCase):
             web_root.mkdir()
             secret = Path(tmp) / "secret.js"
             secret.write_text("// secret\n", encoding="utf-8")
-            (web_root / "link.js").symlink_to(secret)
+            try:   # Windows needs admin rights or Developer Mode to create a symlink
+                (web_root / "link.js").symlink_to(secret)
+                link = "/link.js"
+            except OSError:
+                link = None   # the .. / %2e%2e / absolute-path cases below still run
             with mock.patch.object(server, "WEB", web_root):
-                for path in ("/../secret.js", "/%2e%2e/secret.js", "/link.js", f"//{secret}"):
+                for path in ("/../secret.js", "/%2e%2e/secret.js", f"//{secret}"):
                     status, _, body = self.get(path)
                     self.assertEqual(status, 404, path)
                     self.assertNotIn("secret", body, path)
+                if link is not None:
+                    status, _, body = self.get(link)
+                    self.assertEqual(status, 404, link)
+                    self.assertNotIn("secret", body, link)
                 # A .py outside web/ is refused by the suffix check; /x.py keeps that case pinned.
                 for path in ("/../store.py", "/x.py"):
                     status, _, body = self.get(path)
