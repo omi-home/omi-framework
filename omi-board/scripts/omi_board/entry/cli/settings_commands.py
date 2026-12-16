@@ -1,11 +1,9 @@
-from pathlib import Path
-
 from ...settings.domain.settings_rules import DEFAULTS
 from ...settings.use_cases.import_setting import import_setting as import_setting_case
 from ...settings.use_cases.set_setting import set_setting as set_setting_case
 from ...settings.use_cases.show import show as show_case
 from .. import wiring
-from .args import _now
+from .args import _leaf, _now
 from .output import _OFF_HINT, _account_line, _profile_line
 
 
@@ -21,16 +19,6 @@ def _cmd_sc_set(args, conn, root):
     set_setting_case(wiring.settings_ports(conn, root), args.key, args.value, args.actor)
     value = show_case(wiring.settings_ports(conn, root), _now())["settings"][args.key]
     return {"key": args.key, "value": value}, f"{args.key}: {value}"
-
-
-def _cmd_sc_account_list(args, conn, root):
-    data = show_case(wiring.settings_ports(conn, root), _now())["accounts"]
-    return data, "\n".join(_account_line(a) for a in data) or "(no accounts)"
-
-
-def _cmd_sc_profile_list(args, conn, root):
-    data = show_case(wiring.settings_ports(conn, root), _now())["profiles"]
-    return data, "\n".join(_profile_line(p) for p in data)
 
 
 def _cmd_sc_import_setting(args, conn, root):
@@ -49,22 +37,12 @@ def _cmd_sc_import_setting(args, conn, root):
 
 
 def register(ssub, common):
-    def leaf(subparsers, name, run, help_text):
-        sp = subparsers.add_parser(name, parents=[common], help=help_text)
-        sp.set_defaults(run=run)
-        return sp
-
-    leaf(ssub, "show", _cmd_sc_show, "settings, accounts (secret hints only) and profiles")
-    p = leaf(ssub, "set", _cmd_sc_set, f"set one of {', '.join(DEFAULTS)}")
+    _leaf(ssub, common, "show", _cmd_sc_show, "settings, accounts (secret hints only) and profiles")
+    p = _leaf(ssub, common, "set", _cmd_sc_set, f"set one of {', '.join(DEFAULTS)}")
     p.add_argument("key"); p.add_argument("value")
 
 
 def register_import_setting(ssub, common):
-    def leaf(subparsers, name, run, help_text):
-        sp = subparsers.add_parser(name, parents=[common], help=help_text)
-        sp.set_defaults(run=run)
-        return sp
-
-    leaf(ssub, "import-setting", _cmd_sc_import_setting,
+    _leaf(ssub, common, "import-setting", _cmd_sc_import_setting,
          "move .omi/omi-setting.json `squad` onto an empty board (backup omi-setting.json.bak). "
          "Run it only once omi-squad reads its config from the board.")

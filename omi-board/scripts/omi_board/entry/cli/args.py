@@ -10,6 +10,12 @@ from ...shared.domain.errors import BoardError
 NONE_WORDS = ("none", "")
 
 
+def _leaf(subparsers, common, name, run, help_text):
+    sp = subparsers.add_parser(name, parents=[common], help=help_text)
+    sp.set_defaults(run=run)
+    return sp
+
+
 def _nullable(value):
     """`--risk none` clears a nullable field."""
     return None if value is not None and value.lower() in NONE_WORDS else value

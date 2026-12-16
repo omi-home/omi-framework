@@ -3,10 +3,11 @@ import sys
 from ...accounts.domain.account_rules import KINDS
 from ...accounts.use_cases import add_account as add_account_case, edit_account as edit_account_case, fetch_models, move_account as move_account_case, remove_account as remove_account_case, rest_account as rest_account_case, secret_of as secret_of_case, set_models as set_models_case
 from ...quota.use_cases import record as record_case, refresh as refresh_case
+from ...settings.use_cases.show import show as show_case
+from ...shared.domain.errors import BoardError
 from .. import wiring
-from .args import _now, _nullable, _stdin_secret
+from .args import _leaf, _now, _nullable, _stdin_secret
 from .output import _OFF_HINT, _account_line, _account_out, _usage_text
-from .settings_commands import _cmd_sc_account_list
 
 
 def _prices(args) -> dict:
@@ -45,20 +46,23 @@ def _cmd_sc_account_move(args, conn, root):
     return _cmd_sc_account_list(args, conn, root)
 
 
+def _cmd_sc_account_list(args, conn, root):
+    data = show_case(wiring.settings_ports(conn, root), _now())["accounts"]
+    return data, "\n".join(_account_line(a) for a in data) or "(no accounts)"
+
+
 def _cmd_sc_account_secret(args, conn, root):
     secret = secret_of_case.secret_of(wiring.accounts_ports(conn), args.name)
     return {"secret": secret}, secret
 
 
 def _cmd_sc_account_rest(args, conn, root):
-    from ...settings.use_cases.show import show as show_case
     rest_account_case.rest_account(wiring.accounts_ports(conn), args.name, _nullable(args.until), _nullable(args.error), args.actor)
     a = next(a for a in show_case(wiring.settings_ports(conn, root), _now())["accounts"] if a["name"] == args.name)
     return a, _account_line(a)
 
 
 def _cmd_sc_account_usage(args, conn, root):
-    from ...shared.domain.errors import BoardError
     if args.event != "-":
         raise BoardError("--event takes only '-' (read the stream-json lines from stdin)")
     data = record_case.record(wiring.quota_ports(conn), args.name, sys.stdin.read(), args.actor, _now(),
@@ -74,7 +78,6 @@ def _cmd_sc_account_refresh(args, conn, root):
 
 def _cmd_sc_account_models(args, conn, root):
     """With --fetch it runs outside the CLI transaction (see _run): the fetch waits on the network."""
-    from ...shared.domain.errors import BoardError
     if args.fetch:
         if args.add or args.remove or args.fast is not None or args.no_fast:
             raise BoardError("--fetch only lists the provider's models: save them with --add in a second call")
@@ -86,9 +89,7 @@ def _cmd_sc_account_models(args, conn, root):
 
 def register(ssub, common):
     def leaf(subparsers, name, run, help_text):
-        sp = subparsers.add_parser(name, parents=[common], help=help_text)
-        sp.set_defaults(run=run)
-        return sp
+        return _leaf(subparsers, common, name, run, help_text)
 
     account = ssub.add_parser("account", help="subscription and api accounts")
     asub = account.add_subparsers(dest="account_action", required=True)

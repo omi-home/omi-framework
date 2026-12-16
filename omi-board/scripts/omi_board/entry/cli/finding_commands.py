@@ -1,6 +1,4 @@
 import re
-import sys
-from pathlib import Path
 
 from ...findings.domain.quick_format import parse_quick
 from ...findings.use_cases.add_finding import add_finding
@@ -9,16 +7,13 @@ from ...findings.use_cases.list_findings import list_findings, show
 from ...findings.use_cases.match import match
 from ...shared.domain.errors import BoardError
 from .. import wiring
+from .args import _read_text
 from .output import _findings_out, _keys_out, _show_text
 
 
 def _cmd_finding_add(args, conn, root):
     if args.source:
-        try:
-            text = Path(args.source).read_text(encoding="utf-8-sig")
-        except OSError as exc:
-            raise BoardError(f"cannot read {args.source}: {exc.strerror}") from None
-        parsed = parse_quick(text, args.file)
+        parsed = parse_quick(_read_text(args.source), args.file)
         if not parsed:
             raise BoardError(f"{args.source}: no '<file>:L<n>: <severity>: <text>' lines")
     else:

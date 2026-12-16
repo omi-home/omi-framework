@@ -66,11 +66,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run(args, root: Path):
-    if args.run in (_cmd_backup, _cmd_template, _cmd_files_check):
+    if args.run in (_cmd_backup, _cmd_template, _cmd_files_check):   # backup opens its own connection; template and files-check need no board
         return args.run(args, None, root)
     conn = open_board(root)
     try:
-        if args.run is account_commands._cmd_sc_account_refresh or getattr(args, "fetch", False):
+        if args.run is account_commands._cmd_sc_account_refresh or getattr(args, "fetch", False):   # never hold the lock while waiting
             return args.run(args, conn, root)
         with transaction(conn):
             return args.run(args, conn, root)
@@ -81,7 +81,7 @@ def _run(args, root: Path):
 def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
-        if args.command == "web":
+        if args.command == "web":   # like backup, it opens its own (read-only) connections
             from ... import web
             web.serve(Path(args.root), args.port, not args.no_open)
             return 0
@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         if "locked" not in str(exc) and "busy" not in str(exc):
             raise
         print(f"omi-board: database busy, retry: {exc}", file=sys.stderr)
-        return 3
+        return 3   # another process held the write lock past busy_timeout; nothing was written
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     elif text:

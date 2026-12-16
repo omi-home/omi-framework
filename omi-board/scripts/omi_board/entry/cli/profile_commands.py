@@ -8,9 +8,8 @@ from ...quota.use_cases import threshold_usage as threshold_usage_case
 from ...settings.use_cases.show import show as show_case
 from ...shared.domain.errors import BoardError
 from .. import wiring
-from .args import _now, _nullable
+from .args import _leaf, _now, _nullable
 from .output import _profile_line
-from .settings_commands import _cmd_sc_profile_list
 
 
 def _cmd_sc_profile_add(args, conn, root):
@@ -42,6 +41,11 @@ def _cmd_sc_profile_move(args, conn, root):
     return _cmd_sc_profile_list(args, conn, root)
 
 
+def _cmd_sc_profile_list(args, conn, root):
+    data = show_case(wiring.settings_ports(conn, root), _now())["profiles"]
+    return data, "\n".join(_profile_line(p) for p in data)
+
+
 def _cmd_sc_pick(args, conn, root):
     """`pick <profile>` (a forced profile) or `pick --role R --level L` (the first profile of a level that can run)."""
     by_level = args.role is not None or args.level is not None
@@ -56,9 +60,7 @@ def _cmd_sc_pick(args, conn, root):
 
 def register(ssub, common):
     def leaf(subparsers, name, run, help_text):
-        sp = subparsers.add_parser(name, parents=[common], help=help_text)
-        sp.set_defaults(run=run)
-        return sp
+        return _leaf(subparsers, common, name, run, help_text)
 
     profile = ssub.add_parser("profile", help="agent profiles: role, harness, model, effort, pinned account")
     psub = profile.add_subparsers(dest="profile_action", required=True)
