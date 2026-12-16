@@ -49,14 +49,18 @@ _TEST_FILE_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*.test.mjs", "*.test
                     "*.test.ts", "*.test.tsx", "*Tests.cs")
 
 
+def _matches_test_glob(path: str) -> bool:
+    name = PurePosixPath(path).name
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in _TEST_FILE_GLOBS)
+
+
 def _is_test_file(path: str | None) -> bool:
     if not path:
         return False
     parts = PurePosixPath(path).parts
     if "tests" in parts or "test" in parts:
         return True
-    name = PurePosixPath(path).name
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in _TEST_FILE_GLOBS)
+    return _matches_test_glob(path)
 
 
 def _body_key(fn) -> str:
@@ -67,24 +71,9 @@ def _body_key(fn) -> str:
     return ast.dump(ast.Module(body=body, type_ignores=[]))
 
 
-def _test_names(text: str) -> set[str]:
-    """Every qualified `test_*` name in the text (same scoping as `duplicate_tests`); unparsable yields empty."""
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return set()
-    funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
-    names = {n.name for n in tree.body if isinstance(n, funcs) and n.name.startswith("test_")}
-    for c in tree.body:
-        if isinstance(c, ast.ClassDef):
-            names.update(f"{c.name}.{n.name}" for n in c.body
-                         if isinstance(n, funcs) and n.name.startswith("test_"))
-    return names
-
-
-def duplicate_tests(text: str) -> list[tuple[str, str]]:
-    """Pairs (later, earlier) of qualified test names (`Class.test_x`; module-level: bare) with equal bodies
-    within the same class or among module-level tests, in file order. Unparsable files yield []."""
+def _test_nodes(text: str) -> list[tuple[str, object]]:
+    """(qualified name, node) for every `test_*` function, module-level bare and class members qualified,
+    in file order within each scope. Unparsable text yields []."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -93,17 +82,27 @@ def duplicate_tests(text: str) -> list[tuple[str, str]]:
     scopes = [("", [n for n in tree.body if isinstance(n, funcs)])]
     scopes += [(f"{c.name}.", [n for n in c.body if isinstance(n, funcs)])
                for c in tree.body if isinstance(c, ast.ClassDef)]
+    return [(prefix + node.name, node) for prefix, nodes in scopes for node in nodes
+            if node.name.startswith("test_")]
+
+
+def _test_names(text: str) -> set[str]:
+    """Every qualified `test_*` name in the text; unparsable yields empty."""
+    return {name for name, _ in _test_nodes(text)}
+
+
+def duplicate_tests(text: str) -> list[tuple[str, str]]:
+    """Pairs (later, earlier) of qualified test names (`Class.test_x`; module-level: bare) with equal bodies
+    within the same class or among module-level tests, in file order. Unparsable files yield []."""
     pairs: list[tuple[str, str, int]] = []
-    for prefix, nodes in scopes:
-        seen: dict[str, str] = {}
-        for node in nodes:
-            if not node.name.startswith("test_"):
-                continue
-            key = _body_key(node)
-            if key in seen:
-                pairs.append((prefix + node.name, seen[key], node.lineno))
-            else:
-                seen[key] = prefix + node.name
+    seen: dict[tuple[str, str], str] = {}
+    for name, node in _test_nodes(text):
+        scope = name.rsplit(".", 1)[0] if "." in name else ""
+        key = (scope, _body_key(node))
+        if key in seen:
+            pairs.append((name, seen[key], node.lineno))
+        else:
+            seen[key] = name
     pairs.sort(key=lambda p: p[2])
     return [(later, earlier) for later, earlier, _ in pairs]
 
@@ -182,7 +181,8 @@ def _fork_point(repo, base: str, branch: str) -> str:
 
 
 def _added_test_files(repo, base: str, branch: str) -> list[str]:
-    """Test files the branch adds (or renames into place): its diff's added names, in diff order."""
+    """Test files the branch adds (or renames into place): its diff's added names, in diff order.
+    Only names matching `_TEST_FILE_GLOBS` count, so helpers and fixtures under `tests/` are skipped."""
     rows = lines(git(repo, "diff", "--name-status", f"origin/{base}...origin/{branch}"))
     added = []
     for row in rows:
@@ -194,7 +194,7 @@ def _added_test_files(repo, base: str, branch: str) -> list[str]:
             path = parts[2]
         else:
             continue
-        if _is_test_file(path) and path not in added:
+        if _matches_test_glob(path) and path not in added:
             added.append(path)
     return added
 

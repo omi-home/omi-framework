@@ -349,6 +349,18 @@ class GateJob(JobRepos):
         self.assertEqual(code, 0, data)
         self.assertEqual(data["added_test_files"], ["tests/test_b.py", "tests/web/x.test.mjs"])
 
+    def test_tests_command_added_test_files_skip_helpers_and_fixtures(self):
+        # Catches: a new helper/fixture under tests/ (name matching no test glob) being reported as an
+        # added test file and stopping the gate for main for no reason.
+        self.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        self.task_commit("OMI-1", {"tests/fixtures/page.mjs": "export const page = 1\n",
+                                   "tests/helpers.py": "def helper():\n    pass\n",
+                                   "tests/test_new.py": "def test_new():\n    pass\n"})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["added_test_files"], ["tests/test_new.py"])
+
     def test_bad_branch_is_error_json(self):
         code, data = self.gate("rebase", "--branch", "task/missing")
         self.assertEqual(code, 1)

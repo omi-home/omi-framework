@@ -42,13 +42,15 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
             return False, text, [], None
         results.append(f"tests: ok {detail}")
         all_commands, _ = _verify_commands(sq, repo, p.repos.repo_of, None)
-        uncollected_paths = uncollected(counts.get("added_test_files") or [], all_commands)
+        # `added_test_files` are repo-relative; map each app path to repo-relative, as `covers` does.
+        repo_commands = [(app.removeprefix(repo).lstrip("/"), cmd) for app, cmd in all_commands]
+        uncollected_paths = uncollected(counts.get("added_test_files") or [], repo_commands)
         if uncollected_paths:
             text = ("The gate refused the change: these new test files are run by no verify command:\n"
                     + "\n".join(f"- {path}" for path in uncollected_paths)
                     + "\n\nAdd them to a verify command in .omi/omi-setting.json (main does that) and commit.")
             results.append("uncollected: FAIL " + ", ".join(uncollected_paths))
-            return False, text, list(uncollected_paths), uncollected_stop(key, uncollected_paths)
+            return False, text, [], uncollected_stop(key, uncollected_paths)
         selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, [f["path"] for f in item["files"]])
         results.extend(f"skipped: {cmd}" for cmd in skipped)
         checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]

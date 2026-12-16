@@ -143,10 +143,10 @@ class GateIgnoresReviewedSha(unittest.TestCase):
 
 
 class GateUncollected(unittest.TestCase):
-    def _gate(self, added, verify=None, apps=None):
+    def _gate(self, added, verify=None, apps=None, repo="sandbox/api"):
         # Catches: a new test file no verify command collects passing the gate silently (OMI-360).
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
-        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
+        board = FakeBoard(item={"key": "OMI-2", "repo": repo, "body": "build it",
                                 "files": [{"path": "a.go"}]})
         counts = {"ok": True, "removed": 0, "added": 1, "files": [], "added_test_files": added}
         jobs = FakeJobs(job_results=[{"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""},
@@ -156,7 +156,7 @@ class GateUncollected(unittest.TestCase):
             apps = [{"path": "sandbox/api", "verify": verify or ["go test ./..."]}]
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=apps)
         ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents),
-                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
+                                    repos=SimpleNamespace(repo_of=lambda path: repo))
         ok, text, outside, stop = gate(ports, sq, "OMI-2")
         return ok, text, outside, jobs, runs, stop
 
@@ -165,12 +165,25 @@ class GateUncollected(unittest.TestCase):
         ok, text, outside, jobs, runs, stop = self._gate(["sandbox/api/tests/web/board/x.test.mjs"],
                                                          verify=["node --test sandbox/api/tests/web/*.test.mjs"])
         self.assertFalse(ok)
-        self.assertEqual(outside, ["sandbox/api/tests/web/board/x.test.mjs"])
+        self.assertEqual(outside, [])
         self.assertIsNotNone(stop)
         self.assertEqual((stop.kind, stop.detail),
                          ("uncollected", "sandbox/api/tests/web/board/x.test.mjs; add them to a verify command in .omi/omi-setting.json"))
         self.assertIn("uncollected: FAIL sandbox/api/tests/web/board/x.test.mjs", runs.read("OMI-2", "summary.md"))
         self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
+
+    def test_nested_app_slash_token_collects_without_stop(self):
+        # Catches: an app nested in its repo (omi-framework/omi-board) false-stopping for a file its
+        # app-relative slash token does collect, because the app path was never made repo-relative.
+        ok, _, outside, jobs, _, stop = self._gate(
+            ["omi-board/tests/web/board/x.test.mjs"],
+            apps=[{"path": "omi-framework/omi-board",
+                   "verify": ["node --test 'tests/web/**/*.test.mjs'"]}],
+            repo="omi-framework")
+        self.assertTrue(ok)
+        self.assertEqual(outside, [])
+        self.assertIsNone(stop)
+        self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
 
     def test_collected_new_test_file_goes_on_to_verify(self):
         ok, _, outside, jobs, _, stop = self._gate(["sandbox/api/tests/web/board/x.test.mjs"],

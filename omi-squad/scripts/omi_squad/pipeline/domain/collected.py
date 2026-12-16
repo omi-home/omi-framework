@@ -16,7 +16,7 @@ _RUNNERS = (
 )
 _SUFFIX_KINDS = (((".go",), "go"), ((".cs",), "dotnet"),
                  ((".py",), "pytest"), ((".mjs", ".js", ".cjs", ".ts", ".tsx"), "node"))
-_SKIP_VALUE = ("-c", "-k", "-m", "--deselect", "--ignore", "--ignore-glob", "-s", "--rootdir")
+_SKIP_VALUE = ("-c", "-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--rootdir")
 
 
 def _kind_of(path):

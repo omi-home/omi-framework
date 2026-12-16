@@ -47,9 +47,19 @@ class Uncollected(unittest.TestCase):
                          ["omi-board/tests/web/x.test.mjs"])
 
     def test_app_above_repo_file_is_not_a_path(self):
-        # `unittest discover -s omi-squad/tests` runs inside its app folder: the token is app-relative.
-        self.assertEqual(uncollected(["omi-squad/tests/x/test_a.py"],
-                                     [("omi-framework/omi-squad", "python3 -m unittest discover -s tests")]), [])
+        # A repo-relative app (`omi-board` in repo `omi-framework`) with a slash token: the token is
+        # app-relative, so `tests/x` covers `omi-board/tests/x/test_a.py`. Fails if the app path is
+        # passed workspace-relative (`omi-framework/omi-board`) instead of repo-relative.
+        self.assertEqual(uncollected(["omi-board/tests/x/test_a.py"],
+                                     [("omi-board", "python3 -m pytest tests/x")]), [])
+
+    def test_pytest_s_flag_keeps_folder_token(self):
+        # Catches: `pytest -s <folder>` dropping the folder token (`-s` takes no value), so the
+        # command counts as covering every `.py` file and a missed stop slips through. With the
+        # token kept, `other/tests` covers only that tree, not `app/tests`.
+        self.assertEqual(uncollected(["app/tests/test_a.py"],
+                                     [("app", "python3 -m pytest -s other/tests")]),
+                         ["app/tests/test_a.py"])
 
     def test_result_keeps_input_order(self):
         files = [WEB_FILE, "b/tests/test_b.py", "a/tests/test_a.py"]
