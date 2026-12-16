@@ -176,6 +176,14 @@ def _changed_paths(repo, base: str, branch: str) -> list[str]:
     return lines(git(repo, "diff", "--name-only", "--no-renames", f"origin/{base}...origin/{branch}"))
 
 
+def _browser_files(repo, branch: str) -> list[str]:
+    """The `*.browser.mjs` files tracked on the branch (repo-relative, in tree order): the gate runs each as a
+    browser step for a web task (OMI-361). `git ls-files` reads the gate clone's working tree, which may sit on
+    another branch, so list the branch's own tree and keep the suffix."""
+    return [path for path in lines(git(repo, "ls-tree", "-r", "--name-only", f"origin/{branch}"))
+            if path.endswith(".browser.mjs")]
+
+
 def _fork_point(repo, base: str, branch: str) -> str:
     return git(repo, "merge-base", f"origin/{base}", f"origin/{branch}")
 
@@ -230,7 +238,8 @@ def tests(args) -> dict:
             "added": sum(f["added"] for f in files), "files": files,
             "asserts_removed": sum(f["asserts_removed"] for f in files),
             "asserts_added": sum(f["asserts_added"] for f in files),
-            "duplicates": duplicates, "added_test_files": _added_test_files(args.repo, args.base, args.branch)}
+            "duplicates": duplicates, "added_test_files": _added_test_files(args.repo, args.base, args.branch),
+            "browser_files": _browser_files(args.repo, args.branch)}
 
 
 def verify(args) -> dict:

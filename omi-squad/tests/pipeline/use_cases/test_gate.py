@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from fake_ports import FakeBoard, FakeContainers, FakeFiles, FakeJobs, FakeState, pipeline_fake_ports
 from fake_squad import PipelineBase
+from helpers import JobRepos
 from omi_squad.agents.use_cases.dispatch import dispatch
 from omi_squad.entry import wiring
 from omi_squad.pipeline.use_cases.gate import gate
@@ -239,7 +240,6 @@ class GateBrowser(unittest.TestCase):
         self.assertEqual(containers.ensured[0][5], ("browser",))   # extra=
         cmds = [" ".join(call[2]) for call in jobs.job_calls if "verify" in call[2]]
         self.assertTrue(any("page_smoke.browser.mjs" in c and "OMI_GATE_BROWSER=1" in c for c in cmds), cmds)
-        self.assertTrue(any("gate-browser.log" in " ".join(call[2]) for call in jobs.job_calls), cmds)
         self.assertIn("gate-browser.log", "\n".join(cmds))
 
     def test_web_task_without_browser_files_still_gets_browser_image(self):
@@ -257,6 +257,43 @@ class GateBrowser(unittest.TestCase):
         self.assertEqual(containers.ensured[0][5], ())
         cmds = [" ".join(call[2]) for call in jobs.job_calls]
         self.assertFalse(any("browser.mjs" in c or "OMI_GATE_BROWSER" in c for c in cmds), cmds)
+
+    def test_browser_step_taken_from_the_real_tests_job_output(self):
+        # Catches: the gate running a browser step only because a fake counts dict carried
+        # browser_files by hand. Here the counts come from the real gate_job `tests` output on a
+        # temp repo (its output shape), so a job that stops reporting browser_files fails here.
+        repos = JobRepos(methodName="runTest")
+        repos.setUp()
+        try:
+            repos.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n",
+                                         "tests/e2e/web/page_smoke.browser.mjs": "test('smoke', () => {})\n"})
+            self.assertTrue(repos.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+            repos.task_commit("OMI-2", {"web/main.js": "export const x = 1\n"})
+            code, counts = repos.gate("tests", "--branch", "task/OMI-2")
+            self.assertEqual(code, 0, counts)
+            self.assertEqual(counts["browser_files"], ["tests/e2e/web/page_smoke.browser.mjs"])
+        finally:
+            repos.tearDown()
+        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "omi-framework", "body": "build it",
+                                "files": [{"path": "omi-board/scripts/omi_board/web/main.js"}]})
+        jobs = FakeJobs(job_results=[{"ok": True}, counts,
+                                     {"ok": True, "exit": 0, "tail": ""},
+                                     {"ok": True, "exit": 0, "tail": ""},
+                                     {"ok": True, "exit": 0, "tail": ""}])
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        containers = FakeContainers()
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop",
+                             apps=[{"path": "omi-framework/omi-board", "verify": ["echo test-board"]}])
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, containers=containers, jobs=jobs,
+                                                        runs=runs, agents=agents),
+                                    repos=SimpleNamespace(repo_of=lambda path: "omi-framework"))
+        ok, text, _, _ = gate(ports, sq, "OMI-2")
+        self.assertTrue(ok, text)
+        self.assertEqual(containers.ensured[0][5], ("browser",))
+        cmds = [" ".join(call[2]) for call in jobs.job_calls if "verify" in call[2]]
+        self.assertTrue(any("page_smoke.browser.mjs" in c and "OMI_GATE_BROWSER=1" in c for c in cmds), cmds)
+        self.assertIn("gate-browser.log", "\n".join(cmds))
 
     def test_web_file_still_runs_app_verify_and_omi_check(self):
         ok, text, jobs, _, _ = self._gate(["omi-board/scripts/omi_board/web/main.js"],

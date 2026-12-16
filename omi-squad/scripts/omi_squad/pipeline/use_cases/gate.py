@@ -25,7 +25,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         name = p.containers.ensure(key, "gate", home=None, work=False, extra=extra)
         prepared = p.jobs.prepare_slot(name, repo, key)
         scope = p.jobs.job(name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
-                           "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
+                           "--base", sq.base_branch, "--files", *files)
         if not scope["ok"]:
             text = ("The gate refused the change: these files are outside the task's Files list:\n"
                     + "\n".join(f"- {path}" for path in scope["outside"])

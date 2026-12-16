@@ -361,6 +361,21 @@ class GateJob(JobRepos):
         self.assertEqual(code, 0, data)
         self.assertEqual(data["added_test_files"], ["tests/test_new.py"])
 
+    def test_tests_command_reports_browser_files_on_branch(self):
+        # Catches: a *.browser.mjs smoke test the branch tracks never running in the gate (OMI-361):
+        # nothing reported it, so a web task got the browser image but no browser step.
+        self.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n",
+                                   "tests/e2e/web/page_smoke.browser.mjs": "test('smoke', () => {})\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        self.task_commit("OMI-1", {"tests/deep/nested/other.browser.mjs": "test('other', () => {})\n",
+                                   "tests/page.mjs": "export const x = 1\n",
+                                   "tests/check.browser.js": "test('no', () => {})\n"})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["browser_files"],
+                         ["tests/deep/nested/other.browser.mjs",
+                          "tests/e2e/web/page_smoke.browser.mjs"])
+
     def test_bad_branch_is_error_json(self):
         code, data = self.gate("rebase", "--branch", "task/missing")
         self.assertEqual(code, 1)
