@@ -62,7 +62,7 @@ def _is_path_token(token, kind=None):
     if tok == "./...":
         return kind == "go"
     if any(c in tok for c in "*?["):
-        return _kind_of(_test_example(tok)) == kind or kind is None
+        return _kind_of(_test_example(tok)) in (None, kind) or kind is None
     if "/" in tok:
         # A folder or file: counts only when its (example) kind matches, or it has no test suffix.
         return _kind_of(tok) is None or _kind_of(tok) == kind
@@ -133,7 +133,7 @@ def _test_example(token):
 
 def _part_covers(path, app_dir, part):
     kind = _kind_of(path)
-    runner = next((name for name, pattern in _RUNNERS if pattern.search(part)), None)
+    runner = _runner_of(part)
     if runner is not None and kind is not None and runner != kind:
         return False
     app = _norm(app_dir) if app_dir else ""
@@ -144,9 +144,28 @@ def _part_covers(path, app_dir, part):
     return any(_token_covers(token, path, app, app_relative) for token in path_tokens)
 
 
+def _runner_of(part):
+    return next((name for name, pattern in _RUNNERS if pattern.search(part)), None)
+
+
+def _is_script_word(word):
+    return _norm(word).endswith((".sh", ".bash", ".zsh"))
+
+
+def _judged_part(part):
+    """A chain part that can collect tests: one with a runner, or a `.sh` script invocation.
+    `cd app`, `echo done`, `[ -d x ]` never judge alone (they would cover every file)."""
+    if _runner_of(part) is not None:
+        return True
+    return any(_is_script_word(word.strip("'\"")) for word in _words(part))
+
+
 def _covers(path, app_dir, command):
     parts = re.split(r"\s*(?:&&|\|\||;)\s*", command)
-    return any(_part_covers(path, app_dir, part) for part in parts)
+    judged = [part for part in parts if _judged_part(part)]
+    if not judged:
+        judged = [command]
+    return any(_part_covers(path, app_dir, part) for part in judged)
 
 
 def uncollected(test_paths: list[str], commands: list[tuple[str, str]]) -> list[str]:

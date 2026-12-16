@@ -71,6 +71,20 @@ class Uncollected(unittest.TestCase):
                                      [("app", "python3 -m pytest tests && node --test 'tests/web/**/*.test.mjs'")]),
                          [])
 
+    def test_cd_prefix_part_does_not_cover(self):
+        # Catches: a runner-less chain part (`cd app`) covering every file, so a pytest part
+        # limited to `other/tests` never flags tests/test_a.py.
+        self.assertEqual(uncollected(["tests/test_a.py"],
+                                     [("", "cd app && python3 -m pytest other/tests")]),
+                         ["tests/test_a.py"])
+
+    def test_glob_without_test_suffix_is_a_path_token(self):
+        # Catches: `other/**` (kind None) dropping out as a path token, so the pytest command
+        # counts as tokenless and covers tests/test_a.py it never collects.
+        self.assertEqual(uncollected(["tests/test_a.py"],
+                                     [("", "python3 -m pytest 'other/**'")]),
+                         ["tests/test_a.py"])
+
     def test_result_keeps_input_order(self):
         files = [WEB_FILE, "b/tests/test_b.py", "a/tests/test_a.py"]
         self.assertEqual(uncollected(files, []), files)

@@ -47,8 +47,8 @@ class DockerContainers:
         exists = name in self._containers(all_=True)
         if exists and extra:
             want = images_mod.image_name(sq, *images_mod.versions(sq), harness, extra)
-            have = docker_cli.lines(docker_cli.run(
-                ["docker", "inspect", "--format", "{{.Config.Image}}", name]))[0]
+            have = (docker_cli.lines(docker_cli.run(
+                ["docker", "inspect", "--format", "{{.Config.Image}}", name])) or [""])[0]
             if want != have:
                 docker_cli.run(["docker", "rm", "-f", name])
                 exists = False
