@@ -25,11 +25,14 @@ def _is_cut_off(stop: Stop | None) -> bool:
     return stop is not None and stop.kind == "cut_off"
 
 
-def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None) -> Stop | None:
+def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
+                     counted: bool = False) -> Stop | None:
     """One free resume asking the engineer to write its missing report. A second miss in the same round is
     the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed.
     A run cut off by the output limit is likewise resumed once in the same session with a smaller-steps
-    prompt; a second cut-off stops as `infra` with that error."""
+    prompt; a second cut-off stops as `infra` with that error. `counted` says the round that produced
+    `stop` spent an attempt (a caller-side counted fix round): only then does the double cut-off, which
+    ends the round as infra, give it back — an infra failure is never an attempt."""
     if _is_cut_off(stop):
         message = write(p, key, "cutoff-resume.md",
                         "Your previous run hit the output limit. Continue the task from where you left "
@@ -39,6 +42,8 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None) -> Stop |
         if second is None:
             return None
         if _is_cut_off(second):
+            if counted:
+                fix_round_use.refund(p, key)
             return Stop(key, "infra", second.detail)
         return _nudge_no_report(p, sq, key, second)
     if stop is None or stop.kind != "no_report":
@@ -114,7 +119,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
         counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked")
-        stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted))
+        stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted),
+                                counted=counted)
     elif start == "dispatch" and p.state.load(key).get("last_stop") == "max_attempts" \
             and p.state.load(key)["attempts"] >= sq.max_attempts:
         attempts = p.state.load(key)["attempts"]
@@ -148,7 +154,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                     return done(_scope_stop(p, key, rest))
                 continue
             message = write(p, key, _numbered(_names(p, key), "gate-fail"), text)
-            stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message))
+            stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message), counted=True)
             if stop:
                 return done(stop)
             continue
@@ -167,7 +173,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             return done(merged)
         stop = _nudge_no_report(p, sq, key,
                                 fix_round_use.fix_round(p, sq, key, write(p, key, _numbered(_names(p, key), "conflict"),
-                                                                           result["detail"])))
+                                                                           result["detail"])),
+                                counted=True)
         if stop:
             return done(stop)
 

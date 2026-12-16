@@ -44,6 +44,50 @@ class FixRoundInfra(PipelineBase):
         self.assertEqual(agents.resumed, [("OMI-2", "/runs/OMI-2/fix-1.md")])
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
 
+    CUT_OFF = "output limit: 32000 reasoning + 2 output tokens in one step"
+
+    def test_counted_round_cut_off_twice_gives_attempt_back(self):
+        # Catches: a counted gate-fail/conflict round whose resume is cut off by the output limit keeping
+        # the attempt when the free resume is cut off too and the round ends as `infra` — unlike every
+        # other infra stop, which is never an attempt (at 3/3 the rerun would hit max_attempts).
+        from omi_squad.pipeline.use_cases.run_task import _nudge_no_report
+        self._counted_round_due()
+        agents = FakeAgents(outcome=Outcome("cut_off", self.CUT_OFF))
+        p = dataclasses.replace(self.ports(), agents=agents)
+        stop = _nudge_no_report(p, self.sq, "OMI-2", fix_round(p, self.sq, "OMI-2", "/runs/OMI-2/fix-1.md"),
+                                counted=True)
+        self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-2", "infra", self.CUT_OFF))
+        self.assertEqual(agents.resumed, [("OMI-2", "/runs/OMI-2/fix-1.md"),
+                                          ("OMI-2", "/runs/OMI-2/cutoff-resume.md")])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
+
+    def test_counted_round_cut_off_once_then_ok_keeps_attempt(self):
+        # Catches: a counted round whose first resume is cut off but whose free resume finishes giving the
+        # attempt back: the round ran and counts, only the double cut-off ended it as infra.
+        from omi_squad.pipeline.use_cases.run_task import _nudge_no_report
+        from helpers import git
+        self._counted_round_due()
+        agents = FakeAgents(outcome=Outcome("cut_off", self.CUT_OFF))
+        p = dataclasses.replace(self.ports(), agents=agents)
+
+        def resume(key, message_file):
+            agents.resumed.append((key, message_file))
+            cwd = self.fake.host
+            (cwd / "a.go").write_text("package a // fixed\n", encoding="utf-8")
+            git(cwd, "add", "-A")
+            git(cwd, "commit", "-q", "-m", "feat: OMI-2")
+            git(cwd, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
+                "HEAD:refs/heads/task/OMI-2")
+            (self.fake.runs("OMI-2") / "report.md").parent.mkdir(parents=True, exist_ok=True)
+            (self.fake.runs("OMI-2") / "report.md").write_text("Status: DONE\nRulings: none\n", encoding="utf-8")
+            return Outcome("ok", "")
+
+        agents.resume = resume
+        stop = _nudge_no_report(p, self.sq, "OMI-2", fix_round(p, self.sq, "OMI-2", "/runs/OMI-2/fix-1.md"),
+                                counted=True)
+        self.assertIsNone(stop)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 2)
+
     def test_fix_infra_error_raised_is_not_counted(self):
         # Catches: a counted fix round whose resume raises InfraError (Docker/board down) spending the attempt:
         # the caller turns the exception into an infra stop, but the count taken before the raise was never refunded.
