@@ -100,6 +100,21 @@ class IoCall:
     receiver_is_port: bool
 
 
+def private_import_problem(src: Place, src_module: str, imported: str,
+                           dst: Place | None) -> str | None:
+    """None when the import is allowed, else the problem text (a use_cases file must not
+    import a private name from another use_cases module)."""
+    if src.layer != "use_cases" or dst is None or dst.layer != "use_cases":
+        return None
+    name = imported.rsplit(".", 1)[-1]
+    if not name.startswith("_") or name.startswith("__"):
+        return None
+    module = imported.rsplit(".", 1)[0] if "." in imported else ""
+    if module == src_module:
+        return None
+    return f"use_cases imports private {name} from {module}"
+
+
 def io_call_problem(src: Place, call: IoCall) -> str | None:
     """None when the call is allowed, else the problem text (domain/use_cases do no path I/O)."""
     if src.layer not in ("domain", "use_cases"):

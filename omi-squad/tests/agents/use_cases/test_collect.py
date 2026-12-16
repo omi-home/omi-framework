@@ -28,18 +28,18 @@ class CollectFakes(unittest.TestCase):
 
     def test_collect_without_run_is_infra(self):
         ports = fake_ports(board=self.board, state=FakeState(), files=self.files)
-        outcome = collect(ports, self.sq, "OMI-2")
+        outcome = collect(ports, "OMI-2")
         self.assertEqual(outcome.kind, "infra")
 
     def test_collect_records_once_and_reads_report(self):
         self._run_file()
         state = FakeState()
         ports = fake_ports(board=self.board, state=state, files=self.files)
-        outcome = collect(ports, self.sq, "OMI-2")
+        outcome = collect(ports, "OMI-2")
         self.assertEqual(outcome.kind, "ok")
         self.assertEqual(state.load("OMI-2")["engineer_session"], "s-1")
         self.assertEqual(len([c for c in self.board.calls if c[0] == "agent_run"]), 1)
-        again = collect(ports, self.sq, "OMI-2")
+        again = collect(ports, "OMI-2")
         self.assertEqual(again.kind, "ok")
         self.assertEqual(len([c for c in self.board.calls if c[0] == "agent_run"]), 1)
 
@@ -49,17 +49,97 @@ class CollectFakes(unittest.TestCase):
         self._run_file(session="s-10", n=10)
         self.files.write("OMI-2", "finish.json", json.dumps({"files": ["a.go"]}))
         state = FakeState()
-        self.assertEqual(collect(fake_ports(board=self.board, state=state, files=self.files), self.sq, "OMI-2").kind,
+        self.assertEqual(collect(fake_ports(board=self.board, state=state, files=self.files), "OMI-2").kind,
                          "ok")
         self.assertEqual(state.load("OMI-2")["engineer_session"], "s-10")
         self.assertEqual(state.load("OMI-2")["recorded"], ["run-2.json", "run-10.json"])
         self.assertEqual(self.files.read("OMI-2", "summary.md"),
                          "# OMI-2 summary\n\n## Files changed\n\n- a.go\n\n## Rulings\n\nnone\n")
 
+    def test_skipped_outside_finding_released_with_marker(self):
+        # Catches: an outside skip released without --outside (it would be matched to the next task again),
+        # or one plain skip sharing/merging the call with it.
+        planned = [{"key": "F-3", "status": "planned", "fixed_by": "OMI-2"},
+                   {"key": "F-4", "status": "planned", "fixed_by": "OMI-2"},
+                   {"key": "F-5", "status": "planned", "fixed_by": "OMI-2"}]
+        board = FakeBoard(findings=planned)
+        self._run_file(report="Status: DONE\n"
+                              "Ruling: skip F-3 outside Files: omi-squad/x.py\n"
+                              "Ruling: skip F-4 too wide\n"
+                              "Ruling: skip F-5 outside Files: omi-squad/x.py\n")
+        outcome = collect(fake_ports(board=board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        releases = [(action, *args) for kind, action, args in board.calls if kind == "finding" and action == "release"]
+        self.assertIn(("release", "F-3", "F-5", "--outside", "omi-squad/x.py"), releases)
+        self.assertIn(("release", "F-4"), releases)
+        self.assertEqual(len(releases), 2)
+
     def test_no_report_file(self):
         self._run_file(report=None)
-        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), self.sq, "OMI-2")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
         self.assertEqual(outcome.kind, "no_report")
+
+    def _no_result_run(self, report, timed_out=True):
+        meta = {"profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
+        record = {"meta": meta, "stdout": "half "}
+        if timed_out:
+            record["timed_out"] = True
+        self.files.write("OMI-2", "run-1.json", json.dumps(record))
+        if report is not None:
+            self.files.write("OMI-2", "report.md", report)
+
+    def test_no_json_result_with_valid_report_is_finished(self):
+        # Catches: a finished-but-hung engineer run (report written, no result line) stopping `infra`
+        # instead of being read as finished.
+        self._no_result_run("Status: DONE\nRulings: none\n")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+
+    def _opencode_hung_run(self, timed_out):
+        # opencode-style stdout: streamed events carrying a sessionID, no step_finish stop — the run
+        # parsed as not-ok WITH a session, so only the timed_out flag can let it through.
+        meta = {"profile": "engineer", "harness": "opencode", "model": "m1", "effort": "medium",
+                "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
+        events = [{"type": "step_start", "sessionID": "oc-1", "timestamp": 1.0, "part": {}},
+                  {"type": "text", "sessionID": "oc-1", "timestamp": 2.0, "part": {"text": "writing"}}]
+        record = {"meta": meta, "stdout": "\n".join(json.dumps(e) for e in events)}
+        if timed_out:
+            record["timed_out"] = True
+        self.files.write("OMI-2", "run-1.json", json.dumps(record))
+        self.files.write("OMI-2", "report.md", "Status: DONE\nRulings: none\n")
+
+    def test_opencode_hung_with_flag_and_report_is_finished(self):
+        # Catches: a finished-but-hung opencode run (session set, no finish) stopping `infra` though
+        # agent_run marked it timed_out and it wrote a DONE report.
+        self._opencode_hung_run(timed_out=True)
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+
+    def test_opencode_hung_without_flag_stays_infra(self):
+        # Catches: a not-finished opencode run (no timed_out flag) being read as finished on its report.
+        self._opencode_hung_run(timed_out=False)
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "infra")
+
+    def test_no_json_result_without_report_stays_infra(self):
+        # Catches: a no-result run with no report being read as finished instead of `infra`.
+        self._no_result_run(None)
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "infra")
+
+    def test_failed_result_line_with_session_stays_infra(self):
+        # Catches: a run that printed a FAILED result line (session present) being let through on its
+        # report; only a run with NO result line (finished-but-hung) may go through.
+        meta = {"profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
+        data = {"type": "result", "subtype": "error_max_turns", "is_error": True, "session_id": "s-1",
+                "total_cost_usd": 0.01, "duration_ms": 5, "num_turns": 1, "result": "hit max turns",
+                "usage": {"input_tokens": 1, "output_tokens": 2}}
+        self.files.write("OMI-2", "run-1.json", json.dumps({"meta": meta, "stdout": json.dumps(data)}))
+        self.files.write("OMI-2", "report.md", "Status: DONE\nRulings: none\n")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "infra")
 
 
 if __name__ == "__main__":

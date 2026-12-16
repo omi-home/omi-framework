@@ -19,12 +19,20 @@ class Report(unittest.TestCase):
         cases = {
             "done": ("Status: DONE\nRulings: Ruling: used a map — simpler — none\nRuling: skip F-3 too wide\n",
                      {"status": "DONE", "rulings": ["Ruling: used a map — simpler — none", "Ruling: skip F-3 too wide"],
-                      "skips": ["F-3"], "question": ""}),
+                      "skips": ["F-3"], "outside": {}, "question": ""}),
+            "outside": ("Status: DONE\nRuling: skip F-3 outside Files: omi-squad/x.py\n",
+                        {"status": "DONE", "rulings": ["Ruling: skip F-3 outside Files: omi-squad/x.py"],
+                         "skips": ["F-3"], "outside": {"F-3": "omi-squad/x.py"}, "question": ""}),
+            "outside without a path": ("Status: DONE\nRuling: skip F-3 outside Files:\nRuling: skip F-4 too wide\n",
+                                      {"status": "DONE",
+                                       "rulings": ["Ruling: skip F-3 outside Files:", "Ruling: skip F-4 too wide"],
+                                       "skips": ["F-3", "F-4"], "outside": {}, "question": ""}),
             "decision": ("Status: NEEDS_DECISION\nRulings: none\nQuestion: which table? I suggest orders.\n",
-                         {"status": "NEEDS_DECISION", "rulings": [], "skips": [],
+                         {"status": "NEEDS_DECISION", "rulings": [], "skips": [], "outside": {},
                           "question": "which table? I suggest orders."}),
-            "empty": ("", {"status": None, "rulings": [], "skips": [], "question": ""}),
-            "bad status": ("Status: FINISHED\n", {"status": None, "rulings": [], "skips": [], "question": ""}),
+            "empty": ("", {"status": None, "rulings": [], "skips": [], "outside": {}, "question": ""}),
+            "bad status": ("Status: FINISHED\n", {"status": None, "rulings": [], "skips": [], "outside": {},
+                                                  "question": ""}),
         }
         for name, (text, expected) in cases.items():
             with self.subTest(name):

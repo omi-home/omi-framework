@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { historyList, KEYS, PICK_MODES, REFRESH_PRESETS, stepper, refreshSeg, thresholdSlider, squadHelp, levelBadge, TABS, TAB_PANEL_ID, DIALOGS, accountsPanel, harnessesPanel, providersPanel } from "../../../../scripts/omi_board/web/settings/components/settings_html.js";
+
+test("historyList keeps the newest 20, escapes, and has an empty state", () => {
+  const now = Date.parse("2026-12-09T10:00:00Z");
+  const h = (i) => ({ at: "2026-12-09T09:50:00Z", actor: "web", entity: "setting", name: `k${i}`, field: "value", old: "1", new: "<2>" });
+  const html = historyList(Array.from({ length: 25 }, (_, i) => h(i)), now);
+  assert.equal((html.match(/<li/g) || []).length, 20);
+  assert.match(html, /class="who">web</);
+  assert.match(html, /10 min ago/);
+  assert.match(html, /&lt;2&gt;/);
+  assert.match(historyList([], now), /No changes yet/);
+});
+
+test("KEYS: stepper rows with bounds, gate_slots right after max_parallel", () => {
+  const keys = KEYS.map(([k]) => k);
+  assert.deepEqual(keys, ["max_parallel", "gate_slots", "max_attempts"]);
+  assert.deepEqual(KEYS[1], ["gate_slots", "Gate slots", "Gates (tests, omi-check) that run at the same time, 1 to 8.", 1, 8]);
+});
+
+test("stepper disables a button at its bound", () => {
+  const lo = stepper("gate_slots", 1, 1, 8), hi = stepper("gate_slots", 8, 1, 8), mid = stepper("gate_slots", 4, 1, 8);
+  assert.match(lo, /data-d="-1"[^>]*disabled/); assert.doesNotMatch(lo, /data-d="1"[^>]*disabled/);
+  assert.match(hi, /data-d="1"[^>]*disabled/); assert.doesNotMatch(hi, /data-d="-1"[^>]*disabled/);
+  assert.doesNotMatch(mid, /disabled/);
+  assert.match(stepper("max_attempts", 1, 1, null), /data-d="-1"[^>]*disabled/);
+});
+
+test("refresh segments: presets, and a stored odd value as an extra selected one", () => {
+  assert.deepEqual(REFRESH_PRESETS, [0, 5, 10, 30, 60]);
+  const std = refreshSeg(10);
+  assert.equal((std.match(/<button/g) || []).length, 5); assert.equal((std.match(/aria-pressed="true"/g) || []).length, 1);
+  const odd = refreshSeg(15);
+  assert.equal((odd.match(/<button/g) || []).length, 6);
+  assert.match(odd, /data-refresh="15" aria-pressed="true"/); assert.match(odd, /15 min/);
+});
+
+test("threshold slider shows a stored 92", () => {
+  const html = thresholdSlider(92);
+  assert.match(html, /min="1"/);
+  assert.match(html, /step="1"/);
+  assert.match(html, /value="92"/);
+});
+
+test("profile dialog ids do not collide with tab panel ids", () => {
+  const panelIds = TABS.map(([id]) => TAB_PANEL_ID(id));
+  const dialogIds = [...DIALOGS.matchAll(/id="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(dialogIds.length > 0);
+  for (const id of dialogIds) assert.ok(!panelIds.includes(id), `dialog id ${id} collides with a tab panel id`);
+  assert.equal(new Set(dialogIds).size, dialogIds.length, "dialog ids are unique");
+});
+
+test("levelBadge: plain badge for low, level class for medium and high", () => {
+  assert.match(levelBadge("low"), /class="badge">low</);
+  assert.match(levelBadge("medium"), /class="badge medium">medium</);
+  assert.match(levelBadge("high"), /class="badge high">high</);
+});
+
+test("PICK_MODES", () => {
+  assert.deepEqual(PICK_MODES.map((m) => m[0]), ["priority", "least_used", "round_robin"]);
+  assert.ok(PICK_MODES.every((m) => m[1] && m[2]));
+});
+
+test("squadHelp follows the value", () => {
+  assert.match(squadHelp("quota_threshold", { quota_threshold: 90 }), /passes 90%/);
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 100 }), "Off: subscriptions are used up to their limit.");
+  assert.equal(squadHelp("quota_refresh_minutes", { quota_refresh_minutes: 0 }), "Off: quota updates only from runs and the ⟳ button.");
+  assert.match(squadHelp("quota_refresh_minutes", { quota_refresh_minutes: 10 }), /every 10 min/);
+  for (const m of PICK_MODES) assert.equal(squadHelp("account_pick", { account_pick: m[0] }), m[2]);
+});
+
+const NOW2 = Date.parse("2026-12-07T10:00:00Z");
+const renderData = {
+  accounts: [{ name: "my-consumer", kind: "subscription", provider: "claude-subscription", protocol: null, enabled: true, has_secret: true,
+    resting_until: null, models: ["sonnet"], priority: 1, secret_hint: "…ab", prices: {}, usage: {} }],
+  profiles: [{ name: "engineer-med", role: "engineer", level: "medium", position: 1, harness: "claudecode", model: "sonnet", effort: "medium", account: null, enabled: true }],
+  settings: {}, history: [],
+  harnesses: { claudecode: { accounts: ["claude-subscription", "api:anthropic-messages"], efforts: ["low", "medium", "high"] } },
+  subscriptions: [{ id: "claude-subscription", label: "Claude Pro / Max", harness: "claudecode", supported: true }],
+};
+const ctx = { data: renderData, flashName: null };
+
+test("accountsPanel renders one subscription account card", () => {
+  const html = accountsPanel(NOW2, ctx);
+  assert.match(html, /my-consumer/);
+  assert.match(html, /Claude Pro \/ Max/);
+  assert.match(html, /data-ea="my-consumer"/);
+});
+
+test("harnessesPanel renders the installed claudecode harness", () => {
+  const html = harnessesPanel(ctx);
+  assert.match(html, /Claude Code/);
+  assert.match(html, /installed/);
+  assert.match(html, /Claude Pro \/ Max/);
+});
+
+test("providersPanel renders with one account", () => {
+  const html = providersPanel(ctx);
+  assert.match(html, /Claude Pro \/ Max/);
+  assert.match(html, /data-add="claude-subscription"/);
+});

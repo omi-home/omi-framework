@@ -1,3 +1,20 @@
+## 0.10.0 (2026-12-16)
+
+### Features
+
+- gate refuses lost assertions and duplicate tests
+- architecture rules for private use-case imports and unused port methods
+- gate refuses a net loss of tests
+
+### Fixes
+
+- emit bare pathlib on star import (F-108)
+- test-drop marker must start a line; module no longer named test_*
+
+### Other
+
+- web settings and quota modules, whole plugin guarded
+
 ## 0.9.0 (2026-12-15)
 
 ### Features

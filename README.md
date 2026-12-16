@@ -62,7 +62,7 @@ omi-skills/                       the plugin
   tests/                          tests for the skills, omi-check and hooks
 omi-board/                        the task store plugin
   scripts/omi_board.py            CLI entry point
-  scripts/omi_board/              store, schema, one module per feature
+  scripts/omi_board/              one feature folder per domain (domain/use_cases/adapters), plus web/ (model/use-cases/api/components per feature)
   skills/board/SKILL.md           the board skill
   docs/database/board.md          schema and erDiagram
   tests/                          tests for the CLI and the skill

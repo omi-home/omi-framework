@@ -16,6 +16,14 @@ class ImportReader(Protocol):
         """File I/O looking calls of one source text (none for languages not read)."""
         ...
 
+    def protocol_methods(self, text: str) -> list[tuple[int, str, str]]:
+        """(line, class, method) of each Protocol class method; [] for languages not read."""
+        ...
+
+    def attribute_names(self, text: str) -> set[str]:
+        """Attribute names used in one source text; empty for languages not read."""
+        ...
+
 
 @runtime_checkable
 class FileSource(Protocol):

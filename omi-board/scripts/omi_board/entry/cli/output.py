@@ -1,0 +1,68 @@
+import json
+
+from ...items.domain import catalog
+
+_OFF_HINT = ("{name} is off until it has models and is enabled: "
+             "account models {name} --add <model>, then account edit {name} --enable")
+
+
+def _table(rows: list[dict]) -> str:
+    if not rows:
+        return "(no items)"
+    cols = ("key", "status", "stage", "level", "kind", "title")
+    shown = {"title": lambda r: catalog.tagged(r["kind"], r["title"]), "level": lambda r: r["effective_level"]}
+    cells = [[str((shown[c](r) if c in shown else r[c]) or "-") for c in cols] for r in rows]
+    widths = [max(len(c.upper()), *(len(row[i]) for row in cells)) for i, c in enumerate(cols)]
+    lines = ["  ".join(c.upper().ljust(w) for c, w in zip(cols, widths)).rstrip()]
+    lines += ["  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in cells]
+    return "\n".join(lines)
+
+
+def _show_text(data: dict) -> str:
+    return "\n".join(f"{name}: {json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value}"
+                     for name, value in data.items())
+
+
+def _changed(key, changed):
+    return {"key": key, "changed": changed}, f"{key}: {', '.join(changed) or 'no change'}"
+
+
+def _milestone_text(m):
+    return f"{m['name']}  {m['state']}  due {m['due_date'] or '-'}  open {m['open_items']}  done {m['done_items']}"
+
+
+def _finding_line(f):
+    lines = f"L{f['line_start']}" + (f"-{f['line_end']}" if f["line_end"] else "")
+    return f"{f['key']}  {f['status']}  {f['severity']}  {f['repo'] or '.'}/{f['file']}:{lines}  {f['text']}"
+
+
+def _findings_out(data):
+    return data, "\n".join(_finding_line(f) for f in data) or "(no findings)"
+
+
+def _keys_out(keys):
+    return {"keys": keys}, ", ".join(keys) or "(none)"
+
+
+def _account_line(a):
+    where = f"priority {a['priority']}" if a["kind"] == "subscription" else f"{a['protocol']} {a['base_url'] or '-'}"
+    state = ("enabled" if a["enabled"] else "disabled") + (f", resting until {a['resting_until']}"
+                                                           if a["resting_until"] else "")
+    return (f"{a['name']}  {a['kind']}  {where}  secret {a['secret_hint'] or '-'}  {state}  "
+            f"models {', '.join(a['models']) or '-'}" + (f" (fast {a['fast_model']})" if a["fast_model"] else ""))
+
+
+def _profile_line(p):
+    return (f"{p['name']}  {p['role']}  {p['level']} #{p['position']}  {p['harness']}  {p['model']}  {p['effort']}  "
+            f"account {p['account'] or '-'}" + ("" if p["enabled"] else "  off"))
+
+
+def _account_out(a):
+    return a, _account_line(a)
+
+
+def _usage_text(name, usage) -> str:
+    def window(w):
+        s = usage[w]
+        return f"{w} " + ("unknown" if s is None else f"{round(s['utilization'] * 100)}% resets {s['resets_at']}")
+    return f"{name}: {window('five_hour')}, {window('seven_day')}"

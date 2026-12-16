@@ -1,0 +1,106 @@
+"""`squad-config profile` and `pick` through the CLI, end to end."""
+import io
+import json
+import tempfile
+import unittest
+from unittest import mock
+
+from helpers import make_root, run_cli, run_cli_json
+
+SECRET = "sk-abc12345"
+
+
+def with_stdin(text, fn, *args):
+    with mock.patch("sys.stdin", io.StringIO(text)):
+        return fn(*args)
+
+
+class ProfileCli(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def add_x(self, on=True):
+        out = with_stdin(SECRET + "\n", run_cli_json, self.root, "squad-config", "account", "add", "x",
+                         "--kind", "subscription", "--secret", "-")
+        run_cli_json(self.root, "squad-config", "account", "models", "x", "--add", "sonnet", "--add", "opus", "--add", "haiku")
+        run_cli_json(self.root, "squad-config", "account", "edit", "x", "--enable")
+        for p in (("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low") if on else ()):
+            run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
+        return out
+
+    def test_profile_account_none_unpins(self):
+        # Catches: `--account none` taken as an account named "none".
+        self.add_x()
+        run_cli_json(self.root, "squad-config", "profile", "add", "p", "--role", "engineer", "--model", "sonnet",
+                     "--effort", "low", "--account", "none")
+        run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--account", "x")
+        out = run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--account", "none")
+        self.assertIsNone(out["account"])
+        run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--account", "x")
+        self.assertIsNone(run_cli_json(self.root, "squad-config", "profile", "edit", "p", "--no-account")["account"])
+
+    def test_profile_edit_disable_enable(self):
+        run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
+        for p in ("engineer-deep", "reviewer", "reviewer-medium", "engineer-low"):
+            run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
+        out = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--disable")
+        self.assertFalse(out["enabled"])
+        lines = run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()
+        self.assertIn("engineer", [ln.split()[0] for ln in lines if ln.endswith("  off")])
+        self.assertEqual(sum(ln.startswith("engineer  ") and ln.endswith("  off") for ln in lines), 1)
+        out = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
+        self.assertTrue(out["enabled"])
+        self.assertFalse(any(ln.startswith("engineer  ") and ln.endswith("  off")
+                             for ln in run_cli(self.root, "squad-config", "profile", "list")[1].splitlines()))
+
+    def test_pick_by_role_and_level(self):
+        # Catches: omi-squad unable to ask for a level's profile from the CLI, or a bad call accepted.
+        self.add_x()
+        out = run_cli_json(self.root, "squad-config", "pick", "--role", "reviewer", "--level", "medium")
+        self.assertEqual((out["profile"], out["level"], out["account"]), ("reviewer-medium", "medium", "x"))
+        code, _, err = run_cli(self.root, "squad-config", "pick", "--role", "engineer", "--level", "high")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_cli_json(self.root, "squad-config", "pick", "--role", "engineer", "--level", "low")["level"],
+                         "low")
+        run_cli_json(self.root, "squad-config", "profile", "remove", "engineer-low")
+        code, _, err = run_cli(self.root, "squad-config", "pick", "--role", "engineer", "--level", "low")
+        self.assertEqual(code, 1)
+        self.assertIn("quota: no engineer profile of level low can run", err)
+        for args in ((), ("--role", "engineer"), ("engineer", "--role", "engineer", "--level", "low")):
+            code, _, err = run_cli(self.root, "squad-config", "pick", *args)
+            self.assertEqual(code, 1, args)
+            self.assertNotIn("quota:", err)
+
+    def test_pick_without_account_is_quota_exit_1(self):
+        run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
+        code, _, err = run_cli(self.root, "squad-config", "pick", "engineer")
+        self.assertEqual(code, 1)
+        self.assertIn("quota:", err)
+
+    def test_pick_returns_account(self):
+        self.add_x()
+        out = run_cli_json(self.root, "squad-config", "pick", "engineer")
+        self.assertEqual((out["account"], out["model"], out["kind"]), ("x", "sonnet", "subscription"))
+        self.assertEqual(out["level"], "medium")
+        self.assertNotIn(SECRET, json.dumps(out))
+
+    def test_profile_level_and_move(self):
+        # Catches: --level or `profile move` missing from the CLI.
+        run_cli_json(self.root, "squad-config", "profile", "add", "a", "--role", "engineer", "--model", "haiku",
+                     "--effort", "low", "--level", "low")
+        run_cli_json(self.root, "squad-config", "profile", "add", "b", "--role", "engineer", "--model", "haiku",
+                     "--effort", "low", "--level", "low")
+        out = run_cli_json(self.root, "squad-config", "profile", "move", "b", "1")
+        self.assertEqual([(p["name"], p["position"]) for p in out if p["level"] == "low"], [("b", 1), ("engineer-low", 2), ("a", 3)])
+        edited = run_cli_json(self.root, "squad-config", "profile", "edit", "a", "--level", "high")
+        self.assertEqual((edited["level"], edited["position"]), ("high", 2))
+        code, out, _ = run_cli(self.root, "squad-config", "profile", "list")
+        self.assertIn("b  engineer  low #1", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

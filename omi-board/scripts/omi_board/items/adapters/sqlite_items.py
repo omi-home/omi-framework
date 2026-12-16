@@ -1,0 +1,154 @@
+from omi_board.shared.adapters.sqlite.connection import transaction, update_row
+from omi_board.shared.domain.errors import BoardError
+
+
+class SqliteItems:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def transaction(self):
+        return transaction(self.conn)
+
+    def log_event(self, item_id, actor, field, old, new):
+        self.conn.execute(
+            "INSERT INTO item_events(item_id, actor, field, old_value, new_value) VALUES (?,?,?,?,?)",
+            (item_id, actor, field, old, new),
+        )
+
+    def next_number(self):
+        return self.conn.execute(
+            "SELECT coalesce(max(number), 0) + 1 FROM items WHERE project_id=1"
+        ).fetchone()[0]
+
+    def insert_item(self, values):
+        columns = ", ".join(values)
+        placeholders = ", ".join("?" * len(values))
+        cur = self.conn.execute(
+            f"INSERT INTO items({columns}) VALUES ({placeholders})", tuple(values.values())
+        )
+        return cur.lastrowid
+
+    def get_item(self, key):
+        row = self.conn.execute("SELECT * FROM items WHERE key=?", (key,)).fetchone()
+        if row is None:
+            raise BoardError(f"unknown item {key}")
+        return row
+
+    def key_of(self, item_id):
+        if item_id is None:
+            return None
+        row = self.conn.execute("SELECT key FROM items WHERE id=?", (item_id,)).fetchone()
+        return row[0]
+
+    def milestone_id(self, name):
+        row = self.conn.execute(
+            "SELECT id FROM milestones WHERE project_id=1 AND name=?", (name,)
+        ).fetchone()
+        if row is None:
+            raise BoardError(f"unknown milestone {name}")
+        return row[0]
+
+    def milestone_name(self, item_id):
+        if item_id is None:
+            return None
+        row = self.conn.execute("SELECT name FROM milestones WHERE id=?", (item_id,)).fetchone()
+        return row[0]
+
+    def files_of(self, item_id):
+        return self.conn.execute(
+            "SELECT action, path FROM item_files WHERE item_id=? ORDER BY id", (item_id,)
+        ).fetchall()
+
+    def replace_files(self, item_id, files):
+        self.conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
+        self.conn.executemany(
+            "INSERT INTO item_files(item_id,path,action) VALUES (?,?,?)",
+            [(item_id, path, action) for action, path in files],
+        )
+
+    def update_item(self, item_id, changes):
+        update_row(self.conn, "items", item_id, **changes)
+
+    def dependent_open_keys(self, item_id):
+        return [
+            row[0]
+            for row in self.conn.execute(
+                "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.item_id "
+                "WHERE d.depends_on_item_id=? AND i.status NOT IN ('done','cancelled') "
+                "ORDER BY i.number",
+                (item_id,),
+            )
+        ]
+
+    def queue_state(self, item_id):
+        row = self.conn.execute(
+            "SELECT state FROM merge_queue WHERE item_id=?", (item_id,)
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def delete_queued(self, item_id):
+        return bool(self.conn.execute(
+            "DELETE FROM merge_queue WHERE item_id=? AND state='queued'", (item_id,)
+        ).rowcount)
+
+    def history(self, item_id):
+        return self.conn.execute(
+            "SELECT * FROM item_events WHERE item_id=? ORDER BY id", (item_id,)
+        ).fetchall()
+
+    def list_items(self, **filters):
+        where = ["i.project_id=1"]
+        params = []
+        for column, value in (("i.status", filters.get("status")), ("i.stage", filters.get("stage")),
+                              ("i.kind", filters.get("kind")), ("i.assignee", filters.get("assignee")),
+                              ("i.repo_path", filters.get("repo")), ("m.name", filters.get("milestone"))):
+            if value is not None:
+                where.append(f"{column}=?")
+                params.append(value)
+        if filters.get("label") is not None:
+            where.append("EXISTS (SELECT 1 FROM item_labels l WHERE l.item_id=i.id AND l.label=?)")
+            params.append(filters["label"])
+        return self.conn.execute(
+            "SELECT i.* FROM items i LEFT JOIN milestones m ON m.id=i.milestone_id WHERE "
+            + " AND ".join(where) + " ORDER BY i.number", params
+        ).fetchall()
+
+    def item_dict(self, row, full=False):
+        from ..domain.catalog import effective_level
+        iid = row["id"]
+        data = {
+            "key": row["key"], "kind": row["kind"], "title": row["title"],
+            "status": row["status"], "stage": row["stage"], "priority": row["priority"],
+            "assignee": row["assignee"], "risk": row["risk"], "level": row["level"],
+            "effective_level": effective_level(row["level"], row["risk"]), "estimate": row["estimate"],
+            "repo": row["repo_path"], "plan_task_number": row["plan_task_number"],
+            "parent": self.key_of(row["parent_item_id"]), "milestone": self.milestone_name(row["milestone_id"]),
+            "labels": [r[0] for r in self.conn.execute("SELECT label FROM item_labels WHERE item_id=? ORDER BY label", (iid,))],
+            "files": [{"action": r[0], "path": r[1]} for r in self.files_of(iid)],
+            "depends_on": [r[0] for r in self.conn.execute(
+                "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.depends_on_item_id WHERE d.item_id=? ORDER BY i.number", (iid,)
+            )],
+            "links": [{"kind": r[0], "target": r[1]} for r in self.conn.execute(
+                "SELECT kind,target FROM item_links WHERE item_id=? ORDER BY id", (iid,)
+            )],
+        }
+        if full:
+            data["body"] = row["body"]
+        return data
+
+    def add_label(self, item_id, label, remove):
+        sql = "DELETE FROM item_labels WHERE item_id=? AND label=?" if remove else "INSERT OR IGNORE INTO item_labels(item_id,label) VALUES (?,?)"
+        return bool(self.conn.execute(sql, (item_id, label)).rowcount)
+
+    def add_link(self, item_id, kind, target, remove):
+        sql = "DELETE FROM item_links WHERE item_id=? AND kind=? AND target=?" if remove else "INSERT OR IGNORE INTO item_links(item_id,kind,target) VALUES (?,?,?)"
+        return bool(self.conn.execute(sql, (item_id, kind, target)).rowcount)
+
+    def dependencies(self, item_id):
+        return [row[0] for row in self.conn.execute(
+            "SELECT depends_on_item_id FROM item_dependencies WHERE item_id=?", (item_id,)
+        )]
+
+    def add_dependency(self, item_id, depends_on_id, remove):
+        sql = "DELETE FROM item_dependencies WHERE item_id=? AND depends_on_item_id=?" if remove else "INSERT OR IGNORE INTO item_dependencies(item_id,depends_on_item_id) VALUES (?,?)"
+        return bool(self.conn.execute(sql, (item_id, depends_on_id)).rowcount)

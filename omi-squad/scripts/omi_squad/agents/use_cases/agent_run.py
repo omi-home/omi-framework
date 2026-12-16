@@ -4,18 +4,18 @@ import re
 
 from ...shared.domain.naming import display_name
 from ...shared.domain.squad import Squad
-from ...shared.domain.errors import DockerTimeout, SquadError
-from ..domain.report import Outcome
+from ...shared.domain.errors import DockerTimeout, InfraError, SquadError
+from ..domain.report import Outcome, parse_report
 from ..domain.usage_limit import reset_stamp
 from ..ports import Ports
 from . import build_packet
 from . import slots as slots_use
-from .collect import _finish_row, _forward_usage_of_finished, _record_usage_limit
+from .collect import finish_row, forward_usage_of_finished, record_usage_limit
 
 
 def _dispatch_resumable(*args):
-    from .dispatch import _resumable   # dispatch imports this module; lazy breaks the cycle
-    return _resumable(*args)
+    from .dispatch import resumable   # dispatch imports this module; lazy breaks the cycle
+    return resumable(*args)
 
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
 AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
@@ -126,23 +126,60 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 for path, text in h.files_for(role, answer, rules, run_model, run_effort).items():
                     p.containers.write_file(name, path, text)
                 env = h.env_for(answer, p.board.secret(answer["account"]), role)
+                def keep_run(stdout, stderr, session_id, timed_out=False):
+                    record = {"meta": {**run, "slot": role, "role": role}, "stdout": stdout or ""}
+                    if not session_id:   # no JSON result: the harness stderr is the only hint why
+                        record["stderr"] = (stderr or "")[-STDERR_KEPT:]
+                    if timed_out:   # collect reads a hung engineer's report only from a record it marked
+                        record["timed_out"] = True
+                    p.files.write(key, _numbered_file(p, key, "run", ".json"), json.dumps(record))
+
+                def push():
+                    done = p.jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}",
+                                      "--branch", f"task/{key}", "--message", f"chore: leftovers of {key}",
+                                      "--base", sq.base_branch)
+                    p.files.write(key, "finish.json", json.dumps(done))
+
                 try:
                     result = p.containers.exec_(name, argv, workdir=workdir, check=False, env=env,
                                           timeout=AGENT_RUN_SECONDS)
                 except DockerTimeout as timed_out:
                     log = _numbered_file(p, key, "stalled", ".log")
                     p.files.write(key, log, (timed_out.stdout or "") + (timed_out.stderr or ""))
-                    stalled = Outcome("stalled", f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
-                                                 f"see /runs/{key}/{log}")
+                    push_error = None
+                    # shortcut: a hung run keeps its commits, pushed exactly as a finished run's; when the agent
+                    # wrote its report it finished and only the harness hung, so the run goes on as finished.
+                    # Stop the still-running agent first (stop+re-ensure the container) so the push never commits
+                    # files it is still writing; the slot's tree lives on the work volume, kept across stop/start.
+                    if finish:
+                        p.containers.stop(name)
+                        try:
+                            p.containers.ensure(key, display_name(answer["profile"], run_model, run_effort, answer["harness"]),
+                                                home=kind, work=kind == "eng", harness=answer["harness"], extra=extra)
+                        except InfraError as exc:
+                            push_error = str(exc)
+                    if finish and push_error is None:
+                        try:
+                            push()
+                        except InfraError as exc:
+                            push_error = str(exc)
+                    if push_error is None and role == "engineer" and \
+                            parse_report(p.files.read(key, "report.md") or "")["status"] is not None:
+                        keep_run(timed_out.stdout, timed_out.stderr, None, timed_out=True)
+                        return None
+                    detail = (f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
+                              f"see /runs/{key}/{log}")
+                    if push_error is not None:
+                        detail += f"; push failed: {push_error}"
                     p.board.agent_run(key, run=run["run_id"], outcome="error")
-                    return stalled
+                    return Outcome("stalled", detail)
                 parsed = h.parse_result(result.stdout)
                 if resuming and not parsed["session_id"] and h.session_gone(result.stdout, result.stderr):
-                    _finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
+                    finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
                     session, continued = None, False   # once fresh, on the same pick: its account was not used up
                     continue
                 if not parsed["ok"] and _usage_limited(p.board, answer["account"], parsed, p.clock.now()):
-                    _record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
+                    record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
                                         _numbered_file(p, key, "limited", ".json"), result.stdout)
                     if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
                         message = _numbered_file(p, key, "usage-limit", ".md")
@@ -153,19 +190,14 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                         continued = True
                     answer = None   # the limited account now rests: the next pick passes it by
                     continue
-                record = {"meta": {**run, "slot": role, "role": role}, "stdout": result.stdout}
-                if not parsed["session_id"]:   # no JSON result: the harness stderr is the only hint why
-                    record["stderr"] = (result.stderr or "")[-STDERR_KEPT:]
-                p.files.write(key, _numbered_file(p, key, "run", ".json"), json.dumps(record))
+                keep_run(result.stdout, result.stderr, parsed["session_id"])
                 if finish:
-                    done = p.jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
-                                    "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
-                    p.files.write(key, "finish.json", json.dumps(done))
+                    push()
             except BaseException:
                 p.board.agent_run(key, run=run["run_id"], outcome="error")   # never leave the row "running"
                 raise
             if parsed["ok"]:   # after the run file and the push: nothing here can lose the finished run
-                _forward_usage_of_finished(p, key, answer["account"], parsed)
+                forward_usage_of_finished(p, key, answer["account"], parsed)
             return None
     finally:
         if name:

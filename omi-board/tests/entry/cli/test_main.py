@@ -1,0 +1,20 @@
+"""entry/cli/main.py: every top-level command of the old flat cli.py is still registered."""
+import unittest
+
+from omi_board.entry.cli.main import build_parser
+
+TOP_LEVEL = ["backup", "web", "add", "template", "show", "list", "edit", "move", "assign",
+             "history", "label", "link", "depend", "milestone", "import-plan", "files-check",
+             "lock", "unlock", "locks", "queue", "agent-run", "finding", "doc", "squad-config"]
+
+
+class Main(unittest.TestCase):
+    def test_every_command_is_registered(self):
+        # Catches: a command group dropped or renamed while splitting cli.py per command group.
+        parser = build_parser()
+        sub = parser._subparsers._group_actions[0]
+        self.assertEqual(list(sub.choices), TOP_LEVEL)
+
+
+if __name__ == "__main__":
+    unittest.main()

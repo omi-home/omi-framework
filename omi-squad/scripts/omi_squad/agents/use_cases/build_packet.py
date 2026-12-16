@@ -75,7 +75,9 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
            "## Global Constraints", "", plan_sections(plan_text)["Global Constraints"] or "(none)", ""]
     if findings:
         out += ["## Also fix", "", *map(_finding_line, findings), "",
-                'Fix each in its own commit "fix: ... (F-n)", or write "Ruling: skip F-n <reason>" in the report.', ""]
+                'Fix each in its own commit "fix: ... (F-n)", or write "Ruling: skip F-n <reason>" in the report.',
+                'If a fix needs a file outside this task\'s Files, do not touch that file: '
+                'write "Ruling: skip F-n outside Files: <path>" instead.', ""]
     context = [f"- /runs/{key}/{p2.relative_to(runs).as_posix()}" for p2 in copied] or ["(none)"]
     out += ["## Context", "", *context, "",
             "## Report", "", p.templates.text("", "report.md").replace("{report}", report).strip(), ""]

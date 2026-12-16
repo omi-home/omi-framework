@@ -2,7 +2,11 @@
 import sys
 import unittest
 
-from helpers import JobRepos, git, job
+from helpers import JOBS, JobRepos, git, job
+
+if str(JOBS) not in sys.path:
+    sys.path.insert(0, str(JOBS))
+import gate_job  # noqa: E402
 
 
 class GateJob(JobRepos):
@@ -96,6 +100,230 @@ class GateJob(JobRepos):
         self.assertEqual(data["exit"], 3)
         self.assertIn("x", data["tail"])
         self.assertIn("x", log.read_text(encoding="utf-8"))
+
+    def test_count_tests_python_moved_file_nets_zero(self):
+        def header(old, new):
+            return (f"diff --git a/{old} b/{new}\n"
+                    f"--- a/{old}\n+++ b/{new}\n@@ -1 +1 @@\n")
+        diff = (header("tests/test_a.py", "tests/test_a.py")
+                + "-def test_one():\n-def test_two():\n"
+                + header("tests/e2e/test_a.py", "tests/e2e/test_a.py")
+                + "+def test_one():\n+def test_two():\n")
+        # deleted-file header form: --- a/tests/test_a.py, +++ /dev/null
+        diff2 = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                 "--- a/tests/test_a.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n"
+                 "-def test_one():\n-def test_two():\n"
+                 "diff --git a/tests/e2e/test_a.py b/tests/e2e/test_a.py\n"
+                 "--- /dev/null\n+++ b/tests/e2e/test_a.py\n@@ -0,0 +1,2 @@\n"
+                 "+def test_one():\n+def test_two():\n")
+        for text in (diff, diff2):
+            rows = gate_job.count_tests(text)
+            self.assertEqual(sum(r["removed"] for r in rows), 2)
+            self.assertEqual(sum(r["added"] for r in rows), 2)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows, sorted(rows, key=lambda r: r["path"]))
+            self.assertIn({"path": "tests/test_a.py", "removed": 2, "added": 0,
+                           "asserts_removed": 0, "asserts_added": 0}, rows)
+            self.assertIn({"path": "tests/e2e/test_a.py", "removed": 0, "added": 2,
+                           "asserts_removed": 0, "asserts_added": 0}, rows)
+
+    def test_count_tests_deleted_file(self):
+        diff = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n+++ /dev/null\n@@ -1,3 +0,0 @@\n"
+                "-def test_one():\n-def test_two():\n-async def test_three():\n")
+        rows = gate_job.count_tests(diff)
+        self.assertEqual(rows, [{"path": "tests/test_a.py", "removed": 3, "added": 0,
+                                 "asserts_removed": 0, "asserts_added": 0}])
+
+    def test_count_tests_js_go_dotnet(self):
+        diff = ("diff --git a/tests/foo.test.js b/tests/foo.test.js\n"
+                "--- a/tests/foo.test.js\n+++ b/tests/foo.test.js\n@@ -0,0 +1 @@\n"
+                "+test('one', () => {})\n"
+                "diff --git a/tests/bar.test.mjs b/tests/bar.test.mjs\n"
+                "--- a/tests/bar.test.mjs\n+++ b/tests/bar.test.mjs\n@@ -0,0 +1 @@\n"
+                "+it.only('two', () => {})\n"
+                "diff --git a/foo_test.go b/foo_test.go\n"
+                "--- a/foo_test.go\n+++ b/foo_test.go\n@@ -0,0 +1 @@\n"
+                "+func TestX(t *testing.T) {}\n"
+                "diff --git a/FooTests.cs b/FooTests.cs\n"
+                "--- a/FooTests.cs\n+++ b/FooTests.cs\n@@ -0,0 +1 @@\n"
+                "+[Fact]\n")
+        rows = gate_job.count_tests(diff)
+        self.assertEqual(sum(r["added"] for r in rows), 4)
+        self.assertEqual(sum(r["removed"] for r in rows), 0)
+        self.assertEqual(len(rows), 4)
+
+    def test_count_tests_ignores_non_test_files(self):
+        diff = ("diff --git a/src/app.py b/src/app.py\n"
+                "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +0,0 @@\n"
+                "-def test_x():\n")
+        self.assertEqual(gate_job.count_tests(diff), [])
+
+    def test_tests_command_counts_deleted_test_file(self):
+        # Seed a test file on develop, then a branch that deletes it.
+        self.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        path, _ = self.clone("OMI-1")
+        (path / "tests" / "test_a.py").unlink()
+        code, fin = job("slot_job", "finish", "--repo", path, "--branch", "task/OMI-1",
+                        "--message", "feat: OMI-1")
+        self.assertEqual(code, 0, fin)
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertTrue(data["ok"])
+        self.assertGreater(data["removed"], 0)
+
+    def test_count_tests_content_line_not_header(self):
+        # A removed line `-- comment` appears as `--- comment` inside the hunk; it must not
+        # be taken as a `--- a/path` header for the following +-lines.
+        diff = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,2 @@\n"
+                "--- comment\n"
+                "+def test_x():\n")
+        self.assertEqual(gate_job.count_tests(diff),
+                         [{"path": "tests/test_a.py", "removed": 0, "added": 1,
+                           "asserts_removed": 0, "asserts_added": 0}])
+
+    def test_count_tests_asserts_moved_with_extra(self):
+        # Moves a test with 2 asserts to another file and adds 1 assert there:
+        # raw totals removed 2, added 3 (net +1). Ruling: plan's "added 1" read as net.
+        diff = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,3 +0,0 @@\n"
+                "-def test_one():\n-    assert a == 1\n-    assert b == 2\n"
+                "diff --git a/tests/e2e/test_a.py b/tests/e2e/test_a.py\n"
+                "--- /dev/null\n+++ b/tests/e2e/test_a.py\n@@ -0,0 +1,4 @@\n"
+                "+def test_one():\n+    assert a == 1\n+    assert b == 2\n+    assert c == 3\n")
+        rows = gate_job.count_tests(diff)
+        self.assertEqual(sum(r["asserts_removed"] for r in rows), 2)
+        self.assertEqual(sum(r["asserts_added"] for r in rows), 3)
+
+    def test_count_tests_assert_line_counts_once(self):
+        # `assert expect(a)` matches ^\s*assert\b and \bexpect\s*\( (and assert(...)):
+        # one diff line counts once regardless of how many patterns match.
+        diff = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -0,0 +1,2 @@\n"
+                "+    assert expect(a)\n"
+                "+    assert a == b\n")
+        rows = gate_job.count_tests(diff)
+        by_path = {r["path"]: r for r in rows}
+        self.assertEqual(by_path["tests/test_a.py"]["asserts_added"], 2)
+        self.assertEqual(by_path["tests/test_a.py"]["asserts_removed"], 0)
+
+    def test_count_tests_asserts_non_test_file_not_counted(self):
+        diff = ("diff --git a/src/app.py b/src/app.py\n"
+                "--- a/src/app.py\n+++ b/src/app.py\n@@ -0,0 +1 @@\n"
+                "+    assert a == b\n"
+                "+    self.assertEqual(a, b)\n")
+        rows = gate_job.count_tests(diff)
+        self.assertEqual(rows, [])
+
+    def test_duplicate_tests_finds_copy_and_ignores_docstring(self):
+        text = ("def test_one():\n"
+                "    assert f(1) == 2\n"
+                "\n"
+                "def test_two():\n"
+                '    """A different docstring."""\n'
+                "    assert f(1) == 2\n")
+        self.assertEqual(gate_job.duplicate_tests(text), [("test_two", "test_one")])
+
+    def test_duplicate_tests_differs_by_literal_not_duplicate(self):
+        text = ("def test_one():\n"
+                "    assert f(1) == 2\n"
+                "\n"
+                "def test_two():\n"
+                "    assert f(1) == 3\n")
+        self.assertEqual(gate_job.duplicate_tests(text), [])
+
+    def test_tests_command_reports_new_duplicates(self):
+        # Seed a single test on develop, then a branch adding a copy of it.
+        body = "def test_one():\n    assert f(1) == 2\n"
+        self.task_commit("OMI-9", {"tests/test_a.py": body})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        copy = body + "\ndef test_one_copy():\n    assert f(1) == 2\n"
+        self.task_commit("OMI-1", {"tests/test_a.py": copy})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["asserts_removed"], 0)
+        self.assertEqual(data["asserts_added"], 1)
+        self.assertEqual(data["duplicates"],
+                         [{"path": "tests/test_a.py", "test": "test_one_copy", "copy_of": "test_one"}])
+
+    def test_tests_command_duplicate_already_on_base_not_reported(self):
+        # Base already had the duplicate pair; branch changes other lines only.
+        body = ("def test_one():\n    assert f(1) == 2\n\n"
+                "def test_one_copy():\n    assert f(1) == 2\n")
+        self.task_commit("OMI-9", {"tests/test_a.py": body})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        changed = body + "# comment\n"
+        self.task_commit("OMI-1", {"tests/test_a.py": changed})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["duplicates"], [])
+
+    def test_tests_command_reports_only_new_duplicate_not_base_pair(self):
+        # Base has pair (test_z, test_y) at end; branch adds test_b copying test_a near top.
+        # Old branch_pairs[len(base_pairs):] would report the pre-existing (test_z, test_y).
+        base = ("def test_a():\n    assert f(1) == 2\n\n"
+                "def test_y():\n    assert g(3) == 4\n\n"
+                "def test_z():\n    assert g(3) == 4\n")
+        self.task_commit("OMI-9", {"tests/test_a.py": base})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        branch = ("def test_a():\n    assert f(1) == 2\n\n"
+                  "def test_b():\n    assert f(1) == 2\n\n"
+                  "def test_y():\n    assert g(3) == 4\n\n"
+                  "def test_z():\n    assert g(3) == 4\n")
+        self.task_commit("OMI-1", {"tests/test_a.py": branch})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["duplicates"],
+                         [{"path": "tests/test_a.py", "test": "test_b", "copy_of": "test_a"}])
+
+    def test_duplicate_tests_same_body_in_different_classes_not_duplicate(self):
+        text = ("class TestA(Base):\n    def test_roundtrip(self):\n        self.check()\n\n"
+                "class TestB(Base):\n    def test_roundtrip(self):\n        self.check()\n")
+        self.assertEqual(gate_job.duplicate_tests(text), [])
+
+    def test_duplicate_tests_same_class_uses_qualified_names(self):
+        text = ("class TestA(Base):\n    def test_y(self):\n        self.check()\n\n"
+                "    def test_x(self):\n        self.check()\n")
+        self.assertEqual(gate_job.duplicate_tests(text), [("TestA.test_x", "TestA.test_y")])
+
+    def test_tests_command_base_removed_pair_after_fork_not_reported(self):
+        pair = ("def test_one():\n    assert f(1) == 2\n\n"
+                "def test_two():\n    assert f(1) == 2\n")
+        self.task_commit("OMI-9", {"tests/test_a.py": pair})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        self.task_commit("OMI-1", {"tests/test_a.py": pair + "# comment\n"})  # forks with the pair
+        self.task_commit("OMI-8", {"tests/test_a.py": "def test_one():\n    assert f(1) == 2\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-8")[1]["ok"])
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["duplicates"], [])
+
+    def test_tests_command_base_added_pair_after_fork_own_copy_reported(self):
+        seed = "def test_one():\n    assert f(1) == 2\n"
+        self.task_commit("OMI-9", {"tests/test_a.py": seed})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        own = seed + "\ndef test_own():\n    assert f(1) == 2\n"
+        self.task_commit("OMI-1", {"tests/test_a.py": own})  # forks before develop moves
+        theirs = seed + "\ndef test_g():\n    assert g(3) == 4\n\ndef test_h():\n    assert g(3) == 4\n"
+        self.task_commit("OMI-8", {"tests/test_a.py": theirs})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-8")[1]["ok"])
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["duplicates"],
+                         [{"path": "tests/test_a.py", "test": "test_own", "copy_of": "test_one"}])
+
+    def test_tests_command_copy_above_base_pair_reports_only_copy(self):
+        base = ("def test_y():\n    assert g(3) == 4\n\n"
+                "def test_z():\n    assert g(3) == 4\n")
+        self.task_commit("OMI-9", {"tests/test_a.py": base})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        self.task_commit("OMI-1", {"tests/test_a.py": "def test_new():\n    assert g(3) == 4\n\n" + base})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["duplicates"],
+                         [{"path": "tests/test_a.py", "test": "test_new", "copy_of": "test_y"}])
 
     def test_bad_branch_is_error_json(self):
         code, data = self.gate("rebase", "--branch", "task/missing")

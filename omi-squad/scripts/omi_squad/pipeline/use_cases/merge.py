@@ -7,7 +7,7 @@ import time
 
 from . import run as run_use
 from . import run_task as run_task_use
-from .gate import _stop_gate, gate
+from .gate import stop_gate, gate
 from ..domain.findings import KEEP
 from ..domain.stops import Stop
 from ..ports import Ports
@@ -71,7 +71,7 @@ def merge_one(p: Ports, sq: Squad, key: str) -> Stop | None:
             _set_result(p, key, "conflict", text)
             return Stop(key, "conflict", text)
     finally:
-        _stop_gate(p, sq, key)
+        stop_gate(p, sq, key)
         p.agents.release(slot)
     # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
     # range, not just the tip commit). Read it on the host hub before the ff moves develop (the gate
@@ -98,7 +98,7 @@ def merge_one(p: Ports, sq: Squad, key: str) -> Stop | None:
         p.board.finding("resolve", "--item", key)
         p.board.move_stage(key, "done")
     finally:
-        _stop_gate(p, sq, key)
+        stop_gate(p, sq, key)
         p.agents.release(slot)
     _cleanup(p, sq, key)   # the merge has landed: a cleanup failure is logged there, never a stop
     # The host follows every merge at once, not only at idle: overlapping runs would otherwise leave it behind
@@ -141,7 +141,7 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
             # stage merging is active, so slots._stale never frees that lock and merge_one would wait on it
             # forever. Release every gate slot naming this key and stop its gate container first.
             p.agents.release_held("gate", key)
-            _stop_gate(p, sq, key)
+            stop_gate(p, sq, key)
             p.board.queue("requeue", key)
             p.runs.append(key, "summary.md", "\nrequeued after an interrupted merge\n")
         while (popped := p.board.queue("next")) is not None:

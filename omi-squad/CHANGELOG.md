@@ -1,3 +1,39 @@
+## 0.9.0 (2026-12-16)
+
+### Features
+
+- gate refuses lost assertions and duplicate tests
+- gate job counts assertions and finds duplicate tests
+- engineer skips attached findings that need files outside Files
+- gate refuses a net loss of tests
+- gate job counts removed and added test definitions
+
+### Fixes
+
+- re-ensure failure skips the stall push; drop the no-op pkill
+- drop the unchanged-branch refusal; stop the agent before the stall push
+- gate refuses a branch unchanged since review
+- a hung run is marked timed_out, so collect's let-through is harness-neutral
+- the collect let-through needs no JSON result, not a failed one
+- only an engineer timeout counts as finished; collect reads a hung engineer's report
+- a stalled run pushes its commits; a run that finished but hung counts as finished
+- report only duplicates not already in a base group (F-116)
+- duplicate test check uses merge base and class scope
+- refusal always starts with the gate-refused prefix
+- report only new duplicate pairs, count multi-pattern asserts once
+- outside path must share the ruling's line
+- test review_plan missing plan file (F-105)
+- drop unused sq from collect (F-103)
+- drop unused sq from last_run (F-102)
+- test-drop marker must start a line; module no longer named test_*
+- treat ---/+++ inside a diff hunk as content, not headers
+
+### Other
+
+- e2e fix rounds commit before the gate
+- new duplicate reported over pre-existing base pair
+- use cases share helpers by public names
+
 ## 0.8.0 (2026-12-15)
 
 ### Features

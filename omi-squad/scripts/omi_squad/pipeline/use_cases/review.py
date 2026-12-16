@@ -5,7 +5,7 @@ from ..ports import Ports
 from ...shared.domain.squad import Squad
 
 
-def _write(p: Ports, key: str, name: str, text: str) -> str:
+def write(p: Ports, key: str, name: str, text: str) -> str:
     """A message file in runs/<KEY>/; returns its container path."""
     p.runs.write(key, name, text)
     return f"/runs/{key}/{name}"
@@ -39,10 +39,10 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
                   "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
         return "\n".join(lines) + "\n"
-    request = _write(p, key, "review-request.md", text(again))
+    request = write(p, key, "review-request.md", text(again))
     # A re-review that cannot resume its session runs fresh: that reviewer never saw the earlier diff.
-    full = _write(p, key, "review-request-full.md", text(False)) if again else None
-    stop = _run_reviewer(p, sq, key, request, state["reviewer_session"] if again else None,
+    full = write(p, key, "review-request-full.md", text(False)) if again else None
+    stop = run_reviewer(p, sq, key, request, state["reviewer_session"] if again else None,
                          level=item["risk"], full=full)
     state = p.state.load(key)
     if p.runs.exists(key, "review.md"):
@@ -53,7 +53,7 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     return stop
 
 
-def _run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | None,
+def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | None,
                   level: str | None = None, full: str | None = None) -> Stop | None:
     """Run (or resume) a reviewer of `level` (default the item's) on a request file; a Stop when review.md has
     findings or is missing. A session the picked profile cannot go on with, or one that is gone, runs fresh on

@@ -1,0 +1,244 @@
+"""Read-only snapshot for the web view."""
+import re
+import tempfile
+import unittest
+
+from helpers import make_root, run_cli, run_cli_json
+from omi_board.entry.wiring import views_ports
+from omi_board.shared.adapters.sqlite.connection import open_readonly
+from omi_board.views.use_cases.snapshot import snapshot
+
+
+class Snapshot(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+        self.keys = {}
+        for name in ("T1", "T2", "T3"):
+            key = run_cli_json(self.root, "add", "task", name, "--parent", "OMI-1")["key"]
+            self.keys[name] = key
+        self.t1, self.t2, self.t3 = (self.keys[n] for n in ("T1", "T2", "T3"))
+        for stage in ("running", "review"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        run_cli(self.root, "move", self.t2, "--status", "done")
+        run_cli(self.root, "agent-run", "add", self.t1, "--slot", "eng-1", "--outcome", "pass", "--cost", "0.31")
+        run_cli(self.root, "finding", "add", "--item", self.t1, "--file", "a.py", "--line", "3",
+                "--severity", "nit", "--text", "x")
+        self.conn = open_readonly(self.root)
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def snap(self):
+        return snapshot(views_ports(self.conn))
+
+    def items(self):
+        return {i["key"]: i for i in self.snap()["items"]}
+
+    def test_documents_in_snapshot(self):
+        # Catches: docs missing from the snapshot.
+        (self.root / "docs/specs").mkdir(parents=True)
+        (self.root / "docs/specs/shop.md").write_text("# Shop\n", encoding="utf-8")
+        run_cli(self.root, "doc", "sync")
+        snap = self.snap()
+        self.assertEqual([d["path"] for d in snap["documents"]], ["docs/specs/shop.md"])
+        self.assertNotIn("content", snap["documents"][0])
+
+    def test_stage_since_and_run(self):
+        items = self.items()
+        last = [h for h in run_cli_json(self.root, "history", self.t1) if h["field"] == "stage"][-1]
+        t1 = items[self.t1]
+        self.assertEqual(t1["stage_since"], last["at"])
+        self.assertEqual((t1["cost_usd"], t1["runs"]), (0.31, 1))
+        self.assertEqual(t1["last_run"]["outcome"], "pass")
+        self.assertIsNone(items[self.t3]["last_run"])
+        self.assertIsNone(items[self.t3]["stage_since"])
+
+    def test_stage_before_for_waiting(self):
+        # Catches: a waiting item losing the step it stopped at.
+        for stage in ("gate", "waiting"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        items = self.items()
+        self.assertEqual(items[self.t1]["stage_before"], "gate")
+        self.assertIsNone(items[self.t3]["stage_before"])
+
+    def test_waiting_survives_gate_round_trip(self):
+        # Catches: waiting -> gate -> waiting restarting the timer and naming gate as the stop step.
+        run_cli(self.root, "move", self.t1, "--stage", "waiting")
+        for stage in ("gate", "waiting"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t1) if h["field"] == "stage"]
+        first = [h for h in stages if h["new"] == "waiting"][0]
+        t1 = self.items()[self.t1]
+        self.assertEqual(t1["stage_before"], "review")
+        self.assertEqual(t1["stage_since"], first["at"])
+
+    def test_waiting_merging_round_trip_is_a_new_stop(self):
+        # Catches: a rebase conflict (waiting -> merging -> waiting) keeping the first stop.
+        for stage in ("waiting", "merging", "waiting"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t1) if h["field"] == "stage"]
+        second = [h for h in stages if h["new"] == "waiting"][1]
+        t1 = self.items()[self.t1]
+        self.assertEqual(t1["stage_before"], "merging")
+        self.assertEqual(t1["stage_since"], second["at"])
+
+    def test_trail_reworks_agents(self):
+        for stage in ("running", "gate", "fixing", "gate", "review", "fixing"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        run_cli(self.root, "agent-run", "start", self.t1, "--slot", "eng-1", "--model", "opus", "--effort", "high",
+                "--harness", "claudecode", "--account", "minibox.ttin")
+        t1 = self.items()[self.t1]
+        gates = [h["at"] for h in run_cli_json(self.root, "history", self.t1)
+                 if h["field"] == "stage" and h["new"] == "gate"]
+        self.assertEqual(t1["reworks"], {"gate": 1, "review": 1})
+        self.assertEqual(t1["trail"]["gate"], gates[1])
+        self.assertEqual(t1["agents"]["engineer"]["model"], "opus")
+        self.assertEqual(t1["agents"]["engineer"]["harness"], "claudecode")
+        self.assertEqual(t1["agents"]["engineer"]["account"], "minibox.ttin")
+        self.assertEqual(t1["agents"]["engineer"]["outcome"], "running")
+        self.assertIsNone(t1["agents"]["review"])
+
+    def test_findings_and_events(self):
+        snap = self.snap()
+        self.assertEqual(self.items()[self.t1]["open_findings"], 1)
+        self.assertLessEqual(len(snap["events"]), 30)
+        newest = self.conn.execute("SELECT new_value FROM item_events ORDER BY id DESC LIMIT 1").fetchone()[0]
+        self.assertEqual(snap["events"][0]["new"], newest)
+        self.assertEqual(set(snap["events"][0]), {"key", "at", "actor", "field", "old", "new"})
+
+    def test_snapshot_findings_are_unhandled_only(self):
+        for sev in ("risk", "q", "nit"):
+            run_cli(self.root, "finding", "add", "--item", self.t1, "--file", "b.py", "--line", "4",
+                    "--severity", sev, "--text", "t-" + sev)
+        run_cli(self.root, "finding", "plan", "F-2", "--item", self.t3)
+        run_cli(self.root, "finding", "plan", "F-3", "--item", self.t2)
+        run_cli(self.root, "finding", "resolve", "--item", self.t2)
+        run_cli(self.root, "finding", "dismiss", "F-4", "--reason", "no")
+        got = {f["key"]: f for f in self.snap()["findings"]}
+        self.assertEqual(set(got), {"F-1", "F-2"})
+        self.assertEqual(got["F-1"]["status"], "open")
+        self.assertEqual(got["F-2"]["status"], "planned")
+        self.assertEqual(got["F-2"]["found_in"], self.t1)
+        self.assertEqual(got["F-2"]["fixed_by"], self.t3)
+        self.assertIsNone(got["F-1"]["fixed_by"])
+        self.assertEqual(set(got["F-1"]), {"key", "status", "severity", "repo", "file", "line_start", "line_end",
+                                           "text", "found_in", "fixed_by", "created_at"})
+
+    def test_items_match_cli(self):
+        cli = {i["key"]: i for i in run_cli_json(self.root, "list")}
+        got = self.items()
+        self.assertEqual(set(cli), set(got))
+        for key, expected in cli.items():
+            self.assertEqual({k: got[key][k] for k in expected}, expected)
+
+    def test_items_carry_level(self):
+        run_cli(self.root, "edit", self.t1, "--level", "low", "--risk", "high")
+        got = self.items()
+        self.assertEqual((got[self.t1]["level"], got[self.t1]["effective_level"]), ("low", "low"))
+        self.assertEqual((got[self.t2]["level"], got[self.t2]["effective_level"]), (None, "low"))
+
+
+class SnapshotWholeDict(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+        self.key = run_cli_json(self.root, "add", "task", "Build it", "--parent", "OMI-1")["key"]
+        run_cli(self.root, "agent-run", "add", self.key, "--slot", "eng-1", "--outcome", "pass",
+                "--model", "opus", "--cost", "0.31")
+        run_cli(self.root, "finding", "add", "--item", self.key, "--file", "a.py", "--line", "3",
+                "--severity", "nit", "--text", "x")
+        self.conn = open_readonly(self.root)
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def test_snapshot_equals_todays_dict_for_one_epic_one_task_one_run_one_finding(self):
+        # Catches: any field of today's snapshot JSON changing shape or value in the move.
+        snap = snapshot(views_ports(self.conn))
+        self.assertRegex(snap["generated_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        stamp = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$"
+
+        def scrub(value):
+            if isinstance(value, str) and re.match(stamp, value):
+                return "T"
+            if isinstance(value, dict):
+                return {k: scrub(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [scrub(v) for v in value]
+            return value
+
+        scrubbed = scrub({**snap, "generated_at": "T"})
+        self.assertEqual(scrubbed, {
+            "project": self.root.name,
+            "generated_at": "T",
+            "milestones": [],
+            "items": [
+                {"key": "OMI-1", "kind": "feature", "title": "Shop", "status": "todo", "stage": None,
+                 "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
+                 "estimate": None, "repo": None, "plan_task_number": None, "parent": None, "milestone": None,
+                 "labels": [], "files": [], "depends_on": [], "links": [],
+                 "stage_since": None, "stage_before": None, "cost_usd": 0, "runs": 0, "last_run": None,
+                 "open_findings": 0, "trail": {}, "reworks": {},
+                 "agents": {"engineer": None, "review": None}},
+                {"key": "OMI-2", "kind": "task", "title": "Build it", "status": "todo", "stage": None,
+                 "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
+                 "estimate": None, "repo": None, "plan_task_number": None, "parent": "OMI-1", "milestone": None,
+                 "labels": [], "files": [], "depends_on": [], "links": [],
+                 "stage_since": None, "stage_before": None, "cost_usd": 0.31, "runs": 1,
+                 "last_run": {"slot": "eng-1", "outcome": "pass", "model": "opus", "at": "T"},
+                 "open_findings": 1, "trail": {}, "reworks": {},
+                 "agents": {"engineer": {"slot": "eng-1", "model": "opus", "effort": None, "profile": None,
+                                         "harness": None, "account": None, "outcome": "pass", "at": "T"},
+                            "review": None}},
+            ],
+            "locks": [],
+            "queue": [],
+            "findings": [
+                {"key": "F-1", "status": "open", "severity": "nit", "repo": None, "file": "a.py",
+                 "line_start": 3, "line_end": None, "text": "x", "found_in": "OMI-2", "fixed_by": None,
+                 "created_at": "T"}],
+            "documents": [],
+            "events": [
+                {"key": "OMI-2", "at": "T", "actor": "main", "field": "finding", "old": None, "new": "F-1 open"},
+                {"key": "OMI-2", "at": "T", "actor": "main", "field": "created", "old": None, "new": "Build it"},
+                {"key": "OMI-1", "at": "T", "actor": "main", "field": "created", "old": None, "new": "Shop"},
+            ],
+            "totals": {"runs": 1, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
+                       "cache_creation_tokens": 0, "cost_usd": 0.31, "today_cost_usd": 0.31},
+        })
+
+
+class AgentSlots(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+        self.key = run_cli_json(self.root, "add", "task", "Sửa lỗi đơn hàng", "--parent", "OMI-1")["key"]
+        self.other = run_cli_json(self.root, "add", "task", "Trang chủ", "--parent", "OMI-1")["key"]
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def agents(self, key):
+        conn = open_readonly(self.root)
+        try:
+            return {i["key"]: i for i in snapshot(views_ports(conn))["items"]}[key]["agents"]
+        finally:
+            conn.close()
+
+    def test_agents_match_role_and_old_slot(self):
+        # Catches: the board ignoring engineer runs recorded under the role name instead of the old seat number.
+        run_cli(self.root, "agent-run", "add", self.key, "--slot", "eng-1", "--outcome", "pass")
+        run_cli(self.root, "agent-run", "add", self.key, "--slot", "engineer", "--outcome", "pass")
+        self.assertEqual(self.agents(self.key)["engineer"]["slot"], "engineer")
+        run_cli(self.root, "agent-run", "add", self.other, "--slot", "reviewer", "--outcome", "pass")
+        self.assertEqual(self.agents(self.other)["review"]["slot"], "reviewer")
+
+
+if __name__ == "__main__":
+    unittest.main()

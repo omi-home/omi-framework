@@ -1,0 +1,539 @@
+"""Board schema as ordered migrations: MIGRATIONS[i] is schema version i + 1. Never edit a released one; append."""
+import sqlite3
+
+_NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+_STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NULL DEFAULT {_NOW}"
+
+# items rebuilt with `waiting` in the stage CHECK (SQLite cannot widen a CHECK) and the level column last, as
+# ALTER TABLE ADD COLUMN placed it. Used by migration 4, with risk widened by migration 6, with status widened by
+# migration 12, and by _widen_stage for a dev board that applied a draft of it.
+_ITEMS_REBUILD = f"""
+CREATE TABLE items_new (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('epic','feature','nfr','change','task','bug','chore')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','in_progress','in_review','done','blocked')),
+    stage TEXT CHECK (stage IN ('ready','running','gate','review','merging','done','fixing','waiting')),
+    priority TEXT NOT NULL DEFAULT 'p2' CHECK (priority IN ('p0','p1','p2','p3')),
+    assignee TEXT,
+    risk TEXT CHECK (risk IN ('low','high')),
+    estimate TEXT,
+    repo_path TEXT,
+    parent_item_id INTEGER REFERENCES items(id),
+    milestone_id INTEGER REFERENCES milestones(id),
+    plan_path TEXT,
+    plan_task_number INTEGER,
+    {_STAMPS},
+    level TEXT CHECK (level IN ('low','medium','high')),
+    UNIQUE (project_id, number),
+    UNIQUE (plan_path, plan_task_number)
+);
+INSERT INTO items_new SELECT *{{fill}} FROM items;
+DROP TABLE items;
+ALTER TABLE items_new RENAME TO items;
+CREATE INDEX items_parent_item_id ON items(parent_item_id);
+CREATE INDEX items_milestone_id ON items(milestone_id);
+"""
+
+MIGRATIONS: list[str] = [
+    f"""
+CREATE TABLE schema_version (
+    id INTEGER PRIMARY KEY,
+    version INTEGER NOT NULL UNIQUE,
+    {_STAMPS}
+);
+CREATE TABLE projects (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    {_STAMPS}
+);
+CREATE TABLE milestones (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL,
+    due_date TEXT,
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','closed')),
+    {_STAMPS},
+    UNIQUE (project_id, name)
+);
+CREATE TABLE items (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('feature','task','bug','chore')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','in_progress','in_review','done','blocked')),
+    stage TEXT CHECK (stage IN ('ready','running','gate','review','merging','done','fixing')),
+    priority TEXT NOT NULL DEFAULT 'p2' CHECK (priority IN ('p0','p1','p2','p3')),
+    assignee TEXT,
+    risk TEXT CHECK (risk IN ('low','high')),
+    estimate TEXT,
+    repo_path TEXT,
+    parent_item_id INTEGER REFERENCES items(id),
+    milestone_id INTEGER REFERENCES milestones(id),
+    plan_path TEXT,
+    plan_task_number INTEGER,
+    {_STAMPS},
+    UNIQUE (project_id, number),
+    UNIQUE (plan_path, plan_task_number)
+);
+CREATE INDEX items_parent_item_id ON items(parent_item_id);
+CREATE INDEX items_milestone_id ON items(milestone_id);
+CREATE TABLE item_labels (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    label TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (item_id, label)
+);
+CREATE TABLE item_files (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    path TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('create','modify','test')),
+    {_STAMPS},
+    UNIQUE (item_id, path)
+);
+CREATE TABLE item_dependencies (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    depends_on_item_id INTEGER NOT NULL REFERENCES items(id),
+    {_STAMPS},
+    UNIQUE (item_id, depends_on_item_id),
+    CHECK (item_id <> depends_on_item_id)
+);
+CREATE INDEX item_dependencies_depends_on_item_id ON item_dependencies(depends_on_item_id);
+CREATE TABLE item_links (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spec','plan','design','branch','pr')),
+    target TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (item_id, kind, target)
+);
+CREATE TABLE file_locks (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    repo_path TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (repo_path, path)
+);
+CREATE INDEX file_locks_item_id ON file_locks(item_id);
+CREATE TABLE merge_queue (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL UNIQUE REFERENCES items(id),
+    state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','merging')),
+    {_STAMPS}
+);
+CREATE TABLE agent_runs (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    slot TEXT,
+    profile TEXT,
+    harness TEXT,
+    model TEXT,
+    effort TEXT,
+    harness_session TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_creation_tokens INTEGER,
+    cost_usd REAL,
+    duration_ms INTEGER,
+    outcome TEXT,
+    {_STAMPS}
+);
+CREATE INDEX agent_runs_item_id ON agent_runs(item_id);
+CREATE TABLE item_events (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    actor TEXT NOT NULL,
+    field TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT,
+    {_STAMPS}
+);
+CREATE INDEX item_events_item_id ON item_events(item_id);
+CREATE TABLE findings (
+    id INTEGER PRIMARY KEY,
+    number INTEGER NOT NULL UNIQUE,
+    key TEXT NOT NULL UNIQUE,
+    found_in_item_id INTEGER REFERENCES items(id),
+    repo_path TEXT,
+    file_path TEXT NOT NULL,
+    line_start INTEGER NOT NULL,
+    line_end INTEGER,
+    severity TEXT NOT NULL CHECK (severity IN ('bug','risk','nit','q')),
+    text TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','planned','fixed','dismissed')),
+    reason TEXT,
+    fixed_by_item_id INTEGER REFERENCES items(id),
+    {_STAMPS}
+);
+CREATE INDEX findings_found_in_item_id ON findings(found_in_item_id);
+CREATE INDEX findings_fixed_by_item_id ON findings(fixed_by_item_id);
+""",
+    # 2: kinds epic, nfr (non-functional requirement) and change (change request). SQLite cannot widen a CHECK, so
+    # items is rebuilt with the same columns, ids, constraints and indexes (migrate() runs it with foreign keys off).
+    f"""
+CREATE TABLE items_new (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('epic','feature','nfr','change','task','bug','chore')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','in_progress','in_review','done','blocked')),
+    stage TEXT CHECK (stage IN ('ready','running','gate','review','merging','done','fixing')),
+    priority TEXT NOT NULL DEFAULT 'p2' CHECK (priority IN ('p0','p1','p2','p3')),
+    assignee TEXT,
+    risk TEXT CHECK (risk IN ('low','high')),
+    estimate TEXT,
+    repo_path TEXT,
+    parent_item_id INTEGER REFERENCES items(id),
+    milestone_id INTEGER REFERENCES milestones(id),
+    plan_path TEXT,
+    plan_task_number INTEGER,
+    {_STAMPS},
+    UNIQUE (project_id, number),
+    UNIQUE (plan_path, plan_task_number)
+);
+INSERT INTO items_new SELECT * FROM items;
+DROP TABLE items;
+ALTER TABLE items_new RENAME TO items;
+CREATE INDEX items_parent_item_id ON items(parent_item_id);
+CREATE INDEX items_milestone_id ON items(milestone_id);
+""",
+    # 3: spec/plan/design documents snapshotted from docs/ (the files stay the source) with one version per sha256.
+    f"""
+CREATE TABLE documents (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    path TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('spec','plan','design')),
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','approved','superseded')),
+    approved_version_id INTEGER REFERENCES document_versions(id),
+    approved_by TEXT,
+    approved_at TEXT,
+    superseded_by_id INTEGER REFERENCES documents(id),
+    {_STAMPS},
+    UNIQUE (project_id, path)
+);
+CREATE INDEX documents_approved_version_id ON documents(approved_version_id);
+CREATE INDEX documents_superseded_by_id ON documents(superseded_by_id);
+CREATE TABLE document_versions (
+    id INTEGER PRIMARY KEY,
+    document_id INTEGER NOT NULL REFERENCES documents(id),
+    number INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    content TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (document_id, number)
+);
+""",
+    # 4: squad configuration on the board: settings (defaults live in code), accounts with a sealed secret
+    # (secret_box), their protocol and model list, quota samples per subscription (and when the usage endpoint may
+    # be asked again), profiles with an optional pinned account, their change history, and the account each run
+    # used (a name kept as history, not a foreign key: accounts may be deleted). Cross-field rules (base URL, priority,
+    # pins, profile positions) live in the profiles feature. Each profile has a level and a position inside its role + level
+    # (1 = tried first). Also each item's level (set by the plan; NULL falls back by risk) and the skills
+    # each run used (JSON object: skill name -> count). items is rebuilt to add level and the stage `waiting`.
+    f"""
+CREATE TABLE squad_settings (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+CREATE TABLE accounts (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('subscription','api')),
+    protocol TEXT CHECK (protocol IN ('anthropic-messages','openai-chat','openai-responses','google')),
+    auth_header TEXT CHECK (auth_header IN ('bearer','x-api-key')),
+    base_url TEXT,
+    secret BLOB,
+    secret_hint TEXT,
+    fast_model TEXT,
+    priority INTEGER,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    resting_until TEXT,
+    last_error TEXT,
+    usage_retry_after TEXT,
+    price_input REAL,
+    price_output REAL,
+    price_cache_read REAL,
+    price_cache_write REAL,
+    {_STAMPS},
+    CHECK ((kind = 'api') = (protocol IS NOT NULL)),
+    CHECK (auth_header IS NULL OR protocol = 'anthropic-messages')
+);
+CREATE TABLE account_models (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    {_STAMPS},
+    UNIQUE (account_id, model)
+);
+CREATE TABLE account_usage_samples (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    window TEXT NOT NULL CHECK (window IN ('five_hour','seven_day')),
+    utilization REAL NOT NULL,
+    resets_at TEXT,
+    status TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'run' CHECK (source IN ('run','read','endpoint')),
+    {_STAMPS}
+);
+CREATE INDEX account_usage_samples_account_window ON account_usage_samples(account_id, window, observed_at);
+CREATE TABLE profiles (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('engineer','reviewer')),
+    harness TEXT NOT NULL,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL CHECK (effort IN ('low','medium','high','xhigh','max')),
+    account_id INTEGER REFERENCES accounts(id),
+    level TEXT NOT NULL CHECK (level IN ('low','medium','high')),
+    position INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    {_STAMPS}
+);
+CREATE INDEX profiles_account_id ON profiles(account_id);
+CREATE TABLE settings_events (
+    id INTEGER PRIMARY KEY,
+    actor TEXT NOT NULL,
+    entity TEXT NOT NULL CHECK (entity IN ('setting','account','profile')),
+    name TEXT NOT NULL,
+    field TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT,
+    {_STAMPS}
+);
+ALTER TABLE agent_runs ADD COLUMN account TEXT;
+ALTER TABLE agent_runs ADD COLUMN skills TEXT;
+""" + _ITEMS_REBUILD.format(fill=", NULL"),
+    # 5: squad_settings accepts account_pick (rebuilt: SQLite cannot alter a CHECK); every row is kept.
+    f"""
+CREATE TABLE squad_settings_new (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold','account_pick')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id, key, value, created_at, updated_at FROM squad_settings;
+DROP TABLE squad_settings;
+ALTER TABLE squad_settings_new RENAME TO squad_settings;
+""",
+    # 6: risk accepts medium (items rebuilt: SQLite cannot widen a CHECK); every row keeps its id and risk.
+    _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").format(fill=""),
+    # 7: squad_settings accepts gate_slots (rebuilt: SQLite cannot alter a CHECK); every row is kept.
+    f"""
+CREATE TABLE squad_settings_new (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold','account_pick','gate_slots')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id, key, value, created_at, updated_at FROM squad_settings;
+DROP TABLE squad_settings;
+ALTER TABLE squad_settings_new RENAME TO squad_settings;
+""",
+    # 8: squad_settings accepts quota_refresh_minutes (rebuilt: SQLite cannot alter a CHECK); every row is kept.
+    f"""
+CREATE TABLE squad_settings_new (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold','account_pick','gate_slots','quota_refresh_minutes')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id, key, value, created_at, updated_at FROM squad_settings;
+DROP TABLE squad_settings;
+ALTER TABLE squad_settings_new RENAME TO squad_settings;
+""",
+    # 9: a board that has accounts but no profile rows read the defaults, which are now off: store them on (snapshot of
+    # profiles.domain.defaults.DEFAULT_PROFILES). A board without accounts keeps the defaults off in code.
+    """
+INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)
+SELECT name, role, harness, model, effort, level, position, 1 FROM (
+    SELECT 'engineer' AS name, 'engineer' AS role, 'claudecode' AS harness, 'sonnet' AS model, 'medium' AS effort, 'medium' AS level, 1 AS position, 1 AS ord
+    UNION ALL SELECT 'engineer-deep', 'engineer', 'claudecode', 'opus', 'high', 'high', 1, 2
+    UNION ALL SELECT 'reviewer', 'reviewer', 'claudecode', 'opus', 'high', 'high', 1, 3
+    UNION ALL SELECT 'reviewer-medium', 'reviewer', 'claudecode', 'sonnet', 'medium', 'medium', 1, 4
+    UNION ALL SELECT 'engineer-low', 'engineer', 'claudecode', 'sonnet', 'low', 'low', 1, 5
+) WHERE NOT EXISTS (SELECT 1 FROM profiles) AND EXISTS (SELECT 1 FROM accounts) ORDER BY ord;
+""",
+    # 10: quality control profiles; SQLite cannot widen a CHECK, so rebuild and retain every profile.
+    f"""
+CREATE TABLE profiles_new (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('engineer','reviewer','quality-control-engineer')),
+    harness TEXT NOT NULL,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL CHECK (effort IN ('low','medium','high','xhigh','max')),
+    account_id INTEGER REFERENCES accounts(id),
+    level TEXT NOT NULL CHECK (level IN ('low','medium','high')),
+    position INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    {_STAMPS}
+);
+INSERT INTO profiles_new SELECT id, name, role, harness, model, effort, account_id,
+       level, position, enabled, created_at, updated_at FROM profiles;
+DROP TABLE profiles;
+ALTER TABLE profiles_new RENAME TO profiles;
+CREATE INDEX profiles_account_id ON profiles(account_id);
+    """,
+    # 11: seed the quality-control-engineer profile on boards with existing profiles.
+    """
+INSERT OR IGNORE INTO profiles(name, role, harness, model, effort, level, position, enabled)
+SELECT 'quality-control-engineer', 'quality-control-engineer', 'claudecode', 'opus', 'high', 'high', 1, 0
+WHERE EXISTS (SELECT 1 FROM profiles)
+  AND NOT EXISTS (SELECT 1 FROM profiles WHERE role='quality-control-engineer');
+""",
+    # 12: status accepts cancelled (items rebuilt: SQLite cannot widen a CHECK); every row, key and index is kept.
+    _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").replace(
+        "status IN ('todo','in_progress','in_review','done','blocked')",
+        "status IN ('todo','in_progress','in_review','done','blocked','cancelled')").format(fill=""),
+]
+
+# Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
+# board that applied an earlier draft of that migration gets them on open, in this order, each followed by its fill.
+# Empty this list when the migration is released.
+_LATE_COLUMNS = [
+    (4, "items", "level", "TEXT CHECK (level IN ('low','medium','high'))", None),
+    (4, "agent_runs", "skills", "TEXT", None),
+    # The draft's profiles were run by name: engineer-deep and reviewer were the strong ones.
+    (4, "profiles", "level", "TEXT NOT NULL DEFAULT 'medium' CHECK (level IN ('low','medium','high'))",
+     "UPDATE profiles SET level = 'high' WHERE name IN ('engineer-deep', 'reviewer')"),
+    (4, "profiles", "position", "INTEGER NOT NULL DEFAULT 0",
+     "UPDATE profiles SET position = (SELECT count(*) FROM profiles q"
+     " WHERE q.role = profiles.role AND q.level = profiles.level AND q.id <= profiles.id)"),
+    # Where a quota sample came from: a run's event (every sample before this column), a read, the usage endpoint.
+    (4, "account_usage_samples", "source", "TEXT NOT NULL DEFAULT 'run' CHECK (source IN ('run','read','endpoint'))",
+     None),
+    # A profile turned off keeps its place but is never picked.
+    (4, "profiles", "enabled", "INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1))", None),
+]
+
+
+def _statements(script: str):
+    """Split a migration into single statements (execute() takes one; executescript() would COMMIT early)."""
+    buf = ""
+    for line in script.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            yield buf.strip()
+            buf = ""
+    if buf.strip():
+        raise ValueError(f"incomplete statement in migration: {buf.strip()[:60]}")
+
+
+def _applied(conn) -> set[int]:
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'").fetchone():
+        return set()
+    return {r[0] for r in conn.execute("SELECT version FROM schema_version")}
+
+
+def migrate(conn) -> list[int]:
+    """Apply every missing migration, each in its own BEGIN IMMEDIATE transaction; return the versions applied now.
+
+    Foreign keys are off while a migration runs (a table rebuild drops a referenced table; the pragma is a no-op
+    inside a transaction) and `PRAGMA foreign_key_check` must be empty before its COMMIT."""
+    _check_not_newer(conn)
+    fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        # A board on a draft of migration 4 is completed first: a later items rebuild copies with `SELECT *`.
+        _add_late_columns(conn)
+        _widen_stage(conn)
+        return _migrate(conn) if len(_applied(conn)) < len(MIGRATIONS) else []
+    finally:
+        conn.execute(f"PRAGMA foreign_keys={'ON' if fk_on else 'OFF'}")
+
+
+def _missing_late_columns(conn) -> list[tuple[str, str, str, str | None]]:
+    applied = _applied(conn)
+    return [(table, column, definition, fill) for version, table, column, definition, fill in _LATE_COLUMNS
+            if version in applied and column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}]
+
+
+def _add_late_columns(conn) -> None:
+    if not _missing_late_columns(conn):
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # Asked again under the lock: another process may have added them meanwhile.
+        for table, column, definition, fill in _missing_late_columns(conn):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            if fill:
+                conn.execute(fill)
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _widen_stage(conn) -> None:
+    """A dev board that applied a draft of migration 4 has a stage CHECK without `waiting`: rebuild items."""
+    def old():
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='items'").fetchone()
+        return 4 in _applied(conn) and sql is not None and "'waiting'" not in sql[0]
+    if not old():
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if old():   # asked again under the lock
+            for stmt in _statements(_ITEMS_REBUILD.format(fill="")):
+                conn.execute(stmt)
+            broken = conn.execute("PRAGMA foreign_key_check").fetchone()
+            if broken:
+                raise sqlite3.IntegrityError(f"items rebuild breaks a foreign key: {tuple(broken)}")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _check_not_newer(conn) -> None:
+    from ...domain.errors import RootError
+    applied = _applied(conn)
+    if applied:
+        db_version = max(applied)
+        code_version = len(MIGRATIONS)
+        if db_version > code_version:
+            raise RootError(f"board.db is at schema v{db_version}, this omi-board knows v{code_version}: update omi-board")
+
+
+def _migrate(conn) -> list[int]:
+    done = []
+    for version, script in enumerate(MIGRATIONS, start=1):
+        if version in _applied(conn):
+            continue
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if version in _applied(conn):  # another process applied it while we waited for the lock
+                conn.execute("ROLLBACK")
+                continue
+            for stmt in _statements(script):
+                conn.execute(stmt)
+            broken = conn.execute("PRAGMA foreign_key_check").fetchone()
+            if broken:
+                raise sqlite3.IntegrityError(f"migration {version} breaks a foreign key: {tuple(broken)}")
+            conn.execute("INSERT INTO schema_version(version) VALUES (?)", (version,))
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        done.append(version)
+    return done

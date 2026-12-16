@@ -106,6 +106,8 @@ class PythonIoCallsTest(unittest.TestCase):
         self.assertEqual(imports("import pathlib\n"), [(1, "pathlib")])
         self.assertEqual(imports("from pathlib import Path, PurePath\n"),
                          [(1, "pathlib.Path"), (1, "pathlib.PurePath")])
+        # F-108: a star import emits the bare base too (nothing else names it).
+        self.assertEqual(imports("from pathlib import *\n"), [(1, "pathlib")])
 
     def test_annotation_not_from_ports_is_not_a_port(self):
         # Catches: any annotation counting as a port.
@@ -120,6 +122,42 @@ class PythonIoCallsTest(unittest.TestCase):
     def test_syntax_error_is_empty(self):
         # Catches: a broken file crashing the check.
         self.assertEqual(io_calls("def (:\n"), [])
+
+
+class ProtocolMethodsTest(unittest.TestCase):
+    def test_protocol_methods_found(self):
+        # Catches: methods of a Protocol class not read (the unused-port rule misses them).
+        text = ("from typing import Protocol\n"
+                "class R(Protocol):\n"
+                "    def find(self, k): ...\n"
+                "    def save(self, x): ...\n")
+        self.assertEqual(PythonImports().protocol_methods(text), [(3, "R", "find"), (4, "R", "save")])
+
+    def test_typing_protocol_qualified(self):
+        # Catches: `class R(typing.Protocol)` bases missed.
+        text = "import typing\nclass R(typing.Protocol):\n    def find(self, k): ...\n"
+        self.assertEqual(PythonImports().protocol_methods(text), [(3, "R", "find")])
+
+    def test_plain_class_and_dataclass_yield_nothing(self):
+        # Catches: ordinary classes (not ports) treated as Protocol carriers.
+        self.assertEqual(PythonImports().protocol_methods("class R:\n    def find(self): ...\n"), [])
+        text = "from dataclasses import dataclass\n@dataclass\nclass R:\n    def find(self): ...\n"
+        self.assertEqual(PythonImports().protocol_methods(text), [])
+
+    def test_syntax_error_is_empty(self):
+        # Catches: a broken file crashing the check.
+        self.assertEqual(PythonImports().protocol_methods("class R(Protocol:\n"), [])
+
+
+class AttributeNamesTest(unittest.TestCase):
+    def test_attribute_names_of_chain(self):
+        # Catches: `p.items.get_item(k)` names lost, so a used port method looks unused.
+        self.assertEqual(PythonImports().attribute_names("p.items.get_item(k)\n"),
+                         {"items", "get_item"})
+
+    def test_syntax_error_is_empty(self):
+        # Catches: a broken file crashing the check.
+        self.assertEqual(PythonImports().attribute_names("def (:\n"), set())
 
 
 if __name__ == "__main__":

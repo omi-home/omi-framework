@@ -1,0 +1,343 @@
+"""omi_board.profiles.use_cases.pick: the account a run uses, pinned or by role + level."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import make_root
+
+from omi_board.accounts.use_cases.add_account import add_account
+from omi_board.accounts.use_cases.edit_account import edit_account
+from omi_board.accounts.use_cases.rest_account import rest_account
+from omi_board.accounts.use_cases.set_models import set_models
+from omi_board.entry.wiring import accounts_ports, items_ports, profiles_ports, runs_ports, settings_ports
+from omi_board.items.use_cases.add_item import add_item
+from omi_board.profiles.use_cases.add_profile import add_profile
+from omi_board.profiles.use_cases.edit_profile import edit_profile
+from omi_board.profiles.use_cases.move_profile import move_profile
+from omi_board.profiles.use_cases.pick import pick, pick_for
+from omi_board.runs.use_cases.record_run import start_run
+from omi_board.settings.use_cases.set_setting import set_setting
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+from omi_board.shared.domain.errors import BoardError
+
+NOW = "2026-12-07T10:00:00Z"
+PAST = "2026-12-07T09:00:00Z"
+LATER = "2026-12-07T12:00:00Z"
+LATEST = "2026-12-07T15:00:00Z"
+LATER_STORED = "2026-12-07T12:00:00.000Z"
+SECRET = "sk-abc12345"
+
+
+class Pick(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.conn = open_board(make_root(self._tmp.name))
+        self.p = profiles_ports(self.conn)
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def do(self, fn, port_fn, *args, **kwargs):
+        with transaction(self.conn):
+            return fn(port_fn(self.conn), *args, **kwargs)
+
+    def profiles(self, fn, *args, **kwargs):
+        return self.do(fn, profiles_ports, *args, **kwargs)
+
+    def accounts(self, fn, *args, **kwargs):
+        return self.do(fn, accounts_ports, *args, **kwargs)
+
+    def settings(self, fn, *args, **kwargs):
+        return self.do(fn, settings_ports, *args, **kwargs)
+
+    def sub(self, name, **kwargs):
+        kwargs.setdefault("models", ["sonnet", "opus", "haiku"])
+        self.turn_on_defaults()
+        return self.accounts(add_account, name, "subscription", "t", secret=f"tok-{name}-0000", **kwargs)
+
+    def turn_on_defaults(self):
+        with transaction(self.conn):
+            for profile in list(self.p.profiles.all_profiles()):
+                if profile["name"] in ("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low"):
+                    edit_profile(self.p, profile["name"], "t", enabled=True)
+
+    def api(self, name, price_in=None, price_out=None, model="m"):
+        prices = {k: v for k, v in (("input", price_in), ("output", price_out)) if v is not None}
+        return self.accounts(add_account, name, "api", "t", protocol="anthropic-messages", base_url="https://x",
+                             secret=SECRET, prices=prices, models=[model])
+
+    def two_medium(self):
+        self.sub("s")
+        self.profiles(add_profile, "engineer2", "engineer", "sonnet", "medium", "t", level="medium")
+
+    def _two_profiles(self):
+        self.sub("A")
+        self.sub("B")
+        self.profiles(add_profile, "pa", "engineer", "sonnet", "medium", "t", account="A")
+        self.profiles(move_profile, "pa", 1, "t")
+        self.profiles(add_profile, "pb", "engineer", "sonnet", "medium", "t", account="B")
+        self.profiles(move_profile, "pb", 2, "t")
+        with transaction(self.conn):
+            self.key = add_item(items_ports(self.conn), "OMI", "task", "t")
+
+    def _run(self, account, at, outcome="done"):
+        with transaction(self.conn):
+            run = start_run(runs_ports(self.conn), self.key, account=account)
+        self.conn.execute("UPDATE agent_runs SET created_at=?, outcome=? WHERE id=?", (at, outcome, run))
+
+    def test_pick_skips_profile_that_is_off(self):
+        self.two_medium()
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW)["profile"], "engineer")
+        self.profiles(edit_profile, "engineer", "t", enabled=False)
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW)["profile"], "engineer2")
+
+    def test_pick_forced_off_profile_refused(self):
+        self.sub("s")
+        self.profiles(edit_profile, "engineer", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "profile engineer is off"):
+            pick(self.p, "engineer", NOW)
+
+    def test_pick_for_unknown_profile_and_bad_role_level(self):
+        self.sub("s")
+        with self.assertRaisesRegex(BoardError, "unknown profile 'nope'"):
+            pick(self.p, "nope", NOW)
+        with self.assertRaisesRegex(BoardError, "role 'boss' must be one of"):
+            pick_for(self.p, "boss", "medium", NOW)
+        with self.assertRaisesRegex(BoardError, "level 'huge' must be low, medium or high"):
+            pick_for(self.p, "engineer", "huge", NOW)
+
+    def test_last_profile_may_be_turned_off(self):
+        self.sub("s")
+        shown = self.profiles(edit_profile, "engineer", "t", enabled=False)
+        self.assertFalse(shown["enabled"])
+        with self.assertRaisesRegex(BoardError, "no engineer profile of level medium can run"):
+            pick_for(self.p, "engineer", "medium", NOW)
+
+    def test_all_profiles_of_a_level_off_named_in_error(self):
+        self.sub("s")
+        self.profiles(add_profile, "reviewer2", "reviewer", "opus", "high", "t", level="high")
+        for name in ("reviewer", "reviewer2"):
+            self.profiles(edit_profile, name, "t", enabled=False)
+        with self.assertRaises(BoardError) as cm:
+            pick_for(self.p, "reviewer", "high", NOW)
+        for name in ("reviewer", "reviewer2"):
+            self.assertIn(f"; {name}: off", str(cm.exception))
+
+    def test_pick_for_walks_positions(self):
+        # Catches: a pinned profile whose account is off stopping the level instead of the next profile running.
+        self.sub("A")
+        self.sub("off")
+        self.profiles(add_profile, "first", "engineer", "opus", "high", "t", account="off")
+        self.profiles(move_profile, "first", 1, "t")
+        self.accounts(edit_account, "off", "t", enabled=False)
+        picked = pick_for(self.p, "engineer", "medium", NOW)
+        self.assertEqual((picked["profile"], picked["account"], picked["level"], picked["model"]),
+                         ("engineer", "A", "medium", "sonnet"))
+        reviewer = pick_for(self.p, "reviewer", "high", NOW)
+        self.assertEqual((reviewer["profile"], reviewer["level"]), ("reviewer", "high"))
+
+    def test_pick_for_none_is_quota(self):
+        # Catches: no profile of the level running without a quota stop that says why for each profile.
+        self.sub("A")
+        self.sub("off")
+        self.api("nosecret")
+        self.api("rest")
+        self.accounts(edit_account, "nosecret", "t", secret=None)
+        self.profiles(add_profile, "p-off", "engineer", "opus", "low", "t", account="off", level="low")
+        self.profiles(add_profile, "p-nosecret", "engineer", "m", "low", "t", account="nosecret", level="low")
+        self.profiles(add_profile, "p-rest", "engineer", "m", "low", "t", account="rest", level="low")
+        self.profiles(add_profile, "p-sub", "engineer", "sonnet", "low", "t", level="low")
+        self.accounts(edit_account, "off", "t", enabled=False)
+        self.accounts(rest_account, "rest", LATER, "limit", "t")
+        self.accounts(rest_account, "A", LATER, "limit", "t")
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "low", NOW)
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level low can run; engineer-low: no subscription ready"
+                         "; p-off: account off"
+                         "; p-sub: no subscription ready; p-nosecret: no secret"
+                         f"; p-rest: resting until {LATER_STORED}")
+        self.profiles(add_profile, "r-low", "reviewer", "sonnet", "low", "t", level="low")
+        with self.assertRaisesRegex(BoardError, "^quota: no reviewer profile of level low can run; r-low: no subscription ready$"):
+            pick_for(self.p, "reviewer", "low", NOW)
+
+    def test_pick_for_threshold(self):
+        # Catches: a pinned subscription over the threshold used while another profile of the level is below it.
+        self.sub("A")
+        self.sub("B")
+        self.profiles(add_profile, "pinned", "engineer", "sonnet", "low", "t", account="A")
+        self.profiles(move_profile, "pinned", 1, "t")
+        picked = pick_for(self.p, "engineer", "medium", NOW, {"A": 0.95})
+        self.assertEqual((picked["profile"], picked["account"]), ("engineer", "B"))
+        picked = pick_for(self.p, "engineer", "medium", NOW, {"A": 0.95, "B": 0.97})
+        self.assertEqual((picked["profile"], picked["account"]), ("pinned", "A"))   # none below: first that can run
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, {"A": 0.5})["profile"], "pinned")
+
+    def test_pick_for_least_used(self):
+        # Catches: least_used still taking the first profile while a later one has a less used account.
+        self._two_profiles()
+        self.settings(set_setting, "account_pick", "least_used", "t")
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, {"A": 0.40, "B": 0.10})["account"], "B")
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, {"A": 0.95, "B": 0.97})["account"], "A")
+        self._run("A", PAST, "running")
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, {})["account"], "B")
+
+    def test_pick_for_round_robin(self):
+        # Catches: round robin always restarting at the first account.
+        self._two_profiles()
+        self._run("A", "2026-12-07T01:00:00Z")
+        self._run("B", "2026-12-07T02:00:00Z")
+        self.settings(set_setting, "account_pick", "round_robin", "t")
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, {})["account"], "A")
+        self._run("A", "2026-12-07T03:00:00Z")
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, {})["account"], "B")
+
+    def test_modes_prefer_subscriptions_over_api(self):
+        # Catches: least_used/round_robin picking an idle API account while a subscription is ready.
+        with transaction(self.conn):
+            self.key = add_item(items_ports(self.conn), "OMI", "task", "t")
+        self.sub("A")
+        self.accounts(add_account, "API", "api", "t", protocol="anthropic-messages", auth_header="x-api-key",
+                      secret="sk-api-0000", models=["sonnet"])
+        self.profiles(add_profile, "papi", "engineer", "sonnet", "medium", "t", account="API")
+        self.profiles(move_profile, "papi", 1, "t")   # the API profile first: only the mode can put A before it
+        for mode in ("least_used", "round_robin"):
+            self.settings(set_setting, "account_pick", mode, "t")
+            self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, {"A": 0.10})["account"], "A")
+            self._run("A", "2026-12-07T03:00:00Z")
+            self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, {"A": 0.10})["account"], "A")
+        self.settings(set_setting, "account_pick", "priority", "t")
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, {"A": 0.10})["account"], "API")
+
+    def test_least_used_counts_running_before_usage(self):
+        # Catches: usage deciding before the number of runs in flight.
+        self.sub("A")
+        self.sub("B")
+        with transaction(self.conn):
+            self.key = add_item(items_ports(self.conn), "OMI", "task", "t")
+        self.settings(set_setting, "account_pick", "least_used", "t")
+        self._run("A", PAST, "running")
+        self.assertEqual(pick(self.p, "engineer", NOW, {"A": 0.30, "B": 0.31})["account"], "B")
+
+    def test_pick_unpinned_follows_mode(self):
+        # Catches: a forced unpinned profile ignoring the mode.
+        self.sub("A")
+        self.sub("B")
+        self.settings(set_setting, "account_pick", "least_used", "t")
+        self.assertEqual(pick(self.p, "engineer", NOW, {"A": 0.6, "B": 0.2})["account"], "B")
+
+    def test_pinned_disabled_is_quota(self):
+        # Catches: a turned-off pinned account stopping omi-squad as an error instead of a quota stop.
+        self.sub("A")
+        self.profiles(add_profile, "pinned", "engineer", "opus", "high", "t", account="A")
+        self.accounts(edit_account, "A", "t", enabled=False)
+        with self.assertRaisesRegex(BoardError, "^quota: account 'A' pinned by profile pinned is turned off$"):
+            pick(self.p, "pinned", NOW)
+        self.accounts(edit_account, "A", "t", enabled=True, secret=None)
+        with self.assertRaisesRegex(BoardError, "^account 'A' pinned by profile pinned has no secret$"):
+            pick(self.p, "pinned", NOW)
+
+    def test_pick_order_and_resting(self):
+        self.sub("A")
+        self.sub("B")
+        self.assertEqual(pick(self.p, "engineer", NOW)["account"], "A")
+        self.accounts(rest_account, "A", LATER, "limit", "t")
+        self.assertEqual(pick(self.p, "engineer", NOW)["account"], "B")
+        self.accounts(rest_account, "A", PAST, "limit", "t")
+        picked = pick(self.p, "engineer", NOW)
+        self.assertEqual(picked["account"], "A")
+        self.assertEqual({k: picked[k] for k in ("profile", "role", "harness", "model", "effort", "kind")},
+                         {"profile": "engineer", "role": "engineer", "harness": "claudecode", "model": "sonnet",
+                          "effort": "medium", "kind": "subscription"})
+        self.accounts(rest_account, "A", LATEST, "limit", "t")
+        self.accounts(rest_account, "B", LATER, "limit", "t")
+        with self.assertRaisesRegex(BoardError, f"quota: every subscription resting until {LATER_STORED}"):
+            pick(self.p, "engineer", NOW)
+
+    def test_rest_until_normalised(self):
+        # Catches: "+00:00" or fractional-second times compared as text against a "Z" now giving the wrong order.
+        self.sub("A")
+        self.sub("B")
+        from omi_board.entry.wiring import settings_ports as sp
+        from omi_board.settings.use_cases.show import show
+        self.accounts(rest_account, "A", "2026-12-07T14:00:00+02:00", "limit", "t")   # 12:00 UTC
+        self.assertEqual(show(sp(self.conn), NOW)["accounts"][0]["resting_until"], LATER_STORED)
+        self.accounts(rest_account, "A", "2026-12-07T10:00:00.500Z", "limit", "t")
+        self.assertEqual(pick(self.p, "engineer", "2026-12-07T10:00:00Z")["account"], "B")   # still resting
+        self.assertEqual(pick(self.p, "engineer", "2026-12-07T10:00:00.600+00:00")["account"], "A")
+        for bad in ("2026-12-07T12:00:00", "tomorrow"):
+            with self.assertRaisesRegex(BoardError, "time"):
+                self.accounts(rest_account, "A", bad, "limit", "t")
+        self.accounts(rest_account, "A", None, None, "t")   # clears
+        self.assertIsNone(show(sp(self.conn), NOW)["accounts"][0]["resting_until"])
+
+    def test_pick_threshold(self):
+        self.sub("A")
+        self.sub("B")
+        self.assertEqual(pick(self.p, "engineer", NOW, {"A": 0.95})["account"], "B")
+        self.assertEqual(pick(self.p, "engineer", NOW, {"A": 0.95, "B": 0.97})["account"], "A")
+        self.settings(set_setting, "quota_threshold", 100, "t")
+        self.assertEqual(pick(self.p, "engineer", NOW, {"A": 1.0})["account"], "A")
+
+    def test_pick_without_accounts_is_quota(self):
+        self.turn_on_defaults()
+        with self.assertRaisesRegex(BoardError, "^quota:"):
+            pick(self.p, "engineer", NOW)
+
+    def test_pinned_api_only_by_its_profile(self):
+        self.accounts(add_account, "ds", "api", "t", protocol="anthropic-messages", base_url="https://d",
+                      secret=SECRET, models=["deepseek-chat"])
+        self.accounts(set_models, "ds", "t", fast="deepseek-chat")
+        self.profiles(add_profile, "cheap", "engineer", "deepseek-chat", "high", "t", account="ds")
+        self.turn_on_defaults()
+        with self.assertRaisesRegex(BoardError, "^quota:"):
+            pick(self.p, "engineer", NOW)
+        picked = pick(self.p, "cheap", NOW)
+        self.assertEqual((picked["account"], picked["protocol"], picked["auth_header"], picked["base_url"],
+                          picked["fast_model"]), ("ds", "anthropic-messages", "bearer", "https://d", "deepseek-chat"))
+        self.accounts(rest_account, "ds", LATER, "limit", "t")
+        with self.assertRaisesRegex(BoardError, f"quota: ds resting until {LATER_STORED}"):
+            pick(self.p, "cheap", NOW)
+
+    def test_remove_pinned_account_refused(self):
+        from omi_board.accounts.use_cases.remove_account import remove_account
+        self.sub("A")
+        self.profiles(add_profile, "pinned", "engineer", "opus", "high", "t", account="A")
+        with self.assertRaisesRegex(BoardError, "pinned"):
+            self.accounts(remove_account, "A", "t")
+        self.profiles(edit_profile, "pinned", "t", account=None)
+        self.accounts(remove_account, "A", "t")
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM account_models").fetchone()[0], 0)
+
+    def test_old_draft_board_gets_levels(self):
+        # Catches: a dev board that applied an earlier draft of migration 4 failing to open, or its profiles
+        # left without a level or position.
+        from unittest import mock
+        from omi_board.shared.adapters.sqlite import schema
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = make_root(tmp.name)
+        draft = schema.MIGRATIONS[3].replace("    level TEXT NOT NULL CHECK (level IN ('low','medium','high')),\n", "")
+        draft = draft.replace("    position INTEGER NOT NULL,\n", "")
+        self.assertNotEqual(draft, schema.MIGRATIONS[3])
+        with mock.patch.object(schema, "MIGRATIONS", [*schema.MIGRATIONS[:3], draft]), \
+                mock.patch.object(schema, "_LATE_COLUMNS", []):
+            conn = open_board(root)
+            for name, role in (("engineer", "engineer"), ("engineer-deep", "engineer"), ("reviewer", "reviewer"),
+                               ("mine", "engineer")):
+                conn.execute("INSERT INTO profiles(name, role, harness, model, effort) VALUES (?,?,?,?,?)",
+                             (name, role, "claudecode", "sonnet", "low"))
+            conn.close()
+        conn = open_board(root)
+        self.addCleanup(conn.close)
+        from omi_board.settings.use_cases.show import show
+        self.assertEqual([(x["name"], x["level"], x["position"]) for x in show(settings_ports(conn), NOW)["profiles"]
+                          if x["role"] != "quality-control-engineer"],
+                         [("engineer-deep", "high", 1), ("reviewer", "high", 1), ("engineer", "medium", 1),
+                          ("mine", "medium", 2)])
+
+
+if __name__ == "__main__":
+    unittest.main()

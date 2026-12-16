@@ -8,7 +8,8 @@ import helpers  # noqa: F401
 from fake_ports import (FakeBoard, FakeContainers, FakeFiles, FakeHarnesses, FakeJobs, FakeSlotLock, FakeState,
                         FakeTemplates, fake_ports)
 from omi_squad.agents.use_cases.agent_run import agent_run
-from omi_squad.shared.domain.errors import DockerTimeout
+from omi_squad.agents.use_cases.collect import collect
+from omi_squad.shared.domain.errors import DockerTimeout, InfraError
 from omi_squad.shared.domain.squad import Squad
 
 
@@ -121,6 +122,143 @@ class AgentRunFakes(unittest.TestCase):
         self.assertEqual(outcome.kind, "stalled")
         self.assertIn("see /runs/OMI-2/stalled-2.log", outcome.detail)
         self.assertEqual(self.files.runs["OMI-2"]["stalled-2.log"], "half way")
+
+    def _timed_out_ports(self, jobs, finish=True, writes_report=False, results=()):
+        picks = [{"profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        containers = FakeContainers()
+        containers.seen = []   # (what happened, what) in order: exec_/stop calls vs. the finish job
+
+        orig_job = jobs.job
+
+        def job(name, *a):
+            containers.seen.append(("job", name, a))
+            return orig_job(name, *a)
+        jobs.job = job
+        orig_exec = containers.exec_
+
+        def exec_(name, argv, **kw):
+            containers.seen.append(("exec", name, list(argv)))
+            if argv == ["fresh"]:
+                if writes_report:
+                    self.files.runs["OMI-2"]["report.md"] = "Status: DONE\n"
+                raise DockerTimeout("timed out", stdout="half ", stderr="way")
+            return orig_exec(name, argv, **kw)
+        containers.exec_ = exec_
+        orig_stop = containers.stop
+
+        def stop(name):
+            containers.seen.append(("stop", name, None))
+            return orig_stop(name)
+        containers.stop = stop
+        orig_ensure = containers.ensure
+
+        def ensure(*a, **kw):
+            containers.seen.append(("ensure", a, kw))
+            return orig_ensure(*a, **kw)
+        containers.ensure = ensure
+        return fake_ports(board=FakeBoard(picks=picks), containers=containers, jobs=jobs,
+                          harnesses=FakeHarnesses({"fake": _Adapter(results)}), files=self.files)
+
+    def test_timeout_with_commit_and_no_report_pushes_and_stalls(self):
+        # Catches: a stalled run's commits staying in the slot, lost to collect/gate (OMI-359).
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs)
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+        self.assertEqual(len(jobs.job_calls), 1)
+        name, job_name, args = jobs.job_calls[0]
+        self.assertEqual(job_name, "slot_job")
+        self.assertEqual(args, ("finish", "--repo", "/ws/sandbox/api", "--branch", "task/OMI-2",
+                                "--message", "chore: leftovers of OMI-2", "--base", "develop"))
+
+    def test_timeout_after_report_counts_as_finished(self):
+        # Catches: a finished-but-hung run stopping `stalled` (or collecting `infra` for having no JSON
+        # result) though it wrote its report.
+        jobs = FakeJobs()
+        # collect re-parses the hung run's stdout: no JSON result line (the usual hang).
+        ports = self._timed_out_ports(jobs, writes_report=True, results=[_parsed(ok=False, session=None)])
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertIsNone(outcome)
+        self.assertEqual(len(jobs.job_calls), 1)
+        self.assertEqual(collect(ports, "OMI-2").kind, "ok")
+
+    def test_timeout_stops_harness_before_push(self):
+        # Catches: the stall push committing files of an agent still running (hung harness writes after
+        # the finish job copied the tree).
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs)
+        containers = ports.containers
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+        finish_at = next(i for i, c in enumerate(containers.seen) if c[0] == "job" and "finish" in c[2])
+        # Catches: the re-ensure removed, so the stall push runs on a stopped container.
+        stopped_at = [i for i, c in enumerate(containers.seen) if c[0] == "stop"]
+        self.assertTrue(stopped_at, containers.seen)
+        ensured_at = [i for i, c in enumerate(containers.seen) if c[0] == "ensure"]
+        self.assertTrue(ensured_at, containers.seen)
+        self.assertLess(stopped_at[0], ensured_at[-1])
+        self.assertLess(ensured_at[-1], finish_at)
+
+    def test_timeout_reensure_failure_skips_push_and_names_it(self):
+        # Catches: a failed re-ensure swallowed, so push() runs on a stopped container and its docker
+        # exec error masks the real start failure in the stall detail.
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs)
+        orig_ensure = ports.containers.ensure
+        calls = []
+
+        def ensure(*a, **kw):
+            calls.append(a)
+            if len(calls) > 1:   # the re-ensure after the stall stop
+                raise InfraError("container failed to start")
+            return orig_ensure(*a, **kw)
+        ports.containers.ensure = ensure
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+        self.assertIn("push failed: container failed to start", outcome.detail)
+        self.assertFalse(jobs.job_calls)
+
+    def test_timeout_with_invalid_report_still_stalled(self):
+        # Catches: a hung run with an invalid report.md counting as finished (push happened, old stall text lost).
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs, writes_report=False, results=[])
+        orig = ports.containers.exec_
+
+        def exec_(name, argv, **kw):
+            if argv == ["fresh"]:
+                ports.files.runs["OMI-2"]["report.md"] = "half-written, no status line\n"
+            return orig(name, argv, **kw)
+        ports.containers.exec_ = exec_
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+        self.assertIn("passed 60 min with no result", outcome.detail)
+
+    def test_reviewer_timeout_still_stalled(self):
+        # Catches: a hung reviewer/QC run counting as finished (only an engineer run can).
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs)
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="rev", role="reviewer", finish=False,
+                            fresh=lambda h, m, e: h.build_cmd("", "reviewer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+
+    def test_timeout_push_failure_stays_stalled_with_push_failed(self):
+        # Catches: a failed push on stall surfacing as infra instead of a stalled outcome.
+        class FailingJobs(FakeJobs):
+            def job(self, name, job_name, *args):
+                self.job_calls.append((name, job_name, args))
+                raise InfraError("slot_job finish in slot: hook declined")
+        jobs = FailingJobs()
+        ports = self._timed_out_ports(jobs)
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+        self.assertIn("push failed", outcome.detail)
 
 
 if __name__ == "__main__":

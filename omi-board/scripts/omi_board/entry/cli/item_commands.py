@@ -1,0 +1,129 @@
+from ...items.domain import catalog, sections
+from ...items.use_cases import add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, show_item, template as template_case
+from ...shared.adapters.workspace_root import id_prefix
+from ...shared.domain.errors import BoardError
+from .. import wiring
+from .args import _file_arg, _nullable, _read_text
+from .output import _changed, _show_text, _table
+
+
+def _cmd_add(args, conn, root):
+    p = wiring.items_ports(conn, root)
+    body = _read_text(args.body_file) if args.body_file is not None else args.body
+    if body is None:
+        body = template_case.template(p, args.kind)
+    elif missing := sections.missing_sections(template_case.template(p, args.kind), body):
+        raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; see `template {args.kind}` for the sections")
+    key = add_item_case.add_item(p, id_prefix(root), args.kind, args.title, body=body, priority=args.priority, risk=args.risk, level=args.level, repo=args.repo, parent=args.parent, actor=args.actor)
+    return {"key": key}, key
+
+
+def _cmd_show(args, conn, root):
+    p = wiring.items_ports(conn, root)
+    data = show_item.item_dict(p, show_item.get_item(p, args.key), full=True)
+    return data, _show_text({**data, "title": catalog.tagged(data["kind"], data["title"])})
+
+
+def _cmd_template(args, conn, root):
+    text = template_case.template(wiring.items_ports(conn, root), args.kind)
+    return {"kind": args.kind, "template": text}, text.rstrip("\n")
+
+
+def _cmd_list(args, conn, root):
+    p = wiring.items_ports(conn, root)
+    rows = list_items_case.list_items(p, status=args.status, stage=args.stage, kind=args.kind, assignee=args.assignee, milestone=args.milestone, label=args.label, repo=args.repo)
+    data = [show_item.item_dict(p, r) for r in rows]
+    return data, _table(data)
+
+
+def _cmd_edit(args, conn, root):
+    fields = {name: getattr(args, name) for name in ("title", "body", "priority", "estimate")
+              if getattr(args, name) is not None}
+    fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "level", "repo", "parent", "milestone")
+                   if getattr(args, name) is not None})
+    changed = set_fields.set_fields(wiring.items_ports(conn, root), args.key, args.actor, **fields)
+    given = getattr(args, "file", None)
+    if given is not None:
+        files = [] if any(action == "none" for action, _ in given) else list(given)
+        if set_files.set_files(wiring.items_ports(conn, root), args.key, files, args.actor):
+            changed.append("files")
+    return _changed(args.key, changed)
+
+
+def _cmd_move(args, conn, root):
+    fields = {"status": args.status} if args.status is not None else {"stage": args.stage}
+    return _changed(args.key, set_fields.set_fields(wiring.items_ports(conn, root), args.key, args.actor, reason=args.reason, **fields))
+
+
+def _cmd_assign(args, conn, root):
+    return _changed(args.key, set_fields.set_fields(wiring.items_ports(conn, root), args.key, args.actor, assignee=_nullable(args.who)))
+
+
+def _cmd_history(args, conn, root):
+    data = history_case.history(wiring.items_ports(conn, root), args.key)
+    text = "\n".join(f"{e['at']}  {e['actor']}  {e['field']}: {e['old']} -> {e['new']}" for e in data)
+    return data, text
+
+
+def _cmd_label(args, conn, root):
+    if args.remove:
+        done = labels.remove_label(wiring.items_ports(conn, root), args.key, args.label, args.actor)
+    else:
+        done = labels.add_label(wiring.items_ports(conn, root), args.key, args.label, args.actor)
+    return _changed(args.key, ["label"] if done else [])
+
+
+def _cmd_link(args, conn, root):
+    return _changed(args.key, ["link"] if links.add_link(wiring.items_ports(conn, root), args.key, args.kind, args.target, args.actor) else [])
+
+
+def _cmd_depend(args, conn, root):
+    if args.remove:
+        done = dependencies.remove_dependency(wiring.items_ports(conn, root), args.key, args.on_key, args.actor)
+    else:
+        done = dependencies.add_dependency(wiring.items_ports(conn, root), args.key, args.on_key, args.actor)
+    return _changed(args.key, ["depends_on"] if done else [])
+
+
+def register(sub, common, command):
+    p = command("add", _cmd_add, "add an item")
+    p.add_argument("kind"); p.add_argument("title")
+    body = p.add_mutually_exclusive_group()
+    body.add_argument("--body", help="must hold the kind's required `## ` sections; none given = the template")
+    body.add_argument("--body-file", help="read the body from this file")
+    p.add_argument("--priority", default="p2"); p.add_argument("--risk"); p.add_argument("--level")
+    p.add_argument("--repo"); p.add_argument("--parent")
+
+    command("template", _cmd_template, "print the body template of a kind").add_argument("kind")
+    command("show", _cmd_show, "show one item").add_argument("key")
+
+    p = command("list", _cmd_list, "list items")
+    for flag in ("status", "stage", "kind", "assignee", "milestone", "label", "repo"):
+        p.add_argument(f"--{flag}")
+
+    p = command("edit", _cmd_edit, "change item fields ('none' clears risk, level, repo, parent, milestone)")
+    p.add_argument("key")
+    for flag in ("title", "body", "priority", "risk", "level", "estimate", "repo", "parent", "milestone"):
+        p.add_argument(f"--{flag}")
+    p.add_argument("--file", action="append", type=_file_arg, metavar="<create|modify|test>:<path>|none",
+                   help="replace the item's Files (repeatable; repeated paths dropped); 'none' clears them")
+
+    p = command("move", _cmd_move, "set status or stage (stage also sets its status)")
+    p.add_argument("key")
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--status"); group.add_argument("--stage")
+    p.add_argument("--reason", help="required with --status cancelled")
+
+    p = command("assign", _cmd_assign, "set the assignee ('none' clears)")
+    p.add_argument("key"); p.add_argument("who")
+
+    command("history", _cmd_history, "list an item's field changes").add_argument("key")
+
+    p = command("label", _cmd_label, "add (or --remove) a label")
+    p.add_argument("key"); p.add_argument("label"); p.add_argument("--remove", action="store_true")
+
+    p = command("link", _cmd_link, "link a spec, plan, design, branch or pr")
+    p.add_argument("key"); p.add_argument("kind"); p.add_argument("target")
+
+    p = command("depend", _cmd_depend, "KEY depends on ON_KEY (or --remove)")
+    p.add_argument("key"); p.add_argument("on_key"); p.add_argument("--remove", action="store_true")

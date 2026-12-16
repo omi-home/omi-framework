@@ -1,6 +1,6 @@
 # board.db schema
 
-SQLite file `<workspace>/.omi/board/board.db` (WAL, `foreign_keys=ON`, `busy_timeout=5000`). Source of truth: `scripts/omi_board/schema.py` (`MIGRATIONS[i]` = version i + 1). Every table also has `id INTEGER PRIMARY KEY`, `created_at`, `updated_at` (UTC ISO-8601), left out of the diagram.
+SQLite file `<workspace>/.omi/board/board.db` (WAL, `foreign_keys=ON`, `busy_timeout=5000`). Source of truth: `scripts/omi_board/shared/adapters/sqlite/schema.py` (`MIGRATIONS[i]` = version i + 1). Every table also has `id INTEGER PRIMARY KEY`, `created_at`, `updated_at` (UTC ISO-8601), left out of the diagram.
 
 ```mermaid
 erDiagram

@@ -112,6 +112,8 @@ class Packet(unittest.TestCase):
         self.assertNotIn(risk, text)
         self.assertNotIn(other, text)
         self.assertIn('Ruling: skip F-n <reason>', text)
+        self.assertIn('If a fix needs a file outside this task\'s Files, do not touch that file: '
+                      'write "Ruling: skip F-n outside Files: <path>" instead.', text)
         self.assertEqual(self.board.finding("show", f1)["status"], "planned")
         self.assertEqual(self.board.finding("show", risk)["status"], "open")
         self.assertEqual(self.board.finding("show", other)["status"], "open")

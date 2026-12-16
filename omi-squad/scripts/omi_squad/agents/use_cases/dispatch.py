@@ -9,13 +9,13 @@ from .agent_run import agent_run
 from .collect import collect, run_names
 
 
-def last_run(p: Ports, sq: Squad, key: str, role: str) -> dict | None:
+def last_run(p: Ports, key: str, role: str) -> dict | None:
     """The meta of the role's latest kept run file (profile, model, ...); None when there is none."""
     metas = [json.loads(p.files.read(key, name))["meta"] for name in run_names(p, key)]
     return next((m for m in reversed(metas) if m.get("role") == role), None)
 
 
-def _resumable(p: Ports, answer: dict, model: str, old_model: str | None, old_harness: str | None) -> bool:
+def resumable(p: Ports, answer: dict, model: str, old_model: str | None, old_harness: str | None) -> bool:
     """A session goes on under a newly picked profile only on the same harness (None: a session older than the
     adapter split, Claude Code's) and model, through an account the harness can resume with; otherwise the step
     runs fresh."""
@@ -31,7 +31,7 @@ def dispatch(p: Ports, sq: Squad, key: str, profile: str | None, model: str | No
     p.board.move_stage(key, "running")
     return agent_run(p, sq, key, kind="eng", role="engineer", profile=profile, model=model, effort=effort,
                      fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/task.md", "engineer", m, e),
-                     finish=True) or collect(p, sq, key)
+                     finish=True) or collect(p, key)
 
 
 def resume(p: Ports, sq: Squad, key: str, message_file: str, role: str = "engineer") -> Outcome:
@@ -40,7 +40,7 @@ def resume(p: Ports, sq: Squad, key: str, message_file: str, role: str = "engine
     profile cannot go on with it) run fresh on the task packet plus the message file."""
     state = p.state.load(key)
     session = state[f"{role}_session"]
-    last = last_run(p, sq, key, role) or {}
+    last = last_run(p, key, role) or {}
 
     def fresh(h, model: str, effort: str) -> list[str]:
         task = f"/runs/{key}/task.md"
@@ -51,4 +51,4 @@ def resume(p: Ports, sq: Squad, key: str, message_file: str, role: str = "engine
     return agent_run(p, sq, key, kind="eng" if role == "engineer" else "rev", role=role, fresh=fresh,
                      prefer=last.get("profile"), finish=role == "engineer",
                      session={"id": session, "message": message_file, "model": last.get("model"),
-                              "harness": state[f"{role}_session_harness"]} if session else None) or collect(p, sq, key)
+                              "harness": state[f"{role}_session_harness"]} if session else None) or collect(p, key)

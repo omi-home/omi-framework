@@ -1,0 +1,66 @@
+import pytest
+from helpers import make_root
+
+from omi_board.coordination.adapters.sqlite_coordination import SqliteCoordination
+from omi_board.documents.adapters.doc_files import DocFiles
+from omi_board.documents.adapters.sqlite_documents import SqliteDocuments
+from omi_board.entry.wiring import coordination_ports, documents_ports, findings_ports, items_ports, milestones_ports, plans_ports
+from omi_board.findings.adapters.sqlite_findings import SqliteFindings
+from omi_board.items.adapters.sqlite_items import SqliteItems
+from omi_board.milestones.adapters.sqlite_milestones import SqliteMilestones
+from omi_board.plans.adapters.repo_files import RepoFiles
+from omi_board.plans.adapters.sqlite_plans import SqlitePlans
+from omi_board.items.adapters.template_files import TemplateFiles
+from omi_board.items.use_cases.add_item import add_item
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+
+
+@pytest.fixture
+def conn(tmp_path):
+    board = open_board(make_root(tmp_path))
+    yield board
+    board.close()
+
+
+def test_items_ports_binds_sqlite(conn):
+    ports = items_ports(conn)
+    assert isinstance(ports.items, SqliteItems)
+    assert isinstance(ports.templates, TemplateFiles)
+    assert hasattr(ports.locks, "unlock")
+    assert not hasattr(ports.templates, "root")
+    with transaction(conn):
+        add_item(ports, "OMI", "task", "T")
+        assert ports.locks.unlock("OMI-1", "main") == []
+
+
+def test_milestones_and_coordination_ports_bind_sqlite(conn):
+    assert isinstance(milestones_ports(conn).milestones, SqliteMilestones)
+    cp = coordination_ports(conn)
+    assert isinstance(cp.coordination, SqliteCoordination)
+    assert hasattr(cp.items, "get_item") and hasattr(cp.items, "log_event") and not isinstance(cp.items, SqliteItems)
+
+
+def test_findings_ports_binds_sqlite(conn):
+    fp = findings_ports(conn)
+    assert isinstance(fp.findings, SqliteFindings)
+    assert hasattr(fp.items, "get_item") and hasattr(fp.items, "log_event")
+
+
+def test_documents_ports_binds_sqlite_and_files(conn):
+    dp = documents_ports(conn)
+    assert isinstance(dp.documents, SqliteDocuments)
+    assert isinstance(dp.files, DocFiles)
+    assert hasattr(dp.syncer, "sync")
+
+
+def test_plans_ports_binds_sqlite_files_and_bridges(conn, tmp_path):
+    pp = plans_ports(conn, tmp_path, tmp_path / "r")
+    assert isinstance(pp.plans, SqlitePlans)
+    assert isinstance(pp.files, RepoFiles) and not pp.files.has_repo()
+    assert not isinstance(pp.items, SqliteItems) and hasattr(pp.items, "set_files")
+    assert hasattr(pp.milestones, "exists") and hasattr(pp.documents, "sync")
+    with transaction(conn):
+        key = pp.items.add_item("OMI", "task", "T", body="", risk=None, level=None, repo=None, parent=None,
+                                actor="main")
+        assert pp.items.get_item(key)["title"] == "T"
+        assert pp.milestones.exists("M1") is False

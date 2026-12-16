@@ -104,13 +104,13 @@ class _Agents:
         agents_slots.release_held(agents_ports(self.sq, self.board), self.sq, kind, key)
 
     def last_run(self, key: str, role: str) -> dict | None:
-        return agents_dispatch.last_run(agents_ports(self.sq, self.board), self.sq, key, role)
+        return agents_dispatch.last_run(agents_ports(self.sq, self.board), key, role)
 
     def agent_run(self, key: str, **kwargs):
         return agents_agent_run.agent_run(agents_ports(self.sq, self.board), self.sq, key, **kwargs)
 
     def collect(self, key: str):
-        return agents_collect.collect(agents_ports(self.sq, self.board), self.sq, key)
+        return agents_collect.collect(agents_ports(self.sq, self.board), key)
 
     def dispatch(self, key: str, profile: str | None, model: str | None, effort: str | None):
         return agents_dispatch.dispatch(agents_ports(self.sq, self.board), self.sq, key, profile, model, effort)

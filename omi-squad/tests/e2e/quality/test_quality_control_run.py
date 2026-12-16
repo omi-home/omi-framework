@@ -141,7 +141,7 @@ class QualityControlRun(unittest.TestCase):
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | FAIL | ran it | expected small | a.go |\n")
-        # Hide OMI-2's files from _bug_files by moving OMI-2 to another repo would break features_since;
+        # Hide OMI-2's files from bug_files by moving OMI-2 to another repo would break features_since;
         # assert the fallback is gone by checking the detail still names the bug key (plan task exists here).
         stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "failed")

@@ -1,6 +1,7 @@
 """Shared test helpers: throwaway workspace roots and an in-process CLI runner."""
 import io
 import json
+import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -24,12 +25,46 @@ def make_root(tmp, setting=None):
     return root
 
 
+def workspace(tmp, *repos):
+    """A workspace root whose `skills.apps` are the given folders, each a git repo."""
+    for repo in repos:
+        (Path(tmp) / repo).mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(Path(tmp) / repo)], check=True)
+    return make_root(tmp, {"skills": {"apps": [{"path": repo} for repo in repos]}})
+
+
+CHECK_MODULE = "omi-board/scripts/omi_board/items.py"
+CHECK_PLAN = """# P Plan
+
+### Task 1: A
+
+**Files:**
+- Modify: `omi-board/scripts/omi_board/items.py`
+- Create: `omi-board/scripts/omi_board/new.py`
+- Test: `omi-board/tests/test_a.py`
+- Unaffected: `omi-board/tests/test_b.py` (fixtures only)
+"""
+
+
+def make_check_repo(tmp):
+    """Repo `tmp/r` for CHECK_PLAN: test_a is in Files, test_b Unaffected, test_c uses the module but is missing."""
+    repo = Path(tmp) / "r"
+    for rel, text in {"omi-board/tests/test_a.py": "from omi_board import items\n",
+                      "omi-board/tests/test_b.py": "from omi_board import items\n",
+                      "omi-board/tests/test_c.py": "from omi_board.items import x\n",
+                      "omi-board/scripts/omi_board/items.py": "",
+                      "omi-board/scripts/omi_board.py": ""}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+    return repo
+
+
 def run_cli(root, *args):
-    """Run cli.main in-process with --root; return (exit code, stdout, stderr)."""
-    from omi_board import cli
+    """Run entry.cli.main.main in-process with --root; return (exit code, stdout, stderr)."""
+    from omi_board.entry.cli.main import main
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        code = cli.main(["--root", str(root), *args])
+        code = main(["--root", str(root), *args])
     return code, out.getvalue(), err.getvalue()
 
 

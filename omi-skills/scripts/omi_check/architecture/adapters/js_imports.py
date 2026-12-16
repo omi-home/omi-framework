@@ -26,6 +26,14 @@ class JsImports:
         """No path I/O check for JavaScript."""
         return []
 
+    def protocol_methods(self, text: str) -> list[tuple[int, str, str]]:
+        """No Protocol check for JavaScript (Python only)."""
+        return []
+
+    def attribute_names(self, text: str) -> set[str]:
+        """No attribute-name check for JavaScript (Python only)."""
+        return set()
+
     @staticmethod
     def _resolve(spec: str, module: str) -> str:
         """Relative specifiers resolve against the importing file's folder; bare ones stay."""
