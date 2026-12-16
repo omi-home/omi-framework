@@ -7,7 +7,6 @@ from omi_board.accounts.use_cases.add_account import add_account
 from omi_board.entry.wiring import accounts_ports, profiles_ports
 from omi_board.profiles.domain.defaults import DEFAULT_PROFILES
 from omi_board.profiles.use_cases.add_profile import add_profile
-from omi_board.profiles.use_cases.check_profile import check_profiles
 from omi_board.profiles.use_cases.edit_profile import edit_profile
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -145,15 +144,9 @@ def test_quality_control_role(board):
     with transaction(conn):
         qc = add_profile(p, "qc2", "quality-control-engineer", "opus", "high", "t", level="high")
         assert qc["role"] == "quality-control-engineer"
-        from omi_board.profiles.use_cases.remove_profile import remove_profile
-        remove_profile(p, "qc2", "t")
-        conn.execute("DELETE FROM profiles WHERE role='quality-control-engineer'")
-        check_profiles(p)
-        add_profile(p, "quality-control-engineer", "quality-control-engineer", "opus", "high", "t", level="high")
         add_account(accounts_ports(conn), "s", "subscription", "t", secret="tok-s-0000", models=["opus"])
-        edit_profile(p, "quality-control-engineer", "t", enabled=True)
+        edit_profile(p, "qc2", "t", enabled=True)
     from omi_board.profiles.use_cases.pick import pick_for
-    assert pick_for(p, "quality-control-engineer", "high", "2026-12-07T10:00:00Z")["profile"] \
-        == "quality-control-engineer"
-    with transaction(conn), pytest.raises(BoardError, match="profile quality-control-engineer: model 'opus' is not in subscription 's2'"):
+    assert pick_for(p, "quality-control-engineer", "high", "2026-12-07T10:00:00Z")["profile"] == "qc2"
+    with transaction(conn), pytest.raises(BoardError, match="profile qc2: model 'opus' is not in subscription 's2'"):
         add_account(accounts_ports(conn), "s2", "subscription", "t", secret="tok-s2-0000", models=["sonnet"])

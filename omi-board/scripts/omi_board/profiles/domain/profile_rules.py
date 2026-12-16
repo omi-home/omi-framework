@@ -57,3 +57,17 @@ def check_required_roles(profiles: list[dict]) -> None:
     for role in REQUIRED_ROLES:
         if not any(profile["role"] == role for profile in profiles):
             raise BoardError(f"omi-squad needs at least one {role} profile")
+
+def check_profiles(profiles: list[dict], providers, pins, subscriptions) -> None:
+    """Every profile's shape, and an enabled one's pin/model, plus the required roles. Pure: the account rows,
+    their models and the subscription provider ids are data filled by the caller's accounts port."""
+    for profile in profiles:
+        check_profile_shape(profile, providers)
+        if profile["enabled"]:   # an off profile's model and pin are checked when it is turned on
+            if profile["account"] is not None:
+                account, models = pins[profile["account"]]
+                check_profile_pins(profile, account, models)
+            else:
+                check_unpinned_model(profile, subscriptions)
+    check_required_roles(profiles)
+

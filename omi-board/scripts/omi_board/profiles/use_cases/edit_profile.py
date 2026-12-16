@@ -1,5 +1,5 @@
 from ..domain.placing import default_position, place
-from ..domain.profile_rules import check_profile_pins, check_profile_shape, check_required_roles, check_unpinned_model
+from ..domain.profile_rules import check_profiles
 from ..ports import Ports
 from ...accounts.domain.account_rules import blank as _blank
 from ...shared.domain.errors import BoardError
@@ -27,14 +27,11 @@ def edit_profile(p: Ports, name: str, actor: str, **fields) -> dict:
             raise BoardError("profile name cannot be empty")
         if p.profiles.exists(new["name"]):
             raise BoardError(f"profile '{new['name']}' already exists")
-    check_profile_shape(new, p.accounts.subscription_providers())
-    if new["enabled"]:
-        if new["account"] is not None:
-            account = p.accounts.account(new["account"])
-            check_profile_pins(new, account, p.accounts.models(account["id"]))
-        else:
-            check_unpinned_model(new, [(a, p.accounts.models(a["id"]))
-                                       for a in p.accounts.subscription_accounts()])
+    others = [x for x in p.profiles.all_profiles() if x["name"] != name]
+    candidate = [new, *others]
+    providers, pins, subscriptions = p.accounts.check_inputs(
+        [x["account"] for x in candidate if x["account"]])
+    check_profiles(candidate, providers, pins, subscriptions)
     changes = {k: new[k] for k in ("role", "harness", "model", "effort", "level") if new[k] != old[k]}
     if new["enabled"] != old["enabled"]:
         changes["enabled"] = int(new["enabled"])
@@ -53,14 +50,8 @@ def edit_profile(p: Ports, name: str, actor: str, **fields) -> dict:
     new = next(x for x in p.profiles.all_profiles() if x["name"] == new["name"])
     for key in ("role", "harness", "model", "effort", "account", "level", "position", "enabled", "name"):
         p.profiles.log_change(actor, name, key, old[key], new[key])
-    for profile in p.profiles.all_profiles():
-        check_profile_shape(profile, p.accounts.subscription_providers())
-        if profile["enabled"]:   # an off profile's model and pin are checked when it is turned on
-            if profile["account"] is not None:
-                account = p.accounts.account(profile["account"])
-                check_profile_pins(profile, account, p.accounts.models(account["id"]))
-            else:
-                check_unpinned_model(profile, [(a, p.accounts.models(a["id"]))
-                                               for a in p.accounts.subscription_accounts()])
-    check_required_roles(p.profiles.all_profiles())
+    everyone = p.profiles.all_profiles()
+    providers, pins, subscriptions = p.accounts.check_inputs(
+        [x["account"] for x in everyone if x["account"]])
+    check_profiles(everyone, providers, pins, subscriptions)
     return new

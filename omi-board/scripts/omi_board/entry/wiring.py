@@ -217,14 +217,15 @@ class _ProfileAccounts:
     def account(self, name):
         return accounts_ports(self.conn).accounts.account(name)
 
-    def models(self, account_id):
-        return accounts_ports(self.conn).accounts.models(account_id)
-
     def subscription_accounts(self):
         return accounts_ports(self.conn).accounts.subscription_accounts()
 
-    def subscription_providers(self):
-        return list(PROVIDERS)
+    def check_inputs(self, pinned_names):
+        repo = accounts_ports(self.conn).accounts
+        pins = {name: (row, repo.models(row["id"])) for name in pinned_names
+                if (row := repo.account(name)) is not None}
+        subscriptions = [(row, repo.models(row["id"])) for row in repo.subscription_accounts()]
+        return list(PROVIDERS), pins, subscriptions
 
 
 class _ProfileSettings:

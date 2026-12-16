@@ -123,6 +123,8 @@ class ImportSetting(unittest.TestCase):
         code, out, err = self.import_("--json")
         self.assertEqual(code, 0, err)
         self.assertTrue(json.loads(out)["imported"])
+        # Catches: an internal key (enabled) leaking into the --json shape.
+        self.assertEqual(set(json.loads(out)), {"imported", "settings", "profiles", "account", "has_secret"})
         self.assertNotIn(TOKEN, out)
         shown = run_cli_json(self.root, "squad-config", "show")
         self.assertEqual([(p["name"], p["role"], p["model"], p["effort"]) for p in shown["profiles"]
