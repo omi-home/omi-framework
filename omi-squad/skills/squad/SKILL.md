@@ -43,7 +43,7 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 |---|---|
 | `OMI-n merged: <sha>` | next `run --wave`; when `next` is empty, the end-of-plan review |
 | `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design |
-| `OMI-n findings: runs/OMI-n/review.md` | filter with `review-feedback` |
+| `OMI-n findings: runs/OMI-n/review.md` | only a new `bug`, `risk` or `q` finding stops; nit-only reviews merge and their lines become board findings `F-n` |
 | `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
 | `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently; reviewer stalled: `gate OMI-n` to run the review again |
 | `OMI-n scope: <paths>; engineer's reason: ...` | the change is needed → add the path to the task's Files in the plan, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, then `gate OMI-n`; not needed → `fix OMI-n <file>` telling the engineer to undo it |

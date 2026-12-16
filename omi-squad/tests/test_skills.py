@@ -57,6 +57,17 @@ class Skill(unittest.TestCase):
         self.assertIn("timeout", engineer)
         self.assertIn("background", engineer)
 
+    def test_skill_documents_nit_only_review_merges(self):
+        # Catches: main not told that only bug/risk/q stop at findings, and nit-only reviews merge
+        # with their lines recorded as board findings F-n.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "OMI-n findings" in line)
+        self.assertIn("bug", row)
+        self.assertIn("risk", row)
+        self.assertIn("nit-only", row)
+        self.assertIn("board findings", row)
+        self.assertIn("F-n", row)
+
     def test_skill_documents_scope(self):
         # Catches: main not told a change outside Files stops for a decision (extend Files, or undo), or the
         # reviewer never naming the file its suggested fix needs outside Files.

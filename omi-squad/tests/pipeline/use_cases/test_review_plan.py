@@ -42,7 +42,11 @@ class PlanReview(PipelineBase):
         run(self.ports(), self.sq, ["OMI-2"])
         self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
         stop = review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
-        self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-1", "findings", "runs/OMI-1/review.md"))
+        # A nit-only plan review records its lines like a task review and does not stop.
+        self.assertIsNone(stop)
+        self.assertEqual([(f["severity"], f["text"]) for f in
+                          self.board.finding("list", "--item", "OMI-1", "--status", "open")],
+                         [("nit", "comment style")])
         request = (self.fake.runs("OMI-1") / "review-request.md").read_text(encoding="utf-8")
         self.assertIn(f"git diff {start}..origin/develop", request)
         # Catches: the reviewer judging scope blind because the plan lives outside the repo (first real run).
@@ -54,6 +58,15 @@ class PlanReview(PipelineBase):
         self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
         code, out, err = run_cli(self.sq.root, "review-plan", "docs/plans/p.md")
         self.assertEqual((code, out.strip()), (0, "no findings"), err)
+
+    def test_review_plan_nit_only_does_not_stop(self):
+        # Catches: review-plan stopping at findings for a nit-only review instead of recording and clearing.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
+        self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
+        self.assertEqual([(f["severity"], f["text"]) for f in
+                          self.board.finding("list", "--item", "OMI-1", "--status", "open")],
+                         [("nit", "comment style")])
 
     def test_review_plan_stops_on_failing_full_suite(self):
         # Catches: the whole plan's review spending tokens on a develop whose full suite is already red.

@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.findings import FINDING, _numbered, _slug, has_findings
+from omi_squad.pipeline.domain.findings import FINDING, _numbered, _slug, has_findings, new_findings
 
 
 class FindingLine(unittest.TestCase):
@@ -31,6 +31,21 @@ class HasFindings(unittest.TestCase):
     def test_the_section_ends_at_the_next_heading(self):
         text = "## Previous findings\n\na.go:L3: bug: x\n\n## Other\n\na.go:L3: bug: x\n"
         self.assertTrue(has_findings(text, "a.go:L3: bug: x\n"))
+
+
+class NewFindings(unittest.TestCase):
+    def test_new_findings_severity(self):
+        self.assertEqual(
+            new_findings("a.go:L1: risk: x\n- `b.go:L3-4: 🔵 nit: y`"),
+            [("risk", "a.go:L1: risk: x"), ("nit", "- `b.go:L3-4: 🔵 nit: y`")])
+
+    def test_new_findings_matches_has_findings(self):
+        # Catches: new_findings counting a line has_findings ignores (or missing one it counts).
+        old = "a.go:L3: bug: x\n"
+        for text in ("No findings.\n", "a.go:L1: nit: a\n",
+                     "## Previous findings\n\na.go:L3: bug: x (fixed)\n",
+                     "## Previous findings\n\nb.go:L9: risk: new\n"):
+            self.assertEqual(bool(new_findings(text, old)), has_findings(text, old), text)
 
 
 class RunFileNames(unittest.TestCase):

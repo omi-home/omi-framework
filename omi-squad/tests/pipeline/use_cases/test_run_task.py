@@ -139,6 +139,54 @@ class ReviewAgents:
         return Outcome("ok", "")
 
 
+class NitOnlyReview(PipelineBase):
+    """A nit-only review merges and its lines become board findings; any other severity still stops.
+    OMI-3 is the high-risk task of the fixture plan, so it is reviewed; OMI-2 (low) is not."""
+
+    def test_nit_only_review_merges_and_records_findings(self):
+        # Catches: a nit-only review stopping at findings instead of merging, or its lines not recorded.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "merged"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual([(f["severity"], f["text"]) for f in open_], [("nit", "comment style")])
+        self.assertTrue(open_[0]["key"].startswith("F-"))
+        self.assertIn("review: 1 nit(s) recorded as findings",
+                      (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_nit_kept_verbatim_with_outside_files_marker(self):
+        # Catches: the outside Files marker dropped from the recorded finding's text.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("b.go:L2: nit: outside Files: b.go rename")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "merged"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual(len(open_), 1)
+        self.assertEqual(open_[0]["severity"], "nit")
+        self.assertIn("outside Files: b.go", open_[0]["text"])
+
+    def test_risk_with_nit_still_stops(self):
+        # Catches: a risk line riding through with a nit, instead of stopping at findings with nothing recorded.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: risk: unchecked\nb.go:L2: nit: tidy")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "findings"))
+        self.assertEqual(self.board.finding("list", "--item", "OMI-3", "--status", "open"), [])
+        self.assertNotIn("nit(s) recorded", (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_repeated_nit_recorded_once(self):
+        # Catches: the same nit line on two reviews of one item recorded twice.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
+        first = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((first.key, first.kind), ("OMI-3", "merged"))
+        # A second review of the same item repeating the same nit line: still one finding.
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual([(f["severity"], f["text"]) for f in open_], [("nit", "comment style")])
+
+
 class ReviewInMemory(unittest.TestCase):
     """review keeps the previous review, lists the gate logs and reads review.md through `p.runs`."""
 

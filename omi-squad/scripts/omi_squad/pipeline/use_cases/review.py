@@ -1,5 +1,5 @@
 """The task review: a reviewer of the task's risk on the gated diff, resumed on a re-review."""
-from ..domain.findings import has_findings
+from ..domain.findings import new_findings
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.squad import Squad
@@ -71,6 +71,18 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     written = p.runs.read(key, "review.md")
     if written is None:
         return Stop(key, "blocked", "reviewer wrote no review.md")
-    if has_findings(written, p.runs.read(key, "review-previous.md") or ""):
+    findings = new_findings(written, p.runs.read(key, "review-previous.md") or "")
+    if any(severity != "nit" for severity, _ in findings):
         return Stop(key, "findings", f"runs/{key}/review.md")
+    if findings:
+        state = p.state.load(key)
+        recorded = [*state.get("nits_recorded", [])]
+        fresh = [line for _, line in findings if line not in recorded]
+        if fresh:
+            p.runs.write(key, "nits.md", "\n".join(fresh) + "\n")
+            p.board.finding("add", "--item", key, "--from", p.runs.path(key, "nits.md"))
+            recorded.extend(fresh)
+            state["nits_recorded"] = recorded
+            p.state.save(key, state)
+            p.runs.append(key, "summary.md", f"\nreview: {len(fresh)} nit(s) recorded as findings\n")
     return None
