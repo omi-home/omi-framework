@@ -4,7 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from omi_board.plans.domain.test_usage import _SUFFIXES
+from omi_board.plans.domain.test_usage import SUFFIXES
 from omi_board.shared.adapters.workspace_root import id_prefix
 from omi_board.shared.domain.errors import BoardError
 
@@ -66,7 +66,7 @@ class RepoFiles:
             dirnames[:] = [d for d in dirnames if d not in _SKIP and not d.startswith(".")]
             rel = Path(top).relative_to(self.repo_dir).parts
             if "tests" in rel:
-                found += [Path(top, f).relative_to(self.repo_dir).as_posix() for f in filenames if f.endswith(_SUFFIXES)]
+                found += [Path(top, f).relative_to(self.repo_dir).as_posix() for f in filenames if f.endswith(SUFFIXES)]
         return sorted(found)
 
     def read(self, rel):

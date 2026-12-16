@@ -2,7 +2,7 @@
 import re
 from pathlib import PurePosixPath
 
-_SUFFIXES = (".py", ".mjs", ".js")
+SUFFIXES = (".py", ".mjs", ".js")
 
 
 def _target(module_path: str):

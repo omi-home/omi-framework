@@ -7,7 +7,7 @@ _STEP_CMD = re.compile(r"\*\*\s+`([^`]+)`")
 _CMD_FOLDER = re.compile(r"(?<![\w./-])([\w.-]+(?:/[\w.-]+)*/tests)(?![\w./-])")
 
 
-def _run_steps(body: str) -> list[tuple[str, str]]:
+def run_steps(body: str) -> list[tuple[str, str]]:
     """(step label, command) for each Run: line in a task body, fenced blocks skipped.
     A backticked command on the step line itself is that step's command."""
     steps, label, fenced = [], None, False
@@ -30,7 +30,7 @@ def _run_steps(body: str) -> list[tuple[str, str]]:
     return steps
 
 
-def _runs_whole_folder(command: str) -> str | None:
+def runs_whole_folder(command: str) -> str | None:
     """The tests folder a Run command points at with no file pattern, or None."""
     for m in _CMD_FOLDER.finditer(command):
         folder = m.group(1)
@@ -47,7 +47,7 @@ _PYTEST_FILE = re.compile(r"(?<![\w.-])(?:test_\S+\.py|(?<![\w.-])\S+_test\.py)(
 _PYTEST = re.compile(r"(?<![\w.-])pytest(?![\w.-])")
 
 
-def _runs_serially(command: str) -> bool:
+def runs_serially(command: str) -> bool:
     """A pytest Run naming a whole test file (no `::` id, no `-k`) with no `-n` parallel flag."""
     if not _PYTEST.search(command):
         return False
