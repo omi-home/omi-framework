@@ -6,6 +6,7 @@ import stat
 import tempfile
 import threading
 import unittest
+
 from helpers import PLUGIN, make_root
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, open_readonly
