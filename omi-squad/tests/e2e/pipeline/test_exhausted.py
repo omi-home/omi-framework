@@ -3,6 +3,8 @@ from unittest import mock
 
 from fake_squad import PipelineBase
 from helpers import git, run_cli
+from omi_squad.entry import wiring
+from omi_squad.pipeline.use_cases.gate import gate
 from omi_squad.pipeline.use_cases.run import run
 from omi_squad.agents.use_cases import dispatch as agents_dispatch_mod
 from omi_squad.shared.adapters.run_state import RunState
@@ -98,13 +100,21 @@ class Exhausted(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error",
                                                        "shared.go:L1: risk: unchecked error", "No findings.")
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "findings")])
+        # Catches: a fix round that commits nothing slipping past the gate instead of being refused.
+        ok, text, _ = gate(wiring.pipeline_ports(self.sq, self.board), self.sq, "OMI-3")
+        self.assertFalse(ok)
+        self.assertTrue(text.startswith("The gate refused the change: the branch has no new commit "
+                                        "since the last review ("), text)
+        self.assertIn("scope: FAIL unchanged since review",
+                      (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"], start="fix",
                                                  message_file="/runs/OMI-3/fix-1.md")), [("OMI-3", "findings")])
         state = RunState(self.sq).load("OMI-3")
         self.assertEqual((state["attempts"], state["last_stop"]), (1, "findings"))
         (self.fake.runs("OMI-3") / "fix-2.md").write_text("check the error\n", encoding="utf-8")
-        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked again\n"})
         stops = run(self.ports(), self.sq, ["OMI-3"], start="fix",
                              message_file="/runs/OMI-3/fix-2.md", retry=True)
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
