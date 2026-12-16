@@ -51,7 +51,7 @@ def _record(p: Ports, key: str, state: dict, run_file: str) -> dict:
             state[f"{meta['role']}_session"] = parsed["session_id"]
             state[f"{meta['role']}_session_harness"] = p.harnesses.adapter(meta.get("harness")).NAME
         state["recorded"].append(run_file)
-    return {**parsed, "role": meta["role"]}
+    return {**parsed, "role": meta["role"], "timed_out": bool(data.get("timed_out"))}
 
 
 def run_names(p: Ports, key: str) -> list[str]:
@@ -77,9 +77,9 @@ def collect(p: Ports, key: str) -> Outcome:
     latest = [_record(p, key, state, f) for f in files][-1]
     p.state.save(key, state)
     if not latest["ok"]:
-        # A finished-but-hung engineer run: no JSON result (no session), but a valid report.md says it finished.
-        # A run that printed a failed result line carries a session and stays infra, report or not.
-        hung = latest["role"] == "engineer" and latest["session_id"] is None
+        # A finished-but-hung engineer run, marked timed_out by agent_run (harness-neutral: a session
+        # proves nothing for opencode), with a valid report.md. Without the flag: unchanged infra.
+        hung = latest["role"] == "engineer" and latest["timed_out"]
         report = parse_report(p.files.read(key, "report.md") or "") if hung else None
         if report is None or report["status"] is None:
             return Outcome("infra", latest["error"])

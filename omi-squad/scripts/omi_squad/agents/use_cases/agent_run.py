@@ -126,10 +126,12 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 for path, text in h.files_for(role, answer, rules, run_model, run_effort).items():
                     p.containers.write_file(name, path, text)
                 env = h.env_for(answer, p.board.secret(answer["account"]), role)
-                def keep_run(stdout, stderr, session_id):
+                def keep_run(stdout, stderr, session_id, timed_out=False):
                     record = {"meta": {**run, "slot": role, "role": role}, "stdout": stdout or ""}
                     if not session_id:   # no JSON result: the harness stderr is the only hint why
                         record["stderr"] = (stderr or "")[-STDERR_KEPT:]
+                    if timed_out:   # collect reads a hung engineer's report only from a record it marked
+                        record["timed_out"] = True
                     p.files.write(key, _numbered_file(p, key, "run", ".json"), json.dumps(record))
 
                 def push():
@@ -153,7 +155,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                         except InfraError as exc:
                             push_error = str(exc)
                     if push_error is None and role == "engineer" and p.files.read(key, "report.md") is not None:
-                        keep_run(timed_out.stdout, timed_out.stderr, None)
+                        keep_run(timed_out.stdout, timed_out.stderr, None, timed_out=True)
                         return None
                     detail = (f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
                               f"see /runs/{key}/{log}")

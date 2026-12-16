@@ -79,10 +79,13 @@ class CollectFakes(unittest.TestCase):
         outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
         self.assertEqual(outcome.kind, "no_report")
 
-    def _no_result_run(self, report):
+    def _no_result_run(self, report, timed_out=True):
         meta = {"profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
                 "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
-        self.files.write("OMI-2", "run-1.json", json.dumps({"meta": meta, "stdout": "half "}))
+        record = {"meta": meta, "stdout": "half "}
+        if timed_out:
+            record["timed_out"] = True
+        self.files.write("OMI-2", "run-1.json", json.dumps(record))
         if report is not None:
             self.files.write("OMI-2", "report.md", report)
 
@@ -92,6 +95,32 @@ class CollectFakes(unittest.TestCase):
         self._no_result_run("Status: DONE\nRulings: none\n")
         outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
+
+    def _opencode_hung_run(self, timed_out):
+        # opencode-style stdout: streamed events carrying a sessionID, no step_finish stop — the run
+        # parsed as not-ok WITH a session, so only the timed_out flag can let it through.
+        meta = {"profile": "engineer", "harness": "opencode", "model": "m1", "effort": "medium",
+                "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
+        events = [{"type": "step_start", "sessionID": "oc-1", "timestamp": 1.0, "part": {}},
+                  {"type": "text", "sessionID": "oc-1", "timestamp": 2.0, "part": {"text": "writing"}}]
+        record = {"meta": meta, "stdout": "\n".join(json.dumps(e) for e in events)}
+        if timed_out:
+            record["timed_out"] = True
+        self.files.write("OMI-2", "run-1.json", json.dumps(record))
+        self.files.write("OMI-2", "report.md", "Status: DONE\nRulings: none\n")
+
+    def test_opencode_hung_with_flag_and_report_is_finished(self):
+        # Catches: a finished-but-hung opencode run (session set, no finish) stopping `infra` though
+        # agent_run marked it timed_out and it wrote a DONE report.
+        self._opencode_hung_run(timed_out=True)
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+
+    def test_opencode_hung_without_flag_stays_infra(self):
+        # Catches: a not-finished opencode run (no timed_out flag) being read as finished on its report.
+        self._opencode_hung_run(timed_out=False)
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "infra")
 
     def test_no_json_result_without_report_stays_infra(self):
         # Catches: a no-result run with no report being read as finished instead of `infra`.
