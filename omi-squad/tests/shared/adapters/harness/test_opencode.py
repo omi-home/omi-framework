@@ -47,6 +47,21 @@ class OpenCode(unittest.TestCase):
         r = opencode.parse_result('{"type": "step_finish", "sessionID": "s", "part": {"reason": "error"}}\n')
         self.assertFalse(r["ok"])
 
+    def test_length_finish_names_the_output_limit(self):
+        # Catches: a step cut off by the output limit reported only as an unhelpful did-not-finish with the
+        # raw JSON tail, instead of naming the limit and the tokens spent in that one step (OMI-304).
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        last = json.loads(lines[-1])
+        last["part"]["reason"] = "length"
+        last["part"]["tokens"] = {"input": 1500, "output": 2, "reasoning": 32000,
+                                  "cache": {"read": 900, "write": 0}}
+        lines[-1] = json.dumps(last)
+        r = opencode.parse_result("\n".join(lines))
+        self.assertFalse(r["ok"])
+        self.assertTrue(r.get("cut_off"))
+        self.assertEqual(r["error"],
+                         "output limit: 32000 reasoning + 2 output tokens in one step")
+
     def test_parse_not_finished(self):
         lines = FIXTURE.read_text(encoding="utf-8").splitlines()
         r = opencode.parse_result("\n".join(lines[:-1]).replace('"stop"', '"tool-calls"'))

@@ -101,7 +101,7 @@ def parse_result(stdout: str) -> dict:
     empty = {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None,
              "cache_read_tokens": None, "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None,
              "turns": None, "model": None, "error": None, "rate_limit_events": [], "usage_limit_text": None,
-             "skills": {}}
+             "skills": {}, "cut_off": False}
     if not events:
         detail = " ".join((stdout or "").split())[:200]
         return {**empty, "error": f"opencode run did not finish: {detail}"}
@@ -126,13 +126,22 @@ def parse_result(stdout: str) -> dict:
     duration_ms = int(stamps[-1] - stamps[0]) if len(stamps) >= 2 else None
     errors = [_error_message(e) for e in events if e.get("type") == "error"]
     ok = bool(finishes) and finishes[-1].get("reason") == "stop" and not errors
-    detail = errors[0] if errors else (stdout or "").strip()[-200:]
-    detail = " ".join(detail.split())[:200]
+    cut_off = bool(finishes) and finishes[-1].get("reason") == "length" and not errors
+    if cut_off:
+        tokens = finishes[-1].get("tokens") or {}
+        error = (f"output limit: {tokens.get('reasoning') or 0} reasoning + "
+                 f"{tokens.get('output') or 0} output tokens in one step")
+    elif not ok:
+        detail = errors[0] if errors else (stdout or "").strip()[-200:]
+        detail = " ".join(detail.split())[:200]
+        error = f"opencode run did not finish: {detail}"
+    else:
+        error = None
     return {**empty, "duration_ms": duration_ms, "session_id": next((e["sessionID"] for e in events if e.get("sessionID")), None), "ok": ok, "input_tokens": totals["input"],
             "output_tokens": totals["output"], "cache_read_tokens": totals["read"],
             "cache_creation_tokens": totals["write"], "cost_usd": totals["cost"] if totals["cost"] > 0 else None,
-            "turns": len(finishes), "skills": skills,
-            "error": None if ok else f"opencode run did not finish: {detail}"}
+            "turns": len(finishes), "skills": skills, "cut_off": cut_off,
+            "error": error}
 
 
 def transcript_glob(session_id: str) -> str:

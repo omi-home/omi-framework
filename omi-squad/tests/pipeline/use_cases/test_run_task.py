@@ -1,4 +1,5 @@
 """run_task: the one free nudge for a missing report; its run-folder files (and review's) through `p.runs`."""
+import dataclasses
 import unittest
 from types import SimpleNamespace
 
@@ -68,6 +69,68 @@ class ReportNudge(PipelineBase):
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # the gate-fail round counts; the nudge does not
         self.assertEqual(len(self.fake.harness_argvs()), 3)
         self.assertIn("report nudge", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
+    CUT_OFF = "output limit: 32000 reasoning + 2 output tokens in one step"
+
+    def _cut_off_ports(self, outcomes):
+        """A PipelineBase run_task whose agents play back `outcomes`: first the dispatcher, then resumes."""
+
+        class Agents:
+            def __init__(self, real):
+                self.real = real
+                self.outcomes, self.dispatched, self.resumed = list(outcomes), 0, []
+
+            def __getattr__(self, name):
+                return getattr(self.real, name)
+
+            def dispatch(self, key, profile, model, effort):
+                self.dispatched += 1
+                return self.outcomes.pop(0)
+
+            def resume(self, key, message_file):
+                self.resumed.append(message_file)
+                return self.outcomes.pop(0)
+
+        ports = self.ports()
+        agents = Agents(ports.agents)
+        return dataclasses.replace(ports, agents=agents), agents
+
+    def test_cut_off_run_is_resumed_once(self):
+        from helpers import git
+        # Catches: an OpenCode step cut off by the output limit stopping at infra instead of one free resume
+        # in the same session with the smaller-steps prompt (OMI-304: one resume was enough).
+        ports, agents = self._cut_off_ports([Outcome("cut_off", self.CUT_OFF), Outcome("ok", "")])
+        seen = []
+
+        def resume(key, message_file):
+            seen.append((message_file, (self.fake.runs("OMI-2") / "cutoff-resume.md").read_text(encoding="utf-8")))
+            cwd = self.fake.host
+            (cwd / "a.go").write_text("package a // mine\n", encoding="utf-8")
+            git(cwd, "add", "-A")
+            git(cwd, "commit", "-q", "-m", "feat: OMI-2")
+            git(cwd, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
+                "HEAD:refs/heads/task/OMI-2")
+            (self.fake.runs("OMI-2") / "report.md").parent.mkdir(parents=True, exist_ok=True)
+            (self.fake.runs("OMI-2") / "report.md").write_text(
+                "Status: DONE\nRulings: none\n", encoding="utf-8")
+            return Outcome("ok", "")
+
+        agents.resume = resume
+        stop = run_task(ports, self.sq, "OMI-2")
+        self.assertEqual([m for m, _ in seen], ["/runs/OMI-2/cutoff-resume.md"])
+        self.assertIn("smaller steps", seen[0][1])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # the resume is not an attempt
+        self.assertTrue(stop is not None and stop.kind == "merged", stop)
+
+    def test_second_cut_off_stops_as_infra(self):
+        # Catches: a second output-limit cut-off resuming again instead of stopping as infra with the named
+        # error, or a first cut-off counted as an attempt.
+        ports, agents = self._cut_off_ports(
+            [Outcome("cut_off", self.CUT_OFF), Outcome("cut_off", self.CUT_OFF)])
+        stop = run_task(ports, self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-2", "infra", self.CUT_OFF))
+        self.assertEqual(agents.resumed, ["/runs/OMI-2/cutoff-resume.md"])   # exactly one resume
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
 
 
 ITEM = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high", "stage": "gate",

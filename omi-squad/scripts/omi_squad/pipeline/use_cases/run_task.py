@@ -21,9 +21,27 @@ def _outcome_stop(key: str, outcome: Outcome) -> Stop | None:
     return None if outcome.kind == "ok" else Stop(key, outcome.kind, outcome.detail)
 
 
+def _is_cut_off(stop: Stop | None) -> bool:
+    return stop is not None and (stop.kind == "cut_off"
+                                 or (stop.kind == "infra" and stop.detail.startswith("output limit:")))
+
+
 def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None) -> Stop | None:
     """One free resume asking the engineer to write its missing report. A second miss in the same round is
-    the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed."""
+    the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed.
+    A run cut off by the output limit is likewise resumed once in the same session with a smaller-steps
+    prompt; a second cut-off stops as `infra` with that error."""
+    if _is_cut_off(stop):
+        message = write(p, key, "cutoff-resume.md",
+                        "Your previous run was cut off by the output limit (one step spent its whole "
+                        "budget on reasoning). Continue the task from where you left off, in smaller "
+                        "steps, commit as you go, and keep reasoning short between steps.\n")
+        second = fix_round_use.fix_round(p, sq, key, message, count=False)
+        if second is None:
+            return None
+        if _is_cut_off(second):
+            return Stop(key, "infra", second.detail)
+        return _nudge_no_report(p, sq, key, second)
     if stop is None or stop.kind != "no_report":
         return stop
     message = write(p, key, "report-nudge.md",
