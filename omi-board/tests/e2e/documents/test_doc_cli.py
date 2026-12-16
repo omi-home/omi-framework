@@ -206,6 +206,12 @@ class DocCli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("docs/../x.md: a document path has no empty, '.' or '..' part", err)
 
+    def test_diff_dot_part_says_no_document(self):
+        # Catches: `doc diff ../x` printing norm's dot-part message (old _row did only rstrip("/")).
+        code, _, err = run_cli(self.root, "doc", "diff", "../x")
+        self.assertEqual(code, 1)
+        self.assertIn("no document ../x", err)
+
     def test_approve_unknown_plan_path_refused(self):
         # Catches: --repo swallowing a bad path, or a bogus plan slipping past the check.
         code, _, err = run_cli(self.root, "doc", "approve", "docs/plans/none.md", "--repo", "r")

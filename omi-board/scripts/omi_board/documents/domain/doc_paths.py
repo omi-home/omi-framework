@@ -23,13 +23,6 @@ def kind_of(rel: str) -> str:
     raise BoardError(f"{rel} is not a docs/specs/*.md, docs/plans/*.md or docs/design/<feature> path")
 
 
-def doc_rel(rel: str) -> str:
-    """`norm`, with a file inside a design folder cut to the folder (kept only for `sync`, which snapshots folders)."""
-    rel = norm(rel)
-    if rel.startswith("docs/design/"):
-        return "/".join(rel.split("/")[:3])
-    return rel
-
 
 def title_of(text: str, fallback: str) -> str:
     for line in text.splitlines():

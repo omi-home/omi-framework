@@ -1,6 +1,6 @@
 import hashlib
 
-from ..domain.doc_paths import doc_rel
+from ..domain.doc_paths import norm
 from ..ports import Ports
 
 
@@ -8,7 +8,7 @@ def sync(p: Ports, paths=None, actor="main") -> dict:
     """Snapshot the given paths (default: every spec, plan and design folder plus the known documents)."""
     # shortcut: actor is not recorded yet (no document history table); kept for the CLI's common signature.
     known = p.documents.known_paths()
-    rels = sorted({*p.files.scan(), *known}) if paths is None else list(dict.fromkeys(doc_rel(x) for x in paths))
+    rels = sorted({*p.files.scan(), *known}) if paths is None else list(dict.fromkeys(norm(x) for x in paths))
     result = {"added": [], "versioned": [], "missing": []}
     for rel in rels:
         snap = p.files.snapshot(rel)

@@ -1,4 +1,3 @@
-from ..domain.doc_paths import norm
 from omi_board.shared.adapters.sqlite.connection import NOW_SQL, transaction, update_row
 from omi_board.shared.domain.errors import BoardError
 
@@ -17,7 +16,7 @@ class SqliteDocuments:
 
     def find(self, ref: str):
         ref = str(ref)
-        path = norm(ref) if not ref.isdigit() else ref
+        path = ref.rstrip("/")
         return self.conn.execute("SELECT * FROM documents WHERE project_id=? AND (path=? OR (? AND id=?))",
                                  (PROJECT_ID, path, ref.isdigit(), int(ref) if ref.isdigit() else 0)).fetchone()
 

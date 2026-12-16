@@ -42,12 +42,12 @@ class Sync(unittest.TestCase):
         self.assertEqual((doc["approved_number"], doc["changed_since_approval"], doc["missing"]), (None, False, False))
         self.assertEqual(get_doc(self.p, str(doc["id"]))["path"], SPEC)
 
-    def test_syncing_a_file_inside_a_design_folder_only_creates_the_folder_document(self):
-        # Catches: sync of docs/design/users/index.html creating a second document for the file path.
+    def test_syncing_a_file_inside_a_design_folder_refused(self):
+        # Catches: sync cutting a 4-part design path to its folder (old sync used _norm, then _kind refused it).
         self.write("docs/design/users/index.html", "<p>hi</p>\n")
-        self.assertEqual(sync(self.p, ["docs/design/users/index.html"])["added"], ["docs/design/users"])
-        self.assertEqual([d["path"] for d in list_docs(self.p)], ["docs/design/users"])
-        self.assertFalse(list_docs(self.p)[0]["missing"])
+        with self.assertRaisesRegex(BoardError, "is not a docs"):
+            sync(self.p, ["docs/design/users/index.html"])
+        self.assertEqual(list_docs(self.p), [])
 
     def test_same_content_adds_no_version_and_edit_adds_v2(self):
         # Catches: storing an identical snapshot on every sync (board bloat).

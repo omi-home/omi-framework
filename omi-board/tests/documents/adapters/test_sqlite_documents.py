@@ -40,12 +40,10 @@ def test_sqlite_documents_round_trip(board):
         assert [r[0] for r in conn.execute("SELECT number FROM document_versions WHERE document_id=? ORDER BY number", (doc_id,))] == [1, 2]
         assert repo.version_content(doc_id, 9) is None
         assert repo.find("docs/specs/gone.md") is None
-        # Catches: the adapter swallowing norm's BoardError, so `doc show docs/../x.md` lost the dot-part message.
-        with pytest.raises(BoardError, match="no empty"):
-            repo.find("../x")
-        with pytest.raises(BoardError, match="no empty"):
-            repo.find("a//b")
-        with pytest.raises(BoardError, match="no empty"):
+        # Catches: find normalising, so `doc diff ../x` printed norm's dot-part message instead of "no document ../x".
+        assert repo.find("../x") is None
+        assert repo.find("a//b") is None
+        with pytest.raises(BoardError, match="no document ../x"):
             repo.require("../x")
 
 

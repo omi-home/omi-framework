@@ -3,14 +3,9 @@ from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
 
-def _ref(ref: str) -> str:
-    """The lookup key a use case passes to the repo: `norm` for a non-digit ref (let it raise), as-is for an id."""
-    return norm(ref) if not str(ref).isdigit() else str(ref)
-
-
 def get_doc(p: Ports, ref: str) -> dict:
     """One document by workspace-relative path or id, with the latest version's content."""
-    row = p.documents.require(_ref(ref))
+    row = p.documents.require(norm(ref) if not str(ref).isdigit() else str(ref))
     data = p.documents.full_dict(row)
     data["missing"] = not p.files.exists(data["path"], data["kind"])
     return data
@@ -28,7 +23,7 @@ def list_docs(p: Ports, kind=None, status=None) -> list[dict]:
 
 def version_content(p: Ports, ref: str, number: int) -> str:
     """The stored content of one version of a document."""
-    row = p.documents.require(_ref(ref))
+    row = p.documents.require(ref)
     found = p.documents.version_content(row["id"], number)
     if found is None:
         raise BoardError(f"{row['path']} has no version {number}")

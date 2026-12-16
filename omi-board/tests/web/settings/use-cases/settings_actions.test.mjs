@@ -92,6 +92,38 @@ test("deleteThing sends today's DELETE path", async () => {
   assert.equal(calls[0].opts.method, "DELETE");
 });
 
+test("wizardNext step 3 attaches the first show when the second write fails", async () => {
+  await primeCsrf("tok-wiz3");
+  const afterModels = { ...SHOW, accounts: [{ name: "w1", kind: "api", models: ["m1"], fast_model: null, enabled: false }] };
+  let n = 0;
+  stubFetch(() => {
+    n += 1;
+    if (n === 1) return okJson(afterModels);
+    return { ok: false, status: 400, json: async () => ({ error: "enable refused" }) };
+  });
+  const state = { step: 3, provider: "api:openai-chat", name: "w1", preset: "Custom", url: "", auth: "bearer",
+    models: [{ n: "m1", on: true }], fetchErr: "", created: "w1" };
+  const data = { accounts: [{ name: "w1", kind: "api", models: [], fast_model: null, enabled: false }], profiles: [], subscriptions: [] };
+  await assert.rejects(wizardNext(state, data, "sk-w"), (e) => {
+    assert.equal(e.message, "enable refused");
+    assert.deepEqual(e.show, afterModels);
+    return true;
+  });
+});
+
+test("wizardNext step 3 has no show when the first write fails", async () => {
+  await primeCsrf("tok-wiz3b");
+  stubFetch(() => ({ ok: false, status: 400, json: async () => ({ error: "models refused" }) }));
+  const state = { step: 3, provider: "api:openai-chat", name: "w1", preset: "Custom", url: "", auth: "bearer",
+    models: [{ n: "m1", on: true }], fetchErr: "", created: "w1" };
+  const data = { accounts: [{ name: "w1", kind: "api", models: [], fast_model: null, enabled: true }], profiles: [], subscriptions: [] };
+  await assert.rejects(wizardNext(state, data, "sk-w"), (e) => {
+    assert.equal(e.message, "models refused");
+    assert.equal(e.show, undefined);
+    return true;
+  });
+});
+
 test("wizardNext step 2 creates the account then fetches its models", async () => {
   await primeCsrf("tok-5");
   const created = { ...SHOW, accounts: [{ name: "w1", kind: "api", models: [], enabled: true }] };
