@@ -358,7 +358,37 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.board.show("OMI-3")["stage"], "done")
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
 
-    def test_fix_after_decision_does_not_count(self):
+    def test_gate_after_needs_decision_goes_on_to_review_and_merge(self):
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // decision\n"},
+                                                  status="NEEDS_DECISION", question="which table?")
+        stops = run(self.ports(), self.sq, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "needs_decision")])
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+
+    def test_gate_after_blocked_stop_goes_on_to_review_and_merge(self):
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // blocked\n"},
+                                                  status="NEEDS_DECISION", question="which table?")
+        run(self.ports(), self.sq, ["OMI-3"])
+        state = RunState(self.sq).load("OMI-3")
+        state["last_stop"] = "blocked"
+        RunState(self.sq).save("OMI-3", state)
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+
+    def test_gate_after_cancelled_stop_does_not_merge(self):
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // cancelled\n"},
+                                                  status="NEEDS_DECISION", question="which table?")
+        run(self.ports(), self.sq, ["OMI-3"])
+        self.board.move_stage("OMI-3", "ready")
+        self.board.call("move", "OMI-3", "--status", "cancelled", "--reason", "cancelled by test")
+        with mock.patch.object(task_commands, "gate", return_value=(True, "", [], None)):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, "OMI-3 gate ok"), err)
+        self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
+
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
         run(self.ports(), self.sq, ["OMI-2"])
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("use orders\n", encoding="utf-8")

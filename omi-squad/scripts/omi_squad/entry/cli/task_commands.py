@@ -72,7 +72,7 @@ def _cmd_fix(args, root):
 
 
 def _cmd_gate(args, root):
-    """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, go on like `run`."""
+    """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, or parked at needs_decision/blocked/scope, go on like `run`."""
     sq, board = settings_file.load(root), BoardClient(root)
     if any(r["key"] == args.key for r in board.queue("list")):
         raise SquadError(f"{args.key} is in the merge queue: run merge")
@@ -98,9 +98,14 @@ def _cmd_gate(args, root):
         restore()
         raise
     ok, text, outside, gate_stop = result
-    if ok and (stuck or last_stop in ("needs_decision", "blocked", "scope")):
-        board.move_status(args.key, "in_progress")
-        return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="review")
+    if ok and item["status"] in ("blocked", "in_progress", "in_review") and \
+            (stuck or last_stop in ("needs_decision", "blocked", "scope")):
+        try:
+            board.move_status(args.key, "in_progress")
+            return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="review")
+        except InfraError:
+            restore()
+            raise
     if not ok and item["status"] in ("in_progress", "in_review") and not outside \
             and (gate_stop is None or gate_stop.kind != "uncollected"):
         # A failed manual gate on started work is the engineer's to fix, like a gate fail in `run`:
