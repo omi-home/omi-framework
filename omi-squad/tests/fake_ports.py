@@ -86,6 +86,10 @@ class FakeBoard:
         self.calls.append(("lock", key))
         return []
 
+    def unlock(self, key):
+        self.calls.append(("unlock", key))
+        return []
+
     def move_stage(self, key, stage):
         self.calls.append(("move_stage", key, stage))
         return {}

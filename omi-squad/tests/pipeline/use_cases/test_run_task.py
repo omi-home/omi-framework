@@ -274,6 +274,33 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.assertTrue(any("outside Files, auto-added: test or doc" in (e.get("new") or "") for e in events),
                         events)
 
+    def test_auto_added_file_is_locked(self):
+        # Catches: a test file auto-added to the task staying unlocked, so a second task editing the same test
+        # runs in parallel on one file.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
+        # the lock was taken after the auto-add, so the merge's cleanup released it
+        events = self.board.call("history", "OMI-2")
+        self.assertTrue(any(e.get("field") == "lock" and "omi-board/tests/test_x.py" in (e.get("new") or "")
+                            for e in events), events)
+
+    def test_auto_added_file_held_by_other_item_stops_scope(self):
+        # Catches: an auto-added file held by another item crashing the pipeline or staying added unlocked;
+        # it must stop at scope naming the path.
+        self._list_plugin_file()
+        self.board.call("add", "task", "Other", "--repo", "sandbox/api")
+        other = self.board.call("list", "--kind", "task")[-1]["key"]
+        self.board.call("edit", other, "--file", "modify:omi-board/tests/test_x.py")
+        self.board.call("lock", other)
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/tests/test_x.py", stop.detail)
+
     def test_outside_code_file_still_stops_scope(self):
         # Catches: a code file outside Files being auto-added like a test/doc file.
         self._list_plugin_file()

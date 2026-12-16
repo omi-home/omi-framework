@@ -285,6 +285,18 @@ class InitFilesCheck(unittest.TestCase):
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("doc", "approve", "docs/plans/p.md")
 
+    def hub_commit(self, files, message="feat: on hub"):
+        scratch = Path(self._tmp.name) / f"scratch-{len(message)}-{len(files)}"
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(hub_path(self.sq, "sandbox/api")),
+                        str(scratch)], check=True)
+        git(scratch, "config", "user.name", "t"); git(scratch, "config", "user.email", "t@localhost")
+        for name, text in files.items():
+            target = scratch / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")
+        return git(scratch, "rev-parse", "HEAD")
+
     def test_init_refuses_missing_tests_in_files(self):
         with self.assertRaises(SquadError) as ctx:
             init(self._ports(), self.sq, "docs/plans/p.md")
@@ -354,6 +366,16 @@ class InitFilesCheck(unittest.TestCase):
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("doc", "approve", "docs/plans/p.md")
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2"])
+
+    def test_checks_run_after_sync(self):
+        # Catches: init checking a stale host (before sync) so a test the hub added that uses the modified
+        # module is invisible and the task starts editing a module the test breaks.
+        self.write_plan("- Unaffected: `omi-board/tests/test_x.py` (fixtures only)\n")
+        init(self._ports(), self.sq, "docs/plans/p.md")
+        self.hub_commit({"omi-board/tests/test_new.py": "from omi_board import items\n"})
+        with self.assertRaises(SquadError) as ctx:
+            init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertIn("omi-board/tests/test_new.py uses omi-board/scripts/omi_board/items.py", str(ctx.exception))
 
     def test_init_passes_when_marked_unaffected(self):
         self.write_plan("- Unaffected: `omi-board/tests/test_x.py` (fixtures only)\n")

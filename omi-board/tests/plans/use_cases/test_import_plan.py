@@ -86,7 +86,7 @@ def _plan_with_tasks(root, plan, numbers):
     plan.write_text("# Shop Implementation Plan\n\n**Goal:** Sell things online.\n\n" + "".join(sections[n] for n in numbers), encoding="utf-8")
 
 
-def test_new_task_of_started_plan_is_ready(board):
+def test_new_task_of_started_plan_is_not_ready(board):
     conn, root, plan = board
     _plan_with_tasks(root, plan, [1])
     first = _import(conn, root, plan)
@@ -95,8 +95,8 @@ def test_new_task_of_started_plan_is_ready(board):
     _plan_with_tasks(root, plan, [1, 2])
     out = _import(conn, root, plan)
     new_key = out["created"][0]
-    assert out["ready"] == [new_key]
-    assert _stage(board, new_key) == "ready"
+    assert out["ready"] == []
+    assert _stage(board, new_key) is None
     assert get_item(items_ports(conn), new_key)["status"] == "todo"
 
 
@@ -123,10 +123,10 @@ def test_reimport_never_changes_an_existing_stage(board):
     assert new_key not in out["updated"]
     assert _stage(board, first["feature"]) == "ready"
     assert _stage(board, first["created"][1]) == "done"
-    # Re-import again: the task just created (now ready) must stay ready, not re-listed.
+    # Re-import again: the task just created (no stage yet) must stay without a stage, not be listed ready.
     again = _import(conn, root, plan)
     assert again["ready"] == []
-    assert _stage(board, new_key) == "ready"
+    assert _stage(board, new_key) is None
 
 
 def test_reimport_keeps_scope_files_of_an_open_task(board):

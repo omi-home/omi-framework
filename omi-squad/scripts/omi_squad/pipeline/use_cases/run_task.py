@@ -14,7 +14,7 @@ from ..domain.findings import _numbered
 from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
-from ...shared.domain.errors import InfraError
+from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.squad import Squad
 
 
@@ -163,6 +163,11 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                 rest = [path for path in outside if path not in auto]
                 if auto:
                     p.board.files_add(key, auto, "outside Files, auto-added: test or doc")
+                    try:
+                        p.board.lock(key)
+                    except SquadError as exc:
+                        held = [path for path in auto if path in str(exc)]
+                        return done(_scope_stop(p, key, held or auto))
                 if rest:
                     return done(_scope_stop(p, key, rest))
                 continue

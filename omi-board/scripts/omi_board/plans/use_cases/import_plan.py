@@ -1,8 +1,8 @@
 """Import an implementation plan as one feature item plus one task item per `### Task <n>:` section. Idempotent: an
 item is identified by (plan path, task number), and a re-import changes only what the plan owns (title, body, risk,
 level, repo, parent, files, plan dependencies, plan links, the `ui` label, and the feature's kind), never status,
-stage or assignee of an existing item. A task created after another task of the same plan already has a stage comes
-in `ready` (the squad already started the plan); a plan imported fresh leaves its tasks without a stage, as before.
+stage or assignee of an existing item. New tasks come in without a stage, even when the plan already started: main
+runs `init` again, which checks them against develop and marks them ready.
 The optional header lines `**Type:**` (feature kind), `**Epic:**` (the feature's parent) and
 `**Milestone:**` (feature and tasks) are owned by the plan only when present: without them, parent and milestone
 stay as they are.
@@ -170,9 +170,6 @@ def import_plan(p: Ports, plan_path, *, repo: str | None, actor: str) -> dict:
     if plan["spec"]:
         m = _BACKTICK.search(plan["spec"])
         spec = m.group(1) if m else plan["spec"]
-    # Snapshot before creating anything: "started" means a task stored before this import already has a stage,
-    # so a fresh import (nothing stored) never marks its own tasks ready.
-    started = any(p.items.get_item(r["key"])["stage"] is not None for r in p.plans.plan_tasks(plan_rel))
     result, changed = {"feature": None, "created": [], "updated": [], "missing": [], "ready": [], "documents": None}, set()
 
     def record(key, created, did_change):
@@ -204,13 +201,6 @@ def import_plan(p: Ports, plan_path, *, repo: str | None, actor: str) -> dict:
             earlier["number"] for earlier in plan["tasks"]
             if earlier["number"] < task["number"] and paths & {path for _, path in earlier["files"]}}
     changed |= _sync_dependencies(p, plan_rel, task_keys, wanted, actor) - set(result["created"])
-
-    if started:
-        for key in result["created"]:
-            if key == feature:
-                continue
-            p.items.set_fields(key, actor, stage="ready")
-            result["ready"].append(key)
 
     result["updated"] = sorted(changed, key=lambda k: int(k.rsplit("-", 1)[1]))
     result["missing"] = sorted(r["plan_task_number"] for r in p.plans.plan_tasks(plan_rel)

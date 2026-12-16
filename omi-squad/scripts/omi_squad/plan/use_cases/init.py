@@ -24,10 +24,6 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
     check_repos(tasks, plan_rel)   # before any push
     pick_errors = _pick_errors(p, needed_picks(tasks))
     check_levels(p.board.profiles(), pick_errors, tasks)   # before any push
-    findings = {repo: p.board.files_check(plan_rel, repo)
-                for repo in dict.fromkeys(task["repo"] for task in tasks)}
-    check_tests(findings, plan_rel, tasks)   # before any push
-    p.repos.plan_check(plan_rel, tasks)   # before any push
     p.containers.ensure_daemon()
     names = p.repos.repos()
     synced, not_synced = {}, {}
@@ -46,6 +42,11 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
             else:
                 if sha != before:   # an unchanged host is not "synced" again
                     synced[repo] = sha
+    findings = {repo: p.board.files_check(plan_rel, repo)
+                for repo in dict.fromkeys(task["repo"] for task in tasks)}
+    check_tests(findings, plan_rel, tasks)   # after sync: the host is at develop, as the task will run
+    p.repos.plan_check(plan_rel, tasks)   # before any push
+    for repo in names:
         try:
             p.repos.push_base(repo)
         except SquadError:

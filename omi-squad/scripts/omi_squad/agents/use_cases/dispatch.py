@@ -1,6 +1,7 @@
 """Dispatch (the task's first run) and resume (a role's session with a message file)."""
 import json
 
+from ...shared.domain.errors import SquadError
 from ...shared.domain.squad import Squad
 from ..domain.report import Outcome
 from ..ports import Ports
@@ -35,9 +36,9 @@ def dispatch(p: Ports, sq: Squad, key: str, profile: str | None, model: str | No
                  if f.get("kind") in ("importer", "path")]
         if found:
             paths = ", ".join(f.get("path") or f.get("module") or "" for f in found)
-            return Outcome("needs_decision",
-                           f"files-check against develop found {len(found)} issue(s) naming {paths}: "
-                           + "; ".join(f.get("line") or str(f) for f in found))
+            raise SquadError(
+                f"files-check against develop found {len(found)} issue(s) naming {paths}: "
+                + "; ".join(f.get("line") or str(f) for f in found))
     p.board.lock(key)   # all files or none: a conflict raises before anything changes
     p.board.move_stage(key, "running")
     return agent_run(p, sq, key, kind="eng", role="engineer", profile=profile, model=model, effort=effort,
