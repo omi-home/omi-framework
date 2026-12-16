@@ -253,5 +253,64 @@ class ImporterAndPath(unittest.TestCase):
         self.assertEqual([(f["task"], f["path"]) for f in path], [(1, "omi_board.items")])
 
 
+class CallerOfChangedFunction(unittest.TestCase):
+    A = "pkg/a.py"
+
+    def _repo_with(self, tmp, extra):
+        repo = _repo(tmp)
+        for rel, text in extra.items():
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        return repo
+
+    def _plan(self, files):
+        return parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n" + files)
+
+    def test_caller_of_a_changed_function_is_named(self):
+        plan = self._plan(f"- Modify: `{self.A}` (change what `f(...)` returns)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {
+                self.A: "def f():\n    return 1\n",
+                "pkg/b.py": "from pkg.a import f\nf()\n",
+                "pkg/tests/test_u.py": "from pkg.a import f\nf()\n",
+            })
+            found = _check(plan, repo)
+        callers = [f for f in found if f.get("kind") == "caller"]
+        self.assertEqual([(f["task"], f["path"], f.get("name"), f.get("module")) for f in callers],
+                         [(1, "pkg/b.py", "f", self.A)])
+        self.assertEqual(callers[0]["line"],
+                         f"Task 1: pkg/b.py calls f from {self.A}: add it to Files or mark it Unaffected")
+
+    def test_caller_in_files_or_unaffected_gives_none(self):
+        repo_extra = {self.A: "def f():\n    return 1\n",
+                      "pkg/b.py": "from pkg.a import f\nf()\n"}
+        for files in (f"- Modify: `{self.A}` (change `f`)\n- Modify: `pkg/b.py`\n",
+                      f"- Modify: `{self.A}` (change `f`)\n- Unaffected: `pkg/b.py` (only reads it)\n"):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as tmp:
+                found = _check(self._plan(files), self._repo_with(tmp, repo_extra))
+            self.assertEqual([f for f in found if f.get("kind") == "caller"], [])
+
+    def test_backticked_word_not_defined_in_the_file_gives_none(self):
+        plan = self._plan(f"- Modify: `{self.A}` (change `nope`)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {
+                self.A: "def f():\n    return 1\n",
+                "pkg/b.py": "from pkg.a import nope\nnope()\n",
+            })
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "caller"], [])
+
+    def test_js_modify_is_skipped(self):
+        plan = self._plan("- Modify: `pkg/a.js` (change `f`)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {
+                "pkg/a.js": "export function f() {}\n",
+                "pkg/b.js": "import { f } from './a.js'\nf()\n",
+            })
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "caller"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

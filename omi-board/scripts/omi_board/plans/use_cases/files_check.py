@@ -1,5 +1,8 @@
 """Find tests that use a module a plan task modifies but that are neither in the task's Files nor marked Unaffected,
 and Run steps that run a whole test folder or test files serially."""
+import re
+
+from ..domain.callers import callers, definitions
 from ..domain.file_notes import deleted_modules, moved_names
 from ..domain.files_fix import add_tests
 from ..domain.importers import importers
@@ -37,6 +40,27 @@ def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
                 if test not in covered and uses(test, p.files.read(test), module):
                     finding = {"task": task_row["number"], "test": test, "module": module}
                     out.append({**finding, "line": line(finding)})
+            # Callers of a changed function named in the note: a JS module is skipped (Python ast only).
+            if module.endswith(".py") and not path_error(module) and p.files.is_file(module):
+                defined = definitions(p.files.read(module))
+                names = []
+                for raw in (task_row.get("body") or "").splitlines():
+                    if raw.strip().startswith("-") and "Modify:" in raw and f"`{module}`" in raw:
+                        for span in re.findall(r"`([^`]+)`", raw):
+                            word = span.strip().split("(")[0].strip()
+                            if re.fullmatch(r"[A-Za-z_]\w*", word or "") \
+                                    and word in defined and word not in names:
+                                names.append(word)
+                for name in names:
+                    if sources is None:
+                        sources = {rel: p.files.read(rel) for rel in p.files.sources()}
+                    for src in callers(module, sources, name):
+                        if src not in covered and not is_test(src):
+                            finding = {"task": task_row["number"], "kind": "caller", "path": src,
+                                       "module": module, "name": name}
+                            out.append({**finding,
+                                        "line": f"Task {task_row['number']}: {src} calls {name} from {module}:"
+                                                " add it to Files or mark it Unaffected"})
         deleted = deleted_modules(task_row)
         moved = [(module, name) for action, module in task_row["files"] if action == "modify"
                  and not path_error(module) for name in moved_names(task_row, module)]
