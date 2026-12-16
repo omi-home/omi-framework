@@ -151,6 +151,12 @@ class AgentRunFakes(unittest.TestCase):
             containers.seen.append(("stop", name, None))
             return orig_stop(name)
         containers.stop = stop
+        orig_ensure = containers.ensure
+
+        def ensure(*a, **kw):
+            containers.seen.append(("ensure", a, kw))
+            return orig_ensure(*a, **kw)
+        containers.ensure = ensure
         return fake_ports(board=FakeBoard(picks=picks), containers=containers, jobs=jobs,
                           harnesses=FakeHarnesses({"fake": _Adapter(results)}), files=self.files)
 
@@ -189,23 +195,43 @@ class AgentRunFakes(unittest.TestCase):
                             fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
         self.assertEqual(outcome.kind, "stalled")
         finish_at = next(i for i, c in enumerate(containers.seen) if c[0] == "job" and "finish" in c[2])
-        stopped = any(c[0] == "stop" and i < finish_at for i, c in enumerate(containers.seen)) or \
-            any(c[0] == "exec" and i < finish_at and c[2] and (c[2][0] == "pkill" or
-                (c[2][0] == "sh" and "pkill" in " ".join(c[2]))) for i, c in enumerate(containers.seen))
-        self.assertTrue(stopped, containers.seen)
+        # Catches: the re-ensure removed, so the stall push runs on a stopped container.
+        stopped_at = [i for i, c in enumerate(containers.seen) if c[0] == "stop"]
+        self.assertTrue(stopped_at, containers.seen)
+        ensured_at = [i for i, c in enumerate(containers.seen) if c[0] == "ensure"]
+        self.assertTrue(ensured_at, containers.seen)
+        self.assertLess(stopped_at[0], ensured_at[-1])
+        self.assertLess(ensured_at[-1], finish_at)
+
+    def test_timeout_reensure_failure_skips_push_and_names_it(self):
+        # Catches: a failed re-ensure swallowed, so push() runs on a stopped container and its docker
+        # exec error masks the real start failure in the stall detail.
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs)
+        orig_ensure = ports.containers.ensure
+        calls = []
+
+        def ensure(*a, **kw):
+            calls.append(a)
+            if len(calls) > 1:   # the re-ensure after the stall stop
+                raise InfraError("container failed to start")
+            return orig_ensure(*a, **kw)
+        ports.containers.ensure = ensure
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+        self.assertIn("push failed: container failed to start", outcome.detail)
+        self.assertFalse(jobs.job_calls)
 
     def test_timeout_with_invalid_report_still_stalled(self):
         # Catches: a hung run with an invalid report.md counting as finished (push happened, old stall text lost).
         jobs = FakeJobs()
         ports = self._timed_out_ports(jobs, writes_report=False, results=[])
-        ports.files.runs["OMI-2"]["report.md"] = "half-written, no status line\n"
-        # agent_run removes the report before starting; put the invalid one back only when fresh raises?
         orig = ports.containers.exec_
 
         def exec_(name, argv, **kw):
             if argv == ["fresh"]:
                 ports.files.runs["OMI-2"]["report.md"] = "half-written, no status line\n"
-                return orig(name, argv, **kw)
             return orig(name, argv, **kw)
         ports.containers.exec_ = exec_
         outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,

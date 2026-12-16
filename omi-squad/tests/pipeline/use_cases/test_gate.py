@@ -101,7 +101,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertIn("tests: FAIL -1 +1, asserts -3 +1, duplicates 0", runs.read("OMI-2", "summary.md"))
 
 
-class GateRefusesUnchangedSinceReview(unittest.TestCase):
+class GateIgnoresReviewedSha(unittest.TestCase):
     def _gate(self, reviewed_sha):
         # Catches: a branch the reviewer already sent back passing the gate unchanged (OMI-359).
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})

@@ -149,23 +149,16 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     push_error = None
                     # shortcut: a hung run keeps its commits, pushed exactly as a finished run's; when the agent
                     # wrote its report it finished and only the harness hung, so the run goes on as finished.
-                    # Stop the still-running agent first (pkill when present, else stop+re-ensure the container:
-                    # `pkill` is not in the slim image) so the push never commits files it is still writing.
+                    # Stop the still-running agent first (stop+re-ensure the container) so the push never commits
+                    # files it is still writing; the slot's tree lives on the work volume, kept across stop/start.
                     if finish:
-                        harness = argv[0] if argv else ""
-                        try:
-                            p.containers.exec_(name, ["sh", "-c", f"pkill -f {harness} || true"], check=False)
-                        except Exception:
-                            pass
-                        # pkill may be missing in the slim image; stopping the container also kills the agent.
                         p.containers.stop(name)
-                        # Re-ensure: the slot's working tree lives on the work volume, kept across stop/start.
                         try:
                             p.containers.ensure(key, display_name(answer["profile"], run_model, run_effort, answer["harness"]),
                                                 home=kind, work=kind == "eng", harness=answer["harness"], extra=extra)
-                        except Exception:
-                            pass
-                    if finish:
+                        except InfraError as exc:
+                            push_error = str(exc)
+                    if finish and push_error is None:
                         try:
                             push()
                         except InfraError as exc:
