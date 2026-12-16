@@ -55,6 +55,11 @@ class Skill(unittest.TestCase):
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         self.assertIn("only `nit`", body)
 
+    def test_new_tasks_of_a_started_plan_come_in_ready(self):
+        # Catches: import-plan creating a stageless task for a plan the squad already started.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("new tasks of a plan the squad already started come in ready", body)
+
     def test_outside_files_findings_are_not_attached(self):
         # Catches: a finding marked `outside Files:` attached by itself to a task that does not list that path.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
