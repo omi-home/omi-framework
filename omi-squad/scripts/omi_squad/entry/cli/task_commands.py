@@ -98,7 +98,8 @@ def _cmd_gate(args, root):
         restore()
         raise
     ok, text, outside, gate_stop = result
-    if ok and stuck:
+    if ok and (stuck or last_stop in ("needs_decision", "blocked", "scope")):
+        board.move_status(args.key, "in_progress")
         return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="review")
     if not ok and item["status"] in ("in_progress", "in_review") and not outside \
             and (gate_stop is None or gate_stop.kind != "uncollected"):

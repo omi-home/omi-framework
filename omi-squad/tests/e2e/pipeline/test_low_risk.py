@@ -348,6 +348,16 @@ class LowRisk(PipelineBase):
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
         self.assertEqual(self.fake.stop_alls, [1])          # idle: stopped (the waiting task keeps its group)
 
+    def test_gate_after_needs_decision_goes_on_to_review_and_merge(self):
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // decision\n"},
+                                                  status="NEEDS_DECISION", question="which table?")
+        stops = run(self.ports(), self.sq, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "needs_decision")])
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+
     def test_fix_after_decision_does_not_count(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")
         run(self.ports(), self.sq, ["OMI-2"])
