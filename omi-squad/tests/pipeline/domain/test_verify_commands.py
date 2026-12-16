@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.verify_commands import _verify_commands
+from omi_squad.pipeline.domain.verify_commands import _verify_commands, browser_command, touches_web
 from omi_squad.shared.domain.squad import Squad
 
 
@@ -26,6 +26,31 @@ class VerifyCommands(unittest.TestCase):
         selected, skipped = _verify_commands(sq, "sandbox/api", REPOS.get, ["a.go"])
         self.assertEqual(selected, [("sandbox/api", "test-a"), ("sandbox/api", "always")])
         self.assertEqual(skipped, ["test-web"])
+
+
+
+class BrowserCommands(unittest.TestCase):
+    def test_web_folder_triggers_browser(self):
+        self.assertTrue(touches_web(["omi-board/scripts/omi_board/web/main.js"]))
+        self.assertTrue(touches_web(["web/main.js"]))
+        self.assertTrue(touches_web(["web"]))
+        self.assertTrue(touches_web(["sandbox/web/x.js"]))
+
+    def test_other_paths_do_not_trigger_browser(self):
+        # Catches: a `web` substring in an unrelated folder/name pulling in the slow browser image.
+        self.assertFalse(touches_web(["a.go"]))
+        self.assertFalse(touches_web(["webapp/main.js"]))
+        self.assertFalse(touches_web(["my-web/main.js"]))
+        self.assertFalse(touches_web([]))
+
+    def test_browser_command_sets_env_and_log(self):
+        # Catches: a browser step passing because playwright is absent (env unset) or its output
+        # landing in the app's verify log where nobody looks.
+        cmd, log = browser_command("page_smoke.browser.mjs")
+        self.assertIn("OMI_GATE_BROWSER=1", cmd)
+        self.assertIn("page_smoke.browser.mjs", cmd)
+        self.assertIn("node --test", cmd)
+        self.assertEqual(log, "gate-browser.log")
 
 
 if __name__ == "__main__":

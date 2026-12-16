@@ -1,5 +1,19 @@
 """Which apps' verify commands a gate runs for a task's files (pure; `repo_of` maps an app path to its repo)."""
+from pathlib import PurePosixPath
+
 from ...shared.domain.squad import Squad, covers, verify_entries
+
+
+def touches_web(files) -> bool:
+    """True when any path sits under a `web/` folder (…/web/main.js, web/main.js, a bare web) — the signal
+    that the task touches web files and its gate wants the browser image."""
+    return any("web" in PurePosixPath(str(f)).parts for f in files)
+
+
+def browser_command(path: str) -> tuple[str, str]:
+    """(verify command, log name) for one `*.browser.mjs` file: the gate must never let it skip silently, so
+    `OMI_GATE_BROWSER=1` makes a missing playwright fail the step (OMI-361)."""
+    return (f"OMI_GATE_BROWSER=1 node --test {path}", "gate-browser.log")
 
 
 def _verify_commands(sq: Squad, repo: str, repo_of, files: list[str] | None = None) \

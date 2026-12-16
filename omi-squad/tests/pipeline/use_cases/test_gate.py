@@ -4,7 +4,7 @@ import unittest
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 
-from fake_ports import FakeBoard, FakeFiles, FakeJobs, FakeState, pipeline_fake_ports
+from fake_ports import FakeBoard, FakeContainers, FakeFiles, FakeJobs, FakeState, pipeline_fake_ports
 from fake_squad import PipelineBase
 from omi_squad.agents.use_cases.dispatch import dispatch
 from omi_squad.entry import wiring
@@ -205,6 +205,66 @@ class GateSummaryInMemory(unittest.TestCase):
         ok, _, outside, _ = gate(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents), sq, "OMI-2")
         self.assertEqual((ok, outside), (False, ["b.go"]))
         self.assertEqual(runs.read("OMI-2", "summary.md"), "# OMI-2 summary\n\n## Gate\n\nscope: FAIL b.go\n")
+
+
+class GateBrowser(unittest.TestCase):
+    def _gate(self, files, browser_files=()):
+        # Catches: a web task gated in the base image, where the board-page smoke test cannot load
+        # the page, and the smoke test passing by skipping instead of running (OMI-361).
+        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "omi-framework", "body": "build it",
+                                "files": [{"path": p} for p in files]})
+        counts = {"ok": True, "removed": 0, "added": 0, "files": [], "added_test_files": [],
+                  "browser_files": list(browser_files)}
+        jobs = FakeJobs(job_results=[{"ok": True}, counts,
+                                     {"ok": True, "exit": 0, "tail": ""},
+                                     {"ok": True, "exit": 0, "tail": ""},
+                                     {"ok": True, "exit": 0, "tail": ""}])
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        containers = FakeContainers()
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop",
+                             apps=[{"path": "omi-framework/omi-board", "verify": ["echo test-board"]}])
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, containers=containers, jobs=jobs,
+                                                        runs=runs, agents=agents),
+                                    repos=SimpleNamespace(repo_of=lambda path: "omi-framework"))
+        ok, text, _, _ = gate(ports, sq, "OMI-2")
+        return ok, text, jobs, containers, runs
+
+    def test_web_file_gets_browser_image_and_step(self):
+        ok, text, jobs, containers, runs = self._gate(
+            ["omi-board/scripts/omi_board/web/main.js"],
+            browser_files=["tests/e2e/web/page_smoke.browser.mjs"])
+        self.assertTrue(ok, text)
+        self.assertEqual(len(containers.ensured), 1)
+        self.assertEqual(containers.ensured[0][5], ("browser",))   # extra=
+        cmds = [" ".join(call[2]) for call in jobs.job_calls if "verify" in call[2]]
+        self.assertTrue(any("page_smoke.browser.mjs" in c and "OMI_GATE_BROWSER=1" in c for c in cmds), cmds)
+        self.assertTrue(any("gate-browser.log" in " ".join(call[2]) for call in jobs.job_calls), cmds)
+        self.assertIn("gate-browser.log", "\n".join(cmds))
+
+    def test_web_task_without_browser_files_still_gets_browser_image(self):
+        # Catches: the image gated on the presence of a browser file, so a task adding web code
+        # before its smoke test exists is gated in the base image anyway.
+        ok, text, jobs, containers, _ = self._gate(["omi-board/scripts/omi_board/web/main.js"])
+        self.assertTrue(ok, text)
+        self.assertEqual(containers.ensured[0][5], ("browser",))
+
+    def test_non_web_task_has_no_browser_extra_or_step(self):
+        ok, text, jobs, containers, _ = self._gate(
+            ["omi-board/scripts/omi_board/items/a.py"],
+            browser_files=["tests/e2e/web/page_smoke.browser.mjs"])
+        self.assertTrue(ok, text)
+        self.assertEqual(containers.ensured[0][5], ())
+        cmds = [" ".join(call[2]) for call in jobs.job_calls]
+        self.assertFalse(any("browser.mjs" in c or "OMI_GATE_BROWSER" in c for c in cmds), cmds)
+
+    def test_web_file_still_runs_app_verify_and_omi_check(self):
+        ok, text, jobs, _, _ = self._gate(["omi-board/scripts/omi_board/web/main.js"],
+                                          browser_files=["tests/e2e/web/page_smoke.browser.mjs"])
+        self.assertTrue(ok, text)
+        cmds = [" ".join(call[2]) for call in jobs.job_calls if "verify" in call[2]]
+        self.assertTrue(any("echo test-board" in c for c in cmds), cmds)
+        self.assertTrue(any("omi-check" in c for c in cmds), cmds)
 
 
 if __name__ == "__main__":

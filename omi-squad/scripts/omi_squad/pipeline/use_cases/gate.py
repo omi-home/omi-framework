@@ -3,7 +3,7 @@ from ..domain.findings import _slug
 from ..domain.collected import uncollected
 from ..domain.dropped_tests import allows_drop, refusal
 from ..domain.stops import Stop, uncollected_stop
-from ..domain.verify_commands import _verify_commands
+from ..domain.verify_commands import _verify_commands, browser_command, touches_web
 from ..ports import Ports
 from ...shared.domain import naming
 from ...shared.domain.squad import Squad
@@ -19,7 +19,10 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
     slot = p.agents.claim("gate", key)
     results = []
     try:
-        name = p.containers.ensure(key, "gate", home=None, work=False)
+        files = [f["path"] for f in item["files"]]
+        # A task touching web files gates in the browser image, so its page smoke test can load (OMI-361).
+        extra = ("browser",) if touches_web(files) else ()
+        name = p.containers.ensure(key, "gate", home=None, work=False, extra=extra)
         prepared = p.jobs.prepare_slot(name, repo, key)
         scope = p.jobs.job(name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch, "--files", *[f["path"] for f in item["files"]])
@@ -51,9 +54,13 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                     + "\n\nAdd them to a verify command in .omi/omi-setting.json (main does that) and commit.")
             results.append("uncollected: FAIL " + ", ".join(uncollected_paths))
             return False, text, [], uncollected_stop(key, uncollected_paths)
-        selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, [f["path"] for f in item["files"]])
+        selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, files)
         results.extend(f"skipped: {cmd}" for cmd in skipped)
         checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]
+        if extra:
+            for browser_file in counts.get("browser_files") or []:
+                cmd, log = browser_command(browser_file)
+                checks.append((log, f"/ws/{repo}", cmd))
         checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/skills/scripts/omi-check.py --root /ws"))
         for log, cwd, cmd in checks:
             done = p.jobs.job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
