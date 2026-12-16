@@ -34,8 +34,10 @@ def _cmd_collect(args, root):
 
 def _cmd_run(args, root):
     sq, board = settings_file.load(root), BoardClient(root)
+    if args.plan and not args.wave:
+        raise SquadError("--plan needs --wave")
     if args.wave:
-        keys = [t["key"] for t in plan_next_tasks(wiring.plan_ports(sq, board), sq)][:sq.max_parallel]
+        keys = [t["key"] for t in plan_next_tasks(wiring.plan_ports(sq, board), sq, args.plan)][:sq.max_parallel]
     elif args.keys:
         keys = args.keys
     else:

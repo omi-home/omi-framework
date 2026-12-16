@@ -57,6 +57,12 @@ class Skill(unittest.TestCase):
         self.assertIn("timeout", engineer)
         self.assertIn("background", engineer)
 
+    def test_skill_documents_run_wave_plan(self):
+        # Catches: main starting a plan with hand-listed keys (picking up another plan's ready
+        # task) instead of `run --wave --plan docs/plans/<plan>.md`.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("run --wave --plan docs/plans/<plan>.md", body)
+
     def test_skill_documents_nit_only_review_merges(self):
         # Catches: main not told that only bug/risk/q stop at findings, and nit-only reviews merge
         # with their lines recorded as board findings F-n.

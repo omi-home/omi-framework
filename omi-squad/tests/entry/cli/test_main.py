@@ -25,6 +25,14 @@ class Main(unittest.TestCase):
         names = {name for action in parser._subparsers._group_actions for name in action.choices}
         self.assertEqual(names, COMMANDS)
 
+    def test_run_plan_needs_wave(self):
+        # Catches: `run --plan <p> OMI-2` silently running those keys (the plan ignored), or a
+        # wave quietly following another plan; --plan is wave-only and says so.
+        root = make_root(self.tmp / "ws")
+        code, _, err = run_cli(root, "run", "--plan", "docs/plans/p.md", "OMI-2")
+        self.assertEqual(code, 1)
+        self.assertIn("--plan needs --wave", err)
+
     def test_git_root_refused(self):
         repo = make_repo(self.tmp / "repo")
         with self.assertRaises(ConfigError) as ctx:

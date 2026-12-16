@@ -4,6 +4,7 @@ from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 from ..domain.checks import check_levels, check_repos, check_tests, needed_picks
 from ..ports import Ports
+from .sync import sync
 
 
 def _pick_errors(p: Ports, needed: dict) -> dict:
@@ -29,7 +30,18 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
     p.repos.plan_check(plan_rel, tasks)   # before any push
     p.containers.ensure_daemon()
     names = p.repos.repos()
+    synced, not_synced = {}, {}
     for repo in names:
+        # A hub develop ahead of a clean host is simply synced; an uncommitted host cannot be,
+        # and init goes on as before (push_base still refuses a diverged host).
+        if hub_path(sq, repo).exists():
+            try:
+                synced[repo] = sync(p, sq, repo)
+            except SquadError as exc:
+                if "uncommitted changes" in str(exc):
+                    not_synced[repo] = str(exc)
+                else:
+                    raise
         p.repos.push_base(repo)
     ready = []
     if tasks and tasks[0]["parent"]:
@@ -42,4 +54,4 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
         if task["stage"] is None and task["status"] == "todo":
             p.board.move_stage(task["key"], "ready")
             ready.append(task["key"])
-    return {"repos": names, "ready": ready}
+    return {"repos": names, "ready": ready, "synced": synced, "not_synced": not_synced}

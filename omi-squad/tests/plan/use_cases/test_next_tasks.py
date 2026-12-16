@@ -69,6 +69,25 @@ class Next(unittest.TestCase):
             self.board.move_stage(key, "ready")
         self.assertEqual([t["key"] for t in self._next()], ["OMI-2"])
 
+    def test_next_tasks_of_one_plan(self):
+        # Catches: `next --plan A` (and `run --wave --plan A`) handing out plan B's ready task,
+        # so a wave picks up work from another plan. Need a helper that reaches next_tasks(p, sq, plan).
+        init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")
+        # A second plan with its own ready task, on a file nothing else touches.
+        (self.root / "docs" / "plans" / "q.md").write_text(
+            "# Q\n\n### Task 1: Other\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Modify: `other.go`\n",
+            encoding="utf-8")
+        self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")
+        self.board.call("doc", "approve", "docs/plans/q.md")
+        other = self.board.call("list", "--kind", "task")
+        other_key = [t["key"] for t in other if t["title"] == "Other"][0]
+        self.board.move_stage(other_key, "ready")
+        keys = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")]
+        self.assertEqual(keys, ["OMI-2"])   # OMI-3 depends on OMI-2 (shared.go); only plan A's are offered
+        keys_q = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/q.md")]
+        self.assertEqual(keys_q, [other_key])
+        self.assertEqual([t["key"] for t in self._next()], ["OMI-2", other_key])   # no plan: everything ready
+
     def test_next_skips_tasks_already_done(self):
         # Catches: a task closed by hand (`move --status done`) left at stage ready still handed out by `next`.
         init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")

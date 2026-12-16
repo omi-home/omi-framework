@@ -21,12 +21,15 @@ def _cmd_init(args, root):
     board = BoardClient(root)
     sq = settings_file.load(root)
     data = plan_init(wiring.plan_ports(sq, board), sq, Path(args.plan).as_posix())
-    return data, f"repos {', '.join(data['repos'])}; ready {', '.join(data['ready']) or '-'}"
+    lines = [f"repos {', '.join(data['repos'])}; ready {', '.join(data['ready']) or '-'}"]
+    lines += [f"synced {repo}" for repo in data.get("synced", {})]
+    lines += [f"not synced {repo}: {reason}" for repo, reason in data.get("not_synced", {}).items()]
+    return data, "\n".join(lines)
 
 
 def _cmd_next(args, root):
     sq = settings_file.load(root)
-    data = plan_next_tasks(wiring.plan_ports(sq, BoardClient(root)), sq)
+    data = plan_next_tasks(wiring.plan_ports(sq, BoardClient(root)), sq, args.plan)
     return data, "\n".join(f"{t['key']}  {t['level']}  {t['title']}" for t in data) or "(nothing ready)"
 
 
