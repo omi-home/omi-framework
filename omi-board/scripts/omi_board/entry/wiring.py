@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from pathlib import Path
 
@@ -206,6 +207,7 @@ def quota_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None)
     quota = SqliteQuota(conn)
     return QuotaPorts(quota=quota, accounts=_Accounts(conn), readers=Readers(quota, opener))
 
+
 class _ProfileAccounts:
     """The accounts the profile checks and a pick read, through the accounts use cases/repo."""
 
@@ -221,7 +223,7 @@ class _ProfileAccounts:
     def subscription_accounts(self):
         return accounts_ports(self.conn).accounts.subscription_accounts()
 
-    def usable_accounts(self):
+    def subscription_providers(self):
         return list(PROVIDERS)
 
 
@@ -256,9 +258,17 @@ class _SettingsAccounts:
         self.conn = conn
 
     def add_default_account(self, actor, models):
-        import os
         return add_account_case(accounts_ports(self.conn), "default", "subscription", actor,
                                 secret=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), models=models)
+
+    def has_accounts(self):
+        return accounts_ports(self.conn).accounts.has_accounts()
+
+    def accounts_in_show(self, now):
+        conn = self.conn
+        accounts = accounts_ports(conn).accounts
+        return [{**accounts.account_dict(r), "usage": quota_current_case(quota_ports(conn), r["name"], now)}
+                for r in accounts.all_accounts()]
 
 
 class _SettingsProfiles:
@@ -276,12 +286,6 @@ class _SettingsProfiles:
 
     def edit_profile(self, name, actor, **fields):
         return edit_profile_case(profiles_ports(self.conn), name, actor, **fields)
-
-    def accounts_in_show(self, now):
-        conn = self.conn
-        accounts = accounts_ports(conn).accounts
-        return [{**accounts.account_dict(r), "usage": quota_current_case(quota_ports(conn), r["name"], now)}
-                for r in accounts.all_accounts()]
 
 
 def settings_ports(conn: sqlite3.Connection, root: Path | None = None) -> SettingsPorts:

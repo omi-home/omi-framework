@@ -1,7 +1,7 @@
 """omi_board.profiles.domain.picking: resting, below-threshold and the pick order."""
 import unittest
 
-from omi_board.profiles.domain.picking import above, answer, below, order, resting
+from omi_board.profiles.domain.picking import answer, below, order, resting
 
 NOW = "2026-12-07T10:00:00.000Z"
 
@@ -36,11 +36,6 @@ class Picking(unittest.TestCase):
         self.assertTrue(is_below(account("C")))                    # unknown usage counts as below
         self.assertTrue(is_below(account("A", kind="api")))        # api accounts count as below
         self.assertTrue(below(100, {"A": 1.0})(account("A")))      # threshold 100: everything is below
-
-    def test_above_is_the_opposite_of_below(self):
-        is_above = above(below(90, {"A": 0.5, "B": 0.95}))
-        self.assertFalse(is_above(account("A")))
-        self.assertTrue(is_above(account("B")))
 
     def test_least_used_order(self):
         # Catches: the 40% account picked over the 10% one under least_used.

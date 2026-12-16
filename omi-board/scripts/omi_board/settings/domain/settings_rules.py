@@ -1,8 +1,6 @@
 """The squad settings: their words, defaults and ranges."""
 from ...shared.domain.errors import BoardError
 
-KEEPS = ("runner", "base_branch", "max_parallel", "max_attempts", "quota_threshold", "account_pick", "gate_slots",
-         "quota_refresh_minutes")
 DEFAULTS = {"runner": "docker", "base_branch": "develop", "max_parallel": 2, "max_attempts": 2, "quota_threshold": 90,
             "account_pick": "priority", "gate_slots": 2, "quota_refresh_minutes": 10}
 PICK_MODES = ("priority", "least_used", "round_robin")

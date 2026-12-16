@@ -19,10 +19,6 @@ def below(threshold, usage):
                       or usage[a["name"]] < threshold / 100)
 
 
-def above(is_below):
-    return lambda a: not is_below(a)
-
-
 def order(candidates: list, mode: str, threshold_usage, threshold: int, running: dict, last_run: dict) -> list:
     """Candidates (profile, account) in today's order → pick order: below quota_threshold first, then (every mode
     except priority) subscriptions before API accounts, then the account_pick mode key (least_used: running runs,

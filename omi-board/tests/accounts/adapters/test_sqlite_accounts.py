@@ -83,3 +83,12 @@ def test_pinned_by_and_log_change(repo):
     events = [tuple(e) for e in conn.execute(
         "SELECT entity, name, field, old_value, new_value FROM settings_events")]
     assert events == [("account", "ds", "secret", "changed", "changed")]
+
+
+def test_subscription_accounts_are_the_enabled_subscriptions_by_priority(repo):
+    # Catches: subscription_accounts gaining a secret filter (it must return them all; pick filters secrets).
+    conn, r = repo
+    assert [a["name"] for a in r.subscription_accounts()] == ["A", "B"]   # B has no secret, still listed
+    with transaction(conn):
+        r.insert_account("off", "subscription", None, None, None, b"sealed", None, 3, {}, 0)
+    assert [a["name"] for a in r.subscription_accounts()] == ["A", "B"]   # the off one is not enabled

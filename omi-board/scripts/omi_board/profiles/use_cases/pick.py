@@ -8,12 +8,13 @@ from ...shared.domain.stamps import utc_stamp
 
 
 def _ready_subscriptions(p: Ports, now: str) -> list:
-    return [a for a in p.accounts.subscription_accounts() if not resting(a, now)]
+    return [a for a in p.accounts.subscription_accounts()
+            if a["secret"] is not None and not resting(a, now)]
 
 
-def _ordered(p: Ports, candidates: list, threshold_usage, now: str) -> list:
-    mode = p.settings.settings_values()["account_pick"]
-    threshold = p.settings.settings_values()["quota_threshold"]
+def _ordered(p: Ports, candidates: list, threshold_usage) -> list:
+    values = p.settings.settings_values()
+    mode, threshold = values["account_pick"], values["quota_threshold"]
     running = p.runs.running_counts() if mode == "least_used" else {}
     last = p.runs.last_run_by_account() if mode != "priority" else {}
     return order(candidates, mode, threshold_usage, threshold, running, last)
@@ -45,7 +46,7 @@ def pick(p: Ports, profile: str, now: str, threshold_usage: dict[str, float] | N
         if not ready:
             earliest = min(a["resting_until"] for a in candidates)
             raise BoardError(f"quota: every subscription resting until {earliest}")
-        account = _ordered(p, [(found, a) for a in ready], threshold_usage, now)[0][1]
+        account = _ordered(p, [(found, a) for a in ready], threshold_usage)[0][1]
     return answer(found, account)
 
 
@@ -75,6 +76,6 @@ def pick_for(p: Ports, role: str, level: str, now: str, threshold_usage: dict[st
             runnable.append((profile, accounts))
         else:
             why.append(f"; {profile['name']}: {reason}")
-    if candidates := _ordered(p, [(profile, a) for profile, accounts in runnable for a in accounts], threshold_usage, now):
+    if candidates := _ordered(p, [(profile, a) for profile, accounts in runnable for a in accounts], threshold_usage):
         return answer(*candidates[0])
     raise BoardError(f"quota: no {role} profile of level {level} can run" + "".join(why))

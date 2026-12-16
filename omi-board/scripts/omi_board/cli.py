@@ -636,8 +636,15 @@ def _cmd_sc_pick(args, conn, root):
 def _cmd_sc_import_setting(args, conn, root):
     """One-time move of omi-setting.json `squad` onto the board. The file is rewritten last, inside the board
     transaction, so a failed write rolls the board back too."""
-    result = import_setting_case(wiring.settings_ports(conn, root), args.actor)
-    return result["data"], result["text"]
+    data = import_setting_case(wiring.settings_ports(conn, root), args.actor)
+    if not data["imported"]:
+        return data, "no .omi/omi-setting.json: nothing to import" if not (root / ".omi/omi-setting.json").is_file() \
+            else "no squad section in .omi/omi-setting.json: nothing to import"
+    text = (f"imported squad settings and profiles {', '.join(data['profiles'])}; account default "
+            f"({'with' if data['has_secret'] else 'without'} a secret); backup omi-setting.json.bak")
+    if not data["enabled"]:
+        text += "\n" + _OFF_HINT.format(name=data["account"])
+    return data, text
 
 
 # ---- parser -----------------------------------------------------------------------------------------------

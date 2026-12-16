@@ -1,12 +1,13 @@
-"""A profile's own fields: role, level, effort, harness, model, and the pin rule for a harness with no subscription.
+"""A profile's own fields and its pin/model against the accounts (pure: rows, models and subscriptions are data).
 
-The pin/model checks against the accounts live in the use cases (`check_profile`), which read the accounts through
-their port; a profile used here is a dict with the stored profile keys.
+The use cases read the accounts through their port and pass the rows here; a profile used here is a dict with the
+stored profile keys.
 """
+from ...accounts.domain.account_rules import usable_by
 from ...items.domain.catalog import LEVELS
 from ...shared.domain.errors import BoardError
 from ...shared.domain.harnesses import HARNESSES
-from .defaults import EFFORTS, ROLES
+from .defaults import EFFORTS, REQUIRED_ROLES, ROLES
 
 
 def profile_order(p) -> tuple:
@@ -14,7 +15,7 @@ def profile_order(p) -> tuple:
     return -LEVELS.index(p["level"]), ROLES.index(p["role"]), p["position"]
 
 
-def check_profile_shape(p: dict, subscriptions=()) -> None:
+def check_profile_shape(p: dict, subscription_providers=()) -> None:
     """A profile's own fields: role, level, effort, harness, model, and the pin rule for a harness with no subscription."""
     name = p["name"]
     if p["role"] not in ROLES:
@@ -27,5 +28,32 @@ def check_profile_shape(p: dict, subscriptions=()) -> None:
         raise BoardError(f"profile {name}: unknown harness '{p['harness']}': use {', '.join(HARNESSES)}")
     if not (p["model"] or "").strip():
         raise BoardError(f"profile {name}: model cannot be empty")
-    if p["account"] is None and not any(a in subscriptions for a in HARNESSES[p["harness"]].ACCOUNTS):
+    if p["account"] is None and not any(a in subscription_providers for a in HARNESSES[p["harness"]].ACCOUNTS):
         raise BoardError(f"profile {name}: harness {p['harness']} runs no subscription: it must pin an account")
+
+
+def check_profile_pins(profile: dict, account, models: list[str]) -> None:
+    """The pin rule for a pinned profile: the harness must be able to use the account, and its model must be on it."""
+    name = profile["name"]
+    if not usable_by(account, profile["harness"]):
+        what = "a subscription" if account["kind"] == "subscription" else f"protocol {account['protocol']}"
+        raise BoardError(f"profile {name}: harness {profile['harness']} cannot use account '{account['name']}'"
+                         f" ({what})")
+    if profile["model"] not in models:
+        raise BoardError(f"profile {name}: model '{profile['model']}' is not in account '{account['name']}' models")
+
+
+def check_unpinned_model(profile: dict, subscriptions) -> None:
+    """An unpinned profile's model must be on every enabled subscription (`subscriptions`: (row, models) pairs)."""
+    name = profile["name"]
+    for account, models in subscriptions:
+        if profile["model"] not in models:
+            raise BoardError(f"profile {name}: model '{profile['model']}' is not in subscription '{account['name']}'"
+                             " models (an unpinned profile's model must be on every enabled subscription)")
+
+
+def check_required_roles(profiles: list[dict]) -> None:
+    """omi-squad needs at least one profile of each required role."""
+    for role in REQUIRED_ROLES:
+        if not any(profile["role"] == role for profile in profiles):
+            raise BoardError(f"omi-squad needs at least one {role} profile")

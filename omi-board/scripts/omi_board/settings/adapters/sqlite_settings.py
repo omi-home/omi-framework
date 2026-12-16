@@ -1,8 +1,7 @@
 """Settings in board.db (squad_settings) and their history rows."""
 from ..domain.settings_rules import DEFAULTS, INT_SETTINGS
-from ...shared.adapters.sqlite.connection import transaction, update_row
+from ...shared.adapters.sqlite.connection import transaction
 from ...shared.adapters.sqlite.settings_history import _HISTORY, log_change
-from ...shared.domain.errors import BoardError
 
 
 class SqliteSettings:
@@ -28,9 +27,3 @@ class SqliteSettings:
         return [{"at": r["created_at"], "actor": r["actor"], "entity": r["entity"], "name": r["name"],
                  "field": r["field"], "old": r["old_value"], "new": r["new_value"]}
                 for r in self.conn.execute("SELECT * FROM settings_events ORDER BY id DESC LIMIT ?", (_HISTORY,))]
-
-    def log_change(self, actor, entity, name, field, old, new, always=False) -> None:
-        log_change(self.conn, actor, entity, name, field, old, new, always=always)
-
-    def update_row(self, table, row_id, **fields) -> None:
-        update_row(self.conn, table, row_id, **fields)

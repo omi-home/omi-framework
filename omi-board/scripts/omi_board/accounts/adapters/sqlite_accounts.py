@@ -45,8 +45,12 @@ class SqliteAccounts:
                 "provider": provider, "read_cost": self.read_cost(provider)}
 
     def subscription_accounts(self) -> list:
+        """Every enabled subscription by priority (secret or not: the checks and pick filter it themselves)."""
         return self.conn.execute(
-            "SELECT * FROM accounts WHERE kind='subscription' AND enabled=1 AND secret IS NOT NULL ORDER BY priority").fetchall()
+            "SELECT * FROM accounts WHERE kind='subscription' AND enabled=1 ORDER BY priority").fetchall()
+
+    def has_accounts(self) -> bool:
+        return self.conn.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is not None
 
     def subscription_names(self) -> list[str]:
         return [r[0] for r in self.conn.execute(

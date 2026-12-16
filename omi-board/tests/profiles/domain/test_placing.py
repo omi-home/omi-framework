@@ -8,17 +8,21 @@ def row(name, kind=None, price=None):
     return {"name": name, "kind": kind, "price": price}
 
 
+def pinned(kind, price_in=None, price_out=None):
+    return {"kind": kind, "price_input": price_in, "price_output": price_out}
+
+
 class Placing(unittest.TestCase):
     def test_default_position_subscription_after_subscriptions(self):
         group = [row("a"), row("b", "api", 3.0)]
-        self.assertEqual(default_position(group, None, None), 2)
-        self.assertEqual(default_position(group, "subscription", None), 2)
+        self.assertEqual(default_position(group, None), 2)
+        self.assertEqual(default_position(group, pinned("subscription")), 2)
 
     def test_default_position_api_by_price(self):
         group = [row("s"), row("dear", "api", 3.0), row("cheap", "api", 1.37)]
-        self.assertEqual(default_position(group, "api", 1.37), 2)     # equal price: the newer goes second -> after cheap? group[1] dear=3 > 1.37 at i=1 -> 2
-        self.assertEqual(default_position(group, "api", 9.0), 4)
-        self.assertEqual(default_position(group, "api", None), 4)
+        self.assertEqual(default_position(group, pinned("api", 1.0, 0.37)), 2)
+        self.assertEqual(default_position(group, pinned("api", 5.0, 4.0)), 4)
+        self.assertEqual(default_position(group, pinned("api")), 4)
 
     def test_place_clamps_and_shifts(self):
         names, position = place(["a", "b", "c"], "c", 1)

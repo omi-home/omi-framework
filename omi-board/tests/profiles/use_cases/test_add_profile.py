@@ -7,6 +7,7 @@ from omi_board.accounts.use_cases.add_account import add_account
 from omi_board.entry.wiring import accounts_ports, profiles_ports
 from omi_board.profiles.domain.defaults import DEFAULT_PROFILES
 from omi_board.profiles.use_cases.add_profile import add_profile
+from omi_board.profiles.use_cases.check_profile import check_profiles
 from omi_board.profiles.use_cases.edit_profile import edit_profile
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -147,7 +148,6 @@ def test_quality_control_role(board):
         from omi_board.profiles.use_cases.remove_profile import remove_profile
         remove_profile(p, "qc2", "t")
         conn.execute("DELETE FROM profiles WHERE role='quality-control-engineer'")
-        from omi_board.profiles.use_cases.check_profile import check_profiles
         check_profiles(p)
         add_profile(p, "quality-control-engineer", "quality-control-engineer", "opus", "high", "t", level="high")
         add_account(accounts_ports(conn), "s", "subscription", "t", secret="tok-s-0000", models=["opus"])
