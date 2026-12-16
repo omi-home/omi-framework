@@ -38,6 +38,7 @@ from ..quota.adapters.sqlite_quota import SqliteQuota
 from ..quota.ports import Ports as QuotaPorts
 from ..quota.use_cases.current import current as quota_current_case
 from ..runs.adapters.sqlite_runs import SqliteRuns
+from ..shared.domain.errors import BoardError
 from ..runs.ports import Ports as RunsPorts
 from ..settings.adapters.setting_file import SettingFile
 from ..settings.adapters.sqlite_settings import SqliteSettings
@@ -220,10 +221,15 @@ class _ProfileAccounts:
     def subscription_accounts(self):
         return accounts_ports(self.conn).accounts.subscription_accounts()
 
-    def check_inputs(self, pinned_names):
+    def check_inputs(self, profiles):
         repo = accounts_ports(self.conn).accounts
-        pins = {name: (row, repo.models(row["id"])) for name in pinned_names
-                if (row := repo.account(name)) is not None}
+        pins = {}
+        for name in dict.fromkeys(x["account"] for x in profiles if x["account"]):
+            try:
+                row = repo.account(name)
+            except BoardError:
+                continue   # unknown name: the domain raises unknown-account after the shape check
+            pins[name] = (row, repo.models(row["id"]))
         subscriptions = [(row, repo.models(row["id"])) for row in repo.subscription_accounts()]
         return list(PROVIDERS), pins, subscriptions
 

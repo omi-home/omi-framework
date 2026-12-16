@@ -27,11 +27,8 @@ def edit_profile(p: Ports, name: str, actor: str, **fields) -> dict:
             raise BoardError("profile name cannot be empty")
         if p.profiles.exists(new["name"]):
             raise BoardError(f"profile '{new['name']}' already exists")
-    others = [x for x in p.profiles.all_profiles() if x["name"] != name]
-    candidate = [new, *others]
-    providers, pins, subscriptions = p.accounts.check_inputs(
-        [x["account"] for x in candidate if x["account"]])
-    check_profiles(candidate, providers, pins, subscriptions)
+    candidate = [new, *[x for x in p.profiles.all_profiles() if x["name"] != name]]
+    check_profiles(candidate, *p.accounts.check_inputs(candidate))
     changes = {k: new[k] for k in ("role", "harness", "model", "effort", "level") if new[k] != old[k]}
     if new["enabled"] != old["enabled"]:
         changes["enabled"] = int(new["enabled"])
@@ -51,7 +48,5 @@ def edit_profile(p: Ports, name: str, actor: str, **fields) -> dict:
     for key in ("role", "harness", "model", "effort", "account", "level", "position", "enabled", "name"):
         p.profiles.log_change(actor, name, key, old[key], new[key])
     everyone = p.profiles.all_profiles()
-    providers, pins, subscriptions = p.accounts.check_inputs(
-        [x["account"] for x in everyone if x["account"]])
-    check_profiles(everyone, providers, pins, subscriptions)
+    check_profiles(everyone, *p.accounts.check_inputs(everyone))
     return new

@@ -1,5 +1,5 @@
 from ..domain.placing import default_position, place
-from ..domain.profile_rules import check_profiles
+from ..domain.profile_rules import check_profile
 from ..ports import Ports
 from ...accounts.domain.account_rules import blank as _blank
 from ...shared.domain.errors import BoardError
@@ -14,13 +14,9 @@ def add_profile(p: Ports, name: str, role: str, model: str, effort: str, actor: 
     if p.profiles.exists(name):
         raise BoardError(f"profile '{name}' already exists")
     profile = {"name": name, "role": role, "harness": harness, "model": (model or "").strip(), "effort": effort,
-               "account": _blank(account), "level": level, "position": 1, "enabled": False}
-    candidate = [*p.profiles.all_profiles(), {**profile, "enabled": True}]
-    providers, pins, subscriptions = p.accounts.check_inputs(
-        [x["account"] for x in candidate if x["account"]])
-    # A new profile is stored off, but add checks its pin/model like the old code did: check it as if enabled.
-    check_profiles(candidate, providers, pins, subscriptions)
-    pinned = pins[profile["account"]][0] if profile["account"] else None
+               "account": _blank(account), "level": level}
+    check_profile(profile, *p.accounts.check_inputs([profile]))
+    pinned = p.accounts.account(profile["account"]) if profile["account"] else None
     group = p.profiles.group(role, level)
     position = default_position(group, pinned)
     p.profiles.insert_profile({"name": name, "role": role, "harness": harness, "model": profile["model"],

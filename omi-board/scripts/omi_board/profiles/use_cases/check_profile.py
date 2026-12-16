@@ -5,6 +5,4 @@ from ..ports import Ports
 
 def check_profiles(p: Ports) -> None:
     everyone = p.profiles.all_profiles()
-    providers, pins, subscriptions = p.accounts.check_inputs(
-        [x["account"] for x in everyone if x["account"]])
-    check_profiles_domain(everyone, providers, pins, subscriptions)
+    check_profiles_domain(everyone, *p.accounts.check_inputs(everyone))

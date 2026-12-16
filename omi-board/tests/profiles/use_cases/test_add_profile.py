@@ -150,3 +150,29 @@ def test_quality_control_role(board):
     assert pick_for(p, "quality-control-engineer", "high", "2026-12-07T10:00:00Z")["profile"] == "qc2"
     with transaction(conn), pytest.raises(BoardError, match="profile qc2: model 'opus' is not in subscription 's2'"):
         add_account(accounts_ports(conn), "s2", "subscription", "t", secret="tok-s2-0000", models=["sonnet"])
+
+
+def test_add_profile_checks_only_the_new_profile(board):
+    # Catches: add failing because a stored default profile's model is not on the only subscription.
+    # Migration 9 stores the defaults enabled (sonnet/opus); the only subscription has haiku, and the new
+    # haiku profile must still succeed because add checks only the new profile.
+    conn, p = board
+    with transaction(conn):
+        add_account(accounts_ports(conn), "only", "subscription", "t", secret="tok-only-0000", models=["haiku"])
+        for name, role, model, effort, level in (
+                ("engineer", "engineer", "sonnet", "medium", "medium"),
+                ("engineer-deep", "engineer", "opus", "high", "high"),
+                ("reviewer", "reviewer", "opus", "high", "high"),
+                ("reviewer-medium", "reviewer", "sonnet", "medium", "medium"),
+                ("engineer-low", "engineer", "sonnet", "low", "low")):
+            conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
+                         " VALUES (?,?,?,?,?,?,1,1)", (name, role, "claudecode", model, effort, level))
+        created = add_profile(p, "mine", "engineer", "haiku", "low", "t")
+    assert created["name"] == "mine" and created["model"] == "haiku"
+
+
+def test_add_profile_shape_error_before_unknown_account(board):
+    # Catches: an unknown pinned account reported before the profile's own shape (role) error.
+    conn, p = board
+    with transaction(conn), pytest.raises(BoardError, match="role 'bogus' must be one of"):
+        add_profile(p, "x", "bogus", "sonnet", "low", "t", account="nope")

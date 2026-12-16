@@ -20,9 +20,10 @@ class Accounts(Protocol):
     """The accounts the profile checks and a pick read."""
     def account(self, name: str): ...
     def subscription_accounts(self) -> list: ...
-    def check_inputs(self, pinned_names) -> tuple:
+    def check_inputs(self, profiles) -> tuple:
         """(providers, pins, subscriptions) for the domain check: provider ids, {name: (row, models)} for the
-        pinned `pinned_names`, and [(row, models)] for every enabled subscription."""
+        accounts the given profiles pin (unknown names omitted: the domain raises unknown-account after the
+        shape check), and [(row, models)] for every enabled subscription."""
         ...
 
 
