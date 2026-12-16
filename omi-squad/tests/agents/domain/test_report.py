@@ -41,6 +41,12 @@ class Report(unittest.TestCase):
         self.path.unlink()
         self.assertIsNone(report.parse_report("")["status"])
 
+    def test_cut_off_outcome_kind(self):
+        # Catches: `cut_off` (a run cut off by the output limit, mapped by collect from the adapter's flag)
+        # missing from the Outcome kind list, so nothing can carry it to the pipeline's one resume.
+        outcome = report.Outcome("cut_off", "output limit: 32000 reasoning + 2 output tokens in one step")
+        self.assertEqual(outcome.kind, "cut_off")
+
 
 if __name__ == '__main__':
     unittest.main()

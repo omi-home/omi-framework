@@ -7,7 +7,7 @@ STATUSES = ("DONE", "BLOCKED", "NEEDS_DECISION")
 
 @dataclass
 class Outcome:
-    kind: str     # ok | blocked | needs_decision | infra | quota | stalled | no_report (engineer only)
+    kind: str     # ok | blocked | needs_decision | infra | quota | stalled | no_report | cut_off (engineer only)
     detail: str
 
 

@@ -22,8 +22,7 @@ def _outcome_stop(key: str, outcome: Outcome) -> Stop | None:
 
 
 def _is_cut_off(stop: Stop | None) -> bool:
-    return stop is not None and (stop.kind == "cut_off"
-                                 or (stop.kind == "infra" and stop.detail.startswith("output limit:")))
+    return stop is not None and stop.kind == "cut_off"
 
 
 def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None) -> Stop | None:
@@ -33,9 +32,9 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None) -> Stop |
     prompt; a second cut-off stops as `infra` with that error."""
     if _is_cut_off(stop):
         message = write(p, key, "cutoff-resume.md",
-                        "Your previous run was cut off by the output limit (one step spent its whole "
-                        "budget on reasoning). Continue the task from where you left off, in smaller "
-                        "steps, commit as you go, and keep reasoning short between steps.\n")
+                        "Your previous run hit the output limit. Continue the task from where you left "
+                        "off, in smaller steps, commit as you go, and keep reasoning short between "
+                        "steps.\n")
         second = fix_round_use.fix_round(p, sq, key, message, count=False)
         if second is None:
             return None
