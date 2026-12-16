@@ -325,6 +325,17 @@ class GateJob(JobRepos):
         self.assertEqual(data["duplicates"],
                          [{"path": "tests/test_a.py", "test": "test_new", "copy_of": "test_y"}])
 
+    def test_tests_command_reports_added_test_files(self):
+        # Catches: a newly added test file not reported, so the gate cannot see it runs nowhere (OMI-360).
+        self.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        self.task_commit("OMI-1", {"tests/test_b.py": "def test_two():\n    pass\n",
+                                   "tests/web/x.test.mjs": "test('x', () => {})\n",
+                                   "src/app.py": "def test_nope():\n    pass\n"})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["added_test_files"], ["tests/test_b.py", "tests/web/x.test.mjs"])
+
     def test_bad_branch_is_error_json(self):
         code, data = self.gate("rebase", "--branch", "task/missing")
         self.assertEqual(code, 1)

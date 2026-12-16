@@ -1,0 +1,61 @@
+"""collected: a new test file is covered when a verify token is a folder above it, a matching glob, or `./...`."""
+import unittest
+
+import helpers  # noqa: F401
+from omi_squad.pipeline.domain.collected import uncollected
+
+WEB_FILE = "omi-board/tests/web/board/x.test.mjs"
+WEB_APP = "omi-framework"
+
+
+class Uncollected(unittest.TestCase):
+    def test_web_glob_without_double_star_misses_nested_file(self):
+        # Catches: `node --test omi-board/tests/web/*.test.mjs` passing the gate while board/x.test.mjs never runs.
+        self.assertEqual(uncollected([WEB_FILE], [(WEB_APP, "node --test omi-board/tests/web/*.test.mjs")]),
+                         [WEB_FILE])
+
+    def test_web_glob_with_double_star_covers_nested_file(self):
+        self.assertEqual(uncollected([WEB_FILE], [(WEB_APP, "node --test 'omi-board/tests/web/**/*.test.mjs'")]), [])
+
+    def test_pytest_folder_token_covers(self):
+        self.assertEqual(uncollected(["omi-squad/tests/pipeline/domain/test_x.py"],
+                                     [("omi-framework", "python3 -m pytest omi-squad/tests")]), [])
+
+    def test_go_all_packages_cover(self):
+        self.assertEqual(uncollected(["api/internal/x_test.go"], [("api", "go test ./...")]), [])
+
+    def test_dotnet_default_covers(self):
+        self.assertEqual(uncollected(["app/FooTests.cs"], [("app", "dotnet test")]), [])
+
+    def test_command_with_no_path_token_covers_its_kind(self):
+        self.assertEqual(uncollected([WEB_FILE], [(WEB_APP, "node --test")]), [])
+
+    def test_command_for_other_kind_with_no_path_token_does_not_cover(self):
+        # A pytest command with no path token discovers python files only, not a web test file.
+        self.assertEqual(uncollected([WEB_FILE], [(WEB_APP, "python3 -m pytest")]), [WEB_FILE])
+
+    def test_token_is_folder_above_file(self):
+        self.assertEqual(uncollected(["api/x/x_test.go"], [("api", "go test ./x")]), [])
+
+    def test_exact_file_token_covers(self):
+        self.assertEqual(uncollected([WEB_FILE], [(WEB_APP, f"node --test {WEB_FILE}")]), [])
+
+    def test_sibling_glob_does_not_cover(self):
+        self.assertEqual(uncollected([WEB_FILE], [(WEB_APP, "node --test omi-board/tests/web/*.test.mjs")]),
+                         [WEB_FILE])
+
+    def test_app_above_repo_file_is_not_a_path(self):
+        # `unittest discover -s omi-squad/tests` runs inside its app folder: the token is app-relative.
+        self.assertEqual(uncollected(["omi-squad/tests/x/test_a.py"],
+                                     [("omi-framework/omi-squad", "python3 -m unittest discover -s tests")]), [])
+
+    def test_result_keeps_input_order(self):
+        files = [WEB_FILE, "b/tests/test_b.py", "a/tests/test_a.py"]
+        self.assertEqual(uncollected(files, []), files)
+
+    def test_no_commands_means_every_new_test_file_uncollected(self):
+        self.assertEqual(uncollected([WEB_FILE], []), [WEB_FILE])
+
+
+if __name__ == "__main__":
+    unittest.main()

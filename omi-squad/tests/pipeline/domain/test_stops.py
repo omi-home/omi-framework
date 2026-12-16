@@ -16,6 +16,11 @@ class Stops(unittest.TestCase):
         self.assertTrue(waits_for_main({"status": "in_progress", "stage": "waiting"}))
         self.assertFalse(waits_for_main({"status": "in_progress", "stage": "review"}))
 
+    def test_uncollected_waits_for_main(self):
+        # Catches: an uncollected new test file sent to the engineer as a fix round instead of main (OMI-360).
+        self.assertIn("uncollected", __import__("omi_squad.pipeline.domain.stops", fromlist=["WAIT_FOR_MAIN"]).WAIT_FOR_MAIN)
+        self.assertTrue(needs_main(Stop("OMI-2", "uncollected", "x.test.mjs")))
+
     def test_stage_before_wait(self):
         state = {"stage_before_wait": "review"}
         self.assertEqual(stage_before_wait({"stage": "waiting"}, state), "review")

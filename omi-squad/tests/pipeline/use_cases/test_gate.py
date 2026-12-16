@@ -46,7 +46,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
         ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents),
                                     repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
-        ok, text, outside = gate(ports, sq, "OMI-2")
+        ok, text, outside, _stop = gate(ports, sq, "OMI-2")
         return ok, text, outside, jobs, runs
 
     def test_net_test_loss_refuses_and_no_verify_runs(self):
@@ -118,7 +118,7 @@ class GateIgnoresReviewedSha(unittest.TestCase):
         ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
                                                         state=state),
                                     repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
-        ok, text, outside = gate(ports, sq, "OMI-2")
+        ok, text, outside, _stop = gate(ports, sq, "OMI-2")
         return ok, text, outside, jobs, runs
 
     def test_reviewed_sha_equal_to_head_goes_on_to_checks(self):
@@ -143,6 +143,45 @@ class GateIgnoresReviewedSha(unittest.TestCase):
         self.assertIn("scope: ok", runs.read("OMI-2", "summary.md"))
 
 
+class GateUncollected(unittest.TestCase):
+    def _gate(self, added, verify=None, apps=None):
+        # Catches: a new test file no verify command collects passing the gate silently (OMI-360).
+        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
+                                "files": [{"path": "a.go"}]})
+        counts = {"ok": True, "removed": 0, "added": 1, "files": [], "added_test_files": added}
+        jobs = FakeJobs(job_results=[{"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""},
+                                     {"ok": True, "exit": 0, "tail": ""}])
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        if apps is None:
+            apps = [{"path": "sandbox/api", "verify": verify or ["go test ./..."]}]
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=apps)
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents),
+                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
+        ok, text, outside, stop = gate(ports, sq, "OMI-2")
+        return ok, text, outside, jobs, runs, stop
+
+    def test_uncollected_new_test_file_stops_not_a_fix_round(self):
+        # Catches: the fix needing main's workspace config being sent to the engineer as a gate failure.
+        ok, text, outside, jobs, runs, stop = self._gate(["sandbox/api/tests/web/board/x.test.mjs"],
+                                                         verify=["node --test sandbox/api/tests/web/*.test.mjs"])
+        self.assertFalse(ok)
+        self.assertEqual(outside, ["sandbox/api/tests/web/board/x.test.mjs"])
+        self.assertIsNotNone(stop)
+        self.assertEqual((stop.kind, stop.detail),
+                         ("uncollected", "sandbox/api/tests/web/board/x.test.mjs; add them to a verify command in .omi/omi-setting.json"))
+        self.assertIn("uncollected: FAIL sandbox/api/tests/web/board/x.test.mjs", runs.read("OMI-2", "summary.md"))
+        self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
+
+    def test_collected_new_test_file_goes_on_to_verify(self):
+        ok, _, outside, jobs, _, stop = self._gate(["sandbox/api/tests/web/board/x.test.mjs"],
+                                                   verify=["node --test 'sandbox/api/tests/web/**/*.test.mjs'"])
+        self.assertTrue(ok)
+        self.assertEqual(outside, [])
+        self.assertIsNone(stop)
+        self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
+
+
 class GateSummaryInMemory(unittest.TestCase):
     def test_gate_result_appended_to_summary_through_runs(self):
         # Catches: the gate's result written anywhere but runs/<KEY>/summary.md, or replacing what is there.
@@ -151,7 +190,7 @@ class GateSummaryInMemory(unittest.TestCase):
         jobs = FakeJobs(job_results=[{"ok": False, "outside": ["b.go"]}])
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop")
-        ok, _, outside = gate(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents), sq, "OMI-2")
+        ok, _, outside, _ = gate(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents), sq, "OMI-2")
         self.assertEqual((ok, outside), (False, ["b.go"]))
         self.assertEqual(runs.read("OMI-2", "summary.md"), "# OMI-2 summary\n\n## Gate\n\nscope: FAIL b.go\n")
 

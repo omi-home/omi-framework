@@ -114,9 +114,11 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         return done(stop)
     gated = start == "review"
     while True:
-        ok, text, outside = (True, "", []) if gated else gate(p, sq, key)
+        ok, text, outside, stop = (True, "", [], None) if gated else gate(p, sq, key)
         gated = False
         if not ok:
+            if stop is not None and stop.kind == "uncollected":
+                return done(stop)
             if outside:   # outside Files: main decides (extend Files, or undo) — never a counted round
                 return done(_scope_stop(p, key, outside))
             message = write(p, key, _numbered(_names(p, key), "gate-fail"), text)

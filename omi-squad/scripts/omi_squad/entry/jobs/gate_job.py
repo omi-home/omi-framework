@@ -166,6 +166,24 @@ def _fork_point(repo, base: str, branch: str) -> str:
     return git(repo, "merge-base", f"origin/{base}", f"origin/{branch}")
 
 
+def _added_test_files(repo, base: str, branch: str) -> list[str]:
+    """Test files the branch adds (or renames into place): its diff's added names, in diff order."""
+    rows = lines(git(repo, "diff", "--name-status", f"origin/{base}...origin/{branch}"))
+    added = []
+    for row in rows:
+        parts = row.split("\t")
+        status = parts[0][:1]
+        if status == "A":
+            path = parts[1]
+        elif status == "R" and len(parts) == 3:
+            path = parts[2]
+        else:
+            continue
+        if _is_test_file(path) and path not in added:
+            added.append(path)
+    return added
+
+
 def tests(args) -> dict:
     git(args.repo, "fetch", "-q", "--prune", "origin")
     diff = git(args.repo, "diff", "--no-renames", "-U0", f"origin/{args.base}...origin/{args.branch}")
@@ -190,7 +208,7 @@ def tests(args) -> dict:
             "added": sum(f["added"] for f in files), "files": files,
             "asserts_removed": sum(f["asserts_removed"] for f in files),
             "asserts_added": sum(f["asserts_added"] for f in files),
-            "duplicates": duplicates}
+            "duplicates": duplicates, "added_test_files": _added_test_files(args.repo, args.base, args.branch)}
 
 
 def verify(args) -> dict:

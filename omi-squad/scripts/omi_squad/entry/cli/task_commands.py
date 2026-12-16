@@ -88,7 +88,7 @@ def _cmd_gate(args, root):
             board.move_status(args.key, item["status"])
 
     try:
-        ok, text, _ = gate(wiring.pipeline_ports(sq, board), sq, args.key)
+        ok, text, _, _ = gate(wiring.pipeline_ports(sq, board), sq, args.key)
     except InfraError:
         restore()
         raise
