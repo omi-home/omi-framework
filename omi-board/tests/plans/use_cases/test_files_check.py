@@ -204,12 +204,29 @@ class ImporterAndPath(unittest.TestCase):
                          "Task 1: omi-board/scripts/omi_board/nope.py is not a file in the repo"
                          " and no earlier task creates it")
 
-    def test_missing_modify_path_without_a_slash_is_not_a_path_error(self):
-        # A bare filename (no slash) is the host-repo fixture shape: approve must not refuse it.
-        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `extra.go`\n")
+    def test_missing_bare_modify_path_is_an_error(self):
+        # A bare name (`extra.go`, `ports.py`) must exist too: it is the Task 7/13 fake-Modify shape.
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `ports.py`\n")
         with tempfile.TemporaryDirectory() as tmp:
             found = _check(plan, _repo(tmp))
-        self.assertEqual([f for f in found if f.get("kind") == "path"], [])
+        path = [f for f in found if f.get("kind") == "path"]
+        self.assertEqual([(f["task"], f["path"]) for f in path], [(1, "ports.py")])
+
+    def test_remove_the_helper_is_not_a_delete_of_the_module(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          f"- Modify: `{ITEMS}` (remove the unused helper)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"omi-board/scripts/omi_board/use_x.py": "from omi_board.items import x\n"})
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "importer"], [])
+
+    def test_name_after_the_move_word_only_is_a_moved_importer(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          f"- Modify: `{ITEMS}` (move `thing` to `new.py`; `helper` stays)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"omi-board/scripts/omi_board/use_x.py": "from omi_board.items import helper\n"})
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "importer"], [])
 
     def test_modify_path_created_by_an_earlier_task_is_known(self):
         plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"

@@ -1,34 +1,13 @@
 """Find tests that use a module a plan task modifies but that are neither in the task's Files nor marked Unaffected,
 and Run steps that run a whole test folder or test files serially."""
-import re
-
+from ..domain.file_notes import deleted_modules, moved_names
 from ..domain.files_fix import add_tests
-from ..domain.importers import deleted_modules, importers, moved_names
+from ..domain.importers import importers
+from ..domain.plan_paths import is_test, path_error
 from ..domain.run_steps import line, run_steps, runs_serially, runs_whole_folder
 from ..domain.step_paths import unlisted
 from ..domain.test_usage import uses
 from ..ports import Ports
-
-_DOTTED = re.compile(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+$")
-
-
-def _is_dotted_symbol(path: str) -> bool:
-    # `omi_board.items` (underscore before the dot) is a symbol; a bare filename (extra.go) has none.
-    return _DOTTED.search(path) is not None and "_" in path.split(".", 1)[0]
-
-
-def _path_error(path: str) -> str | None:
-    """Why a Modify path is not a file path (a folder, a dotted symbol), or None."""
-    if path.endswith("/"):
-        return "is a folder, not a file"
-    if "/" not in path and _is_dotted_symbol(path):
-        return "is a dotted symbol, not a file path"
-    return None
-
-
-def _is_test(path: str) -> bool:
-    parts = path.split("/")
-    return "tests" in parts[:-1] or parts[-1].startswith("test_") or parts[-1].endswith("_test.py")
 
 
 def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
@@ -48,8 +27,8 @@ def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
             continue
         covered = {path for _, path in task_row["files"]} | set(task_row.get("unaffected", []))
         for module in dict.fromkeys(path for action, path in task_row["files"] if action == "modify"):
-            bad = _path_error(module)
-            if bad or ("/" in module and not p.files.is_file(module)
+            bad = path_error(module)
+            if bad or (not p.files.is_file(module)
                        and module not in created_before[task_row["number"]]):
                 finding = {"task": task_row["number"], "kind": "path", "path": module,
                            "reason": bad or "is not a file in the repo and no earlier task creates it"}
@@ -59,24 +38,24 @@ def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
                 if test not in covered and uses(test, p.files.read(test), module):
                     finding = {"task": task_row["number"], "test": test, "module": module}
                     out.append({**finding, "line": line(finding)})
-        if any(action == "modify" for action, _ in task_row["files"]):
+        deleted = deleted_modules(task_row)
+        moved = [(module, name) for action, module in task_row["files"] if action == "modify"
+                 and not path_error(module) for name in moved_names(task_row, module)]
+        if deleted or moved:
             if sources is None:
                 sources = {rel: p.files.read(rel) for rel in p.files.sources()}
-            for module in deleted_modules(task_row):
+            for module in deleted:
                 for src in importers(module, sources):
-                    if src not in covered and not _is_test(src):
+                    if src not in covered and not is_test(src):
                         finding = {"task": task_row["number"], "kind": "importer", "path": src,
                                    "module": module, "deleted": True}
                         out.append({**finding, "line": line(finding)})
-            for action, module in task_row["files"]:
-                if action != "modify" or _path_error(module):
-                    continue
-                for name in moved_names(task_row, module):
-                    for src in importers(module, sources, name=name):
-                        if src not in covered and not _is_test(src):
-                            finding = {"task": task_row["number"], "kind": "importer", "path": src,
-                                       "module": module, "name": name}
-                            out.append({**finding, "line": line(finding)})
+            for module, name in moved:
+                for src in importers(module, sources, name=name):
+                    if src not in covered and not is_test(src):
+                        finding = {"task": task_row["number"], "kind": "importer", "path": src,
+                                   "module": module, "name": name}
+                        out.append({**finding, "line": line(finding)})
         for step, command in run_steps(task_row.get("body", "")):
             folder = runs_whole_folder(command)
             if folder:

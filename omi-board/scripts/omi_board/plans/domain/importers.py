@@ -1,28 +1,23 @@
 """Pure import scan: of a repo's Python sources, those that import a module's path, or a named symbol from it."""
 import ast
-import re
-from pathlib import PurePosixPath
 
-from .test_usage import _target
+from .test_usage import module_target
 
 
 def _module_of(path: str) -> str | None:
-    """Dotted module of a source path (packages from its nearest scripts/ parent, like test_usage._target)."""
+    """Dotted module of a source path (packages from its nearest scripts/ parent, like test_usage.module_target)."""
     if not path.endswith(".py"):
         return None
-    package, module, _ = _target(path)
+    package, module, _ = module_target(path)
     return f"{package}.{module}" if package else module
 
 
 def _hits(node: ast.Import | ast.ImportFrom, module: str, name: str | None) -> bool:
+    # shortcut: only absolute imports reach here; relative ones are rebuilt before this is called.
     if isinstance(node, ast.Import):
         return name is None and any(a.name == module or a.name.startswith(module + ".") for a in node.names)
     member = module.split(".")[-1]
     parent = module.rsplit(".", 1)[0] if "." in module else ""
-    if node.module is None:  # `from pkg import mod` (absolute form of a relative import has a module)
-        names = [a.name for a in node.names]
-        return member in names if name is None else \
-            name in names and parent == ""
     if node.module == module or (name is None and node.module.startswith(module + ".")):
         return name is None or any(a.name == name for a in node.names)
     if name is None:  # `from pkg import mod`
@@ -70,42 +65,3 @@ def importers(module_path: str, sources: dict[str, str], name: str | None = None
                 break
     return sorted(out)
 
-
-_DELETE_WORDS = ("delete", "deletes", "deleted", "remove", "removes", "removed")
-_MOVE_WORDS = ("move", "moves", "moved", "moving")
-
-
-def deleted_modules(task: dict) -> list[str]:
-    """Modify paths the task deletes: its note (the rest of the Files bullet) says so. The plan parser keeps
-    only the path, so the note is recovered from the body the parser stores for the task."""
-    out = []
-    body = task.get("body") or ""
-    for raw in body.splitlines():
-        stripped = raw.strip()
-        if not stripped.startswith("-") or "Modify:" not in stripped:
-            continue
-        spans = re.findall(r"`([^`]+)`", stripped)
-        for span in spans:
-            path = span.strip()
-            if not path.endswith(".py"):
-                continue
-            if path in {a for _, a in task.get("files", [])} and \
-                    any(re.search(rf"\b{w}\b", stripped.lower()) for w in _DELETE_WORDS) and path not in out:
-                out.append(path)
-    return out
-
-
-def moved_names(task: dict, module: str) -> list[str]:
-    """Names the task says move out of `module`: backticked names on its Modify bullet next to a move word."""
-    out = []
-    for raw in (task.get("body") or "").splitlines():
-        stripped = raw.strip()
-        if "Modify:" not in stripped or f"`{module}`" not in stripped:
-            continue
-        if not any(re.search(rf"\b{w}\b", stripped.lower()) for w in _MOVE_WORDS):
-            continue
-        for span in re.findall(r"`([^`]+)`", stripped):
-            name = span.strip().split("(")[0]
-            if name != module and re.fullmatch(r"[A-Za-z_]\w*", name or "") and name not in out:
-                out.append(name)
-    return out

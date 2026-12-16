@@ -136,6 +136,8 @@ class LowRisk(PipelineBase):
         # Main extends the task's Files in the plan, approves and re-imports, then `gate` continues to merge.
         plan = self.sq.root / "docs" / "plans" / "p.md"
         text = plan.read_text(encoding="utf-8")
+        self.fake.push_to_develop({"extra.go": "package a\n"})   # so the new Modify path exists on develop
+        git(self.fake.host, "pull", "-q", "--ff-only", str(self.fake.hub()), "develop")
         plan.write_text(text.replace("- Create: `a.go`", "- Create: `a.go`\n- Modify: `extra.go`", 1), encoding="utf-8")
         self.board.call("doc", "approve", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")

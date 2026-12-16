@@ -21,9 +21,6 @@ def approve(p: Ports, rel: str, by="user", actor="main", repo: str | None = None
         else:
             found = p.plans.files_check(parse_plan(snap[2], rel), repo)
             closed_tasks = p.items.closed_tasks(rel)
-            path_errors = [f for f in found if f.get("kind") == "path" and f["task"] not in closed_tasks]
-            if path_errors:
-                raise BoardError("\n".join(check_line(f) for f in path_errors))
             stale = [f for f in found if f["task"] not in closed_tasks]
             if stale:
                 raise BoardError("\n".join(check_line(f) for f in stale))
