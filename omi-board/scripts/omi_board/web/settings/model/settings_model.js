@@ -206,3 +206,13 @@ export function wizStep3Requests(name, keep, have, enabled) {
   if (!enabled && keep.length) out.push(["PUT", base, { enabled: true }]);
   return out;
 }
+
+export const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--st-todo)" };
+
+export function ago(iso, nowMs) {
+  const m = Math.max(0, Math.round((nowMs - Date.parse(iso)) / 60e3));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+}
+
+// Preset names for an API provider (e.g. "api:anthropic-messages"), then Custom.
+export const wizPresets = (provider) => [...Object.entries(PRESETS).filter(([, v]) => v && `api:${v.protocol}` === provider).map(([k]) => k), "Custom"];

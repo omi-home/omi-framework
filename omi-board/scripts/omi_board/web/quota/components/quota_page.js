@@ -1,6 +1,5 @@
 // omi-board right rail's Quota tab: quota per account. quotaCard is pure (tested under node); showQuota is the DOM part.
-import { accountStatus, usageBar } from "../../settings/model/settings_model.js";
-import { TONE, ago } from "../../settings/components/settings_html.js";
+import { TONE, accountStatus, ago, usageBar } from "../../settings/model/settings_model.js";
 import { esc } from "../../shared/model/html.js";
 import { loadQuota, probeAccount } from "../use-cases/probe.js";
 

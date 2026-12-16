@@ -1,6 +1,6 @@
 // Settings markup: every HTML builder for the Settings page (pure string functions over the show payload).
 import { esc } from "../../shared/model/html.js";
-import { PROTOCOLS, HARNESS_LABELS, API_GROUPS, accountChips, accountStatus, accountsByProvider, costLabel, groupProfiles, groupWarning, harnessEntries, isOff, pinState, profileColumns, providerOf, usageBar } from "../model/settings_model.js";
+import { PROTOCOLS, HARNESS_LABELS, API_GROUPS, TONE, accountChips, accountStatus, accountsByProvider, ago, costLabel, groupProfiles, groupWarning, harnessEntries, isOff, profileColumns, providerOf, usageBar } from "../model/settings_model.js";
 
 const I = (d, extra = "") => `<svg class="i" viewBox="0 0 24 24" ${extra}><path d="${d}"/></svg>`;
 export const ICON = {
@@ -11,7 +11,6 @@ export const ICON = {
   plus: I("M12 5v14M5 12h14"), minus: I("M5 12h14"),
   play: I("M6 4l14 8-14 8Z"), gauge: I("M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0"), info: I("M12 8h.01M11 12h1v4h1M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"),
 };
-export const TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--st-todo)" };
 // Stepper rows of the Squad tab: [key, label, help, min, max]; the other settings have their own controls.
 export const KEYS = [["max_parallel", "Parallel tasks", "Tasks that run at the same time.", 1, null],
   ["gate_slots", "Gate slots", "Gates (tests, omi-check) that run at the same time, 1 to 8.", 1, 8],
@@ -41,12 +40,9 @@ export const TABS = [["prov", "Providers"], ["acc", "Accounts"], ["har", "Harnes
 // Accounts panel and fillPins fills that instead of the Account select.
 export const TAB_PANEL_ID = (id) => `panel-${id}`;
 
-const pickMode = (s) => { const m = PICK_MODES.find((x) => x[0] === s.account_pick) || PICK_MODES[0]; return { value: m[0], hint: m[2] }; };
+const label = (ctx, id) => ctx.data.subscriptions.find((s) => s.id === id)?.label || API_GROUPS.find((g) => g[0] === id)?.[1] || id;
 
-export function ago(iso, nowMs) {
-  const m = Math.max(0, Math.round((nowMs - Date.parse(iso)) / 60e3));
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
-}
+const pickMode = (s) => { const m = PICK_MODES.find((x) => x[0] === s.account_pick) || PICK_MODES[0]; return { value: m[0], hint: m[2] }; };
 
 export const levelBadge = (level) => `<span class="badge${level === "low" ? "" : ` ${level}`}">${level}</span>`;
 
@@ -76,7 +72,7 @@ function accountCard(a, subs, now, data, ctx) {
   const body = a.kind === "subscription" ? quotaCell(a, now) : `<div class="mlist">${a.models.map((m) => `<span>${esc(m)}</span>`).join("")}</div>`;
   const note = a.kind === "subscription" ? (a.usage?.observed_at ? `updated ${ago(a.usage.observed_at, now)}` : "quota unknown") : `key ${a.has_secret ? a.secret_hint || "set" : "missing"}`;
   return `<article class="card ${a.enabled ? "" : "off"} ${ctx.flashName === a.name ? "flash" : ""}"${tip}>
-    ${title(a.name, label(providerOf(a)), `<div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ea="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="account" data-name="${n}">${ICON.del}</button></div>`)}
+    ${title(a.name, label(ctx, providerOf(a)), `<div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ea="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="account" data-name="${n}">${ICON.del}</button></div>`)}
     ${chipRow(accountChips(a, data, now))}${body}
     <div class="foot"><span>${esc(note)}</span><span class="sp">Use <label class="sw" title="${a.enabled ? "On: the squad may use it" : "Off: the squad never uses it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-en="${n}" ${a.enabled ? "checked" : ""}><span class="k"></span></label></span></div></article>`;
 }
@@ -121,7 +117,7 @@ export function providersPanel(ctx) {
 export function harnessesPanel(ctx) {
   const cards = harnessEntries(ctx.data).map((h) => {
     const d = h.state === "installed" ? ctx.data.harnesses[h.id] : null;
-    const runs = d ? d.accounts.map(label) : h.state === "planned" ? ["OpenAI-compatible API"] : [];
+    const runs = d ? d.accounts.map((id) => label(ctx, id)) : h.state === "planned" ? ["OpenAI-compatible API"] : [];
     const used = ctx.data.profiles.filter((p) => p.harness === h.id).length;
     const chips = [...runs.map((r) => ({ label: r, tone: "ok" })),
       ...(d ? [{ label: `${used} profile${used === 1 ? "" : "s"}`, tone: "accent" }, { label: d.efforts.length ? `${d.efforts.length} efforts` : "effort ignored", tone: d.efforts.length ? "violet" : "muted" }] : []),

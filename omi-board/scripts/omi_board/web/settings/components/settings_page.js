@@ -1,8 +1,8 @@
 // Settings page: page state, draw, dialogs and event handlers. Pure markup lives in settings_html.js;
 // writes go through use-cases/settings_actions.js (components never import the api layer).
 import { esc } from "../../shared/model/html.js";
-import { HARNESS_LABELS, PRESETS, API_GROUPS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, tabCounts } from "../model/settings_model.js";
-import { DIALOGS, KEYS, TABS, TAB_PANEL_ID, accountsPanel, harnessesPanel, historyList, profilesBoard, providersPanel, squadPanel } from "./settings_html.js";
+import { HARNESS_LABELS, PRESETS, API_GROUPS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, tabCounts, wizPresets } from "../model/settings_model.js";
+import { DIALOGS, KEYS, TABS, TAB_PANEL_ID, accountsPanel, harnessesPanel, historyList, profilesBoard, providersPanel, squadHelp, squadPanel } from "./settings_html.js";
 import { deleteThing, fetchAccountModels, loadShow, moveAccount, moveProfile, saveAccount as saveAccountAction, saveProfile as saveProfileAction, saveSetting as saveSettingAction, setAccountEnabled, setProfileEnabled, wizardNext } from "../use-cases/settings_actions.js";
 
 let data = null, host = null, flashName = null, editing = null, editingProf = null, kind = "subscription";
@@ -74,6 +74,39 @@ function pricesForm() {
   return prices;
 }
 
+
+async function saveAccountPage() {
+  const f = accountForm(), form = { ...f, kind, prices: pricesForm(), editingName: editing.name,
+    models: { keep: mlist.filter((m) => m.on).map((m) => m.n), fast: mfast } };
+  try { await applyShow(await saveAccountAction(form, data)); }
+  catch (e) { $("#a-err").textContent = e.message; return; }
+  $("#dlg-acc").close(); flashName = f.name; draw(); toast("Saved");
+}
+async function fetchModelsPage() {
+  const msg = $("#a-fmsg");
+  const f = accountForm();
+  if (f.secret || f.base_url !== (editing.base_url || "") && kind === "api") msg.textContent = "fetching with the saved settings…"; else msg.textContent = "fetching…";
+  try {
+    const models = await fetchAccountModels(editing.name);
+    for (const n of models) if (!mlist.some((m) => m.n === n)) mlist.push({ n, on: false });
+    msg.textContent = `${models.length} models found: tick the ones to keep`; drawModels();
+  } catch (e) { msg.textContent = e.message; }
+}
+function askDelete(kindOf, name) {
+  const c = deleteCheck(kindOf, name, data);
+  pendingDel = { kind: kindOf, name };
+  $("#del-t").textContent = c.title;
+  $("#del-b").innerHTML = `<ul>${c.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>${c.blocked ? "" : "<p>This cannot be undone.</p>"}`;
+  $("#del-ok").disabled = c.blocked;
+  $("#dlg-del").showModal();
+}
+async function confirmDelete() {
+  const { kind: k, name } = pendingDel; pendingDel = null;
+  $("#dlg-del").close();
+  try { await applyShow(await deleteThing(k, name)); toast(`Deleted ${k} ${name}`); }
+  catch (e) { toast(e.message, true); }
+}
+
 function wizPaint() {
   const { step, provider } = wiz, isApi = provider.startsWith("api:"), body = $("#add-b");
   for (const s of document.querySelectorAll("#add-steps span")) s.classList.toggle("on", Number(s.dataset.s) <= step);
@@ -114,11 +147,11 @@ async function wizNextPage() {
       wiz.name = $("#w-name").value.trim();
       const isApi = wiz.provider.startsWith("api:");
       if (isApi) wiz.url = $("#w-url").value.trim();
-      wiz.secret = $("#w-tok").value;
-      data = { ...(await wizardNext(wiz, data)), csrf: data.csrf };
+      const secret = $("#w-tok").value;
+      await applyShow(await wizardNext(wiz, data, secret));
       wizPaint();
     } else {
-      data = { ...(await wizardNext(wiz, data)), csrf: data.csrf };
+      await applyShow(await wizardNext(wiz, data));
       $("#dlg-add").close(); flashName = wiz.created; draw(); toast("Connection added");
     }
   } catch (e) { err(e.message); }
@@ -159,7 +192,7 @@ function openProfile(p, level) {
 
 async function saveProfilePage() {
   const v = { name: $("#p-name").value.trim(), role: $("#p-role").value, harness: $("#p-h").value, model: $("#p-model").value, effort: $("#p-eff").value, level: $("#p-lv").value, account: $("#p-acc").value || null };
-  try { data = { ...(await saveProfileAction(v, { editingName: editingProf?.name || null })), csrf: data.csrf }; }
+  try { await applyShow(await saveProfileAction(v, { editingName: editingProf?.name || null })); }
   catch (e) { $("#p-err").textContent = e.message; return; }
   $("#dlg-prof").close(); flashName = v.name; draw(); toast("Saved");
 }
@@ -169,7 +202,7 @@ async function saveSetting(key, value) {
   try {
     const out = await saveSettingAction(key, value);
     if (!out.accounts) { data.settings[key] = value; draw(); }
-    else { data = { ...out, csrf: data.csrf }; draw(); }
+    else { await applyShow(out); }
   } catch (err) { toast(err.message, true); await load(); return; }
   const el = $("#saved"); if (!el) return;
   el.classList.add("show"); clearTimeout(savedTimer); savedTimer = setTimeout(() => el.classList.remove("show"), 1200);
@@ -186,12 +219,12 @@ async function onChange(e) {
     } else if (t.dataset?.en) {
       const a = acc(t.dataset.en), last = !t.checked && a.kind === "subscription"
         && !data.accounts.some((x) => x !== a && x.kind === "subscription" && x.enabled && x.has_secret);
-      data = { ...(await setAccountEnabled(a.name, t.checked)), csrf: data.csrf };
+      await applyShow(await setAccountEnabled(a.name, t.checked));
       flashName = a.name; draw();
       if (last) toast("Turned off the last usable subscription: unpinned runs stop with quota", true);
       else toast(t.checked ? `${a.name} on` : `${a.name} off: the squad skips it`);
     } else if (t?.dataset?.pen) {
-      data = { ...(await setProfileEnabled(t.dataset.pen, t.checked)), csrf: data.csrf };
+      await applyShow(await setProfileEnabled(t.dataset.pen, t.checked));
       flashName = t.dataset.pen; draw();
       toast(t.checked ? `${t.dataset.pen} on` : `${t.dataset.pen} off: the squad skips it`);
     } else if (t.id === "w-pre") { wiz.name = $("#w-name").value; wizPickPreset(t.value); $("#w-url").value = wiz.url; }
@@ -234,11 +267,11 @@ async function onClick(e) {
     else if (b.dataset.pmv) {
       const p = data.profiles.find((x) => x.name === b.dataset.pmv);
       const to = moveNeighbour(data.profiles, data.accounts, p, Number(b.dataset.d));
-      data = { ...(await moveProfile(p.name, to.position)), csrf: data.csrf };
+      await applyShow(await moveProfile(p.name, to.position));
       flashName = p.name; draw();
     } else if (b.dataset.mv) {
       const a = acc(b.dataset.mv), subs = data.accounts.filter((x) => x.kind === "subscription");
-      data = { ...(await moveAccount(a.name, subs.indexOf(a) + 1 + Number(b.dataset.d))), csrf: data.csrf };
+      await applyShow(await moveAccount(a.name, subs.indexOf(a) + 1 + Number(b.dataset.d)));
       flashName = a.name; draw();
     }
   } catch (err) { toast(err.message, true); }

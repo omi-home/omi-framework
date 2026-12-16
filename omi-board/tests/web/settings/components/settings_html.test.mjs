@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { historyList, KEYS, PICK_MODES, REFRESH_PRESETS, stepper, refreshSeg, thresholdSlider, squadHelp, levelBadge, TABS, TAB_PANEL_ID, DIALOGS } from "../../../../scripts/omi_board/web/settings/components/settings_html.js";
+import { historyList, KEYS, PICK_MODES, REFRESH_PRESETS, stepper, refreshSeg, thresholdSlider, squadHelp, levelBadge, TABS, TAB_PANEL_ID, DIALOGS, accountsPanel, harnessesPanel, providersPanel } from "../../../../scripts/omi_board/web/settings/components/settings_html.js";
 
 test("historyList keeps the newest 20, escapes, and has an empty state", () => {
   const now = Date.parse("2026-12-09T10:00:00Z");
@@ -68,4 +68,35 @@ test("squadHelp follows the value", () => {
   assert.equal(squadHelp("quota_refresh_minutes", { quota_refresh_minutes: 0 }), "Off: quota updates only from runs and the ⟳ button.");
   assert.match(squadHelp("quota_refresh_minutes", { quota_refresh_minutes: 10 }), /every 10 min/);
   for (const m of PICK_MODES) assert.equal(squadHelp("account_pick", { account_pick: m[0] }), m[2]);
+});
+
+const NOW2 = Date.parse("2026-12-07T10:00:00Z");
+const renderData = {
+  accounts: [{ name: "my-consumer", kind: "subscription", provider: "claude-subscription", protocol: null, enabled: true, has_secret: true,
+    resting_until: null, models: ["sonnet"], priority: 1, secret_hint: "…ab", prices: {}, usage: {} }],
+  profiles: [{ name: "engineer-med", role: "engineer", level: "medium", position: 1, harness: "claudecode", model: "sonnet", effort: "medium", account: null, enabled: true }],
+  settings: {}, history: [],
+  harnesses: { claudecode: { accounts: ["claude-subscription", "api:anthropic-messages"], efforts: ["low", "medium", "high"] } },
+  subscriptions: [{ id: "claude-subscription", label: "Claude Pro / Max", harness: "claudecode", supported: true }],
+};
+const ctx = { data: renderData, flashName: null };
+
+test("accountsPanel renders one subscription account card", () => {
+  const html = accountsPanel(NOW2, ctx);
+  assert.match(html, /my-consumer/);
+  assert.match(html, /Claude Pro \/ Max/);
+  assert.match(html, /data-ea="my-consumer"/);
+});
+
+test("harnessesPanel renders the installed claudecode harness", () => {
+  const html = harnessesPanel(ctx);
+  assert.match(html, /Claude Code/);
+  assert.match(html, /installed/);
+  assert.match(html, /Claude Pro \/ Max/);
+});
+
+test("providersPanel renders with one account", () => {
+  const html = providersPanel(ctx);
+  assert.match(html, /Claude Pro \/ Max/);
+  assert.match(html, /data-add="claude-subscription"/);
 });

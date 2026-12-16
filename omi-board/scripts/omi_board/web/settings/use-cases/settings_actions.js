@@ -1,5 +1,5 @@
 // Settings actions: validate with the model, call the api, return the new show (or throw today's message).
-import { PRESETS, validateAccount, wizStep3Models, wizStep3Requests } from "../model/settings_model.js";
+import { PRESETS, validateAccount, wizPresets, wizStep3Models, wizStep3Requests } from "../model/settings_model.js";
 import { fetchModels, load, write } from "../api/settings_api.js";
 
 export async function loadShow() { return load(); }
@@ -54,10 +54,10 @@ export async function deleteThing(kind, name) {
 
 // Wizard step machine over `state` (mutated like today's wiz). Steps 1 is paint-only
 // in the page; steps 2-3 write here and return the latest show.
-export async function wizardNext(state, data) {
+export async function wizardNext(state, data, secret) {
   if (state.step === 1) {
     if (state.provider.startsWith("api:")) {
-      const first = [...Object.entries(PRESETS).filter(([, v]) => v && `api:${v.protocol}` === state.provider).map(([k]) => k), "Custom"][0];
+      const first = wizPresets(state.provider)[0];
       const v = PRESETS[first];
       if (v) { state.preset = first; state.url = v.url; state.auth = v.auth; }
     }
@@ -71,12 +71,12 @@ export async function wizardNext(state, data) {
     if (bad) throw new Error(bad);
     const body = { name: state.name, kind: f.kind };
     if (isApi) Object.assign(body, { protocol: f.protocol, auth_header: f.protocol === "anthropic-messages" ? state.auth : null, base_url: state.url || null, prices: {} });
-    if (state.secret) body.secret = state.secret;
+    if (secret) body.secret = secret;
     let show = await write("POST", "/api/settings/account", body);
     state.created = state.name;
     const have = accOf(show, state.name)?.models || [];
     const names = []; state.fetchErr = "";
-    if (state.secret) { try { names.push(...(await fetchModels(state.name))); } catch (e) { state.fetchErr = e.message; } }
+    if (secret) { try { names.push(...(await fetchModels(state.name))); } catch (e) { state.fetchErr = e.message; } }
     state.models = wizStep3Models(have, show.profiles || data?.profiles || [], isApi, names).map((n) => ({ n, on: true }));
     state.step = 3;
     return show;

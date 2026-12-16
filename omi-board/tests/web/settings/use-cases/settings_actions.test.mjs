@@ -78,9 +78,9 @@ test("wizardNext step 2 creates the account then fetches its models", async () =
   const created = { ...SHOW, accounts: [{ name: "w1", kind: "api", models: [], enabled: true }] };
   const calls = stubFetch((path) => path.endsWith("/fetch-models") ? okJson({ models: ["m1"] }) : okJson(created));
   const state = { step: 2, provider: "api:openai-chat", name: "w1", preset: "Custom", url: "https://api.example/v1", auth: "bearer",
-    secret: "sk-w", models: [], fetchErr: "", created: null };
+    models: [], fetchErr: "", created: null };
   const data = { accounts: [], profiles: [], subscriptions: [] };
-  const show = await wizardNext(state, data);
+  const show = await wizardNext(state, data, "sk-w");
   assert.deepEqual(show, created);
   assert.equal(state.step, 3);
   assert.equal(state.created, "w1");
