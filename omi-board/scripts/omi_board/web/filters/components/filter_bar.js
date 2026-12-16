@@ -1,9 +1,9 @@
 // Filter bar for the Kanban and Hierarchy views: multi-select popovers, chips, saved filters.
 // state = { filter, current, open } per view, owned by app.js. Options entries are "value" or ["value", "label"].
-import { FILTER_VIEWS, deleteFilter, emptyFilter, isActive, isDirty, loadSaved, saveFilter } from "./filters.js";
+import { FILTER_VIEWS, deleteFilter, emptyFilter, isActive, isDirty, loadSaved, saveFilter } from "../model/filters.js";
+import { esc } from "../../shared/model/html.js";
 
 const LABEL = { milestone: "Milestone", kind: "Kind", status: "Status", priority: "Priority", risk: "Risk" };
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const pair = (o) => (Array.isArray(o) ? o : [o, o]);
 const CHEV = '<svg class="i chev-s" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
 const clone = (f) => JSON.parse(JSON.stringify(f));

@@ -92,9 +92,9 @@ class Server(unittest.TestCase):
         # Catches: a page that needs the network (CDN, font host) or references assets the server does not serve.
         status, _, html = self.get("/")
         self.assertEqual(status, 200)
-        self.assertIn("app.js", html)
+        self.assertIn("main.js", html)
         self.assertIn("app.css", html)
-        for path in ("/app.js", "/app.css", "/board.js", "/markdown.js"):
+        for path in ("/main.js", "/app.css", "/board/model/board.js", "/markdown/model/markdown.js"):
             self.assertEqual(self.get(path)[0], 200, path)
         for f in WEB.rglob("*"):
             if f.is_file():

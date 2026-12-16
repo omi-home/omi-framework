@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { render } from "../../scripts/omi_board/web/markdown.js";
+import { render } from "../../../../scripts/omi_board/web/markdown/model/markdown.js";
 
 test("headings and paragraphs", () => {
   assert.equal(render("# Title\n\ntext **bold** and `code`"), "<h1>Title</h1><p>text <strong>bold</strong> and <code>code</code></p>");

@@ -200,7 +200,8 @@ export function deleteCheck(kind, name, data) {
 
 // ---------- DOM part ----------
 const pickMode = (s) => { const m = PICK_MODES.find((x) => x[0] === s.account_pick) || PICK_MODES[0]; return { value: m[0], hint: m[2] }; };
-export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+import { esc } from "./shared/model/html.js";
+export { esc };
 const I = (d, extra = "") => `<svg class="i" viewBox="0 0 24 24" ${extra}><path d="${d}"/></svg>`;
 const ICON = {
   up: I("m6 15 6-6 6 6"), down: I("m6 9 6 6 6-6"), edit: I("M4 20h4L19 9l-4-4L4 16z"),

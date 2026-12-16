@@ -1,5 +1,5 @@
 // Tiny markdown → HTML for the Docs tab. Everything is escaped first; only the tags built here are emitted.
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+import { esc } from "../../shared/model/html.js";
 
 // A relative first char ([A-Za-z0-9_-]) may still open a scheme (javascript:), so a colon before any / ? # is refused.
 const SAFE_URL = /^(https?:\/\/|[#\/.?]|[A-Za-z0-9_-][^:\/?#]*($|[\/?#]))/i;

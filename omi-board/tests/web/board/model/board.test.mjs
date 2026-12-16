@@ -2,7 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   columns, filterItems, agentRows, diffSnapshots, elapsed, money, runCost, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
-} from "../../scripts/omi_board/web/board.js";
+} from "../../../../scripts/omi_board/web/board/model/board.js";
+
+
+const SRC_FILES = ["main.js", "board/components/chrome.js", "board/components/strip.js", "board/components/hierarchy.js", "board/components/kanban.js", "board/components/documents.js", "board/components/findings.js", "board/components/panel.js", "board/components/tooltip.js", "filters/components/filter_bar.js", "board/model/labels.js"];
+async function boardSources() {
+  const { readFile } = await import("node:fs/promises");
+  const parts = await Promise.all(SRC_FILES.map((f) => readFile(new URL(`../../../../scripts/omi_board/web/${f}`, import.meta.url), "utf8")));
+  return parts.join("\n");
+}
 
 const it = (key, o = {}) => ({
   key, kind: "task", parent: null, status: "todo", stage: null, assignee: null, stage_since: null,
@@ -235,14 +243,14 @@ test("railTab", () => {
 
 test("the rail has three tabs and no halves", async () => {
   const { readFile } = await import("node:fs/promises");
-  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const js = await boardSources();
   for (const id of ["rt-quota", "rt-activity", "rt-history"]) assert.match(js, new RegExp(`id="${id}"`));
   assert.doesNotMatch(js, /class="half"/);
 });
 
 test("History tab paints through the quota request sequence", async () => {
   const { readFile } = await import("node:fs/promises");
-  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const js = await boardSources();
   const tab = js.slice(js.indexOf("function setRailTab"), js.indexOf("// Filter bar state"));
   assert.ok(tab.includes('showQuota($("#quota")).then'));
   assert.ok(tab.includes("histShown()"));
@@ -293,8 +301,8 @@ test("flowSteps: a waiting item that is not blocked waits, it does not run", () 
 
 test("the squad footer does not reuse the Settings .squad class", async () => {
   const { readFile } = await import("node:fs/promises");
-  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
-  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  const js = await boardSources();
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
   assert.match(js, /<section class="squadbar" id="strip"/);
   assert.equal((css.match(/^\.squad \{/gm) || []).length, 1);   // only Settings' grid rule
   assert.doesNotMatch(js, /class="waiting"/);   // a waiting task is only its pipe row
@@ -302,7 +310,7 @@ test("the squad footer does not reuse the Settings .squad class", async () => {
 
 test("the footer toggle does not re-render and the closed body is inert", async () => {
   const { readFile } = await import("node:fs/promises");
-  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const js = await boardSources();
   const body = js.slice(js.indexOf("function toggleSquad"), js.indexOf("\n}\n", js.indexOf("function toggleSquad")));
   assert.doesNotMatch(body, /renderStrip\(|render\(/);
   assert.match(body, /inert/);
@@ -310,19 +318,19 @@ test("the footer toggle does not re-render and the closed body is inert", async 
 
 test("renderStrip clears a stale hidden state when another tab opened the footer", async () => {
   const { readFile } = await import("node:fs/promises");
-  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const js = await boardSources();
   assert.match(js, /if \(first \|\| !closed\) bodyEl\.hidden = closed;/);
 });
 
 test("the Settings tab bar is pinned to the top of the content area", async () => {
   const { readFile } = await import("node:fs/promises");
-  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
   assert.match(css, /\.set-wrap \.tabs\s*\{[^}]*position:\s*sticky/);
 });
 
 test("the detail panel layers above sticky headers and its toast above the panel", async () => {
   const { readFile } = await import("node:fs/promises");
-  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
   const z = (sel) => {
     const m = css.match(new RegExp("^" + sel.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&") + " \\{[^}]*?z-index:\\s*(\\d+)", "m"));
     assert.ok(m, `${sel} has no z-index`);
@@ -343,8 +351,8 @@ test("pipelineItems and columns keep only task kinds", () => {
 
 test("footer rows do not clip focus and labels have their own span", async () => {
   const { readFile } = await import("node:fs/promises");
-  const css = await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
-  const js = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  const js = await boardSources();
   assert.doesNotMatch(css, /\.(flow|who)\s*\{[^}]*overflow:\s*hidden/);
   assert.match(js, /class="lbl"/);
   assert.doesNotMatch(js, /histAt/);
@@ -352,7 +360,7 @@ test("footer rows do not clip focus and labels have their own span", async () =>
 
 test("collapsed selectors stay scoped to the sidebar or the hierarchy chevron", async () => {
   const { readFile } = await import("node:fs/promises");
-  const css = (await readFile(new URL("../../scripts/omi_board/web/app.css", import.meta.url), "utf8"))
+  const css = (await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8"))
     .replace(/\/\*[\s\S]*?\*\//g, "");
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([ , sel, body]) => {
     const parts = [];

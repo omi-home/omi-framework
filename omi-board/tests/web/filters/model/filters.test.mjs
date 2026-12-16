@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyFilter, isActive, loadSaved, saveFilter, deleteFilter, isDirty } from "../../scripts/omi_board/web/filters.js";
+import { emptyFilter, isActive, loadSaved, saveFilter, deleteFilter, isDirty } from "../../../../scripts/omi_board/web/filters/model/filters.js";
 
 const mem = (init = {}) => ({ d: { ...init }, getItem(k) { return this.d[k] ?? null; }, setItem(k, v) { this.d[k] = v; } });
 test("loadSaved tolerates junk", () => {
@@ -39,6 +39,6 @@ test("isDirty ignores array order", () => {
 
 test("the risk filter offers high, medium and low", async () => {
   const { readFile } = await import("node:fs/promises");
-  const src = await readFile(new URL("../../scripts/omi_board/web/app.js", import.meta.url), "utf8");
+  const src = await readFile(new URL("../../../../scripts/omi_board/web/main.js", import.meta.url), "utf8");
   assert.match(src, /risk: \["high", "medium", "low"\]/);
 });
