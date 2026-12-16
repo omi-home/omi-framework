@@ -106,7 +106,7 @@ def _scope_stop(p: Ports, key: str, outside: list[str]) -> Stop:
 
 def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: str | None = None,
              model: str | None = None, effort: str | None = None, message_file: str | None = None,
-             retry: bool = False) -> Stop:
+             retry: bool = False, gate_result: tuple | None = None) -> Stop:
     reset = None
     nudges_before = p.state.load(key).get("report_nudges", 0)
     if start == "fix" and retry:
@@ -121,8 +121,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             state["attempts"] = 0
             p.state.save(key, state)
             p.board.move_status(key, "in_progress")
-    if start == "review":
-        stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
+    if start in ("review", "gate"):
+        stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
         counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked")
@@ -144,7 +144,13 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         return done(stop)
     gated = start == "review"
     while True:
-        ok, text, outside, stop = (True, "", [], None) if gated else gate(p, sq, key)
+        if gated:
+            ok, text, outside, stop = True, "", [], None
+        elif start == "gate" and gate_result is not None:
+            ok, text, outside, stop = gate_result
+            gate_result = None   # the manual gate's result feeds only the first loop iteration
+        else:
+            ok, text, outside, stop = gate(p, sq, key)
         gated = False
         if not ok:
             if stop is not None and stop.kind == "uncollected":

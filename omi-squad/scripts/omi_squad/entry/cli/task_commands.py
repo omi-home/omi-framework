@@ -93,12 +93,19 @@ def _cmd_gate(args, root):
             board.move_status(args.key, item["status"])
 
     try:
-        ok, text, _, _ = gate(wiring.pipeline_ports(sq, board), sq, args.key)
+        result = gate(wiring.pipeline_ports(sq, board), sq, args.key)
     except InfraError:
         restore()
         raise
+    ok, text, outside, gate_stop = result
     if ok and stuck:
         return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="review")
+    if not ok and item["status"] != "blocked" and not outside and (gate_stop is None or gate_stop.kind != "uncollected"):
+        # A failed manual gate is the engineer's to fix, like a gate fail in `run`: continue from its
+        # gate-fail fix loop (gate log, attempt counts), without re-running this gate. A scope failure
+        # still stops for main (Files decision); only a blocked item's FAIL is printed below.
+        return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="gate",
+                        gate_result=result)
     restore()
     synced = run_use.finish(wiring.pipeline_ports(sq, board), sq, [])   # like run/merge: drain, sync and stop the containers when idle
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]

@@ -231,6 +231,27 @@ class ReviewAgents:
         return Outcome("ok", "")
 
 
+class GateStart(PipelineBase):
+    """`start="gate"` enters the gate loop without a dispatch: a gate failure goes to the engineer."""
+
+    def test_start_gate_failure_goes_to_the_engineer(self):
+        # Catches: a manual gate failure stopping for main (or re-dispatching) instead of a counted
+        # fix round with the gate log, after which the gate passes and the task merges.
+        from omi_squad.agents.use_cases.dispatch import dispatch
+        from omi_squad.entry import wiring
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"})
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None)
+        self.fake.verify_plan.write_text("1")   # the manual gate fails once
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // fixed\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="gate")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # the gate-fail round counts
+        argv = self.fake.harness_argvs()
+        self.assertEqual(len(argv), 2)   # dispatch + the fix resume: no second dispatch
+        self.assertIn("--resume", argv[1])
+        self.assertTrue(any("gate-fail-1.md" in a for a in argv[1]), argv[1])
+
+
 class OutsideTestOrDocAdds(PipelineBase):
     """A test/doc file outside Files of a listed plugin is added to the task and the gate goes on;
     code outside Files still stops at scope (OMI-313)."""

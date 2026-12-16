@@ -94,6 +94,7 @@ class Skill(unittest.TestCase):
         self.assertIn("--repo <repo>", row)
         self.assertIn("gate OMI-n", row)
         self.assertIn("undo", row)
+        self.assertIn("a gate failure goes back to the engineer by itself", row)
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("outside Files:", reviewer)
 
