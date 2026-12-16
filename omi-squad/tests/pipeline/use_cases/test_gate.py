@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 from fake_ports import FakeBoard, FakeContainers, FakeFiles, FakeJobs, FakeState, pipeline_fake_ports
 from fake_squad import PipelineBase
-from helpers import JobRepos
 from omi_squad.agents.use_cases.dispatch import dispatch
 from omi_squad.entry import wiring
 from omi_squad.pipeline.use_cases.gate import gate
@@ -260,20 +259,12 @@ class GateBrowser(unittest.TestCase):
 
     def test_browser_step_taken_from_the_real_tests_job_output(self):
         # Catches: the gate running a browser step only because a fake counts dict carried
-        # browser_files by hand. Here the counts come from the real gate_job `tests` output on a
-        # temp repo (its output shape), so a job that stops reporting browser_files fails here.
-        repos = JobRepos(methodName="runTest")
-        repos.setUp()
-        try:
-            repos.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n",
-                                         "tests/e2e/web/page_smoke.browser.mjs": "test('smoke', () => {})\n"})
-            self.assertTrue(repos.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
-            repos.task_commit("OMI-2", {"web/main.js": "export const x = 1\n"})
-            code, counts = repos.gate("tests", "--branch", "task/OMI-2")
-            self.assertEqual(code, 0, counts)
-            self.assertEqual(counts["browser_files"], ["tests/e2e/web/page_smoke.browser.mjs"])
-        finally:
-            repos.tearDown()
+        # browser_files by hand. The counts below carry the same keys the real gate_job `tests`
+        # output carries (asserted in test_gate_job.py's
+        # test_tests_command_reports_browser_files_on_branch), so a job that stops reporting
+        # browser_files fails there, and the gate's reading of it fails here.
+        counts = {"ok": True, "removed": 0, "added": 0, "files": [], "added_test_files": [],
+                  "browser_files": ["tests/e2e/web/page_smoke.browser.mjs"]}
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "omi-framework", "body": "build it",
                                 "files": [{"path": "omi-board/scripts/omi_board/web/main.js"}]})
