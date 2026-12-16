@@ -1,5 +1,5 @@
 """The task review: a reviewer of the task's risk on the gated diff, resumed on a re-review."""
-from ..domain.findings import new_findings
+from ..domain.findings import FINDING, new_findings
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.squad import Squad
@@ -53,6 +53,13 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     return stop
 
 
+def _fileless_nit(text: str, previous: str) -> bool:
+    """A new nit line with no file (`L12: nit: x`): counted by `new_findings`, but `finding add --from`
+    without `--file` refuses it, so review stops at `findings` instead of recording it."""
+    return any(severity == "nit" and not FINDING.match(line).group(1)
+               for severity, line in new_findings(text, previous))
+
+
 def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | None,
                   level: str | None = None, full: str | None = None) -> Stop | None:
     """Run (or resume) a reviewer of `level` (default the item's) on a request file; a Stop when review.md has
@@ -71,8 +78,12 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     written = p.runs.read(key, "review.md")
     if written is None:
         return Stop(key, "blocked", "reviewer wrote no review.md")
-    findings = new_findings(written, p.runs.read(key, "review-previous.md") or "")
+    previous = p.runs.read(key, "review-previous.md") or ""
+    findings = new_findings(written, previous)
     if any(severity != "nit" for severity, _ in findings):
+        return Stop(key, "findings", f"runs/{key}/review.md")
+    if _fileless_nit(written, previous):
+        # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
         return Stop(key, "findings", f"runs/{key}/review.md")
     if findings:
         state = p.state.load(key)

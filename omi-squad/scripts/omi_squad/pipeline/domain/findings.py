@@ -1,8 +1,9 @@
 """Review findings: the finding-line format reviewers write, and the names of the run files around them (pure)."""
 import re
 
-# The file group is omi-board's quick format (`[^\s:`]+`, optional): every line counted here is one
-# `finding add --from` parses; a file-less `L1:` line counts too and takes the board's --file default.
+# The file group is omi-board's quick format (`[^\s:`]+`, optional): every line counted here is one the
+# board's quick parser matches; a file-less `L1:` line counts too, but `finding add --from` refuses it
+# without `--file`, so a file-less nit stops at `findings` instead of being recorded (see review.py).
 FINDING = re.compile(r"^[-*]?\s*`?(?:([^\s:`]+):)?L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(bug|risk|nit|q): ", re.M)
 # A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
 HEADING = re.compile(r"^\s*#+\s")

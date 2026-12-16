@@ -57,11 +57,16 @@ class FindingBoardParity(unittest.TestCase):
         board_scripts = Path(__file__).resolve().parents[3].parent / "omi-board" / "scripts"
         sys.path.insert(0, str(board_scripts))
         from omi_board.findings.domain.quick_format import parse_quick
+        from omi_board.shared.domain.errors import BoardError
         lines = ("a.go:L1: nit: x", "- `b.go:L3-4: 🔵 nit: y`", "`c.go:L2: nit: z`",
-                 "C:/x.go:L1: nit: w", "a`b.go:L1: nit: x", "L1: nit: no file",
+                 "C:/x.go:L1: nit: w", "a`b.go:L1: nit: x",
                  "a.go:L1: nit: `code` inside", "* a.go:L9-L22: risk: x")
         for line in lines:
-            self.assertEqual(bool(new_findings(line)), bool(parse_quick(line, "a.go")), line)
+            self.assertEqual(bool(new_findings(line)), bool(parse_quick(line, None)), line)
+        # A file-less line counts on neither side without a --file default: the board refuses it.
+        self.assertTrue(new_findings("L12: nit: x"))
+        with self.assertRaises(BoardError):
+            parse_quick("L12: nit: x", None)
 
 
 class RunFileNames(unittest.TestCase):

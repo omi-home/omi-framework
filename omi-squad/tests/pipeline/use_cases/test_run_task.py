@@ -175,6 +175,16 @@ class NitOnlyReview(PipelineBase):
         self.assertEqual(self.board.finding("list", "--item", "OMI-3", "--status", "open"), [])
         self.assertNotIn("nit(s) recorded", (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
 
+    def test_fileless_nit_stops_and_records_nothing(self):
+        # Catches: a file-less nit line reaching `finding add --from` (which refuses it without --file)
+        # instead of stopping at findings like a risk, with nothing recorded and no exception.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: tidy\nL12: nit: no file")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "findings"))
+        self.assertEqual(self.board.finding("list", "--item", "OMI-3", "--status", "open"), [])
+        self.assertNotIn("nit(s) recorded", (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+
     def test_repeated_nit_recorded_once(self):
         # Catches: the same nit line on two reviews of one item recorded twice.
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
