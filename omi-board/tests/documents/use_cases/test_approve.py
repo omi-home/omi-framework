@@ -95,6 +95,17 @@ class Approve(unittest.TestCase):
         self.conn.commit()
         self.assertEqual(self.p.items.closed_tasks("docs/plans/p.md"), {0: "done", 1: "done"})
 
+    def test_plan_with_a_path_error_is_not_approved(self):
+        # Catches: a plan whose Modify path does not exist approving clean.
+        self.write("docs/plans/p.md", "# P\n\n### Task 1: A\n\n**Files:**\n- Modify: `nope.py`\n")
+        self.p = replace(self.p, plans=_FakePlans([{"task": 1, "kind": "path", "path": "nope.py",
+                                                      "line": "Task 1: nope.py is not a file in the repo"}]))
+        with self.assertRaises(BoardError) as caught:
+            approve(self.p, "docs/plans/p.md", by="bob", repo="r")
+        self.assertIn("nope.py is not a file", str(caught.exception))
+        with self.assertRaises(BoardError):
+            get_doc(self.p, "docs/plans/p.md")
+
 
 if __name__ == "__main__":
     unittest.main()

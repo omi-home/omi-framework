@@ -160,5 +160,73 @@ class Check(unittest.TestCase):
         self.assertEqual([f["step"] for f in serial], ["4"])
 
 
+class ImporterAndPath(unittest.TestCase):
+    def _repo_with(self, tmp, extra):
+        repo = _repo(tmp)
+        for rel, text in extra.items():
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        return repo
+
+    def test_importer_of_a_deleted_module_is_listed(self):
+        plan = parse_plan(PLAN.replace(
+            "- Modify:", "- Modify: `omi-board/scripts/omi_board/items.py` (delete it)\n- Modify:"))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"omi-board/scripts/omi_board/use_x.py": "from omi_board.items import x\n",
+                                          "omi-board/tests/test_i.py": "from omi_board.items import x\n"})
+            found = _check(plan, repo)
+        imp = [f for f in found if f.get("kind") == "importer"]
+        self.assertEqual([(f["task"], f["path"], f["module"]) for f in imp],
+                         [(1, "omi-board/scripts/omi_board/use_x.py", ITEMS)])
+        self.assertEqual(line(imp[0]),
+                         f"Task 1: {imp[0]['path']} imports {ITEMS}, which this task deletes:"
+                         " add it to Files or mark it Unaffected")
+
+    def test_name_moved_out_of_a_modified_module_importer_is_listed(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Modify: `omi-board/scripts/omi_board/items.py` (move `thing` out of it)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"omi-board/scripts/omi_board/use_x.py": "from omi_board.items import thing\n"})
+            found = _check(plan, repo)
+        imp = [f for f in found if f.get("kind") == "importer"]
+        self.assertEqual([(f["task"], f["path"], f.get("name")) for f in imp],
+                         [(1, "omi-board/scripts/omi_board/use_x.py", "thing")])
+
+    def test_missing_modify_path_is_an_error(self):
+        plan = parse_plan(PLAN.replace(ITEMS, "omi-board/scripts/omi_board/nope.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        path = [f for f in found if f.get("kind") == "path"]
+        self.assertEqual([(f["task"], f["path"]) for f in path],
+                         [(1, "omi-board/scripts/omi_board/nope.py")])
+        self.assertEqual(line(path[0]),
+                         "Task 1: omi-board/scripts/omi_board/nope.py is not a file in the repo"
+                         " and no earlier task creates it")
+
+    def test_missing_modify_path_without_a_slash_is_not_a_path_error(self):
+        # A bare filename (no slash) is the host-repo fixture shape: approve must not refuse it.
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `extra.go`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        self.assertEqual([f for f in found if f.get("kind") == "path"], [])
+
+    def test_modify_path_created_by_an_earlier_task_is_known(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Create: `omi-board/scripts/omi_board/newmod.py`\n\n"
+                          "### Task 2: B\n\n**Files:**\n"
+                          "- Modify: `omi-board/scripts/omi_board/newmod.py`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        self.assertEqual([f for f in found if f.get("kind") == "path"], [])
+
+    def test_dotted_symbol_modify_line_is_an_error(self):
+        plan = parse_plan(PLAN.replace(ITEMS, "omi_board.items"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        path = [f for f in found if f.get("kind") == "path"]
+        self.assertEqual([(f["task"], f["path"]) for f in path], [(1, "omi_board.items")])
+
+
 if __name__ == "__main__":
     unittest.main()

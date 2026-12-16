@@ -48,7 +48,7 @@ def _cmd_files_check(args, conn, root):
     text = ports.files.read_plan(path)
     parsed = parse_plan(text, args.plan)
     if not args.fix:
-        found = files_check(ports, parsed)
+        found = files_check(ports, parsed, task=args.task)
         return {"missing": found}, "\n".join(check_line(f) for f in found) or "(no missing tests)"
     tasks = _task_range(args.tasks) if args.tasks else None
     if conn is None and tasks is None:
@@ -71,5 +71,6 @@ def register(sub, common, command):
 
     p = command("files-check", _cmd_files_check, "list tests that use a task's modified files but are not in its Files")
     p.add_argument("plan"); p.add_argument("--repo", required=True, help="repo path, e.g. sandbox/api")
+    p.add_argument("--task", type=int, help="check only this task")
     p.add_argument("--fix", action="store_true", help="add each flagged test to its task's Files in the plan")
     p.add_argument("--tasks", help="with --fix: task number or range, e.g. 10-11 (default: every task not done or cancelled)")

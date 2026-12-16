@@ -59,6 +59,16 @@ def runs_serially(command: str) -> bool:
 
 
 def line(finding: dict) -> str:
+    if finding.get("kind") == "path":
+        reason = finding.get("reason") or "is not a file in the repo and no earlier task creates it"
+        return f"Task {finding['task']}: {finding['path']} {reason}"
+    if finding.get("kind") == "importer":
+        what = f"imports {finding['module']}"
+        if finding.get("name"):
+            what = f"imports {finding['name']} from {finding['module']}"
+        elif finding.get("deleted"):
+            what = f"imports {finding['module']}, which this task deletes"
+        return f"Task {finding['task']}: {finding['path']} {what}: add it to Files or mark it Unaffected"
     if finding.get("kind") == "step-file":
         return (f"Task {finding['task']}: step names {finding['path']}, which is not in its Files:"
                 " add it (Modify or Test) or reword the step")

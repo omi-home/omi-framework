@@ -11,6 +11,14 @@ from omi_squad.shared.adapters.git import Git as RealGit
 from omi_squad.shared.adapters.harness import registry as harness_registry
 
 
+def item_with_plan(plan="docs/plans/p.md", number=2, files_check=()):
+    """An item dict for a plan task: links to `plan` as its `plan_task_number`-th task, `files_check` scripted."""
+    return {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "body": "build it",
+            "parent": None, "effective_level": "medium",
+            "links": [{"kind": "plan", "target": plan}], "plan_task_number": number,
+            "files": [], "files_check_result": list(files_check)}
+
+
 class FakeBoard:
     """A board double: shows one item, picks a scripted profile, records every write."""
 
@@ -111,6 +119,10 @@ class FakeBoard:
 
     def require_approved(self, label, path):
         self.calls.append(("require_approved", label, path))
+
+    def files_check(self, plan_rel, repo, task=None):
+        self.calls.append(("files_check", plan_rel, repo, task))
+        return list(self.item.get("files_check_result", []))
 
 
 class FakeContainers:
@@ -309,8 +321,8 @@ class PlanFakeBoard:
         self.calls.append(("pick_for", role, level))
         return {"profile": f"{role}-{level}", "account": "A"}
 
-    def files_check(self, plan_rel, repo):
-        self.calls.append(("files_check", plan_rel, repo))
+    def files_check(self, plan_rel, repo, task=None):
+        self.calls.append(("files_check", plan_rel, repo, task))
         return []
 
     def call(self, *args, **kwargs):

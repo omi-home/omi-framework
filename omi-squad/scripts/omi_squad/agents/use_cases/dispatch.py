@@ -26,7 +26,18 @@ def resumable(p: Ports, answer: dict, model: str, old_model: str | None, old_har
 def dispatch(p: Ports, sq: Squad, key: str, profile: str | None, model: str | None,
              effort: str | None) -> Outcome:
     """The task's first run: on `profile` when given (`run --profile`), else on a profile of the task's level."""
-    build_packet.check_design(p, sq, p.board.show(key))
+    item = p.board.show(key)
+    build_packet.check_design(p, sq, item)
+    plan = next((link["target"] for link in item.get("links", []) if link.get("kind") == "plan"), None)
+    number = item.get("plan_task_number")
+    if plan and number:
+        found = [f for f in p.board.files_check(plan, item.get("repo") or "", task=number)
+                 if f.get("kind") in ("importer", "path")]
+        if found:
+            paths = ", ".join(f.get("path") or f.get("module") or "" for f in found)
+            return Outcome("needs_decision",
+                           f"files-check against develop found {len(found)} issue(s) naming {paths}: "
+                           + "; ".join(f.get("line") or str(f) for f in found))
     p.board.lock(key)   # all files or none: a conflict raises before anything changes
     p.board.move_stage(key, "running")
     return agent_run(p, sq, key, kind="eng", role="engineer", profile=profile, model=model, effort=effort,
