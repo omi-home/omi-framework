@@ -7,7 +7,6 @@ import unittest
 
 from fake_http import MESSAGES_HEADERS, FakeHttp, _http_error, _Response
 from helpers import SCRIPTS, make_root
-from omi_board import squad_config as sc
 from omi_board.accounts.use_cases.add_account import add_account as add_account_case
 from omi_board.entry.wiring import accounts_ports
 from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
@@ -50,7 +49,7 @@ class ReadersTest(unittest.TestCase):
         self.assertTrue(all(s["id"] in PROVIDERS for s in subscriptions() if s["supported"]))
 
     def test_registries_import_alone(self):
-        # Catches: an import cycle that works only when squad_config or quota is imported first.
+        # Catches: an import cycle that works only when settings or quota is imported first.
         for mod in ("omi_board.shared.domain.providers", "omi_board.shared.domain.harnesses",
                     "omi_board.quota.adapters.claude_subscription_api", "omi_board.quota.adapters.readers",
                     "omi_board.quota.domain.harness_events", "omi_board.quota.use_cases.record",

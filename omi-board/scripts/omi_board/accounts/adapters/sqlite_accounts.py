@@ -44,6 +44,10 @@ class SqliteAccounts:
                 "prices": {p: r[f"price_{p}"] for p in PRICES}, "usage": {},
                 "provider": provider, "read_cost": self.read_cost(provider)}
 
+    def subscription_accounts(self) -> list:
+        return self.conn.execute(
+            "SELECT * FROM accounts WHERE kind='subscription' AND enabled=1 AND secret IS NOT NULL ORDER BY priority").fetchall()
+
     def subscription_names(self) -> list[str]:
         return [r[0] for r in self.conn.execute(
             "SELECT name FROM accounts WHERE kind='subscription' ORDER BY priority, id")]

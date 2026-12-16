@@ -1,11 +1,11 @@
 import sqlite3
 from pathlib import Path
 
-from .. import squad_config
 from ..accounts.adapters.dpapi_secret_box import DpapiSecretBox
 from ..accounts.adapters.model_catalog_http import ModelCatalogHttp
 from ..accounts.adapters.sqlite_accounts import SqliteAccounts
 from ..accounts.ports import Ports as AccountsPorts
+from ..accounts.use_cases.add_account import add_account as add_account_case
 from ..accounts.use_cases.rest_account import rest_account as rest_account_case
 from ..accounts.use_cases.secret_of import secret_of as secret_of_case
 from ..coordination.adapters.sqlite_coordination import SqliteCoordination
@@ -27,11 +27,20 @@ from ..milestones.ports import Ports as MilestonesPorts
 from ..plans.adapters.repo_files import RepoFiles
 from ..plans.adapters.sqlite_plans import SqlitePlans
 from ..plans.ports import Ports as PlansPorts
+from ..profiles.adapters.sqlite_profiles import SqliteProfiles
+from ..profiles.ports import Ports as ProfilesPorts
+from ..profiles.use_cases.add_profile import add_profile as add_profile_case
+from ..profiles.use_cases.check_profile import check_profiles as check_profiles_case
+from ..profiles.use_cases.edit_profile import edit_profile as edit_profile_case
 from ..quota.adapters.readers import PROVIDERS, Readers
 from ..quota.adapters.sqlite_quota import SqliteQuota
 from ..quota.ports import Ports as QuotaPorts
+from ..quota.use_cases.current import current as quota_current_case
 from ..runs.adapters.sqlite_runs import SqliteRuns
 from ..runs.ports import Ports as RunsPorts
+from ..settings.adapters.setting_file import SettingFile
+from ..settings.adapters.sqlite_settings import SqliteSettings
+from ..settings.ports import Ports as SettingsPorts
 
 
 class _ItemsBridge:
@@ -170,7 +179,7 @@ class _SquadProfiles:
         self.conn = conn
 
     def check_profiles(self) -> None:
-        squad_config._check_profiles(self.conn)
+        check_profiles_case(profiles_ports(self.conn))
 
 
 class _Accounts:
@@ -189,10 +198,93 @@ class _Accounts:
         rest_account_case(accounts_ports(self.conn), name, until, error, actor)
 
     def settings(self):
-        return squad_config._settings(self.conn)
+        return settings_ports(self.conn).settings.settings_values()
 
 
 def quota_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None) -> QuotaPorts:
     """`opener` is the HTTP opener of the quota reads (default urllib.request.urlopen, looked up per read)."""
     quota = SqliteQuota(conn)
     return QuotaPorts(quota=quota, accounts=_Accounts(conn), readers=Readers(quota, opener))
+
+class _ProfileAccounts:
+    """The accounts the profile checks and a pick read, through the accounts use cases/repo."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def account(self, name):
+        return accounts_ports(self.conn).accounts.account(name)
+
+    def models(self, account_id):
+        return accounts_ports(self.conn).accounts.models(account_id)
+
+    def subscription_accounts(self):
+        return accounts_ports(self.conn).accounts.subscription_accounts()
+
+    def usable_accounts(self):
+        return list(PROVIDERS)
+
+
+class _ProfileSettings:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def settings_values(self):
+        return settings_ports(self.conn).settings.settings_values()
+
+
+class _ProfileRuns:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def running_counts(self):
+        return SqliteRuns(self.conn).running_counts()
+
+    def last_run_by_account(self):
+        return SqliteRuns(self.conn).last_run_by_account()
+
+
+def profiles_ports(conn: sqlite3.Connection, root: Path | None = None) -> ProfilesPorts:
+    return ProfilesPorts(profiles=SqliteProfiles(conn), accounts=_ProfileAccounts(conn),
+                         settings=_ProfileSettings(conn), runs=_ProfileRuns(conn))
+
+
+class _SettingsAccounts:
+    """The default subscription an import creates (its secret comes from the environment)."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def add_default_account(self, actor, models):
+        import os
+        return add_account_case(accounts_ports(self.conn), "default", "subscription", actor,
+                                secret=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), models=models)
+
+
+class _SettingsProfiles:
+    """The profile use cases settings calls, each with the profiles Ports of the same connection."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def all_profiles(self):
+        return profiles_ports(self.conn).profiles.all_profiles()
+
+    def add_profile(self, name, role, model, effort, actor, harness="claudecode", account=None, level="medium"):
+        return add_profile_case(profiles_ports(self.conn), name, role, model, effort, actor, harness=harness,
+                                account=account, level=level)
+
+    def edit_profile(self, name, actor, **fields):
+        return edit_profile_case(profiles_ports(self.conn), name, actor, **fields)
+
+    def accounts_in_show(self, now):
+        conn = self.conn
+        accounts = accounts_ports(conn).accounts
+        return [{**accounts.account_dict(r), "usage": quota_current_case(quota_ports(conn), r["name"], now)}
+                for r in accounts.all_accounts()]
+
+
+def settings_ports(conn: sqlite3.Connection, root: Path | None = None) -> SettingsPorts:
+    return SettingsPorts(settings=SqliteSettings(conn),
+                         setting_file=SettingFile(root if root is not None else _root_of(conn)),
+                         accounts=_SettingsAccounts(conn), profiles=_SettingsProfiles(conn))

@@ -22,7 +22,6 @@ from .findings.use_cases.add_finding import add_finding
 from .findings.use_cases.lifecycle import dismiss, plan, release, resolve
 from .findings.use_cases.list_findings import list_findings, show
 from .findings.use_cases.match import match
-from . import squad_config as sc
 from .accounts.domain.account_rules import KINDS, clean_secret
 from .accounts.use_cases import add_account as add_account_case, edit_account as edit_account_case, fetch_models, move_account as move_account_case, remove_account as remove_account_case, rest_account as rest_account_case, secret_of as secret_of_case, set_models as set_models_case
 from .coordination.use_cases import locks as locks_case, queue as queue_case
@@ -33,6 +32,16 @@ from .plans.domain.run_steps import line as check_line
 from .plans.use_cases.files_check import check as files_check
 from .plans.use_cases.import_plan import import_plan
 from .quota.use_cases import record as record_case, refresh as refresh_case, threshold_usage as threshold_usage_case
+from .profiles.domain.defaults import DEFAULT_PROFILES, QUALITY_CONTROL_PROFILE
+from .profiles.use_cases.add_profile import add_profile as add_profile_case
+from .profiles.use_cases.edit_profile import edit_profile as edit_profile_case
+from .profiles.use_cases.move_profile import move_profile as move_profile_case
+from .profiles.use_cases.pick import pick as pick_case, pick_for as pick_for_case
+from .profiles.use_cases.remove_profile import remove_profile as remove_profile_case
+from .settings.domain.settings_rules import DEFAULTS
+from .settings.use_cases.import_setting import import_setting as import_setting_case
+from .settings.use_cases.set_setting import set_setting as set_setting_case
+from .settings.use_cases.show import show as show_case
 from .runs.domain.run_fields import COLUMNS, skills_json
 from .runs.use_cases import list_runs as list_runs_case, record_run
 from .items.domain import catalog, sections
@@ -482,7 +491,7 @@ def _prices(args) -> dict:
 
 
 def _cmd_sc_show(args, conn, root):
-    data = sc.show(conn, _now())
+    data = show_case(wiring.settings_ports(conn, root), _now())
     lines = [f"{k}: {v}" for k, v in data["settings"].items()]
     lines += ["accounts:", *(f"  {_account_line(a)}" for a in data["accounts"])]
     lines += ["profiles:", *(f"  {_profile_line(p)}" for p in data["profiles"])]
@@ -490,8 +499,8 @@ def _cmd_sc_show(args, conn, root):
 
 
 def _cmd_sc_set(args, conn, root):
-    sc.set_setting(conn, args.key, args.value, args.actor)
-    value = sc.show(conn, _now())["settings"][args.key]
+    set_setting_case(wiring.settings_ports(conn, root), args.key, args.value, args.actor)
+    value = show_case(wiring.settings_ports(conn, root), _now())["settings"][args.key]
     return {"key": args.key, "value": value}, f"{args.key}: {value}"
 
 
@@ -531,7 +540,7 @@ def _cmd_sc_account_move(args, conn, root):
 
 
 def _cmd_sc_account_list(args, conn, root):
-    data = sc.show(conn, _now())["accounts"]
+    data = show_case(wiring.settings_ports(conn, root), _now())["accounts"]
     return data, "\n".join(_account_line(a) for a in data) or "(no accounts)"
 
 
@@ -542,7 +551,7 @@ def _cmd_sc_account_secret(args, conn, root):
 
 def _cmd_sc_account_rest(args, conn, root):
     rest_account_case.rest_account(wiring.accounts_ports(conn), args.name, _nullable(args.until), _nullable(args.error), args.actor)
-    a = next(a for a in sc.show(conn, _now())["accounts"] if a["name"] == args.name)
+    a = next(a for a in show_case(wiring.settings_ports(conn, root), _now())["accounts"] if a["name"] == args.name)
     return a, _account_line(a)
 
 
@@ -579,8 +588,8 @@ def _cmd_sc_account_models(args, conn, root):
 
 
 def _cmd_sc_profile_add(args, conn, root):
-    p = sc.add_profile(conn, args.name, args.role, args.model, args.effort, args.actor, harness=args.harness,
-                       account=None if args.no_account else _nullable(args.account), level=args.level)
+    p = add_profile_case(wiring.profiles_ports(conn), args.name, args.role, args.model, args.effort, args.actor, harness=args.harness,
+                         account=None if args.no_account else _nullable(args.account), level=args.level)
     return p, _profile_line(p)
 
 
@@ -593,22 +602,22 @@ def _cmd_sc_profile_edit(args, conn, root):
         fields["account"] = None
     if args.disable or args.enable:
         fields["enabled"] = args.enable
-    p = sc.edit_profile(conn, args.name, args.actor, **fields)
+    p = edit_profile_case(wiring.profiles_ports(conn), args.name, args.actor, **fields)
     return p, _profile_line(p)
 
 
 def _cmd_sc_profile_remove(args, conn, root):
-    sc.remove_profile(conn, args.name, args.actor)
+    remove_profile_case(wiring.profiles_ports(conn), args.name, args.actor)
     return {"name": args.name, "removed": True}, f"{args.name}: removed"
 
 
 def _cmd_sc_profile_move(args, conn, root):
-    sc.move_profile(conn, args.name, args.position, args.actor)
+    move_profile_case(wiring.profiles_ports(conn), args.name, args.position, args.actor)
     return _cmd_sc_profile_list(args, conn, root)
 
 
 def _cmd_sc_profile_list(args, conn, root):
-    data = sc.show(conn, _now())["profiles"]
+    data = show_case(wiring.settings_ports(conn, root), _now())["profiles"]
     return data, "\n".join(_profile_line(p) for p in data)
 
 
@@ -619,68 +628,16 @@ def _cmd_sc_pick(args, conn, root):
         raise BoardError("pick takes a profile name, or --role and --level")
     now = _now()
     usage = threshold_usage_case.threshold_usage(wiring.quota_ports(conn), now)
-    data = (sc.pick(conn, args.profile, now, threshold_usage=usage) if args.profile is not None
-            else sc.pick_for(conn, args.role, args.level, now, threshold_usage=usage))
+    data = (pick_case(wiring.profiles_ports(conn), args.profile, now, threshold_usage=usage) if args.profile is not None
+            else pick_for_case(wiring.profiles_ports(conn), args.role, args.level, now, threshold_usage=usage))
     return data, f"{data['profile']}: {data['account']} ({data['kind']}) {data['model']} {data['effort']}"
-
-
-_IMPORT_SETTINGS = {"runner": "runner", "baseBranch": "base_branch", "maxParallel": "max_parallel",
-                    "maxAttempts": "max_attempts"}
 
 
 def _cmd_sc_import_setting(args, conn, root):
     """One-time move of omi-setting.json `squad` onto the board. The file is rewritten last, inside the board
     transaction, so a failed write rolls the board back too."""
-    path = Path(root) / ".omi" / "omi-setting.json"
-    if not path.is_file():
-        return {"imported": False}, "no .omi/omi-setting.json: nothing to import"
-    raw = path.read_bytes()
-    try:
-        setting = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise BoardError(f".omi/omi-setting.json: {exc}") from None
-    if not isinstance(setting, dict) or "squad" not in setting:
-        return {"imported": False}, "no squad section in .omi/omi-setting.json: nothing to import"
-    squad = setting["squad"]
-    profiles = squad.get("profiles") or {} if isinstance(squad, dict) else None
-    if not isinstance(profiles, dict) or not all(isinstance(p, dict) for p in profiles.values()):
-        raise BoardError(".omi/omi-setting.json: squad.profiles must map names to objects")
-    current = sc.show(conn, _now())
-    by_name = lambda profiles: sorted(profiles, key=lambda p: p["name"])   # noqa: E731
-    if (current["accounts"] or current["settings"] != sc.DEFAULTS
-            or by_name(current["profiles"]) != by_name([*sc.DEFAULT_PROFILES, sc.QUALITY_CONTROL_PROFILE])):
-        raise BoardError("the board already holds squad config: import-setting only fills an empty one;"
-                         " edit it with squad-config instead")
-    for file_key, key in _IMPORT_SETTINGS.items():
-        if file_key in squad:
-            sc.set_setting(conn, key, squad[file_key], args.actor)
-    defaults = [p["name"] for p in sc.DEFAULT_PROFILES]
-    for name, p in profiles.items():
-        fields = {"role": p.get("role"), "model": p.get("model"), "effort": p.get("effort"),
-                  "harness": p.get("harness") or "claudecode"}
-        if name in defaults:   # keeps its default level; a default the file leaves out stays as it is (off)
-            sc.edit_profile(conn, name, args.actor, enabled=True, **fields)
-        else:
-            sc.add_profile(conn, name, fields.pop("role"), fields.pop("model"), fields.pop("effort"), args.actor,
-                           **fields)
-    # The account gets only the models the file's profiles use.
-    models = list(dict.fromkeys(str(p.get("model")).strip() for p in profiles.values()))
-    account = add_account_case.add_account(wiring.accounts_ports(conn), "default", "subscription", args.actor,
-                             secret=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), models=models)
-    rest = {k: v for k, v in setting.items() if k != "squad"}
-    try:
-        path.with_name(path.name + ".bak").write_bytes(raw)
-        path.write_bytes((json.dumps(rest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-    except OSError as exc:
-        raise BoardError(f"cannot write {path}: {exc.strerror}") from None
-    data = {"imported": True, "settings": sc.show(conn, _now())["settings"],
-            "profiles": [p["name"] for p in sc.show(conn, _now())["profiles"]],
-            "account": account["name"], "has_secret": account["has_secret"]}
-    text = (f"imported squad settings and profiles {', '.join(data['profiles'])}; account default "
-            f"({'with' if account['has_secret'] else 'without'} a secret); backup omi-setting.json.bak")
-    if not account["enabled"]:
-        text += "\n" + _OFF_HINT.format(name=account["name"])
-    return data, text
+    result = import_setting_case(wiring.settings_ports(conn, root), args.actor)
+    return result["data"], result["text"]
 
 
 # ---- parser -----------------------------------------------------------------------------------------------
@@ -829,7 +786,7 @@ def build_parser() -> argparse.ArgumentParser:
         return sp
 
     leaf(ssub, "show", _cmd_sc_show, "settings, accounts (secret hints only) and profiles")
-    p = leaf(ssub, "set", _cmd_sc_set, f"set one of {', '.join(sc.DEFAULTS)}")
+    p = leaf(ssub, "set", _cmd_sc_set, f"set one of {', '.join(DEFAULTS)}")
     p.add_argument("key"); p.add_argument("value")
 
     account = ssub.add_parser("account", help="subscription and api accounts")

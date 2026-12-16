@@ -5,11 +5,11 @@ import unittest
 from pathlib import Path
 
 from helpers import make_root
-from omi_board import squad_config as sc
 from omi_board.accounts.use_cases.add_account import add_account as add_account_case
 from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
 from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
-from omi_board.entry.wiring import accounts_ports, quota_ports
+from omi_board.entry.wiring import accounts_ports, quota_ports, settings_ports
+from omi_board.settings.use_cases.show import show
 from omi_board.quota.use_cases.record import record
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -55,10 +55,10 @@ class Record(unittest.TestCase):
         # Catches: a hit limit recorded but the account left ready, or rested until the wrong window's reset.
         answer = self.do(record, "A", event("rate_limited", five=1.0), "squad", NOW)
         self.assertEqual(answer, {"limited": True, "resets_at": FIVE_RESET})
-        self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["resting_until"], FIVE_RESET)
+        self.assertEqual(show(settings_ports(self.conn), NOW)["accounts"][0]["resting_until"], FIVE_RESET)
         self.assertEqual(len(self.samples()), 2)
         self.assertEqual(self.do(record, "B", EVENT, "squad", NOW), {"limited": False, "resets_at": None})
-        self.assertIsNone(sc.show(self.conn, NOW)["accounts"][1]["resting_until"])
+        self.assertIsNone(show(settings_ports(self.conn), NOW)["accounts"][1]["resting_until"])
 
     def test_record_two_limited_windows_one_without_reset(self):
         # Catches: last_error naming a window whose reset is not the one the account rests until.
@@ -67,7 +67,7 @@ class Record(unittest.TestCase):
         data["rate_limit_info"]["unifiedWindows"]["seven_day"]["status"] = "rejected"
         answer = self.do(record, "A", json.dumps(data), "squad", NOW)
         self.assertEqual(answer, {"limited": True, "resets_at": SEVEN_RESET})
-        account = sc.show(self.conn, NOW)["accounts"][0]
+        account = show(settings_ports(self.conn), NOW)["accounts"][0]
         self.assertEqual((account["resting_until"], account["last_error"]),
                          (SEVEN_RESET, "usage limit: seven_day rejected"))
 
@@ -77,23 +77,23 @@ class Record(unittest.TestCase):
         data["rate_limit_info"]["unifiedWindows"]["seven_day_opus"] = {"status": "rejected", "resetsAt": 1796648400}
         self.assertEqual(self.do(record, "A", json.dumps(data), "squad", NOW),
                          {"limited": True, "resets_at": FIVE_RESET})
-        self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["resting_until"], FIVE_RESET)
+        self.assertEqual(show(settings_ports(self.conn), NOW)["accounts"][0]["resting_until"], FIVE_RESET)
         self.assertEqual(sorted(r["window"] for r in self.samples()), ["five_hour", "seven_day"])
         top = json.dumps({"type": "rate_limit_event", "rate_limit_info": {
             "status": "rejected", "rateLimitType": "seven_day_opus"}})   # no reset: rest one hour
         self.assertEqual(self.do(record, "B", top, "squad", NOW),
                          {"limited": True, "resets_at": "2026-12-07T11:00:00.000Z"})
-        self.assertEqual(sc.show(self.conn, NOW)["accounts"][1]["resting_until"], "2026-12-07T11:00:00.000Z")
+        self.assertEqual(show(settings_ports(self.conn), NOW)["accounts"][1]["resting_until"], "2026-12-07T11:00:00.000Z")
 
     def test_record_never_shortens_a_rest(self):
         # Catches: a run's 5h limit overwriting an operator's longer rest.
         self.do(rest_account_case, "A", "2026-12-08T10:00:00Z", "operator", "web")
         self.do(record, "A", event("rejected", five=1.0), "squad", NOW)
-        account = sc.show(self.conn, NOW)["accounts"][0]
+        account = show(settings_ports(self.conn), NOW)["accounts"][0]
         self.assertEqual((account["resting_until"], account["last_error"]), ("2026-12-08T10:00:00.000Z", "operator"))
         self.do(rest_account_case, "B", "2026-12-07T09:00:00Z", "old", "web")   # already past: replaced
         self.do(record, "B", event("rejected", five=1.0), "squad", NOW)
-        self.assertEqual(sc.show(self.conn, NOW)["accounts"][1]["resting_until"], FIVE_RESET)
+        self.assertEqual(show(settings_ports(self.conn), NOW)["accounts"][1]["resting_until"], FIVE_RESET)
 
     def test_record_prunes_old_samples(self):
         # Catches: samples piling up forever.

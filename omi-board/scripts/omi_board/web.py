@@ -21,12 +21,17 @@ from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import squad_config
 from .accounts.use_cases import add_account as add_account_case, edit_account as edit_account_case, fetch_models, move_account as move_account_case, remove_account as remove_account_case, set_models as set_models_case
 from .documents.use_cases.diff import diff as diff_doc
 from .documents.use_cases.show_docs import get_doc, version_content
 from .entry import wiring
+from .profiles.use_cases.add_profile import add_profile as add_profile_case
+from .profiles.use_cases.edit_profile import edit_profile as edit_profile_case
+from .profiles.use_cases.move_profile import move_profile as move_profile_case
+from .profiles.use_cases.remove_profile import remove_profile as remove_profile_case
 from .quota.use_cases import due as quota_due, refresh as quota_refresh
+from .settings.use_cases.set_setting import set_setting as set_setting_case
+from .settings.use_cases.show import show as show_case
 from .shared.adapters.sqlite.connection import open_board, open_readonly, transaction
 from .shared.domain.errors import BoardError
 from .shared.domain.stamps import utc_stamp
@@ -110,7 +115,7 @@ def _fetch_models(conn, body, name):
 # (method, path regex, handler(conn, body, *groups)).
 _ROUTES = [
     ("PUT", r"/api/settings/setting/([^/]+)",
-     lambda conn, body, key: squad_config.set_setting(conn, key, _fields(body, set(), ("value",))["value"], ACTOR)),
+     lambda conn, body, key: set_setting_case(wiring.settings_ports(conn), key, _fields(body, set(), ("value",))["value"], ACTOR)),
     ("POST", r"/api/settings/account",
      lambda conn, body: add_account_case.add_account(wiring.accounts_ports(conn), actor=ACTOR, **_fields(body, _ACCOUNT_ADD, ("name", "kind")))),
     ("PUT", r"/api/settings/account/([^/]+)",
@@ -122,15 +127,15 @@ _ROUTES = [
          wiring.accounts_ports(conn), name, _fields(body, set(), ("priority",))["priority"], ACTOR)),
     ("PUT", r"/api/settings/account/([^/]+)/models", _models),
     ("POST", r"/api/settings/profile",
-     lambda conn, body: squad_config.add_profile(
-         conn, actor=ACTOR, **_fields(body, {"harness", "account", "level"}, ("name", "role", "model", "effort")))),
+     lambda conn, body: add_profile_case(
+         wiring.profiles_ports(conn), actor=ACTOR, **_fields(body, {"harness", "account", "level"}, ("name", "role", "model", "effort")))),
     ("PUT", r"/api/settings/profile/([^/]+)",
-     lambda conn, body, name: squad_config.edit_profile(conn, name, ACTOR, **_fields(body, _PROFILE_EDIT))),
+     lambda conn, body, name: edit_profile_case(wiring.profiles_ports(conn), name, ACTOR, **_fields(body, _PROFILE_EDIT))),
     ("PUT", r"/api/settings/profile/([^/]+)/position",
-     lambda conn, body, name: squad_config.move_profile(
-         conn, name, _fields(body, set(), ("position",))["position"], ACTOR)),
+     lambda conn, body, name: move_profile_case(
+         wiring.profiles_ports(conn), name, _fields(body, set(), ("position",))["position"], ACTOR)),
     ("DELETE", r"/api/settings/profile/([^/]+)",
-     lambda conn, body, name: squad_config.remove_profile(conn, name, ACTOR)),
+     lambda conn, body, name: remove_profile_case(wiring.profiles_ports(conn), name, ACTOR)),
     ("POST", r"/api/settings/account/([^/]+)/probe", _refresh),
     ("POST", r"/api/settings/account/([^/]+)/fetch-models", _fetch_models),
 ]
@@ -209,7 +214,7 @@ class _Handler(BaseHTTPRequestHandler):
                 ref = self._query("path")
                 self._json(200, {"diff": self._read(lambda conn: diff_doc(wiring.documents_ports(conn, self.server.root), ref))})
             elif path == "/api/settings":
-                self._json(200, {**self._read(lambda conn: squad_config.show(conn, _now())), "csrf": self.server.csrf})
+                self._json(200, {**self._read(lambda conn: show_case(wiring.settings_ports(conn), _now())), "csrf": self.server.csrf})
             elif path == "/api/events":
                 self._events()
             else:
@@ -274,7 +279,7 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     with transaction(conn):
                         handler(conn, body, *groups)
-                self._json(200, squad_config.show(conn, _now()))
+                self._json(200, show_case(wiring.settings_ports(conn), _now()))
             finally:
                 conn.close()
         except BoardError as exc:

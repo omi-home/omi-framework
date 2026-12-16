@@ -244,7 +244,7 @@ CREATE TABLE document_versions (
     # (secret_box), their protocol and model list, quota samples per subscription (and when the usage endpoint may
     # be asked again), profiles with an optional pinned account, their change history, and the account each run
     # used (a name kept as history, not a foreign key: accounts may be deleted). Cross-field rules (base URL, priority,
-    # pins, profile positions) live in squad_config. Each profile has a level and a position inside its role + level
+    # pins, profile positions) live in the profiles feature. Each profile has a level and a position inside its role + level
     # (1 = tried first). Also each item's level (set by the plan; NULL falls back by risk) and the skills
     # each run used (JSON object: skill name -> count). items is rebuilt to add level and the stage `waiting`.
     f"""
@@ -362,7 +362,7 @@ DROP TABLE squad_settings;
 ALTER TABLE squad_settings_new RENAME TO squad_settings;
 """,
     # 9: a board that has accounts but no profile rows read the defaults, which are now off: store them on (snapshot of
-    # squad_config.DEFAULT_PROFILES). A board without accounts keeps the defaults off in code.
+    # profiles.domain.defaults.DEFAULT_PROFILES). A board without accounts keeps the defaults off in code.
     """
 INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)
 SELECT name, role, harness, model, effort, level, position, 1 FROM (

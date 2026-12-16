@@ -4,11 +4,11 @@ import tempfile
 import unittest
 
 from helpers import make_root
-from omi_board import squad_config as sc
 from omi_board.accounts.use_cases.add_account import add_account
 from omi_board.accounts.use_cases.edit_account import edit_account
 from omi_board.accounts.use_cases.secret_of import secret_of
-from omi_board.entry.wiring import accounts_ports
+from omi_board.entry.wiring import accounts_ports, settings_ports
+from omi_board.settings.use_cases.show import show
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
 
@@ -31,7 +31,7 @@ class AddAccount(unittest.TestCase):
     def test_secret_never_in_the_answer(self):
         # Catches: the secret in the add result or in show (only the hint may appear).
         added = self.do(add_account, "A", "subscription", "t", secret=SECRET, models=["sonnet"])
-        shown = sc.show(self.conn, "2026-12-07T10:00:00Z")
+        shown = show(settings_ports(self.conn), "2026-12-07T10:00:00Z")
         for text in (json.dumps(added), json.dumps(shown)):
             self.assertNotIn(SECRET, text)
         account = shown["accounts"][0]
@@ -43,7 +43,7 @@ class AddAccount(unittest.TestCase):
         self.assertEqual((first["priority"], first["models"], first["enabled"]), (1, ["sonnet", "opus"], True))
         self.do(add_account, "B", "subscription", "t", secret="tok-B-0000")
         self.do(add_account, "C", "subscription", "t", secret="tok-C-0000", priority=1)
-        self.assertEqual([a["name"] for a in sc.show(self.conn, "2026-12-07T10:00:00Z")["accounts"]],
+        self.assertEqual([a["name"] for a in show(settings_ports(self.conn), "2026-12-07T10:00:00Z")["accounts"]],
                          ["C", "A", "B"])
         with self.assertRaisesRegex(BoardError, "^account 'A' already exists$"):
             self.do(add_account, " A ", "subscription", "t", secret="tok-A-0000")

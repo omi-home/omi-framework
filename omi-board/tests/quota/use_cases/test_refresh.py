@@ -7,11 +7,11 @@ from pathlib import Path
 
 from fake_http import MESSAGES_HEADERS, FakeHttp, _http_error, _Response
 from helpers import make_root
-from omi_board import squad_config as sc
 from omi_board.accounts.use_cases.add_account import add_account as add_account_case
 from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
 from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
-from omi_board.entry.wiring import accounts_ports, quota_ports
+from omi_board.entry.wiring import accounts_ports, quota_ports, settings_ports
+from omi_board.settings.use_cases.show import show
 from omi_board.quota.adapters.claude_subscription_api import MESSAGES_URL, USAGE_URL
 from omi_board.quota.use_cases.current import current
 from omi_board.quota.use_cases.record import record
@@ -84,7 +84,7 @@ class Refresh(unittest.TestCase):
                         messages=lambda: _http_error(MESSAGES_URL, 429, headers))
         result = refresh(quota_ports(self.conn, opener=http), "A", "t", NOW)
         self.assertEqual((result["limited"], result["resets_at"]), (True, FIVE_RESET))
-        self.assertEqual(sc.show(self.conn, NOW)["accounts"][0]["resting_until"], FIVE_RESET)
+        self.assertEqual(show(settings_ports(self.conn), NOW)["accounts"][0]["resting_until"], FIVE_RESET)
         self.assertTrue(all(r.closed for r in http.answers))
 
     def test_refresh_errors(self):

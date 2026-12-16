@@ -622,7 +622,7 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_wrong_field_types_are_400(self):
-        # Catches: a JSON value of the wrong type reaching squad_config (a list of chars, "false" read as true).
+        # Catches: a JSON value of the wrong type reaching settings (a list of chars, "false" read as true).
         self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription"})
         cases = [("POST", "/api/settings/account", {"name": 5, "kind": "subscription"}),
                  ("PUT", "/api/settings/account/sub/models", {"add": "x"}),
@@ -644,7 +644,7 @@ class SettingsApi(unittest.TestCase):
         # Catches: an unforeseen exception dropping the connection or leaking a traceback (with a secret) in the body.
         boom = RuntimeError("sk-abc12345 traceback detail")
         err = io.StringIO()
-        with mock.patch.object(web.squad_config, "set_setting", side_effect=boom), mock.patch("sys.stderr", err):
+        with mock.patch.object(web, "set_setting_case", side_effect=boom), mock.patch("sys.stderr", err):
             status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
         self.assertEqual((status, data), (500, {"error": "internal error"}))
         # F-9: a trace for the operator (type and where), never the message (it may hold a secret).
@@ -654,9 +654,9 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/settings")[1]["settings"]["max_parallel"], 2)
 
     def test_code_bug_type_error_is_500(self):
-        # Catches: a TypeError from a bug in squad_config reported as the client's "bad field type" (F-8).
+        # Catches: a TypeError from a bug in settings reported as the client's "bad field type" (F-8).
         err = io.StringIO()
-        with mock.patch.object(web.squad_config, "set_setting", side_effect=TypeError("bug-secret")), \
+        with mock.patch.object(web, "set_setting_case", side_effect=TypeError("bug-secret")), \
                 contextlib.redirect_stderr(err):
             status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
         self.assertEqual((status, data), (500, {"error": "internal error"}))

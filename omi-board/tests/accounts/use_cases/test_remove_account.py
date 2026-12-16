@@ -2,10 +2,10 @@
 import pytest
 
 from helpers import make_root
-from omi_board import squad_config as sc
 from omi_board.accounts.use_cases.add_account import add_account
 from omi_board.accounts.use_cases.remove_account import remove_account
-from omi_board.entry.wiring import accounts_ports
+from omi_board.entry.wiring import accounts_ports, profiles_ports
+from omi_board.profiles.use_cases.add_profile import add_profile
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
 
@@ -37,7 +37,7 @@ def test_remove_renumbers_the_subscriptions_and_drops_the_models(board):
 def test_pinned_account_refused(board):
     conn, p = board
     with transaction(conn):
-        sc.add_profile(conn, "pinned", "engineer", "opus", "high", "t", account="B")
+        add_profile(profiles_ports(conn), "pinned", "engineer", "opus", "high", "t", account="B")
     with pytest.raises(BoardError) as caught:
         with transaction(conn):
             remove_account(p, "B", "t")

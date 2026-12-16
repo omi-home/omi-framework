@@ -5,7 +5,6 @@ import unittest
 
 from fake_http import MESSAGES_HEADERS, FakeHttp, _http_error, _Response
 from helpers import make_root
-from omi_board import squad_config as sc
 from omi_board.accounts.use_cases.add_account import add_account as add_account_case
 from omi_board.entry.wiring import accounts_ports
 from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case

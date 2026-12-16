@@ -80,10 +80,10 @@ class Schema(unittest.TestCase):
         rows = conn.execute("SELECT name, role, harness, model, effort, level, position, enabled FROM profiles"
                             " ORDER BY id").fetchall()
         conn.close()
-        from omi_board import squad_config as sc
+        from omi_board.profiles.domain.defaults import DEFAULT_PROFILES
         self.assertEqual([tuple(r)[:7] for r in rows if r["role"] != "quality-control-engineer"],
                          [tuple(p[k] for k in ("name", "role", "harness", "model", "effort", "level", "position"))
-                          for p in sc.DEFAULT_PROFILES])
+                          for p in DEFAULT_PROFILES])
         self.assertTrue(all(r["enabled"] == (0 if r["role"] == "quality-control-engineer" else 1) for r in rows))
 
     def test_defaults_migration_leaves_a_fresh_board_alone(self):

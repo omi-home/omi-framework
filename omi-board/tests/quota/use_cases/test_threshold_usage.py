@@ -4,7 +4,6 @@ import unittest
 from pathlib import Path
 
 from helpers import make_root
-from omi_board import squad_config as sc
 from omi_board.accounts.use_cases.add_account import add_account as add_account_case
 from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
 from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
