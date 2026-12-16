@@ -5,7 +5,7 @@ import re
 from ...shared.domain.naming import display_name
 from ...shared.domain.squad import Squad
 from ...shared.domain.errors import DockerTimeout, InfraError, SquadError
-from ..domain.report import Outcome
+from ..domain.report import Outcome, parse_report
 from ..domain.usage_limit import reset_stamp
 from ..ports import Ports
 from . import build_packet
@@ -149,12 +149,29 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     push_error = None
                     # shortcut: a hung run keeps its commits, pushed exactly as a finished run's; when the agent
                     # wrote its report it finished and only the harness hung, so the run goes on as finished.
+                    # Stop the still-running agent first (pkill when present, else stop+re-ensure the container:
+                    # `pkill` is not in the slim image) so the push never commits files it is still writing.
+                    if finish:
+                        harness = argv[0] if argv else ""
+                        try:
+                            p.containers.exec_(name, ["sh", "-c", f"pkill -f {harness} || true"], check=False)
+                        except Exception:
+                            pass
+                        # pkill may be missing in the slim image; stopping the container also kills the agent.
+                        p.containers.stop(name)
+                        # Re-ensure: the slot's working tree lives on the work volume, kept across stop/start.
+                        try:
+                            p.containers.ensure(key, display_name(answer["profile"], run_model, run_effort, answer["harness"]),
+                                                home=kind, work=kind == "eng", harness=answer["harness"], extra=extra)
+                        except Exception:
+                            pass
                     if finish:
                         try:
                             push()
                         except InfraError as exc:
                             push_error = str(exc)
-                    if push_error is None and role == "engineer" and p.files.read(key, "report.md") is not None:
+                    if push_error is None and role == "engineer" and \
+                            parse_report(p.files.read(key, "report.md") or "")["status"] is not None:
                         keep_run(timed_out.stdout, timed_out.stderr, None, timed_out=True)
                         return None
                     detail = (f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "

@@ -127,14 +127,30 @@ class AgentRunFakes(unittest.TestCase):
         picks = [{"profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
                   "account": "A"}]
         containers = FakeContainers()
+        containers.seen = []   # (what happened, what) in order: exec_/stop calls vs. the finish job
+
+        orig_job = jobs.job
+
+        def job(name, *a):
+            containers.seen.append(("job", name, a))
+            return orig_job(name, *a)
+        jobs.job = job
+        orig_exec = containers.exec_
 
         def exec_(name, argv, **kw):
+            containers.seen.append(("exec", name, list(argv)))
             if argv == ["fresh"]:
                 if writes_report:
                     self.files.runs["OMI-2"]["report.md"] = "Status: DONE\n"
                 raise DockerTimeout("timed out", stdout="half ", stderr="way")
-            return subprocess.CompletedProcess(argv, 0, "", "")
+            return orig_exec(name, argv, **kw)
         containers.exec_ = exec_
+        orig_stop = containers.stop
+
+        def stop(name):
+            containers.seen.append(("stop", name, None))
+            return orig_stop(name)
+        containers.stop = stop
         return fake_ports(board=FakeBoard(picks=picks), containers=containers, jobs=jobs,
                           harnesses=FakeHarnesses({"fake": _Adapter(results)}), files=self.files)
 
@@ -162,6 +178,40 @@ class AgentRunFakes(unittest.TestCase):
         self.assertIsNone(outcome)
         self.assertEqual(len(jobs.job_calls), 1)
         self.assertEqual(collect(ports, "OMI-2").kind, "ok")
+
+    def test_timeout_stops_harness_before_push(self):
+        # Catches: the stall push committing files of an agent still running (hung harness writes after
+        # the finish job copied the tree).
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs)
+        containers = ports.containers
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+        finish_at = next(i for i, c in enumerate(containers.seen) if c[0] == "job" and "finish" in c[2])
+        stopped = any(c[0] == "stop" and i < finish_at for i, c in enumerate(containers.seen)) or \
+            any(c[0] == "exec" and i < finish_at and c[2] and (c[2][0] == "pkill" or
+                (c[2][0] == "sh" and "pkill" in " ".join(c[2]))) for i, c in enumerate(containers.seen))
+        self.assertTrue(stopped, containers.seen)
+
+    def test_timeout_with_invalid_report_still_stalled(self):
+        # Catches: a hung run with an invalid report.md counting as finished (push happened, old stall text lost).
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs, writes_report=False, results=[])
+        ports.files.runs["OMI-2"]["report.md"] = "half-written, no status line\n"
+        # agent_run removes the report before starting; put the invalid one back only when fresh raises?
+        orig = ports.containers.exec_
+
+        def exec_(name, argv, **kw):
+            if argv == ["fresh"]:
+                ports.files.runs["OMI-2"]["report.md"] = "half-written, no status line\n"
+                return orig(name, argv, **kw)
+            return orig(name, argv, **kw)
+        ports.containers.exec_ = exec_
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
+        self.assertIn("passed 60 min with no result", outcome.detail)
 
     def test_reviewer_timeout_still_stalled(self):
         # Catches: a hung reviewer/QC run counting as finished (only an engineer run can).

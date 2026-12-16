@@ -100,13 +100,11 @@ class Exhausted(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error",
                                                        "shared.go:L1: risk: unchecked error", "No findings.")
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "findings")])
-        # Catches: a fix round that commits nothing slipping past the gate instead of being refused.
+        # Catches: a fix round that commits nothing (no change needed) refused at the gate, counted
+        # into fix rounds to max_attempts instead of going on to the checks, as before the refusal.
         ok, text, _ = gate(wiring.pipeline_ports(self.sq, self.board), self.sq, "OMI-3")
-        self.assertFalse(ok)
-        self.assertTrue(text.startswith("The gate refused the change: the branch has no new commit "
-                                        "since the last review ("), text)
-        self.assertIn("scope: FAIL unchanged since review",
-                      (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+        self.assertTrue(ok, text)
+        self.assertIn("scope: ok", (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"], start="fix",

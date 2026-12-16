@@ -121,14 +121,14 @@ class GateRefusesUnchangedSinceReview(unittest.TestCase):
         ok, text, outside = gate(ports, sq, "OMI-2")
         return ok, text, outside, jobs, runs
 
-    def test_unchanged_since_review_refuses_with_text(self):
+    def test_reviewed_sha_equal_to_head_goes_on_to_checks(self):
+        # Catches: the "no change needed" path refused at the gate (counted fix rounds to max_attempts
+        # for an engineer that correctly committed nothing), as before the refusal existed.
         ok, text, outside, jobs, runs = self._gate("abcdef1234567890")
-        self.assertFalse(ok)
-        self.assertEqual(outside, [])
-        self.assertEqual(text, "The gate refused the change: the branch has no new commit since the last review "
-                               "(abcdef1). Commit your fixes, then report.")
-        self.assertIn("scope: FAIL unchanged since review", runs.read("OMI-2", "summary.md"))
-        self.assertFalse(any(call[2] for call in jobs.job_calls))
+        self.assertTrue(ok)
+        self.assertEqual((text, outside), ("", []))
+        self.assertIn("scope: ok", runs.read("OMI-2", "summary.md"))
+        self.assertTrue(any(call[2] for call in jobs.job_calls))
 
     def test_no_reviewed_sha_goes_on_as_today(self):
         ok, text, outside, jobs, runs = self._gate(None)
