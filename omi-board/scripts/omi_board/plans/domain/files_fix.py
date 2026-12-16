@@ -45,9 +45,10 @@ def _existing(lines: list[str]) -> dict[int, set[str]]:
     return found
 
 
-def add_tests(text: str, findings: list[dict], tasks: set[int]) -> str:
+def add_tests(text: str, findings: list[dict], tasks: set[int]) -> tuple[str, list[tuple[int, str]]]:
     """Append one `- Test:` line per (task, test) missing-test finding of a task in `tasks`, once per path,
-    to the end of that task's Files list. Every other line is left unchanged."""
+    to the end of that task's Files list. Returns (fixed text, the (task, path) pairs actually inserted).
+    Every other line is left unchanged."""
     wanted: dict[int, list[tuple[str, str]]] = {}
     for finding in findings:
         task, test, module = finding.get("task"), finding.get("test"), finding.get("module")
@@ -57,7 +58,7 @@ def add_tests(text: str, findings: list[dict], tasks: set[int]) -> str:
         if test not in {path for path, _ in lines_for}:
             lines_for.append((test, module))
     if not wanted:
-        return text
+        return text, []
 
     lines = text.splitlines()
     present = _existing(lines)
@@ -96,9 +97,10 @@ def add_tests(text: str, findings: list[dict], tasks: set[int]) -> str:
              for task, rows in wanted.items()}
     fresh = {task: rows for task, rows in fresh.items() if rows}
     if not fresh:
-        return text
+        return text, []
 
     at = {task: pos for task, pos in insert_at.items() if task in fresh}
+    inserted = [(task, path) for task in fresh if task in at for path, _ in fresh[task]]
     for task in sorted(fresh, key=lambda n: at.get(n, -1), reverse=True):
         if task not in at:
             continue  # a task with no Files list keeps no line (shortcut: malformed plans are refused at import)
@@ -106,4 +108,4 @@ def add_tests(text: str, findings: list[dict], tasks: set[int]) -> str:
     fixed = "\n".join(lines)
     if text.endswith("\n") or text.endswith("\r\n"):
         fixed += "\n"
-    return fixed
+    return fixed, inserted
