@@ -91,7 +91,6 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     # A finding whose line says `outside Files:` is work beyond this task's Files: record it like a
     # nit (verbatim, dedup) and never stop (OMI-283). Any other non-nit stops at findings.
     # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
-    # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
     if any(severity == "nit" or "outside Files:" in line
            for severity, line in findings
            if (m := FINDING.match(line)) and not m.group(1)):
