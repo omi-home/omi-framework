@@ -29,6 +29,9 @@ def _cmd_collect(args, root):
         # item and print blocked, so finish/waits_for_main park it instead of treating it as still active.
         board.move_status(args.key, "blocked")
         outcome = Outcome("blocked", outcome.detail)
+    elif outcome.kind == "cut_off":
+        # Outside the pipeline nothing resumes a cut-off run: print it as the infra stop it was.
+        outcome = Outcome("infra", outcome.detail)
     return _outcome_out(args.key, outcome.kind, outcome.detail)
 
 

@@ -138,6 +138,22 @@ class CollectFakes(unittest.TestCase):
         self.assertEqual(outcome.kind, "cut_off")
         self.assertEqual(outcome.detail, "output limit: 32000 reasoning + 2 output tokens in one step")
 
+    def test_cut_off_reviewer_run_stays_infra(self):
+        # Catches: a reviewer (or quality-control) run cut off by the output limit collected as `cut_off`,
+        # a kind only the engineer's pipeline handles: the review stop is never parked at waiting and the
+        # item is left at reviewing with nobody resuming it.
+        meta = {"profile": "reviewer", "harness": "opencode", "model": "m1", "effort": "medium",
+                "account": "A", "slot": "reviewer", "role": "reviewer", "run_id": 1}
+        events = [{"type": "step_finish", "sessionID": "oc-1",
+                   "part": {"reason": "length", "cost": 0,
+                            "tokens": {"input": 10, "output": 2, "reasoning": 32000,
+                                       "cache": {"read": 0, "write": 0}}}}]
+        record = {"meta": meta, "stdout": "\n".join(json.dumps(e) for e in events)}
+        self.files.write("OMI-2", "run-1.json", json.dumps(record))
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "infra")
+        self.assertEqual(outcome.detail, "output limit: 32000 reasoning + 2 output tokens in one step")
+
     def test_no_json_result_without_report_stays_infra(self):
         # Catches: a no-result run with no report being read as finished instead of `infra`.
         self._no_result_run(None)

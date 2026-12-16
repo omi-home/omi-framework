@@ -82,9 +82,10 @@ def collect(p: Ports, key: str) -> Outcome:
         hung = latest["role"] == "engineer" and latest["timed_out"]
         report = parse_report(p.files.read(key, "report.md") or "") if hung else None
         if report is None or report["status"] is None:
-            # A run cut off by the output limit (the adapter's typed flag, not its error text): the pipeline
-            # resumes it once; a second cut-off stops as infra there.
-            if latest.get("cut_off"):
+            # An engineer run cut off by the output limit (the adapter's typed flag, not its error text):
+            # the pipeline resumes it once; a second cut-off stops as infra there. Other roles' cut-off
+            # runs stay infra: nothing else handles the kind.
+            if latest.get("cut_off") and latest["role"] == "engineer":
                 return Outcome("cut_off", latest["error"])
             return Outcome("infra", latest["error"])
     elif latest["role"] != "engineer":
