@@ -10,8 +10,10 @@ def test_kind_of_three_part_paths():
     assert kind_of("docs/plans/p.md") == "plan"
 
 
-def test_kind_of_file_inside_design_folder():
-    assert kind_of("docs/design/users/index.html") == "design"
+def test_kind_of_four_part_design_path_refused():
+    # Catches: `doc approve docs/design/feat/index.html` approving the folder (exit 0) instead of refusing.
+    with pytest.raises(BoardError, match="is not a docs"):
+        kind_of("docs/design/feat/index.html")
 
 
 def test_kind_of_refuses_other_paths():
@@ -20,10 +22,11 @@ def test_kind_of_refuses_other_paths():
             kind_of(rel)
 
 
-def test_norm_takes_a_windows_path():
-    assert norm("docs\\specs\\shop.md") == "docs/specs/shop.md"
-    assert norm("docs\\design\\orders") == "docs/design/orders"
-    assert kind_of(norm("docs\\design\\orders\\index.html")) == "design"
+def test_norm_keeps_a_backslash():
+    # Catches: a Windows-style ref such as `docs\plans\a.md` being accepted instead of refused as one part.
+    assert norm("docs\\plans\\a.md") == "docs\\plans\\a.md"
+    with pytest.raises(BoardError, match="is not a docs"):
+        kind_of(norm("docs\\plans\\a.md"))
 
 
 def test_norm_strips_trailing_slash_but_refuses_dot_parts():

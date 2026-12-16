@@ -187,6 +187,25 @@ class DocCli(unittest.TestCase):
         self.assertNotIn("Files not checked", out)
         self.assertEqual(get_doc(self.p(), SPEC)["status"], "approved")
 
+    def test_approve_design_file_refused(self):
+        # Catches: approving a file inside a design folder approving the whole folder (exit 0).
+        self.write("docs/design/feat/index.html", "<p>x</p>\n")
+        code, _, err = run_cli(self.root, "doc", "approve", "docs/design/feat/index.html")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/design/feat/index.html is not a docs/specs/*.md, docs/plans/*.md or docs/design/<feature> path", err)
+
+    def test_approve_backslash_path_refused(self):
+        # Catches: `docs\plans\a.md` being normalised to a real plan path and approved.
+        code, _, err = run_cli(self.root, "doc", "approve", "docs\\plans\\a.md")
+        self.assertEqual(code, 1)
+        self.assertIn("is not a docs", err)
+
+    def test_show_dot_part_refused_with_norm_message(self):
+        # Catches: `doc show docs/../x.md` answering "no document ..." instead of the dot-part message.
+        code, _, err = run_cli(self.root, "doc", "show", "docs/../x.md")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/../x.md: a document path has no empty, '.' or '..' part", err)
+
     def test_approve_unknown_plan_path_refused(self):
         # Catches: --repo swallowing a bad path, or a bogus plan slipping past the check.
         code, _, err = run_cli(self.root, "doc", "approve", "docs/plans/none.md", "--repo", "r")

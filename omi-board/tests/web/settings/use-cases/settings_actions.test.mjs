@@ -42,6 +42,25 @@ test("saveAccount validates with the model before any fetch", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("saveAccount attaches the renamed show to a failed models PUT", async () => {
+  await primeCsrf("tok-eshow");
+  const renamed = { ...SHOW, accounts: [{ name: "ds2", kind: "api", models: ["a"], fast_model: null, enabled: true }] };
+  let n = 0;
+  stubFetch(() => {
+    n += 1;
+    if (n === 1) return okJson(renamed);
+    return { ok: false, status: 400, json: async () => ({ error: "models refused" }) };
+  });
+  const form = { kind: "api", name: "ds2", protocol: "openai-chat", auth_header: null, base_url: "https://api.example/v1", secret: "", prices: {}, models: { keep: ["a", "b"], fast: null }, editingName: "ds" };
+  const data = { accounts: [{ name: "ds", kind: "api", models: ["a"], fast_model: null }] };
+  await assert.rejects(saveAccount(form, data), (e) => {
+    assert.equal(e.message, "models refused");
+    assert.deepEqual(e.show, renamed);
+    assert.equal(e.show.accounts[0].name, "ds2");
+    return true;
+  });
+});
+
 test("saveProfile sends today's method, path and body", async () => {
   await primeCsrf("tok-2");
   const calls = stubFetch(() => okJson());

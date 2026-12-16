@@ -1,12 +1,13 @@
 import difflib
 
+from ..domain.doc_paths import norm
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
 
 def diff(p: Ports, ref: str, from_n=None, to_n=None) -> str:
     """Unified diff between two versions; default approved (else empty) → latest."""
-    row = p.documents.require(ref)
+    row = p.documents.require(norm(ref) if not str(ref).isdigit() else str(ref))
     data = p.documents.doc_dict(row)
     from_n = data["approved_number"] if from_n is None else from_n
     to_n = data["latest"] if to_n is None else to_n

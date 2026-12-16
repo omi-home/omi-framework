@@ -79,7 +79,7 @@ async function saveAccountPage() {
   const f = accountForm(), form = { ...f, kind, prices: pricesForm(), editingName: editing.name,
     models: { keep: mlist.filter((m) => m.on).map((m) => m.n), fast: mfast } };
   try { await applyShow(await saveAccountAction(form, data)); }
-  catch (e) { $("#a-err").textContent = e.message; return; }
+  catch (e) { await applyShow(e.show); $("#a-err").textContent = e.message; return; }
   $("#dlg-acc").close(); flashName = f.name; draw(); toast("Saved");
 }
 async function fetchModelsPage() {
@@ -154,7 +154,7 @@ async function wizNextPage() {
       await applyShow(await wizardNext(wiz, data));
       $("#dlg-add").close(); flashName = wiz.created; draw(); toast("Connection added");
     }
-  } catch (e) { err(e.message); }
+  } catch (e) { await applyShow(e.show); err(e.message); }
 }
 function fillModels(selected) {
   const a = acc($("#p-acc").value);

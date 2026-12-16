@@ -8,7 +8,7 @@ LEGACY_MARKER = "approved"   # design folders approved before 0.3.0 hold this fi
 
 def norm(rel: str) -> str:
     """Workspace-relative POSIX path without a trailing slash; an empty, "." or ".." part is refused."""
-    rel = str(rel).replace("\\", "/").rstrip("/")
+    rel = str(rel).rstrip("/")
     if any(part in ("", ".", "..") for part in rel.split("/")):
         raise BoardError(f"{rel or '(empty)'}: a document path has no empty, '.' or '..' part")
     return rel
@@ -16,7 +16,7 @@ def norm(rel: str) -> str:
 
 def kind_of(rel: str) -> str:
     parts = rel.split("/")
-    if len(parts) >= 3 and parts[:2] == ["docs", "design"]:
+    if len(parts) == 3 and parts[:2] == ["docs", "design"]:
         return "design"
     if len(parts) == 3 and rel.endswith(".md") and "/".join(parts[:2]) in ("docs/specs", "docs/plans"):
         return FOLDERS["/".join(parts[:2])]
@@ -24,9 +24,9 @@ def kind_of(rel: str) -> str:
 
 
 def doc_rel(rel: str) -> str:
-    """The document a path belongs to: `norm`, with a file inside a design folder cut to the folder."""
+    """`norm`, with a file inside a design folder cut to the folder (kept only for `sync`, which snapshots folders)."""
     rel = norm(rel)
-    if kind_of(rel) == "design":
+    if rel.startswith("docs/design/"):
         return "/".join(rel.split("/")[:3])
     return rel
 

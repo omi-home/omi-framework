@@ -48,11 +48,19 @@ class ShowDocs(unittest.TestCase):
         with self.assertRaises(BoardError):
             version_content(self.p, SPEC, 9)
 
-    def test_version_content_takes_a_windows_ref(self):
-        # Catches: show finding the doc but --version failing on a backslash ref.
+    def test_version_content_refuses_a_windows_ref(self):
+        # Catches: a backslash ref matching the doc instead of "no document <ref>" (old _row did no norm).
         self.write(SPEC, "# Shop\n\nold line\n")
         sync(self.p)
-        self.assertIn("old line", version_content(self.p, "docs\\specs\\shop.md", 1))
+        with self.assertRaisesRegex(BoardError, "no document docs"):
+            version_content(self.p, "docs\\specs\\shop.md", 1)
+
+    def test_get_doc_refuses_a_dot_part_ref_with_norms_message(self):
+        # Catches: get_doc (old _norm first) answering "no document ../x" instead of the dot-part message.
+        with self.assertRaisesRegex(BoardError, "a document path has no empty, '.' or '..' part"):
+            get_doc(self.p, "../x")
+        with self.assertRaisesRegex(BoardError, "a document path has no empty, '.' or '..' part"):
+            get_doc(self.p, "docs/../x.md")
 
 
 if __name__ == "__main__":

@@ -28,7 +28,12 @@ export async function saveAccount(form, data) {
   const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
   const fast = form.models?.fast ?? null;
   if (add.length || remove.length || fast !== (accOf(show, form.name)?.fast_model ?? null)) {
-    show = await write("PUT", `/api/settings/account/${enc(form.name)}/models`, { add, remove, fast });
+    try {
+      show = await write("PUT", `/api/settings/account/${enc(form.name)}/models`, { add, remove, fast });
+    } catch (e) {
+      e.show = show;
+      throw e;
+    }
   }
   return show;
 }
@@ -85,7 +90,12 @@ export async function wizardNext(state, data, secret) {
   const cur = accOf(data, state.created);
   let show = data;
   for (const [method, path, body] of wizStep3Requests(state.created, keep, cur?.models || [], cur?.enabled)) {
-    show = await write(method, path, body);
+    try {
+      show = await write(method, path, body);
+    } catch (e) {
+      if (show !== data) e.show = show;
+      throw e;
+    }
   }
   return show;
 }
