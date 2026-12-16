@@ -197,6 +197,46 @@ class NitOnlyReview(PipelineBase):
         self.assertEqual([(f["severity"], f["text"]) for f in open_], [("nit", "comment style")])
 
 
+class UnchangedPatch(PipelineBase):
+    """An unchanged patch keeps its review verdict; a fixed patch is reviewed again (OMI-274 Task 4)."""
+
+    def test_rebased_unchanged_patch_skips_re_review(self):
+        # Catches: a re-gated unchanged patch (develop moved with an unrelated file, as a merge
+        # rebase would) running a second reviewer round instead of keeping the passed verdict.
+        from omi_squad.agents.use_cases.dispatch import dispatch
+        from omi_squad.entry import wiring
+        from omi_squad.pipeline.use_cases.gate import gate
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-3", None, None, None)
+        ok, text, _, _ = gate(self.ports(), self.sq, "OMI-3")
+        self.assertTrue(ok, text)
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        gated = RunState(self.sq).load("OMI-3")["gated_patch_id"]
+        self.assertTrue(gated)
+        self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})
+        ok, text, _, _ = gate(self.ports(), self.sq, "OMI-3")
+        self.assertTrue(ok, text)
+        self.assertEqual(RunState(self.sq).load("OMI-3")["gated_patch_id"], gated)
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        self.assertIn("review: skipped, patch unchanged since the last passed review",
+                      (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_fixed_patch_is_reviewed_again(self):
+        # Catches: a review after the engineer fixed findings being skipped as unchanged.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error", "No findings.")
+        first = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((first.key, first.kind), ("OMI-3", "findings"))
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // fixed\n"})
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("fix it\n", encoding="utf-8")
+        from omi_squad.pipeline.use_cases.run import run
+        stop = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stop), [("OMI-3", "merged")])
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 2)
+
+
 class NitRecordingGating(unittest.TestCase):
     """nits_recorded grows only by the lines `finding add` actually returned keys for (in-memory review)."""
 

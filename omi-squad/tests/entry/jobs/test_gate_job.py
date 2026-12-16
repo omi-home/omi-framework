@@ -15,14 +15,27 @@ class GateJob(JobRepos):
         self.task_commit("OMI-1", {"a.txt": "1\n", "b.txt": "2\n"})
         code, data = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt")
         self.assertEqual(code, 0)
-        self.assertEqual(data, {"ok": False, "outside": ["b.txt"]})
+        self.assertEqual((data["ok"], data["outside"]), (False, ["b.txt"]))
         _, ok = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt", "b.txt")
         self.assertTrue(ok["ok"])
+
+    def test_scope_patch_id_survives_rebase(self):
+        # Catches: patch_id missing from scope, or changing when develop moves with unrelated commits.
+        self.task_commit("OMI-1", {"a.txt": "1\n"})
+        _, before = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt")
+        self.assertTrue(before.get("patch_id"))
+        self.task_commit("OMI-2", {"b.txt": "2\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-2")[1]["ok"])
+        self.assertTrue(self.gate("rebase", "--branch", "task/OMI-1")[1]["ok"])
+        _, after = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt")
+        self.assertEqual(after.get("patch_id"), before["patch_id"])
+        _, empty = self.gate("scope", "--branch", "develop", "--files", "a.txt")
+        self.assertIsNone(empty.get("patch_id"))
 
     def test_scope_folder_entry(self):
         self.task_commit("OMI-1", {"a/fixtures/x.jsonl": "1\n", "a/other.py": "2\n"})
         _, data = self.gate("scope", "--branch", "task/OMI-1", "--files", "a/fixtures/")
-        self.assertEqual(data, {"ok": False, "outside": ["a/other.py"]})
+        self.assertEqual((data["ok"], data["outside"]), (False, ["a/other.py"]))
         _, ok = self.gate("scope", "--branch", "task/OMI-1", "--files", "a/fixtures/", "a/other.py")
         self.assertTrue(ok["ok"])
 

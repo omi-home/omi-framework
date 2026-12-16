@@ -70,6 +70,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                                f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), [], None
         state = p.state.load(key)
         state["gated_sha"] = prepared["head_sha"]
+        state["gated_patch_id"] = scope.get("patch_id")
         p.state.save(key, state)
         return True, "", [], None
     finally:

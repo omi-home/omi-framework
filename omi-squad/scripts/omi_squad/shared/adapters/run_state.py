@@ -8,7 +8,7 @@ from ..domain.squad import Squad
 
 EMPTY_STATE = {"attempts": 0, "engineer_session": None, "reviewer_session": None,
                "engineer_session_harness": None, "reviewer_session_harness": None, "base_sha": None,
-               "gated_sha": None, "reviewed_sha": None}
+               "gated_sha": None, "reviewed_sha": None, "gated_patch_id": None, "reviewed_patch_id": None}
 
 
 class RunState:

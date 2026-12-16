@@ -159,13 +159,25 @@ def count_tests(diff_text: str) -> list[dict]:
              "asserts_added": asserts_added.get(p, 0)} for p in paths]
 
 
+def _patch_id(repo, base: str, branch: str) -> str | None:
+    """First field of `git patch-id --stable` of the base...branch diff, None when the diff is empty."""
+    diff = git(repo, "diff", f"origin/{base}...origin/{branch}", check=False)
+    if not diff:
+        return None
+    result = subprocess.run(["git", "-C", str(repo), "patch-id", "--stable"], input=diff, capture_output=True,
+                            text=True, encoding="utf-8", errors="replace")
+    fields = result.stdout.split()
+    return fields[0] if fields else None
+
+
 def scope(args) -> dict:
     git(args.repo, "fetch", "-q", "--prune", "origin")
     changed = lines(git(args.repo, "diff", "--name-only", f"origin/{args.base}...origin/{args.branch}"))
     allowed = args.files or []
     outside = [path for path in changed
                if not any(path == a or (a.endswith("/") and path.startswith(a)) for a in allowed)]
-    return {"ok": not outside, "outside": outside}
+    return {"ok": not outside, "outside": outside,
+            "patch_id": _patch_id(args.repo, args.base, args.branch)}
 
 
 def _show(repo, ref: str, path: str) -> str:

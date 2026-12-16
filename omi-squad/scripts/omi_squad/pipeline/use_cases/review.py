@@ -17,6 +17,10 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         return None
     p.board.move_stage(key, "review")
     state = p.state.load(key)
+    # An unchanged patch keeps its last passed review verdict (e.g. after a rebase); no patch id never skips.
+    if state.get("reviewed_patch_id") is not None and state.get("reviewed_patch_id") == state.get("gated_patch_id"):
+        p.runs.append(key, "summary.md", "\nreview: skipped, patch unchanged since the last passed review\n")
+        return None
     # Nothing committed since the last review (`gate` on an item stopped at findings): review the whole diff again.
     again = bool(state["reviewer_session"] and state["reviewed_sha"] and state["reviewed_sha"] != state["gated_sha"])
     if p.runs.exists(key, "review.md"):
@@ -49,6 +53,11 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         state["reviewed_sha"] = state["gated_sha"]
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
         state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
+    # A passed review stamps the gated patch; any stop unstamps it so the next review runs fresh.
+    if stop is None:
+        state["reviewed_patch_id"] = state.get("gated_patch_id")
+    else:
+        state["reviewed_patch_id"] = None
     p.state.save(key, state)
     return stop
 
