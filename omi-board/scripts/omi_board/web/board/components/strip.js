@@ -29,7 +29,7 @@ export function flow(item, nowMs) {
   return `<div class="flow" style="--c:${color}">${html}</div>`;
 }
 
-export function renderStripHtml(snap, { nowMs = Date.now(), closed = false } = {}) {
+export function renderStripHtml(snap, { nowMs = Date.now() } = {}) {
   const items = snap.items;
   const tasks = items.filter(isLeaf);
   const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((c) => [c, tasks.filter((t) => t.status === c).length]));
@@ -54,5 +54,5 @@ export function renderStripHtml(snap, { nowMs = Date.now(), closed = false } = {
       <span class="faint">queue ${q.length ? q.map(esc).join(", ") : "—"}</span>
       <span class="faint">today ${money(t.today_cost_usd)} · total ${money(t.cost_usd)}</span>
       <span class="progress"><span class="bar"><i style="width:${pct}%"></i></span><span class="txt">${counts.done} / ${counted.length} done</span></span>`;
-  return { hinfo, body: pipes || '<div class="idle">Squad is idle</div>', closed, counts };
+  return { hinfo, body: pipes || '<div class="idle">Squad is idle</div>' };
 }

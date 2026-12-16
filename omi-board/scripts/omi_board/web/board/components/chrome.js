@@ -1,5 +1,4 @@
 import { ICON } from "../model/labels.js";
-import { TIP } from "./strip.js";
 export function chromeHtml(state) {
   return `
   <div class="shell" id="shell">
@@ -37,3 +36,4 @@ export function chromeHtml(state) {
   <div class="tip" id="tip" role="tooltip"></div>
   <div class="scrim" id="scrim"></div>
   <aside class="panel" id="panel" aria-label="Item detail"></aside>`;
+}

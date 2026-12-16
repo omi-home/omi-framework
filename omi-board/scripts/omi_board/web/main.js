@@ -1,21 +1,21 @@
-import { ACTIVE_STAGES, COLUMNS, diffSnapshots, elapsed, exactKey, filterItems, findingCounts, isClosed, isWaiting, railTab as pickRailTab, money, containerDone } from "./board/model/board.js";
-import { ICON, KIND_TAG, STATUS_LABEL, STATUS_VAR, STAGE_STATUS, isLeaf } from "./board/model/labels.js";
-import { render as markdown } from "./markdown/model/markdown.js";
+import { COLUMNS, columns, diffSnapshots, exactKey, filterItems, findingCounts, railTab as pickRailTab } from "./board/model/board.js";
+import { isLeaf } from "./board/model/labels.js";
 import { FILTER_VIEWS, emptyFilter } from "./filters/model/filters.js";
 import { filterBarHtml, onFilterEvent } from "./filters/components/filter_bar.js";
 import { showSettings, historyList } from "./settings.js";
 import { showQuota } from "./quota.js";
 import { esc } from "./shared/model/html.js";
 import { fetchDoc, fetchDocDiff, fetchItem, connectEvents } from "./board/api/board_api.js";
-import { renderHierarchy, leavesUnder } from "./board/components/hierarchy.js";
+import { renderHierarchy } from "./board/components/hierarchy.js";
 import { renderKanban } from "./board/components/kanban.js";
 import { renderDocs } from "./board/components/documents.js";
 import { renderFindings } from "./board/components/findings.js";
-import { itemPanelHtml, docPanelHtml, diffHtml, progressText } from "./board/components/panel.js";
+import { itemPanelHtml, docPanelHtml } from "./board/components/panel.js";
 import { chromeHtml } from "./board/components/chrome.js";
-import { renderStripHtml, CHEVRON, TIP } from "./board/components/strip.js";
+import { renderStripHtml } from "./board/components/strip.js";
 import { tipHtml } from "./board/components/tooltip.js";
-import { clock, costOf } from "./board/components/fragments.js";
+import { clock } from "./board/components/fragments.js";
+import { eventsHtml, filterOptionsHtml, repoOptionsHtml, stripShellHtml } from "./board/components/events.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -26,7 +26,6 @@ const choice = new Map();
 const shown = new Map();
 let openKey = null;
 let docOpen = false;
-const NO_EPIC = "~no-epic";
 
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
@@ -81,13 +80,7 @@ function setCollapsed(c) {
 }
 
 function fillFilters(items) {
-  const opts = (id, all, values, cur, label = (v) => v) => {
-    const el = $(id);
-    el.innerHTML = `<option value="">${all}</option>` +
-      values.map((v) => `<option ${v === cur ? "selected" : ""} value="${esc(v)}">${esc(label(v))}</option>`).join("");
-  };
-  const uniq = (f) => [...new Set(items.map(f).filter(Boolean))].sort();
-  opts("#f-repo", "All repos", uniq((x) => x.repo), state.repo);
+  $("#f-repo").innerHTML = repoOptionsHtml(items, state.repo);
 }
 
 const squadClosed = () => localStorage.getItem("omi-board.squad") === "closed";
@@ -95,13 +88,13 @@ function renderStrip() {
   const a = document.activeElement;
   const was = a && $("#strip").contains(a) ? { id: a.id, tip: a.dataset?.tip, key: a.classList?.contains("k") } : null;
   const tipOn = tipEl()?.classList.contains("on");
-  const { hinfo, body } = renderStripHtml(snap, { nowMs: Date.now(), closed: squadClosed() });
   const closed = squadClosed();
+  const { hinfo, body } = renderStripHtml(snap, { nowMs: Date.now() });
   const strip = $("#strip");
   strip.classList.toggle("closed", closed);
   const first = !$("#squad-tog");
   if (first) {
-    strip.innerHTML = `<div class="ph"><button class="tog" id="squad-tog" aria-controls="squad-body">${CHEVRON}</button><span class="hinfo"></span></div><div class="body" id="squad-body"></div>`;
+    strip.innerHTML = stripShellHtml();
   }
   const tog = $("#squad-tog"), bodyEl = $("#squad-body");
   tog.setAttribute("aria-expanded", String(!closed));
@@ -152,32 +145,12 @@ document.addEventListener("mouseover", onTipEvent);
 document.addEventListener("focusin", onTipEvent);
 document.addEventListener("focusout", hideTip);
 
-function shortList(v) {
-  const parts = String(v == null ? "" : v).split(/[,\s]+/).filter(Boolean);
-  if (parts.length <= 2 || !parts.every((p) => /[\/.]/.test(p))) return String(v == null ? "" : v);
-  return `${parts.slice(0, 2).join(", ")} +${parts.length - 2} more`;
-}
-function eventText(e) {
-  return e.field === "finding" ? "finding " + e.new : `${e.field === "stage" ? "" : e.field + ": "}${e.old || "–"} → ${e.new}`;
-}
 function renderEvents(fresh) {
-  const color = (e) => e.field === "finding" ? "var(--st-progress)"
-    : `var(--st-${STATUS_VAR[STAGE_STATUS[e.new] || e.new] || "todo"})`;
-  $("#events").innerHTML = snap.events.map((e, i) => `
-    <li class="${i < fresh ? "fresh" : ""}" style="--c:${color(e)}" title="${esc(e.key + " " + eventText(e))}"><span class="ic"></span>
-      <span><b>${esc(e.key)}</b> ${e.field === "finding" ? "finding " + esc(shortList(e.new)) : `${esc(e.field === "stage" ? "" : e.field + ": ")}${esc(shortList(e.old || "–"))} → <b style="font-family:var(--font);font-weight:600">${esc(shortList(e.new))}</b>`}<br><span class="faint" style="font-size:12px">${esc(e.actor)}</span></span>
-      <span class="when" data-ago="${esc(e.at)}">${clock(e.at)}</span></li>`).join("") || '<li class="faint">No activity yet</li>';
+  $("#events").innerHTML = eventsHtml(snap.events, fresh);
 }
 
 function filterOptions(view) {
-  const kinds = view === "hierarchy" ? Object.keys(KIND_TAG) : ["task", "bug", "chore"];
-  return {
-    milestone: (snap.milestones || []).map((m) => m.name),
-    kind: kinds.map((k) => [k, KIND_TAG[k]]),
-    status: ["todo", "in_progress", "in_review", "blocked", "done", "cancelled"].map((s) => [s, STATUS_LABEL[s]]),
-    priority: ["p0", "p1", "p2", "p3"], risk: ["high", "medium", "low"],
-    storage: localStorage,
-  };
+  return { ...filterOptionsHtml(view, snap), storage: localStorage };
 }
 function paint(view, body, shown, total) {
   const c = $("#content"), bar = $("#fbar");
@@ -262,7 +235,7 @@ function render() {
   fillFilters(snap.items);
   if (state.view === "kanban") {
     const body = renderKanban(items, snap);
-    const cols = Object.fromEntries(COLUMNS.map((c) => [c, items.filter((x) => x.kind === "task" || x.kind === "bug" || x.kind === "chore").filter((x) => x.status === c)]));
+    const cols = columns(items);
     const shownN = COLUMNS.reduce((a, c) => a + cols[c].length, 0);
     const totalN = snap.items.filter((x) => isLeaf(x) && x.status !== "done" && x.status !== "cancelled").length;
     paint("kanban", body, shownN, totalN);

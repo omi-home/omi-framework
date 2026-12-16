@@ -1,5 +1,5 @@
 import { ACTIVE_STAGES, elapsed, isWaiting, waitingLabel } from "../model/board.js";
-import { ICON, KIND_TAG, STATUS_LABEL, isLeaf } from "../model/labels.js";
+import { ICON, KIND_TAG, STATUS_LABEL } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
 
 export const clock = (iso) => elapsed(iso, Date.now());

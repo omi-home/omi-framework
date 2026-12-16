@@ -1,5 +1,5 @@
 import { ACTIVE_STAGES, COLUMNS, columns, money } from "../model/board.js";
-import { ICON, STATUS_LABEL, STATUS_VAR, isLeaf } from "../model/labels.js";
+import { ICON, STATUS_LABEL, STATUS_VAR } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
 import { clock, costOf, kindIcon, live, pill, titled } from "./fragments.js";
 

@@ -1,3 +1,5 @@
+import { TASK_KINDS } from "./board.js";
+
 export const ICON = {
   epic: '<svg class="i" viewBox="0 0 24 24"><path d="m3 20 6.5-11 4 6.5 2.5-4 5 8.5z"/><path d="M9.5 9V3l4 2-4 2"/></svg>',
   nfr: '<svg class="i" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-5"/></svg>',
@@ -26,7 +28,6 @@ export const STEP_ICON = {
 };
 // Kinds in display order with their tags (titles are stored without one). Containers group work; leaves are worked.
 export const KIND_TAG = { epic: "Epic", feature: "FR", nfr: "NFR", change: "CR", task: "Task", bug: "Bug", chore: "Chore" };
-import { TASK_KINDS } from "./board.js";
 
 export const isLeaf = (x) => TASK_KINDS.includes(x.kind);
 export const STATUS_LABEL = { todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done", blocked: "Blocked", cancelled: "Cancelled" };

@@ -1,7 +1,9 @@
 import { containerDone, money } from "../model/board.js";
-import { ICON, KIND_TAG, isLeaf } from "../model/labels.js";
+import { ICON, isLeaf } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
 import { bar, clock, costOf, kindIcon, live, pill, titled } from "./fragments.js";
+
+export const NO_EPIC = "~no-epic";
 
 export function leavesUnder(key, kids) {
   const out = [];

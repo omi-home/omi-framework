@@ -23,7 +23,7 @@ export function progressText(key, snap) {
 
 export function itemPanelHtml(d, snap) {
   const feat = !isLeaf(d);
-  const item = snap?.items.find((x) => x.key === key) || d;
+  const item = snap?.items.find((x) => x.key === d.key) || d;
   const kv = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   return `
     <header><div class="k">${kindIcon(d.kind)}<span class="mono">${esc(d.key)}</span>${d.parent ? `<span class="faint">in ${esc(d.parent)}</span>` : ""}
@@ -41,7 +41,7 @@ export function itemPanelHtml(d, snap) {
       <section><h4>Agent runs</h4><ul class="runs">${(d.runs || []).map((r) => `<li><span class="chip-slot">${esc(r.slot || "—")}</span><span class="muted">${esc(modelLabel(r.model))}${r.effort ? " · " + esc(r.effort) : ""}</span><span>${esc(r.outcome || "")}</span><span>${runCost(r)}</span></li>`).join("") || '<li class="faint">No runs yet</li>'}</ul></section>
       ${d.findings?.length ? `<section><h4>Findings</h4><ul class="files">${d.findings.map((f) => `<li><span class="badge" style="color:var(--st-progress)">${esc(f.severity)}</span> ${esc(f.file_path || "")} — ${esc(f.summary || f.title || "")}</li>`).join("")}</ul></section>` : ""}`}
       <section><h4>History</h4><ul class="hist">${(d.history || []).slice().reverse().map((e) => `<li><span class="faint" data-ago="${esc(e.at)}">${clock(e.at)}</span><span>${esc(e.field)}: ${esc(e.old || "–")} → ${esc(e.new)} · ${esc(e.actor)}</span></li>`).join("") || '<li class="faint">—</li>'}</ul></section>
-    </div>;
+    </div>`;
 }
 
 export function docPanelHtml(d, diff, state) {
@@ -56,5 +56,5 @@ export function docPanelHtml(d, diff, state) {
         ${d.superseded_by ? `<a class="mono" href="#view=docs&doc=${encodeURIComponent(d.superseded_by)}">→ ${esc(d.superseded_by)}</a>` : ""}</div>
       <div class="dctl"><label>Version <select id="d-ver" aria-label="Version">${versions}</select></label>
         <label class="check"><input type="checkbox" id="d-diff" ${state.diff ? "checked" : ""} ${d.approved_number ? "" : "disabled"}> Diff vs approved</label></div></header>
-    <div class="scroll"><section>${state.diff ? diffHtml(diff) : `<div class="md">${markdown(d.content)}</div>`}</section></div>;
+    <div class="scroll"><section>${state.diff ? diffHtml(diff) : `<div class="md">${markdown(d.content)}</div>`}</section></div>`;
 }

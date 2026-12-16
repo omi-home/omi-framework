@@ -39,6 +39,6 @@ test("isDirty ignores array order", () => {
 
 test("the risk filter offers high, medium and low", async () => {
   const { readFile } = await import("node:fs/promises");
-  const src = await readFile(new URL("../../../../scripts/omi_board/web/main.js", import.meta.url), "utf8");
+  const src = await readFile(new URL("../../../../scripts/omi_board/web/board/components/events.js", import.meta.url), "utf8");
   assert.match(src, /risk: \["high", "medium", "low"\]/);
 });

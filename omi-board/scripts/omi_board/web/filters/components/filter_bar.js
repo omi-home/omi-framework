@@ -1,5 +1,5 @@
 // Filter bar for the Kanban and Hierarchy views: multi-select popovers, chips, saved filters.
-// state = { filter, current, open } per view, owned by app.js. Options entries are "value" or ["value", "label"].
+// state = { filter, current, open } per view, owned by main.js. Options entries are "value" or ["value", "label"].
 import { FILTER_VIEWS, deleteFilter, emptyFilter, isActive, isDirty, loadSaved, saveFilter } from "../model/filters.js";
 import { esc } from "../../shared/model/html.js";
 
