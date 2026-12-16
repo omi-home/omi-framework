@@ -102,6 +102,8 @@ class DocCli(unittest.TestCase):
         self.assertEqual(get_doc(self.p(), PLAN)["status"], "approved")
 
     def plan_two_tasks(self):
+        # Task 2's Modify file must exist in the fixture repo, else the new path check refuses the plan.
+        self.write("r/omi-board/scripts/omi_board/quota.py", "")
         return ("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
                 f"- Modify: `{MODULE}`\n"
                 "- Test: `omi-board/tests/test_a.py`\n"

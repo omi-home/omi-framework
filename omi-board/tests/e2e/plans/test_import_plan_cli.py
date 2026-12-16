@@ -230,6 +230,7 @@ class Unaffected(unittest.TestCase):
             root = workspace(tmp, "r")
             (root / "r/tests").mkdir(parents=True)
             (root / "r/scripts/pkg").mkdir(parents=True)
+            (root / "r/scripts/pkg/m.py").write_text("", encoding="utf-8")
             (root / "r/tests/test_x.py").write_text("from pkg import m\n", encoding="utf-8")
             plan = root / "docs/plans/p.md"
             plan.parent.mkdir(parents=True)
