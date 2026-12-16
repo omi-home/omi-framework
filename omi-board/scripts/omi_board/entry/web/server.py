@@ -24,8 +24,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from ...documents.use_cases.diff import diff as diff_doc
 from ...documents.use_cases.show_docs import get_doc, version_content
 from ...entry import wiring
-from ...entry.web.quota_poller import POLLER_SECONDS, _poll
-from ...entry.web.routes import ACTOR, _ROUTES, _fetch_models, _now, _refresh
+from ...entry.web.quota_poller import _poll
+from ...entry.web.routes import _ROUTES, _fetch_models, _now, _refresh
 from ...settings.use_cases.show import show as show_case
 from ...shared.adapters.sqlite.connection import open_board, open_readonly, transaction
 from ...shared.domain.errors import BoardError

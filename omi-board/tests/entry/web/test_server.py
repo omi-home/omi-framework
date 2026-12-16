@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 import urllib.request
+from pathlib import Path
 from unittest import mock
 
 from helpers import make_root, run_cli, run_cli_json
@@ -110,28 +111,34 @@ class Server(unittest.TestCase):
 
     def test_static_serves_nested_module(self):
         # Catches: a module under web/<feature>/<layer>/ not served (the JS split), or served with the wrong type.
-        nested = WEB / "board" / "model"
-        created = not nested.parent.exists()
-        nested.mkdir(parents=True, exist_ok=True)
-        target = nested / "board.js"
-        try:
-            target.write_text("// nested\n", encoding="utf-8")
-            status, resp, body = self.get("/board/model/board.js")
+        with tempfile.TemporaryDirectory() as tmp:
+            web_root = Path(tmp) / "web"
+            (web_root / "board" / "model").mkdir(parents=True)
+            (web_root / "board" / "model" / "board.js").write_text("// nested\n", encoding="utf-8")
+            with mock.patch.object(server, "WEB", web_root):
+                status, resp, body = self.get("/board/model/board.js")
             self.assertEqual(status, 200)
             self.assertIn("text/javascript", resp.getheader("Content-Type"))
             self.assertEqual(body, "// nested\n")
-        finally:
-            target.unlink(missing_ok=True)
-            if created:
-                nested.rmdir()
-                (WEB / "board").rmdir()
 
     def test_static_refuses_escape(self):
-        # Catches: a path escaping web/ and serving the plugin's Python source, absolute paths and unknown suffixes.
-        for path in ("/../store.py", "/%2e%2e/web.py", "/board/../../cli.py", "/../entry/wiring.py", "/x.py"):
-            status, _, body = self.get(path)
-            self.assertEqual(status, 404, path)
-            self.assertNotIn("def ", body, path)
+        # Catches: a path escaping web/ serving a file outside it, absolute paths and unknown suffixes.
+        with tempfile.TemporaryDirectory() as tmp:
+            web_root = Path(tmp) / "web"
+            web_root.mkdir()
+            secret = Path(tmp) / "secret.js"
+            secret.write_text("// secret\n", encoding="utf-8")
+            (web_root / "link.js").symlink_to(secret)
+            with mock.patch.object(server, "WEB", web_root):
+                for path in ("/../secret.js", "/%2e%2e/secret.js", "/link.js", f"//{secret}"):
+                    status, _, body = self.get(path)
+                    self.assertEqual(status, 404, path)
+                    self.assertNotIn("secret", body, path)
+                # A .py outside web/ is refused by the suffix check; /x.py keeps that case pinned.
+                for path in ("/../store.py", "/x.py"):
+                    status, _, body = self.get(path)
+                    self.assertEqual(status, 404, path)
+                    self.assertNotIn("def ", body, path)
 
     def test_static_traversal_refused(self):
         # Catches: a path escaping web/ and serving the plugin's Python source.
