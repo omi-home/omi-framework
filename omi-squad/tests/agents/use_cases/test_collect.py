@@ -99,6 +99,19 @@ class CollectFakes(unittest.TestCase):
         outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
         self.assertEqual(outcome.kind, "infra")
 
+    def test_failed_result_line_with_session_stays_infra(self):
+        # Catches: a run that printed a FAILED result line (session present) being let through on its
+        # report; only a run with NO result line (finished-but-hung) may go through.
+        meta = {"profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
+        data = {"type": "result", "subtype": "error_max_turns", "is_error": True, "session_id": "s-1",
+                "total_cost_usd": 0.01, "duration_ms": 5, "num_turns": 1, "result": "hit max turns",
+                "usage": {"input_tokens": 1, "output_tokens": 2}}
+        self.files.write("OMI-2", "run-1.json", json.dumps({"meta": meta, "stdout": json.dumps(data)}))
+        self.files.write("OMI-2", "report.md", "Status: DONE\nRulings: none\n")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "infra")
+
 
 if __name__ == "__main__":
     unittest.main()

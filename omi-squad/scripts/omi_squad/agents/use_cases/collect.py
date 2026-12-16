@@ -77,8 +77,10 @@ def collect(p: Ports, key: str) -> Outcome:
     latest = [_record(p, key, state, f) for f in files][-1]
     p.state.save(key, state)
     if not latest["ok"]:
-        # A finished-but-hung engineer run: no JSON result, but a valid report.md says it finished.
-        report = parse_report(p.files.read(key, "report.md") or "") if latest["role"] == "engineer" else None
+        # A finished-but-hung engineer run: no JSON result (no session), but a valid report.md says it finished.
+        # A run that printed a failed result line carries a session and stays infra, report or not.
+        hung = latest["role"] == "engineer" and latest["session_id"] is None
+        report = parse_report(p.files.read(key, "report.md") or "") if hung else None
         if report is None or report["status"] is None:
             return Outcome("infra", latest["error"])
     elif latest["role"] != "engineer":
