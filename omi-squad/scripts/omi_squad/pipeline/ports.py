@@ -78,7 +78,8 @@ class Images(Protocol):
     def ensure_image(self) -> str: ...
 
 
-class RunFiles(Protocol):
+class Trees(Protocol):
+    """Run files and folders removed by host path (the fake is FakeTrees)."""
     def remove(self, path) -> None: ...
 
 
@@ -121,7 +122,7 @@ class Ports:
     plan: Plan
     harnesses: Harnesses
     images: Images
-    files: RunFiles
+    files: Trees
     runs: Runs
     merge_lock: MergeLock
     parallel: Parallel
