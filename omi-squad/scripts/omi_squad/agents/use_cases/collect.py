@@ -77,10 +77,14 @@ def collect(p: Ports, key: str) -> Outcome:
     latest = [_record(p, key, state, f) for f in files][-1]
     p.state.save(key, state)
     if not latest["ok"]:
-        return Outcome("infra", latest["error"])
-    if latest["role"] != "engineer":
+        # A finished-but-hung engineer run: no JSON result, but a valid report.md says it finished.
+        report = parse_report(p.files.read(key, "report.md") or "") if latest["role"] == "engineer" else None
+        if report is None or report["status"] is None:
+            return Outcome("infra", latest["error"])
+    elif latest["role"] != "engineer":
         return Outcome("ok", "")
-    report = parse_report(p.files.read(key, "report.md") or "")
+    else:
+        report = parse_report(p.files.read(key, "report.md") or "")
     if report["status"] is None:
         # No valid report: the caller (the pipeline) asks the engineer once to write it; other callers treat
         # this like blocked. The item is not moved to blocked here.

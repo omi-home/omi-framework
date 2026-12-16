@@ -126,6 +126,18 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 for path, text in h.files_for(role, answer, rules, run_model, run_effort).items():
                     p.containers.write_file(name, path, text)
                 env = h.env_for(answer, p.board.secret(answer["account"]), role)
+                def keep_run(stdout, stderr, session_id):
+                    record = {"meta": {**run, "slot": role, "role": role}, "stdout": stdout or ""}
+                    if not session_id:   # no JSON result: the harness stderr is the only hint why
+                        record["stderr"] = (stderr or "")[-STDERR_KEPT:]
+                    p.files.write(key, _numbered_file(p, key, "run", ".json"), json.dumps(record))
+
+                def push():
+                    done = p.jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}",
+                                      "--branch", f"task/{key}", "--message", f"chore: leftovers of {key}",
+                                      "--base", sq.base_branch)
+                    p.files.write(key, "finish.json", json.dumps(done))
+
                 try:
                     result = p.containers.exec_(name, argv, workdir=workdir, check=False, env=env,
                                           timeout=AGENT_RUN_SECONDS)
@@ -137,17 +149,11 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     # wrote its report it finished and only the harness hung, so the run goes on as finished.
                     if finish:
                         try:
-                            done = p.jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}",
-                                              "--branch", f"task/{key}", "--message", f"chore: leftovers of {key}",
-                                              "--base", sq.base_branch)
-                            p.files.write(key, "finish.json", json.dumps(done))
+                            push()
                         except InfraError as exc:
                             push_error = str(exc)
-                    if push_error is None and (role != "engineer" or p.files.read(key, "report.md") is not None):
-                        record = {"meta": {**run, "slot": role, "role": role}, "stdout": timed_out.stdout or ""}
-                        if timed_out.stderr:
-                            record["stderr"] = timed_out.stderr[-STDERR_KEPT:]
-                        p.files.write(key, _numbered_file(p, key, "run", ".json"), json.dumps(record))
+                    if push_error is None and role == "engineer" and p.files.read(key, "report.md") is not None:
+                        keep_run(timed_out.stdout, timed_out.stderr, None)
                         return None
                     detail = (f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
                               f"see /runs/{key}/{log}")
@@ -172,14 +178,9 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                         continued = True
                     answer = None   # the limited account now rests: the next pick passes it by
                     continue
-                record = {"meta": {**run, "slot": role, "role": role}, "stdout": result.stdout}
-                if not parsed["session_id"]:   # no JSON result: the harness stderr is the only hint why
-                    record["stderr"] = (result.stderr or "")[-STDERR_KEPT:]
-                p.files.write(key, _numbered_file(p, key, "run", ".json"), json.dumps(record))
+                keep_run(result.stdout, result.stderr, parsed["session_id"])
                 if finish:
-                    done = p.jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
-                                    "--message", f"chore: leftovers of {key}", "--base", sq.base_branch)
-                    p.files.write(key, "finish.json", json.dumps(done))
+                    push()
             except BaseException:
                 p.board.agent_run(key, run=run["run_id"], outcome="error")   # never leave the row "running"
                 raise

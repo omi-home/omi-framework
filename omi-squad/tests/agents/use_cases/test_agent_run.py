@@ -8,6 +8,7 @@ import helpers  # noqa: F401
 from fake_ports import (FakeBoard, FakeContainers, FakeFiles, FakeHarnesses, FakeJobs, FakeSlotLock, FakeState,
                         FakeTemplates, fake_ports)
 from omi_squad.agents.use_cases.agent_run import agent_run
+from omi_squad.agents.use_cases.collect import collect
 from omi_squad.shared.domain.errors import DockerTimeout, InfraError
 from omi_squad.shared.domain.squad import Squad
 
@@ -122,7 +123,7 @@ class AgentRunFakes(unittest.TestCase):
         self.assertIn("see /runs/OMI-2/stalled-2.log", outcome.detail)
         self.assertEqual(self.files.runs["OMI-2"]["stalled-2.log"], "half way")
 
-    def _timed_out_ports(self, jobs, finish=True, writes_report=False):
+    def _timed_out_ports(self, jobs, finish=True, writes_report=False, results=()):
         picks = [{"profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
                   "account": "A"}]
         containers = FakeContainers()
@@ -135,7 +136,7 @@ class AgentRunFakes(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, "", "")
         containers.exec_ = exec_
         return fake_ports(board=FakeBoard(picks=picks), containers=containers, jobs=jobs,
-                          harnesses=FakeHarnesses({"fake": _Adapter([])}), files=self.files)
+                          harnesses=FakeHarnesses({"fake": _Adapter(results)}), files=self.files)
 
     def test_timeout_with_commit_and_no_report_pushes_and_stalls(self):
         # Catches: a stalled run's commits staying in the slot, lost to collect/gate (OMI-359).
@@ -146,17 +147,29 @@ class AgentRunFakes(unittest.TestCase):
         self.assertEqual(outcome.kind, "stalled")
         self.assertEqual(len(jobs.job_calls), 1)
         name, job_name, args = jobs.job_calls[0]
-        self.assertEqual((job_name, args[0], args[1]), ("slot_job", "finish", "--repo"))
-        self.assertIn("finish", args)
+        self.assertEqual(job_name, "slot_job")
+        self.assertEqual(args, ("finish", "--repo", "/ws/sandbox/api", "--branch", "task/OMI-2",
+                                "--message", "chore: leftovers of OMI-2", "--base", "develop"))
 
     def test_timeout_after_report_counts_as_finished(self):
-        # Catches: a finished-but-hung run stopping `stalled` though it wrote its report.
+        # Catches: a finished-but-hung run stopping `stalled` (or collecting `infra` for having no JSON
+        # result) though it wrote its report.
         jobs = FakeJobs()
-        ports = self._timed_out_ports(jobs, writes_report=True)
+        # collect re-parses the hung run's stdout: no JSON result line (the usual hang).
+        ports = self._timed_out_ports(jobs, writes_report=True, results=[_parsed(ok=False, session=None)])
         outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
                             fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
         self.assertIsNone(outcome)
         self.assertEqual(len(jobs.job_calls), 1)
+        self.assertEqual(collect(ports, "OMI-2").kind, "ok")
+
+    def test_reviewer_timeout_still_stalled(self):
+        # Catches: a hung reviewer/QC run counting as finished (only an engineer run can).
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs)
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="rev", role="reviewer", finish=False,
+                            fresh=lambda h, m, e: h.build_cmd("", "reviewer", m, e))
+        self.assertEqual(outcome.kind, "stalled")
 
     def test_timeout_push_failure_stays_stalled_with_push_failed(self):
         # Catches: a failed push on stall surfacing as infra instead of a stalled outcome.

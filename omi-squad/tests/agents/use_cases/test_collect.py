@@ -79,6 +79,26 @@ class CollectFakes(unittest.TestCase):
         outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
         self.assertEqual(outcome.kind, "no_report")
 
+    def _no_result_run(self, report):
+        meta = {"profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
+        self.files.write("OMI-2", "run-1.json", json.dumps({"meta": meta, "stdout": "half "}))
+        if report is not None:
+            self.files.write("OMI-2", "report.md", report)
+
+    def test_no_json_result_with_valid_report_is_finished(self):
+        # Catches: a finished-but-hung engineer run (report written, no result line) stopping `infra`
+        # instead of being read as finished.
+        self._no_result_run("Status: DONE\nRulings: none\n")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+
+    def test_no_json_result_without_report_stays_infra(self):
+        # Catches: a no-result run with no report being read as finished instead of `infra`.
+        self._no_result_run(None)
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "infra")
+
 
 if __name__ == "__main__":
     unittest.main()
