@@ -29,7 +29,7 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   an imported plan (the import refuses it): items are matched by task number. Optional plan header
   lines: `**Type:** nfr` or `change` (the plan's item kind), `**Epic:** OMI-3` (its epic) and
   `**Milestone:** v0.2.0` (on the plan's item and every task; create it first with `milestone add`).
-  Fix every `warning:` line import-plan prints (add the test to Files, or `- Unaffected: \`path\` (reason)`), then run it again.
+  Fix every `warning:` line import-plan prints; `files-check <plan> --repo <repo> --fix` (or `--tasks 10-11`) adds each flagged test to its task's Files (`added: Task n: <path>` lines), then run import-plan again.
 - **After the user approves a spec, plan or design:** `<omi-board> doc approve docs/plans/<plan>.md --repo <repo>` (a spec or
   design: `<omi-board> doc approve <path>`, e.g. `docs/specs/<spec>.md`, or the design folder
   `docs/design/<feature>`). A plan refuses on a missing test: a test that uses a module a task modifies
