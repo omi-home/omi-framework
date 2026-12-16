@@ -179,6 +179,23 @@ class LowRisk(PipelineBase):
         self.assertTrue(any("gate-fail-1.md" in a for a in argv[1]), argv[1])
         self.assertNotEqual(RunState(self.sq).load("OMI-2")["last_stop"], "scope")
 
+    def test_manual_gate_failure_on_todo_item_does_not_run_the_engineer(self):
+        # Catches: a failed `gate` on a never-dispatched `todo` item resuming an engineer (or freeing
+        # it back to ready) instead of printing FAIL and restoring the item, as before.
+        self._infra_at_gate()
+        self.board.move_stage("OMI-2", "ready")   # the board maps stage ready back to status todo
+        before = self.board.show("OMI-2")
+        self.assertEqual((before["stage"], before["status"]), ("ready", "todo"))
+        self.fake.verify_plan.write_text("1")
+        calls = len(self.fake.harness_argvs())
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertTrue(out.startswith("OMI-2 gate FAIL"), out)
+        self.assertEqual(len(self.fake.harness_argvs()), calls)
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), (before["stage"], before["status"]))
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+
     def test_scope_stop_without_reason_says_none(self):
         # Catches: a scope stop with no engineer ruling claiming a reason it never gave.
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"})

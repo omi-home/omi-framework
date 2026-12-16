@@ -100,10 +100,12 @@ def _cmd_gate(args, root):
     ok, text, outside, gate_stop = result
     if ok and stuck:
         return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="review")
-    if not ok and item["status"] != "blocked" and not outside and (gate_stop is None or gate_stop.kind != "uncollected"):
-        # A failed manual gate is the engineer's to fix, like a gate fail in `run`: continue from its
-        # gate-fail fix loop (gate log, attempt counts), without re-running this gate. A scope failure
-        # still stops for main (Files decision); only a blocked item's FAIL is printed below.
+    if not ok and item["status"] in ("in_progress", "in_review") and not outside \
+            and (gate_stop is None or gate_stop.kind != "uncollected"):
+        # A failed manual gate on started work is the engineer's to fix, like a gate fail in `run`:
+        # continue from its gate-fail fix loop (gate log, attempt counts), without re-running this
+        # gate. A scope failure still stops for main (Files decision); a `todo`, `done`, `cancelled`
+        # or `blocked` item's FAIL is printed below.
         return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="gate",
                         gate_result=result)
     restore()
