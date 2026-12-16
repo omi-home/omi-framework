@@ -1,0 +1,150 @@
+// Browser smoke test of the board page (OMI-361): starts `omi_board.py web --port 0 --no-open`
+// on a temp board and drives the real page in Chromium. Any console error or pageerror fails.
+// Run: OMI_GATE_BROWSER=1 node --test omi-board/tests/e2e/web/page_smoke.browser.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url)); // .../omi-board/tests/e2e/web
+const BOARD_ROOT = join(HERE, "..", "..", ".."); // .../omi-board
+const CLI = join(BOARD_ROOT, "scripts", "omi_board.py");
+const GATE = process.env.OMI_GATE_BROWSER === "1";
+
+let chromium = null;
+let importError = null;
+try {
+  const pw = await import("playwright");
+  chromium = pw.chromium;
+} catch (e) {
+  importError = e;
+}
+if (!chromium) {
+  // Global installs (the squad browser image) are not on this folder's resolution path.
+  try {
+    const { execSync } = await import("node:child_process");
+    const { createRequire } = await import("node:module");
+    const globalRoot = execSync("npm root -g", { encoding: "utf8" }).trim();
+    ({ chromium } = createRequire(join(globalRoot, "x.js"))("playwright"));
+    importError = null;
+  } catch { /* stays null: skip or fail below */ }
+}
+
+function cli(root, args, input = "") {
+  return execFileSync("python3", [CLI, "--root", root, ...args, "--json"],
+    { input, encoding: "utf8" });
+}
+
+function seedBoard(root) {
+  const epic = JSON.parse(cli(root, ["add", "epic", "Smoke epic"])).key;
+  const feat = JSON.parse(cli(root, ["add", "feature", "Smoke feature", "--parent", epic])).key;
+  const task = JSON.parse(cli(root, ["add", "task", "Smoke task", "--parent", feat, "--priority", "p1"])).key;
+  cli(root, ["squad-config", "account", "add", "smoke-sub", "--kind", "subscription", "--secret", "-"], "tok-smoke-12345\n");
+  cli(root, ["squad-config", "account", "models", "smoke-sub", "--add", "sonnet"]);
+  cli(root, ["squad-config", "profile", "add", "smoke-eng", "--role", "engineer", "--model", "sonnet",
+    "--effort", "low", "--harness", "claudecode", "--level", "medium", "--account", "smoke-sub"]);
+  return { epic, feat, task };
+}
+
+async function startServer(root) {
+  const child = spawn("python3", [CLI, "--root", root, "web", "--port", "0", "--no-open"],
+    { stdio: ["ignore", "pipe", "pipe"] });
+  const url = await new Promise((resolve, reject) => {
+    let buf = "";
+    const timer = setTimeout(() => reject(new Error(`server did not print its URL; got: ${buf}`)), 20000);
+    child.stdout.on("data", (d) => {
+      buf += d;
+      const m = buf.match(/http:\/\/127\.0\.0\.1:\d+\//);
+      if (m) { clearTimeout(timer); resolve(m[0]); }
+    });
+    child.stderr.on("data", (d) => { buf += d; });
+    child.on("error", (e) => { clearTimeout(timer); reject(e); });
+    child.on("exit", (code) => { clearTimeout(timer); reject(new Error(`server exited ${code}: ${buf}`)); });
+  });
+  return { child, url };
+}
+
+const noPlaywright = !chromium;
+
+test("board page smoke",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+    assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
+
+    const root = mkdtempSync(join(tmpdir(), "omi-board-smoke-"));
+    let server, browser, page;
+    const errors = [];
+    try {
+      const { task } = seedBoard(root);
+      server = await startServer(root);
+      browser = await chromium.launch();
+      page = await browser.newPage();
+      page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+
+      // Opens `/`: Kanban by default, the seeded task visible; then switches to Hierarchy and back.
+      // waitUntil "load", not "networkidle": the page holds an SSE stream open by design.
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForSelector(`[data-key="${task}"]`);
+      assert.equal(await page.locator("#content").innerText().then((t) => t.includes("Smoke task")), true);
+      await page.click('a[data-view="hierarchy"]');
+      await page.waitForSelector(`[data-key="${task}"]`);
+      assert.ok((await page.locator("#content").innerText()).includes("Smoke epic"));
+      await page.click('a[data-view="kanban"]');
+      await page.waitForSelector(`[data-key="${task}"]`);
+
+      // Opens the task's panel.
+      await page.click(`[data-key="${task}"]`);
+      await page.waitForSelector("#panel header");
+      assert.ok((await page.locator("#panel").innerText()).includes("Smoke task"));
+      await page.click("#panel #close");
+      await page.waitForFunction(() => !document.body.classList.contains("open"));
+
+      // Applies a filter: Kind = Task, so only the task stays; the chip shows.
+      await page.click('[data-open="kind"]');
+      await page.waitForSelector('[data-f="kind"][value="task"]');
+      await page.check('[data-f="kind"][value="task"]');
+      await page.waitForSelector(".fchip");
+      await page.click("#clear");
+      await page.waitForFunction(() => !document.querySelector(".fchip"));
+
+      // Settings: opens the account wizard, then moves the quota slider (Squad tab).
+      await page.click('a[data-view="settings"]');
+      await page.waitForSelector(".set-wrap");
+      await page.waitForSelector('[data-tab="squad"]');
+      // Providers tab is default: Add connection opens the wizard.
+      // The Providers card and the Accounts section both carry this button; use the first enabled one.
+      const addBtn = page.locator('[data-add="claude-subscription"]:visible').first();
+      await addBtn.waitFor();
+      await addBtn.click();
+      await page.waitForSelector("#dlg-add[open]");
+      assert.ok((await page.locator("#add-b").innerText()).includes("Which provider"));
+      await page.click("#dlg-add [data-close]");
+      await page.waitForFunction(() => !document.querySelector("#dlg-add")?.open);
+
+      // Quota slider lives on the Squad tab.
+      await page.click('[data-tab="squad"]');
+      await page.waitForSelector('[data-range="quota_threshold"]');
+      const slider = page.locator('[data-range="quota_threshold"]');
+      const before = await slider.inputValue();
+      const moved = before === "90" ? "80" : "90";
+      await slider.fill(moved);
+      await slider.dispatchEvent("change");
+      await page.waitForFunction((v) => document.querySelector("#o-quota_threshold")?.textContent === v + "%", moved);
+      const persisted = await page.evaluate(async () => {
+        const r = await fetch("/api/settings");
+        return (await r.json()).settings.quota_threshold;
+      });
+      assert.equal(persisted, Number(moved));
+
+      assert.deepEqual(errors, []);
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      if (server) { server.child.kill("SIGTERM"); }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });

@@ -83,6 +83,12 @@ Command names, flags and the JSON they print with `--json` are a contract with `
 python -m unittest discover -s omi-board/tests -v   # from omi-framework/
 ```
 
+The browser smoke test loads the real board page in Chromium (`tests/e2e/web/page_smoke.browser.mjs`); it needs `playwright` installed (the squad browser image has it) and skips when playwright is absent unless `OMI_GATE_BROWSER=1` is set, in which case it fails:
+
+```bash
+OMI_GATE_BROWSER=1 node --test omi-board/tests/e2e/web/page_smoke.browser.mjs   # from omi-framework/
+```
+
 ## Verified
 
 Verified 2026-12-04 (v0.1.0, installed from the marketplace in the workspace, project scope): `import-plan` on the omi-board core plan created 10 items (1 feature, 9 tasks) with risks, shared-file dependencies and no `missing`. In a fresh `claude -p` session, "Which skill would you use to see the open work items?" → `omi-board:board`; asked to show the open items, the session ran the CLI through the skill, listed all 10 items and changed nothing. The test board was removed afterwards. A bug found in that session, fixed in 0.1.1: prose after the paths of a Files bullet (`setUp` in that plan's Task 4) was stored as a file; the path list now ends at the bullet's first sentence end.
