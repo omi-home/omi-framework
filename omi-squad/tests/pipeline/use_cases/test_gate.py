@@ -233,7 +233,7 @@ class GateBrowser(unittest.TestCase):
     def test_web_file_gets_browser_image_and_step(self):
         ok, text, jobs, containers, runs = self._gate(
             ["omi-board/scripts/omi_board/web/main.js"],
-            browser_files=["tests/e2e/web/page_smoke.browser.mjs"])
+            browser_files=["omi-board/tests/e2e/web/page_smoke.browser.mjs"])
         self.assertTrue(ok, text)
         self.assertEqual(len(containers.ensured), 1)
         self.assertEqual(containers.ensured[0][5], ("browser",))   # extra=
@@ -251,7 +251,7 @@ class GateBrowser(unittest.TestCase):
     def test_non_web_task_has_no_browser_extra_or_step(self):
         ok, text, jobs, containers, _ = self._gate(
             ["omi-board/scripts/omi_board/items/a.py"],
-            browser_files=["tests/e2e/web/page_smoke.browser.mjs"])
+            browser_files=["omi-board/tests/e2e/web/page_smoke.browser.mjs"])
         self.assertTrue(ok, text)
         self.assertEqual(containers.ensured[0][5], ())
         cmds = [" ".join(call[2]) for call in jobs.job_calls]
@@ -264,7 +264,7 @@ class GateBrowser(unittest.TestCase):
         # test_tests_command_reports_browser_files_on_branch), so a job that stops reporting
         # browser_files fails there, and the gate's reading of it fails here.
         counts = {"ok": True, "removed": 0, "added": 0, "files": [], "added_test_files": [],
-                  "browser_files": ["tests/e2e/web/page_smoke.browser.mjs"]}
+                  "browser_files": ["omi-board/tests/e2e/web/page_smoke.browser.mjs"]}
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "omi-framework", "body": "build it",
                                 "files": [{"path": "omi-board/scripts/omi_board/web/main.js"}]})
@@ -286,9 +286,22 @@ class GateBrowser(unittest.TestCase):
         self.assertTrue(any("page_smoke.browser.mjs" in c and "OMI_GATE_BROWSER=1" in c for c in cmds), cmds)
         self.assertIn("gate-browser.log", "\n".join(cmds))
 
+    def test_browser_file_outside_selected_app_is_not_run(self):
+        # F-138: only browser files under the selected apps' repo-relative paths run; another app's
+        # browser file in the same repo must not run for this task.
+        ok, text, jobs, containers, _ = self._gate(
+            ["omi-board/scripts/omi_board/web/main.js"],
+            browser_files=["omi-squad/tests/e2e/web/other.browser.mjs",
+                           "omi-board/tests/e2e/web/page_smoke.browser.mjs",
+                           "tests/e2e/web/root.browser.mjs"])
+        self.assertTrue(ok, text)
+        cmds = [" ".join(call[2]) for call in jobs.job_calls if "verify" in call[2]]
+        self.assertFalse(any("other.browser.mjs" in c or "root.browser.mjs" in c for c in cmds), cmds)
+        self.assertTrue(any("page_smoke.browser.mjs" in c for c in cmds), cmds)
+
     def test_web_file_still_runs_app_verify_and_omi_check(self):
         ok, text, jobs, _, _ = self._gate(["omi-board/scripts/omi_board/web/main.js"],
-                                          browser_files=["tests/e2e/web/page_smoke.browser.mjs"])
+                                          browser_files=["omi-board/tests/e2e/web/page_smoke.browser.mjs"])
         self.assertTrue(ok, text)
         cmds = [" ".join(call[2]) for call in jobs.job_calls if "verify" in call[2]]
         self.assertTrue(any("echo test-board" in c for c in cmds), cmds)

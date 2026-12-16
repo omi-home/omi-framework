@@ -58,9 +58,13 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         results.extend(f"skipped: {cmd}" for cmd in skipped)
         checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]
         if extra:
+            # Only browser files under a selected app's repo-relative path (F-138), like `covers` maps.
+            prefixes = [app.removeprefix(repo).lstrip("/") for app, _ in selected]
             for browser_file in counts.get("browser_files") or []:
-                cmd, log = browser_command(browser_file)
-                checks.append((log, f"/ws/{repo}", cmd))
+                if any(not pre or browser_file == pre or browser_file.startswith(pre + "/")
+                       for pre in prefixes):
+                    cmd, log = browser_command(browser_file)
+                    checks.append((log, f"/ws/{repo}", cmd))
         checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/skills/scripts/omi-check.py --root /ws"))
         for log, cwd, cmd in checks:
             done = p.jobs.job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
