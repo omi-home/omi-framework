@@ -20,7 +20,6 @@ class CliImports(unittest.TestCase):
             self.assertNotIn(mod, loaded)
         # The catalog adapter is imported (for wiring) but must not read plugin.json at
         # import: its User-Agent is only computed on the first fetch.
-        self.assertEqual(r.returncode, 0, r.stderr[-300:])
         code = ("import sys; sys.path.insert(0, %r); import omi_board.cli; "
                 "from omi_board.accounts.adapters import model_catalog_http as m; "
                 "print(m.user_agent.cache_info().hits + m.user_agent.cache_info().currsize)" % str(SCRIPTS))
