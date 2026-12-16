@@ -49,6 +49,8 @@ from ..runs.use_cases.list_runs import list_runs as list_runs_case, totals as to
 from ..settings.adapters.setting_file import SettingFile
 from ..settings.adapters.sqlite_settings import SqliteSettings
 from ..settings.ports import Ports as SettingsPorts
+from ..plans.use_cases.files_check import check as files_check_case
+from ..shared.adapters.sqlite.connection import board_file
 from ..shared.domain.errors import BoardError
 from ..views.adapters.sqlite_views import SqliteViews
 from ..views.ports import Ports as ViewsPorts
@@ -87,14 +89,33 @@ class _DocumentsSyncer:
 
 def _root_of(conn) -> Path | None:
     """Workspace root from the board file `<root>/.omi/board/board.db` (None for an in-memory board)."""
-    file = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+    file = board_file(conn)
     return Path(file).parents[2] if file else None
 
 
-def documents_ports(conn: sqlite3.Connection, root: Path | None = None) -> DocumentsPorts:
+class _DocumentsItems:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def closed_tasks(self, plan_path):
+        return SqlitePlans(self.conn).closed_tasks(plan_path)
+
+
+class _DocumentsPlans:
+    def __init__(self, conn, root, repo_dir=None):
+        self.conn, self.root, self.repo_dir = conn, root, repo_dir
+
+    def files_check(self, plan):
+        base = self.root if self.root is not None else _root_of(self.conn)
+        repo_dir = self.repo_dir if self.repo_dir is not None else (base / "r" if base is not None else None)
+        return files_check_case(plans_ports(self.conn, base, repo_dir), plan)
+
+
+def documents_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Path | None = None) -> DocumentsPorts:
     docs = SqliteDocuments(conn)
     files = DocFiles(root if root is not None else _root_of(conn))
-    ports = DocumentsPorts(docs, files, syncer=_DocumentsSyncer(lambda: ports))
+    ports = DocumentsPorts(docs, files, syncer=_DocumentsSyncer(lambda: ports),
+                           items=_DocumentsItems(conn), plans=_DocumentsPlans(conn, root, repo_dir))
     return ports
 
 
@@ -230,17 +251,11 @@ class _ProfileAccounts:
     def subscription_accounts(self):
         return accounts_ports(self.conn).accounts.subscription_accounts()
 
-    def check_inputs(self, profiles):
-        repo = accounts_ports(self.conn).accounts
-        pins = {}
-        for name in dict.fromkeys(x["account"] for x in profiles if x["account"]):
-            try:
-                row = repo.account(name)
-            except BoardError:
-                continue   # unknown name: the domain raises unknown-account after the shape check
-            pins[name] = (row, repo.models(row["id"]))
-        subscriptions = [(row, repo.models(row["id"])) for row in repo.subscription_accounts()]
-        return list(PROVIDERS), pins, subscriptions
+    def providers(self):
+        return tuple(PROVIDERS)
+
+    def models_for(self, account_id):
+        return accounts_ports(self.conn).accounts.models(account_id)
 
 
 class _ProfileSettings:

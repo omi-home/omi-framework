@@ -77,3 +77,13 @@ def open_readonly(root: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=5000")
     return conn
+
+
+def board_file(conn) -> str:
+    """The file of the main database (`""` for an in-memory board)."""
+    return next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+
+
+def data_version(conn) -> int:
+    """`PRAGMA data_version`: bumps when another connection commits."""
+    return conn.execute("PRAGMA data_version").fetchone()[0]

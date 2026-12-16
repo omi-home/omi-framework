@@ -53,6 +53,13 @@ def test_plan_tasks_skip_the_feature_and_other_plans(conn):
     assert [(r["plan_task_number"], r["key"], r["title"], r["status"]) for r in rows] == [(1, a, "A", "todo")]
 
 
+def test_has_items_false_on_empty_board_and_true_after_item(conn):
+    # Catches: import-plan backing up an empty board (SELECT 1 has_items) before any item exists.
+    assert SqlitePlans(conn).has_items() is False
+    _item(conn, "A")
+    assert SqlitePlans(conn).has_items() is True
+
+
 def test_dependencies_among(conn):
     a, a_id = _item(conn, "A")
     b, b_id = _item(conn, "B")

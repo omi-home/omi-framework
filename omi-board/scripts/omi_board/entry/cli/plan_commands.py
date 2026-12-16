@@ -9,7 +9,7 @@ from .. import wiring
 
 
 def _cmd_import_plan(args, conn, root):
-    if conn.execute("SELECT 1 FROM items LIMIT 1").fetchone():
+    if wiring.plans_ports(conn, root).plans.has_items():
         backup(root)
     plan = Path(args.plan)
     data = import_plan(wiring.plans_ports(conn, root), plan if plan.is_absolute() else root / plan, repo=args.repo,

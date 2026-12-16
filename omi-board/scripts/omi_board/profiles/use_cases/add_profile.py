@@ -1,5 +1,6 @@
 from ..domain.placing import default_position, place
 from ..domain.profile_rules import check_profile
+from .check_profile import check_inputs
 from ..ports import Ports
 from ...accounts.domain.account_rules import blank as _blank
 from ...shared.domain.errors import BoardError
@@ -15,7 +16,7 @@ def add_profile(p: Ports, name: str, role: str, model: str, effort: str, actor: 
         raise BoardError(f"profile '{name}' already exists")
     profile = {"name": name, "role": role, "harness": harness, "model": (model or "").strip(), "effort": effort,
                "account": _blank(account), "level": level}
-    check_profile(profile, *p.accounts.check_inputs([profile]))
+    check_profile(profile, *check_inputs(p, [profile]))
     pinned = p.accounts.account(profile["account"]) if profile["account"] else None
     group = p.profiles.group(role, level)
     position = default_position(group, pinned)

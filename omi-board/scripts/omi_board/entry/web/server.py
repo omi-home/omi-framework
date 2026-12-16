@@ -27,7 +27,7 @@ from ...entry import wiring
 from ...entry.web.quota_poller import _poll
 from ...entry.web.routes import _ROUTES, _fetch_models, _now, _refresh
 from ...settings.use_cases.show import show as show_case
-from ...shared.adapters.sqlite.connection import open_board, open_readonly, transaction
+from ...shared.adapters.sqlite.connection import data_version, open_board, open_readonly, transaction
 from ...shared.domain.errors import BoardError
 from ...views.use_cases.item_detail import item_detail as item_detail_case
 from ...views.use_cases.snapshot import snapshot as snapshot_case
@@ -232,7 +232,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _events(self):
         conn = open_readonly(self.server.root)
         try:
-            version = conn.execute("PRAGMA data_version").fetchone()[0]   # read before the headers: a busy board
+            version = data_version(conn)   # read before the headers: a busy board
             first = snapshot_case(wiring.views_ports(conn))               # still gets do_GET's 503 JSON
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -249,7 +249,7 @@ class _Handler(BaseHTTPRequestHandler):
             last = time.monotonic()
             while not self.server.stopping.wait(POLL_SECONDS):
                 try:
-                    now_version = conn.execute("PRAGMA data_version").fetchone()[0]
+                    now_version = data_version(conn)
                     if now_version != version:
                         self._push(snapshot_case(wiring.views_ports(conn)))
                         version, last = now_version, time.monotonic()   # only after a send: a failed tick retries
