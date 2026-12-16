@@ -113,6 +113,15 @@ class BoardClientTests(unittest.TestCase):
         self.assertIn("omi-board/tests/test_x.py",
                       [f["path"] for f in self.board.show("OMI-1")["files"]])
 
+    def test_files_check_task_becomes_the_task_flag(self):
+        # Catches: dispatch rechecking the whole plan because --task was dropped from the argv.
+        with mock.patch.object(self.board, "call", return_value={"missing": []}) as call:
+            self.assertEqual(self.board.files_check("docs/plans/p.md", "sandbox/api", task=3), [])
+        call.assert_called_once_with("files-check", "docs/plans/p.md", "--repo", "sandbox/api", "--task", "3")
+        with mock.patch.object(self.board, "call", return_value={"missing": []}) as call:
+            self.board.files_check("docs/plans/p.md", "sandbox/api")
+        call.assert_called_once_with("files-check", "docs/plans/p.md", "--repo", "sandbox/api")
+
     def test_default_script_located(self):
         with mock.patch.dict("os.environ", {"OMI_BOARD_DIR": str(SCRIPT.parent.parent)}):
             self.assertEqual(BoardClient(self.root).script, SCRIPT)

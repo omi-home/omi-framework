@@ -24,6 +24,18 @@ class Check(unittest.TestCase):
                 holder.execute("ROLLBACK"); holder.close()
         self.assertEqual(len(out["missing"]), 1)
 
+    def test_task_filter_leaves_out_other_tasks_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            two = PLAN + ("\n### Task 2: B\n\n**Files:**\n"
+                          f"- Modify: `{ITEMS}`\n"
+                          "- Test: `omi-board/tests/test_a.py`, `omi-board/tests/test_c.py`\n")
+            (root / "docs/plans/p.md").write_text(two, encoding="utf-8")
+            out = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r", "--task", "2")
+        self.assertEqual([f["task"] for f in out["missing"]], [2])
+
     def test_fix_writes_the_plan_and_prints_the_added_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)
