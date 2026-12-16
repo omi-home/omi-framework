@@ -122,6 +122,35 @@ class ReportNudge(PipelineBase):
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # the resume is not an attempt
         self.assertTrue(stop is not None and stop.kind == "merged", stop)
 
+    def test_counted_round_cut_off_then_quota_gives_attempt_back(self):
+        # Catches: a counted gate-fail round cut off by the output limit whose free resume then hits a
+        # usage limit keeping the attempt: the round ends as quota with attempts spent, so the next run
+        # hits max_attempts instead of resuming (an infra/quota failure is never an attempt).
+        from omi_squad.pipeline.use_cases.fix_round import fix_round
+        from omi_squad.pipeline.use_cases.run_task import _nudge_no_report
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("the gate failed\n", encoding="utf-8")
+        state = RunState(self.sq).load("OMI-2")
+        state["attempts"] = self.sq.max_attempts - 1   # the counted round spends the last attempt
+        RunState(self.sq).save("OMI-2", state)
+        ports, agents = self._cut_off_ports(
+            [Outcome("cut_off", self.CUT_OFF), Outcome("quota", "every subscription resting")])
+        # The first resume (the counted round itself) is cut_off; the free cut-off resume hits quota.
+        seen = []
+
+        def resume(key, message_file):
+            seen.append(message_file)
+            return agents.outcomes.pop(0)
+
+        agents.resume = resume
+        stop = _nudge_no_report(ports, self.sq, "OMI-2",
+                                fix_round(ports, self.sq, "OMI-2", "/runs/OMI-2/fix-1.md"),
+                                counted=True)
+        self.assertEqual((stop.key, stop.kind, stop.detail),
+                         ("OMI-2", "quota", "every subscription resting"))
+        self.assertEqual(seen, ["/runs/OMI-2/fix-1.md", "/runs/OMI-2/cutoff-resume.md"])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts - 1)
+
     def test_second_cut_off_stops_as_infra(self):
         # Catches: a second output-limit cut-off resuming again instead of stopping as infra with the named
         # error, or a first cut-off counted as an attempt.

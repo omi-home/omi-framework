@@ -14,6 +14,7 @@ from ..domain.findings import _numbered
 from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
+from ...shared.domain.errors import InfraError
 from ...shared.domain.squad import Squad
 
 
@@ -31,19 +32,25 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
     the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed.
     A run cut off by the output limit is likewise resumed once in the same session with a smaller-steps
     prompt; a second cut-off stops as `infra` with that error. `counted` says the round that produced
-    `stop` spent an attempt (a caller-side counted fix round): only then does the double cut-off, which
-    ends the round as infra, give it back — an infra failure is never an attempt."""
+    `stop` spent an attempt (a caller-side counted fix round): when the free resume then ends the round
+    as infra/quota (or raises InfraError), the attempt is given back — an infra/quota failure is never
+    an attempt."""
     if _is_cut_off(stop):
         message = write(p, key, "cutoff-resume.md",
                         "Your previous run hit the output limit. Continue the task from where you left "
                         "off, in smaller steps, commit as you go, and keep reasoning short between "
                         "steps.\n")
-        second = fix_round_use.fix_round(p, sq, key, message, count=False)
-        if second is None:
-            return None
-        if _is_cut_off(second):
+        try:
+            second = fix_round_use.fix_round(p, sq, key, message, count=False)
+        except InfraError:
             if counted:
                 fix_round_use.refund(p, key)
+            raise
+        if second is None:
+            return None
+        if counted and second.kind in ("cut_off", "infra", "quota"):
+            fix_round_use.refund(p, key)
+        if _is_cut_off(second):
             return Stop(key, "infra", second.detail)
         return _nudge_no_report(p, sq, key, second)
     if stop is None or stop.kind != "no_report":
