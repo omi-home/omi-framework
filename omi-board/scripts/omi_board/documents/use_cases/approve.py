@@ -13,25 +13,24 @@ def approve(p: Ports, rel: str, by="user", actor="main", repo: str | None = None
     """
     # shortcut: actor is not recorded (see sync).
     rel = norm(rel)
-    warning = ""
+    warnings: list[str] = []
     snap = p.files.snapshot(rel)
     if snap and snap[0] == "plan":
-        if p.plans is None or p.items is None or repo is None:
-            if repo is None:
-                warning = "\nwarning: Files not checked: pass --repo <repo>"
+        if repo is None:
+            warnings = ["Files not checked: pass --repo <repo>"]
         else:
-            found = p.plans.files_check(parse_plan(snap[2], rel))
+            found = p.plans.files_check(parse_plan(snap[2], rel), repo)
             closed_tasks = p.items.closed_tasks(rel)
             stale = [f for f in found if f["task"] not in closed_tasks]
             if stale:
                 raise BoardError("\n".join(check_line(f) for f in stale))
-            warning = "".join(f"\nwarning: {check_line(f)} ({closed_tasks[f['task']]} task)" for f in found)
+            warnings = [f"{check_line(f)} ({closed_tasks[f['task']]} task)" for f in found]
     p.syncer.sync([rel], actor)
     row = p.documents.require(rel)
     latest = p.documents.latest_version(row["id"])
     p.documents.set_approved(row["id"], latest, by)
     data = p.documents.full_dict(p.documents.require(rel))
     data["missing"] = not p.files.exists(data["path"], data["kind"])
-    if warning:
-        data["warning"] = warning[1:] if warning.startswith("\nwarning: ") else warning.lstrip("\n")
+    if warnings:
+        data["warnings"] = warnings
     return data

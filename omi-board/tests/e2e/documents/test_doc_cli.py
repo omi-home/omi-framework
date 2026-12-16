@@ -124,8 +124,8 @@ class DocCli(unittest.TestCase):
         self.conn.commit()
         code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r")
         self.assertEqual(code, 0, err)
-        self.assertIn("warning: Task 1: Step 2 runs the whole folder omi-board/tests:"
-                      " run only the task's test files (the gate runs the suites) (done task)", out)
+        self.assertEqual(out.strip(), f"{PLAN}: approved v1 by user\nwarning: Task 1: Step 2 runs the whole folder omi-board/tests:"
+                         " run only the task's test files (the gate runs the suites) (done task)")
         self.assertEqual(get_doc(self.p(), PLAN)["status"], "approved")
 
     def test_approve_plan_ignores_findings_of_cancelled_task_and_warns(self):
@@ -165,7 +165,7 @@ class DocCli(unittest.TestCase):
         self.conn.commit()
         code, out, err = run_cli(self.root, "doc", "approve", PLAN)
         self.assertEqual(code, 0, err)
-        self.assertIn("warning: Files not checked: pass --repo <repo>", out)
+        self.assertEqual(out.strip(), f"{PLAN}: approved v1 by user\nwarning: Files not checked: pass --repo <repo>")
         self.assertEqual(get_doc(self.p(), PLAN)["status"], "approved")
 
     def test_approve_plan_ignores_feature_repo_without_flag(self):

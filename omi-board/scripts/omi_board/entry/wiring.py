@@ -102,20 +102,19 @@ class _DocumentsItems:
 
 
 class _DocumentsPlans:
-    def __init__(self, conn, root, repo_dir=None):
-        self.conn, self.root, self.repo_dir = conn, root, repo_dir
+    def __init__(self, conn, root):
+        self.conn, self.root = conn, root
 
-    def files_check(self, plan):
+    def files_check(self, plan, repo):
         base = self.root if self.root is not None else _root_of(self.conn)
-        repo_dir = self.repo_dir if self.repo_dir is not None else (base / "r" if base is not None else None)
-        return files_check_case(plans_ports(self.conn, base, repo_dir), plan)
+        return files_check_case(plans_ports(self.conn, base, base / repo if base is not None else None), plan)
 
 
-def documents_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Path | None = None) -> DocumentsPorts:
+def documents_ports(conn: sqlite3.Connection, root: Path | None = None) -> DocumentsPorts:
     docs = SqliteDocuments(conn)
     files = DocFiles(root if root is not None else _root_of(conn))
     ports = DocumentsPorts(docs, files, syncer=_DocumentsSyncer(lambda: ports),
-                           items=_DocumentsItems(conn), plans=_DocumentsPlans(conn, root, repo_dir))
+                           items=_DocumentsItems(conn), plans=_DocumentsPlans(conn, root))
     return ports
 
 

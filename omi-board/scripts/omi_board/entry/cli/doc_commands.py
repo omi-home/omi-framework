@@ -36,11 +36,11 @@ def _cmd_doc_diff(args, conn, root):
 
 
 def _cmd_doc_approve(args, conn, root):
-    repo_dir = root / args.repo if args.repo is not None else None
-    data = approve_doc(wiring.documents_ports(conn, root, repo_dir), args.path, by=args.by, actor=args.actor,
+    data = approve_doc(wiring.documents_ports(conn, root), args.path, by=args.by, actor=args.actor,
                        repo=args.repo)
-    warning = data.pop("warning", "")
-    return data, f"{data['path']}: approved v{data['approved_number']} by {args.by}" + (f"\nwarning: {warning}" if warning else "")
+    warnings = data.pop("warnings", [])
+    text = f"{data['path']}: approved v{data['approved_number']} by {args.by}"
+    return data, text + "".join(f"\nwarning: {w}" for w in warnings)
 
 
 def _cmd_doc_supersede(args, conn, root):

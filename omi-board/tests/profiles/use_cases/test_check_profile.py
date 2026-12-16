@@ -75,7 +75,7 @@ def test_check_profiles_with_fake_accounts_port_raises_pin_model():
         check_profiles(p)
 
 
-def test_check_profile_passes_after_removing_the_quality_control_profile(board):
+def test_check_profiles_passes_after_removing_the_quality_control_profile(board):
     # Catches: check_profiles refusing a board whose quality-control profiles were removed (it is not required).
     conn, p = board
     with transaction(conn):

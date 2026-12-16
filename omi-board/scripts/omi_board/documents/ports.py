@@ -37,7 +37,7 @@ class Items(Protocol):
 
 
 class Plans(Protocol):
-    def files_check(self, plan) -> list[dict]: ...
+    def files_check(self, plan, repo: str) -> list[dict]: ...
 
 
 @dataclass(frozen=True)
@@ -45,5 +45,5 @@ class Ports:
     documents: DocumentsRepo
     files: DocFiles
     syncer: Syncer
-    items: Items | None = None
-    plans: Plans | None = None
+    items: Items
+    plans: Plans

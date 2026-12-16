@@ -6,8 +6,7 @@ from dataclasses import replace
 from helpers import make_root
 from omi_board.documents.use_cases.approve import approve
 from omi_board.documents.use_cases.show_docs import get_doc
-from omi_board.entry.wiring import documents_ports, plans_ports
-from omi_board.plans.use_cases.files_check import check as files_check_case
+from omi_board.entry.wiring import documents_ports
 from omi_board.shared.adapters.sqlite.connection import open_board
 from omi_board.shared.domain.errors import BoardError
 
@@ -16,10 +15,7 @@ SPEC = "docs/specs/shop.md"
 
 class _FakePlans:
     def __init__(self, findings): self._findings = findings
-    def files_check(self, plan): return list(self._findings)
-
-
-
+    def files_check(self, plan, repo): return list(self._findings)
 
 
 class Approve(unittest.TestCase):
@@ -76,7 +72,7 @@ class Approve(unittest.TestCase):
                                                      "line": "Task 1: tests/test_c.py uses m.py: add it"}]))
         data = approve(self.p, "docs/plans/p.md", by="bob", repo="r")
         self.assertEqual(data["status"], "approved")
-        self.assertIn("Task 1: tests/test_c.py uses m.py", data.get("warning", ""))
+        self.assertEqual(data["warnings"], ["Task 1: tests/test_c.py uses m.py: add it to Files or mark it Unaffected (cancelled task)"])
 
     def test_approve_plan_closed_tasks_from_port(self):
         # Catches: closed_tasks(plan_path) missing done/cancelled or leaking other plans.

@@ -2,6 +2,7 @@ from pathlib import Path
 
 from ...plans.domain.plan_parser import parse_plan
 from ...plans.domain.run_steps import line as check_line
+from ...plans.use_cases.board_has_items import has_items as board_has_items
 from ...plans.use_cases.files_check import check as files_check
 from ...plans.use_cases.import_plan import import_plan
 from ...shared.adapters.sqlite.backup import backup
@@ -9,7 +10,7 @@ from .. import wiring
 
 
 def _cmd_import_plan(args, conn, root):
-    if wiring.plans_ports(conn, root).plans.has_items():
+    if board_has_items(wiring.plans_ports(conn, root)):
         backup(root)
     plan = Path(args.plan)
     data = import_plan(wiring.plans_ports(conn, root), plan if plan.is_absolute() else root / plan, repo=args.repo,
