@@ -12,10 +12,11 @@ import { renderDocs } from "./board/components/documents.js";
 import { renderFindings } from "./board/components/findings.js";
 import { itemPanelHtml, docPanelHtml } from "./board/components/panel.js";
 import { chromeHtml } from "./board/components/chrome.js";
-import { renderStripHtml } from "./board/components/strip.js";
+import { renderStripHtml, stripShellHtml } from "./board/components/strip.js";
 import { tipHtml } from "./board/components/tooltip.js";
 import { clock } from "./board/components/fragments.js";
-import { eventsHtml, filterOptionsHtml, repoOptionsHtml, stripShellHtml } from "./board/components/events.js";
+import { eventsHtml } from "./board/components/events.js";
+import { filterOptions as buildFilterOptions, repoOptionsHtml } from "./board/components/filter_options.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -150,7 +151,7 @@ function renderEvents(fresh) {
 }
 
 function filterOptions(view) {
-  return { ...filterOptionsHtml(view, snap), storage: localStorage };
+  return { ...buildFilterOptions(view, snap), storage: localStorage };
 }
 function paint(view, body, shown, total) {
   const c = $("#content"), bar = $("#fbar");

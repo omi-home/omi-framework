@@ -6,6 +6,10 @@ import { clock, costOf } from "./fragments.js";
 export const CHEVRON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 export const TIP = 'tabindex="0" aria-describedby="tip"';
 
+export function stripShellHtml() {
+  return `<div class="ph"><button class="tog" id="squad-tog" aria-controls="squad-body">${CHEVRON}</button><span class="hinfo"></span></div><div class="body" id="squad-body"></div>`;
+}
+
 export function flow(item, nowMs) {
   const steps = flowSteps(item, nowMs);
   const blocked = item.status === "blocked";

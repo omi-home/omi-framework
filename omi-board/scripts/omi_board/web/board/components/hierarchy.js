@@ -1,7 +1,7 @@
 import { containerDone, money } from "../model/board.js";
 import { ICON, isLeaf } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
-import { bar, clock, costOf, kindIcon, live, pill, titled } from "./fragments.js";
+import { bar, costOf, kindIcon, live, pill, titled } from "./fragments.js";
 
 export const NO_EPIC = "~no-epic";
 
