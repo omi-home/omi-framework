@@ -35,7 +35,8 @@ from .settings.use_cases.show import show as show_case
 from .shared.adapters.sqlite.connection import open_board, open_readonly, transaction
 from .shared.domain.errors import BoardError
 from .shared.domain.stamps import utc_stamp
-from .web_data import item_detail, snapshot
+from .views.use_cases.item_detail import item_detail as item_detail_case
+from .views.use_cases.snapshot import snapshot as snapshot_case
 
 _PACKAGE = os.path.dirname(os.path.abspath(__file__)) + os.sep
 
@@ -204,10 +205,10 @@ class _Handler(BaseHTTPRequestHandler):
         path = unquote(urlsplit(self.path).path)
         try:
             if path == "/api/board":
-                self._json(200, self._read(snapshot))
+                self._json(200, self._read(lambda conn: snapshot_case(wiring.views_ports(conn))))
             elif path.startswith("/api/item/"):
                 key = path.removeprefix("/api/item/")
-                self._json(200, self._read(lambda conn: item_detail(conn, key)))
+                self._json(200, self._read(lambda conn: item_detail_case(wiring.views_ports(conn), key)))
             elif path == "/api/doc":
                 self._json(200, self._read(self._doc))
             elif path == "/api/doc-diff":
@@ -334,7 +335,7 @@ class _Handler(BaseHTTPRequestHandler):
         conn = open_readonly(self.server.root)
         try:
             version = conn.execute("PRAGMA data_version").fetchone()[0]   # read before the headers: a busy board
-            first = snapshot(conn)                                          # still gets do_GET's 503 JSON
+            first = snapshot_case(wiring.views_ports(conn))                                          # still gets do_GET's 503 JSON
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -352,7 +353,7 @@ class _Handler(BaseHTTPRequestHandler):
                 try:
                     now_version = conn.execute("PRAGMA data_version").fetchone()[0]
                     if now_version != version:
-                        self._push(snapshot(conn))
+                        self._push(snapshot_case(wiring.views_ports(conn)))
                         version, last = now_version, time.monotonic()   # only after a send: a failed tick retries
                 except sqlite3.OperationalError:
                     pass

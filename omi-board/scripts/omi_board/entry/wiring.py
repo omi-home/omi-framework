@@ -43,6 +43,8 @@ from ..settings.adapters.setting_file import SettingFile
 from ..settings.adapters.sqlite_settings import SqliteSettings
 from ..settings.ports import Ports as SettingsPorts
 from ..shared.domain.errors import BoardError
+from ..views.adapters.sqlite_views import SqliteViews
+from ..views.ports import Ports as ViewsPorts
 
 
 class _ItemsBridge:
@@ -299,3 +301,91 @@ def settings_ports(conn: sqlite3.Connection, root: Path | None = None) -> Settin
     return SettingsPorts(settings=SqliteSettings(conn),
                          setting_file=SettingFile(root if root is not None else _root_of(conn)),
                          accounts=_SettingsAccounts(conn), profiles=_SettingsProfiles(conn))
+
+
+class _ViewsItems:
+    """The items use cases the views read, each with the items Ports of the same connection."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def list_items(self, **filters):
+        from ..items.use_cases.list_items import list_items
+        return list_items(items_ports(self.conn), **filters)
+
+    def item_dict(self, row, full=False):
+        from ..items.use_cases.show_item import item_dict
+        return item_dict(items_ports(self.conn), row, full)
+
+    def get_item(self, key):
+        return show_get_item(items_ports(self.conn), key)
+
+    def history(self, key):
+        from ..items.use_cases.history import history
+        return history(items_ports(self.conn), key)
+
+
+class _ViewsRuns:
+    """The runs use cases the views read, plus today's cost (a runs adapter read with no use case)."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def list_runs(self, key):
+        from ..runs.use_cases.list_runs import list_runs
+        return list_runs(runs_ports(self.conn), key)
+
+    def totals(self, key):
+        from ..runs.use_cases.list_runs import totals
+        return totals(runs_ports(self.conn), key)
+
+    def today_cost_usd(self, day):
+        return SqliteViews(self.conn).today_cost_usd(day)
+
+
+class _ViewsFindings:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def list_findings(self, *, status=None, repo=None, file=None, item=None):
+        from ..findings.use_cases.list_findings import list_findings
+        return list_findings(findings_ports(self.conn), status=status, repo=repo, file=file, item=item)
+
+
+class _ViewsCoordination:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def locks(self):
+        from ..coordination.use_cases.locks import locks
+        return locks(coordination_ports(self.conn))
+
+    def queue_list(self):
+        from ..coordination.use_cases.queue import queue_list
+        return queue_list(coordination_ports(self.conn))
+
+
+class _ViewsDocuments:
+    def __init__(self, conn, root=None):
+        self.conn = conn
+        self.root = root
+
+    def list_docs(self, kind=None, status=None):
+        from ..documents.use_cases.show_docs import list_docs
+        return list_docs(documents_ports(self.conn, self.root), kind, status)
+
+
+class _ViewsMilestones:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def list_milestones(self):
+        from ..milestones.use_cases.list_milestones import list_milestones
+        return list_milestones(milestones_ports(self.conn))
+
+
+def views_ports(conn: sqlite3.Connection, root: Path | None = None) -> ViewsPorts:
+    """The web's reads: today's cost rides the runs bridge (no runs use case for it); the view rows are SqliteViews."""
+    return ViewsPorts(views=SqliteViews(conn), items=_ViewsItems(conn), runs=_ViewsRuns(conn),
+                      findings=_ViewsFindings(conn), coordination=_ViewsCoordination(conn),
+                      documents=_ViewsDocuments(conn, root), milestones=_ViewsMilestones(conn))

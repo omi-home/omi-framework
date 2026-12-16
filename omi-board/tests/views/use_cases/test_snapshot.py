@@ -1,14 +1,15 @@
 """Read-only snapshot for the web view."""
+import re
 import tempfile
 import unittest
 
 from helpers import make_root, run_cli, run_cli_json
-from omi_board.shared.domain.errors import BoardError
+from omi_board.entry.wiring import views_ports
 from omi_board.shared.adapters.sqlite.connection import open_readonly
-from omi_board.web_data import item_detail, snapshot
+from omi_board.views.use_cases.snapshot import snapshot
 
 
-class WebData(unittest.TestCase):
+class Snapshot(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = make_root(self._tmp.name)
@@ -30,33 +31,20 @@ class WebData(unittest.TestCase):
         self.conn.close()
         self._tmp.cleanup()
 
-    def items(self):
-        return {i["key"]: i for i in snapshot(self.conn)["items"]}
+    def snap(self):
+        return snapshot(views_ports(self.conn))
 
-    def test_documents_in_snapshot_and_item_detail(self):
-        # Catches: docs missing from the snapshot, or an item's spec/plan links not resolved to document status.
+    def items(self):
+        return {i["key"]: i for i in self.snap()["items"]}
+
+    def test_documents_in_snapshot(self):
+        # Catches: docs missing from the snapshot.
         (self.root / "docs/specs").mkdir(parents=True)
         (self.root / "docs/specs/shop.md").write_text("# Shop\n", encoding="utf-8")
         run_cli(self.root, "doc", "sync")
-        run_cli(self.root, "link", "OMI-1", "spec", "docs/specs/shop.md")
-        run_cli(self.root, "link", self.t1, "branch", "task/x")
-        snap = snapshot(self.conn)
+        snap = self.snap()
         self.assertEqual([d["path"] for d in snap["documents"]], ["docs/specs/shop.md"])
         self.assertNotIn("content", snap["documents"][0])
-        docs = item_detail(self.conn, self.t1)["documents"]   # the parent's link shows on the child
-        self.assertEqual([(d["path"], d["status"]) for d in docs], [("docs/specs/shop.md", "draft")])
-        self.assertEqual(item_detail(self.conn, "OMI-1")["documents"], docs)
-
-    def test_design_link_resolves_to_its_feature_folder(self):
-        # Catches: a design link to a file inside docs/design/<feature> shown "not synced" though the folder is synced.
-        (self.root / "docs/design/f").mkdir(parents=True)
-        (self.root / "docs/design/f/screen.html").write_text("<p>a</p>", encoding="utf-8")
-        run_cli(self.root, "doc", "sync")
-        run_cli(self.root, "link", self.t1, "design", "docs/design/f/screen.html")
-        run_cli(self.root, "link", "OMI-1", "design", "docs/design/f/other.html")
-        docs = item_detail(self.conn, self.t1)["documents"]
-        self.assertEqual([(d["kind"], d["path"], d["status"]) for d in docs], [("design", "docs/design/f", "draft")])
-
 
     def test_stage_since_and_run(self):
         items = self.items()
@@ -114,7 +102,7 @@ class WebData(unittest.TestCase):
         self.assertIsNone(t1["agents"]["review"])
 
     def test_findings_and_events(self):
-        snap = snapshot(self.conn)
+        snap = self.snap()
         self.assertEqual(self.items()[self.t1]["open_findings"], 1)
         self.assertLessEqual(len(snap["events"]), 30)
         newest = self.conn.execute("SELECT new_value FROM item_events ORDER BY id DESC LIMIT 1").fetchone()[0]
@@ -129,7 +117,7 @@ class WebData(unittest.TestCase):
         run_cli(self.root, "finding", "plan", "F-3", "--item", self.t2)
         run_cli(self.root, "finding", "resolve", "--item", self.t2)
         run_cli(self.root, "finding", "dismiss", "F-4", "--reason", "no")
-        got = {f["key"]: f for f in snapshot(self.conn)["findings"]}
+        got = {f["key"]: f for f in self.snap()["findings"]}
         self.assertEqual(set(got), {"F-1", "F-2"})
         self.assertEqual(got["F-1"]["status"], "open")
         self.assertEqual(got["F-2"]["status"], "planned")
@@ -151,16 +139,78 @@ class WebData(unittest.TestCase):
         got = self.items()
         self.assertEqual((got[self.t1]["level"], got[self.t1]["effective_level"]), ("low", "low"))
         self.assertEqual((got[self.t2]["level"], got[self.t2]["effective_level"]), (None, "low"))
-        detail = item_detail(self.conn, self.t1)
-        self.assertEqual(detail["effective_level"], "low")
-        self.assertIn("skills", detail["runs"][0])
 
-    def test_item_detail(self):
-        detail = item_detail(self.conn, self.t1)
-        for field in ("body", "history", "runs", "totals", "findings"):
-            self.assertIn(field, detail)
-        with self.assertRaises(BoardError):
-            item_detail(self.conn, "OMI-999")
+
+class SnapshotWholeDict(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        run_cli(self.root, "add", "feature", "Shop")
+        self.key = run_cli_json(self.root, "add", "task", "Build it", "--parent", "OMI-1")["key"]
+        run_cli(self.root, "agent-run", "add", self.key, "--slot", "eng-1", "--outcome", "pass",
+                "--model", "opus", "--cost", "0.31")
+        run_cli(self.root, "finding", "add", "--item", self.key, "--file", "a.py", "--line", "3",
+                "--severity", "nit", "--text", "x")
+        self.conn = open_readonly(self.root)
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def test_snapshot_equals_todays_dict_for_one_epic_one_task_one_run_one_finding(self):
+        # Catches: any field of today's snapshot JSON changing shape or value in the move.
+        snap = snapshot(views_ports(self.conn))
+        self.assertRegex(snap["generated_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        stamp = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$"
+
+        def scrub(value):
+            if isinstance(value, str) and re.match(stamp, value):
+                return "T"
+            if isinstance(value, dict):
+                return {k: scrub(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [scrub(v) for v in value]
+            return value
+
+        scrubbed = scrub({**snap, "generated_at": "T"})
+        self.assertEqual(scrubbed, {
+            "project": self.root.name,
+            "generated_at": "T",
+            "milestones": [],
+            "items": [
+                {"key": "OMI-1", "kind": "feature", "title": "Shop", "status": "todo", "stage": None,
+                 "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
+                 "estimate": None, "repo": None, "plan_task_number": None, "parent": None, "milestone": None,
+                 "labels": [], "files": [], "depends_on": [], "links": [],
+                 "stage_since": None, "stage_before": None, "cost_usd": 0, "runs": 0, "last_run": None,
+                 "open_findings": 0, "trail": {}, "reworks": {},
+                 "agents": {"engineer": None, "review": None}},
+                {"key": "OMI-2", "kind": "task", "title": "Build it", "status": "todo", "stage": None,
+                 "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
+                 "estimate": None, "repo": None, "plan_task_number": None, "parent": "OMI-1", "milestone": None,
+                 "labels": [], "files": [], "depends_on": [], "links": [],
+                 "stage_since": None, "stage_before": None, "cost_usd": 0.31, "runs": 1,
+                 "last_run": {"slot": "eng-1", "outcome": "pass", "model": "opus", "at": "T"},
+                 "open_findings": 1, "trail": {}, "reworks": {},
+                 "agents": {"engineer": {"slot": "eng-1", "model": "opus", "effort": None, "profile": None,
+                                         "harness": None, "account": None, "outcome": "pass", "at": "T"},
+                            "review": None}},
+            ],
+            "locks": [],
+            "queue": [],
+            "findings": [
+                {"key": "F-1", "status": "open", "severity": "nit", "repo": None, "file": "a.py",
+                 "line_start": 3, "line_end": None, "text": "x", "found_in": "OMI-2", "fixed_by": None,
+                 "created_at": "T"}],
+            "documents": [],
+            "events": [
+                {"key": "OMI-2", "at": "T", "actor": "main", "field": "finding", "old": None, "new": "F-1 open"},
+                {"key": "OMI-2", "at": "T", "actor": "main", "field": "created", "old": None, "new": "Build it"},
+                {"key": "OMI-1", "at": "T", "actor": "main", "field": "created", "old": None, "new": "Shop"},
+            ],
+            "totals": {"runs": 1, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
+                       "cache_creation_tokens": 0, "cost_usd": 0.31, "today_cost_usd": 0.31},
+        })
 
 
 if __name__ == "__main__":

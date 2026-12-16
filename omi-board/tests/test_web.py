@@ -17,11 +17,11 @@ from helpers import make_root, run_cli, run_cli_json
 from omi_board import web
 from omi_board.accounts.adapters.model_catalog_http import ModelCatalogHttp
 from omi_board.accounts.use_cases.secret_of import secret_of as secret_of_case
-from omi_board.entry.wiring import accounts_ports
+from omi_board.entry.wiring import accounts_ports, views_ports
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, open_board as board_open, open_readonly
 from omi_board.shared.domain.errors import RootError
-from omi_board.web_data import snapshot
+from omi_board.views.use_cases.snapshot import snapshot
 
 
 @contextlib.contextmanager
@@ -196,14 +196,14 @@ class Web(unittest.TestCase):
         # Catches: one "database is locked" on a tick ending the stream, or the change being lost.
         _, next_event = self.events()
         next_event()
-        real, calls = web.snapshot, []
+        real, calls = web.snapshot_case, []
 
-        def flaky(conn):
+        def flaky(p):
             calls.append(1)
             if len(calls) == 1:
                 raise sqlite3.OperationalError("database is locked")
-            return real(conn)
-        with mock.patch.object(web, "snapshot", flaky):
+            return real(p)
+        with mock.patch.object(web, "snapshot_case", flaky):
             run_cli(self.root, "move", self.key, "--status", "done")
             snap = next_event()
         self.assertGreaterEqual(len(calls), 2)
@@ -211,9 +211,9 @@ class Web(unittest.TestCase):
 
     def test_sse_busy_at_start_is_503(self):
         # Catches: a failed first read sent after the 200 stream headers, giving a second status line in the stream.
-        def busy(conn):
+        def busy(p):
             raise sqlite3.OperationalError("database is locked")
-        with mock.patch.object(web, "snapshot", busy):
+        with mock.patch.object(web, "snapshot_case", busy):
             status, resp, body = self.get("/api/events")
         self.assertEqual(status, 503)
         self.assertIn("application/json", resp.getheader("Content-Type"))
@@ -695,7 +695,7 @@ class AgentSlots(unittest.TestCase):
     def agents(self, key):
         conn = open_readonly(self.root)
         try:
-            return {i["key"]: i for i in snapshot(conn)["items"]}[key]["agents"]
+            return {i["key"]: i for i in snapshot(views_ports(conn))["items"]}[key]["agents"]
         finally:
             conn.close()
 
