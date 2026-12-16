@@ -74,6 +74,15 @@ class Skill(unittest.TestCase):
         self.assertIn("board findings", row)
         self.assertIn("F-n", row)
 
+    def test_skill_documents_outside_files_merged(self):
+        # Catches: main not told a merged detail naming outside-Files findings needs a task per finding.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "OMI-n merged" in line)
+        self.assertIn("outside-Files findings", row)
+        self.assertIn("plan a task for each", row)
+        self.assertIn("Files must list the path", row)
+        self.assertIn("finding plan F-n --item OMI-m", row)
+
     def test_skill_documents_scope(self):
         # Catches: main not told a change outside Files stops for a decision (extend Files, or undo), or the
         # reviewer never naming the file its suggested fix needs outside Files.

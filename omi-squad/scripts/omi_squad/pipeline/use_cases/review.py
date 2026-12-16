@@ -4,9 +4,6 @@ from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.squad import Squad
 
-# State marker (JSON-safe False): fresh nits were only partly recorded, so do not stamp the patch.
-_UNRECORDED = False
-
 
 def write(p: Ports, key: str, name: str, text: str) -> str:
     """A message file in runs/<KEY>/; returns its container path."""
@@ -61,21 +58,14 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
         state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
     # A passed review stamps the gated patch; any stop unstamps it so the next review runs fresh.
-    # run_reviewer leaves reviewed_patch_id None when fresh nits were only partly recorded, so those
-    # retry next review instead of being skipped with the stamp; honor that here.
-    if stop is None and state.get("reviewed_patch_id") != _UNRECORDED:
+    # Fresh findings only partly recorded (state['nits_pending']) must retry next review, not be skipped.
+    if stop is None and not state.get("nits_pending"):
         state["reviewed_patch_id"] = state.get("gated_patch_id")
     else:
         state["reviewed_patch_id"] = None
+    state.pop("nits_pending", None)
     p.state.save(key, state)
     return stop
-
-
-def _fileless_nit(text: str, previous: str) -> bool:
-    """A new nit line with no file (`L12: nit: x`): counted by `new_findings`, but `finding add --from`
-    without `--file` refuses it, so review stops at `findings` instead of recording it."""
-    return any(severity == "nit" and not FINDING.match(line).group(1)
-               for severity, line in new_findings(text, previous))
 
 
 def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | None,
@@ -98,30 +88,49 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
         return Stop(key, "blocked", "reviewer wrote no review.md")
     previous = p.runs.read(key, "review-previous.md") or ""
     findings = new_findings(written, previous)
-    if any(severity != "nit" for severity, _ in findings):
+    # A finding whose line says `outside Files:` is work beyond this task's Files: record it like a
+    # nit (verbatim, dedup) and never stop (OMI-283). Any other non-nit stops at findings.
+    # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
+    if any(severity == "nit" or "outside Files:" in line
+           for severity, line in findings
+           if (m := FINDING.match(line)) and not m.group(1)):
+        # Recordable file-less findings cannot be recorded by the board; stop like a risk.
         return Stop(key, "findings", f"runs/{key}/review.md")
-    if _fileless_nit(written, previous):
-        # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
+    if any(severity != "nit" and "outside Files:" not in line for severity, line in findings):
         return Stop(key, "findings", f"runs/{key}/review.md")
     if findings:
         state = p.state.load(key)
         recorded = [*state.get("nits_recorded", [])]
-        fresh = [line for _, line in findings if line not in recorded]
-        if fresh:
+        fresh_pairs = [(sev, line) for sev, line in findings if line not in recorded]
+        has_outside = any(sev != "nit" for sev, _ in fresh_pairs)
+        all_pairs = fresh_pairs
+        if all_pairs:
+            fresh = [line for _, line in all_pairs]
             p.runs.write(key, "nits.md", "\n".join(fresh) + "\n")
             added = p.board.finding("add", "--item", key, "--from", p.runs.path(key, "nits.md")) or {}
             keys = added.get("keys") or []
-            # Only lines the board returned a key for count as recorded; the rest are retried next review.
-            done = fresh[:len(keys)]
+            done = all_pairs[:len(keys)]
+            done_keys = keys[:len(done)]
             if done:
-                recorded.extend(done)
+                recorded.extend(line for _, line in done)
                 state["nits_recorded"] = recorded
+                outside_done = [k for (sev, _), k in zip(done, done_keys) if sev != "nit"]
+                if outside_done:
+                    prior = [*state.get("outside_recorded", [])]
+                    for k in outside_done:
+                        if k not in prior:
+                            prior.append(k)
+                    state["outside_recorded"] = prior
                 p.state.save(key, state)
-                p.runs.append(key, "summary.md", f"\nreview: {len(done)} nit(s) recorded as findings\n")
+                n_out = sum(1 for sev, _ in done if sev != "nit")
+                if has_outside:
+                    p.runs.append(key, "summary.md",
+                                  f"\nreview: {len(done)} finding(s) recorded on the board ({n_out} outside Files)\n")
+                else:
+                    p.runs.append(key, "summary.md", f"\nreview: {len(done)} nit(s) recorded as findings\n")
             if len(keys) < len(fresh):
-                # Not every fresh nit was recorded: leave reviewed_patch_id unset so the next
-                # review of this patch runs and retries them (review() must not stamp it).
+                # Not every fresh finding was recorded: next review retries them (review() must not stamp).
                 state = p.state.load(key)
-                state["reviewed_patch_id"] = _UNRECORDED
+                state["nits_pending"] = True
                 p.state.save(key, state)
     return None

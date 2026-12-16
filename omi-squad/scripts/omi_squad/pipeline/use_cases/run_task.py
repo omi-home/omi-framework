@@ -131,7 +131,11 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             return done(stop)
         result = merge._merge(p, sq, key)
         if result["kind"] in ("merged", "infra"):
-            merged = Stop(key, result["kind"], result["detail"])
+            detail = result["detail"]
+            outside_keys = p.state.load(key).get("outside_recorded") or []
+            if result["kind"] == "merged" and outside_keys:
+                detail = f"{detail} ({len(outside_keys)} outside-Files finding(s) recorded: {', '.join(outside_keys)})"
+            merged = Stop(key, result["kind"], detail)
             if result["kind"] == "merged" and result.get("sync"):   # a refused per-merge sync for main
                 merged.sync = Stop(result["sync"]["key"], result["sync"]["kind"], result["sync"]["detail"])
             return done(merged)

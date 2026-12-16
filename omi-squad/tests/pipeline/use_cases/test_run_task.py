@@ -197,6 +197,45 @@ class NitOnlyReview(PipelineBase):
         self.assertEqual([(f["severity"], f["text"]) for f in open_], [("nit", "comment style")])
 
 
+class OutsideFilesReview(PipelineBase):
+    """A finding marked `outside Files:` is recorded like a nit and never stops, even a bug (OMI-283)."""
+
+    def test_outside_files_bug_is_recorded_and_merges(self):
+        # Catches: a bug outside Files stopping at findings for work the engineer may not do,
+        # or the merged stop not naming the recorded finding for main to plan.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: bug: x outside Files: b.go")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "merged"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual(len(open_), 1)
+        self.assertEqual(open_[0]["severity"], "bug")
+        self.assertIn("x outside Files: b.go", open_[0]["text"])
+        self.assertIn(open_[0]["key"], stop.detail)
+        self.assertIn("outside-Files finding(s) recorded", stop.detail)
+        self.assertIn("review: 1 finding(s) recorded on the board (1 outside Files)",
+                      (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_outside_files_repeated_is_recorded_once(self):
+        # Catches: a later review repeating the same outside-Files line recording a second finding.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: bug: x outside Files: b.go")
+        first = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((first.key, first.kind), ("OMI-3", "merged"))
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual(len(open_), 1)
+        self.assertEqual(RunState(self.sq).load("OMI-3")["outside_recorded"], [open_[0]["key"]])
+
+    def test_bug_inside_files_still_stops(self):
+        # Catches: a bug with no outside Files marker riding through like an outside one.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: bug: x")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "findings"))
+        self.assertEqual(self.board.finding("list", "--item", "OMI-3", "--status", "open"), [])
+
+
 class UnchangedPatch(PipelineBase):
     """An unchanged patch keeps its review verdict; a fixed patch is reviewed again (OMI-274 Task 4)."""
 
