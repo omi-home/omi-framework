@@ -22,16 +22,12 @@ def needs_main(stop: Stop) -> bool:
 
 def auto_scope(path: str, files: list[str]) -> bool:
     """True when `path` is a test, doc or README file of a plugin that already has a path in `files`:
-    under `<plugin>/tests/` or `<plugin>/docs/`, or `<plugin>/README.md`. Everything else (code, CSS,
-    JS, another plugin's files) is False. Every ancestor prefix of a listed file is a candidate plugin
-    prefix, so a nested plugin path (`omi-board/tests/...` with `omi-board/...` listed) also counts."""
-    prefixes = {"/".join(f.split("/")[:i]) for f in files for i in range(1, len(f.split("/")))}
-    parts = path.split("/")
-    for i in range(1, len(parts)):
-        prefix, rest = "/".join(parts[:i]), "/".join(parts[i:])
-        if prefix in prefixes and (rest.startswith("tests/") or rest.startswith("docs/") or rest == "README.md"):
-            return True
-    return False
+    under `<plugin>/tests/` or `<plugin>/docs/`, or `<plugin>/README.md`, where `<plugin>` is the first
+    path segment. Everything else (code, CSS, JS, another plugin's files, a nested `tests/` or `docs/`
+    folder deeper in a plugin) is False."""
+    plugins = {f.split("/")[0] for f in files if "/" in f}
+    plugin, _, rest = path.partition("/")
+    return plugin in plugins and (rest.startswith("tests/") or rest.startswith("docs/") or rest == "README.md")
 
 
 def uncollected_stop(key: str, paths: list[str]) -> Stop:

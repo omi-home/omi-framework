@@ -59,18 +59,7 @@ class SqliteItems:
             "SELECT action, path FROM item_files WHERE item_id=? ORDER BY id", (item_id,)
         ).fetchall()
 
-    def _has_origin(self):
-        # A board opened mid-migration in tests (MIGRATIONS patched to an older version) has no origin yet.
-        return "origin" in {r[1] for r in self.conn.execute("PRAGMA table_info(item_files)")}
-
     def replace_files(self, item_id, files):
-        if not self._has_origin():
-            self.conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
-            self.conn.executemany(
-                "INSERT INTO item_files(item_id,path,action) VALUES (?,?,?)",
-                [(item_id, path, action) for action, path in files],
-            )
-            return
         # A plan re-import replaces the plan's files; files the squad added during a run (`scope`) of an
         # item that is not done stay, so the task keeps what it already changed.
         row = self.conn.execute("SELECT status FROM items WHERE id=?", (item_id,)).fetchone()
@@ -88,17 +77,11 @@ class SqliteItems:
 
     def add_files(self, item_id, paths, origin):
         existing = {r[0] for r in self.conn.execute("SELECT path FROM item_files WHERE item_id=?", (item_id,))}
-        added = [path for path in paths if path not in existing]
-        if self._has_origin():
-            self.conn.executemany(
-                "INSERT INTO item_files(item_id,path,action,origin) VALUES (?,?, 'modify', ?)",
-                [(item_id, path, origin) for path in added],
-            )
-        else:
-            self.conn.executemany(
-                "INSERT INTO item_files(item_id,path,action) VALUES (?,?, 'modify')",
-                [(item_id, path) for path in added],
-            )
+        added = [path for path in dict.fromkeys(paths) if path not in existing]
+        self.conn.executemany(
+            "INSERT INTO item_files(item_id,path,action,origin) VALUES (?,?, 'modify', ?)",
+            [(item_id, path, origin) for path in added],
+        )
         return added
 
     def update_item(self, item_id, changes):

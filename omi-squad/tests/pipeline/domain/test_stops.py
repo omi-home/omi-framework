@@ -49,6 +49,13 @@ class Stops(unittest.TestCase):
         # repo-root test/docs with no plugin segment? docs at root of a listed plugin list has plugin segment.
         # paths are repo-relative; a bare tests/ file whose plugin is not listed is false.
         self.assertFalse(auto_scope("tests/test_a.py", files))
+        # Nested tests/ or docs/ deeper in a plugin are NOT auto-added (only the first segment is the plugin):
+        # a shipped template's conftest, and code under a nested docs folder, still stop for main.
+        self.assertFalse(auto_scope("omi-skills/templates/python/tests/conftest.py",
+                                    ["omi-skills/templates/python/pyproject.toml"]))
+        self.assertFalse(auto_scope("omi-board/scripts/omi_board/docs/x.py", files))
+        self.assertFalse(auto_scope("omi-board/scripts/omi_board/tests/test_x.py", files))
+        self.assertFalse(auto_scope("omi-board/scripts/README.md", files))
 
     def test_stage_before_wait(self):
         state = {"stage_before_wait": "review"}

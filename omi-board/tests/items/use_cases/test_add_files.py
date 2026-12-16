@@ -44,3 +44,7 @@ def test_add_files_marks_scope_origin_and_logs_reason(board):
         assert again == []
         files_events2 = conn.execute("SELECT count(*) FROM item_events WHERE item_id=1 AND field='files'").fetchone()[0]
         assert files_events2 == 2
+
+        # a path given twice in one call is added once (no UNIQUE violation)
+        dup = add_files(p, "OMI-1", ["omi-board/docs/x.md", "omi-board/docs/x.md"], "dup", "squad")
+        assert dup == ["omi-board/docs/x.md"]

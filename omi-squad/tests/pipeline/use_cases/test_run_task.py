@@ -172,6 +172,29 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.assertNotIn("omi-board/scripts/evil.py",
                          [f["path"] for f in self.board.show("OMI-2")["files"]])
 
+    def test_outside_nested_docs_code_file_still_stops_scope(self):
+        # Catches: only the first segment is the plugin prefix — code under a nested docs/ folder of a
+        # listed plugin (`omi-board/scripts/omi_board/docs/x.py`) is not auto-added.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/scripts/omi_board/docs/x.py": "x = 1\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/scripts/omi_board/docs/x.py", stop.detail)
+        self.assertNotIn("omi-board/scripts/omi_board/docs/x.py",
+                         [f["path"] for f in self.board.show("OMI-2")["files"]])
+
+    def test_outside_nested_template_test_file_still_stops_scope(self):
+        # Catches: a shipped template's test file (`.../templates/python/tests/conftest.py`) being
+        # auto-added because an ancestor prefix is treated as a plugin root.
+        self.board.call("edit", "OMI-2", "--file", "create:a.go", "--file", "modify:shared.go",
+                        "--file", "modify:omi-skills/templates/python/pyproject.toml")
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-skills/templates/python/tests/conftest.py": "x = 1\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-skills/templates/python/tests/conftest.py", stop.detail)
+
     def test_mixed_outside_adds_tests_and_stops_on_code(self):
         # Catches: a mixed outside set either stopping whole (test file not added) or naming the test file in the stop.
         self._list_plugin_file()

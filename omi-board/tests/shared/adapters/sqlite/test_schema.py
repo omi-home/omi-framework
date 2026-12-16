@@ -20,6 +20,33 @@ def _rows(conn, columns):
     return {t: [tuple(r) for r in conn.execute(f"SELECT {c} FROM {t} ORDER BY id")] for t, c in columns.items()}
 
 
+def _seed_board(conn):
+    """Plain-SQL rows an old board holds (feature OMI-1, tasks OMI-2/OMI-3, a bug OMI-4/OMI-5 as in the
+    plan fixture): files, links, a dependency, a lock, a queue row, a run and a finding. Only columns
+    present since v1 are named, so the same seed works at every patched version. The queue row is
+    inserted last (row id order is queue order) and the finding needs its number/key."""
+    conn.execute("INSERT INTO milestones(project_id, name) VALUES (1, 'M1')")
+    conn.execute("INSERT INTO items(project_id, number, key, kind, title, status, priority, risk, repo_path, parent_item_id, milestone_id, plan_path, plan_task_number)"
+                 " VALUES (1, 1, 'OMI-1', 'feature', 'Shop', 'todo', 'p2', NULL, 'sandbox/api', NULL, 1, 'docs/plans/shop.md', 0),"
+                 " (1, 2, 'OMI-2', 'task', 'Alpha', 'todo', 'p2', 'low', 'sandbox/api', 1, 1, 'docs/plans/shop.md', 1),"
+                 " (1, 3, 'OMI-3', 'task', 'Beta', 'in_progress', 'p2', 'high', 'sandbox/api', 1, 1, 'docs/plans/shop.md', 2),"
+                 " (1, 4, 'OMI-4', 'task', 'Gamma', 'todo', 'p2', NULL, 'sandbox/api', 1, 1, 'docs/plans/shop.md', 3),"
+                 " (1, 5, 'OMI-5', 'bug', 'B', 'todo', 'p2', NULL, NULL, 1, NULL, NULL, NULL)")
+    conn.execute("UPDATE items SET stage='running' WHERE key='OMI-3'")
+    conn.execute("INSERT INTO item_files(item_id, path, action) VALUES"
+                 " (2, 'a.py', 'create'), (2, 'b.py', 'modify'), (3, 'b.py', 'modify'), (4, 'c.py', 'create')")
+    conn.execute("INSERT INTO item_links(item_id, kind, target) VALUES"
+                 " (1, 'plan', 'docs/plans/shop.md'), (2, 'plan', 'docs/plans/shop.md'), (3, 'plan', 'docs/plans/shop.md')")
+    conn.execute("INSERT INTO item_dependencies(item_id, depends_on_item_id) VALUES (3, 2)")
+    conn.execute("INSERT INTO item_labels(item_id, label) VALUES (2, 'api')")
+    conn.execute("INSERT INTO file_locks(item_id, repo_path, path) VALUES (3, 'sandbox/api', 'b.py')")
+    conn.execute("INSERT INTO merge_queue(item_id) VALUES (2)")
+    conn.execute("INSERT INTO agent_runs(item_id, slot, cost_usd) VALUES (3, 'eng-1', 0.5)")
+    conn.execute("INSERT INTO findings(number, key, found_in_item_id, repo_path, file_path, line_start, severity, text)"
+                 " VALUES (1, 'F-1', 3, 'sandbox/api', 'b.py', 3, 'nit', 'x')")
+    conn.commit()
+
+
 class Schema(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -125,16 +152,8 @@ class Schema(unittest.TestCase):
         root = make_root(self.tmp)
         plan = PLUGIN / "tests/fixtures/plan.md"
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:1]):
-            run_cli(root, "milestone", "add", "M1")
-            run_cli_json(root, "import-plan", str(plan), "--repo", "sandbox/api")                       # OMI-1..4: files, links, deps
-            run_cli(root, "add", "bug", "B", "--parent", "OMI-1")               # OMI-5
-            run_cli(root, "edit", "OMI-2", "--milestone", "M1"); run_cli(root, "label", "OMI-2", "api")
-            run_cli(root, "move", "OMI-3", "--stage", "running"); run_cli(root, "lock", "OMI-3")
-            run_cli(root, "queue", "add", "OMI-2")
-            run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
-            run_cli(root, "finding", "add", "--item", "OMI-3", "--file", "b.py", "--line", "3", "--severity", "nit",
-                    "--text", "x")
             conn = open_board(root)
+            _seed_board(conn)   # OMI-1..5: files, links, deps, lock, queue, run, finding (plain SQL: v1 has no origin yet)
             self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], [1])
             tables = [r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
@@ -164,12 +183,8 @@ class Schema(unittest.TestCase):
         root = make_root(self.tmp)
         previous = 11   # before migration 12 (status `cancelled`); later migrations (13+) do not change it
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:previous]):
-            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
-            run_cli(root, "move", "OMI-3", "--stage", "running"); run_cli(root, "lock", "OMI-3")
-            run_cli(root, "queue", "add", "OMI-2")
-            run_cli(root, "finding", "add", "--item", "OMI-3", "--file", "b.py", "--line", "3", "--severity", "nit",
-                    "--text", "x")
             conn = open_board(root)
+            _seed_board(conn)   # plain SQL: the v11 board predates item_files.origin (no CLI replace_files)
             try:
                 self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
                                  list(range(1, previous + 1)))
@@ -199,14 +214,46 @@ class Schema(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_origin_migration_keeps_every_row(self):
+        # Catches: migration 13 rebuilding item_files losing rows, ids or the (item_id, path) uniqueness,
+        # or not defaulting pre-existing rows to origin='plan' (a typo in its column list drops every task's Files).
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:12]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title, priority) VALUES (1, 1, 'OMI-1', 'task', 'T', 'p2')")
+            conn.execute("INSERT INTO item_files(item_id, path, action) VALUES (1, 'a.py', 'create'), (1, 'b.py', 'modify')")
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title, priority) VALUES (1, 2, 'OMI-2', 'task', 'U', 'p2')")
+            conn.execute("INSERT INTO item_files(item_id, path, action) VALUES (2, 'a.py', 'test')")
+            conn.commit()
+            before = [tuple(r) for r in conn.execute("SELECT id, item_id, path, action FROM item_files ORDER BY id")]
+            conn.close()
+        self.assertEqual(len(before), 3)
+        self.assertTrue(before)
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            after = [tuple(r) for r in conn.execute("SELECT id, item_id, path, action FROM item_files ORDER BY id")]
+            self.assertEqual(after, before)
+            self.assertEqual([r[0] for r in conn.execute("SELECT origin FROM item_files ORDER BY id")],
+                             ["plan"] * len(before))
+            self.assertIn("origin", [r["name"] for r in conn.execute("PRAGMA table_info(item_files)")])
+            with self.assertRaises(sqlite3.IntegrityError):   # (item_id, path) still unique
+                conn.execute("INSERT INTO item_files(item_id, path, action) VALUES (1, 'a.py', 'modify')")
+            with self.assertRaises(sqlite3.IntegrityError):   # origin CHECK
+                conn.execute("INSERT INTO item_files(item_id, path, action, origin) VALUES (1, 'c.py', 'modify', 'x')")
+            conn.execute("INSERT INTO item_files(item_id, path, action, origin) VALUES (1, 'c.py', 'modify', 'scope')")
+            self.assertEqual(conn.execute("SELECT origin FROM item_files WHERE path='c.py'").fetchone()[0], "scope")
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        finally:
+            conn.close()
+
     def test_documents_migration_keeps_a_020_board(self):
         # Catches: the documents migration losing items, links or runs of a board created by omi-board 0.2.0.
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
-            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
-            run_cli(root, "add", "epic", "E")
-            run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
             conn = open_board(root)
+            _seed_board(conn)
             tables = [r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
             columns = _columns(conn, tables)
@@ -285,10 +332,9 @@ class Schema(unittest.TestCase):
         # their links to other tables, or the items indexes.
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:5]):
-            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
-            run_cli(root, "edit", "OMI-2", "--level", "low")
-            run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
             conn = open_board(root)
+            _seed_board(conn)
+            conn.execute("UPDATE items SET level='low' WHERE key='OMI-2'"); conn.commit()
             try:
                 tables = [r[0] for r in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version')"
@@ -390,10 +436,12 @@ class Schema(unittest.TestCase):
         spec.parent.mkdir(parents=True)
         spec.write_text("# Shop\n", encoding="utf-8")
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:3]):
-            run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
-            run_cli(root, "agent-run", "add", "OMI-3", "--slot", "eng-1", "--cost", "0.5")
-            self.assertEqual(run_cli(root, "doc", "sync")[0], 0)
             conn = open_board(root)
+            _seed_board(conn)
+            conn.execute("INSERT INTO documents(project_id, path, kind, title) VALUES (1, 'docs/plans/shop.md', 'plan', 'Shop')")
+            conn.execute("INSERT INTO document_versions(document_id, number, sha256, content)"
+                         " VALUES (1, 1, 'abc', '# Shop\n')")
+            conn.commit()
             tables = [r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('schema_version') AND name NOT LIKE 'sqlite_%'")]
             columns = _columns(conn, tables)
