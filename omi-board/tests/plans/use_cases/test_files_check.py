@@ -126,6 +126,27 @@ class Check(unittest.TestCase):
                     found = _check(plan, _repo(tmp))
                 self.assertEqual([f for f in found if f.get("serial")], [])
 
+    def test_step_file_not_in_files_is_reported(self):
+        # repo root is the temp dir, so the step path exists under it when known reads via the repo
+        plan_text = (PLAN + "\n- [ ] **Step 2: Run** extend `MIGRATED` in "
+                     "`omi-board/tests/test_c.py`.\n")
+        plan = parse_plan(plan_text)
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        step_file = [f for f in found if f.get("kind") == "step-file"]
+        self.assertEqual([(f["task"], f["path"]) for f in step_file],
+                         [(1, "omi-board/tests/test_c.py")])
+        self.assertEqual(line(step_file[0]),
+                         "Task 1: step names omi-board/tests/test_c.py, which is not in its Files:"
+                         " add it (Modify or Test) or reword the step")
+
+    def test_step_file_listed_in_files_gives_none(self):
+        plan_text = (PLAN + "\n- [ ] **Step 2: Run** extend `omi-board/tests/test_a.py`.\n")
+        plan = parse_plan(plan_text)
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        self.assertEqual([f for f in found if f.get("kind") == "step-file"], [])
+
     def test_bold_steps_report_folder_and_serial(self):
         plan_text = PLAN + ("\n- [ ] **Step 2: Run test to verify it fails**\n\n"
                             "Run: `python3 -m pytest -q omi-squad/tests`\nExpected: FAIL\n"

@@ -33,7 +33,7 @@ class RepoFiles:
             return Path(path).resolve().as_posix()
 
     def is_file(self, rel):
-        return (self.root / rel).is_file()
+        return (self.root / rel).is_file() or (self.repo_dir is not None and (self.repo_dir / rel).is_file())
 
     def id_prefix(self):
         return id_prefix(self.root)

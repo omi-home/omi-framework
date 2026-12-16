@@ -59,6 +59,9 @@ def _runs_serially(command: str) -> bool:
 
 
 def line(finding: dict) -> str:
+    if finding.get("kind") == "step-file":
+        return (f"Task {finding['task']}: step names {finding['path']}, which is not in its Files:"
+                " add it (Modify or Test) or reword the step")
     if finding.get("serial"):
         return (f"Task {finding['task']}: Step {finding['step']} runs test files serially:"
                 " add -n 10 --dist worksteal, or name test ids")
