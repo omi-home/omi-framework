@@ -82,8 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
         if args.command == "web":   # like backup, it opens its own (read-only) connections
-            from ... import web
-            web.serve(Path(args.root), args.port, not args.no_open)
+            from ..web.server import serve
+            serve(Path(args.root), args.port, not args.no_open)
             return 0
         data, text = _run(args, Path(args.root))
     except BoardError as exc:

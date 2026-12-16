@@ -33,12 +33,14 @@ def _file_arg(value):
     return (action, path)
 
 
+PORT_TRIES = 10
+
+
 def _port(value):
     """0 (any free port) or a port whose fallback range port..port+9 stays within 65535."""
-    from ... import web
     port = int(value) if value.isdigit() else -1
-    if not 0 <= port <= 65535 - (web.PORT_TRIES - 1):
-        raise argparse.ArgumentTypeError(f"'{value}' must be 0-{65535 - (web.PORT_TRIES - 1)}")
+    if not 0 <= port <= 65535 - (PORT_TRIES - 1):
+        raise argparse.ArgumentTypeError(f"'{value}' must be 0-{65535 - (PORT_TRIES - 1)}")
     return port
 
 

@@ -15,8 +15,8 @@ class CliImports(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-300:])
         loaded = set(r.stdout.split())
-        for mod in ("urllib.request", "http.client", "omi_board.web",
-                    "omi_board.provider_models"):
+        for mod in ("urllib.request", "http.client", "http.server", "omi_board.web",
+                    "omi_board.entry.web.server", "omi_board.provider_models"):
             self.assertNotIn(mod, loaded)
         # The catalog adapter is imported (for wiring) but must not read plugin.json at
         # import: its User-Agent is only computed on the first fetch.
