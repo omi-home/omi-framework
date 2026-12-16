@@ -209,9 +209,8 @@ def import_plan(p: Ports, plan_path, *, repo: str | None, actor: str) -> dict:
         for key in result["created"]:
             if key == feature:
                 continue
-            if p.items.get_item(key)["stage"] is None:
-                p.items.set_fields(key, actor, stage="ready")
-                result["ready"].append(key)
+            p.items.set_fields(key, actor, stage="ready")
+            result["ready"].append(key)
 
     result["updated"] = sorted(changed, key=lambda k: int(k.rsplit("-", 1)[1]))
     result["missing"] = sorted(r["plan_task_number"] for r in p.plans.plan_tasks(plan_rel)

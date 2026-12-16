@@ -23,7 +23,7 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
 - **After the user approves a plan:** `<omi-board> import-plan docs/plans/<plan>.md --repo <repo>`.
   It creates one `feature` item (titled by the plan's `# ` heading) and one `task` per `### Task <n>:` with its files,
   risk, dependencies (declared, plus earlier tasks sharing a file), plan/spec/design links and a
-  `ui` label for tasks with a `Design:` line; new tasks of a plan the squad already started come in ready. Run it again after editing the plan: it updates what
+  `ui` label for tasks with a `Design:` line; new tasks of a plan the squad already started come in ready and can run at once — run `files-check` on the plan before `doc approve`. Run it again after editing the plan: it updates what
   the plan owns and never touches status, stage, assignee or milestone of an existing task. `missing` in the output
   lists tasks the board has but the plan no longer does: tell the user. Never renumber tasks in
   an imported plan (the import refuses it): items are matched by task number. Optional plan header
