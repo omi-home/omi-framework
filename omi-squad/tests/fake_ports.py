@@ -330,6 +330,10 @@ class PlanFakeRepos:
         self.calls.append(("push_base", repo))
         self.pushed.append(repo)
 
+    def hub_exists(self, repo):
+        self.calls.append(("hub_exists", repo))
+        return repo in self.names
+
     def plan_check(self, plan_rel, tasks):
         self.calls.append(("plan_check", plan_rel))
 

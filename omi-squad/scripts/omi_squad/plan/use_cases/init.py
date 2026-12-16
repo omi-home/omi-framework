@@ -34,7 +34,7 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
     for repo in names:
         # A hub develop ahead of a clean host is simply synced; an uncommitted host cannot be,
         # and init goes on as before (push_base still refuses a diverged host).
-        if hub_path(sq, repo).exists():
+        if p.repos.hub_exists(repo):
             try:
                 synced[repo] = sync(p, sq, repo)
             except SquadError as exc:
