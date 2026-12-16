@@ -129,6 +129,43 @@ def test_reimport_never_changes_an_existing_stage(board):
     assert _stage(board, new_key) == "ready"
 
 
+def test_reimport_keeps_scope_files_of_an_open_task(board):
+    conn, root, plan = board
+    _plan_with_tasks(root, plan, [1])
+    out = _import(conn, root, plan)
+    key = out["created"][1]
+    _move_stage(board, key, "running")
+    with transaction(conn):
+        from omi_board.items.use_cases.add_files import add_files
+        add_files(items_ports(conn), key, ["extra-tests/test_a.py"], "outside Files, auto-added: test or doc", "squad")
+    _plan_with_tasks(root, plan, [1, 2])
+    _import(conn, root, plan)
+    from omi_board.items.use_cases.show_item import item_dict
+    item = item_dict(items_ports(conn), get_item(items_ports(conn), key))
+    paths = [f["path"] for f in item["files"]]
+    assert "extra-tests/test_a.py" in paths
+    # and the plan's own file is still there
+    assert "a.py" in paths
+
+
+def test_reimport_drops_scope_files_of_a_done_task(board):
+    conn, root, plan = board
+    _plan_with_tasks(root, plan, [1])
+    out = _import(conn, root, plan)
+    key = out["created"][1]
+    _move_stage(board, key, "done")
+    with transaction(conn):
+        from omi_board.items.use_cases.add_files import add_files
+        add_files(items_ports(conn), key, ["extra-tests/test_a.py"], "outside Files, auto-added: test or doc", "squad")
+    _plan_with_tasks(root, plan, [1])
+    _import(conn, root, plan)
+    from omi_board.items.use_cases.show_item import item_dict
+    item = item_dict(items_ports(conn), get_item(items_ports(conn), key))
+    paths = [f["path"] for f in item["files"]]
+    assert "extra-tests/test_a.py" not in paths
+    assert "a.py" in paths
+
+
 def test_import_plan_outside_docs_records_no_documents(board):
     conn, root, plan = board
     out = _import(conn, root, FIXTURE, repo="r")

@@ -139,6 +139,54 @@ class ReviewAgents:
         return Outcome("ok", "")
 
 
+class OutsideTestOrDocAdds(PipelineBase):
+    """A test/doc file outside Files of a listed plugin is added to the task and the gate goes on;
+    code outside Files still stops at scope (OMI-313)."""
+
+    def _list_plugin_file(self):
+        # OMI-2's Files (a.go, shared.go) gain one omi-board code file, so omi-board is a listed plugin.
+        self.board.call("edit", "OMI-2", "--file", "create:a.go", "--file", "modify:shared.go",
+                        "--file", "modify:omi-board/scripts/x.py")
+
+    def test_outside_test_file_is_added_and_the_gate_goes_on(self):
+        # Catches: a test file outside Files stopping the task for main instead of being added.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
+        self.assertIn("omi-board/tests/test_x.py",
+                      [f["path"] for f in self.board.show("OMI-2")["files"]])
+        events = self.board.call("history", "OMI-2")
+        self.assertTrue(any("outside Files, auto-added: test or doc" in (e.get("new") or "") for e in events),
+                        events)
+
+    def test_outside_code_file_still_stops_scope(self):
+        # Catches: a code file outside Files being auto-added like a test/doc file.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/scripts/evil.py": "x = 1\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/scripts/evil.py", stop.detail)
+        self.assertNotIn("omi-board/scripts/evil.py",
+                         [f["path"] for f in self.board.show("OMI-2")["files"]])
+
+    def test_mixed_outside_adds_tests_and_stops_on_code(self):
+        # Catches: a mixed outside set either stopping whole (test file not added) or naming the test file in the stop.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n",
+             "omi-board/scripts/evil.py": "x = 1\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/scripts/evil.py", stop.detail)
+        self.assertNotIn("omi-board/tests/test_x.py", stop.detail)
+        paths = [f["path"] for f in self.board.show("OMI-2")["files"]]
+        self.assertIn("omi-board/tests/test_x.py", paths)
+        self.assertNotIn("omi-board/scripts/evil.py", paths)
+
+
 class NitOnlyReview(PipelineBase):
     """A nit-only review merges and its lines become board findings; any other severity still stops.
     OMI-3 is the high-risk task of the fixture plan, so it is reviewed; OMI-2 (low) is not."""

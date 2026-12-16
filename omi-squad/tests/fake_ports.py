@@ -86,6 +86,19 @@ class FakeBoard:
         self.calls.append(("move_status", key, status))
         return {}
 
+    def files_add(self, key, paths, reason):
+        self.calls.append(("files_add", key, tuple(paths), reason))
+        listed = {f["path"] for f in self.item.get("files") or []}
+        added = []
+        for path in paths:
+            if path not in listed:
+                added.append(path)
+                if self.item.get("files") is None:
+                    self.item["files"] = []
+                self.item["files"].append({"action": "modify", "path": path})
+                listed.add(path)
+        return {"key": key, "added": added}
+
     def finding(self, action, *args):
         self.calls.append(("finding", action, args))
         if action == "list":

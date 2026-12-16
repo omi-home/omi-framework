@@ -149,3 +149,7 @@ class BoardClient:
 
     def finding(self, action: str, *args: str):
         return self.call("finding", action, *args)
+
+    def files_add(self, key: str, paths: list[str], reason: str) -> list[str]:
+        """Add paths to a task's Files (scope origin) with a reason; returns the paths added."""
+        return self.call("files", "add", key, *paths, "--reason", reason)["added"]

@@ -162,7 +162,7 @@ class Schema(unittest.TestCase):
         # Catches: the items rebuild for the wider status CHECK losing rows, keys, indexes or foreign keys,
         # or the migrated board still refusing `cancelled`.
         root = make_root(self.tmp)
-        previous = len(schema.MIGRATIONS) - 1
+        previous = 11   # before migration 12 (status `cancelled`); later migrations (13+) do not change it
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:previous]):
             run_cli_json(root, "import-plan", str(PLUGIN / "tests/fixtures/plan.md"), "--repo", "sandbox/api")
             run_cli(root, "move", "OMI-3", "--stage", "running"); run_cli(root, "lock", "OMI-3")

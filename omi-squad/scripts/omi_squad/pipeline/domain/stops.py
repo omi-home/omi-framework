@@ -20,6 +20,20 @@ def needs_main(stop: Stop) -> bool:
     return stop.kind != "merged"
 
 
+def auto_scope(path: str, files: list[str]) -> bool:
+    """True when `path` is a test, doc or README file of a plugin that already has a path in `files`:
+    under `<plugin>/tests/` or `<plugin>/docs/`, or `<plugin>/README.md`. Everything else (code, CSS,
+    JS, another plugin's files) is False. Every ancestor prefix of a listed file is a candidate plugin
+    prefix, so a nested plugin path (`omi-board/tests/...` with `omi-board/...` listed) also counts."""
+    prefixes = {"/".join(f.split("/")[:i]) for f in files for i in range(1, len(f.split("/")))}
+    parts = path.split("/")
+    for i in range(1, len(parts)):
+        prefix, rest = "/".join(parts[:i]), "/".join(parts[i:])
+        if prefix in prefixes and (rest.startswith("tests/") or rest.startswith("docs/") or rest == "README.md"):
+            return True
+    return False
+
+
 def uncollected_stop(key: str, paths: list[str]) -> Stop:
     """A new test file no verify command collects: stop for main (workspace config), naming the paths."""
     return Stop(key, "uncollected",

@@ -105,6 +105,14 @@ class BoardClientTests(unittest.TestCase):
         self.board.call("add", "task", "unrelated")
         self.assertEqual([t["key"] for t in self.board.tasks_of_plan("docs/plans/p.md")], ["OMI-2", "OMI-3"])
 
+    def test_files_add(self):
+        # Catches: the squad having no way to add a test/doc file to a task through the board CLI.
+        self.board.call("add", "task", "T1")
+        added = self.board.files_add("OMI-1", ["omi-board/tests/test_x.py"], "outside Files, auto-added: test or doc")
+        self.assertEqual(added, ["omi-board/tests/test_x.py"])
+        self.assertIn("omi-board/tests/test_x.py",
+                      [f["path"] for f in self.board.show("OMI-1")["files"]])
+
     def test_default_script_located(self):
         with mock.patch.dict("os.environ", {"OMI_BOARD_DIR": str(SCRIPT.parent.parent)}):
             self.assertEqual(BoardClient(self.root).script, SCRIPT)

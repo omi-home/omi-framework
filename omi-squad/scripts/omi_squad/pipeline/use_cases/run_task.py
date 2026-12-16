@@ -11,7 +11,7 @@ from . import merge
 from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
-from ..domain.stops import WAIT_FOR_MAIN, Stop
+from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
 from ...shared.domain.squad import Squad
@@ -119,8 +119,17 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         if not ok:
             if stop is not None and stop.kind == "uncollected":
                 return done(stop)
-            if outside:   # outside Files: main decides (extend Files, or undo) — never a counted round
-                return done(_scope_stop(p, key, outside))
+            if outside:
+                # A test or doc file outside Files of a listed plugin is added to the task and the gate
+                # runs again; only the rest stops for main (extend Files, or undo) — never a counted round.
+                files = [f["path"] for f in p.board.show(key)["files"]]
+                auto = [path for path in outside if auto_scope(path, files)]
+                rest = [path for path in outside if path not in auto]
+                if auto:
+                    p.board.files_add(key, auto, "outside Files, auto-added: test or doc")
+                if rest:
+                    return done(_scope_stop(p, key, rest))
+                continue
             message = write(p, key, _numbered(_names(p, key), "gate-fail"), text)
             stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message))
             if stop:
