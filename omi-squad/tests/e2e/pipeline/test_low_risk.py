@@ -360,13 +360,12 @@ class LowRisk(PipelineBase):
 
     def test_gate_after_blocked_stop_goes_on_to_review_and_merge(self):
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // blocked\n"},
-                                                  status="NEEDS_DECISION", question="which table?")
-        run(self.ports(), self.sq, ["OMI-3"])
-        state = RunState(self.sq).load("OMI-3")
-        state["last_stop"] = "blocked"
-        RunState(self.sq).save("OMI-3", state)
+                                                  status="BLOCKED", question="blocked by dependency")
+        stops = run(self.ports(), self.sq, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "blocked")])
         code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
         self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
 
     def test_gate_after_cancelled_stop_does_not_merge(self):
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // cancelled\n"},

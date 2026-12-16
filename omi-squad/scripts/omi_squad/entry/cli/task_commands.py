@@ -100,12 +100,8 @@ def _cmd_gate(args, root):
     ok, text, outside, gate_stop = result
     if ok and item["status"] in ("blocked", "in_progress", "in_review") and \
             (stuck or last_stop in ("needs_decision", "blocked", "scope")):
-        try:
-            board.move_status(args.key, "in_progress")
-            return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="review")
-        except InfraError:
-            restore()
-            raise
+        board.move_status(args.key, "in_progress")
+        return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="review")
     if not ok and item["status"] in ("in_progress", "in_review") and not outside \
             and (gate_stop is None or gate_stop.kind != "uncollected"):
         # A failed manual gate on started work is the engineer's to fix, like a gate fail in `run`:
