@@ -218,10 +218,17 @@ class UnchangedPatch(PipelineBase):
         ok, text, _, _ = gate(self.ports(), self.sq, "OMI-3")
         self.assertTrue(ok, text)
         self.assertEqual(RunState(self.sq).load("OMI-3")["gated_patch_id"], gated)
+        # gated_sha stays the pre-rebase head here (gate's prepare_slot returns the same sha),
+        # so move it to the rebased head as a real rebase would; the skip must follow it.
+        rebased = RunState(self.sq).load("OMI-3")
+        rebased["gated_sha"] = "rebased-head"
+        RunState(self.sq).save("OMI-3", rebased)
         self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
         self.assertIn("review: skipped, patch unchanged since the last passed review",
                       (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+        state = RunState(self.sq).load("OMI-3")
+        self.assertEqual(state["reviewed_sha"], state["gated_sha"])
 
     def test_fixed_patch_is_reviewed_again(self):
         # Catches: a review after the engineer fixed findings being skipped as unchanged.
@@ -271,6 +278,18 @@ class NitRecordingGating(unittest.TestCase):
         self.assertIsNone(review(self.ports("a.go:L1: nit: one\n", []), self.sq, "OMI-2"))
         self.assertEqual(self.state.load("OMI-2")["nits_recorded"], [])
         self.assertNotIn("nit(s) recorded", self.runs.read("OMI-2", "summary.md"))
+
+    def test_partly_recorded_nits_do_not_stamp_reviewed_patch(self):
+        # Catches: a passed review stamping reviewed_patch_id when only some fresh nits were
+        # recorded, so the next review of the same patch is skipped and the rest are never retried.
+        self.state.states["OMI-2"]["gated_patch_id"] = "patch-1"
+        review_text = "a.go:L1: nit: one\nb.go:L2: nit: two\n"
+        self.assertIsNone(review(self.ports(review_text, ["F-1"]), self.sq, "OMI-2"))
+        self.assertIsNone(self.state.load("OMI-2").get("reviewed_patch_id"))
+        self.assertEqual(len(self.agents.runs_called), 1)
+        # The next review runs again (not skipped) and retries the unrecorded nit.
+        self.assertIsNone(review(self.ports(review_text, ["F-1", "F-2"]), self.sq, "OMI-2"))
+        self.assertEqual(self.state.load("OMI-2").get("reviewed_patch_id"), "patch-1")
 
 
 class ReviewInMemory(unittest.TestCase):

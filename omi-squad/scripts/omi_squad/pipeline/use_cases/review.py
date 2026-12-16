@@ -4,6 +4,9 @@ from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.squad import Squad
 
+# State marker (JSON-safe False): fresh nits were only partly recorded, so do not stamp the patch.
+_UNRECORDED = False
+
 
 def write(p: Ports, key: str, name: str, text: str) -> str:
     """A message file in runs/<KEY>/; returns its container path."""
@@ -19,6 +22,10 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     state = p.state.load(key)
     # An unchanged patch keeps its last passed review verdict (e.g. after a rebase); no patch id never skips.
     if state.get("reviewed_patch_id") is not None and state.get("reviewed_patch_id") == state.get("gated_patch_id"):
+        # Move reviewed_sha to the rebased gated head, so a later re-review diffs from it,
+        # not from the pre-rebase commit (which pulls in unrelated develop commits).
+        state["reviewed_sha"] = state.get("gated_sha")
+        p.state.save(key, state)
         p.runs.append(key, "summary.md", "\nreview: skipped, patch unchanged since the last passed review\n")
         return None
     # Nothing committed since the last review (`gate` on an item stopped at findings): review the whole diff again.
@@ -54,7 +61,9 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
         state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
     # A passed review stamps the gated patch; any stop unstamps it so the next review runs fresh.
-    if stop is None:
+    # run_reviewer leaves reviewed_patch_id None when fresh nits were only partly recorded, so those
+    # retry next review instead of being skipped with the stamp; honor that here.
+    if stop is None and state.get("reviewed_patch_id") != _UNRECORDED:
         state["reviewed_patch_id"] = state.get("gated_patch_id")
     else:
         state["reviewed_patch_id"] = None
@@ -109,4 +118,10 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
                 state["nits_recorded"] = recorded
                 p.state.save(key, state)
                 p.runs.append(key, "summary.md", f"\nreview: {len(done)} nit(s) recorded as findings\n")
+            if len(keys) < len(fresh):
+                # Not every fresh nit was recorded: leave reviewed_patch_id unset so the next
+                # review of this patch runs and retries them (review() must not stamp it).
+                state = p.state.load(key)
+                state["reviewed_patch_id"] = _UNRECORDED
+                p.state.save(key, state)
     return None
