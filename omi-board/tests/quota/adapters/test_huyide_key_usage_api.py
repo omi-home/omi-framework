@@ -112,3 +112,14 @@ class HuyideKeyUsageApiTest(unittest.TestCase):
             with self.subTest(url=url), self.assertRaisesRegex(BoardError, "^huyide: "):
                 HuyideKeyUsageApi(None, http).read_quota("A", SECRET, NOW, url)
             self.assertEqual(http.calls, [])
+
+    def test_timezone_less_or_non_iso_times_become_none(self):
+        # Catches: a naive or garbled time stored as text, then compared wrongly with `now`.
+        for expires, reset in (("2027-01-09", "soon"), ("2027-01-09T00:00:00", "2026-12-07T11:00:00")):
+            data = body(expiresAt=expires)
+            data["quota"].update(hourlyQuota=10, hourlyUsed=1, hourlyResetAt=reset)
+            with self.subTest(expires=expires, reset=reset):
+                samples = read(ok(data))[1]
+                self.assertIsNone(samples[0]["expires_at"])
+                self.assertEqual(samples[1]["window"], "hourly")
+                self.assertIsNone(samples[1]["resets_at"])

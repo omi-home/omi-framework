@@ -4,7 +4,7 @@ import json
 import math
 
 from ...shared.domain.errors import BoardError
-from ...shared.domain.stamps import epoch, parse_stamp, stamp
+from ...shared.domain.stamps import epoch, utc_stamp
 
 TIMEOUT = 15
 
@@ -19,18 +19,22 @@ def _text(value):
     return value if isinstance(value, str) else None
 
 
+def _stamp(value):
+    """A time string as a board stamp; None when it is not a str, not ISO or has no timezone."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return utc_stamp(value)
+    except BoardError:
+        return None
+
+
 def _window(name, quota, used_key, quota_key, reset_key):
     limit, used = _number(quota.get(quota_key)), _number(quota.get(used_key))
     if limit is None or limit <= 0 or used is None:
         return None
     reset = quota.get(reset_key)
-    if isinstance(reset, str):
-        try:
-            reset = stamp(parse_stamp(reset))
-        except ValueError:
-            reset = None
-    else:
-        reset = epoch(reset)
+    reset = _stamp(reset) if isinstance(reset, str) else epoch(reset)
     return {"window": name, "utilization": used / limit, "resets_at": reset,
             "status": "rejected" if used >= limit else "allowed"}
 
@@ -78,7 +82,7 @@ class HuyideKeyUsageApi:
                     "limit": None if token_limit is None else token_limit + bonus, "money": None, "currency": None,
                     "plan": _text(data.get("planTier")),
                     "limits": {"per_minute": None, "concurrent": None},  # the store reads both keys
-                    "expires_at": _text(data.get("expiresAt"))}]
+                    "expires_at": _stamp(data.get("expiresAt"))}]
         for name, prefix in (("hourly", "hourly"), ("weekly", "weekly")):
             window = _window(name, quota, f"{prefix}Used", f"{prefix}Quota", f"{prefix}ResetAt")
             if window is not None:
