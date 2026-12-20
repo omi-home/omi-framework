@@ -13,7 +13,8 @@ def refund(p: Ports, key: str) -> None:
     p.state.save(key, state)
 
 
-def fix_round(p: Ports, sq: Squad, key: str, message_file: str, count: bool = True) -> Stop | None:
+def fix_round(p: Ports, sq: Squad, key: str, message_file: str, count: bool = True,
+              profile: str | None = None) -> Stop | None:
     state = p.state.load(key)
     if count and state["attempts"] >= sq.max_attempts:
         # A refused round is not an attempt: no count, no resume (main retries explicitly with --retry).
@@ -25,7 +26,7 @@ def fix_round(p: Ports, sq: Squad, key: str, message_file: str, count: bool = Tr
         p.state.save(key, state)
     try:
         p.board.move_stage(key, "fixing")
-        stop = run_task_use._outcome_stop(key, p.agents.resume(key, message_file))
+        stop = run_task_use._outcome_stop(key, p.agents.resume(key, message_file, profile))
     except InfraError:
         if count:   # an infra failure raised before any outcome is no more an attempt than an infra stop
             refund(p, key)

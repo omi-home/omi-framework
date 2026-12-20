@@ -27,4 +27,6 @@ def status_text(status: dict) -> str:
                  f"docker: {d['containers']} containers, {d['volumes']} volumes, "
                  f"images {d['image_bytes'] / 1e9:.1f} GB")
     lines += [f"kept {k['key']}: {k['reason']}" for k in status["kept"]]
+    lines += [f"orphaned {o['key']}: stage {o['stage']}, no live squad command; resume: {o['resume']}"
+              for o in status["orphaned"]]
     return "\n".join(lines)

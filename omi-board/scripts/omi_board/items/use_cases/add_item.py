@@ -1,4 +1,5 @@
 from ..domain.catalog import KINDS, LEVELS, PRIORITIES, RISKS, check_parent, check_value
+from . import close_parent
 from ..ports import Ports
 
 
@@ -18,4 +19,6 @@ def add_item(p: Ports, prefix, kind, title, *, body="", priority="p2", risk=None
         values["level"] = level
     item_id = p.items.insert_item(values)
     p.items.log_event(item_id, actor, "created", None, title)
+    if parent_row:
+        close_parent.sync_parent(p, item_id)
     return key

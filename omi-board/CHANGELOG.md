@@ -1,3 +1,18 @@
+## 0.14.0 (2026-12-20)
+
+### Features
+
+- a feature closes with its last child and reopens on a new one
+
+### Fixes
+
+- moving a child between features syncs both; QC tests follow the real close flow
+- files-check prints caller findings
+
+### Not verified
+
+- OMI-394.5: Run the plan with the installed plugins (omi-board 0.13.0, omi-squad 0.10.0), never with this checkout. (Process constraint: main ran every hardening-2 task from the installed omi-squad 0.10.0 / omi-board 0.13.0 cache; the QC container cannot see the plugin cache. Accepted by the user 2026-12-20.)
+
 ## 0.13.0 (2026-12-20)
 
 ### Features

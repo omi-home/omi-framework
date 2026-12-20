@@ -115,8 +115,8 @@ class _Agents:
     def dispatch(self, key: str, profile: str | None, model: str | None, effort: str | None):
         return agents_dispatch.dispatch(agents_ports(self.sq, self.board), self.sq, key, profile, model, effort)
 
-    def resume(self, key: str, message_file: str):
-        return agents_dispatch.resume(agents_ports(self.sq, self.board), self.sq, key, message_file)
+    def resume(self, key: str, message_file: str, profile: str | None = None):
+        return agents_dispatch.resume(agents_ports(self.sq, self.board), self.sq, key, message_file, profile=profile)
 
 
 class _ReleaseSuite:
@@ -189,7 +189,8 @@ def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
 def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:
     files = ReportFiles(sq, board, Git())
     return QualityPorts(board=board, agents=_Agents(sq, board), containers=_Containers(sq), plan=_Plan(sq, board),
-                        release=PluginFiles(sq), reports=files, docs=files, git=files, state=files)
+                        release=PluginFiles(sq), reports=files, docs=files, git=files, state=files,
+                        locks=MergeLock(sq))
 
 
 class _Quality:
@@ -221,4 +222,4 @@ def release_ports(sq: Squad, board: BoardClient) -> ReleasePorts:
 def workspace_ports(sq: Squad, board: BoardClient | None) -> WorkspacePorts:
     """`board` is None for setup, which uses only `omi_setup` and must run where omi-board is not installed."""
     return WorkspacePorts(board=board, containers=DockerContainers(sq), state=RunState(sq), git=Git(),
-                          omi_setup=OmiSetup(sq))
+                          omi_setup=OmiSetup(sq), locks=MergeLock(sq), runs=RunFiles(sq))

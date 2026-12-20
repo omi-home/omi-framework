@@ -84,6 +84,10 @@ class SqliteItems:
         )
         return added
 
+    def child_statuses(self, parent_id):
+        return [r[0] for r in self.conn.execute(
+            "SELECT status FROM items WHERE parent_item_id=? ORDER BY number", (parent_id,))]
+
     def update_item(self, item_id, changes):
         update_row(self.conn, "items", item_id, **changes)
 

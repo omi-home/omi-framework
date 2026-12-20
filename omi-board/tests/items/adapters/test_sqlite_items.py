@@ -64,3 +64,12 @@ def test_wiring_ports_use_the_same_repo(board):
     with transaction(conn):
         add_item(p, "OMI", "task", "T")
     assert repo.key_of(1) == "OMI-1"
+
+
+def test_child_statuses(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "feature", "F")
+        add_item(p, "OMI", "task", "T", parent="OMI-1")
+    assert repo.child_statuses(1) == ["todo"]
+    assert repo.child_statuses(2) == []

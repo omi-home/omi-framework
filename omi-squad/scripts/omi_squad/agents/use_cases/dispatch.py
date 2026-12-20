@@ -46,10 +46,11 @@ def dispatch(p: Ports, sq: Squad, key: str, profile: str | None, model: str | No
                      finish=True) or collect(p, key)
 
 
-def resume(p: Ports, sq: Squad, key: str, message_file: str, role: str = "engineer") -> Outcome:
+def resume(p: Ports, sq: Squad, key: str, message_file: str, role: str = "engineer",
+           profile: str | None = None) -> Outcome:
     """Resume the role's session with a message file, on the role's last profile while it can run, else on a
-    profile of the task's level; when the session is gone (none stored, the harness cannot find it, or the new
-    profile cannot go on with it) run fresh on the task packet plus the message file."""
+    profile of the task's level; `profile` given (`fix --profile`) runs on that profile instead. When the session
+    is gone (none stored, the harness cannot find it, or the new profile cannot go on with it) run fresh on the task packet plus the message file."""
     state = p.state.load(key)
     session = state[f"{role}_session"]
     last = last_run(p, key, role) or {}
@@ -61,6 +62,6 @@ def resume(p: Ports, sq: Squad, key: str, message_file: str, role: str = "engine
         argv[prompt] += f" Then read {message_file} and act on it."
         return argv
     return agent_run(p, sq, key, kind="eng" if role == "engineer" else "rev", role=role, fresh=fresh,
-                     prefer=last.get("profile"), finish=role == "engineer",
+                     profile=profile, prefer=None if profile else last.get("profile"), finish=role == "engineer",
                      session={"id": session, "message": message_file, "model": last.get("model"),
                               "harness": state[f"{role}_session_harness"]} if session else None) or collect(p, key)

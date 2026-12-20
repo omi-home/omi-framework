@@ -396,6 +396,11 @@ class FakeMergeLock:
         self.held.add(name)
         return name, True
 
+    def lock_live(self, name):
+        self.calls.append(("lock_live", name))
+        handle, _ = self.lock(name)
+        return handle
+
     def unlock(self, handle):
         self.calls.append(("unlock", handle))
         self.held.discard(handle)

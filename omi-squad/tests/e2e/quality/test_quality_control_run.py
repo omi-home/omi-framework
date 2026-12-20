@@ -1,4 +1,5 @@
 """quality-control end to end on the fake Docker: criteria, the scripted agent, acceptance.md, bugs, accept."""
+import dataclasses
 import json
 import tempfile
 import unittest
@@ -35,8 +36,8 @@ class QualityControlRun(unittest.TestCase):
         runs = self.fake.runs("OMI-2")
         runs.mkdir(parents=True, exist_ok=True)
         (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
-        self.board.move_status("OMI-1", "done")
         self.board.move_status("OMI-2", "done")
+        self.board.move_status("OMI-3", "done")  # the last child closing closes OMI-1 by itself
 
     def tearDown(self):
         self.fake.__exit__(None, None, None)
@@ -70,6 +71,97 @@ class QualityControlRun(unittest.TestCase):
         criteria = (self.fake.runs(item["key"]) / "criteria.md").read_text(encoding="utf-8")
         self.assertIn("OMI-1.1", criteria)
 
+    def test_context_holds_cited_plan_and_board(self):
+        seen = {}
+        render = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+
+        def agent(slot, argv, cwd):
+            context = self.fake.runs(self.qc_item()["key"]) / "context"
+            seen["plan"] = (context / "docs/plans/p.md").read_bytes()
+            seen["board"] = (context / "board/.omi/board/board.db").is_file()
+            return render(slot, argv, cwd)
+
+        self.fake.quality_control = agent
+        run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(seen["plan"], (self.fake.root / "docs/plans/p.md").read_bytes())
+        self.assertTrue(seen["board"])
+
+    def test_snapshot_failure_never_stages_review(self):
+        # Catches: a failed context copy leaving the chore at `review` with no lock (orphaned for good).
+        locks = mock.Mock(wraps=self.ports().locks)
+        ports = dataclasses.replace(self.ports(), locks=locks)
+        with mock.patch.object(type(ports.reports), "snapshot_board", side_effect=InfraError("disk full")):
+            with self.assertRaises(InfraError):
+                run(ports, self.sq, "sandbox/api")
+        self.assertNotEqual(self.qc_item()["stage"], "review")
+        locks.lock_live.assert_not_called()
+        self.assertEqual(self.fake.qc_argvs(), [])
+
+    def test_live_lock_uses_lock_live(self):
+        locks = mock.Mock(wraps=self.ports().locks)
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        run(dataclasses.replace(self.ports(), locks=locks), self.sq, "sandbox/api")
+        locks.lock_live.assert_called_once_with(f"live-{self.qc_item()['key']}")
+        locks.lock.assert_not_called()
+
+    def test_live_lock_held_during_agent_run(self):
+        events = []
+
+        class Locks:
+            def lock_live(_, name):
+                events.append(("lock_live", name))
+                return name
+
+            def unlock(_, handle):
+                events.append(("unlock", handle))
+
+        render = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+
+        def agent(slot, argv, cwd):
+            events.append(("agent",))
+            return render(slot, argv, cwd)
+
+        self.fake.quality_control = agent
+        run(dataclasses.replace(self.ports(), locks=Locks()), self.sq, "sandbox/api")
+        key = self.qc_item()["key"]
+        self.assertEqual(events, [("lock_live", f"live-{key}"), ("agent",), ("unlock", f"live-{key}")])
+
+    def test_zero_criteria_with_unreleased_merge_refuses(self):
+        self.board.move_status("OMI-1", "todo")
+        orphan = self.board.call("add", "task", "No parent", "--repo", "sandbox/api")["key"]
+        runs = self.fake.runs(orphan)
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
+        self.board.move_status(orphan, "done")
+        with self.assertRaises(SquadError) as ctx:
+            run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception),
+                         "sandbox/api: 2 task(s) merged since the last release but no criteria to check: "
+                         f"OMI-2, {orphan}. Each needs a done feature with a spec or plan: OMI-1 (todo), none")
+        self.assertEqual(self.fake.qc_argvs(), [])
+        self.assertFalse(list((self.fake.root / ".omi/squad/runs").glob("*/acceptance.md")))
+
+    def test_no_merges_since_tag_still_passes(self):
+        git(self.fake.host, "tag", "v1.0.0", self.sha)
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+        self.assertEqual(self.fake.qc_argvs(), [])
+
+    def test_open_qc_bug_refuses(self):
+        bug = self.board.call("add", "bug", "Quality control OMI-1.1 failed", "--repo", "sandbox/api",
+                              "--parent", "OMI-1")["key"]
+        with self.assertRaises(SquadError) as ctx:
+            run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception), f"sandbox/api: quality-control bug(s) still open: {bug}. "
+                                             "Run them, then quality-control again")
+        self.assertEqual(self.fake.qc_argvs(), [])
+        self.board.move_status(bug, "done")
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+
     def test_run_without_a_hub_fails_and_creates_no_hub(self):
         # Catches: quality-control creating a hub for a never-init'ed repo
         # (push_base clones when the hub is missing) and then passing an empty
@@ -98,18 +190,24 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn("browser", created[0][-3])   # the image argument of `docker run`
         self.assertEqual(self.fake.ups.count(("browser",)), 1)
 
-    def test_two_runs_same_fail_reuse_one_bug(self):
-        # F9: re-running quality control with the same FAIL must not add a duplicate bug.
+    def test_same_fail_after_bug_closed_opens_a_new_bug(self):
+        # F9: an open bug is reused (_open_bug), but an open bug keeps the feature open, so a rerun never
+        # sees the feature while the bug is open. After the fix lands the bug is done and a repeat FAIL gets a new one.
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
         first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "failed")
+        bug = [i for i in self.board.call("list") if i["kind"] == "bug"][0]
+        self.assertEqual(self.board.show("OMI-1")["status"], "todo")  # the open bug keeps the feature open
+        self.board.move_status(bug["key"], "done")  # the fix lands: the feature closes by itself
+        self.assertEqual(self.board.show("OMI-1")["status"], "done")
         second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
-        self.assertEqual(len(bugs), 1)
+        self.assertEqual(len(bugs), 2)
+        self.assertEqual(self.board.show("OMI-1")["status"], "todo")
 
     def test_cancelled_quality_bug_is_not_reused(self):
         # Catches: a quality FAIL reusing a cancelled bug, which never runs again, instead of
@@ -499,8 +597,9 @@ class QualityControlRun(unittest.TestCase):
 
     def test_no_features_passes_without_agent(self):
         # F5: no finished feature since the last tag -> passed, empty report with the sha, no agent run.
-        # Undo the setUp done marks so features_since finds nothing.
+        # Undo the setUp done marks and release the merge, so nothing is left to check.
         self.board.move_status("OMI-1", "todo")
+        git(self.fake.host, "tag", "v1.0.0", self.sha)
         before = len(self.fake.qc_argvs())
         stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "passed")

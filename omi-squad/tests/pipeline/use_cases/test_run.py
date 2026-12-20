@@ -1,5 +1,6 @@
 """run's finish: the idle step keeps the groups of a plan-level review and of a release; `_safe` and the run
 folder through `p.runs`."""
+import dataclasses
 import unittest
 from unittest import mock
 
@@ -69,6 +70,45 @@ class SafeInMemory(unittest.TestCase):
         self.assertEqual(stop.kind, "refused")
         self.assertIn(("unlock", "OMI-2"), self.board.calls)
         self.assertIn(("move_stage", "OMI-2", "ready"), self.board.calls)
+
+    def test_task_holds_live_lock_while_it_runs(self):
+        from fake_ports import FakeMergeLock
+        lock = FakeMergeLock()
+        p = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs, merge_lock=lock)
+        seen = []
+
+        def fake(p, sq, key, **opts):
+            seen.append(key in {n.removeprefix("live-") for n in lock.held})
+            return Stop(key, "merged")
+        with mock.patch.object(run_task_use, "run_task", fake):
+            _safe(p, None, "OMI-2", {})
+        self.assertEqual(seen, [True])
+        self.assertNotIn("live-OMI-2", lock.held)
+
+    def test_live_lock_comes_from_lock_live(self):
+        # Catches: `_safe` taking the live lock once with `lock`, so a probe leaves the task with none.
+        from fake_ports import FakeMergeLock
+        lock = FakeMergeLock()
+        p = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs, merge_lock=lock)
+        with mock.patch.object(run_task_use, "run_task", lambda p, sq, key, **o: Stop(key, "merged")):
+            _safe(p, None, "OMI-2", {})
+        self.assertEqual(lock.calls, [("lock_live", "live-OMI-2"), ("lock", "live-OMI-2"), ("unlock", "live-OMI-2")])
+
+    def test_run_returns_infra_stop_when_the_worker_raises(self):
+        # Catches: `run` raising KeyError for a key whose `_safe` itself raised (F-151).
+        class Parallel:
+            def each(self, work, keys, done):
+                for k in keys:
+                    try:
+                        done(k, work(k))
+                    except Exception:
+                        pass
+        images = mock.Mock()
+        p = dataclasses.replace(self.p, parallel=Parallel(), images=images)
+        with mock.patch("omi_squad.pipeline.use_cases.run._safe", side_effect=ValueError("corrupt state")), \
+                mock.patch("omi_squad.pipeline.use_cases.run.finish", side_effect=lambda p, sq, r: r):
+            stops = run(p, None, ["OMI-2"])
+        self.assertEqual([(s.key, s.kind) for s in stops], [("OMI-2", "infra")])
 
     def test_run_records_a_crashed_worker_as_infra(self):
         # Catches: an unexpected exception in run_task killing the worker thread, so `run` meets a

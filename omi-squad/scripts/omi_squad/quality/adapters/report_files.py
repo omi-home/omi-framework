@@ -3,6 +3,7 @@ and the git and run-state facts quality control reads. Implements the quality Re
 RunState ports."""
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -71,6 +72,22 @@ class ReportFiles:
         """id -> criterion text from the chore's criteria.md ({} when there is none)."""
         path = Path(runs_dir(self.sq, key)) / "criteria.md"
         return _criterion_texts(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    def copy_context(self, key: str, rel_paths: list[str]) -> None:
+        """Copy each workspace file to `runs/<key>/context/<rel_path>`; a path that is not a file is skipped."""
+        for rel in rel_paths:
+            src = Path(self.sq.root) / rel
+            if src.is_file():
+                dst = Path(runs_dir(self.sq, key)) / "context" / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
+
+    def snapshot_board(self, key: str) -> None:
+        """Back the board up and copy that backup to `runs/<key>/context/board/.omi/board/board.db`."""
+        backup = Path(self.board.call("backup")["path"])
+        dst = Path(runs_dir(self.sq, key)) / "context" / "board" / ".omi" / "board" / "board.db"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(backup, dst)
 
     def read(self, rel_path: str) -> str | None:
         """A workspace document's text (a feature's linked spec or plan); None when it is not a file."""

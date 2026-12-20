@@ -1,6 +1,7 @@
 """run_task: the one free nudge for a missing report; its run-folder files (and review's) through `p.runs`."""
 import dataclasses
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
@@ -87,13 +88,23 @@ class ReportNudge(PipelineBase):
                 self.dispatched += 1
                 return self.outcomes.pop(0)
 
-            def resume(self, key, message_file):
+            def resume(self, key, message_file, profile=None):
                 self.resumed.append(message_file)
                 return self.outcomes.pop(0)
 
         ports = self.ports()
         agents = Agents(ports.agents)
         return dataclasses.replace(ports, agents=agents), agents
+
+    def test_fix_profile_reaches_resume(self):
+        # Catches: `fix --profile` dropped between run_task's fix start and the agents port.
+        ports, agents = self._cut_off_ports([Outcome("infra", "stop here")])
+        seen = []
+        agents.resume = lambda key, message_file, profile=None: seen.append(profile) or Outcome("infra", "x")
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("again\n", encoding="utf-8")
+        run_task(ports, self.sq, "OMI-2", start="fix", profile="eng-b", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(seen, ["eng-b"])
 
     def test_cut_off_run_is_resumed_once(self):
         from helpers import git
@@ -102,7 +113,7 @@ class ReportNudge(PipelineBase):
         ports, agents = self._cut_off_ports([Outcome("cut_off", self.CUT_OFF), Outcome("ok", "")])
         seen = []
 
-        def resume(key, message_file):
+        def resume(key, message_file, profile=None):
             seen.append((message_file, (self.fake.runs("OMI-2") / "cutoff-resume.md").read_text(encoding="utf-8")))
             cwd = self.fake.host
             (cwd / "a.go").write_text("package a // mine\n", encoding="utf-8")
@@ -138,7 +149,7 @@ class ReportNudge(PipelineBase):
         # The first resume (the counted round itself) is cut_off; the free cut-off resume hits quota.
         seen = []
 
-        def resume(key, message_file):
+        def resume(key, message_file, profile=None):
             seen.append(message_file)
             return agents.outcomes.pop(0)
 

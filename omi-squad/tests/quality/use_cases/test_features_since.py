@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from helpers import git, make_repo
 from omi_squad.entry import wiring
-from omi_squad.quality.use_cases.features_since import features_since
+from omi_squad.quality.use_cases.features_since import features_since, unreleased_tasks
 
 
 class FeaturesSinceTests(unittest.TestCase):
@@ -45,6 +45,32 @@ class FeaturesSinceTests(unittest.TestCase):
             board = SimpleNamespace(call=lambda *args, **kwargs: features + tasks)
             squad = SimpleNamespace(root=root)
             self.assertEqual(features_since(wiring.quality_ports(squad, board), squad, "repo"), [features[1]])
+
+    def test_unreleased_tasks_lists_merges_after_tag(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            host = make_repo(root / "repo")
+            git(host, "config", "user.name", "test")
+            git(host, "config", "user.email", "test@localhost")
+            (host / "before.txt").write_text("b\n", encoding="utf-8")
+            git(host, "add", "before.txt")
+            git(host, "commit", "-q", "-m", "pre")
+            before_sha = git(host, "rev-parse", "HEAD")
+            git(host, "tag", "v1.0.0")
+            (host / "after.txt").write_text("a\n", encoding="utf-8")
+            git(host, "add", "after.txt")
+            git(host, "commit", "-q", "-m", "post")
+            after_sha = git(host, "rev-parse", "HEAD")
+            tasks = [{"key": k, "kind": "task", "repo": "repo", "parent": "OMI-9", "status": "done"}
+                     for k in ("OMI-20", "OMI-21")]
+            for task, sha in zip(tasks, (before_sha, after_sha)):
+                state = root / ".omi/squad/runs" / task["key"] / "state.json"
+                state.parent.mkdir(parents=True, exist_ok=True)
+                state.write_text(json.dumps({"merge_result": {"kind": "merged", "detail": sha},
+                                             "repo": "repo"}), encoding="utf-8")
+            board = SimpleNamespace(call=lambda *args, **kwargs: tasks)
+            squad = SimpleNamespace(root=root)
+            self.assertEqual(unreleased_tasks(wiring.quality_ports(squad, board), squad, "repo"), [tasks[1]])
 
     def test_features_since_per_plugin_tag(self):
         # Catches: a merge touching omi-board's folder counted as released by omi-squad's later tag

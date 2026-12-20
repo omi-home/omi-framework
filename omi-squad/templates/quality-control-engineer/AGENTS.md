@@ -3,6 +3,9 @@
 Check the finished product against the criteria provided for this run. Read `/runs/<key>/criteria.md` before
 checking; assess one criterion at a time and only use its written acceptance criteria.
 
+The specs and plans the criteria cite are under `/runs/<key>/context/` (same relative paths as in the workspace).
+Read the board with `omi_board.py --root /runs/<key>/context/board`, read-only: it is a snapshot.
+
 Run the product as a user would, using its CLI or the web interface through the `e2e` skill. Record observable
 evidence for every criterion: the exact command and an output excerpt, or a screenshot path. Use only these results:
 `PASS`, `FAIL`, and `CANNOT_CHECK`. For `FAIL`, state the expected and observed behavior and the likely files
