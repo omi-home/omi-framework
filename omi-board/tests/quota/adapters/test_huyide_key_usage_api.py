@@ -115,7 +115,8 @@ class HuyideKeyUsageApiTest(unittest.TestCase):
 
     def test_timezone_less_or_non_iso_times_become_none(self):
         # Catches: a naive or garbled time stored as text, then compared wrongly with `now`.
-        for expires, reset in (("2027-01-09", "soon"), ("2027-01-09T00:00:00", "2026-12-07T11:00:00")):
+        for expires, reset in (("2027-01-09", "soon"), ("2027-01-09T00:00:00", "2026-12-07T11:00:00"),
+                                ("9999-12-31T23:59:59-05:00", "9999-12-31T23:59:59-05:00")):
             data = body(expiresAt=expires)
             data["quota"].update(hourlyQuota=10, hourlyUsed=1, hourlyResetAt=reset)
             with self.subTest(expires=expires, reset=reset):

@@ -25,7 +25,7 @@ def _stamp(value):
         return None
     try:
         return utc_stamp(value)
-    except BoardError:
+    except (BoardError, OverflowError):
         return None
 
 
