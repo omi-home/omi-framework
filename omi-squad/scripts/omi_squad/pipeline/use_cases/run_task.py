@@ -129,7 +129,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             p.board.lock(key)
         except SquadError as exc:
             lock_error = exc
-    if start in ("review", "gate"):
+    if start in ("review", "gate") or lock_error is not None:
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
