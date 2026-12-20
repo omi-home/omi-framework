@@ -59,9 +59,6 @@ def _cmd_sc_pick(args, conn, root):
 
 
 def register(ssub, common):
-    def leaf(subparsers, name, run, help_text):
-        return _leaf(subparsers, common, name, run, help_text)
-
     profile = ssub.add_parser("profile", help="agent profiles: role, harness, model, effort, pinned account")
     psub = profile.add_subparsers(dest="profile_action", required=True)
 
@@ -75,18 +72,18 @@ def register(ssub, common):
         pin.add_argument("--account", help="pin an account ('none' unpins)")
         pin.add_argument("--no-account", action="store_true")
 
-    profile_fields(leaf(psub, "add", _cmd_sc_profile_add, "add a profile"), edit=False)
-    p = leaf(psub, "edit", _cmd_sc_profile_edit, "change a profile")
+    profile_fields(_leaf(psub, common, "add", _cmd_sc_profile_add, "add a profile"), edit=False)
+    p = _leaf(psub, common, "edit", _cmd_sc_profile_edit, "change a profile")
     profile_fields(p, edit=True)
     p.add_argument("--rename")
     onoff = p.add_mutually_exclusive_group()
     onoff.add_argument("--disable", action="store_true", help="turn the profile off: runs never pick it")
     onoff.add_argument("--enable", action="store_true", help="turn the profile back on")
-    leaf(psub, "remove", _cmd_sc_profile_remove, "remove a profile").add_argument("name")
-    p = leaf(psub, "move", _cmd_sc_profile_move, "set a profile's position inside its role + level (1 = tried first)")
+    _leaf(psub, common, "remove", _cmd_sc_profile_remove, "remove a profile").add_argument("name")
+    p = _leaf(psub, common, "move", _cmd_sc_profile_move, "set a profile's position inside its role + level (1 = tried first)")
     p.add_argument("name"); p.add_argument("position")
-    leaf(psub, "list", _cmd_sc_profile_list, "list profiles")
+    _leaf(psub, common, "list", _cmd_sc_profile_list, "list profiles")
 
-    p = leaf(ssub, "pick", _cmd_sc_pick, "the profile and account a run uses now: by profile name, or the first"
+    p = _leaf(ssub, common, "pick", _cmd_sc_pick, "the profile and account a run uses now: by profile name, or the first"
              " profile of --role and --level that can run ('quota:' error when none)")
     p.add_argument("profile", nargs="?"); p.add_argument("--role"); p.add_argument("--level")

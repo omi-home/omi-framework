@@ -89,9 +89,6 @@ def _cmd_sc_account_models(args, conn, root):
 
 
 def register(ssub, common):
-    def leaf(subparsers, name, run, help_text):
-        return _leaf(subparsers, common, name, run, help_text)
-
     account = ssub.add_parser("account", help="subscription and api accounts")
     asub = account.add_subparsers(dest="account_action", required=True)
 
@@ -104,26 +101,26 @@ def register(ssub, common):
         for price in ("input", "output", "cache-read", "cache-write"):
             ap.add_argument(f"--price-{price}", type=float, help="USD per million tokens")
 
-    account_fields(leaf(asub, "add", _cmd_sc_account_add, "add an account"), edit=False)
-    p = leaf(asub, "edit", _cmd_sc_account_edit, "change an account")
+    account_fields(_leaf(asub, common, "add", _cmd_sc_account_add, "add an account"), edit=False)
+    p = _leaf(asub, common, "edit", _cmd_sc_account_edit, "change an account")
     account_fields(p, edit=True)
     p.add_argument("--rename")
     state = p.add_mutually_exclusive_group()
     state.add_argument("--enable", dest="enabled", action="store_const", const=True)
     state.add_argument("--disable", dest="enabled", action="store_const", const=False)
-    leaf(asub, "remove", _cmd_sc_account_remove, "remove an account").add_argument("name")
-    p = leaf(asub, "move", _cmd_sc_account_move, "set a subscription's priority (1 = tried first)")
+    _leaf(asub, common, "remove", _cmd_sc_account_remove, "remove an account").add_argument("name")
+    p = _leaf(asub, common, "move", _cmd_sc_account_move, "set a subscription's priority (1 = tried first)")
     p.add_argument("name"); p.add_argument("priority")
-    leaf(asub, "list", _cmd_sc_account_list, "list accounts")
-    leaf(asub, "secret", _cmd_sc_account_secret, "print an account's secret").add_argument("name")
-    p = leaf(asub, "rest", _cmd_sc_account_rest, "mark an account resting until a time ('none' clears)")
+    _leaf(asub, common, "list", _cmd_sc_account_list, "list accounts")
+    _leaf(asub, common, "secret", _cmd_sc_account_secret, "print an account's secret").add_argument("name")
+    p = _leaf(asub, common, "rest", _cmd_sc_account_rest, "mark an account resting until a time ('none' clears)")
     p.add_argument("name"); p.add_argument("--until", required=True); p.add_argument("--error", required=True)
-    p = leaf(asub, "usage", _cmd_sc_account_usage, "record the rate_limit_event lines of a run (stdin)")
+    p = _leaf(asub, common, "usage", _cmd_sc_account_usage, "record the rate_limit_event lines of a run (stdin)")
     p.add_argument("name"); p.add_argument("--event", required=True, help="only '-': stream-json lines on stdin")
     p.add_argument("--harness", default="claudecode", help="the harness whose event lines these are")
-    leaf(asub, "refresh", _cmd_sc_account_refresh,
+    _leaf(asub, common, "refresh", _cmd_sc_account_refresh,
          "read an account's quota now (usage endpoint, else a max_tokens 0 messages call)").add_argument("name")
-    p = leaf(asub, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
+    p = _leaf(asub, common, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
     p.add_argument("name")
     p.add_argument("--add", action="append", default=[]); p.add_argument("--remove", action="append", default=[])
     p.add_argument("--fetch", action="store_true", help="print the provider's model names (saves nothing)")
