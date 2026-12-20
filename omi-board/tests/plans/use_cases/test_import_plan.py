@@ -90,7 +90,6 @@ def test_new_task_of_started_plan_is_not_ready(board):
     conn, root, plan = board
     _plan_with_tasks(root, plan, [1])
     first = _import(conn, root, plan)
-    assert first["ready"] == []
     _move_stage(board, first["created"][1], "done")
     _plan_with_tasks(root, plan, [1, 2])
     out = _import(conn, root, plan)

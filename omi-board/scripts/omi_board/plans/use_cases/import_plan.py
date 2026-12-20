@@ -170,7 +170,7 @@ def import_plan(p: Ports, plan_path, *, repo: str | None, actor: str) -> dict:
     if plan["spec"]:
         m = _BACKTICK.search(plan["spec"])
         spec = m.group(1) if m else plan["spec"]
-    result, changed = {"feature": None, "created": [], "updated": [], "missing": [], "ready": [], "documents": None}, set()
+    result, changed = {"feature": None, "created": [], "updated": [], "missing": [], "documents": None}, set()
 
     def record(key, created, did_change):
         if created:
