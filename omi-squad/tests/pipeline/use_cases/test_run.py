@@ -60,7 +60,17 @@ class SafeInMemory(unittest.TestCase):
         p.state.save(key, state)
         raise InfraError("docker down")
 
-    def test_run_records_a_crashed_worker_as_infra(self):
+    def test_files_check_finding_is_refused_and_freed(self):
+        from omi_squad.shared.domain.errors import SquadError
+
+        with mock.patch.object(run_task_use, "run_task",
+                               side_effect=SquadError("files-check against develop found pkg/use_x.py")):
+            stop = _safe(self.p, None, "OMI-2", {})
+        self.assertEqual(stop.kind, "refused")
+        self.assertIn(("unlock", "OMI-2"), self.board.calls)
+        self.assertIn(("move_stage", "OMI-2", "ready"), self.board.calls)
+
+
         # Catches: an unexpected exception in run_task killing the worker thread, so `run` meets a
         # missing key in `stops` (KeyError) instead of an infra stop naming the failure.
         def crash(p, sq, key, **opts):

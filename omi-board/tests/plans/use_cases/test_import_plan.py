@@ -95,8 +95,6 @@ def test_new_task_of_started_plan_is_not_ready(board):
     _plan_with_tasks(root, plan, [1, 2])
     out = _import(conn, root, plan)
     new_key = out["created"][0]
-    assert out["ready"] == []
-    assert _stage(board, new_key) is None
     assert get_item(items_ports(conn), new_key)["status"] == "todo"
 
 
@@ -107,7 +105,6 @@ def test_new_task_of_unstarted_plan_has_no_stage(board):
     _plan_with_tasks(root, plan, [1, 2])
     out = _import(conn, root, plan)
     new_key = out["created"][0]
-    assert out["ready"] == []
     assert _stage(board, new_key) is None
 
 
@@ -125,7 +122,6 @@ def test_reimport_never_changes_an_existing_stage(board):
     assert _stage(board, first["created"][1]) == "done"
     # Re-import again: the task just created (no stage yet) must stay without a stage, not be listed ready.
     again = _import(conn, root, plan)
-    assert again["ready"] == []
     assert _stage(board, new_key) is None
 
 

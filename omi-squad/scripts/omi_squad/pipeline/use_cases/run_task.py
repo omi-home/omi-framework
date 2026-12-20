@@ -142,6 +142,12 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
 
     if stop:
         return done(stop)
+    if start in ("gate", "fix", "review"):
+        try:
+            p.board.lock(key)
+        except SquadError as exc:
+            paths = [f["path"] for f in p.board.show(key)["files"] if f'{f["path"]} (' in str(exc)]
+            return done(_scope_stop(p, key, paths or [str(exc)]))
     gated = start == "review"
     while True:
         if gated:
@@ -166,7 +172,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                     try:
                         p.board.lock(key)
                     except SquadError as exc:
-                        held = [path for path in auto if path in str(exc)]
+                        held = [path for path in auto if f'{path} (' in str(exc)]
                         return done(_scope_stop(p, key, held or auto))
                 if rest:
                     return done(_scope_stop(p, key, rest))

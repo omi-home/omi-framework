@@ -53,17 +53,6 @@ class DispatchFakes(unittest.TestCase):
         run.assert_not_called()
         self.assertNotIn("lock", [c[0] for c in board.calls])
 
-    def test_files_check_finding_is_refused(self):
-        # Catches: a files-check finding stopping at needs_decision (parked, unnamed command to free it)
-        # instead of refusing, so `_free_unstarted` puts the item back to ready and main re-imports.
-        from omi_squad.pipeline.use_cases import run as run_use
-        from fake_ports import pipeline_fake_ports
-        from omi_squad.shared.domain.errors import SquadError
-        board = FakeBoard()
-        ports = pipeline_fake_ports(board=board)
-        with mock.patch.object(run_use.run_task_use, "run_task", side_effect=SquadError("files-check against develop found pkg/use_x.py")):
-            stop = run_use._safe(ports, self.sq, "OMI-2", {})
-
     def test_last_run_is_the_roles_latest_by_number(self):
         # Catches: run-10 taken as older than run-9 (text order), or another role's run picked.
         files = FakeFiles(runs={"OMI-2": {
