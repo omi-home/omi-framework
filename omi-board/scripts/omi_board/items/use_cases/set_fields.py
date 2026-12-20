@@ -1,4 +1,5 @@
 from ..domain.catalog import _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, check_parent, check_value
+from . import close_parent
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
@@ -57,6 +58,8 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         p.items.log_event(item["id"], actor, name, old_show, new_show)
     if changes:
         p.items.update_item(item["id"], changes)
+        if "status" in changes:
+            close_parent.sync_parent(p, item["id"])
     if changes.get("status") == "cancelled":
         p.items.log_event(item["id"], actor, "cancelled", None, str(reason).strip())
         shown.append("cancelled")
