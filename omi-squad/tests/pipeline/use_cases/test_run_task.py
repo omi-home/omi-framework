@@ -1,6 +1,7 @@
 """run_task: the one free nudge for a missing report; its run-folder files (and review's) through `p.runs`."""
 import dataclasses
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
@@ -94,6 +95,23 @@ class ReportNudge(PipelineBase):
         ports = self.ports()
         agents = Agents(ports.agents)
         return dataclasses.replace(ports, agents=agents), agents
+
+    def test_fix_profile_reaches_resume(self):
+        # Catches: `fix --profile` dropped between run_task's fix start and the agents port.
+        ports, agents = self._cut_off_ports([Outcome("infra", "stop here")])
+        seen = []
+        agents.resume = lambda key, message_file, profile=None: seen.append(profile) or Outcome("infra", "x")
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("again\n", encoding="utf-8")
+        run_task(ports, self.sq, "OMI-2", start="fix", profile="eng-b", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(seen, ["eng-b"])
+
+    def test_agents_bridge_forwards_profile(self):
+        # Catches: the wiring bridge dropping `profile` before agents' resume.
+        from omi_squad.entry import wiring
+        with mock.patch.object(wiring.agents_dispatch, "resume") as resume:
+            wiring._Agents(self.sq, self.board).resume("OMI-2", "/runs/OMI-2/fix-1.md", "eng-b")
+        self.assertEqual(resume.call_args.kwargs["profile"], "eng-b")
 
     def test_cut_off_run_is_resumed_once(self):
         from helpers import git

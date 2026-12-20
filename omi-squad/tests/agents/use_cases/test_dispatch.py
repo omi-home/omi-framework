@@ -1,11 +1,11 @@
 """Dispatch with fake ports: design check, lock, stage move, then agent_run."""
 import json
+import subprocess
 import unittest
 from pathlib import PurePosixPath
 from unittest import mock
 
 import helpers  # noqa: F401
-import subprocess
 from fake_ports import (FakeBoard, FakeContainers, FakeFiles, FakeHarnesses, FakeJobs, FakeState, fake_ports,
                         item_with_plan)
 from agents.use_cases.test_agent_run import _Adapter, _parsed

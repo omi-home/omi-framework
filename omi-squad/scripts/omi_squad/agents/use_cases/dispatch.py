@@ -49,8 +49,8 @@ def dispatch(p: Ports, sq: Squad, key: str, profile: str | None, model: str | No
 def resume(p: Ports, sq: Squad, key: str, message_file: str, role: str = "engineer",
            profile: str | None = None) -> Outcome:
     """Resume the role's session with a message file, on the role's last profile while it can run, else on a
-    profile of the task's level; `profile` given (`fix --profile`) runs on that profile instead; when the session is gone (none stored, the harness cannot find it, or the new
-    profile cannot go on with it) run fresh on the task packet plus the message file."""
+    profile of the task's level; `profile` given (`fix --profile`) runs on that profile instead. When the session
+    is gone (none stored, the harness cannot find it, or the new profile cannot go on with it) run fresh on the task packet plus the message file."""
     state = p.state.load(key)
     session = state[f"{role}_session"]
     last = last_run(p, key, role) or {}
