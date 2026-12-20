@@ -100,7 +100,7 @@ class Status(unittest.TestCase):
         data = {"items": [dict(row, key="OMI-2", stage="waiting", last_stop="needs_decision"),
                           dict(row, key="OMI-3", stage="running", last_stop=None)],
                 "totals": dict(runs=0, input_tokens=0, output_tokens=0, cache_read_tokens=0, cost_usd=0),
-                "docker": None, "kept": []}
+                "docker": None, "kept": [], "orphaned": []}
         lines = status_text(data).splitlines()
         self.assertEqual(lines[0].index("eng-1"), lines[1].index("eng-1"))
 

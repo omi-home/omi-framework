@@ -12,7 +12,7 @@ def _data(item_unpriced, total_unpriced):
     return {"items": [dict(row, key="OMI-2", stage="running", last_stop=None)],
             "totals": dict(runs=2, input_tokens=1, output_tokens=1, cache_read_tokens=0, cost_usd=0.5,
                            unpriced=total_unpriced),
-            "docker": None, "kept": []}
+            "docker": None, "kept": [], "orphaned": []}
 
 
 class StatusText(unittest.TestCase):

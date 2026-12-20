@@ -85,6 +85,30 @@ class SafeInMemory(unittest.TestCase):
         self.assertEqual(seen, [True])
         self.assertNotIn("live-OMI-2", lock.held)
 
+    def test_live_lock_is_retried_until_acquired(self):
+        # Catches: a `status` probe holding the lock for an instant leaving the task to run with no live lock.
+        from fake_ports import FakeMergeLock
+
+        class Flaky(FakeMergeLock):
+            def lock(self, name="merge"):
+                if not self.calls:
+                    self.calls.append(("lock", name))
+                    return None, False
+                return super().lock(name)
+        lock = Flaky()
+        p = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs, merge_lock=lock)
+        seen = []
+
+        def fake(p, sq, key, **opts):
+            seen.append("live-OMI-2" in lock.held)
+            return Stop(key, "merged")
+        with mock.patch.object(run_task_use, "run_task", fake), \
+                mock.patch("omi_squad.pipeline.use_cases.run.time.sleep") as sleep:
+            _safe(p, None, "OMI-2", {})
+        self.assertEqual(seen, [True])
+        self.assertEqual(sleep.call_count, 1)
+        self.assertNotIn("live-OMI-2", lock.held)
+
     def test_run_returns_infra_stop_when_the_worker_raises(self):
         # Catches: `run` raising KeyError for a key whose `_safe` itself raised (F-151).
         class Parallel:
