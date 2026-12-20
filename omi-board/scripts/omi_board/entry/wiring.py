@@ -3,7 +3,6 @@ import sqlite3
 from pathlib import Path
 
 from ..accounts.adapters.dpapi_secret_box import DpapiSecretBox
-from ..accounts.adapters.model_catalog_http import ModelCatalogHttp
 from ..accounts.adapters.sqlite_accounts import SqliteAccounts
 from ..accounts.ports import Ports as AccountsPorts
 from ..accounts.use_cases.add_account import add_account as add_account_case
@@ -39,10 +38,6 @@ from ..profiles.ports import Ports as ProfilesPorts
 from ..profiles.use_cases.add_profile import add_profile as add_profile_case
 from ..profiles.use_cases.check_profile import check_profiles as check_profiles_case
 from ..profiles.use_cases.edit_profile import edit_profile as edit_profile_case
-from ..quota.adapters.readers import PROVIDERS, Readers
-from ..quota.adapters.sqlite_quota import SqliteQuota
-from ..quota.ports import Ports as QuotaPorts
-from ..quota.use_cases.current import current as quota_current_case
 from ..runs.adapters.sqlite_runs import SqliteRuns
 from ..runs.ports import Ports as RunsPorts
 from ..runs.use_cases.list_runs import list_runs as list_runs_case, totals as totals_case
@@ -192,12 +187,14 @@ def plans_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Pa
 
 
 def _read_cost(provider: str):
+    from ..quota.adapters.readers import PROVIDERS
     reader = PROVIDERS.get(provider)
     return getattr(reader, "READ_COST", None) if reader is not None else None
 
 
 def accounts_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None) -> AccountsPorts:
     """`opener` is the HTTP opener of the model-catalog fetches (default urllib with redirects refused)."""
+    from ..accounts.adapters.model_catalog_http import ModelCatalogHttp
     return AccountsPorts(accounts=SqliteAccounts(conn, _read_cost), secret_box=DpapiSecretBox(),
                          catalog=ModelCatalogHttp(opener), profiles=_SquadProfiles(conn),
                          runs=SqliteRuns(conn))
@@ -232,8 +229,11 @@ class _Accounts:
         return settings_ports(self.conn).settings.settings_values()
 
 
-def quota_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None) -> QuotaPorts:
+def quota_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None):
     """`opener` is the HTTP opener of the quota reads (default urllib.request.urlopen, looked up per read)."""
+    from ..quota.adapters.readers import Readers
+    from ..quota.adapters.sqlite_quota import SqliteQuota
+    from ..quota.ports import Ports as QuotaPorts
     quota = SqliteQuota(conn)
     return QuotaPorts(quota=quota, accounts=_Accounts(conn), readers=Readers(quota, opener))
 
@@ -251,6 +251,7 @@ class _ProfileAccounts:
         return accounts_ports(self.conn).accounts.subscription_accounts()
 
     def providers(self):
+        from ..quota.adapters.readers import PROVIDERS
         return tuple(PROVIDERS)
 
     def models_for(self, account_id):
@@ -295,6 +296,7 @@ class _SettingsAccounts:
         return accounts_ports(self.conn).accounts.has_accounts()
 
     def accounts_in_show(self, now):
+        from ..quota.use_cases.current import current as quota_current_case
         conn = self.conn
         accounts = accounts_ports(conn).accounts
         return [{**accounts.account_dict(r), "usage": quota_current_case(quota_ports(conn), r["name"], now)}

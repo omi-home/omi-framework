@@ -4,7 +4,6 @@ from ...profiles.use_cases.move_profile import move_profile as move_profile_case
 from ...profiles.use_cases.pick import pick as pick_case
 from ...profiles.use_cases.pick import pick_for as pick_for_case
 from ...profiles.use_cases.remove_profile import remove_profile as remove_profile_case
-from ...quota.use_cases import threshold_usage as threshold_usage_case
 from ...settings.use_cases.show import show as show_case
 from ...shared.domain.errors import BoardError
 from .. import wiring
@@ -52,6 +51,7 @@ def _cmd_sc_pick(args, conn, root):
     if (args.profile is not None) == by_level or (by_level and (args.role is None or args.level is None)):
         raise BoardError("pick takes a profile name, or --role and --level")
     now = _now()
+    from ...quota.use_cases import threshold_usage as threshold_usage_case
     usage = threshold_usage_case.threshold_usage(wiring.quota_ports(conn), now)
     data = (pick_case(wiring.profiles_ports(conn), args.profile, now, threshold_usage=usage) if args.profile is not None
             else pick_for_case(wiring.profiles_ports(conn), args.role, args.level, now, threshold_usage=usage))

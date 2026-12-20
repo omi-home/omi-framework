@@ -2,7 +2,6 @@ import sys
 
 from ...accounts.domain.account_rules import KINDS
 from ...accounts.use_cases import add_account as add_account_case, edit_account as edit_account_case, fetch_models, move_account as move_account_case, remove_account as remove_account_case, rest_account as rest_account_case, secret_of as secret_of_case, set_models as set_models_case
-from ...quota.use_cases import record as record_case, refresh as refresh_case
 from ...settings.use_cases.show import show as show_case
 from ...shared.domain.errors import BoardError
 from .. import wiring
@@ -65,6 +64,7 @@ def _cmd_sc_account_rest(args, conn, root):
 def _cmd_sc_account_usage(args, conn, root):
     if args.event != "-":
         raise BoardError("--event takes only '-' (read the stream-json lines from stdin)")
+    from ...quota.use_cases import record as record_case
     data = record_case.record(wiring.quota_ports(conn), args.name, sys.stdin.read(), args.actor, _now(),
                               harness=args.harness)
     return data, f"{args.name}: " + (f"limited until {data['resets_at']}" if data["limited"] else "not limited")
@@ -72,6 +72,7 @@ def _cmd_sc_account_usage(args, conn, root):
 
 def _cmd_sc_account_refresh(args, conn, root):
     """Runs outside the CLI transaction (see _run): the read waits on the network."""
+    from ...quota.use_cases import refresh as refresh_case
     data = refresh_case.refresh(wiring.quota_ports(conn), args.name, args.actor, _now())
     return data, f"{_usage_text(args.name, data['usage'])} (via {data['source']})"
 
