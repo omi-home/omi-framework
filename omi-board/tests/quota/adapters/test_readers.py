@@ -14,7 +14,7 @@ from omi_board.accounts.use_cases.rest_account import rest_account as rest_accou
 from omi_board.quota.adapters.readers import PROVIDERS, Readers
 from omi_board.quota.adapters.sqlite_quota import SqliteQuota
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
-from omi_board.shared.domain.providers import subscriptions
+from omi_board.shared.domain.providers import READER_PROVIDERS, subscriptions
 
 NOW = "2026-12-07T10:00:00Z"
 SECRET = "tok-A-secret-0000"
@@ -44,6 +44,9 @@ class ReadersTest(unittest.TestCase):
 
     def test_api_provider_has_no_reader(self):
         self.assertIsNone(Readers(SqliteQuota(self.conn)).reader_for("api:anthropic-messages"))
+
+    def test_reader_providers_match_the_registry(self):
+        self.assertEqual(tuple(PROVIDERS), READER_PROVIDERS)
 
     def test_every_supported_subscription_has_a_reader(self):
         self.assertTrue(all(s["id"] in PROVIDERS for s in subscriptions() if s["supported"]))

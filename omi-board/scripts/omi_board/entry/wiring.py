@@ -47,6 +47,7 @@ from ..settings.ports import Ports as SettingsPorts
 from ..plans.use_cases.files_check import check as files_check_case
 from ..shared.adapters.sqlite.connection import board_file
 from ..shared.domain.errors import BoardError
+from ..shared.domain.providers import READER_PROVIDERS
 from ..views.adapters.sqlite_views import SqliteViews
 from ..views.ports import Ports as ViewsPorts
 
@@ -187,16 +188,28 @@ def plans_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Pa
 
 
 def _read_cost(provider: str):
+    if provider not in READER_PROVIDERS:   # no reader: skip loading the quota modules
+        return None
     from ..quota.adapters.readers import PROVIDERS
     reader = PROVIDERS.get(provider)
     return getattr(reader, "READ_COST", None) if reader is not None else None
 
 
+class _LazyCatalog:
+    """The model catalog port; the HTTP adapter loads on the first fetch, so account writes never import it."""
+
+    def __init__(self, opener):
+        self.opener = opener
+
+    def fetch(self, account, secret):
+        from ..accounts.adapters.model_catalog_http import ModelCatalogHttp
+        return ModelCatalogHttp(self.opener).fetch(account, secret)
+
+
 def accounts_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None) -> AccountsPorts:
     """`opener` is the HTTP opener of the model-catalog fetches (default urllib with redirects refused)."""
-    from ..accounts.adapters.model_catalog_http import ModelCatalogHttp
     return AccountsPorts(accounts=SqliteAccounts(conn, _read_cost), secret_box=DpapiSecretBox(),
-                         catalog=ModelCatalogHttp(opener), profiles=_SquadProfiles(conn),
+                         catalog=_LazyCatalog(opener), profiles=_SquadProfiles(conn),
                          runs=SqliteRuns(conn))
 
 
@@ -251,8 +264,7 @@ class _ProfileAccounts:
         return accounts_ports(self.conn).accounts.subscription_accounts()
 
     def providers(self):
-        from ..quota.adapters.readers import PROVIDERS
-        return tuple(PROVIDERS)
+        return READER_PROVIDERS
 
     def models_for(self, account_id):
         return accounts_ports(self.conn).accounts.models(account_id)
