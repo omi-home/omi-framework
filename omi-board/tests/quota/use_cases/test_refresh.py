@@ -134,6 +134,27 @@ class Refresh(unittest.TestCase):
         refresh(replace(quota_ports(self.conn), readers=Readers()), "B", "t", NOW)
         self.assertEqual(seen, [("B", "tok-B-secret-0000", None)])
 
+    def test_balance_only_read(self):
+        # Catches: a balance with no `status` resting the account, or a balance-only read leaving the account unseen.
+        balance = {"shape": "balance", "amount": 5.0, "unit": "tokens", "limit": None, "money": None,
+                   "currency": None, "plan": None, "limits": {"per_minute": None, "concurrent": None},
+                   "expires_at": None}
+
+        class Reader:
+            def read_quota(self, account, secret, now, url=None):
+                return "read", [balance]
+
+        class Readers:
+            def reader_for(self, source):
+                return Reader()
+
+        from dataclasses import replace
+        result = refresh(replace(quota_ports(self.conn), readers=Readers()), "B", "t", NOW)
+        self.assertFalse(result["limited"])
+        self.assertIsNone(self.conn.execute("SELECT resting_until FROM accounts WHERE name='B'").fetchone()[0])
+        shown = current(quota_ports(self.conn), "B", NOW)
+        self.assertEqual((shown["balance"]["amount"], shown["observed_at"]), (5.0, "2026-12-07T10:00:00.000Z"))
+
     def test_refresh_401_sets_last_error(self):
         # Catches: a revoked token failing silently, so the rail never shows why the quota went stale.
         http = FakeHttp(usage=lambda: _http_error(USAGE_URL, 401, {}),

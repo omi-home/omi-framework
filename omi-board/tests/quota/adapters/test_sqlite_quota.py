@@ -40,6 +40,25 @@ class SqliteQuotaTest(unittest.TestCase):
         self.assertEqual(self.quota.live_sample(self.id, "five_hour", NOW)["utilization"], 0.2)
         self.assertIsNone(self.quota.live_sample(self.id, "five_hour", "2026-12-07T13:00:00.000Z"))
 
+    def test_store_balance_sample(self):
+        # Catches: a balance not stored, an older one shown as the balance, or old balance rows never pruned.
+        bal = {"shape": "balance", "amount": 58675905.0, "unit": "tokens", "limit": 100000000.0, "money": None,
+               "currency": None, "plan": "api_token", "limits": {"per_minute": None, "concurrent": None},
+               "expires_at": "2027-01-09T00:05:29.622Z"}
+        with self.quota.transaction():
+            self.quota.store_samples(self.id, [{**bal, "amount": 1.0}], "2026-11-28T10:00:00.000Z", "read")
+            self.quota.store_samples(self.id, [bal], "2026-12-07T09:00:00.000Z", "read")
+        usage = self.quota.usage(self.id, "A", NOW)
+        self.assertEqual({k: v for k, v in usage["balance"].items() if k not in ("observed_at", "source")}, bal)
+        self.assertEqual(usage["balance"]["observed_at"], "2026-12-07T09:00:00.000Z")
+        with self.quota.transaction():
+            self.quota.store_samples(self.id, [{**bal, "amount": 7.0}], NOW, "read")
+        usage = self.quota.usage(self.id, "A", NOW)
+        self.assertEqual((usage["balance"]["amount"], usage["balance"]["observed_at"], usage["observed_at"]),
+                         (7.0, NOW, NOW))
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM account_balance_samples").fetchone()[0], 2)
+        self.assertEqual([(r["name"], r["newest"]) for r in self.quota.enabled_accounts()], [("A", NOW)])
+
     def test_usage_and_account_lists(self):
         with self.quota.transaction():
             self.quota.store_samples(self.id, [FIVE], NOW, "run")
