@@ -54,6 +54,8 @@ def _cmd_run(args, root):
 
 def _cmd_fix(args, root):
     sq, board = settings_file.load(root), BoardClient(root)
+    if args.profile and args.profile not in sq.profiles:
+        raise SquadError(f"unknown profile '{args.profile}'; known: {', '.join(sq.profiles)}")
     source = Path(args.file)
     source = source if source.is_absolute() or source.exists() else root / source
     if not source.is_file():
@@ -67,7 +69,7 @@ def _cmd_fix(args, root):
         target = folder / f"fix-{n}.md"
         shutil.copy2(source, target)
         source = target
-    return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="fix", retry=args.retry,
+    return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="fix", retry=args.retry, profile=args.profile,
                     message_file=f"/runs/{args.key}/{source.name}")
 
 

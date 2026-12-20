@@ -50,6 +50,7 @@ class Skill(unittest.TestCase):
         self.assertIn("/runs/OMI-n", row)
         self.assertIn("engineer stalled: `fix OMI-n <file>`", row)
         self.assertIn("reviewer stalled: `gate OMI-n`", row)
+        self.assertIn("fix OMI-n <file> --profile", row)
         engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("foreground", engineer)
         self.assertIn("test ids", engineer)

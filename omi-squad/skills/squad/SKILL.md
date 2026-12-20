@@ -47,7 +47,7 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 | `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design; when the answer changes only Files, `doc approve`, `import-plan`, then `gate OMI-n` |
 | `OMI-n findings: runs/OMI-n/review.md` | only a new `bug`, `risk` or `q` finding stops; nit-only reviews merge and their lines become board findings `F-n` |
 | `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
-| `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently; reviewer stalled: `gate OMI-n` to run the review again |
+| `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently, or `fix OMI-n <file> --profile P` to move the round to another engineer; reviewer stalled: `gate OMI-n` to run the review again |
 | `OMI-n scope: <paths>; engineer's reason: ...` | the change is needed → add the path to the task's Files in the plan, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, `init docs/plans/<plan>.md` again, then `gate OMI-n` (after `gate OMI-n`, a gate failure goes back to the engineer by itself); not needed → `fix OMI-n <file>` telling the engineer to undo it |
 | `OMI-n refused: files-check against develop found ...` | fix the plan's Files, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, `init docs/plans/<plan>.md`, then `run OMI-n` (the item is back to ready) |
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
@@ -64,7 +64,7 @@ Gate failures and rebase conflicts reach you only for an item you hand-queued (`
 
 Write the answer or the findings to fix in `.omi/squad/runs/OMI-n/fix-<k>.md`, then
 `<omi-squad> fix OMI-n .omi/squad/runs/OMI-n/fix-<k>.md` in the background. The same engineer
-session resumes, then gate, review and merge continue. Findings you defer go to the board:
+session resumes (`fix OMI-n <file> --profile P` moves the round to another engineer), then gate, review and merge continue. Findings you defer go to the board:
 write them in `quick` form to a file and `omi_board.py finding add --item OMI-n --from <file>`
 (see the `board` skill); later tasks on those files fix them along the way.
 

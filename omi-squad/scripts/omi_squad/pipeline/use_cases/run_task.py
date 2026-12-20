@@ -134,7 +134,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
         counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked")
-        stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted),
+        stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted,
+                                                          profile=profile),
                                 counted=counted)
     elif start == "dispatch" and p.state.load(key).get("last_stop") == "max_attempts" \
             and p.state.load(key)["attempts"] >= sq.max_attempts:

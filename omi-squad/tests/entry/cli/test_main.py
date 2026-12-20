@@ -69,6 +69,14 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(err.startswith("omi-squad: "), err)
 
+    def test_fix_unknown_profile_is_error(self):
+        # Catches: `fix --profile nope` resuming or failing later with a different text than `run --profile`.
+        root = make_root(self.tmp / "ws")
+        (root / "f.md").write_text("x\n", encoding="utf-8")
+        code, _, err = run_cli(root, "fix", "OMI-2", "f.md", "--profile", "nope")
+        self.assertEqual(code, 1)
+        self.assertIn("unknown profile 'nope'; known: ", err)
+
 
 if __name__ == "__main__":
     unittest.main()

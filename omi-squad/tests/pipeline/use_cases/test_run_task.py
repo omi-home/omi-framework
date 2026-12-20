@@ -87,7 +87,7 @@ class ReportNudge(PipelineBase):
                 self.dispatched += 1
                 return self.outcomes.pop(0)
 
-            def resume(self, key, message_file):
+            def resume(self, key, message_file, profile=None):
                 self.resumed.append(message_file)
                 return self.outcomes.pop(0)
 
@@ -102,7 +102,7 @@ class ReportNudge(PipelineBase):
         ports, agents = self._cut_off_ports([Outcome("cut_off", self.CUT_OFF), Outcome("ok", "")])
         seen = []
 
-        def resume(key, message_file):
+        def resume(key, message_file, profile=None):
             seen.append((message_file, (self.fake.runs("OMI-2") / "cutoff-resume.md").read_text(encoding="utf-8")))
             cwd = self.fake.host
             (cwd / "a.go").write_text("package a // mine\n", encoding="utf-8")
@@ -138,7 +138,7 @@ class ReportNudge(PipelineBase):
         # The first resume (the counted round itself) is cut_off; the free cut-off resume hits quota.
         seen = []
 
-        def resume(key, message_file):
+        def resume(key, message_file, profile=None):
             seen.append(message_file)
             return agents.outcomes.pop(0)
 

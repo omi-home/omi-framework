@@ -13,10 +13,11 @@ class FakeAgents:
     """The agents port with a scripted `resume`: returns `outcome`, or raises `error`."""
 
     def __init__(self, outcome=None, error=None):
-        self.outcome, self.error, self.resumed = outcome, error, []
+        self.outcome, self.error, self.resumed, self.profiles = outcome, error, [], []
 
-    def resume(self, key, message_file):
+    def resume(self, key, message_file, profile=None):
         self.resumed.append((key, message_file))
+        self.profiles.append(profile)
         if self.error:
             raise self.error
         return self.outcome
@@ -44,6 +45,14 @@ class FixRoundInfra(PipelineBase):
         self.assertEqual(agents.resumed, [("OMI-2", "/runs/OMI-2/fix-1.md")])
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
 
+    def test_profile_reaches_resume(self):
+        # Catches: `fix --profile` dropped between the round and the agents port.
+        self._counted_round_due()
+        agents = FakeAgents(outcome=Outcome("ok", ""))
+        p = dataclasses.replace(self.ports(), agents=agents)
+        fix_round(p, self.sq, "OMI-2", "/runs/OMI-2/fix-1.md", profile="eng-b")
+        self.assertEqual(agents.profiles, ["eng-b"])
+
     CUT_OFF = "output limit: 32000 reasoning + 2 output tokens in one step"
 
     def test_counted_round_cut_off_twice_gives_attempt_back(self):
@@ -70,7 +79,7 @@ class FixRoundInfra(PipelineBase):
         agents = FakeAgents(outcome=Outcome("cut_off", self.CUT_OFF))
         p = dataclasses.replace(self.ports(), agents=agents)
 
-        def resume(key, message_file):
+        def resume(key, message_file, profile=None):
             agents.resumed.append((key, message_file))
             cwd = self.fake.host
             (cwd / "a.go").write_text("package a // fixed\n", encoding="utf-8")

@@ -115,8 +115,8 @@ class _Agents:
     def dispatch(self, key: str, profile: str | None, model: str | None, effort: str | None):
         return agents_dispatch.dispatch(agents_ports(self.sq, self.board), self.sq, key, profile, model, effort)
 
-    def resume(self, key: str, message_file: str):
-        return agents_dispatch.resume(agents_ports(self.sq, self.board), self.sq, key, message_file)
+    def resume(self, key: str, message_file: str, profile: str | None = None):
+        return agents_dispatch.resume(agents_ports(self.sq, self.board), self.sq, key, message_file, profile=profile)
 
 
 class _ReleaseSuite:
