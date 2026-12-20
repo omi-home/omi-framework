@@ -46,6 +46,23 @@ class ReportFilesTests(unittest.TestCase):
         ]
         self.assertEqual(self.files.reports("sandbox/api"), ["OMI-2", "OMI-1"])
 
+    def test_copy_context_copies_cited_docs(self):
+        (self.root / "docs" / "plans").mkdir(parents=True)
+        (self.root / "docs" / "plans" / "x.md").write_bytes(b"# plan\r\nbytes\n")
+        self.files.copy_context("OMI-2", ["docs/plans/x.md", "docs/plans/missing.md"])
+        context = self._folder("OMI-2") / "context"
+        self.assertEqual((context / "docs" / "plans" / "x.md").read_bytes(), b"# plan\r\nbytes\n")
+        self.assertFalse((context / "docs" / "plans" / "missing.md").exists())
+
+    def test_snapshot_board_copies_backup(self):
+        backup = self.root / "b.db"
+        backup.write_bytes(b"sqlite")
+        calls = []
+        self.board.call = lambda *args: calls.append(args) or {"path": backup.as_posix()}
+        self.files.snapshot_board("OMI-2")
+        self.assertEqual(calls, [("backup",)])
+        self.assertEqual((self._folder("OMI-2") / "context/board/.omi/board/board.db").read_bytes(), b"sqlite")
+
     def test_make_run_folder_and_report_round_trip(self):
         self.assertFalse(self.files.has_report("OMI-2"))
         self.files.make_run_folder("OMI-2")

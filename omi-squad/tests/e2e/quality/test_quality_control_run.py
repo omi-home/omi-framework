@@ -71,6 +71,22 @@ class QualityControlRun(unittest.TestCase):
         criteria = (self.fake.runs(item["key"]) / "criteria.md").read_text(encoding="utf-8")
         self.assertIn("OMI-1.1", criteria)
 
+    def test_context_holds_cited_plan_and_board(self):
+        seen = {}
+        render = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+
+        def agent(slot, argv, cwd):
+            context = self.fake.runs(self.qc_item()["key"]) / "context"
+            seen["plan"] = (context / "docs/plans/p.md").read_bytes()
+            seen["board"] = (context / "board/.omi/board/board.db").is_file()
+            return render(slot, argv, cwd)
+
+        self.fake.quality_control = agent
+        run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(seen["plan"], (self.fake.root / "docs/plans/p.md").read_bytes())
+        self.assertTrue(seen["board"])
+
     def test_live_lock_held_during_agent_run(self):
         events = []
 

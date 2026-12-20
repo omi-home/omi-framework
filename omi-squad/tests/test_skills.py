@@ -125,6 +125,12 @@ class Skill(unittest.TestCase):
         for text in ("bug", "quality-control accept", "--reason", "Not verified"):
             self.assertIn(text, body)
 
+    def test_quality_control_template_names_context(self):
+        # Catches: the QC agent not told where the cited plans and the board snapshot are.
+        text = (PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("/runs/<key>/context/", text)
+        self.assertIn("omi_board.py --root /runs/<key>/context/board", text)
+
     def test_reviewer_runs_architecture_check(self):
         # Catches: the reviewer role template no longer running the review skill's Architecture check.
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
