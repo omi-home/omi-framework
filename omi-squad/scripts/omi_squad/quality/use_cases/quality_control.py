@@ -68,10 +68,10 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
         raise SquadError(f"{repo}: no hub {sq.base_branch}")
     p.plan.push_base(repo)
     sha = p.git.hub_sha(repo)
-    features = features_since(p, sq, repo)
+    unreleased = unreleased_tasks(p, sq, repo)
+    features = features_since(p, sq, repo, unreleased)
     criteria = [row for feature in features for row in criteria_for(feature, p.docs.read)]
     if not criteria:
-        unreleased = unreleased_tasks(p, sq, repo)
         if unreleased:
             parents = []
             for task in unreleased:
