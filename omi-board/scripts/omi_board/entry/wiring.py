@@ -3,7 +3,6 @@ import sqlite3
 from pathlib import Path
 
 from ..accounts.adapters.dpapi_secret_box import DpapiSecretBox
-from ..accounts.adapters.model_catalog_http import ModelCatalogHttp
 from ..accounts.adapters.sqlite_accounts import SqliteAccounts
 from ..accounts.ports import Ports as AccountsPorts
 from ..accounts.use_cases.add_account import add_account as add_account_case
@@ -39,17 +38,16 @@ from ..profiles.ports import Ports as ProfilesPorts
 from ..profiles.use_cases.add_profile import add_profile as add_profile_case
 from ..profiles.use_cases.check_profile import check_profiles as check_profiles_case
 from ..profiles.use_cases.edit_profile import edit_profile as edit_profile_case
-from ..quota.adapters.readers import PROVIDERS, Readers
-from ..quota.adapters.sqlite_quota import SqliteQuota
-from ..quota.ports import Ports as QuotaPorts
-from ..quota.use_cases.current import current as quota_current_case
 from ..runs.adapters.sqlite_runs import SqliteRuns
 from ..runs.ports import Ports as RunsPorts
 from ..runs.use_cases.list_runs import list_runs as list_runs_case, totals as totals_case
 from ..settings.adapters.setting_file import SettingFile
 from ..settings.adapters.sqlite_settings import SqliteSettings
 from ..settings.ports import Ports as SettingsPorts
+from ..plans.use_cases.files_check import check as files_check_case
+from ..shared.adapters.sqlite.connection import board_file
 from ..shared.domain.errors import BoardError
+from ..shared.domain.providers import READER_PROVIDERS
 from ..views.adapters.sqlite_views import SqliteViews
 from ..views.ports import Ports as ViewsPorts
 
@@ -87,14 +85,32 @@ class _DocumentsSyncer:
 
 def _root_of(conn) -> Path | None:
     """Workspace root from the board file `<root>/.omi/board/board.db` (None for an in-memory board)."""
-    file = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+    file = board_file(conn)
     return Path(file).parents[2] if file else None
+
+
+class _DocumentsItems:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def closed_tasks(self, plan_path):
+        return SqlitePlans(self.conn).closed_tasks(plan_path)
+
+
+class _DocumentsPlans:
+    def __init__(self, conn, root):
+        self.conn, self.root = conn, root
+
+    def files_check(self, plan, repo):
+        base = self.root if self.root is not None else _root_of(self.conn)
+        return files_check_case(plans_ports(self.conn, base, base / repo if base is not None else None), plan)
 
 
 def documents_ports(conn: sqlite3.Connection, root: Path | None = None) -> DocumentsPorts:
     docs = SqliteDocuments(conn)
     files = DocFiles(root if root is not None else _root_of(conn))
-    ports = DocumentsPorts(docs, files, syncer=_DocumentsSyncer(lambda: ports))
+    ports = DocumentsPorts(docs, files, syncer=_DocumentsSyncer(lambda: ports),
+                           items=_DocumentsItems(conn), plans=_DocumentsPlans(conn, root))
     return ports
 
 
@@ -172,14 +188,28 @@ def plans_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Pa
 
 
 def _read_cost(provider: str):
+    if provider not in READER_PROVIDERS:   # no reader: skip loading the quota modules
+        return None
+    from ..quota.adapters.readers import PROVIDERS
     reader = PROVIDERS.get(provider)
     return getattr(reader, "READ_COST", None) if reader is not None else None
+
+
+class _LazyCatalog:
+    """The model catalog port; the HTTP adapter loads on the first fetch, so account writes never import it."""
+
+    def __init__(self, opener):
+        self.opener = opener
+
+    def fetch(self, account, secret):
+        from ..accounts.adapters.model_catalog_http import ModelCatalogHttp
+        return ModelCatalogHttp(self.opener).fetch(account, secret)
 
 
 def accounts_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None) -> AccountsPorts:
     """`opener` is the HTTP opener of the model-catalog fetches (default urllib with redirects refused)."""
     return AccountsPorts(accounts=SqliteAccounts(conn, _read_cost), secret_box=DpapiSecretBox(),
-                         catalog=ModelCatalogHttp(opener), profiles=_SquadProfiles(conn),
+                         catalog=_LazyCatalog(opener), profiles=_SquadProfiles(conn),
                          runs=SqliteRuns(conn))
 
 
@@ -212,8 +242,11 @@ class _Accounts:
         return settings_ports(self.conn).settings.settings_values()
 
 
-def quota_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None) -> QuotaPorts:
+def quota_ports(conn: sqlite3.Connection, root: Path | None = None, opener=None):
     """`opener` is the HTTP opener of the quota reads (default urllib.request.urlopen, looked up per read)."""
+    from ..quota.adapters.readers import Readers
+    from ..quota.adapters.sqlite_quota import SqliteQuota
+    from ..quota.ports import Ports as QuotaPorts
     quota = SqliteQuota(conn)
     return QuotaPorts(quota=quota, accounts=_Accounts(conn), readers=Readers(quota, opener))
 
@@ -230,17 +263,11 @@ class _ProfileAccounts:
     def subscription_accounts(self):
         return accounts_ports(self.conn).accounts.subscription_accounts()
 
-    def check_inputs(self, profiles):
-        repo = accounts_ports(self.conn).accounts
-        pins = {}
-        for name in dict.fromkeys(x["account"] for x in profiles if x["account"]):
-            try:
-                row = repo.account(name)
-            except BoardError:
-                continue   # unknown name: the domain raises unknown-account after the shape check
-            pins[name] = (row, repo.models(row["id"]))
-        subscriptions = [(row, repo.models(row["id"])) for row in repo.subscription_accounts()]
-        return list(PROVIDERS), pins, subscriptions
+    def providers(self):
+        return READER_PROVIDERS
+
+    def models_for(self, account_id):
+        return accounts_ports(self.conn).accounts.models(account_id)
 
 
 class _ProfileSettings:
@@ -281,6 +308,7 @@ class _SettingsAccounts:
         return accounts_ports(self.conn).accounts.has_accounts()
 
     def accounts_in_show(self, now):
+        from ..quota.use_cases.current import current as quota_current_case
         conn = self.conn
         accounts = accounts_ports(conn).accounts
         return [{**accounts.account_dict(r), "usage": quota_current_case(quota_ports(conn), r["name"], now)}

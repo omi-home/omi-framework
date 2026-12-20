@@ -15,6 +15,7 @@ class Board(Protocol):
     def queue(self, action: str, key: str | None = None): ...
     def unlock(self, key: str) -> list[str]: ...
     def finding(self, action: str, *args: str): ...
+    def files_add(self, key: str, paths: list[str], reason: str) -> list[str]: ...
     def move_status(self, key: str, status: str) -> dict: ...
     def call(self, *args: str, stdin: str | None = None): ...
 
@@ -78,7 +79,8 @@ class Images(Protocol):
     def ensure_image(self) -> str: ...
 
 
-class RunFiles(Protocol):
+class Trees(Protocol):
+    """Run files and folders removed by host path (the fake is FakeTrees)."""
     def remove(self, path) -> None: ...
 
 
@@ -121,7 +123,7 @@ class Ports:
     plan: Plan
     harnesses: Harnesses
     images: Images
-    files: RunFiles
+    files: Trees
     runs: Runs
     merge_lock: MergeLock
     parallel: Parallel

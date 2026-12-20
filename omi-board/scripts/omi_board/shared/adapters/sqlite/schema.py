@@ -405,6 +405,24 @@ WHERE EXISTS (SELECT 1 FROM profiles)
     _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").replace(
         "status IN ('todo','in_progress','in_review','done','blocked')",
         "status IN ('todo','in_progress','in_review','done','blocked','cancelled')").format(fill=""),
+    # 13: item_files.origin: 'plan' (default, from the plan) or 'scope' (added by the squad during a run for a
+    # test or doc file outside Files). SQLite cannot add a CHECK by ALTER, so item_files is rebuilt; every row,
+    # id and index is kept.
+    f"""
+CREATE TABLE item_files_new (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    path TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('create','modify','test')),
+    origin TEXT NOT NULL DEFAULT 'plan' CHECK (origin IN ('plan','scope')),
+    {_STAMPS},
+    UNIQUE (item_id, path)
+);
+INSERT INTO item_files_new(id, item_id, path, action, origin, created_at, updated_at)
+SELECT id, item_id, path, action, 'plan', created_at, updated_at FROM item_files;
+DROP TABLE item_files;
+ALTER TABLE item_files_new RENAME TO item_files;
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

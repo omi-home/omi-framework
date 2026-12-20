@@ -6,6 +6,7 @@ import pytest
 from helpers import workspace
 
 from omi_board.entry.wiring import items_ports, plans_ports
+from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.items.use_cases.show_item import get_item
 from omi_board.plans.use_cases.import_plan import import_plan
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
@@ -64,6 +65,101 @@ def test_import_plan_refuses_a_plan_without_tasks_and_an_unreadable_plan(board):
         _import(conn, root, plan)
     with pytest.raises(BoardError, match="cannot read plan"):
         _import(conn, root, root / "nope.md")
+
+
+def _move_stage(board, key, stage):
+    conn, _, _ = board
+    with transaction(conn):
+        set_fields(items_ports(conn), key, "main", stage=stage)
+
+
+def _stage(board, key):
+    conn, _, _ = board
+    return get_item(items_ports(conn), key)["stage"]
+
+
+def _plan_with_tasks(root, plan, numbers):
+    sections = {
+        1: "### Task 1: First\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Create: `a.py`\n",
+        2: "### Task 2: Second\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Create: `b.py`\n",
+    }
+    plan.write_text("# Shop Implementation Plan\n\n**Goal:** Sell things online.\n\n" + "".join(sections[n] for n in numbers), encoding="utf-8")
+
+
+def test_new_task_of_started_plan_is_not_ready(board):
+    conn, root, plan = board
+    _plan_with_tasks(root, plan, [1])
+    first = _import(conn, root, plan)
+    _move_stage(board, first["created"][1], "done")
+    _plan_with_tasks(root, plan, [1, 2])
+    out = _import(conn, root, plan)
+    new_key = out["created"][0]
+    assert get_item(items_ports(conn), new_key)["status"] == "todo"
+    assert _stage(board, new_key) is None
+
+
+def test_new_task_of_unstarted_plan_has_no_stage(board):
+    conn, root, plan = board
+    _plan_with_tasks(root, plan, [1])
+    _import(conn, root, plan)
+    _plan_with_tasks(root, plan, [1, 2])
+    out = _import(conn, root, plan)
+    new_key = out["created"][0]
+    assert _stage(board, new_key) is None
+
+
+def test_reimport_never_changes_an_existing_stage(board):
+    conn, root, plan = board
+    _plan_with_tasks(root, plan, [1])
+    first = _import(conn, root, plan)
+    _move_stage(board, first["created"][1], "done")
+    _move_stage(board, first["feature"], "ready")
+    _plan_with_tasks(root, plan, [1, 2])
+    out = _import(conn, root, plan)
+    new_key = out["created"][0]
+    assert new_key not in out["updated"]
+    assert _stage(board, first["feature"]) == "ready"
+    assert _stage(board, first["created"][1]) == "done"
+    # Re-import again: the task just created (no stage yet) must stay without a stage, not be listed ready.
+    again = _import(conn, root, plan)
+    assert _stage(board, new_key) is None
+
+
+def test_reimport_keeps_scope_files_of_an_open_task(board):
+    conn, root, plan = board
+    _plan_with_tasks(root, plan, [1])
+    out = _import(conn, root, plan)
+    key = out["created"][1]
+    _move_stage(board, key, "running")
+    with transaction(conn):
+        from omi_board.items.use_cases.add_files import add_files
+        add_files(items_ports(conn), key, ["extra-tests/test_a.py"], "outside Files, auto-added: test or doc", "squad")
+    _plan_with_tasks(root, plan, [1, 2])
+    _import(conn, root, plan)
+    from omi_board.items.use_cases.show_item import item_dict
+    item = item_dict(items_ports(conn), get_item(items_ports(conn), key))
+    paths = [f["path"] for f in item["files"]]
+    assert "extra-tests/test_a.py" in paths
+    # and the plan's own file is still there
+    assert "a.py" in paths
+
+
+def test_reimport_drops_scope_files_of_a_done_task(board):
+    conn, root, plan = board
+    _plan_with_tasks(root, plan, [1])
+    out = _import(conn, root, plan)
+    key = out["created"][1]
+    _move_stage(board, key, "done")
+    with transaction(conn):
+        from omi_board.items.use_cases.add_files import add_files
+        add_files(items_ports(conn), key, ["extra-tests/test_a.py"], "outside Files, auto-added: test or doc", "squad")
+    _plan_with_tasks(root, plan, [1])
+    _import(conn, root, plan)
+    from omi_board.items.use_cases.show_item import item_dict
+    item = item_dict(items_ports(conn), get_item(items_ports(conn), key))
+    paths = [f["path"] for f in item["files"]]
+    assert "extra-tests/test_a.py" not in paths
+    assert "a.py" in paths
 
 
 def test_import_plan_outside_docs_records_no_documents(board):

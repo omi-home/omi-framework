@@ -1,5 +1,6 @@
 from ..domain.placing import default_position, place
 from ..domain.profile_rules import check_profiles
+from .check_profile import check_inputs
 from ..ports import Ports
 from ...accounts.domain.account_rules import blank as _blank
 from ...shared.domain.errors import BoardError
@@ -28,7 +29,7 @@ def edit_profile(p: Ports, name: str, actor: str, **fields) -> dict:
         if p.profiles.exists(new["name"]):
             raise BoardError(f"profile '{new['name']}' already exists")
     candidate = [new, *[x for x in p.profiles.all_profiles() if x["name"] != name]]
-    check_profiles(candidate, *p.accounts.check_inputs(candidate))
+    check_profiles(candidate, *check_inputs(p, candidate))
     changes = {k: new[k] for k in ("role", "harness", "model", "effort", "level") if new[k] != old[k]}
     if new["enabled"] != old["enabled"]:
         changes["enabled"] = int(new["enabled"])
@@ -48,5 +49,5 @@ def edit_profile(p: Ports, name: str, actor: str, **fields) -> dict:
     for key in ("role", "harness", "model", "effort", "account", "level", "position", "enabled", "name"):
         p.profiles.log_change(actor, name, key, old[key], new[key])
     everyone = p.profiles.all_profiles()
-    check_profiles(everyone, *p.accounts.check_inputs(everyone))
+    check_profiles(everyone, *check_inputs(p, everyone))
     return new

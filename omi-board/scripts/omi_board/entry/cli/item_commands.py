@@ -1,5 +1,5 @@
 from ...items.domain import catalog, sections
-from ...items.use_cases import add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, show_item, template as template_case
+from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, show_item, template as template_case
 from ...shared.adapters.workspace_root import id_prefix
 from ...shared.domain.errors import BoardError
 from .. import wiring
@@ -85,7 +85,23 @@ def _cmd_depend(args, conn, root):
     return _changed(args.key, ["depends_on"] if done else [])
 
 
+def _cmd_files_add(args, conn, root):
+    added = add_files_case.add_files(wiring.items_ports(conn, root), args.key, args.paths, args.reason, args.actor)
+    return {"key": args.key, "added": added}, ", ".join(added) or f"{args.key}: no files added"
+
+
 def register(sub, common, command):
+    files = sub.add_parser("files", help="a task's Files")
+    fsub = files.add_subparsers(dest="files_action", required=True)
+
+    def files_command(name, run, help_text):
+        fp = fsub.add_parser(name, parents=[common], help=help_text)
+        fp.set_defaults(run=run)
+        return fp
+
+    p = files_command("add", _cmd_files_add, "add paths to a task's Files (scope origin), with a reason")
+    p.add_argument("key"); p.add_argument("paths", nargs="+")
+    p.add_argument("--reason", required=True)
     p = command("add", _cmd_add, "add an item")
     p.add_argument("kind"); p.add_argument("title")
     body = p.add_mutually_exclusive_group()

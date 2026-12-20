@@ -42,7 +42,7 @@ def _cleanup(p: Ports, sq: Squad, key: str, note: str = "after the merge") -> No
         for name in p.runs.names(key, "*"):
             if name not in KEEP:
                 p.files.remove(p.runs.path(key, name))
-    except InfraError as exc:
+    except (InfraError, OSError) as exc:
         p.runs.append(key, "summary.md", f"\n## Cleanup\n\nfailed {note} (clean removes what is left): {exc}\n")
 
 
@@ -79,7 +79,7 @@ def merge_one(p: Ports, sq: Squad, key: str) -> Stop | None:
     before_sha = p.git.run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
     before_sha = before_sha if len(before_sha) == 40 else None
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
-        ok, text, _ = gate(p, sq, key)
+        ok, text, _, _ = gate(p, sq, key)
         p.board.move_stage(key, "merging")
         if not ok:
             p.board.queue("done", key)

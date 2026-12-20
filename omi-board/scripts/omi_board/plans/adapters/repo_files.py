@@ -69,6 +69,14 @@ class RepoFiles:
                 found += [Path(top, f).relative_to(self.repo_dir).as_posix() for f in filenames if f.endswith(SUFFIXES)]
         return sorted(found)
 
+    def sources(self):
+        """POSIX paths, relative to the repo, of every .py source outside the skip folders, sorted."""
+        found = []
+        for top, dirnames, filenames in os.walk(self.repo_dir):
+            dirnames[:] = [d for d in dirnames if d not in _SKIP and not d.startswith(".")]
+            found += [Path(top, f).relative_to(self.repo_dir).as_posix() for f in filenames if f.endswith(".py")]
+        return sorted(found)
+
     def read(self, rel):
         """A repo file's text, read once ("" when it cannot be read)."""
         if rel not in self._texts:

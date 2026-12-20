@@ -29,13 +29,18 @@ def _cmd_collect(args, root):
         # item and print blocked, so finish/waits_for_main park it instead of treating it as still active.
         board.move_status(args.key, "blocked")
         outcome = Outcome("blocked", outcome.detail)
+    elif outcome.kind == "cut_off":
+        # Outside the pipeline nothing resumes a cut-off run: print it as the infra stop it was.
+        outcome = Outcome("infra", outcome.detail)
     return _outcome_out(args.key, outcome.kind, outcome.detail)
 
 
 def _cmd_run(args, root):
     sq, board = settings_file.load(root), BoardClient(root)
+    if args.plan and not args.wave:
+        raise SquadError("--plan needs --wave")
     if args.wave:
-        keys = [t["key"] for t in plan_next_tasks(wiring.plan_ports(sq, board), sq)][:sq.max_parallel]
+        keys = [t["key"] for t in plan_next_tasks(wiring.plan_ports(sq, board), sq, args.plan)][:sq.max_parallel]
     elif args.keys:
         keys = args.keys
     else:
@@ -67,7 +72,7 @@ def _cmd_fix(args, root):
 
 
 def _cmd_gate(args, root):
-    """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, go on like `run`."""
+    """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, or parked at needs_decision/blocked/scope, go on like `run`."""
     sq, board = settings_file.load(root), BoardClient(root)
     if any(r["key"] == args.key for r in board.queue("list")):
         raise SquadError(f"{args.key} is in the merge queue: run merge")
@@ -88,12 +93,23 @@ def _cmd_gate(args, root):
             board.move_status(args.key, item["status"])
 
     try:
-        ok, text, _ = gate(wiring.pipeline_ports(sq, board), sq, args.key)
+        result = gate(wiring.pipeline_ports(sq, board), sq, args.key)
     except InfraError:
         restore()
         raise
-    if ok and stuck:
+    ok, text, outside, gate_stop = result
+    if ok and item["status"] in ("blocked", "in_progress", "in_review") and \
+            (stuck or last_stop in ("needs_decision", "blocked", "scope")):
+        board.move_status(args.key, "in_progress")
         return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="review")
+    if not ok and item["status"] in ("in_progress", "in_review") and not outside \
+            and (gate_stop is None or gate_stop.kind != "uncollected"):
+        # A failed manual gate on started work is the engineer's to fix, like a gate fail in `run`:
+        # continue from its gate-fail fix loop (gate log, attempt counts), without re-running this
+        # gate. A scope failure still stops for main (Files decision); a `todo`, `done`, `cancelled`
+        # or `blocked` item's FAIL is printed below.
+        return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="gate",
+                        gate_result=result)
     restore()
     synced = run_use.finish(wiring.pipeline_ports(sq, board), sq, [])   # like run/merge: drain, sync and stop the containers when idle
     lines = [f"{s.key} {s.kind}: {s.detail}" for s in synced]

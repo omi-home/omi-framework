@@ -60,11 +60,29 @@ class SqliteItems:
         ).fetchall()
 
     def replace_files(self, item_id, files):
-        self.conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
+        # A plan re-import replaces the plan's files; files the squad added during a run (`scope`) of an
+        # item that is not done stay, so the task keeps what it already changed.
+        row = self.conn.execute("SELECT status FROM items WHERE id=?", (item_id,)).fetchone()
+        done = row is not None and row[0] in ("done", "cancelled")
+        if done:
+            self.conn.execute("DELETE FROM item_files WHERE item_id=?", (item_id,))
+        else:
+            self.conn.execute("DELETE FROM item_files WHERE item_id=? AND origin='plan'", (item_id,))
+        scope_paths = set() if done else {r[0] for r in self.conn.execute(
+            "SELECT path FROM item_files WHERE item_id=? AND origin='scope'", (item_id,))}
         self.conn.executemany(
-            "INSERT INTO item_files(item_id,path,action) VALUES (?,?,?)",
-            [(item_id, path, action) for action, path in files],
+            "INSERT INTO item_files(item_id,path,action,origin) VALUES (?,?,?,'plan')",
+            [(item_id, path, action) for action, path in files if path not in scope_paths],
         )
+
+    def add_files(self, item_id, paths, origin):
+        existing = {r[0] for r in self.conn.execute("SELECT path FROM item_files WHERE item_id=?", (item_id,))}
+        added = [path for path in dict.fromkeys(paths) if path not in existing]
+        self.conn.executemany(
+            "INSERT INTO item_files(item_id,path,action,origin) VALUES (?,?, 'modify', ?)",
+            [(item_id, path, origin) for path in added],
+        )
+        return added
 
     def update_item(self, item_id, changes):
         update_row(self.conn, "items", item_id, **changes)

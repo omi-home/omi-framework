@@ -1,13 +1,8 @@
-from ...documents.adapters.doc_files import DocFiles
 from ...documents.use_cases.approve import approve as approve_doc
 from ...documents.use_cases.diff import diff as diff_doc
 from ...documents.use_cases.show_docs import get_doc, list_docs, version_content
 from ...documents.use_cases.supersede import supersede as supersede_doc
 from ...documents.use_cases.sync import sync as sync_doc
-from ...plans.domain.plan_parser import parse_plan
-from ...plans.domain.run_steps import line as check_line
-from ...plans.use_cases.files_check import check as files_check
-from ...shared.domain.errors import BoardError
 from .. import wiring
 
 
@@ -41,22 +36,11 @@ def _cmd_doc_diff(args, conn, root):
 
 
 def _cmd_doc_approve(args, conn, root):
-    warning = ""
-    closed_tasks = {}
-    snap = DocFiles(root).snapshot(args.path)
-    if snap and snap[0] == "plan":
-        closed_tasks = {r[0]: r[1] for r in conn.execute(
-            "SELECT plan_task_number, status FROM items WHERE plan_path=? AND status IN ('done','cancelled')",
-            (args.path,))}
-        if args.repo is None:
-            warning = "\nwarning: Files not checked: pass --repo <repo>"
-        elif found := files_check(wiring.plans_ports(conn, root, root / args.repo), parse_plan(snap[2], args.path)):
-            stale = [f for f in found if f["task"] not in closed_tasks]
-            if stale:
-                raise BoardError("\n".join(check_line(f) for f in stale))
-            warning = "".join(f"\nwarning: {check_line(f)} ({closed_tasks[f['task']]} task)" for f in found)
-    data = approve_doc(wiring.documents_ports(conn, root), args.path, by=args.by, actor=args.actor)
-    return data, f"{data['path']}: approved v{data['approved_number']} by {args.by}{warning}"
+    data = approve_doc(wiring.documents_ports(conn, root), args.path, by=args.by, actor=args.actor,
+                       repo=args.repo)
+    warnings = data.pop("warnings", [])
+    text = f"{data['path']}: approved v{data['approved_number']} by {args.by}"
+    return data, text + "".join(f"\nwarning: {w}" for w in warnings)
 
 
 def _cmd_doc_supersede(args, conn, root):

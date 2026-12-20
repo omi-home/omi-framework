@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.stops import Stop, needs_main, stage_before_wait, waits_for_main
+from omi_squad.pipeline.domain.stops import Stop, auto_scope, needs_main, stage_before_wait, waits_for_main
 
 
 class Stops(unittest.TestCase):
@@ -15,6 +15,47 @@ class Stops(unittest.TestCase):
         self.assertTrue(waits_for_main({"status": "blocked", "stage": "running"}))
         self.assertTrue(waits_for_main({"status": "in_progress", "stage": "waiting"}))
         self.assertFalse(waits_for_main({"status": "in_progress", "stage": "review"}))
+
+    def test_uncollected_waits_for_main(self):
+        # Catches: an uncollected new test file sent to the engineer as a fix round instead of main (OMI-360).
+        self.assertIn("uncollected", __import__("omi_squad.pipeline.domain.stops", fromlist=["WAIT_FOR_MAIN"]).WAIT_FOR_MAIN)
+        self.assertTrue(needs_main(Stop("OMI-2", "uncollected", "x.test.mjs")))
+
+    def test_auto_scope(self):
+        # Catches: test/doc files of a task's plugin being stopped for main instead of auto-added,
+        # or code/another plugin's files being auto-added.
+        files = ["omi-board/scripts/omi_board/items.py", "omi-board/docs/database/board.md"]
+        # tests / docs / README of a listed plugin: true
+        self.assertTrue(auto_scope("omi-board/tests/test_items.py", files))
+        self.assertTrue(auto_scope("omi-board/docs/notes/x.md", files))
+        self.assertTrue(auto_scope("omi-board/README.md", files))
+        self.assertTrue(auto_scope("omi-board/tests/items/adapters/test_sqlite_items.py", files))
+        # code, css, js of the listed plugin: false
+        self.assertFalse(auto_scope("omi-board/scripts/omi_board/items/use_cases/add_files.py", files))
+        self.assertFalse(auto_scope("omi-board/web/board.css", files))
+        self.assertFalse(auto_scope("omi-board/web/app.js", files))
+        # another plugin's files / unlisted prefix: false
+        self.assertFalse(auto_scope("omi-squad/tests/test_x.py", files))
+        self.assertFalse(auto_scope("omi-squad/README.md", files))
+        self.assertFalse(auto_scope("other/tests/test_x.py", files))
+        # a plugin with no path in files at all: false
+        self.assertFalse(auto_scope("omi-board/tests/test_items.py", []))
+        self.assertFalse(auto_scope("omi-board/tests/test_items.py", ["a.go"]))
+        # top-level plugin shape (<plugin>/...) also holds
+        self.assertTrue(auto_scope("myplug/tests/test_a.py", ["myplug/src/a.py"]))
+        self.assertTrue(auto_scope("myplug/docs/guide.md", ["myplug/src/a.py"]))
+        self.assertTrue(auto_scope("myplug/README.md", ["myplug/src/a.py"]))
+        self.assertFalse(auto_scope("myplug/src/a.py", ["myplug/src/b.py"]))
+        # repo-root test/docs with no plugin segment? docs at root of a listed plugin list has plugin segment.
+        # paths are repo-relative; a bare tests/ file whose plugin is not listed is false.
+        self.assertFalse(auto_scope("tests/test_a.py", files))
+        # Nested tests/ or docs/ deeper in a plugin are NOT auto-added (only the first segment is the plugin):
+        # a shipped template's conftest, and code under a nested docs folder, still stop for main.
+        self.assertFalse(auto_scope("omi-skills/templates/python/tests/conftest.py",
+                                    ["omi-skills/templates/python/pyproject.toml"]))
+        self.assertFalse(auto_scope("omi-board/scripts/omi_board/docs/x.py", files))
+        self.assertFalse(auto_scope("omi-board/scripts/omi_board/tests/test_x.py", files))
+        self.assertFalse(auto_scope("omi-board/scripts/README.md", files))
 
     def test_stage_before_wait(self):
         state = {"stage_before_wait": "review"}

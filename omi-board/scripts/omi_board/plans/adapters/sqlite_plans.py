@@ -36,3 +36,11 @@ class SqlitePlans:
         return [(r[0], r[1]) for r in self.conn.execute(
             f"SELECT item_id, depends_on_item_id FROM item_dependencies"
             f" WHERE item_id IN ({marks}) AND depends_on_item_id IN ({marks})", (*item_ids, *item_ids))]
+
+    def has_items(self) -> bool:
+        return self.conn.execute("SELECT 1 FROM items LIMIT 1").fetchone() is not None
+
+    def closed_tasks(self, plan_rel):
+        return {r[0]: r[1] for r in self.conn.execute(
+            "SELECT plan_task_number, status FROM items WHERE plan_path=? AND status IN ('done','cancelled')",
+            (plan_rel,))}

@@ -11,6 +11,14 @@ from omi_squad.shared.adapters.git import Git as RealGit
 from omi_squad.shared.adapters.harness import registry as harness_registry
 
 
+def item_with_plan(plan="docs/plans/p.md", number=2, files_check=()):
+    """An item dict for a plan task: links to `plan` as its `plan_task_number`-th task, `files_check` scripted."""
+    return {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "body": "build it",
+            "parent": None, "effective_level": "medium",
+            "links": [{"kind": "plan", "target": plan}], "plan_task_number": number,
+            "files": [], "files_check_result": list(files_check)}
+
+
 class FakeBoard:
     """A board double: shows one item, picks a scripted profile, records every write."""
 
@@ -78,6 +86,10 @@ class FakeBoard:
         self.calls.append(("lock", key))
         return []
 
+    def unlock(self, key):
+        self.calls.append(("unlock", key))
+        return []
+
     def move_stage(self, key, stage):
         self.calls.append(("move_stage", key, stage))
         return {}
@@ -85,6 +97,19 @@ class FakeBoard:
     def move_status(self, key, status):
         self.calls.append(("move_status", key, status))
         return {}
+
+    def files_add(self, key, paths, reason):
+        self.calls.append(("files_add", key, tuple(paths), reason))
+        listed = {f["path"] for f in self.item.get("files") or []}
+        added = []
+        for path in paths:
+            if path not in listed:
+                added.append(path)
+                if self.item.get("files") is None:
+                    self.item["files"] = []
+                self.item["files"].append({"action": "modify", "path": path})
+                listed.add(path)
+        return {"key": key, "added": added}
 
     def finding(self, action, *args):
         self.calls.append(("finding", action, args))
@@ -98,6 +123,10 @@ class FakeBoard:
 
     def require_approved(self, label, path):
         self.calls.append(("require_approved", label, path))
+
+    def files_check(self, plan_rel, repo, task=None):
+        self.calls.append(("files_check", plan_rel, repo, task))
+        return list(self.item.get("files_check_result", []))
 
 
 class FakeContainers:
@@ -296,8 +325,8 @@ class PlanFakeBoard:
         self.calls.append(("pick_for", role, level))
         return {"profile": f"{role}-{level}", "account": "A"}
 
-    def files_check(self, plan_rel, repo):
-        self.calls.append(("files_check", plan_rel, repo))
+    def files_check(self, plan_rel, repo, task=None):
+        self.calls.append(("files_check", plan_rel, repo, task))
         return []
 
     def call(self, *args, **kwargs):
@@ -329,6 +358,10 @@ class PlanFakeRepos:
     def push_base(self, repo):
         self.calls.append(("push_base", repo))
         self.pushed.append(repo)
+
+    def hub_exists(self, repo):
+        self.calls.append(("hub_exists", repo))
+        return repo in self.names
 
     def plan_check(self, plan_rel, tasks):
         self.calls.append(("plan_check", plan_rel))

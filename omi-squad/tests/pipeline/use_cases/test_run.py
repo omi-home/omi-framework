@@ -60,6 +60,48 @@ class SafeInMemory(unittest.TestCase):
         p.state.save(key, state)
         raise InfraError("docker down")
 
+    def test_files_check_finding_is_refused_and_freed(self):
+        from omi_squad.shared.domain.errors import SquadError
+
+        with mock.patch.object(run_task_use, "run_task",
+                               side_effect=SquadError("files-check against develop found pkg/use_x.py")):
+            stop = _safe(self.p, None, "OMI-2", {})
+        self.assertEqual(stop.kind, "refused")
+        self.assertIn(("unlock", "OMI-2"), self.board.calls)
+        self.assertIn(("move_stage", "OMI-2", "ready"), self.board.calls)
+
+    def test_run_records_a_crashed_worker_as_infra(self):
+        # Catches: an unexpected exception in run_task killing the worker thread, so `run` meets a
+        # missing key in `stops` (KeyError) instead of an infra stop naming the failure.
+        def crash(p, sq, key, **opts):
+            raise RuntimeError("worker exploded")
+        with mock.patch.object(run_task_use, "run_task", crash):
+            stop = _safe(self.p, None, "OMI-2", {})   # must not raise
+        self.assertEqual(stop.key, "OMI-2")
+        self.assertEqual(stop.kind, "infra")
+        self.assertIn("RuntimeError", stop.detail)
+        self.assertIn("worker exploded", stop.detail)
+
+    def test_board_down_on_the_free_path_still_returns_the_stop(self):
+        # Catches: a crashed worker's infra stop re-raising when the board is down on
+        # `_free_unstarted` (unlock -> ValueError from bad `list --json`), killing the
+        # thread so `run` meets a missing key in `stops` instead of the stop, unfreed.
+        class DownBoard(UnlockingBoard):
+            def unlock(self, key):
+                self.calls.append(("unlock", key))
+                raise ValueError("bad list --json")
+        p = pipeline_fake_ports(board=DownBoard(item={"key": "OMI-2", "stage": "gate"}),
+                                state=self.state, runs=self.runs)
+
+        def crash(p, sq, key, **opts):
+            raise RuntimeError("worker exploded")
+
+        with mock.patch.object(run_task_use, "run_task", crash):
+            stop = _safe(p, None, "OMI-2", {})   # must not raise
+        self.assertEqual(stop.kind, "infra")
+        self.assertIn("RuntimeError", stop.detail)
+        self.assertIn(("unlock", "OMI-2"), p.board.calls)   # the free was attempted, then given up
+
     def test_free_unstarted_frees_only_without_a_run_file(self):
         # Catches: a stop after an engineer run started (run-<n>.json) freed back to ready, losing its work.
         self.runs.write("OMI-2", "run-1.json", "{}\n")

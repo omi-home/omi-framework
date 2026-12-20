@@ -4,8 +4,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import json
+
 from helpers import make_repo, make_root, run_cli
+from omi_squad.agents.domain.report import Outcome
 from omi_squad.entry.cli import main
+from omi_squad.entry.cli import task_commands
 from omi_squad.shared.domain.errors import ConfigError
 
 COMMANDS = {"setup", "status", "up", "init", "next", "sync", "run", "fix", "review-plan", "quality-control",
@@ -25,6 +29,14 @@ class Main(unittest.TestCase):
         names = {name for action in parser._subparsers._group_actions for name in action.choices}
         self.assertEqual(names, COMMANDS)
 
+    def test_run_plan_needs_wave(self):
+        # Catches: `run --plan <p> OMI-2` silently running those keys (the plan ignored), or a
+        # wave quietly following another plan; --plan is wave-only and says so.
+        root = make_root(self.tmp / "ws")
+        code, _, err = run_cli(root, "run", "--plan", "docs/plans/p.md", "OMI-2")
+        self.assertEqual(code, 1)
+        self.assertIn("--plan needs --wave", err)
+
     def test_git_root_refused(self):
         repo = make_repo(self.tmp / "repo")
         with self.assertRaises(ConfigError) as ctx:
@@ -35,6 +47,20 @@ class Main(unittest.TestCase):
         repo = make_repo(self.tmp / "repo")
         with mock.patch("sys.stderr"):
             self.assertEqual(main.main(["--root", str(repo)]), 2)
+
+    def test_collect_cut_off_prints_infra(self):
+        # Catches: `collect OMI-n` on a cut-off engineer run printing the pipeline-only `cut_off` kind
+        # (exit 10) instead of the infra stop (exit 3) it was before the kind existed.
+        detail = "output limit: 32000 reasoning + 2 output tokens in one step"
+        args = type("A", (), {"key": "OMI-2"})()
+        with mock.patch.object(task_commands, "agents_collect",
+                               return_value=Outcome("cut_off", detail)), \
+                mock.patch.object(task_commands, "BoardClient"), \
+                mock.patch.object(task_commands.settings_file, "load", return_value=object()), \
+                mock.patch.object(task_commands.wiring, "agents_ports", return_value=object()):
+            data, text, code = task_commands._cmd_collect(args, self.tmp)
+        self.assertEqual((code, text), (3, f"OMI-2 infra: {detail}"))
+        self.assertEqual(json.loads(json.dumps(data)), {"key": "OMI-2", "kind": "infra", "detail": detail})
 
     def test_usage_errors_exit_1(self):
         root = make_root(self.tmp / "ws")

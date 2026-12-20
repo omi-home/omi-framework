@@ -4,9 +4,12 @@ from ...shared.domain.squad import Squad
 from ..ports import Ports
 
 
-def next_tasks(p: Ports, sq: Squad) -> list[dict]:
+def next_tasks(p: Ports, sq: Squad, plan_rel: str | None = None) -> list[dict]:
     items = p.board.call("list")
-    status = {i["key"]: i["status"] for i in items}
+    status = {i["key"]: i["status"] for i in items}   # full list: a dep may live outside the plan
+    if plan_rel is not None:   # `list` returns links, so no second board call is needed
+        link = {"kind": "plan", "target": plan_rel}
+        items = [i for i in items if link in i.get("links", [])]
     held = {(lock["repo"] or "", lock["path"]): lock["key"] for lock in p.board.call("locks")}
     found = []
     for item in items:

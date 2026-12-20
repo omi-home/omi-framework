@@ -33,6 +33,21 @@ class Commands(unittest.TestCase):
 
 
 class Line(unittest.TestCase):
+    def test_path_and_importer_finding_lines(self):
+        self.assertEqual(line({"task": 1, "kind": "path", "path": "nope.py"}),
+                         "Task 1: nope.py is not a file in the repo and no earlier task creates it")
+        self.assertEqual(line({"task": 1, "kind": "path", "path": "pkg.mod",
+                               "reason": "is a dotted symbol, not a file path"}),
+                         "Task 1: pkg.mod is a dotted symbol, not a file path")
+        self.assertEqual(line({"task": 2, "kind": "importer", "path": "pkg/use_x.py",
+                               "module": "pkg/board.py", "deleted": True}),
+                         "Task 2: pkg/use_x.py imports pkg/board.py, which this task deletes:"
+                         " add it to Files or mark it Unaffected")
+        self.assertEqual(line({"task": 2, "kind": "importer", "path": "pkg/use_x.py",
+                               "module": "pkg/board.py", "name": "thing"}),
+                         "Task 2: pkg/use_x.py imports thing from pkg/board.py:"
+                         " add it to Files or mark it Unaffected")
+
     def test_each_finding_kind_has_its_line(self):
         self.assertEqual(line({"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS}),
                          f"Task 1: omi-board/tests/test_c.py uses {ITEMS}: add it to Files or mark it Unaffected")

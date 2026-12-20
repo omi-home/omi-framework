@@ -15,16 +15,20 @@ def status(p: Ports, sq: Squad) -> dict:
     agent = p.board.call("agent-run", "list")
     per_item = {}
     for r in agent["runs"]:
-        sums = per_item.setdefault(r["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})
+        sums = per_item.setdefault(r["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0,
+                                              "skills": {}, "unpriced": 0})
         sums["cost_usd"] = round(sums["cost_usd"] + (r["cost_usd"] or 0), 6)
         sums["input_tokens"] += r["input_tokens"] or 0
         sums["output_tokens"] += r["output_tokens"] or 0
+        if r["cost_usd"] is None and r.get("outcome") != "running":
+            sums["unpriced"] += 1
         for name, count in (r.get("skills") or {}).items():
             sums["skills"][name] = sums["skills"].get(name, 0) + count
     states = {i["key"]: p.state.load(i["key"]) for i in tasks}
     items = [{"key": i["key"], "status": i["status"], "stage": i["stage"], "assignee": i["assignee"],
               "attempts": states[i["key"]]["attempts"], "last_stop": states[i["key"]].get("last_stop"),
-              **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {}})}
+              **per_item.get(i["key"], {"cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "skills": {},
+                                         "unpriced": 0})}
              for i in tasks]
     try:
         p.containers.ensure_daemon()
@@ -33,4 +37,7 @@ def status(p: Ports, sq: Squad) -> dict:
         resources = None
     kept = [{"key": i["key"], "reason": f"blocked: branch task/{i['key']} and its session kept"}
             for i in tasks if i["status"] == "blocked" and _branch_on_hub(p, sq, i["repo"] or "", i["key"])]
-    return {"items": items, "totals": agent["totals"], "docker": resources, "kept": kept}
+    totals = {**agent["totals"], "unpriced": agent["totals"].get("unpriced",
+                     sum(1 for r in agent["runs"]
+                         if r["cost_usd"] is None and r.get("outcome") != "running"))}
+    return {"items": items, "totals": totals, "docker": resources, "kept": kept}

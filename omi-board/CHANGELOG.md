@@ -1,3 +1,44 @@
+## 0.13.0 (2026-12-20)
+
+### Features
+
+- files-check names callers of a changed function
+- test and doc files outside Files are added to the task
+- import-plan marks new tasks of a started plan ready
+- files-check --fix adds flagged tests to Files
+
+### Fixes
+
+- call _leaf directly instead of a forwarding wrapper (F-128)
+- lock before fix round, gate/fix held-path tests, restore stage assert (fix-2)
+- lock before gate loop, clean import ready key (review-plan fixes)
+- review-plan fixes for throughput
+- deleted/remove-it match only the whole note
+- an existing Modify file is never a dotted symbol
+- check every Modify path exists; precise delete/move notes; split domain files
+- add_tests returns inserted pairs (F-141)
+- recheck a task's Files on develop before its engineer starts
+- plugin prefix is the first segment; dedupe files add; seed old boards with SQL
+- drop redundant stage lookup on import-plan ready marking
+- browser gate image on reuse, collected-token rules, PlansRepo.closed_tasks
+- bare approve warnings, port files_check repo, has_items use case
+
+### Other
+
+- account and profile writes skip the model catalog and quota readers
+- load quota modules only in the commands that use them
+- leftovers of OMI-380
+- files-check --task filter and board client argv
+- fixture plans name Modify files that exist
+- register the new files command in the pinned command list
+- SQL and profile check rules into their features
+- browser smoke test of the board page
+
+### Not verified
+
+- OMI-367.1: Close the gaps that let this release cycle's bugs reach review: (Accepted by the user 2026-12-20: 367.1 is a plan constraint heading whose plan is not in the QC container (backlog OMI-387); 367.3 needs Docker in the QC container, and a fake-port pipeline run showed the uncollected stop reaching main. Every hardening-1 task passed gate and review.)
+- OMI-367.3: A gate stop that needs main (workspace config) reaches main as a stop line, never as an engineer fix round. The scope stop (`OMI-n scope: ...`) is the pattern. (Accepted by the user 2026-12-20: 367.1 is a plan constraint heading whose plan is not in the QC container (backlog OMI-387); 367.3 needs Docker in the QC container, and a fake-port pipeline run showed the uncollected stop reaching main. Every hardening-1 task passed gate and review.)
+
 ## 0.12.0 (2026-12-16)
 
 ### Features

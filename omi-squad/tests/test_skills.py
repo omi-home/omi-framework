@@ -57,6 +57,41 @@ class Skill(unittest.TestCase):
         self.assertIn("timeout", engineer)
         self.assertIn("background", engineer)
 
+    def test_skill_documents_run_wave_plan(self):
+        # Catches: main starting a plan with hand-listed keys (picking up another plan's ready
+        # task) instead of `run --wave --plan docs/plans/<plan>.md`.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("run --wave --plan docs/plans/<plan>.md", body)
+
+    def test_skill_documents_nit_only_review_merges(self):
+        # Catches: main not told that only bug/risk/q stop at findings, and nit-only reviews merge
+        # with their lines recorded as board findings F-n.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "OMI-n findings" in line)
+        self.assertIn("bug", row)
+        self.assertIn("risk", row)
+        self.assertIn("nit-only", row)
+        self.assertIn("board findings", row)
+        self.assertIn("F-n", row)
+
+    def test_skill_documents_outside_files_merged(self):
+        # Catches: main not told a merged detail naming outside-Files findings needs a task per finding.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "OMI-n merged" in line)
+        self.assertIn("outside-Files findings", row)
+        self.assertIn("plan a task for each", row)
+        self.assertIn("Files must list the path", row)
+        self.assertIn("finding plan F-n --item OMI-m", row)
+
+    def test_skill_documents_init_after_import_plan_on_a_started_plan(self):
+        # Catches: main not told that new tasks of a started plan are not ready until `init` checks them.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertRegex(body, r"import-plan[^\n]*\n?[^\n]*init")
+        row = next(line for line in body.splitlines() if "OMI-n refused" in line)
+        self.assertIn("doc approve", row)
+        self.assertIn("import-plan", row)
+        self.assertIn("run OMI-n", row)
+
     def test_skill_documents_scope(self):
         # Catches: main not told a change outside Files stops for a decision (extend Files, or undo), or the
         # reviewer never naming the file its suggested fix needs outside Files.
@@ -68,6 +103,7 @@ class Skill(unittest.TestCase):
         self.assertIn("--repo <repo>", row)
         self.assertIn("gate OMI-n", row)
         self.assertIn("undo", row)
+        self.assertIn("a gate failure goes back to the engineer by itself", row)
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("outside Files:", reviewer)
 

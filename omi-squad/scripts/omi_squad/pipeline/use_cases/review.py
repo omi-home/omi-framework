@@ -1,5 +1,5 @@
 """The task review: a reviewer of the task's risk on the gated diff, resumed on a re-review."""
-from ..domain.findings import has_findings
+from ..domain.findings import FINDING, new_findings
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.squad import Squad
@@ -17,6 +17,14 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         return None
     p.board.move_stage(key, "review")
     state = p.state.load(key)
+    # An unchanged patch keeps its last passed review verdict (e.g. after a rebase); no patch id never skips.
+    if state.get("reviewed_patch_id") is not None and state.get("reviewed_patch_id") == state.get("gated_patch_id"):
+        # Move reviewed_sha to the rebased gated head, so a later re-review diffs from it,
+        # not from the pre-rebase commit (which pulls in unrelated develop commits).
+        state["reviewed_sha"] = state.get("gated_sha")
+        p.state.save(key, state)
+        p.runs.append(key, "summary.md", "\nreview: skipped, patch unchanged since the last passed review\n")
+        return None
     # Nothing committed since the last review (`gate` on an item stopped at findings): review the whole diff again.
     again = bool(state["reviewer_session"] and state["reviewed_sha"] and state["reviewed_sha"] != state["gated_sha"])
     if p.runs.exists(key, "review.md"):
@@ -49,6 +57,13 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         state["reviewed_sha"] = state["gated_sha"]
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
         state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
+    # A passed review stamps the gated patch; any stop unstamps it so the next review runs fresh.
+    # Fresh findings only partly recorded (state['nits_pending']) must retry next review, not be skipped.
+    if stop is None and not state.get("nits_pending"):
+        state["reviewed_patch_id"] = state.get("gated_patch_id")
+    else:
+        state["reviewed_patch_id"] = None
+    state.pop("nits_pending", None)
     p.state.save(key, state)
     return stop
 
@@ -71,6 +86,50 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     written = p.runs.read(key, "review.md")
     if written is None:
         return Stop(key, "blocked", "reviewer wrote no review.md")
-    if has_findings(written, p.runs.read(key, "review-previous.md") or ""):
+    previous = p.runs.read(key, "review-previous.md") or ""
+    findings = new_findings(written, previous)
+    # A finding whose line says `outside Files:` is work beyond this task's Files: record it like a
+    # nit (verbatim, dedup) and never stop (OMI-283). Any other non-nit stops at findings.
+    # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
+    if any(severity == "nit" or "outside Files:" in line
+           for severity, line in findings
+           if (m := FINDING.match(line)) and not m.group(1)):
         return Stop(key, "findings", f"runs/{key}/review.md")
+    if any(severity != "nit" and "outside Files:" not in line for severity, line in findings):
+        return Stop(key, "findings", f"runs/{key}/review.md")
+    if findings:
+        state = p.state.load(key)
+        recorded = [*state.get("nits_recorded", [])]
+        # Lines with empty text (stripped to `a.go:L1: nit:`) match FINDING only with a trailing space,
+        # and the board silently skips them: never record them, or the returned keys would be matched
+        # to the wrong lines and the dropped line would pend on every review. `match(line + " ")` also
+        # matches a real line; the text after it is what separates the two. Only recording is filtered:
+        # an empty-text bug/risk/q already stopped above, so none reaches here.
+        fresh_pairs = [(sev, line) for sev, line in findings
+                       if line not in recorded
+                       and (m := FINDING.match(line + " ")) and (line + " ")[m.end():].strip()]
+        if fresh_pairs:
+            fresh = [line for _, line in fresh_pairs]
+            p.runs.write(key, "nits.md", "\n".join(fresh) + "\n")
+            added = p.board.finding("add", "--item", key, "--from", p.runs.path(key, "nits.md")) or {}
+            keys = added.get("keys") or []
+            done = fresh_pairs[:len(keys)]
+            if done:
+                recorded.extend(line for _, line in done)
+                state["nits_recorded"] = recorded
+                outside_done = [k for (sev, _), k in zip(done, keys) if sev != "nit"]
+                if outside_done:
+                    state["outside_recorded"] = [*state.get("outside_recorded", []), *outside_done]
+                p.state.save(key, state)
+                n_out = sum(1 for sev, _ in done if sev != "nit")
+                if n_out:
+                    p.runs.append(key, "summary.md",
+                                  f"\nreview: {len(done)} finding(s) recorded on the board ({n_out} outside Files)\n")
+                else:
+                    p.runs.append(key, "summary.md", f"\nreview: {len(done)} nit(s) recorded as findings\n")
+            if len(keys) < len(fresh):
+                # Not every fresh finding was recorded: next review retries them (review() must not stamp).
+                state = p.state.load(key)
+                state["nits_pending"] = True
+                p.state.save(key, state)
     return None

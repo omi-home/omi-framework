@@ -14,9 +14,29 @@ class OpenCode(unittest.TestCase):
     def test_parse_fixture(self):
         r = opencode.parse_result(FIXTURE.read_text(encoding="utf-8"))
         self.assertEqual((r["session_id"], r["ok"], r["input_tokens"], r["output_tokens"], r["cache_read_tokens"],
-                          r["turns"]), ("ses_abc", True, 2700, 73, 1200, 2))
+                          r["turns"]), ("ses_abc", True, 2700, 93, 1200, 2))
         self.assertIsNone(r["cost_usd"])
         self.assertEqual(r["skills"], {"lean": 1})
+
+    def test_ok_fixture_counts_reasoning(self):
+        # Catches: reasoning tokens dropped from output_tokens (73 output + 20 reasoning = 93); a zero
+        # reported cost reported as unpriced instead of null cost with the tokens still counted.
+        r = opencode.parse_result(FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(r["output_tokens"], 93)
+        self.assertIsNone(r["cost_usd"])
+
+    def test_cost_summed_over_steps(self):
+        # Catches: a run priced per step ($0.25 + $0.5) recording no cost or only the last step's.
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        priced = []
+        costs = iter([0.25, 0.5])
+        for line in lines:
+            event = json.loads(line)
+            if event.get("type") == "step_finish":
+                event["part"]["cost"] = next(costs)
+            priced.append(json.dumps(event))
+        r = opencode.parse_result("\n".join(priced))
+        self.assertEqual(r["cost_usd"], 0.75)
 
     def test_parse_no_json(self):
         r = opencode.parse_result("boom\n")
@@ -26,6 +46,21 @@ class OpenCode(unittest.TestCase):
     def test_parse_error_finish(self):
         r = opencode.parse_result('{"type": "step_finish", "sessionID": "s", "part": {"reason": "error"}}\n')
         self.assertFalse(r["ok"])
+
+    def test_length_finish_names_the_output_limit(self):
+        # Catches: a step cut off by the output limit reported only as an unhelpful did-not-finish with the
+        # raw JSON tail, instead of naming the limit and the tokens spent in that one step (OMI-304).
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        last = json.loads(lines[-1])
+        last["part"]["reason"] = "length"
+        last["part"]["tokens"] = {"input": 1500, "output": 2, "reasoning": 32000,
+                                  "cache": {"read": 900, "write": 0}}
+        lines[-1] = json.dumps(last)
+        r = opencode.parse_result("\n".join(lines))
+        self.assertFalse(r["ok"])
+        self.assertTrue(r.get("cut_off"))
+        self.assertEqual(r["error"],
+                         "output limit: 32000 reasoning + 2 output tokens in one step")
 
     def test_parse_not_finished(self):
         lines = FIXTURE.read_text(encoding="utf-8").splitlines()

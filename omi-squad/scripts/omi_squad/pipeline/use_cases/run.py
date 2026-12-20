@@ -32,16 +32,16 @@ def _safe(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
     retries_before = len(p.state.load(key).get("retries") or [])
     try:
         stop = run_task_use.run_task(p, sq, key, **opts)
-    except InfraError as exc:
-        stop = Stop(key, "infra", str(exc))
-        if p.runs.names(key, "run-*.json"):   # started work waits for main, like an infra Stop
-            try:
-                return run_task_use._stop(p, sq, key, stop)
-            except InfraError:   # the board itself is down or busy: report the stop, unparked
-                return stop
-        return _free_unstarted(p, sq, key, stop)
     except SquadError as exc:
         return _free_unstarted(p, sq, key, Stop(key, "refused", str(exc)))
+    except Exception as exc:   # InfraError or a dead worker: a stop, never a missing key in `stops`
+        stop = Stop(key, "infra", str(exc) if isinstance(exc, InfraError) else f"{type(exc).__name__}: {exc}")
+        try:
+            if p.runs.names(key, "run-*.json"):   # started work waits for main, like an infra Stop
+                return run_task_use._stop(p, sq, key, stop)
+            return _free_unstarted(p, sq, key, stop)
+        except Exception:   # the board/state itself is down: report the stop, unfreed and unparked
+            return stop
     finally:
         retries = p.state.load(key).get("retries") or []
         if len(retries) > retries_before:
@@ -67,7 +67,7 @@ def run(p: Ports, sq: Squad, keys: list[str], on_stop=None, **opts) -> list[Stop
             on_stop(stop)
 
     p.parallel.each(lambda key: _safe(p, sq, key, opts), keys, done)
-    return finish(p, sq, [stops[k] for k in keys])
+    return finish(p, sq, [stops.get(k) or Stop(k, "infra", "worker thread died") for k in keys])
 
 
 def run_plan_review(p: Ports, sq: Squad, plan_rel: str) -> list[Stop]:

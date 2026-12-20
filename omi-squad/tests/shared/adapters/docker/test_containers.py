@@ -232,6 +232,44 @@ class Containers(unittest.TestCase):
         self.assertNotEqual(expected, self.image)
         self.assertEqual(argv[-3:], [expected, "sleep", "infinity"])
 
+    def test_ensure_recreates_gate_container_for_browser_layer(self):
+        # Catches: a gate container created from the base image reused for a later web gate, so the
+        # browser smoke test dies with "playwright cannot be imported" and the engineer cannot fix it.
+        name = f"omi-104-ws-gate-{self.sq.label[:6]}"
+        expected = images_mod.image_name(self.sq, *images_mod.versions(self.sq), "claudecode", ("browser",))
+        fake = FakeDocker({("docker", "ps", "-a"): (0, f"{name}\n"), ("docker", "ps"): (0, f"{name}\n"),
+                           ("docker", "inspect"): (0, f"{self.image}\n"),
+                           ("docker", "image", "inspect"): (0, "")})
+        with mock.patch.object(docker_cli, "run", fake):
+            self.assertEqual(self.containers().ensure("OMI-104", "gate", home=None, work=False,
+                                                      extra=("browser",)), name)
+        self.assertIn(["docker", "rm", "-f", name], fake.calls)
+        argv = fake.named("run")[0]
+        self.assertEqual(argv[-3:], [expected, "sleep", "infinity"])
+
+    def test_ensure_recreates_when_inspect_prints_nothing(self):
+        # Catches: an empty inspect (container gone between ps -a and inspect) raising IndexError
+        # instead of recreating the container.
+        name = f"omi-104-ws-gate-{self.sq.label[:6]}"
+        expected = images_mod.image_name(self.sq, *images_mod.versions(self.sq), "claudecode", ("browser",))
+        fake = FakeDocker({("docker", "ps", "-a"): (0, f"{name}\n"), ("docker", "ps"): (0, f"{name}\n"),
+                           ("docker", "inspect"): (0, ""),
+                           ("docker", "image", "inspect"): (0, "")})
+        with mock.patch.object(docker_cli, "run", fake):
+            self.assertEqual(self.containers().ensure("OMI-104", "gate", home=None, work=False,
+                                                      extra=("browser",)), name)
+        self.assertIn(["docker", "rm", "-f", name], fake.calls)
+        argv = fake.named("run")[0]
+        self.assertEqual(argv[-3:], [expected, "sleep", "infinity"])
+
+    def test_ensure_reuses_gate_container_without_extra(self):
+        # Without `extra` the reuse is unchanged: a base-image gate container is running and stays.
+        name = f"omi-104-ws-gate-{self.sq.label[:6]}"
+        fake = FakeDocker({("docker", "ps", "-a"): (0, f"{name}\n"), ("docker", "ps"): (0, f"{name}\n")})
+        with mock.patch.object(docker_cli, "run", fake):
+            self.assertEqual(self.containers().ensure("OMI-104", "gate", home=None, work=False), name)
+        self.assertEqual((fake.named("run"), fake.named("rm")), ([], []))
+
     def test_ensure_daemon_raises_when_down(self):
         # Catches: plan init starting against a stopped Docker daemon instead of refusing.
         from omi_squad.shared.domain.errors import InfraError

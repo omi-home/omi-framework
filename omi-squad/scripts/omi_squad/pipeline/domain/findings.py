@@ -1,25 +1,36 @@
 """Review findings: the finding-line format reviewers write, and the names of the run files around them (pure)."""
 import re
 
-FINDING = re.compile(r"^[-*]?\s*`?(\S+):L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(?:bug|risk|nit|q): ", re.M)
+# The file group is omi-board's quick format (`[^\s:`]+`, optional): every line counted here is one the
+# board's quick parser matches; a file-less `L1:` line counts too, but `finding add --from` refuses it
+# without `--file`, so a file-less nit stops at `findings` instead of being recorded (see review.py).
+FINDING = re.compile(r"^[-*]?\s*`?(?:([^\s:`]+):)?L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(bug|risk|nit|q): ", re.M)
 # A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
 HEADING = re.compile(r"^\s*#+\s")
 PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.I)
 KEEP = ("report.md", "review.md", "summary.md", "state.json", "acceptance.md", "criteria.md")
 
 
-def has_findings(text: str, previous: str = "") -> bool:
-    """A finding line, except one inside the "Previous findings" section (its heading to the next `#` heading)
-    whose file and start line match a finding of the previous review."""
-    old = {m.groups() for m in FINDING.finditer(previous)}
+def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:
+    """Each finding line `has_findings` counts: `(severity, line stripped)`, in order. A line inside the
+    "Previous findings" section (its heading to the next `#` heading) whose file and start line match a
+    finding of the previous review does not count."""
+    old = {(m.group(1), m.group(2)) for m in FINDING.finditer(previous)}
+    found_lines = []
     inside = False
     for line in text.splitlines():
         if HEADING.match(line) or PREVIOUS.match(line):
             inside = bool(PREVIOUS.match(line))
         found = FINDING.match(line)
-        if found and not (inside and found.groups() in old):
-            return True
-    return False
+        if found and not (inside and found.groups()[:2] in old):
+            found_lines.append((found.group(3), line.strip()))
+    return found_lines
+
+
+def has_findings(text: str, previous: str = "") -> bool:
+    """A finding line, except one inside the "Previous findings" section (its heading to the next `#` heading)
+    whose file and start line match a finding of the previous review."""
+    return bool(new_findings(text, previous))
 
 
 def _numbered(existing, prefix: str) -> str:

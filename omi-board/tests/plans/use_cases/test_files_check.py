@@ -160,5 +160,157 @@ class Check(unittest.TestCase):
         self.assertEqual([f["step"] for f in serial], ["4"])
 
 
+class ImporterAndPath(unittest.TestCase):
+    def _repo_with(self, tmp, extra):
+        repo = _repo(tmp)
+        for rel, text in extra.items():
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        return repo
+
+    def test_importer_of_a_deleted_module_is_listed(self):
+        plan = parse_plan(PLAN.replace(
+            "- Modify:", "- Modify: `omi-board/scripts/omi_board/items.py` (delete it)\n- Modify:"))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"omi-board/scripts/omi_board/use_x.py": "from omi_board.items import x\n",
+                                          "omi-board/tests/test_i.py": "from omi_board.items import x\n"})
+            found = _check(plan, repo)
+        imp = [f for f in found if f.get("kind") == "importer"]
+        self.assertEqual([(f["task"], f["path"], f["module"]) for f in imp],
+                         [(1, "omi-board/scripts/omi_board/use_x.py", ITEMS)])
+        self.assertEqual(line(imp[0]),
+                         f"Task 1: {imp[0]['path']} imports {ITEMS}, which this task deletes:"
+                         " add it to Files or mark it Unaffected")
+
+    def test_name_moved_out_of_a_modified_module_importer_is_listed(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Modify: `omi-board/scripts/omi_board/items.py` (move `thing` out of it)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"omi-board/scripts/omi_board/use_x.py": "from omi_board.items import thing\n"})
+            found = _check(plan, repo)
+        imp = [f for f in found if f.get("kind") == "importer"]
+        self.assertEqual([(f["task"], f["path"], f.get("name")) for f in imp],
+                         [(1, "omi-board/scripts/omi_board/use_x.py", "thing")])
+
+    def test_missing_modify_path_is_an_error(self):
+        plan = parse_plan(PLAN.replace(ITEMS, "omi-board/scripts/omi_board/nope.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        path = [f for f in found if f.get("kind") == "path"]
+        self.assertEqual([(f["task"], f["path"]) for f in path],
+                         [(1, "omi-board/scripts/omi_board/nope.py")])
+        self.assertEqual(line(path[0]),
+                         "Task 1: omi-board/scripts/omi_board/nope.py is not a file in the repo"
+                         " and no earlier task creates it")
+
+    def test_existing_go_mod_modify_path_is_no_error(self):
+        # A repo-root file with an unlisted extension exists, so it is a file path, not a dotted symbol.
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `go.mod`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"go.mod": "module x\n"})
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "path"], [])
+
+    def test_missing_bare_modify_path_is_an_error(self):
+        # A bare name (`extra.go`, `ports.py`) must exist too: it is the Task 7/13 fake-Modify shape.
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `ports.py`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        path = [f for f in found if f.get("kind") == "path"]
+        self.assertEqual([(f["task"], f["path"]) for f in path], [(1, "ports.py")])
+
+    def test_remove_the_helper_is_not_a_delete_of_the_module(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          f"- Modify: `{ITEMS}` (remove the unused helper)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"omi-board/scripts/omi_board/use_x.py": "from omi_board.items import x\n"})
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "importer"], [])
+
+    def test_name_after_the_move_word_only_is_a_moved_importer(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          f"- Modify: `{ITEMS}` (move `thing` to `new.py`; `helper` stays)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {"omi-board/scripts/omi_board/use_x.py": "from omi_board.items import helper\n"})
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "importer"], [])
+
+    def test_modify_path_created_by_an_earlier_task_is_known(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Create: `omi-board/scripts/omi_board/newmod.py`\n\n"
+                          "### Task 2: B\n\n**Files:**\n"
+                          "- Modify: `omi-board/scripts/omi_board/newmod.py`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        self.assertEqual([f for f in found if f.get("kind") == "path"], [])
+
+    def test_dotted_symbol_modify_line_is_an_error(self):
+        plan = parse_plan(PLAN.replace(ITEMS, "omi_board.items"))
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        path = [f for f in found if f.get("kind") == "path"]
+        self.assertEqual([(f["task"], f["path"]) for f in path], [(1, "omi_board.items")])
+
+
+class CallerOfChangedFunction(unittest.TestCase):
+    A = "pkg/a.py"
+
+    def _repo_with(self, tmp, extra):
+        repo = _repo(tmp)
+        for rel, text in extra.items():
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        return repo
+
+    def _plan(self, files):
+        return parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n" + files)
+
+    def test_caller_of_a_changed_function_is_named(self):
+        plan = self._plan(f"- Modify: `{self.A}` (change what `f(...)` returns)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {
+                self.A: "def f():\n    return 1\n",
+                "pkg/b.py": "from pkg.a import f\nf()\n",
+                "pkg/tests/test_u.py": "from pkg.a import f\nf()\n",
+            })
+            found = _check(plan, repo)
+        callers = [f for f in found if f.get("kind") == "caller"]
+        self.assertEqual([(f["task"], f["path"], f.get("name"), f.get("module")) for f in callers],
+                         [(1, "pkg/b.py", "f", self.A)])
+        self.assertEqual(callers[0]["line"],
+                         f"Task 1: pkg/b.py calls f from {self.A}: add it to Files or mark it Unaffected")
+
+    def test_caller_in_files_or_unaffected_gives_none(self):
+        repo_extra = {self.A: "def f():\n    return 1\n",
+                      "pkg/b.py": "from pkg.a import f\nf()\n"}
+        for files in (f"- Modify: `{self.A}` (change `f`)\n- Modify: `pkg/b.py`\n",
+                      f"- Modify: `{self.A}` (change `f`)\n- Unaffected: `pkg/b.py` (only reads it)\n"):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as tmp:
+                found = _check(self._plan(files), self._repo_with(tmp, repo_extra))
+            self.assertEqual([f for f in found if f.get("kind") == "caller"], [])
+
+    def test_backticked_word_not_defined_in_the_file_gives_none(self):
+        plan = self._plan(f"- Modify: `{self.A}` (change `nope`)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {
+                self.A: "def f():\n    return 1\n",
+                "pkg/b.py": "from pkg.a import nope\nnope()\n",
+            })
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "caller"], [])
+
+    def test_js_modify_is_skipped(self):
+        plan = self._plan("- Modify: `pkg/a.js` (change `f`)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {
+                "pkg/a.js": "export function f() {}\n",
+                "pkg/b.js": "import { f } from './a.js'\nf()\n",
+            })
+            found = _check(plan, repo)
+        self.assertEqual([f for f in found if f.get("kind") == "caller"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

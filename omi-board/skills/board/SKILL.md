@@ -23,13 +23,13 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
 - **After the user approves a plan:** `<omi-board> import-plan docs/plans/<plan>.md --repo <repo>`.
   It creates one `feature` item (titled by the plan's `# ` heading) and one `task` per `### Task <n>:` with its files,
   risk, dependencies (declared, plus earlier tasks sharing a file), plan/spec/design links and a
-  `ui` label for tasks with a `Design:` line. Run it again after editing the plan: it updates what
-  the plan owns and never touches status, stage, assignee or milestone. `missing` in the output
+  `ui` label for tasks with a `Design:` line; new tasks of a plan the squad already started come in ready and can run at once — run `files-check` on the plan before `doc approve`. Run it again after editing the plan: it updates what
+  the plan owns and never touches status, stage, assignee or milestone of an existing task. `missing` in the output
   lists tasks the board has but the plan no longer does: tell the user. Never renumber tasks in
   an imported plan (the import refuses it): items are matched by task number. Optional plan header
   lines: `**Type:** nfr` or `change` (the plan's item kind), `**Epic:** OMI-3` (its epic) and
   `**Milestone:** v0.2.0` (on the plan's item and every task; create it first with `milestone add`).
-  Fix every `warning:` line import-plan prints (add the test to Files, or `- Unaffected: \`path\` (reason)`), then run it again.
+  Fix every `warning:` line import-plan prints; `files-check <plan> --repo <repo> --fix` (or `--tasks 10-11`) adds each flagged test to its task's Files (`added: Task n: <path>` lines), then run import-plan again.
 - **After the user approves a spec, plan or design:** `<omi-board> doc approve docs/plans/<plan>.md --repo <repo>` (a spec or
   design: `<omi-board> doc approve <path>`, e.g. `docs/specs/<spec>.md`, or the design folder
   `docs/design/<feature>`). A plan refuses on a missing test: a test that uses a module a task modifies

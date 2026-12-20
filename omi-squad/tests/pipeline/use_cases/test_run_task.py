@@ -1,4 +1,5 @@
 """run_task: the one free nudge for a missing report; its run-folder files (and review's) through `p.runs`."""
+import dataclasses
 import unittest
 from types import SimpleNamespace
 
@@ -69,6 +70,97 @@ class ReportNudge(PipelineBase):
         self.assertEqual(len(self.fake.harness_argvs()), 3)
         self.assertIn("report nudge", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
+    CUT_OFF = "output limit: 32000 reasoning + 2 output tokens in one step"
+
+    def _cut_off_ports(self, outcomes):
+        """A PipelineBase run_task whose agents play back `outcomes`: first the dispatcher, then resumes."""
+
+        class Agents:
+            def __init__(self, real):
+                self.real = real
+                self.outcomes, self.dispatched, self.resumed = list(outcomes), 0, []
+
+            def __getattr__(self, name):
+                return getattr(self.real, name)
+
+            def dispatch(self, key, profile, model, effort):
+                self.dispatched += 1
+                return self.outcomes.pop(0)
+
+            def resume(self, key, message_file):
+                self.resumed.append(message_file)
+                return self.outcomes.pop(0)
+
+        ports = self.ports()
+        agents = Agents(ports.agents)
+        return dataclasses.replace(ports, agents=agents), agents
+
+    def test_cut_off_run_is_resumed_once(self):
+        from helpers import git
+        # Catches: an OpenCode step cut off by the output limit stopping at infra instead of one free resume
+        # in the same session with the smaller-steps prompt (OMI-304: one resume was enough).
+        ports, agents = self._cut_off_ports([Outcome("cut_off", self.CUT_OFF), Outcome("ok", "")])
+        seen = []
+
+        def resume(key, message_file):
+            seen.append((message_file, (self.fake.runs("OMI-2") / "cutoff-resume.md").read_text(encoding="utf-8")))
+            cwd = self.fake.host
+            (cwd / "a.go").write_text("package a // mine\n", encoding="utf-8")
+            git(cwd, "add", "-A")
+            git(cwd, "commit", "-q", "-m", "feat: OMI-2")
+            git(cwd, "push", "-q", "--force-with-lease", f"file://{self.fake.hub()}",
+                "HEAD:refs/heads/task/OMI-2")
+            (self.fake.runs("OMI-2") / "report.md").parent.mkdir(parents=True, exist_ok=True)
+            (self.fake.runs("OMI-2") / "report.md").write_text(
+                "Status: DONE\nRulings: none\n", encoding="utf-8")
+            return Outcome("ok", "")
+
+        agents.resume = resume
+        stop = run_task(ports, self.sq, "OMI-2")
+        self.assertEqual([m for m, _ in seen], ["/runs/OMI-2/cutoff-resume.md"])
+        self.assertIn("smaller steps", seen[0][1])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # the resume is not an attempt
+        self.assertTrue(stop is not None and stop.kind == "merged", stop)
+
+    def test_counted_round_cut_off_then_quota_gives_attempt_back(self):
+        # Catches: a counted gate-fail round cut off by the output limit whose free resume then hits a
+        # usage limit keeping the attempt: the round ends as quota with attempts spent, so the next run
+        # hits max_attempts instead of resuming (an infra/quota failure is never an attempt).
+        from omi_squad.pipeline.use_cases.fix_round import fix_round
+        from omi_squad.pipeline.use_cases.run_task import _nudge_no_report
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("the gate failed\n", encoding="utf-8")
+        state = RunState(self.sq).load("OMI-2")
+        state["attempts"] = self.sq.max_attempts - 1   # the counted round spends the last attempt
+        RunState(self.sq).save("OMI-2", state)
+        ports, agents = self._cut_off_ports(
+            [Outcome("cut_off", self.CUT_OFF), Outcome("quota", "every subscription resting")])
+        # The first resume (the counted round itself) is cut_off; the free cut-off resume hits quota.
+        seen = []
+
+        def resume(key, message_file):
+            seen.append(message_file)
+            return agents.outcomes.pop(0)
+
+        agents.resume = resume
+        stop = _nudge_no_report(ports, self.sq, "OMI-2",
+                                fix_round(ports, self.sq, "OMI-2", "/runs/OMI-2/fix-1.md"),
+                                counted=True)
+        self.assertEqual((stop.key, stop.kind, stop.detail),
+                         ("OMI-2", "quota", "every subscription resting"))
+        self.assertEqual(seen, ["/runs/OMI-2/fix-1.md", "/runs/OMI-2/cutoff-resume.md"])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts - 1)
+
+    def test_second_cut_off_stops_as_infra(self):
+        # Catches: a second output-limit cut-off resuming again instead of stopping as infra with the named
+        # error, or a first cut-off counted as an attempt.
+        ports, agents = self._cut_off_ports(
+            [Outcome("cut_off", self.CUT_OFF), Outcome("cut_off", self.CUT_OFF)])
+        stop = run_task(ports, self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-2", "infra", self.CUT_OFF))
+        self.assertEqual(agents.resumed, ["/runs/OMI-2/cutoff-resume.md"])   # exactly one resume
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
+
 
 ITEM = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high", "stage": "gate",
         "files": [], "parent": None}
@@ -137,6 +229,382 @@ class ReviewAgents:
         if self.review is not None:
             self.runs.write(key, "review.md", self.review)
         return Outcome("ok", "")
+
+
+class GateStart(PipelineBase):
+    """`start="gate"` enters the gate loop without a dispatch: a gate failure goes to the engineer."""
+
+    def test_start_gate_failure_goes_to_the_engineer(self):
+        # Catches: a manual gate failure stopping for main (or re-dispatching) instead of a counted
+        # fix round with the gate log, after which the gate passes and the task merges.
+        from omi_squad.agents.use_cases.dispatch import dispatch
+        from omi_squad.entry import wiring
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"})
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None)
+        self.fake.verify_plan.write_text("1")   # the manual gate fails once
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // fixed\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="gate")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # the gate-fail round counts
+        argv = self.fake.harness_argvs()
+        self.assertEqual(len(argv), 2)   # dispatch + the fix resume: no second dispatch
+        self.assertIn("--resume", argv[1])
+        self.assertTrue(any("gate-fail-1.md" in a for a in argv[1]), argv[1])
+
+
+class OutsideTestOrDocAdds(PipelineBase):
+    """A test/doc file outside Files of a listed plugin is added to the task and the gate goes on;
+    code outside Files still stops at scope (OMI-313)."""
+
+    def _list_plugin_file(self):
+        # OMI-2's Files (a.go, shared.go) gain one omi-board code file, so omi-board is a listed plugin.
+        self.board.call("edit", "OMI-2", "--file", "create:a.go", "--file", "modify:shared.go",
+                        "--file", "modify:omi-board/scripts/x.py")
+
+    def test_outside_test_file_is_added_and_the_gate_goes_on(self):
+        # Catches: a test file outside Files stopping the task for main instead of being added.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
+        self.assertIn("omi-board/tests/test_x.py",
+                      [f["path"] for f in self.board.show("OMI-2")["files"]])
+        events = self.board.call("history", "OMI-2")
+        self.assertTrue(any("outside Files, auto-added: test or doc" in (e.get("new") or "") for e in events),
+                        events)
+
+    def test_auto_added_file_is_locked(self):
+        # Catches: a test file auto-added to the task staying unlocked, so a second task editing the same test
+        # runs in parallel on one file.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
+        # the lock was taken after the auto-add, so the merge's cleanup released it
+        events = self.board.call("history", "OMI-2")
+        self.assertTrue(any(e.get("field") == "lock" and "omi-board/tests/test_x.py" in (e.get("new") or "")
+                            for e in events), events)
+
+    def test_auto_added_file_held_by_other_item_stops_scope(self):
+        # Catches: an auto-added file held by another item crashing the pipeline or staying added unlocked;
+        # it must stop at scope naming the path.
+        self._list_plugin_file()
+        self.board.call("add", "task", "Other", "--repo", "sandbox/api")
+        other = self.board.call("list", "--kind", "task")[-1]["key"]
+        self.board.call("edit", other, "--file", "modify:omi-board/tests/test_x.py")
+        self.board.call("lock", other)
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/tests/test_x.py", stop.detail)
+
+    def _held_other_item(self):
+        self.board.call("add", "task", "Other", "--repo", "sandbox/api")
+        other = self.board.call("list", "--kind", "task")[-1]["key"]
+        self.board.call("edit", other, "--file", "modify:omi-board/tests/test_x.py")
+        self.board.call("lock", other)
+        return other
+
+    def test_gate_start_with_held_path_stops_scope(self):
+        # Catches: a re-gated task (start="gate") skipping the lock, so a path another item holds is never refused.
+        self._list_plugin_file()
+        self._held_other_item()
+        self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="gate")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/tests/test_x.py", stop.detail)
+        self.assertNotEqual(self.board.show("OMI-2")["stage"], "done")
+
+    def test_fix_start_with_held_path_stops_scope_before_engineer(self):
+        # Catches: start="fix" running the engineer before the lock check on a path another item holds.
+        self._list_plugin_file()
+        self._held_other_item()
+        self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="fix")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/tests/test_x.py", stop.detail)
+        self.assertEqual(self.fake.harness_argvs(), [])
+
+    def test_outside_code_file_still_stops_scope(self):
+        # Catches: a code file outside Files being auto-added like a test/doc file.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/scripts/evil.py": "x = 1\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/scripts/evil.py", stop.detail)
+        self.assertNotIn("omi-board/scripts/evil.py",
+                         [f["path"] for f in self.board.show("OMI-2")["files"]])
+
+    def test_outside_nested_docs_code_file_still_stops_scope(self):
+        # Catches: only the first segment is the plugin prefix — code under a nested docs/ folder of a
+        # listed plugin (`omi-board/scripts/omi_board/docs/x.py`) is not auto-added.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/scripts/omi_board/docs/x.py": "x = 1\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/scripts/omi_board/docs/x.py", stop.detail)
+        self.assertNotIn("omi-board/scripts/omi_board/docs/x.py",
+                         [f["path"] for f in self.board.show("OMI-2")["files"]])
+
+    def test_outside_nested_template_test_file_still_stops_scope(self):
+        # Catches: a shipped template's test file (`.../templates/python/tests/conftest.py`) being
+        # auto-added because an ancestor prefix is treated as a plugin root.
+        self.board.call("edit", "OMI-2", "--file", "create:a.go", "--file", "modify:shared.go",
+                        "--file", "modify:omi-skills/templates/python/pyproject.toml")
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-skills/templates/python/tests/conftest.py": "x = 1\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-skills/templates/python/tests/conftest.py", stop.detail)
+
+    def test_mixed_outside_adds_tests_and_stops_on_code(self):
+        # Catches: a mixed outside set either stopping whole (test file not added) or naming the test file in the stop.
+        self._list_plugin_file()
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n",
+             "omi-board/scripts/evil.py": "x = 1\n"})
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/scripts/evil.py", stop.detail)
+        self.assertNotIn("omi-board/tests/test_x.py", stop.detail)
+        paths = [f["path"] for f in self.board.show("OMI-2")["files"]]
+        self.assertIn("omi-board/tests/test_x.py", paths)
+        self.assertNotIn("omi-board/scripts/evil.py", paths)
+
+
+class NitOnlyReview(PipelineBase):
+    """A nit-only review merges and its lines become board findings; any other severity still stops.
+    OMI-3 is the high-risk task of the fixture plan, so it is reviewed; OMI-2 (low) is not."""
+
+    def test_nit_only_review_merges_and_records_findings(self):
+        # Catches: a nit-only review stopping at findings instead of merging, or its lines not recorded.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "merged"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual([(f["severity"], f["text"]) for f in open_], [("nit", "comment style")])
+        self.assertTrue(open_[0]["key"].startswith("F-"))
+        self.assertIn("review: 1 nit(s) recorded as findings",
+                      (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_nit_kept_verbatim_with_outside_files_marker(self):
+        # Catches: the outside Files marker dropped from the recorded finding's text.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("b.go:L2: nit: outside Files: b.go rename")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "merged"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual(len(open_), 1)
+        self.assertEqual(open_[0]["severity"], "nit")
+        self.assertIn("outside Files: b.go", open_[0]["text"])
+
+    def test_risk_with_nit_still_stops(self):
+        # Catches: a risk line riding through with a nit, instead of stopping at findings with nothing recorded.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: risk: unchecked\nb.go:L2: nit: tidy")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "findings"))
+        self.assertEqual(self.board.finding("list", "--item", "OMI-3", "--status", "open"), [])
+        self.assertNotIn("nit(s) recorded", (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_fileless_nit_stops_and_records_nothing(self):
+        # Catches: a file-less nit line reaching `finding add --from` (which refuses it without --file)
+        # instead of stopping at findings like a risk, with nothing recorded and no exception.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: tidy\nL12: nit: no file")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "findings"))
+        self.assertEqual(self.board.finding("list", "--item", "OMI-3", "--status", "open"), [])
+        self.assertNotIn("nit(s) recorded", (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_repeated_nit_recorded_once(self):
+        # Catches: the same nit line on two reviews of one item recorded twice.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: nit: comment style")
+        first = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((first.key, first.kind), ("OMI-3", "merged"))
+        # A second review of the same item repeating the same nit line: still one finding.
+        # Clear the stamp the merge left, or review() skips the unchanged patch without a reviewer.
+        state = RunState(self.sq).load("OMI-3"); state["reviewed_patch_id"] = None
+        RunState(self.sq).save("OMI-3", state)
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 2)
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual([(f["severity"], f["text"]) for f in open_], [("nit", "comment style")])
+
+
+class OutsideFilesReview(PipelineBase):
+    """A finding marked `outside Files:` is recorded like a nit and never stops, even a bug (OMI-283)."""
+
+    def test_outside_files_bug_is_recorded_and_merges(self):
+        # Catches: a bug outside Files stopping at findings for work the engineer may not do,
+        # or the merged stop not naming the recorded finding for main to plan.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: bug: x outside Files: b.go")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "merged"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual(len(open_), 1)
+        self.assertEqual(open_[0]["severity"], "bug")
+        self.assertIn("x outside Files: b.go", open_[0]["text"])
+        self.assertIn(open_[0]["key"], stop.detail)
+        self.assertIn("outside-Files finding(s) recorded", stop.detail)
+        self.assertIn("review: 1 finding(s) recorded on the board (1 outside Files)",
+                      (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_outside_files_repeated_is_recorded_once(self):
+        # Catches: a later review repeating the same outside-Files line recording a second finding.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: bug: x outside Files: b.go")
+        first = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((first.key, first.kind), ("OMI-3", "merged"))
+        # Clear the stamp the merge left, or review() skips the unchanged patch without a reviewer.
+        state = RunState(self.sq).load("OMI-3"); state["reviewed_patch_id"] = None
+        RunState(self.sq).save("OMI-3", state)
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 2)
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual(len(open_), 1)
+        self.assertEqual(RunState(self.sq).load("OMI-3")["outside_recorded"], [open_[0]["key"]])
+
+    def test_empty_text_nit_before_outside_bug_does_not_misfile(self):
+        # Catches: an empty-text nit (stripped to 'a.go:L1: nit:') the board skips shifting the
+        # prefix-wise key mapping, so the outside bug's F-n is filed under the nit and never named.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes(
+            "a.go:L1: nit: \nb.go:L2: bug: y outside Files: c.go")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "merged"))
+        open_ = self.board.finding("list", "--item", "OMI-3", "--status", "open")
+        self.assertEqual([(f["severity"], f["text"]) for f in open_],
+                         [("bug", "y outside Files: c.go")])
+        self.assertEqual(RunState(self.sq).load("OMI-3")["outside_recorded"], [open_[0]["key"]])
+        self.assertIn(open_[0]["key"], stop.detail)
+        # A second review repeating the empty nit does not re-record the bug as a duplicate.
+        # Clear the stamp the merge left, or review() skips the unchanged patch without a reviewer.
+        state = RunState(self.sq).load("OMI-3"); state["reviewed_patch_id"] = None
+        RunState(self.sq).save("OMI-3", state)
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 2)
+        self.assertEqual(len(self.board.finding("list", "--item", "OMI-3", "--status", "open")), 1)
+
+    def test_empty_text_risk_still_stops(self):
+        # Catches: an empty-text risk dropped by the recording filter before the stop checks, so
+        # the task merges with the risk unreported (its explanation sits in a paragraph below).
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: risk: \n\nThe explanation follows.")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "findings"))
+        self.assertEqual(self.board.finding("list", "--item", "OMI-3", "--status", "open"), [])
+
+    def test_bug_inside_files_still_stops(self):
+        # Catches: a bug with no outside Files marker riding through like an outside one.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: bug: x")
+        stop = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((stop.key, stop.kind), ("OMI-3", "findings"))
+        self.assertEqual(self.board.finding("list", "--item", "OMI-3", "--status", "open"), [])
+
+
+class UnchangedPatch(PipelineBase):
+    """An unchanged patch keeps its review verdict; a fixed patch is reviewed again (OMI-274 Task 4)."""
+
+    def test_rebased_unchanged_patch_skips_re_review(self):
+        # Catches: a re-gated unchanged patch (develop moved with an unrelated file, as a merge
+        # rebase would) running a second reviewer round instead of keeping the passed verdict.
+        from omi_squad.agents.use_cases.dispatch import dispatch
+        from omi_squad.entry import wiring
+        from omi_squad.pipeline.use_cases.gate import gate
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-3", None, None, None)
+        ok, text, _, _ = gate(self.ports(), self.sq, "OMI-3")
+        self.assertTrue(ok, text)
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        gated = RunState(self.sq).load("OMI-3")["gated_patch_id"]
+        self.assertTrue(gated)
+        self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})
+        ok, text, _, _ = gate(self.ports(), self.sq, "OMI-3")
+        self.assertTrue(ok, text)
+        self.assertEqual(RunState(self.sq).load("OMI-3")["gated_patch_id"], gated)
+        # gated_sha stays the pre-rebase head here (gate's prepare_slot returns the same sha),
+        # so move it to the rebased head as a real rebase would; the skip must follow it.
+        rebased = RunState(self.sq).load("OMI-3")
+        rebased["gated_sha"] = "rebased-head"
+        RunState(self.sq).save("OMI-3", rebased)
+        self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        self.assertIn("review: skipped, patch unchanged since the last passed review",
+                      (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+        state = RunState(self.sq).load("OMI-3")
+        self.assertEqual(state["reviewed_sha"], state["gated_sha"])
+
+    def test_fixed_patch_is_reviewed_again(self):
+        # Catches: a review after the engineer fixed findings being skipped as unchanged.
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error", "No findings.")
+        first = run_task(self.ports(), self.sq, "OMI-3")
+        self.assertEqual((first.key, first.kind), ("OMI-3", "findings"))
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // fixed\n"})
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("fix it\n", encoding="utf-8")
+        from omi_squad.pipeline.use_cases.run import run
+        stop = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stop), [("OMI-3", "merged")])
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 2)
+
+
+class NitRecordingGating(unittest.TestCase):
+    """nits_recorded grows only by the lines `finding add` actually returned keys for (in-memory review)."""
+
+    def setUp(self):
+        self.runs = FakeFiles(runs={"OMI-2": {"summary.md": ""}})
+        self.state = FakeState({"OMI-2": {"gated_sha": "g1", "nits_recorded": []}})
+        self.sq = SimpleNamespace(base_branch="develop")
+        self.item = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high",
+                     "stage": "gate", "files": [], "parent": None}
+
+    def ports(self, review_text, added):
+        class Board(FakeBoard):
+            def finding(self, action, *args):
+                self.calls.append(("finding", action, args))
+                if action == "add":
+                    return {"keys": added}
+                return {}
+
+        self.agents = ReviewAgents(self.runs, review_text)
+        return pipeline_fake_ports(board=Board(item=dict(self.item)), state=self.state, runs=self.runs,
+                                   agents=self.agents)
+
+    def test_recorded_extends_only_with_returned_keys(self):
+        # Catches: a line marked recorded without a board finding behind it, so a later review never retries it.
+        review_text = "a.go:L1: nit: one\nb.go:L2: nit: two\n"
+        self.assertIsNone(review(self.ports(review_text, ["F-1"]), self.sq, "OMI-2"))
+        self.assertEqual(self.state.load("OMI-2")["nits_recorded"], ["a.go:L1: nit: one"])
+        self.assertIn("review: 1 nit(s) recorded as findings", self.runs.read("OMI-2", "summary.md"))
+
+    def test_no_keys_records_nothing(self):
+        # Catches: every line marked recorded when `finding add` returned no key.
+        self.assertIsNone(review(self.ports("a.go:L1: nit: one\n", []), self.sq, "OMI-2"))
+        self.assertEqual(self.state.load("OMI-2")["nits_recorded"], [])
+        self.assertNotIn("nit(s) recorded", self.runs.read("OMI-2", "summary.md"))
+
+    def test_partly_recorded_nits_do_not_stamp_reviewed_patch(self):
+        # Catches: a passed review stamping reviewed_patch_id when only some fresh nits were
+        # recorded, so the next review of the same patch is skipped and the rest are never retried.
+        self.state.states["OMI-2"]["gated_patch_id"] = "patch-1"
+        review_text = "a.go:L1: nit: one\nb.go:L2: nit: two\n"
+        self.assertIsNone(review(self.ports(review_text, ["F-1"]), self.sq, "OMI-2"))
+        self.assertIsNone(self.state.load("OMI-2").get("reviewed_patch_id"))
+        self.assertEqual(len(self.agents.runs_called), 1)
+        # The next review runs again (not skipped) and retries the unrecorded nit.
+        self.assertIsNone(review(self.ports(review_text, ["F-1", "F-2"]), self.sq, "OMI-2"))
+        self.assertEqual(self.state.load("OMI-2").get("reviewed_patch_id"), "patch-1")
 
 
 class ReviewInMemory(unittest.TestCase):

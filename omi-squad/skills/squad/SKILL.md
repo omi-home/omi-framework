@@ -35,18 +35,21 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
    ask the user, `doc approve` again), and one whose Files miss a test (add it, or mark `- Unaffected: \`path\`
    (reason)`; `doc approve` again); checks Docker and git, pushes `develop` to the hub, marks the tasks ready. Each repo needs a `develop` branch.
    A task whose design is not approved, or changed since, is refused at dispatch the same way.
-3. `<omi-squad> next`: ready tasks (dependencies done, files free) with the level each runs at
+   After `import-plan` adds tasks to a started plan, run `init docs/plans/<plan>.md` again: the new tasks
+   come in without a stage until `init` checks them and marks them ready.
+3. `<omi-squad> next [--plan docs/plans/<plan>.md]`: ready tasks (dependencies done, files free) with the level each runs at
    (the task's `**Level:**`, else its risk). Medium and high risk tasks are reviewed, at a reviewer of their risk's level; low risk tasks are not.
-4. `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the background** (Bash `run_in_background`; dispatch, gate, review, merge). Each task prints its stop line when it stops, before the command ends: watch the output, answer a question meanwhile:
+4. Start of a plan: `<omi-squad> run --wave --plan docs/plans/<plan>.md`; later `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the background** (Bash `run_in_background`; dispatch, gate, review, merge). Each task prints its stop line when it stops, before the command ends: watch the output, answer a question meanwhile:
 
 | Stop line | Do |
 |---|---|
-| `OMI-n merged: <sha>` | next `run --wave`; when `next` is empty, the end-of-plan review |
-| `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design |
-| `OMI-n findings: runs/OMI-n/review.md` | filter with `review-feedback` |
+| `OMI-n merged: <sha>` / `merged: ... (M outside-Files finding(s) recorded: ...)` | next `run --wave`; when `next` is empty, the end-of-plan review; a detail naming outside-Files findings: plan a task for each (Files must list the path), `finding plan F-n --item OMI-m` |
+| `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design; when the answer changes only Files, `doc approve`, `import-plan`, then `gate OMI-n` |
+| `OMI-n findings: runs/OMI-n/review.md` | only a new `bug`, `risk` or `q` finding stops; nit-only reviews merge and their lines become board findings `F-n` |
 | `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
 | `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently; reviewer stalled: `gate OMI-n` to run the review again |
-| `OMI-n scope: <paths>; engineer's reason: ...` | the change is needed → add the path to the task's Files in the plan, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, then `gate OMI-n`; not needed → `fix OMI-n <file>` telling the engineer to undo it |
+| `OMI-n scope: <paths>; engineer's reason: ...` | the change is needed → add the path to the task's Files in the plan, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, `init docs/plans/<plan>.md` again, then `gate OMI-n` (after `gate OMI-n`, a gate failure goes back to the engineer by itself); not needed → `fix OMI-n <file>` telling the engineer to undo it |
+| `OMI-n refused: files-check against develop found ...` | fix the plan's Files, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, `init docs/plans/<plan>.md`, then `run OMI-n` (the item is back to ready) |
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
 | `OMI-n conflict: ...` / `gate_fail: ...` | an item you hand-queued (drained by `merge` or a live `run`): send the text to the engineer with `fix` (it counts as an attempt) |
 | `OMI-n suite_fail: ...` | the plan broke a suite the gates skipped: add a plan task with the failing files, run it, then `review-plan` again |

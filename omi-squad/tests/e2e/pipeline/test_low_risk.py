@@ -136,6 +136,8 @@ class LowRisk(PipelineBase):
         # Main extends the task's Files in the plan, approves and re-imports, then `gate` continues to merge.
         plan = self.sq.root / "docs" / "plans" / "p.md"
         text = plan.read_text(encoding="utf-8")
+        self.fake.push_to_develop({"extra.go": "package a\n"})   # so the new Modify path exists on develop
+        git(self.fake.host, "pull", "-q", "--ff-only", str(self.fake.hub()), "develop")
         plan.write_text(text.replace("- Create: `a.go`", "- Create: `a.go`\n- Modify: `extra.go`", 1), encoding="utf-8")
         self.board.call("doc", "approve", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
@@ -148,6 +150,51 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.board.show("OMI-2")["stage"], "done")
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
         self.assertEqual(len(self.fake.harness_argvs()), 1)
+
+    def test_manual_gate_failure_goes_to_the_engineer(self):
+        # Catches: a manual `gate` FAIL printing for main and leaving `last_stop` at scope, instead of
+        # the engineer getting the gate log in a counted fix round and then merging (OMI-304).
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"})
+        self.fake.verify_plan.write_text("0")
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["last_stop"], "scope")
+        # Main extends Files, but the manual gate still fails once on the verify command.
+        plan = self.sq.root / "docs" / "plans" / "p.md"
+        text = plan.read_text(encoding="utf-8")
+        self.fake.push_to_develop({"extra.go": "package a\n"})
+        git(self.fake.host, "pull", "-q", "--ff-only", str(self.fake.hub()), "develop")
+        plan.write_text(text.replace("- Create: `a.go`", "- Create: `a.go`\n- Modify: `extra.go`", 1), encoding="utf-8")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
+        self.fake.verify_plan.write_text("1")
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a // fixed\n"})
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # the gate-fail round counts
+        argv = self.fake.harness_argvs()
+        self.assertEqual(len(argv), 2)   # dispatch + the fix resume, no second dispatch
+        self.assertIn("--resume", argv[1])
+        self.assertTrue(any("gate-fail-1.md" in a for a in argv[1]), argv[1])
+        self.assertNotEqual(RunState(self.sq).load("OMI-2")["last_stop"], "scope")
+
+    def test_manual_gate_failure_on_todo_item_does_not_run_the_engineer(self):
+        # Catches: a failed `gate` on a never-dispatched `todo` item resuming an engineer (or freeing
+        # it back to ready) instead of printing FAIL and restoring the item, as before.
+        self._infra_at_gate()
+        self.board.move_stage("OMI-2", "ready")   # the board maps stage ready back to status todo
+        before = self.board.show("OMI-2")
+        self.assertEqual((before["stage"], before["status"]), ("ready", "todo"))
+        self.fake.verify_plan.write_text("1")
+        calls = len(self.fake.harness_argvs())
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertTrue(out.startswith("OMI-2 gate FAIL"), out)
+        self.assertEqual(len(self.fake.harness_argvs()), calls)
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), (before["stage"], before["status"]))
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
 
     def test_scope_stop_without_reason_says_none(self):
         # Catches: a scope stop with no engineer ruling claiming a reason it never gave.
@@ -191,6 +238,7 @@ class LowRisk(PipelineBase):
     def test_manual_gate_fail_ends_with_the_idle_step(self):
         # Catches: `gate` skipping run/merge's idle step, so slots it started are never stopped.
         self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")   # a blocked item's FAIL is printed, not sent to the engineer
         self.fake.verify_plan.write_text("1")
         seen = []
         with mock.patch.object(run_use, "finish", lambda p, sq, result: seen.append(result) or result):
@@ -272,7 +320,10 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.fake.harness_argvs(), [])
 
     def test_manual_gate_fail_still_reports(self):
+        # Catches: a blocked item's manual gate FAIL going to the engineer (who was never asked) or
+        # vanishing, instead of being printed for main after the idle step.
         self._infra_at_gate()
+        self.board.move_status("OMI-2", "blocked")
         self.fake.verify_plan.write_text("1")
         code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual(code, 10, err)
@@ -296,6 +347,36 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.board.show("OMI-2")["status"], "blocked")
         self.assertFalse(list((self.sq.root / ".omi" / "squad" / "slots").glob("*.lock")))
         self.assertEqual(self.fake.stop_alls, [1])          # idle: stopped (the waiting task keeps its group)
+
+    def test_gate_after_needs_decision_goes_on_to_review_and_merge(self):
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // decision\n"},
+                                                  status="NEEDS_DECISION", question="which table?")
+        stops = run(self.ports(), self.sq, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "needs_decision")])
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+
+    def test_gate_after_blocked_stop_goes_on_to_review_and_merge(self):
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // blocked\n"},
+                                                  status="BLOCKED", question="blocked by dependency")
+        stops = run(self.ports(), self.sq, ["OMI-3"])
+        self.assertEqual(self.kinds(stops), [("OMI-3", "blocked")])
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, f"OMI-3 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "done")
+
+    def test_gate_after_cancelled_stop_does_not_merge(self):
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // cancelled\n"},
+                                                  status="NEEDS_DECISION", question="which table?")
+        run(self.ports(), self.sq, ["OMI-3"])
+        self.board.move_stage("OMI-3", "ready")
+        self.board.call("move", "OMI-3", "--status", "cancelled", "--reason", "cancelled by test")
+        with mock.patch.object(task_commands, "gate", return_value=(True, "", [], None)):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual((code, out.strip()), (0, "OMI-3 gate ok"), err)
+        self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
 
     def test_fix_after_decision_does_not_count(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")

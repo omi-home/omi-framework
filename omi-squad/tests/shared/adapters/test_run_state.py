@@ -19,7 +19,13 @@ class RunStateTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_load_defaults_when_no_file(self):
-        self.assertEqual(self.state.load("OMI-2"), {**EMPTY_STATE, "recorded": []})
+        self.assertEqual(self.state.load("OMI-2"), {**EMPTY_STATE, "recorded": [], "nits_recorded": []})
+        # Catches: the mutable defaults shared between loads, so one item's nits leak into the next load.
+        first = self.state.load("OMI-2")
+        first["nits_recorded"].append("a.go:L1: nit: x")
+        first["recorded"].append("run-1.json")
+        self.assertEqual(self.state.load("OMI-2")["nits_recorded"], [])
+        self.assertEqual(self.state.load("OMI-2")["recorded"], [])
 
     def test_save_then_load_round_trip(self):
         # Catches: state written by one process (attempts, sessions, merge_result) lost by the next.
@@ -38,6 +44,7 @@ class RunStateTests(unittest.TestCase):
         loaded = self.state.load("OMI-2")
         self.assertEqual(loaded["attempts"], 5)
         self.assertEqual(loaded["recorded"], [])
+        self.assertEqual(loaded["nits_recorded"], [])
         self.assertIsNone(loaded["engineer_session"])
 
     def test_save_creates_folder_and_leaves_no_tmp(self):

@@ -4,6 +4,7 @@ from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 from ..domain.checks import check_levels, check_repos, check_tests, needed_picks
 from ..ports import Ports
+from .sync import sync
 
 
 def _pick_errors(p: Ports, needed: dict) -> dict:
@@ -23,14 +24,35 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
     check_repos(tasks, plan_rel)   # before any push
     pick_errors = _pick_errors(p, needed_picks(tasks))
     check_levels(p.board.profiles(), pick_errors, tasks)   # before any push
-    findings = {repo: p.board.files_check(plan_rel, repo)
-                for repo in dict.fromkeys(task["repo"] for task in tasks)}
-    check_tests(findings, plan_rel, tasks)   # before any push
-    p.repos.plan_check(plan_rel, tasks)   # before any push
     p.containers.ensure_daemon()
     names = p.repos.repos()
+    synced, not_synced = {}, {}
     for repo in names:
-        p.repos.push_base(repo)
+        # A hub develop ahead of a clean host is simply synced; an uncommitted host cannot be,
+        # and init goes on as before (push_base still refuses a diverged host).
+        if p.repos.hub_exists(repo):
+            before = p.git.run(sq.root / repo, "rev-parse", sq.base_branch, check=False)
+            try:
+                sha = sync(p, sq, repo)
+            except SquadError as exc:
+                if "uncommitted changes" in str(exc):
+                    not_synced[repo] = str(exc)
+                else:
+                    raise
+            else:
+                if sha != before:   # an unchanged host is not "synced" again
+                    synced[repo] = sha
+    findings = {repo: p.board.files_check(plan_rel, repo)
+                for repo in dict.fromkeys(task["repo"] for task in tasks)}
+    check_tests(findings, plan_rel, tasks)   # after sync: the host is at develop, as the task will run
+    p.repos.plan_check(plan_rel, tasks)   # before any push
+    for repo in names:
+        try:
+            p.repos.push_base(repo)
+        except SquadError:
+            if repo in not_synced:   # the hub is ahead and sync could not run: say why, not "run sync"
+                raise SquadError(not_synced[repo]) from None
+            raise
     ready = []
     if tasks and tasks[0]["parent"]:
         feature, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
@@ -42,4 +64,4 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
         if task["stage"] is None and task["status"] == "todo":
             p.board.move_stage(task["key"], "ready")
             ready.append(task["key"])
-    return {"repos": names, "ready": ready}
+    return {"repos": names, "ready": ready, "synced": synced, "not_synced": not_synced}

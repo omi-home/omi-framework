@@ -11,9 +11,10 @@ from . import merge
 from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
-from ..domain.stops import WAIT_FOR_MAIN, Stop
+from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
+from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.squad import Squad
 
 
@@ -21,9 +22,37 @@ def _outcome_stop(key: str, outcome: Outcome) -> Stop | None:
     return None if outcome.kind == "ok" else Stop(key, outcome.kind, outcome.detail)
 
 
-def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None) -> Stop | None:
+def _is_cut_off(stop: Stop | None) -> bool:
+    return stop is not None and stop.kind == "cut_off"
+
+
+def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
+                     counted: bool = False) -> Stop | None:
     """One free resume asking the engineer to write its missing report. A second miss in the same round is
-    the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed."""
+    the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed.
+    A run cut off by the output limit is likewise resumed once in the same session with a smaller-steps
+    prompt; a second cut-off stops as `infra` with that error. `counted` says the round that produced
+    `stop` spent an attempt (a caller-side counted fix round): when the free resume then ends the round
+    as infra/quota (or raises InfraError), the attempt is given back — an infra/quota failure is never
+    an attempt."""
+    if _is_cut_off(stop):
+        message = write(p, key, "cutoff-resume.md",
+                        "Your previous run hit the output limit. Continue the task from where you left "
+                        "off, in smaller steps, commit as you go, and keep reasoning short between "
+                        "steps.\n")
+        try:
+            second = fix_round_use.fix_round(p, sq, key, message, count=False)
+        except InfraError:
+            if counted:
+                fix_round_use.refund(p, key)
+            raise
+        if second is None:
+            return None
+        if counted and second.kind in ("cut_off", "infra", "quota"):
+            fix_round_use.refund(p, key)
+        if _is_cut_off(second):
+            return Stop(key, "infra", second.detail)
+        return _nudge_no_report(p, sq, key, second)
     if stop is None or stop.kind != "no_report":
         return stop
     message = write(p, key, "report-nudge.md",
@@ -77,7 +106,7 @@ def _scope_stop(p: Ports, key: str, outside: list[str]) -> Stop:
 
 def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: str | None = None,
              model: str | None = None, effort: str | None = None, message_file: str | None = None,
-             retry: bool = False) -> Stop:
+             retry: bool = False, gate_result: tuple | None = None) -> Stop:
     reset = None
     nudges_before = p.state.load(key).get("report_nudges", 0)
     if start == "fix" and retry:
@@ -92,12 +121,21 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             state["attempts"] = 0
             p.state.save(key, state)
             p.board.move_status(key, "in_progress")
-    if start == "review":
-        stop = None   # the gate already passed (manual `gate`): no dispatch, no second gate
+    lock_error = None
+    if start in ("gate", "fix", "review"):
+        # Lock before anything runs (the engineer in `fix` included): an auto-added path left in Files
+        # from an earlier run (there is no files remove) must still refuse while another item holds it.
+        try:
+            p.board.lock(key)
+        except SquadError as exc:
+            lock_error = exc
+    if start in ("review", "gate") or lock_error is not None:
+        stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
         counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked")
-        stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted))
+        stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted),
+                                counted=counted)
     elif start == "dispatch" and p.state.load(key).get("last_stop") == "max_attempts" \
             and p.state.load(key)["attempts"] >= sq.max_attempts:
         attempts = p.state.load(key)["attempts"]
@@ -110,17 +148,42 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         _log_nudge(p, sq, key, nudges_before)
         return _stop(p, sq, key, stop)
 
+    if lock_error is not None:
+        paths = [f["path"] for f in p.board.show(key)["files"] if f'{f["path"]} (' in str(lock_error)]
+        return done(_scope_stop(p, key, paths or [str(lock_error)]))
     if stop:
         return done(stop)
     gated = start == "review"
     while True:
-        ok, text, outside = (True, "", []) if gated else gate(p, sq, key)
+        if gated:
+            ok, text, outside, stop = True, "", [], None
+        elif start == "gate" and gate_result is not None:
+            ok, text, outside, stop = gate_result
+            gate_result = None   # the manual gate's result feeds only the first loop iteration
+        else:
+            ok, text, outside, stop = gate(p, sq, key)
         gated = False
         if not ok:
-            if outside:   # outside Files: main decides (extend Files, or undo) — never a counted round
-                return done(_scope_stop(p, key, outside))
+            if stop is not None and stop.kind == "uncollected":
+                return done(stop)
+            if outside:
+                # A test or doc file outside Files of a listed plugin is added to the task and the gate
+                # runs again; only the rest stops for main (extend Files, or undo) — never a counted round.
+                files = [f["path"] for f in p.board.show(key)["files"]]
+                auto = [path for path in outside if auto_scope(path, files)]
+                rest = [path for path in outside if path not in auto]
+                if auto:
+                    p.board.files_add(key, auto, "outside Files, auto-added: test or doc")
+                    try:
+                        p.board.lock(key)
+                    except SquadError as exc:
+                        held = [path for path in auto if f'{path} (' in str(exc)]
+                        return done(_scope_stop(p, key, held or auto))
+                if rest:
+                    return done(_scope_stop(p, key, rest))
+                continue
             message = write(p, key, _numbered(_names(p, key), "gate-fail"), text)
-            stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message))
+            stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message), counted=True)
             if stop:
                 return done(stop)
             continue
@@ -129,13 +192,18 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             return done(stop)
         result = merge._merge(p, sq, key)
         if result["kind"] in ("merged", "infra"):
-            merged = Stop(key, result["kind"], result["detail"])
+            detail = result["detail"]
+            outside_keys = p.state.load(key).get("outside_recorded") or []
+            if result["kind"] == "merged" and outside_keys:
+                detail = f"{detail} ({len(outside_keys)} outside-Files finding(s) recorded: {', '.join(outside_keys)})"
+            merged = Stop(key, result["kind"], detail)
             if result["kind"] == "merged" and result.get("sync"):   # a refused per-merge sync for main
                 merged.sync = Stop(result["sync"]["key"], result["sync"]["kind"], result["sync"]["detail"])
             return done(merged)
         stop = _nudge_no_report(p, sq, key,
                                 fix_round_use.fix_round(p, sq, key, write(p, key, _numbered(_names(p, key), "conflict"),
-                                                                           result["detail"])))
+                                                                           result["detail"])),
+                                counted=True)
         if stop:
             return done(stop)
 

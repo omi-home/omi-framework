@@ -32,8 +32,18 @@ class Syncer(Protocol):
     def sync(self, paths=None, actor="main") -> dict: ...
 
 
+class Items(Protocol):
+    def closed_tasks(self, plan_path: str) -> dict[int, str]: ...
+
+
+class Plans(Protocol):
+    def files_check(self, plan, repo: str) -> list[dict]: ...
+
+
 @dataclass(frozen=True)
 class Ports:
     documents: DocumentsRepo
     files: DocFiles
     syncer: Syncer
+    items: Items
+    plans: Plans

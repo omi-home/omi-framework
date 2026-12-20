@@ -283,7 +283,9 @@ class FakeSquad:
         def agent(slot, argv, cwd):
             key = key_of(argv)
             for name, text in (files(key) if callable(files) else files).items():
-                (cwd / name).write_text(text, encoding="utf-8")
+                target = cwd / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
             if also:
                 also(key, cwd)
             if git(cwd, "status", "--porcelain"):
@@ -337,7 +339,9 @@ class FakeSquad:
         scratch = self.tmp / f"scratch-{len(self.calls)}"
         subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.hub()), str(scratch)], check=True)
         for name, text in files.items():
-            (scratch / name).write_text(text, encoding="utf-8")
+            target = scratch / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
         git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")
 
 

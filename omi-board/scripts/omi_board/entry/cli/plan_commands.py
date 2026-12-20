@@ -1,15 +1,20 @@
+import re
 from pathlib import Path
 
 from ...plans.domain.plan_parser import parse_plan
 from ...plans.domain.run_steps import line as check_line
+from ...plans.use_cases.board_has_items import has_items as board_has_items
 from ...plans.use_cases.files_check import check as files_check
+from ...plans.use_cases.files_check import fix as files_fix
 from ...plans.use_cases.import_plan import import_plan
 from ...shared.adapters.sqlite.backup import backup
+from ...shared.adapters.sqlite.connection import open_board
+from ...shared.domain.errors import BoardError
 from .. import wiring
 
 
 def _cmd_import_plan(args, conn, root):
-    if conn.execute("SELECT 1 FROM items LIMIT 1").fetchone():
+    if board_has_items(wiring.plans_ports(conn, root)):
         backup(root)
     plan = Path(args.plan)
     data = import_plan(wiring.plans_ports(conn, root), plan if plan.is_absolute() else root / plan, repo=args.repo,
@@ -25,11 +30,39 @@ def _cmd_import_plan(args, conn, root):
     return data, text
 
 
+def _task_range(value: str) -> set[int]:
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?", value)
+    if not m:
+        raise BoardError(f"--tasks '{value}' must be N or N-M")
+    first = int(m.group(1))
+    last = int(m.group(2)) if m.group(2) else first
+    if last < first:
+        raise BoardError(f"--tasks '{value}' must be N or N-M")
+    return set(range(first, last + 1))
+
+
 def _cmd_files_check(args, conn, root):
     plan = Path(args.plan)
+    path = plan if plan.is_absolute() else root / plan
     ports = wiring.plans_ports(conn, root, root / args.repo)
-    found = files_check(ports, parse_plan(ports.files.read_plan(plan if plan.is_absolute() else root / plan), args.plan))
-    return {"missing": found}, "\n".join(check_line(f) for f in found) or "(no missing tests)"
+    text = ports.files.read_plan(path)
+    parsed = parse_plan(text, args.plan)
+    if not args.fix:
+        found = files_check(ports, parsed, task=args.task)
+        return {"missing": found}, "\n".join(check_line(f) for f in found) or "(no missing tests)"
+    tasks = _task_range(args.tasks) if args.tasks else None
+    if conn is None and tasks is None:
+        conn = open_board(root)
+        try:
+            ports = wiring.plans_ports(conn, root, root / args.repo)
+            fixed, added = files_fix(ports, path, text, parsed, tasks)
+        finally:
+            conn.close()
+    else:
+        fixed, added = files_fix(ports, path, text, parsed, tasks)
+    if fixed != text:
+        path.write_text(fixed, encoding="utf-8")
+    return {"added": added}, "\n".join(added) or "(nothing added)"
 
 
 def register(sub, common, command):
@@ -38,3 +71,6 @@ def register(sub, common, command):
 
     p = command("files-check", _cmd_files_check, "list tests that use a task's modified files but are not in its Files")
     p.add_argument("plan"); p.add_argument("--repo", required=True, help="repo path, e.g. sandbox/api")
+    p.add_argument("--task", type=int, help="check only this task")
+    p.add_argument("--fix", action="store_true", help="add each flagged test to its task's Files in the plan")
+    p.add_argument("--tasks", help="with --fix: task number or range, e.g. 10-11 (default: every task not done or cancelled)")

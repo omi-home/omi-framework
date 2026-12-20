@@ -1,7 +1,9 @@
 """Import an implementation plan as one feature item plus one task item per `### Task <n>:` section. Idempotent: an
 item is identified by (plan path, task number), and a re-import changes only what the plan owns (title, body, risk,
 level, repo, parent, files, plan dependencies, plan links, the `ui` label, and the feature's kind), never status,
-stage or assignee. The optional header lines `**Type:**` (feature kind), `**Epic:**` (the feature's parent) and
+stage or assignee of an existing item. New tasks come in without a stage, even when the plan already started: main
+runs `init` again, which checks them against develop and marks them ready.
+The optional header lines `**Type:**` (feature kind), `**Epic:**` (the feature's parent) and
 `**Milestone:**` (feature and tasks) are owned by the plan only when present: without them, parent and milestone
 stay as they are.
 """

@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 from unittest import mock
 
 import helpers  # noqa: F401
-from fake_ports import FakeBoard, FakeFiles, fake_ports
+from fake_ports import FakeBoard, FakeFiles, fake_ports, item_with_plan
 from omi_squad.agents.use_cases import dispatch as dispatch_use
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases.dispatch import dispatch, last_run
@@ -37,6 +37,21 @@ class DispatchFakes(unittest.TestCase):
                 mock.patch.object(dispatch_use, "collect", return_value="collected") as collect:
             self.assertEqual(dispatch(ports, self.sq, "OMI-2", None, None, None), "collected")
         collect.assert_called_once()
+
+    def test_dispatch_stops_before_the_engineer_on_an_importer(self):
+        from omi_squad.shared.domain.errors import SquadError
+        board = FakeBoard(item=item_with_plan(files_check=[
+            {"task": 2, "kind": "importer", "path": "pkg/use_x.py", "module": "pkg/board.py",
+             "line": "Task 2: pkg/use_x.py imports pkg/board.py, which this task deletes"}]))
+        ports = fake_ports(board=board)
+        with mock.patch.object(dispatch_use.build_packet, "check_design"), \
+                mock.patch.object(dispatch_use, "agent_run", return_value=Outcome("ok", "")) as run:
+            with self.assertRaises(SquadError) as ctx:
+                dispatch(ports, self.sq, "OMI-2", "engineer", None, None)
+        self.assertIn("pkg/use_x.py", str(ctx.exception))
+        self.assertIn("pkg/board.py", str(ctx.exception))
+        run.assert_not_called()
+        self.assertNotIn("lock", [c[0] for c in board.calls])
 
     def test_last_run_is_the_roles_latest_by_number(self):
         # Catches: run-10 taken as older than run-9 (text order), or another role's run picked.

@@ -22,6 +22,9 @@ class HubRepos:
     def repos(self) -> list[str]:
         return list(dict.fromkeys(repo_of(self.sq.root, app["path"]) for app in self.sq.apps))
 
+    def hub_exists(self, repo: str) -> bool:
+        return Path(hub_path(self.sq, repo)).exists()
+
     def push_base(self, repo: str) -> None:
         sq = self.sq
         host, hub, base = Path(sq.root) / repo, Path(hub_path(sq, repo)), sq.base_branch

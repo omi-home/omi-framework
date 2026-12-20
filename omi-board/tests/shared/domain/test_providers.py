@@ -9,6 +9,9 @@ class Providers(unittest.TestCase):
         self.assertEqual(providers.provider_of({"kind": "subscription", "protocol": None}), "claude-subscription")
         self.assertEqual(providers.provider_of({"kind": "api", "protocol": "openai-chat"}), "api:openai-chat")
 
+    def test_reader_providers(self):
+        self.assertEqual(providers.READER_PROVIDERS, ("claude-subscription",))
+
     def test_subscription_types(self):
         subs = providers.subscriptions()
         self.assertEqual([s["id"] for s in subs], ["claude-subscription", "chatgpt-subscription", "google-ai-pro",

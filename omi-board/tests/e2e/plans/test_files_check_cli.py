@@ -2,7 +2,8 @@
 import tempfile
 import unittest
 
-from helpers import CHECK_MODULE as ITEMS, CHECK_PLAN as PLAN, make_check_repo as _repo, make_root, run_cli_json
+from helpers import (CHECK_MODULE as ITEMS, CHECK_PLAN as PLAN, make_check_repo as _repo, make_root, run_cli,
+                     run_cli_json)
 from omi_board.plans.domain.run_steps import line
 
 
@@ -22,6 +23,65 @@ class Check(unittest.TestCase):
             finally:
                 holder.execute("ROLLBACK"); holder.close()
         self.assertEqual(len(out["missing"]), 1)
+
+    def test_task_filter_leaves_out_other_tasks_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            two = PLAN + ("\n### Task 2: B\n\n**Files:**\n"
+                          f"- Modify: `{ITEMS}`\n"
+                          "- Test: `omi-board/tests/test_a.py`, `omi-board/tests/test_c.py`\n")
+            (root / "docs/plans/p.md").write_text(two, encoding="utf-8")
+            out = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r", "--task", "2")
+        self.assertEqual([f["task"] for f in out["missing"]], [2])
+
+    def test_fix_writes_the_plan_and_prints_the_added_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text(PLAN, encoding="utf-8")
+            code, out, _ = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r", "--fix")
+            fixed = plan_file.read_text(encoding="utf-8")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip().splitlines(),
+                         [f"added: Task 1: omi-board/tests/test_c.py"])
+        self.assertEqual(fixed,
+                         PLAN.replace("- Unaffected: `omi-board/tests/test_b.py` (fixtures only)\n",
+                                      "- Unaffected: `omi-board/tests/test_b.py` (fixtures only)\n"
+                                      f"- Test: `omi-board/tests/test_c.py` (uses {ITEMS})\n"))
+
+    def test_fix_with_tasks_range_skips_other_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text(PLAN, encoding="utf-8")
+            code, out, _ = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r",
+                                   "--fix", "--tasks", "2-3")
+            fixed = plan_file.read_text(encoding="utf-8")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip().splitlines(), ["(nothing added)"])
+        self.assertEqual(fixed, PLAN)
+
+    def test_fix_default_skips_done_and_cancelled_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text(PLAN, encoding="utf-8")
+            run_cli_json(root, "import-plan", "docs/plans/p.md", "--repo", "r")
+            # OMI-2 is Task 1 of the plan.
+            self.assertEqual(run_cli(root, "move", "OMI-2", "--status", "done")[0], 0)
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r", "--fix")
+            fixed = plan_file.read_text(encoding="utf-8")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip().splitlines(), ["(nothing added)"])
+        self.assertEqual(fixed, PLAN)
 
     def test_cli_json(self):
         with tempfile.TemporaryDirectory() as tmp:

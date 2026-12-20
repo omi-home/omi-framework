@@ -68,11 +68,15 @@ class BoardClient:
         if doc["changed_since_approval"]:
             raise SquadError(f"{label} changed since approval: omi_board.py doc diff {path}, then doc approve {path}")
 
-    def files_check(self, plan_rel: str, repo: str) -> list[dict]:
+    def files_check(self, plan_rel: str, repo: str, task: int | None = None) -> list[dict]:
         """Findings of `files-check`: [{"task", "test", "module", "line"}] for a test missing from its task's
-        Files, and Run-step findings {"task", "step", "folder"} (the step runs a whole tests folder) or
-        {"task", "step", "serial"} (the step runs test files serially)."""
-        return self.call("files-check", plan_rel, "--repo", repo)["missing"]
+        Files, Run-step findings {"task", "step", "folder"} (the step runs a whole tests folder) or
+        {"task", "step", "serial"} (the step runs test files serially), and {"kind": "importer"|"path"}
+        findings for a non-test importer of a deleted/moved-out module, or a Modify path that is not a file."""
+        args = ["files-check", plan_rel, "--repo", repo]
+        if task is not None:
+            args += ["--task", str(task)]
+        return self.call(*args)["missing"]
 
     def tasks_of_plan(self, plan_rel: str) -> list[dict]:
         link = {"kind": "plan", "target": plan_rel}
@@ -149,3 +153,7 @@ class BoardClient:
 
     def finding(self, action: str, *args: str):
         return self.call("finding", action, *args)
+
+    def files_add(self, key: str, paths: list[str], reason: str) -> list[str]:
+        """Add paths to a task's Files (scope origin) with a reason; returns the paths added."""
+        return self.call("files", "add", key, *paths, "--reason", reason)["added"]

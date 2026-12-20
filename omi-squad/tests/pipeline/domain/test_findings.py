@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.findings import FINDING, _numbered, _slug, has_findings
+from omi_squad.pipeline.domain.findings import FINDING, _numbered, _slug, has_findings, new_findings
 
 
 class FindingLine(unittest.TestCase):
@@ -31,6 +31,42 @@ class HasFindings(unittest.TestCase):
     def test_the_section_ends_at_the_next_heading(self):
         text = "## Previous findings\n\na.go:L3: bug: x\n\n## Other\n\na.go:L3: bug: x\n"
         self.assertTrue(has_findings(text, "a.go:L3: bug: x\n"))
+
+
+class NewFindings(unittest.TestCase):
+    def test_new_findings_severity(self):
+        self.assertEqual(
+            new_findings("a.go:L1: risk: x\n- `b.go:L3-4: 🔵 nit: y`"),
+            [("risk", "a.go:L1: risk: x"), ("nit", "- `b.go:L3-4: 🔵 nit: y`")])
+
+    def test_new_findings_matches_has_findings(self):
+        # Catches: new_findings counting a line has_findings ignores (or missing one it counts).
+        old = "a.go:L3: bug: x\n"
+        for text in ("No findings.\n", "a.go:L1: nit: a\n",
+                     "## Previous findings\n\na.go:L3: bug: x (fixed)\n",
+                     "## Previous findings\n\nb.go:L9: risk: new\n"):
+            self.assertEqual(bool(new_findings(text, old)), has_findings(text, old), text)
+
+
+class FindingBoardParity(unittest.TestCase):
+    def test_squad_and_board_agree_on_finding_lines(self):
+        # Catches: a line new_findings returns that `finding add --from` rejects (or the reverse), so a
+        # nit-only review merges a line the board refused to record, or a risk line merges unseen.
+        import sys
+        from pathlib import Path
+        board_scripts = Path(__file__).resolve().parents[3].parent / "omi-board" / "scripts"
+        sys.path.insert(0, str(board_scripts))
+        from omi_board.findings.domain.quick_format import parse_quick
+        from omi_board.shared.domain.errors import BoardError
+        lines = ("a.go:L1: nit: x", "- `b.go:L3-4: 🔵 nit: y`", "`c.go:L2: nit: z`",
+                 "C:/x.go:L1: nit: w", "a`b.go:L1: nit: x",
+                 "a.go:L1: nit: `code` inside", "* a.go:L9-L22: risk: x")
+        for line in lines:
+            self.assertEqual(bool(new_findings(line)), bool(parse_quick(line, None)), line)
+        # A file-less line counts on neither side without a --file default: the board refuses it.
+        self.assertTrue(new_findings("L12: nit: x"))
+        with self.assertRaises(BoardError):
+            parse_quick("L12: nit: x", None)
 
 
 class RunFileNames(unittest.TestCase):

@@ -58,7 +58,7 @@ class Hub(unittest.TestCase):
 
     def test_init_creates_hub_and_marks_ready(self):
         result = init(self._ports(), self.sq, "docs/plans/p.md")
-        self.assertEqual(result, {"repos": ["sandbox/api"], "ready": ["OMI-2", "OMI-3"]})
+        self.assertEqual(result, {"repos": ["sandbox/api"], "ready": ["OMI-2", "OMI-3"], "synced": {}, "not_synced": {}})
         self.assertEqual(hub_path(self.sq, "sandbox/api"),
                          self.root / ".omi" / "squad" / "hub" / "sandbox--api.git")
         self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
@@ -67,6 +67,7 @@ class Hub(unittest.TestCase):
         self.assertIsNone(self.board.show("OMI-1")["stage"])   # the feature item is not a task
         self.board.move_stage("OMI-2", "running")
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], [])   # never resets a stage
+        self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["synced"], {})   # unchanged: not "synced" again
 
     def test_init_refuses_draft_plan(self):
         (self.root / "docs" / "plans" / "q.md").write_text("# Q\n", encoding="utf-8")
@@ -170,6 +171,38 @@ class Hub(unittest.TestCase):
         self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
                          git(self.host, "rev-parse", "develop"))
 
+    def test_init_fast_forwards_a_clean_host(self):
+        # Catches: init refused ("hub develop is ahead of the host") by a clean host that is
+        # simply behind the hub; init must sync it instead of requiring a manual sync.
+        init(self._ports(), self.sq, "docs/plans/p.md")
+        sha = self.hub_commit({"x.go": "package a\n"})
+        result = init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertEqual(result.get("synced"), {"sandbox/api": sha})
+        self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["synced"], {})   # re-run: sha unchanged, not "synced" again
+        self.assertEqual(result.get("not_synced"), {})
+        self.assertEqual(git(self.host, "rev-parse", "develop"), sha)
+
+    def test_init_dirty_host_reports_not_synced(self):
+        # Catches: init dying on an uncommitted host (main must be told, not have init crash),
+        # or init going on without naming the repo it could not sync.
+        init(self._ports(), self.sq, "docs/plans/p.md")
+        (self.host / "a.go").write_text("package a // dirty\n", encoding="utf-8")
+        result = init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertIn("sandbox/api", result.get("not_synced", {}))
+        self.assertIn("uncommitted changes", result["not_synced"]["sandbox/api"])
+        self.assertNotIn("sandbox/api", result.get("synced", {}))
+
+    def test_init_dirty_and_behind_host_raises_uncommitted(self):
+        # Catches: a dirty, behind-the-hub host getting push_base's "run sync" advice (which
+        # would also fail on the uncommitted changes) instead of the uncommitted-changes reason.
+        init(self._ports(), self.sq, "docs/plans/p.md")
+        self.hub_commit({"x.go": "package a\n"})
+        (self.host / "a.go").write_text("package a // dirty\n", encoding="utf-8")
+        with self.assertRaises(SquadError) as ctx:
+            init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertIn("uncommitted changes", str(ctx.exception))
+        self.assertNotIn("run 'omi_squad.py sync' first", str(ctx.exception))
+
     def test_init_refuses_missing_develop(self):
         git(self.host, "branch", "-m", "develop", "main")
         with self.assertRaises(SquadError) as ctx:
@@ -178,13 +211,15 @@ class Hub(unittest.TestCase):
 
 
     def test_init_refuses_hub_ahead(self):
+        # Catches: init silently absorbing a diverged host develop (host has its own commit and the
+        # hub moved on) the way it syncs a clean host; a dirty host is reported in not_synced.
         init(self._ports(), self.sq, "docs/plans/p.md")
         self.hub_commit({"x.go": "package a\n"})
         (self.host / "y.go").write_text("package a\n", encoding="utf-8")
         git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: y")
         with self.assertRaises(SquadError) as ctx:
             init(self._ports(), self.sq, "docs/plans/p.md")
-        self.assertIn("hub develop is ahead of the host; run 'omi_squad.py sync' first", str(ctx.exception))
+        self.assertIn("cannot fast-forward host develop from the hub", str(ctx.exception))
 
     def test_init_needs_docker(self):
         class Down:
@@ -249,6 +284,18 @@ class InitFilesCheck(unittest.TestCase):
         self.plan.write_text(self.PLAN.format(extra=extra), encoding="utf-8")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("doc", "approve", "docs/plans/p.md")
+
+    def hub_commit(self, files, message="feat: on hub"):
+        scratch = Path(self._tmp.name) / f"scratch-{len(message)}-{len(files)}"
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(hub_path(self.sq, "sandbox/api")),
+                        str(scratch)], check=True)
+        git(scratch, "config", "user.name", "t"); git(scratch, "config", "user.email", "t@localhost")
+        for name, text in files.items():
+            target = scratch / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")
+        return git(scratch, "rev-parse", "HEAD")
 
     def test_init_refuses_missing_tests_in_files(self):
         with self.assertRaises(SquadError) as ctx:
@@ -319,6 +366,16 @@ class InitFilesCheck(unittest.TestCase):
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("doc", "approve", "docs/plans/p.md")
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2"])
+
+    def test_checks_run_after_sync(self):
+        # Catches: init checking a stale host (before sync) so a test the hub added that uses the modified
+        # module is invisible and the task starts editing a module the test breaks.
+        self.write_plan("- Unaffected: `omi-board/tests/test_x.py` (fixtures only)\n")
+        init(self._ports(), self.sq, "docs/plans/p.md")
+        self.hub_commit({"omi-board/tests/test_new.py": "from omi_board import items\n"})
+        with self.assertRaises(SquadError) as ctx:
+            init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertIn("omi-board/tests/test_new.py uses omi-board/scripts/omi_board/items.py", str(ctx.exception))
 
     def test_init_passes_when_marked_unaffected(self):
         self.write_plan("- Unaffected: `omi-board/tests/test_x.py` (fixtures only)\n")

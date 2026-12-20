@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 SUFFIXES = (".py", ".mjs", ".js")
 
 
-def _target(module_path: str):
+def module_target(module_path: str):
     """(package, module, is_entry_script) of a modified file, from its nearest `scripts/` parent folder."""
     parts = module_path.split("/")
     if "scripts" not in parts[:-1]:
@@ -31,7 +31,7 @@ def _python_uses(text: str, package: str, module: str) -> bool:
 
 
 def uses(test_path: str, text: str, module_path: str) -> bool:
-    package, module, entry = _target(module_path)
+    package, module, entry = module_target(module_path)
     if entry:
         plugin = module_path.split("/")[0]   # a repo-root scripts/ folder has no plugin: any test may use it
         return ((plugin == "scripts" or test_path.split("/")[0] == plugin)

@@ -27,6 +27,19 @@ def test_tests_are_files_under_a_tests_folder_outside_skipped_folders(tmp_path):
     assert not RepoFiles(tmp_path, tmp_path / "nope").has_repo()
 
 
+def test_sources_are_the_repo_py_files_sorted_outside_skipped_folders(tmp_path):
+    repo = make_check_repo(tmp_path)
+    for rel in ("pkg/b.py", "pkg/a.py", ".venv/lib/x/y.py", "build/z.py",
+                "node_modules/n.py", ".hidden/h.py", "pkg/notes.txt", "pkg/test_x.py"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("", encoding="utf-8")
+    files = RepoFiles(tmp_path, repo)
+    assert files.sources() == ["omi-board/scripts/omi_board.py",
+                               "omi-board/scripts/omi_board/items.py",
+                               "omi-board/tests/test_a.py", "omi-board/tests/test_b.py",
+                               "omi-board/tests/test_c.py", "pkg/a.py", "pkg/b.py", "pkg/test_x.py"]
+
+
 def test_workspace_repos_are_the_git_repos_of_the_apps(tmp_path):
     root = workspace(tmp_path, "a", "b/c")
     assert RepoFiles(root).workspace_repos() == ["a", "b/c"]
