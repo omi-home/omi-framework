@@ -121,6 +121,14 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             state["attempts"] = 0
             p.state.save(key, state)
             p.board.move_status(key, "in_progress")
+    lock_error = None
+    if start in ("gate", "fix", "review"):
+        # Lock before anything runs (the engineer in `fix` included): an auto-added path left in Files
+        # from an earlier run (there is no files remove) must still refuse while another item holds it.
+        try:
+            p.board.lock(key)
+        except SquadError as exc:
+            lock_error = exc
     if start in ("review", "gate"):
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
@@ -140,16 +148,11 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         _log_nudge(p, sq, key, nudges_before)
         return _stop(p, sq, key, stop)
 
+    if lock_error is not None:
+        paths = [f["path"] for f in p.board.show(key)["files"] if f'{f["path"]} (' in str(lock_error)]
+        return done(_scope_stop(p, key, paths or [str(lock_error)]))
     if stop:
         return done(stop)
-    if start in ("gate", "fix", "review"):
-        # Lock before the gate loop too: an auto-added path left in Files from an earlier run (there is no
-        # files remove) must still refuse while another item holds it, so re-gating never skips the lock.
-        try:
-            p.board.lock(key)
-        except SquadError as exc:
-            paths = [f["path"] for f in p.board.show(key)["files"] if f'{f["path"]} (' in str(exc)]
-            return done(_scope_stop(p, key, paths or [str(exc)]))
     gated = start == "review"
     while True:
         if gated:

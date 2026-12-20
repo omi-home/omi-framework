@@ -301,6 +301,33 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
         self.assertIn("omi-board/tests/test_x.py", stop.detail)
 
+    def _held_other_item(self):
+        self.board.call("add", "task", "Other", "--repo", "sandbox/api")
+        other = self.board.call("list", "--kind", "task")[-1]["key"]
+        self.board.call("edit", other, "--file", "modify:omi-board/tests/test_x.py")
+        self.board.call("lock", other)
+        return other
+
+    def test_gate_start_with_held_path_stops_scope(self):
+        # Catches: a re-gated task (start="gate") skipping the lock, so a path another item holds is never refused.
+        self._list_plugin_file()
+        self._held_other_item()
+        self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="gate")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/tests/test_x.py", stop.detail)
+        self.assertNotEqual(self.board.show("OMI-2")["stage"], "done")
+
+    def test_fix_start_with_held_path_stops_scope_before_engineer(self):
+        # Catches: start="fix" running the engineer before the lock check on a path another item holds.
+        self._list_plugin_file()
+        self._held_other_item()
+        self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="fix")
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertIn("omi-board/tests/test_x.py", stop.detail)
+        self.assertEqual(self.fake.harness_argvs("quality-control-engineer"), [])
+
     def test_outside_code_file_still_stops_scope(self):
         # Catches: a code file outside Files being auto-added like a test/doc file.
         self._list_plugin_file()

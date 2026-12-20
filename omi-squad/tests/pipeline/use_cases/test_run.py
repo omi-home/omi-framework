@@ -70,7 +70,7 @@ class SafeInMemory(unittest.TestCase):
         self.assertIn(("unlock", "OMI-2"), self.board.calls)
         self.assertIn(("move_stage", "OMI-2", "ready"), self.board.calls)
 
-    def test_unexpected_exception_is_infra(self):
+    def test_run_records_a_crashed_worker_as_infra(self):
         # Catches: an unexpected exception in run_task killing the worker thread, so `run` meets a
         # missing key in `stops` (KeyError) instead of an infra stop naming the failure.
         def crash(p, sq, key, **opts):

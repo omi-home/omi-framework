@@ -95,6 +95,7 @@ def test_new_task_of_started_plan_is_not_ready(board):
     out = _import(conn, root, plan)
     new_key = out["created"][0]
     assert get_item(items_ports(conn), new_key)["status"] == "todo"
+    assert _stage(board, new_key) is None
 
 
 def test_new_task_of_unstarted_plan_has_no_stage(board):
