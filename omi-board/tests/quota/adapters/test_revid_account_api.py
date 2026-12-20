@@ -55,10 +55,27 @@ class RevidAccountApiTest(unittest.TestCase):
         self.assertEqual(str(caught.exception), "revid: HTTP 401")
 
     def test_bad_answers(self):
-        for body in (b"<html>", ok({"credits": "many"}), ok({"email": "x@y"}), ok({"credits": True}), ok([1])):
+        for body in (b"<html>", ok({"credits": "many"}), ok({"email": "x@y"}), ok({"credits": True}), ok([1]),
+                     b'{"credits": NaN}', b'{"credits": Infinity}', b'{"credits": -Infinity}'):
             with self.subTest(body=body), self.assertRaisesRegex(BoardError, "^revid: "):
                 RevidAccountApi(None, Opener(body if isinstance(body, _Response) else _Response(body))).read_quota(
                     "A", SECRET, NOW, URL)
+
+    def test_odd_extra_fields_become_none(self):
+        # Catches: a dict plan or a string money reaching the balance row.
+        body = {"credits": 1, "goi": {"a": 1}, "value_vnd": "83410", "rate_per_minute": float("inf"),
+                "rate_concurrent": True}
+        _, (sample,) = RevidAccountApi(None, Opener(ok(body))).read_quota("A", SECRET, NOW, URL)
+        self.assertEqual((sample["plan"], sample["money"], sample["limits"]),
+                         (None, None, {"per_minute": None, "concurrent": None}))
+
+    def test_refuses_a_missing_or_plain_http_url(self):
+        # Catches: the bearer secret sent over http or to None.
+        for url in (None, "", "http://revidapi.com/v1/account"):
+            http = Opener(ok())
+            with self.subTest(url=url), self.assertRaisesRegex(BoardError, "^revid: no account URL"):
+                RevidAccountApi(None, http).read_quota("A", SECRET, NOW, url)
+            self.assertEqual(http.calls, [])
 
     def test_offline(self):
         with self.assertRaisesRegex(BoardError, "^revid: request failed"):

@@ -1,10 +1,17 @@
 """revid.ai key balance: one `GET {base_url}/account`; only the credits, their value, the plan and the rate limits
 are kept (the answer also holds an email and the key, which are never read)."""
 import json
+import math
 
 from ...shared.domain.errors import BoardError
 
 TIMEOUT = 15
+
+
+def _number(value):
+    """The value when it is a finite int/float (not a bool), else None."""
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return value if ok else None
 
 
 class RevidAccountApi:
@@ -16,6 +23,8 @@ class RevidAccountApi:
     def read_quota(self, account: str, secret: str, now: str, url: str | None = None) -> tuple[str, list[dict]]:
         import urllib.error
         import urllib.request
+        if not url or not url.startswith("https://"):
+            raise BoardError("revid: no account URL: set base_url or quota_url")
         request = urllib.request.Request(url, headers={"Authorization": f"Bearer {secret}"})
         try:
             with (self.opener or urllib.request.urlopen)(request, timeout=TIMEOUT) as response:
@@ -30,10 +39,11 @@ class RevidAccountApi:
         except OSError as exc:
             raise BoardError(f"revid: request failed ({type(exc).__name__})") from None
         credits = data.get("credits") if isinstance(data, dict) else None
-        if isinstance(credits, bool) or not isinstance(credits, (int, float)):
-            raise BoardError("revid: no numeric credits in the answer")
+        if _number(credits) is None:
+            raise BoardError("revid: no finite numeric credits in the answer")
         return "endpoint", [{"shape": "balance", "amount": float(credits), "unit": "credits", "limit": None,
-                             "money": data.get("value_vnd"), "currency": "VND", "plan": data.get("goi"),
-                             "limits": {"per_minute": data.get("rate_per_minute"),
-                                        "concurrent": data.get("rate_concurrent")},
+                             "money": _number(data.get("value_vnd")), "currency": "VND",
+                             "plan": data["goi"] if isinstance(data.get("goi"), str) else None,
+                             "limits": {"per_minute": _number(data.get("rate_per_minute")),
+                                        "concurrent": _number(data.get("rate_concurrent"))},
                              "expires_at": None}]
