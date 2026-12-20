@@ -85,6 +85,22 @@ class SafeInMemory(unittest.TestCase):
         self.assertEqual(seen, [True])
         self.assertNotIn("live-OMI-2", lock.held)
 
+    def test_run_returns_infra_stop_when_the_worker_raises(self):
+        # Catches: `run` raising KeyError for a key whose `_safe` itself raised (F-151).
+        class Parallel:
+            def each(self, work, keys, done):
+                for k in keys:
+                    try:
+                        done(k, work(k))
+                    except Exception:
+                        pass
+        images = mock.Mock()
+        p = dataclasses.replace(self.p, parallel=Parallel(), images=images)
+        with mock.patch("omi_squad.pipeline.use_cases.run._safe", side_effect=ValueError("corrupt state")), \
+                mock.patch("omi_squad.pipeline.use_cases.run.finish", side_effect=lambda p, sq, r: r):
+            stops = run(p, None, ["OMI-2"])
+        self.assertEqual([(s.key, s.kind) for s in stops], [("OMI-2", "infra")])
+
     def test_run_records_a_crashed_worker_as_infra(self):
         # Catches: an unexpected exception in run_task killing the worker thread, so `run` meets a
         # missing key in `stops` (KeyError) instead of an infra stop naming the failure.
