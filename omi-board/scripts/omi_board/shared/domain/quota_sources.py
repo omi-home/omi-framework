@@ -6,6 +6,8 @@ from .errors import BoardError
 QUOTA_SOURCES: dict[str, dict] = {
     "claude-subscription": {"label": "Claude Pro / Max usage", "shape": "windows", "kind": "subscription",
                             "read_cost": "~8 input tokens per read", "suggest_hosts": (), "default_url": None},
+    "revid-account": {"label": "revid account balance", "shape": "balance", "kind": "api", "read_cost": "free",
+                      "suggest_hosts": ("revidapi.com",), "default_url": "{base_url}/account"},
 }
 
 

@@ -1,8 +1,9 @@
 """Which quota reader reads each quota source. Adding a source is a new reader in SOURCES and its entry in
 shared.domain.quota_sources.QUOTA_SOURCES (a test pins the same keys)."""
 from .claude_subscription_api import ClaudeSubscriptionApi
+from .revid_account_api import RevidAccountApi
 
-SOURCES = {"claude-subscription": ClaudeSubscriptionApi}
+SOURCES = {"claude-subscription": ClaudeSubscriptionApi, "revid-account": RevidAccountApi}
 
 
 class Readers:

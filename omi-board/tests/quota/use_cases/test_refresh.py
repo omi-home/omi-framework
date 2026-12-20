@@ -155,6 +155,39 @@ class Refresh(unittest.TestCase):
         shown = current(quota_ports(self.conn), "B", NOW)
         self.assertEqual((shown["balance"]["amount"], shown["observed_at"]), (5.0, "2026-12-07T10:00:00.000Z"))
 
+    def test_refresh_reads_revid_balance(self):
+        # Catches: the revid read going to the wrong URL, ignoring quota_url, or leaving last_error behind.
+        import json as _json
+        seen = []
+
+        class Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return _json.dumps({"credits": 12.5, "value_vnd": 700, "goi": "basic", "rate_per_minute": 6,
+                                    "rate_concurrent": 2, "email": "x@y"}).encode()
+
+        def opener(req, timeout):
+            seen.append(req.full_url)
+            return Resp()
+
+        self.do(add_account_case, "rv", "api", "t", protocol="anthropic-messages", base_url="https://revidapi.com/v1",
+                secret="k", quota_source="revid-account")
+        with self.conn:
+            self.conn.execute("UPDATE accounts SET last_error='old' WHERE name='rv'")
+        refresh(quota_ports(self.conn, opener=opener), "rv", "t", NOW)
+        self.do(edit_account_case, "rv", "t", quota_url="https://other.example/acct")
+        refresh(quota_ports(self.conn, opener=opener), "rv", "t", NOW)
+        self.assertEqual(seen, ["https://revidapi.com/v1/account", "https://other.example/acct"])
+        self.assertIsNone(self.conn.execute("SELECT last_error FROM accounts WHERE name='rv'").fetchone()[0])
+        self.assertEqual(current(quota_ports(self.conn), "rv", NOW)["balance"]["amount"], 12.5)
+
     def test_refresh_401_sets_last_error(self):
         # Catches: a revoked token failing silently, so the rail never shows why the quota went stale.
         http = FakeHttp(usage=lambda: _http_error(USAGE_URL, 401, {}),

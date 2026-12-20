@@ -47,6 +47,10 @@ class ReadersTest(unittest.TestCase):
         self.assertIsNone(Readers(SqliteQuota(self.conn)).reader_for(None))
         self.assertIsNone(Readers(SqliteQuota(self.conn)).reader_for("api:anthropic-messages"))
 
+    def test_revid_account_has_a_reader(self):
+        from omi_board.quota.adapters.revid_account_api import RevidAccountApi
+        self.assertIsInstance(Readers(SqliteQuota(self.conn)).reader_for("revid-account"), RevidAccountApi)
+
     def test_sources_match_the_registry(self):
         self.assertEqual(list(SOURCES), list(QUOTA_SOURCES))
 

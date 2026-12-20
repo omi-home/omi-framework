@@ -21,6 +21,13 @@ class QuotaSources(unittest.TestCase):
                          {"label": "Claude Pro / Max usage", "shape": "windows", "kind": "subscription",
                           "read_cost": "~8 input tokens per read", "suggest_hosts": (), "default_url": None})
 
+    def test_revid_account_entry(self):
+        self.assertEqual(quota_sources.QUOTA_SOURCES["revid-account"],
+                         {"label": "revid account balance", "shape": "balance", "kind": "api", "read_cost": "free",
+                          "suggest_hosts": ("revidapi.com",), "default_url": "{base_url}/account"})
+        self.assertEqual(quota_sources.read_url("revid-account", "https://revidapi.com/v1", None),
+                         "https://revidapi.com/v1/account")
+
     def test_read_cost_pinned_to_the_claude_parser(self):
         self.assertEqual(quota_sources.QUOTA_SOURCES["claude-subscription"]["read_cost"], READ_COST)
 
