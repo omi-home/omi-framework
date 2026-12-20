@@ -4,7 +4,7 @@ from ..domain.criteria import criteria_for
 from ..domain.report import _carried_rows, _render_report
 from ..ports import Board, Ports
 from .bugs import bug_files, create_bug, sync_bug_files
-from .features_since import features_since
+from .features_since import features_since, unreleased_tasks
 from ...pipeline.domain.stops import Stop
 from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.paths import hub_path
@@ -57,12 +57,31 @@ def _previous(p: Ports, sq: Squad, key: str, criteria: list[dict], new_sha: str)
 
 def run(p: Ports, sq: Squad, repo: str) -> Stop:
     key = _chore_key(p.board, repo)
+    # Task 1 reopens the feature of a failed-criterion bug, so features_since would skip it.
+    open_bugs = [i["key"] for i in p.board.call("list", "--repo", repo)
+                 if i.get("kind") == "bug" and i.get("title", "").startswith("Quality control ")
+                 and i["title"].endswith(" failed") and i.get("status") not in ("done", "cancelled")]
+    if open_bugs:
+        raise SquadError(f"{repo}: quality-control bug(s) still open: {', '.join(open_bugs)}. "
+                         "Run them, then quality-control again")
     if not p.git.has_hub(repo):
         raise SquadError(f"{repo}: no hub {sq.base_branch}")
     p.plan.push_base(repo)
     sha = p.git.hub_sha(repo)
     features = features_since(p, sq, repo)
     criteria = [row for feature in features for row in criteria_for(feature, p.docs.read)]
+    if not criteria:
+        unreleased = unreleased_tasks(p, sq, repo)
+        if unreleased:
+            parents = []
+            for task in unreleased:
+                parent = task.get("parent")
+                label = f"{parent} ({p.board.show(parent).get('status')})" if parent else "none"
+                if label not in parents:
+                    parents.append(label)
+            raise SquadError(f"{repo}: {len(unreleased)} task(s) merged since the last release but no criteria to "
+                             f"check: {', '.join(t['key'] for t in unreleased)}. "
+                             f"Each needs a done feature with a spec or plan: {', '.join(parents)}")
     p.reports.make_run_folder(key)
     carried, check_ids = _previous(p, sq, key, criteria, sha)
     p.reports.write_criteria(key, [r for r in criteria if r["id"] in check_ids])

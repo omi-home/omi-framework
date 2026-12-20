@@ -70,6 +70,34 @@ class QualityControlRun(unittest.TestCase):
         criteria = (self.fake.runs(item["key"]) / "criteria.md").read_text(encoding="utf-8")
         self.assertIn("OMI-1.1", criteria)
 
+    def test_zero_criteria_with_unreleased_merge_refuses(self):
+        self.board.move_status("OMI-1", "todo")
+        with self.assertRaises(SquadError) as ctx:
+            run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception),
+                         "sandbox/api: 1 task(s) merged since the last release but no criteria to check: OMI-2. "
+                         "Each needs a done feature with a spec or plan: OMI-1 (todo)")
+        self.assertEqual(self.fake.qc_argvs(), [])
+        self.assertFalse(list((self.fake.root / ".omi/squad/runs").glob("*/acceptance.md")))
+
+    def test_no_merges_since_tag_still_passes(self):
+        git(self.fake.host, "tag", "v1.0.0", self.sha)
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+        self.assertEqual(self.fake.qc_argvs(), [])
+
+    def test_open_qc_bug_refuses(self):
+        bug = self.board.call("add", "bug", "Quality control OMI-1.1 failed", "--repo", "sandbox/api",
+                              "--parent", "OMI-1")["key"]
+        with self.assertRaises(SquadError) as ctx:
+            run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception), f"sandbox/api: quality-control bug(s) still open: {bug}. "
+                                             "Run them, then quality-control again")
+        self.assertEqual(self.fake.qc_argvs(), [])
+        self.board.move_status(bug, "done")
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+
     def test_run_without_a_hub_fails_and_creates_no_hub(self):
         # Catches: quality-control creating a hub for a never-init'ed repo
         # (push_base clones when the hub is missing) and then passing an empty
@@ -505,8 +533,9 @@ class QualityControlRun(unittest.TestCase):
 
     def test_no_features_passes_without_agent(self):
         # F5: no finished feature since the last tag -> passed, empty report with the sha, no agent run.
-        # Undo the setUp done marks so features_since finds nothing.
+        # Undo the setUp done marks and release the merge, so nothing is left to check.
         self.board.move_status("OMI-1", "todo")
+        git(self.fake.host, "tag", "v1.0.0", self.sha)
         before = len(self.fake.qc_argvs())
         stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "passed")
