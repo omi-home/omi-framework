@@ -21,6 +21,14 @@ class QuotaSources(unittest.TestCase):
                          {"label": "Claude Pro / Max usage", "shape": "windows", "kind": "subscription",
                           "read_cost": "~8 input tokens per read", "suggest_hosts": (), "default_url": None})
 
+    def test_huyide_key_usage_entry(self):
+        self.assertEqual(quota_sources.QUOTA_SOURCES["huyide-key-usage"],
+                         {"label": "HuyIDE key usage", "shape": "balance", "kind": "api", "read_cost": "free",
+                          "suggest_hosts": ("gateway.huyide.pro",),
+                          "default_url": "https://www.huyide.pro/api/key-usage"})
+        self.assertEqual(quota_sources.read_url("huyide-key-usage", "https://gateway.huyide.pro/v1", None),
+                         "https://www.huyide.pro/api/key-usage")
+
     def test_revid_account_entry(self):
         self.assertEqual(quota_sources.QUOTA_SOURCES["revid-account"],
                          {"label": "revid account balance", "shape": "balance", "kind": "api", "read_cost": "free",

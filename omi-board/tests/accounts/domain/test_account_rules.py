@@ -93,7 +93,7 @@ def test_check_quota_refusals_name_the_rule(monkeypatch):
         "default_url": "{base_url}/account"})
     check_quota("api", "x-account", 5, "https://y.example/account")
     cases = [
-        (("api", "nope", None, None), "unknown quota source 'nope': use claude-subscription, revid-account, x-account"),
+        (("api", "nope", None, None), "unknown quota source 'nope': use claude-subscription, revid-account, huyide-key-usage, x-account"),
         (("api", "claude-subscription", None, None),
          "quota source 'claude-subscription' is for subscription accounts, not api"),
         (("subscription", "x-account", None, None), "quota source 'x-account' is for api accounts, not subscription"),

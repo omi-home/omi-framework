@@ -188,6 +188,35 @@ class Refresh(unittest.TestCase):
         self.assertIsNone(self.conn.execute("SELECT last_error FROM accounts WHERE name='rv'").fetchone()[0])
         self.assertEqual(current(quota_ports(self.conn), "rv", NOW)["balance"]["amount"], 12.5)
 
+    def test_refresh_reads_huyide_balance(self):
+        # Catches: the HuyIDE sample failing to store, or the read not posting to the fixed URL.
+        import json as _json
+        seen = []
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return _json.dumps({"ok": True, "isValid": True, "status": "active", "planTier": "api_token",
+                                    "expiresAt": "2027-01-09T00:05:29.622Z", "name": "n",
+                                    "quota": {"tokenLimit": 100000000, "tokensRemaining": 58675905,
+                                              "bonusTokens": 0, "hourlyQuota": None, "weeklyQuota": None},
+                                    "recent_requests": [{}]}).encode()
+
+        def opener(req, timeout):
+            seen.append((req.full_url, req.get_method()))
+            return Resp()
+
+        self.do(add_account_case, "hy", "api", "t", protocol="anthropic-messages",
+                base_url="https://gateway.huyide.pro", secret="k", quota_source="huyide-key-usage")
+        refresh(quota_ports(self.conn, opener=opener), "hy", "t", NOW)
+        self.assertEqual(seen, [("https://www.huyide.pro/api/key-usage", "POST")])
+        self.assertEqual(current(quota_ports(self.conn), "hy", NOW)["balance"]["amount"], 58675905)
+
     def test_refresh_401_sets_last_error(self):
         # Catches: a revoked token failing silently, so the rail never shows why the quota went stale.
         http = FakeHttp(usage=lambda: _http_error(USAGE_URL, 401, {}),

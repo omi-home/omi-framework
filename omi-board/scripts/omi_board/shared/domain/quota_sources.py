@@ -8,6 +8,9 @@ QUOTA_SOURCES: dict[str, dict] = {
                             "read_cost": "~8 input tokens per read", "suggest_hosts": (), "default_url": None},
     "revid-account": {"label": "revid account balance", "shape": "balance", "kind": "api", "read_cost": "free",
                       "suggest_hosts": ("revidapi.com",), "default_url": "{base_url}/account"},
+    # shortcut: the web page's own API, not documented; on a shape change the read fails into last_error
+    "huyide-key-usage": {"label": "HuyIDE key usage", "shape": "balance", "kind": "api", "read_cost": "free",
+                         "suggest_hosts": ("gateway.huyide.pro",), "default_url": "https://www.huyide.pro/api/key-usage"},
 }
 
 
