@@ -1,5 +1,4 @@
 """A run: one task pipeline per key in parallel, then the idle step (drain the merge queue, clean up, sync, stop)."""
-import time
 
 from . import merge
 from . import run_task as run_task_use
@@ -9,10 +8,6 @@ from ..ports import Ports
 from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.kinds import TASK_KINDS
 from ...shared.domain.squad import Squad
-
-
-LIVE_LOCK_TRIES = 5
-LIVE_LOCK_WAIT = 0.2
 
 
 def _free(p: Ports, key: str, stop: Stop) -> Stop:
@@ -32,12 +27,7 @@ def _free_unstarted(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
 
 def _safe(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
     """One task's pipeline under the `live-<key>` lock, so `status` can tell a running stage from an orphaned one."""
-    for attempt in range(LIVE_LOCK_TRIES):   # a `status` probe can hold the lock for an instant
-        handle, acquired = p.merge_lock.lock(f"live-{key}")
-        if acquired:
-            break
-        if attempt < LIVE_LOCK_TRIES - 1:
-            time.sleep(LIVE_LOCK_WAIT)
+    handle = p.merge_lock.lock_live(f"live-{key}")
     try:
         return _guarded(p, sq, key, opts)
     finally:

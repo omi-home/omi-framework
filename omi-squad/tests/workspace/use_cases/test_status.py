@@ -132,6 +132,17 @@ class Status(unittest.TestCase):
     def test_gate_stage_resume_is_gate(self):
         self.assertEqual(self._orphans("gate", ["fix-1.md"])[0]["resume"], "omi_squad.py gate OMI-2")
 
+    def test_orphaned_qc_chore_resumes_with_quality_control(self):
+        # Catches: an orphaned quality-control chore told to `gate` (it has no branch to gate).
+        board = self.fake.board
+        key = board.call("add", "chore", "Quality control before release of omi-framework",
+                         "--repo", "omi-framework", "--level", "high")["key"]
+        board.call("label", key, "quality-control")
+        board.move_stage(key, "review")
+        orphan = [o for o in self.status(DaemonOff())["orphaned"] if o["key"] == key]
+        self.assertEqual(orphan, [{"key": key, "stage": "review",
+                                   "resume": "omi_squad.py quality-control omi-framework"}])
+
     def test_kept_blocked_branch(self):
         board, sq = self.fake.board, self.fake.sq
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status="BLOCKED", question="no db")

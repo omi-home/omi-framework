@@ -87,13 +87,32 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(seen["plan"], (self.fake.root / "docs/plans/p.md").read_bytes())
         self.assertTrue(seen["board"])
 
+    def test_snapshot_failure_leaves_chore_done(self):
+        # Catches: a failed context copy leaving the chore at `review` with no lock (orphaned for good).
+        locks = mock.Mock(wraps=self.ports().locks)
+        ports = dataclasses.replace(self.ports(), locks=locks)
+        with mock.patch.object(type(ports.reports), "snapshot_board", side_effect=InfraError("disk full")):
+            with self.assertRaises(InfraError):
+                run(ports, self.sq, "sandbox/api")
+        self.assertNotEqual(self.qc_item()["stage"], "review")
+        locks.lock_live.assert_not_called()
+        self.assertEqual(self.fake.qc_argvs(), [])
+
+    def test_live_lock_uses_lock_live(self):
+        locks = mock.Mock(wraps=self.ports().locks)
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        run(dataclasses.replace(self.ports(), locks=locks), self.sq, "sandbox/api")
+        locks.lock_live.assert_called_once_with(f"live-{self.qc_item()['key']}")
+        locks.lock.assert_not_called()
+
     def test_live_lock_held_during_agent_run(self):
         events = []
 
         class Locks:
-            def lock(_, name):
-                events.append(("lock", name))
-                return name, True
+            def lock_live(_, name):
+                events.append(("lock_live", name))
+                return name
 
             def unlock(_, handle):
                 events.append(("unlock", handle))
@@ -108,7 +127,7 @@ class QualityControlRun(unittest.TestCase):
         self.fake.quality_control = agent
         run(dataclasses.replace(self.ports(), locks=Locks()), self.sq, "sandbox/api")
         key = self.qc_item()["key"]
-        self.assertEqual(events, [("lock", f"live-{key}"), ("agent",), ("unlock", f"live-{key}")])
+        self.assertEqual(events, [("lock_live", f"live-{key}"), ("agent",), ("unlock", f"live-{key}")])
 
     def test_zero_criteria_with_unreleased_merge_refuses(self):
         self.board.move_status("OMI-1", "todo")

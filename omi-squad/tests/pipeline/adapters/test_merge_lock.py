@@ -2,6 +2,7 @@
 import helpers  # noqa: F401
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,3 +47,18 @@ class MergeLockTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_lock_live_retries_while_probed(self):
+        # Catches: a `status` probe holding the lock for an instant leaving the holder with no live lock.
+        results = iter([(None, False), ("h", True)])
+        with mock.patch.object(self.locks, "lock", side_effect=lambda name: next(results)), \
+                mock.patch("omi_squad.pipeline.adapters.merge_lock.time.sleep") as sleep:
+            self.assertEqual(self.locks.lock_live("live-OMI-2"), "h")
+        self.assertEqual(sleep.call_count, 1)
+
+    def test_lock_live_gives_up_after_all_tries(self):
+        other, _ = MergeLock(self.sq).lock("live-OMI-2")
+        with mock.patch("omi_squad.pipeline.adapters.merge_lock.time.sleep") as sleep:
+            self.assertIsNone(self.locks.lock_live("live-OMI-2"))
+        self.assertEqual(sleep.call_count, 4)
+        MergeLock(self.sq).unlock(other)

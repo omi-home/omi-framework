@@ -92,15 +92,11 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
         return Stop(key, "passed", "")
     # F1: the previous report must not survive into this run (carried rows are already read above).
     p.reports.remove_report(key)
-    # F7: stage review while the rev slot is held, so slots._stale sees the lock as live.
-    # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
-    # _chore_key/reports find the chore whatever its stage.
-    p.board.move_stage(key, "review")
     # The cited specs and plans (the `source` before its last `:`) and a board snapshot, for the agent to read.
     cited = sorted({row["source"].rpartition(":")[0] or row["source"]
                     for row in criteria if row["id"] in check_ids and row.get("source")})
     p.reports.copy_context(key, cited)
-    p.reports.snapshot_board(key)
+    p.reports.snapshot_board(key)   # before `review`: a failure here must not strand the chore at review
 
     def remove_group() -> None:
         # hold no group, so the run's finish never _cleanups this chore (which would delete
@@ -111,8 +107,13 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
         except InfraError:
             pass
 
-    handle, _ = p.locks.lock(f"live-{key}")   # so `status` sees the running chore as live, not orphaned
+    handle = None
+    # F7: stage review while the rev slot is held, so slots._stale sees the lock as live.
+    # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
+    # _chore_key/reports find the chore whatever its stage.
     try:
+        handle = p.locks.lock_live(f"live-{key}")   # so `status` sees the running chore as live, not orphaned
+        p.board.move_stage(key, "review")
         # extra=("browser",): the container is created from the browser image, not the base one (F-68).
         outcome = p.agents.agent_run(
             key, kind="rev", role=ROLE, level="high", finish=False, extra=("browser",),

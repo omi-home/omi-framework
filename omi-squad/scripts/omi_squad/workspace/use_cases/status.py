@@ -3,7 +3,6 @@ from ...shared.domain.errors import InfraError
 from ...shared.domain.kinds import TASK_KINDS
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
-from ..domain.resume import ORPHAN_STAGES, resume_command
 from ..ports import Ports
 
 
@@ -11,8 +10,18 @@ def _branch_on_hub(p: Ports, sq: Squad, repo: str, key: str) -> bool:
     return bool(p.git.run(hub_path(sq, repo), "rev-parse", "--verify", "-q", f"task/{key}", check=False))
 
 
-def _resume(p: Ports, key: str, stage: str) -> str:
-    return resume_command(key, stage, p.runs.names(key, "fix-*.md") if stage == "fixing" else [])
+ORPHAN_STAGES = ("running", "fixing", "gate", "review")
+
+
+def _resume(p: Ports, item: dict) -> str:
+    key = item["key"]
+    if "quality-control" in (item.get("labels") or []):
+        return f"omi_squad.py quality-control {item.get('repo') or ''}"
+    fixes = p.runs.names(key, "fix-*.md") if item["stage"] == "fixing" else []
+    numbered = [(int(n[4:-3]), n) for n in fixes if n[4:-3].isdigit()]
+    if numbered:
+        return f"omi_squad.py fix {key} .omi/squad/runs/{key}/{max(numbered)[1]}"
+    return f"omi_squad.py gate {key}"
 
 
 def status(p: Ports, sq: Squad) -> dict:
@@ -42,7 +51,7 @@ def status(p: Ports, sq: Squad) -> dict:
         resources = None
     kept = [{"key": i["key"], "reason": f"blocked: branch task/{i['key']} and its session kept"}
             for i in tasks if i["status"] == "blocked" and _branch_on_hub(p, sq, i["repo"] or "", i["key"])]
-    orphaned = [{"key": i["key"], "stage": i["stage"], "resume": _resume(p, i["key"], i["stage"])}
+    orphaned = [{"key": i["key"], "stage": i["stage"], "resume": _resume(p, i)}
                 for i in tasks if i["stage"] in ORPHAN_STAGES and not p.locks.held(f"live-{i['key']}")]
     totals = {**agent["totals"], "unpriced": agent["totals"].get("unpriced",
                      sum(1 for r in agent["runs"]
