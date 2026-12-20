@@ -1,8 +1,9 @@
-from ..domain.account_rules import blank, check_account, check_prices, secret_fields
+from ..domain.account_rules import blank, check_account, check_prices, check_quota, secret_fields
 from ..ports import Ports
 from ...shared.domain.errors import BoardError
 
-_EDITABLE = frozenset({"secret", "base_url", "protocol", "auth_header", "enabled", "prices", "rename"})
+_EDITABLE = frozenset({"secret", "base_url", "protocol", "auth_header", "enabled", "prices", "rename",
+                       "quota_source", "min_balance", "quota_url"})
 
 
 def edit_account(p: Ports, name: str, actor: str, **fields) -> dict:
@@ -21,6 +22,16 @@ def edit_account(p: Ports, name: str, actor: str, **fields) -> dict:
         auth_header = row["auth_header"]
     auth_header = check_account(row["kind"], protocol, auth_header, base_url, None)
     for column, value in (("protocol", protocol), ("auth_header", auth_header), ("base_url", base_url)):
+        if value != row[column]:
+            changes[column] = value
+            p.accounts.log_change(actor, name, column, row[column], value)
+    quota = {"quota_source": blank(fields["quota_source"]) if "quota_source" in fields else row["quota_source"],
+             "min_balance": fields["min_balance"] if "min_balance" in fields else row["min_balance"],
+             "quota_url": blank(fields["quota_url"]) if "quota_url" in fields else row["quota_url"]}
+    check_quota(row["kind"], quota["quota_source"], quota["min_balance"], quota["quota_url"])
+    if quota["min_balance"] is not None:
+        quota["min_balance"] = float(quota["min_balance"])
+    for column, value in quota.items():
         if value != row[column]:
             changes[column] = value
             p.accounts.log_change(actor, name, column, row[column], value)

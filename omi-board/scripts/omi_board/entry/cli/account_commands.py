@@ -14,10 +14,30 @@ def _prices(args) -> dict:
             if getattr(args, f"price_{key}") is not None}
 
 
+def _min_balance(value):
+    """`--min-balance 5` -> 5.0; `none` clears."""
+    value = _nullable(value)
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        raise BoardError(f"min_balance '{value}' must be a number ≥ 0") from None
+
+
+def _quota(args) -> dict:
+    """The quota flags given; on edit `none` clears each."""
+    fields = {k: _nullable(getattr(args, k)) for k in ("quota_source", "quota_url") if getattr(args, k) is not None}
+    if args.min_balance is not None:
+        fields["min_balance"] = _min_balance(args.min_balance)
+    return fields
+
+
 def _cmd_sc_account_add(args, conn, root):
     data, text = _account_out(add_account_case.add_account(wiring.accounts_ports(conn), args.name, args.kind, args.actor, protocol=args.protocol,
                                              auth_header=args.auth_header, base_url=args.base_url,
-                                             secret=_stdin_secret(args.secret), prices=_prices(args)))
+                                             secret=_stdin_secret(args.secret), prices=_prices(args),
+                                             **_quota(args)))
     if args.kind == "subscription":
         text += "\n" + _OFF_HINT.format(name=args.name)
     return data, text
@@ -32,6 +52,7 @@ def _cmd_sc_account_edit(args, conn, root):
         fields["enabled"] = args.enabled
     if prices := _prices(args):
         fields["prices"] = prices
+    fields.update(_quota(args))
     return _account_out(edit_account_case.edit_account(wiring.accounts_ports(conn), args.name, args.actor, **fields))
 
 
@@ -100,6 +121,10 @@ def register(ssub, common):
         ap.add_argument("--secret", help="only '-': read the secret from stdin")
         for price in ("input", "output", "cache-read", "cache-write"):
             ap.add_argument(f"--price-{price}", type=float, help="USD per million tokens")
+        clear = "; 'none' clears it" if edit else ""
+        ap.add_argument("--quota-source", help="where its quota is read from (ids in `squad-config show`)" + clear)
+        ap.add_argument("--min-balance", help="skip the account at or under this balance, in the source's unit" + clear)
+        ap.add_argument("--quota-url", help="https URL the source reads instead of its default" + clear)
 
     account_fields(_leaf(asub, common, "add", _cmd_sc_account_add, "add an account"), edit=False)
     p = _leaf(asub, common, "edit", _cmd_sc_account_edit, "change an account")
@@ -119,7 +144,7 @@ def register(ssub, common):
     p.add_argument("name"); p.add_argument("--event", required=True, help="only '-': stream-json lines on stdin")
     p.add_argument("--harness", default="claudecode", help="the harness whose event lines these are")
     _leaf(asub, common, "refresh", _cmd_sc_account_refresh,
-         "read an account's quota now (usage endpoint, else a max_tokens 0 messages call)").add_argument("name")
+         "read an account's quota from its quota source now").add_argument("name")
     p = _leaf(asub, common, "models", _cmd_sc_account_models, "add or remove an account's models, set its fast model")
     p.add_argument("name")
     p.add_argument("--add", action="append", default=[]); p.add_argument("--remove", action="append", default=[])

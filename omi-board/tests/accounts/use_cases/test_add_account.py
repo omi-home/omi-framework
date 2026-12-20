@@ -37,6 +37,22 @@ class AddAccount(unittest.TestCase):
         account = shown["accounts"][0]
         self.assertEqual((account["secret_hint"], account["has_secret"]), ("...2345", True))
 
+    def test_quota_source(self):
+        sub = self.do(add_account, "S", "subscription", "t", secret="tok-S-0000")
+        self.assertEqual((sub["quota_source"], sub["min_balance"], sub["quota_url"], sub["read_cost"]),
+                         ("claude-subscription", None, None, "~8 input tokens per read"))
+        api = self.do(add_account, "K", "api", "t", protocol="openai-chat", base_url="https://x.example/v1")
+        self.assertEqual((api["quota_source"], api["read_cost"]), (None, None))
+        with self.assertRaisesRegex(BoardError, "is for subscription accounts, not api$"):
+            self.do(add_account, "K2", "api", "t", protocol="openai-chat", base_url="https://x.example/v1",
+                    quota_source="claude-subscription")
+        with self.assertRaisesRegex(BoardError, "^min_balance needs a balance quota source$"):
+            self.do(add_account, "K3", "api", "t", protocol="openai-chat", base_url="https://x.example/v1",
+                    min_balance=1)
+        self.assertFalse(self.conn.execute("SELECT 1 FROM accounts WHERE name IN ('K2', 'K3')").fetchall())
+        self.assertIn(("S", "quota_source", "claude-subscription"), [tuple(r) for r in self.conn.execute(
+            "SELECT name, field, new_value FROM settings_events")])
+
     def test_subscription_priority_and_models(self):
         first = self.do(add_account, "A", "subscription", "t", secret="tok-A-0000",
                         models=["sonnet", " sonnet", "opus"])

@@ -52,5 +52,10 @@ class Due(unittest.TestCase):
         self.assertEqual(due(p, NOW, {}), [])
 
 
+    def test_due_skips_an_account_without_a_quota_source(self):
+        # Catches: the poller choosing the reader by provider, so a subscription opted out of quota reads is read.
+        self.do(edit_account_case, "B", "t", quota_source=None)
+        self.assertEqual(due(quota_ports(self.conn), NOW, {}), ["A"])
+
 if __name__ == "__main__":
     unittest.main()

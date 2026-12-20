@@ -9,8 +9,8 @@ class Providers(unittest.TestCase):
         self.assertEqual(providers.provider_of({"kind": "subscription", "protocol": None}), "claude-subscription")
         self.assertEqual(providers.provider_of({"kind": "api", "protocol": "openai-chat"}), "api:openai-chat")
 
-    def test_reader_providers(self):
-        self.assertEqual(providers.READER_PROVIDERS, ("claude-subscription",))
+    def test_reader_providers_moved_to_the_quota_sources(self):
+        self.assertFalse(hasattr(providers, "READER_PROVIDERS"))
 
     def test_subscription_types(self):
         subs = providers.subscriptions()

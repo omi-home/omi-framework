@@ -19,7 +19,9 @@ def repo(tmp_path):
             secret = b"sealed" if name == "A" else None
             hint = "...0000" if name == "A" else None
             prices = {"input": 1.5} if name == "ds" else {}
-            r.insert_account(name, kind, protocol, None, base_url, secret, hint, priority, prices, 1)
+            source = "claude-subscription" if kind == "subscription" else None
+            r.insert_account(name, kind, protocol, None, base_url, secret, hint, priority, prices, 1,
+                             quota_source=source, min_balance=2.5 if name == "ds" else None)
     yield conn, r
     conn.close()
 
@@ -37,6 +39,8 @@ def test_account_dict_shows_the_hint_never_the_sealed_secret(repo):
     ds = r.account_dict(r.account("ds"))
     assert ds["prices"]["input"] == 1.5
     assert ds["read_cost"] is None
+    assert (shown["quota_source"], shown["min_balance"], shown["quota_url"]) == ("claude-subscription", None, None)
+    assert (ds["quota_source"], ds["min_balance"], ds["quota_url"]) == (None, 2.5, None)
 
 
 def test_order_renumber_and_remove(repo):

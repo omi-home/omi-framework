@@ -71,9 +71,10 @@ class ClaudeSubscriptionApi:
             raise BoardError(f"no rate-limit headers in the probe answer (HTTP {status})")
         return samples
 
-    def read_quota(self, account: str, secret: str, now: str) -> tuple[str, list[dict]]:
+    def read_quota(self, account: str, secret: str, now: str, url: str | None = None) -> tuple[str, list[dict]]:
         """`("endpoint", samples)` from the usage endpoint unless its Retry-After is still ahead or it has nothing,
-        else `("read", samples)` from the `max_tokens: 0` call. Must run outside any transaction."""
+        else `("read", samples)` from the `max_tokens: 0` call. `url` is ignored: Claude's URLs are fixed. Must run outside
+        any transaction."""
         retry = self.quota.usage_retry_after(account)
         if retry is None or retry <= now:
             samples = self._ask_usage_endpoint(account, secret, now)

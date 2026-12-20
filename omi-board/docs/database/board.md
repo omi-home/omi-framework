@@ -26,6 +26,7 @@ erDiagram
     accounts |o--o{ profiles : "pinned by (account_id)"
     accounts ||--o{ account_models : offers
     accounts ||--o{ account_usage_samples : "quota of"
+    accounts ||--o{ account_balance_samples : "balance of"
 
     schema_version {
         integer version UK
@@ -165,6 +166,9 @@ erDiagram
         real price_output
         real price_cache_read
         real price_cache_write
+        text quota_source
+        real min_balance
+        text quota_url
     }
     account_models {
         integer account_id FK
@@ -172,12 +176,26 @@ erDiagram
     }
     account_usage_samples {
         integer account_id FK
-        text window
+        text window "five_hour|seven_day|hourly|weekly"
         real utilization
         text resets_at
         text status
         text observed_at
         text source "run|read|endpoint"
+    }
+    account_balance_samples {
+        integer account_id FK
+        real amount
+        text unit
+        real balance_limit
+        real money
+        text currency
+        text plan
+        integer per_minute
+        integer concurrent
+        text expires_at
+        text observed_at
+        text source "read|endpoint"
     }
     profiles {
         text name UK
@@ -218,8 +236,9 @@ erDiagram
 - `documents`: a spec (`docs/specs/*.md`), plan (`docs/plans/*.md`) or design folder (`docs/design/<feature>`) of the workspace, path unique per project (v3); the file stays the source, the board never writes it. Kind `spec|plan|design`, title, status `draft|approved|superseded`, the approved version and who/when, the document that supersedes it; "changed since approval" = the approved version's sha256 ≠ the latest one's, computed, not stored. Item ↔ document relations are `item_links` (`spec|plan|design`, target = path).
 - `document_versions`: a snapshot of a document's content, numbered 1, 2, … per document, append-only, a new one only when the sha256 differs from the latest (it may repeat an older one); a design snapshot is its files by name, each `--- <name>` then the text (`.md/.html/.css/.js/.txt` up to 512 KiB; other files only named, `(not stored)`).
 - `squad_settings`: omi-squad settings, one row per key `runner|base_branch|max_parallel|max_attempts|quota_threshold|account_pick|gate_slots|quota_refresh_minutes` with a text value (v4; `account_pick` is `priority|least_used|round_robin`, added by migration 5, which rebuilt the key CHECK; `gate_slots` is a whole number 1..8, default 2, added by migration 7, which rebuilt the key CHECK again; `quota_refresh_minutes` is a whole number 0..1440, default 10, 0 = no periodic read, added by migration 8, which rebuilt it once more); a missing row means the default kept in code.
-- `accounts`: harness accounts omi-squad runs agents with (v4): unique name, kind `subscription|api`, `protocol` `anthropic-messages|openai-chat|openai-responses|google` (null for a subscription, required for api), `auth_header` `bearer|x-api-key` (api + anthropic-messages only), `base_url` (api only; required unless anthropic-messages + x-api-key, checked by `squad_config`), the secret sealed by `secret_box` (Windows DPAPI for the board's Windows user; plain UTF-8 elsewhere) and its `secret_hint` (`...` + last 4; a hint stored earlier keeps `…` until its secret is set again), the optional `fast_model` (one of its models), failover priority among subscriptions (null for api: an api account is used only by a profile that pins it), enabled, `resting_until` and `last_error` after a usage limit (`last_error` also after a failed quota read), `usage_retry_after` (when a quota refresh may ask the usage endpoint again, from its 429 `Retry-After`), prices per million tokens (input, output, cache read, cache write).
+- `accounts`: harness accounts omi-squad runs agents with (v4): unique name, kind `subscription|api`, `protocol` `anthropic-messages|openai-chat|openai-responses|google` (null for a subscription, required for api), `auth_header` `bearer|x-api-key` (api + anthropic-messages only), `base_url` (api only; required unless anthropic-messages + x-api-key, checked by `squad_config`), the secret sealed by `secret_box` (Windows DPAPI for the board's Windows user; plain UTF-8 elsewhere) and its `secret_hint` (`...` + last 4; a hint stored earlier keeps `…` until its secret is set again), the optional `fast_model` (one of its models), failover priority among subscriptions (null for api: an api account is used only by a profile that pins it), enabled, `resting_until` and `last_error` after a usage limit (`last_error` also after a failed quota read), `usage_retry_after` (when a quota refresh may ask the usage endpoint again, from its 429 `Retry-After`), prices per million tokens (input, output, cache read, cache write), and (v14) `quota_source` (the id of the quota source its quota is read from, one of `shared/domain/quota_sources.py`'s `QUOTA_SOURCES`, fitting the account's kind; null = no quota read, never skipped for quota; migration 14 set `claude-subscription` on every subscription), `min_balance` (in the source's unit, only with a balance source; null = never skipped for balance) and `quota_url` (an `https://` URL the source reads instead of its default, only for a source whose URL is overridable).
 - `account_models`: the model names an account offers to profiles (v4), unique per account; deleted with the account.
-- `account_usage_samples`: observed quota of a subscription (v4): window `five_hour|seven_day`, utilization as a fraction 0-1, `resets_at`, status, `observed_at`, `source` `run|read|endpoint` (a run's event, a `max_tokens: 0` read, the usage endpoint; added as a late v4 column, older rows `run`); written by `quota` (parsed `rate_limit_event` lines or `refresh`, by hand or by the web server's poller), pruned after 8 days on insert; deleted with the account.
+- `account_usage_samples`: observed quota of a subscription (v4): window `five_hour|seven_day|hourly|weekly` (v14 rebuilt the table to add `hourly|weekly`, every row kept), utilization as a fraction 0-1, `resets_at`, status, `observed_at`, `source` `run|read|endpoint` (a run's event, a `max_tokens: 0` read, the usage endpoint; added as a late v4 column, older rows `run`); written by `quota` (parsed `rate_limit_event` lines or `refresh`, by hand or by the web server's poller), pruned after 8 days on insert; deleted with the account.
+- `account_balance_samples`: observed balance of an account whose quota source is a balance one (v14): `amount` left in `unit`, the optional `balance_limit`, `money` value in `currency`, `plan`, fixed rate limits `per_minute` and `concurrent`, `expires_at`, `observed_at`, `source` `read|endpoint`; deleted with the account.
 - `profiles`: agent profiles (v4): unique name, role `engineer|reviewer`, harness, model, effort `low|medium|high|xhigh|max`, the optional pinned account (`account_id`; null = failover over enabled subscriptions), level `low|medium|high` (the tasks it runs) and `position` inside its role + level (1 = tried first; a new profile goes after the subscription-backed ones, or among the api-pinned ones by `price_input + price_output`, unknown last), and `enabled` (1; 0 = off: kept in place but never picked, `pick` of it is refused). A board that applied an earlier draft of v4 gets `level` from the name (`engineer-deep`, `reviewer` → `high`, others `medium`) and positions 1..n by id on open. Migration 9 inserts the five default profiles, enabled, when `profiles` is empty and `accounts` is not (an upgraded board keeps them on); a board with no accounts keeps them off in code.
 - `settings_events`: history of every squad setting, account and profile change (actor, entity `setting|account|profile`, name, field, old → new); a secret is logged only as field `secret` with value `changed`, never the secret.

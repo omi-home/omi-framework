@@ -9,7 +9,7 @@ from ...shared.domain.providers import provider_of
 
 
 class SqliteAccounts:
-    """`read_cost(provider)` is the cost of one quota read of that provider's accounts (None: it has no read)."""
+    """`read_cost(source)` is the cost of one quota read from that quota source (None: no source, no read)."""
 
     def __init__(self, conn, read_cost: Callable[[str], str | None]):
         self.conn, self.read_cost = conn, read_cost
@@ -36,13 +36,13 @@ class SqliteAccounts:
 
     def account_dict(self, r) -> dict:
         """An account as shown: never its secret, only the hint; `usage` is filled by the caller."""
-        provider = provider_of(r)
         return {"name": r["name"], "kind": r["kind"], "protocol": r["protocol"], "auth_header": r["auth_header"],
                 "base_url": r["base_url"], "secret_hint": r["secret_hint"], "has_secret": r["secret"] is not None,
                 "fast_model": r["fast_model"], "models": self.models(r["id"]), "priority": r["priority"],
                 "enabled": bool(r["enabled"]), "resting_until": r["resting_until"], "last_error": r["last_error"],
                 "prices": {p: r[f"price_{p}"] for p in PRICES}, "usage": {},
-                "provider": provider, "read_cost": self.read_cost(provider)}
+                "provider": provider_of(r), "quota_source": r["quota_source"], "min_balance": r["min_balance"],
+                "quota_url": r["quota_url"], "read_cost": self.read_cost(r["quota_source"])}
 
     def subscription_accounts(self) -> list:
         """Every enabled subscription by priority (secret or not: the checks and pick filter it themselves)."""
@@ -57,13 +57,13 @@ class SqliteAccounts:
             "SELECT name FROM accounts WHERE kind='subscription' ORDER BY priority, id")]
 
     def insert_account(self, name, kind, protocol, auth_header, base_url, secret, secret_hint, priority, prices,
-                       enabled) -> int:
+                       enabled, quota_source=None, min_balance=None, quota_url=None) -> int:
         cur = self.conn.execute(
             "INSERT INTO accounts(name, kind, protocol, auth_header, base_url, secret, secret_hint, priority,"
-            " price_input, price_output, price_cache_read, price_cache_write, enabled)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " price_input, price_output, price_cache_read, price_cache_write, enabled, quota_source, min_balance,"
+            " quota_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (name, kind, protocol, auth_header, base_url, secret, secret_hint, priority,
-             *(prices.get(p) for p in PRICES), enabled))
+             *(prices.get(p) for p in PRICES), enabled, quota_source, min_balance, quota_url))
         return cur.lastrowid
 
     def update_account(self, account_id: int, **fields) -> None:

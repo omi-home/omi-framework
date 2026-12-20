@@ -52,6 +52,27 @@ class SquadConfigCli(unittest.TestCase):
             run_cli_json(self.root, "squad-config", "profile", "edit", p, "--enable")
         return out
 
+    def test_quota_source_set_and_cleared(self):
+        self.assertEqual(self.add_x(on=False)["quota_source"], "claude-subscription")
+        out = run_cli_json(self.root, "squad-config", "account", "edit", "x", "--quota-source", "none")
+        self.assertIsNone(out["quota_source"])
+        code, stdout, _ = run_cli(self.root, "squad-config", "account", "edit", "x", "--quota-source", "none",
+                                  "--json")
+        self.assertEqual(code, 0)
+        self.assertIn('"quota_source": null', stdout)
+        out = run_cli_json(self.root, "squad-config", "account", "edit", "x", "--quota-source", "claude-subscription")
+        self.assertEqual(out["quota_source"], "claude-subscription")
+        code, _, err = run_cli(self.root, "squad-config", "account", "edit", "x", "--min-balance", "5")
+        self.assertNotEqual(code, 0)
+        self.assertIn("min_balance needs a balance quota source", err)
+        code, _, err = run_cli(self.root, "squad-config", "account", "add", "k", "--kind", "api",
+                               "--protocol", "openai-chat", "--base-url", "https://k.example/v1",
+                               "--quota-source", "claude-subscription")
+        self.assertNotEqual(code, 0)
+        self.assertIn("is for subscription accounts, not api", err)
+        self.assertIsNone(run_cli_json(self.root, "squad-config", "account", "add", "k", "--kind", "api",
+                                       "--protocol", "openai-chat", "--base-url", "https://k.example/v1")["quota_source"])
+
     def test_add_subscription_says_it_is_off_until_it_has_models(self):
         code, out, err = with_stdin(SECRET + "\n", run_cli, self.root, "squad-config", "account", "add", "x",
                                     "--kind", "subscription", "--secret", "-")

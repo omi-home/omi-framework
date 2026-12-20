@@ -423,6 +423,50 @@ SELECT id, item_id, path, action, 'plan', created_at, updated_at FROM item_files
 DROP TABLE item_files;
 ALTER TABLE item_files_new RENAME TO item_files;
 """,
+    # 14: a quota source per account (every subscription reads Claude's windows; api accounts none), its minimum
+    # balance and URL override; window samples widened to hourly/weekly (rebuilt: SQLite cannot widen a CHECK;
+    # every row, id and index is kept); balance samples in their own table.
+    f"""
+ALTER TABLE accounts ADD COLUMN quota_source TEXT;
+ALTER TABLE accounts ADD COLUMN min_balance REAL;
+ALTER TABLE accounts ADD COLUMN quota_url TEXT;
+UPDATE accounts SET quota_source='claude-subscription' WHERE kind='subscription';
+CREATE TABLE account_usage_samples_new (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    window TEXT NOT NULL CHECK (window IN ('five_hour','seven_day','hourly','weekly')),
+    utilization REAL NOT NULL,
+    resets_at TEXT,
+    status TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'run' CHECK (source IN ('run','read','endpoint')),
+    {_STAMPS}
+);
+INSERT INTO account_usage_samples_new(id, account_id, window, utilization, resets_at, status, observed_at, source,
+                                      created_at, updated_at)
+SELECT id, account_id, window, utilization, resets_at, status, observed_at, source, created_at, updated_at
+FROM account_usage_samples;
+DROP TABLE account_usage_samples;
+ALTER TABLE account_usage_samples_new RENAME TO account_usage_samples;
+CREATE INDEX account_usage_samples_account_window ON account_usage_samples(account_id, window, observed_at);
+CREATE TABLE account_balance_samples (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    amount REAL NOT NULL,
+    unit TEXT NOT NULL,
+    balance_limit REAL,
+    money REAL,
+    currency TEXT,
+    plan TEXT,
+    per_minute INTEGER,
+    concurrent INTEGER,
+    expires_at TEXT,
+    observed_at TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('read','endpoint')),
+    {_STAMPS}
+);
+CREATE INDEX account_balance_samples_account_observed ON account_balance_samples(account_id, observed_at);
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

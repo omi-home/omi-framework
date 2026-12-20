@@ -20,11 +20,11 @@ class Accounts(Protocol):
 
 
 class QuotaReader(Protocol):
-    def read_quota(self, account: str, secret: str, now: str) -> tuple[str, list[dict]]: ...
+    def read_quota(self, account: str, secret: str, now: str, url: str | None = None) -> tuple[str, list[dict]]: ...
 
 
 class Readers(Protocol):
-    def reader_for(self, provider: str) -> QuotaReader | None: ...
+    def reader_for(self, source: str | None) -> QuotaReader | None: ...
 
 
 @dataclass(frozen=True)

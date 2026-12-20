@@ -113,6 +113,27 @@ class Refresh(unittest.TestCase):
         self.do(record, "B", EVENT, "squad", NOW)
         self.assertEqual(current(quota_ports(self.conn), "B", NOW)["seven_day"]["source"], "run")
 
+    def test_refresh_follows_the_quota_source(self):
+        # Catches: refresh picking the reader by provider: a subscription with no source still read, or the
+        # source's URL not passed to the reader.
+        self.do(edit_account_case, "A", "t", quota_source=None)
+        with self.assertRaisesRegex(BoardError, "^account 'A' has no quota read$"):
+            refresh(quota_ports(self.conn), "A", "t", NOW)
+        seen = []
+
+        class Reader:
+            def read_quota(self, account, secret, now, url=None):
+                seen.append((account, secret, url))
+                return "read", []
+
+        class Readers:
+            def reader_for(self, source):
+                return Reader() if source == "claude-subscription" else None
+
+        from dataclasses import replace
+        refresh(replace(quota_ports(self.conn), readers=Readers()), "B", "t", NOW)
+        self.assertEqual(seen, [("B", "tok-B-secret-0000", None)])
+
     def test_refresh_401_sets_last_error(self):
         # Catches: a revoked token failing silently, so the rail never shows why the quota went stale.
         http = FakeHttp(usage=lambda: _http_error(USAGE_URL, 401, {}),
