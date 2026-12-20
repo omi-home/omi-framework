@@ -38,7 +38,7 @@ class Runs(Protocol):
 
 @dataclass(frozen=True)
 class Ports:
-    board: Board
+    board: Board | None   # only setup passes None
     containers: Containers
     state: State
     git: Git
