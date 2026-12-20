@@ -10,6 +10,17 @@ def _branch_on_hub(p: Ports, sq: Squad, repo: str, key: str) -> bool:
     return bool(p.git.run(hub_path(sq, repo), "rev-parse", "--verify", "-q", f"task/{key}", check=False))
 
 
+ORPHAN_STAGES = ("running", "fixing", "gate", "review")
+
+
+def _resume(p: Ports, key: str, stage: str) -> str:
+    fixes = p.runs.names(key, "fix-*.md") if stage == "fixing" else []
+    numbered = [(int(n[4:-3]), n) for n in fixes if n[4:-3].isdigit()]
+    if numbered:
+        return f"omi_squad.py fix {key} .omi/squad/runs/{key}/{max(numbered)[1]}"
+    return f"omi_squad.py gate {key}"
+
+
 def status(p: Ports, sq: Squad) -> dict:
     tasks = [i for i in p.board.call("list") if i["kind"] in TASK_KINDS and i["stage"] is not None]
     agent = p.board.call("agent-run", "list")
@@ -37,7 +48,9 @@ def status(p: Ports, sq: Squad) -> dict:
         resources = None
     kept = [{"key": i["key"], "reason": f"blocked: branch task/{i['key']} and its session kept"}
             for i in tasks if i["status"] == "blocked" and _branch_on_hub(p, sq, i["repo"] or "", i["key"])]
+    orphaned = [{"key": i["key"], "stage": i["stage"], "resume": _resume(p, i["key"], i["stage"])}
+                for i in tasks if i["stage"] in ORPHAN_STAGES and not p.locks.held(f"live-{i['key']}")]
     totals = {**agent["totals"], "unpriced": agent["totals"].get("unpriced",
                      sum(1 for r in agent["runs"]
                          if r["cost_usd"] is None and r.get("outcome") != "running"))}
-    return {"items": items, "totals": totals, "docker": resources, "kept": kept}
+    return {"items": items, "totals": totals, "docker": resources, "kept": kept, "orphaned": orphaned}

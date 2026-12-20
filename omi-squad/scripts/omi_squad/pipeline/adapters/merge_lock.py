@@ -27,6 +27,13 @@ class MergeLock:
             return None, False
         return handle, True
 
+    def held(self, name: str) -> bool:
+        """True when another holder has the lock `name` (taken then released at once when free)."""
+        handle, acquired = self.lock(name)
+        if acquired:
+            self.unlock(handle)
+        return not acquired
+
     def unlock(self, handle) -> None:
         if handle is None:
             return

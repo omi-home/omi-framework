@@ -25,6 +25,15 @@ def _free_unstarted(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
 
 
 def _safe(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
+    """One task's pipeline under the `live-<key>` lock, so `status` can tell a running stage from an orphaned one."""
+    handle, _ = p.merge_lock.lock(f"live-{key}")
+    try:
+        return _guarded(p, sq, key, opts)
+    finally:
+        p.merge_lock.unlock(handle)
+
+
+def _guarded(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
     # A retry round that errors out (InfraError from resume) never reaches `done()`: its reset was recorded in
     # state at reset time, and this finally writes the summary line from that record when `done()` did not.
     # The count compare says "this run reset" without a second source; the absence check is the same guard

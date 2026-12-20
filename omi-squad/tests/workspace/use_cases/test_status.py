@@ -104,6 +104,34 @@ class Status(unittest.TestCase):
         lines = status_text(data).splitlines()
         self.assertEqual(lines[0].index("eng-1"), lines[1].index("eng-1"))
 
+    def _orphans(self, stage, fixes=(), held=False):
+        from omi_squad.pipeline.adapters.merge_lock import MergeLock
+        from omi_squad.shared.adapters.run_files import RunFiles
+        board, sq = self.fake.board, self.fake.sq
+        board.move_stage("OMI-2", stage)
+        for name in fixes:
+            RunFiles(sq).write("OMI-2", name, "fix\n")
+        handle = MergeLock(sq).lock("live-OMI-2")[0] if held else None
+        try:
+            return [o for o in self.status(DaemonOff())["orphaned"] if o["key"] == "OMI-2"]
+        finally:
+            MergeLock(sq).unlock(handle)
+
+    def test_fixing_without_live_lock_is_orphaned(self):
+        # Catches: an item left at fixing with no live command going unflagged, or resume naming fix-1 not the newest.
+        self.assertEqual(self._orphans("fixing", ["fix-1.md", "fix-2.md"]),
+                         [{"key": "OMI-2", "stage": "fixing",
+                           "resume": "omi_squad.py fix OMI-2 .omi/squad/runs/OMI-2/fix-2.md"}])
+
+    def test_held_live_lock_is_not_orphaned(self):
+        self.assertEqual(self._orphans("running", held=True), [])
+
+    def test_waiting_is_never_orphaned(self):
+        self.assertEqual(self._orphans("waiting"), [])
+
+    def test_gate_stage_resume_is_gate(self):
+        self.assertEqual(self._orphans("gate", ["fix-1.md"])[0]["resume"], "omi_squad.py gate OMI-2")
+
     def test_kept_blocked_branch(self):
         board, sq = self.fake.board, self.fake.sq
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n"}, status="BLOCKED", question="no db")

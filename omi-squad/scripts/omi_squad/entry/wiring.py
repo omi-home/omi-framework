@@ -221,4 +221,4 @@ def release_ports(sq: Squad, board: BoardClient) -> ReleasePorts:
 def workspace_ports(sq: Squad, board: BoardClient | None) -> WorkspacePorts:
     """`board` is None for setup, which uses only `omi_setup` and must run where omi-board is not installed."""
     return WorkspacePorts(board=board, containers=DockerContainers(sq), state=RunState(sq), git=Git(),
-                          omi_setup=OmiSetup(sq))
+                          omi_setup=OmiSetup(sq), locks=MergeLock(sq), runs=RunFiles(sq))

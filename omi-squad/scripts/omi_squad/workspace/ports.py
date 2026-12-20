@@ -28,6 +28,14 @@ class OmiSetup(Protocol):
     def apply_isolation(self, skills: list[str]) -> None: ...
 
 
+class Locks(Protocol):
+    def held(self, name: str) -> bool: ...
+
+
+class Runs(Protocol):
+    def names(self, key: str, pattern: str) -> list[str]: ...
+
+
 @dataclass(frozen=True)
 class Ports:
     board: Board
@@ -35,3 +43,5 @@ class Ports:
     state: State
     git: Git
     omi_setup: OmiSetup
+    locks: Locks
+    runs: Runs
