@@ -3,6 +3,7 @@ from ...shared.domain.errors import InfraError
 from ...shared.domain.kinds import TASK_KINDS
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
+from ..domain.resume import ORPHAN_STAGES, resume_command
 from ..ports import Ports
 
 
@@ -10,15 +11,8 @@ def _branch_on_hub(p: Ports, sq: Squad, repo: str, key: str) -> bool:
     return bool(p.git.run(hub_path(sq, repo), "rev-parse", "--verify", "-q", f"task/{key}", check=False))
 
 
-ORPHAN_STAGES = ("running", "fixing", "gate", "review")
-
-
 def _resume(p: Ports, key: str, stage: str) -> str:
-    fixes = p.runs.names(key, "fix-*.md") if stage == "fixing" else []
-    numbered = [(int(n[4:-3]), n) for n in fixes if n[4:-3].isdigit()]
-    if numbered:
-        return f"omi_squad.py fix {key} .omi/squad/runs/{key}/{max(numbered)[1]}"
-    return f"omi_squad.py gate {key}"
+    return resume_command(key, stage, p.runs.names(key, "fix-*.md") if stage == "fixing" else [])
 
 
 def status(p: Ports, sq: Squad) -> dict:
