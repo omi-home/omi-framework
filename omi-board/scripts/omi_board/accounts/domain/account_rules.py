@@ -1,6 +1,7 @@
 """The rules of an account: kinds, protocols and their auth header, prices, a secret fit for an HTTP header, model
 names, the subscription order, and which harness can use it.
 """
+import math
 from collections.abc import Callable
 
 from .secret_hint import hint
@@ -56,7 +57,8 @@ def check_quota(kind, quota_source, min_balance, quota_url) -> None:
         if info["default_url"] is None:
             raise BoardError(f"quota source '{quota_source}' reads a fixed URL: no quota_url")
     if min_balance is not None:
-        if not isinstance(min_balance, (int, float)) or isinstance(min_balance, bool) or min_balance < 0:
+        if not isinstance(min_balance, (int, float)) or isinstance(min_balance, bool) \
+                or not math.isfinite(min_balance) or min_balance < 0:
             raise BoardError("min_balance must be a number ≥ 0")
         if info is None:
             raise BoardError("min_balance needs a balance quota source")
