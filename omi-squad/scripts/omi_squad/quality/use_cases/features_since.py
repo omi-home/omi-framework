@@ -32,7 +32,7 @@ def unreleased_tasks(p: Ports, sq: Squad, repo: str) -> list[dict]:
     return result
 
 
-def features_since(p: Ports, sq: Squad, repo: str, unreleased: list[dict] | None = None) -> list[dict]:
+def features_since(p: Ports, sq: Squad, repo: str) -> list[dict]:
     """Return done feature-like items with a merged task commit after the relevant release tag.
 
     On a marketplace repo a merge counts as released only in the tag of a unit whose folder it
@@ -40,8 +40,6 @@ def features_since(p: Ports, sq: Squad, repo: str, unreleased: list[dict] | None
     items = p.board.call("list", "--status", "done", "--repo", repo)
     features = [item for item in items if item.get("kind") in ("feature", "nfr", "change")
                 and item.get("status") == "done"]
-    if unreleased is None:
-        unreleased = unreleased_tasks(p, sq, repo)
-    unreleased = {task["key"] for task in unreleased}
+    unreleased = {task["key"] for task in unreleased_tasks(p, sq, repo)}
     parents = {task.get("parent") for task in items if task["key"] in unreleased}
     return [feature for feature in features if feature["key"] in parents]
