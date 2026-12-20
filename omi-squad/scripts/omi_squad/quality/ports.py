@@ -46,6 +46,12 @@ class Reports(Protocol):
     def criterion_texts(self, key: str) -> dict[str, str]: ...
 
 
+class Locks(Protocol):
+    """Named locks: `lock` returns (handle, acquired); `unlock` takes the handle."""
+    def lock(self, name: str): ...
+    def unlock(self, handle) -> None: ...
+
+
 class Docs(Protocol):
     """The workspace documents a feature links (spec, plan)."""
     def read(self, rel_path: str) -> str | None: ...
@@ -76,3 +82,4 @@ class Ports:
     docs: Docs
     git: GitFacts
     state: RunState
+    locks: Locks

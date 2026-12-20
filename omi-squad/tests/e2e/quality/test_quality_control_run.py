@@ -1,4 +1,5 @@
 """quality-control end to end on the fake Docker: criteria, the scripted agent, acceptance.md, bugs, accept."""
+import dataclasses
 import json
 import tempfile
 import unittest
@@ -69,6 +70,29 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn(f"/runs/{item['key']}/criteria.md", " ".join(self.fake.qc_argvs()[0]))
         criteria = (self.fake.runs(item["key"]) / "criteria.md").read_text(encoding="utf-8")
         self.assertIn("OMI-1.1", criteria)
+
+    def test_live_lock_held_during_agent_run(self):
+        events = []
+
+        class Locks:
+            def lock(_, name):
+                events.append(("lock", name))
+                return name, True
+
+            def unlock(_, handle):
+                events.append(("unlock", handle))
+
+        render = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+
+        def agent(slot, argv, cwd):
+            events.append(("agent",))
+            return render(slot, argv, cwd)
+
+        self.fake.quality_control = agent
+        run(dataclasses.replace(self.ports(), locks=Locks()), self.sq, "sandbox/api")
+        key = self.qc_item()["key"]
+        self.assertEqual(events, [("lock", f"live-{key}"), ("agent",), ("unlock", f"live-{key}")])
 
     def test_zero_criteria_with_unreleased_merge_refuses(self):
         self.board.move_status("OMI-1", "todo")

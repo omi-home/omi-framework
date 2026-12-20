@@ -106,6 +106,7 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
         except InfraError:
             pass
 
+    handle, _ = p.locks.lock(f"live-{key}")   # so `status` sees the running chore as live, not orphaned
     try:
         # extra=("browser",): the container is created from the browser image, not the base one (F-68).
         outcome = p.agents.agent_run(
@@ -115,6 +116,7 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
         remove_group()   # hold no group even when the run raises, so finish never _cleanups this chore
         raise
     finally:
+        p.locks.unlock(handle)
         p.board.move_stage(key, "done")
     if outcome.kind != "ok":
         remove_group()
