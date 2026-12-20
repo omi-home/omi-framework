@@ -341,3 +341,27 @@ class Pick(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PickLow(Pick):
+    def _two_api(self):
+        self.api("huy")
+        self.api("other")
+        for a in ("huy", "other"):
+            self.accounts(edit_account, a, "t", enabled=True)
+        self.turn_on_defaults()
+        self.profiles(add_profile, "p1", "engineer", "m", "low", "t", account="huy", level="low")
+        self.profiles(move_profile, "p1", 1, "t")
+        self.profiles(add_profile, "p2", "engineer", "m", "low", "t", account="other", level="low")
+        self.profiles(edit_profile, "engineer-low", "t", enabled=False)
+
+    def test_low_account_goes_last(self):
+        # Catches: a profile on an account at its minimum balance picked ahead of one that is fine.
+        self._two_api()
+        self.assertEqual(pick_for(self.p, "engineer", "low", NOW, low={"huy"})["profile"], "p2")
+        self.assertEqual(pick_for(self.p, "engineer", "low", NOW, low=None)["profile"], "p1")
+        self.accounts(edit_account, "other", "t", enabled=False)
+        self.assertEqual(pick_for(self.p, "engineer", "low", NOW, low={"huy"})["profile"], "p1")
+
+
+del Pick   # keep unittest from collecting the base twice

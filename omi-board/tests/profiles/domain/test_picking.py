@@ -34,7 +34,9 @@ class Picking(unittest.TestCase):
         self.assertTrue(is_below(account("A")))
         self.assertFalse(is_below(account("B")))
         self.assertTrue(is_below(account("C")))                    # unknown usage counts as below
-        self.assertTrue(is_below(account("A", kind="api")))        # api accounts count as below
+        self.assertTrue(is_below(account("A", kind="api")))        # an api account with a sample obeys the threshold
+        self.assertFalse(below(90, {"A": 0.95})(account("A", kind="api")))
+        self.assertFalse(below(90, {"A": 0.5}, {"A"})(account("A")))   # an account in `low` is never below
         self.assertTrue(below(100, {"A": 1.0})(account("A")))      # threshold 100: everything is below
 
     def test_least_used_order(self):

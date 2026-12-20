@@ -12,15 +12,16 @@ def _ready_subscriptions(p: Ports, now: str) -> list:
             if a["secret"] is not None and not resting(a, now)]
 
 
-def _ordered(p: Ports, candidates: list, threshold_usage) -> list:
+def _ordered(p: Ports, candidates: list, threshold_usage, low=None) -> list:
     values = p.settings.settings_values()
     mode, threshold = values["account_pick"], values["quota_threshold"]
     running = p.runs.running_counts() if mode == "least_used" else {}
     last = p.runs.last_run_by_account() if mode != "priority" else {}
-    return order(candidates, mode, threshold_usage, threshold, running, last)
+    return order(candidates, mode, threshold_usage, threshold, running, last, low)
 
 
-def pick(p: Ports, profile: str, now: str, threshold_usage: dict[str, float] | None = None) -> dict:
+def pick(p: Ports, profile: str, now: str, threshold_usage: dict[str, float] | None = None,
+         low: set[str] | None = None) -> dict:
     """The account a run of `profile` uses now. Pinned → that account. Unpinned → the first ready enabled
     subscription with a secret, ordered by account_pick, skipping those at or above quota_threshold while
     one is below (unknown usage counts as below). Nothing ready → BoardError("quota: ...")."""
@@ -46,11 +47,12 @@ def pick(p: Ports, profile: str, now: str, threshold_usage: dict[str, float] | N
         if not ready:
             earliest = min(a["resting_until"] for a in candidates)
             raise BoardError(f"quota: every subscription resting until {earliest}")
-        account = _ordered(p, [(found, a) for a in ready], threshold_usage)[0][1]
+        account = _ordered(p, [(found, a) for a in ready], threshold_usage, low)[0][1]
     return answer(found, account)
 
 
-def pick_for(p: Ports, role: str, level: str, now: str, threshold_usage: dict[str, float] | None = None) -> dict:
+def pick_for(p: Ports, role: str, level: str, now: str, threshold_usage: dict[str, float] | None = None,
+         low: set[str] | None = None) -> dict:
     """The profile and account a `role` run of a `level` task uses now: the profiles of role + level by position,
     the first that can run on an account below quota_threshold; when none is below, the first that can run at all;
     accounts ordered by account_pick.
@@ -76,6 +78,6 @@ def pick_for(p: Ports, role: str, level: str, now: str, threshold_usage: dict[st
             runnable.append((profile, accounts))
         else:
             why.append(f"; {profile['name']}: {reason}")
-    if candidates := _ordered(p, [(profile, a) for profile, accounts in runnable for a in accounts], threshold_usage):
+    if candidates := _ordered(p, [(profile, a) for profile, accounts in runnable for a in accounts], threshold_usage, low):
         return answer(*candidates[0])
     raise BoardError(f"quota: no {role} profile of level {level} can run" + "".join(why))
