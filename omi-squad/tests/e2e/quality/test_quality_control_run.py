@@ -35,8 +35,8 @@ class QualityControlRun(unittest.TestCase):
         runs = self.fake.runs("OMI-2")
         runs.mkdir(parents=True, exist_ok=True)
         (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
-        self.board.move_status("OMI-1", "done")
         self.board.move_status("OMI-2", "done")
+        self.board.move_status("OMI-1", "done")  # last: OMI-3 stays open, a later child change would reopen OMI-1
 
     def tearDown(self):
         self.fake.__exit__(None, None, None)
@@ -106,6 +106,7 @@ class QualityControlRun(unittest.TestCase):
                              "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
         first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "failed")
+        self.board.move_status("OMI-1", "done")  # the new bug reopened the feature; close it again for the rerun
         second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
@@ -125,6 +126,7 @@ class QualityControlRun(unittest.TestCase):
         cancelled = bugs[0]
         self.board.call("move", cancelled["key"], "--status", "cancelled", "--reason", "dropped")
         self.assertEqual(self.board.show(cancelled["key"])["status"], "cancelled")
+        self.board.move_status("OMI-1", "done")  # the first bug reopened the feature; close it again for the rerun
         second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
@@ -408,6 +410,7 @@ class QualityControlRun(unittest.TestCase):
         extra = self.board.call("add", "task", "Real", "--repo", "sandbox/api", "--parent", "OMI-1")["key"]
         self.board.call("edit", extra, "--file", "create:a.go", "--file", "modify:shared.go")
         self.board.move_status(extra, "done")
+        self.board.move_status("OMI-1", "done")  # the new child reopened the feature
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
