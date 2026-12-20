@@ -1,3 +1,67 @@
+## 0.10.0 (2026-12-20)
+
+### Features
+
+- test and doc files outside Files are added to the task
+- findings outside the task's Files are recorded, not a stop
+- init syncs a clean host; run --wave --plan
+- skip the re-review of a patch that did not change
+- a review with only nit findings merges and records them on the board
+- gate loads the web page in a browser for web tasks
+- gate stops for main when a new test file is run by no verify command
+
+### Fixes
+
+- skip the engineer round when the lock is refused
+- lock before fix round, gate/fix held-path tests, restore stage assert (fix-2)
+- lock before gate loop, clean import ready key (review-plan fixes)
+- remove duplicated review comment (F-147)
+- review-plan fixes for throughput
+- preserve merge state during recovery
+- constrain gate recovery to active items
+- gate after a needs_decision stop goes on to review and merge
+- a dead worker stays a stop when the board is down too
+- a cleanup error never kills a run
+- a failed manual gate goes to the engineer only for started work
+- a failed manual gate goes back to the engineer
+- a counted round cut off then hitting infra/quota gives its attempt back
+- a counted round cut off twice gives its attempt back
+- only an engineer run collects as cut_off; the collect CLI prints infra
+- collect maps a cut-off run to a cut_off outcome, not error text
+- an OpenCode step cut off by the output limit is named and resumed once
+- check every Modify path exists; precise delete/move notes; split domain files
+- recheck a task's Files on develop before its engineer starts
+- plugin prefix is the first segment; dedupe files add; seed old boards with SQL
+- rename the RunFiles protocol to Trees (F-106)
+- empty-text filter applies only to recording, never to the stop checks
+- drop empty-text findings before recording so board keys stay aligned
+- cross-plan deps in next_tasks --plan; init sync reporting
+- check hub existence behind the repos port, not in init
+- keep reviewed_sha current on skip; do not stamp partly recorded nits
+- run only browser files under the selected apps (F-138)
+- a file-less nit stops at findings instead of crashing finding add
+- match the board's quick format in FINDING; record only nits the board accepted
+- OpenCode runs count reasoning tokens and record cost
+- judge only runner/script chain parts, kind-None glob token, empty inspect recreates
+- drop real-repo half of browser-step gate test (F-139)
+- browser gate image on reuse, collected-token rules, PlansRepo.closed_tasks
+- gate_job tests reports the branch's browser files
+- repo-relative app paths for uncollected, glob-only added tests, shared test-name walk
+- report the novel member of a duplicate pair, not a base test (F-118)
+
+### Other
+
+- leftovers of OMI-380
+- remove duplicate gate recovery case
+- files-check --task filter and board client argv
+- sibling glob test checks a sibling folder, not a duplicate
+- drop the stale reviewed_sha comment (F-137)
+
+### Not verified
+
+- OMI-367.1: Close the gaps that let this release cycle's bugs reach review: (Accepted by the user 2026-12-20: 367.1 is a plan constraint heading whose plan is not in the QC container (backlog OMI-387); 367.3 needs Docker in the QC container, and a fake-port pipeline run showed the uncollected stop reaching main. Every hardening-1 task passed gate and review.)
+- OMI-367.3: A gate stop that needs main (workspace config) reaches main as a stop line, never as an engineer fix round. The scope stop (`OMI-n scope: ...`) is the pattern. (Accepted by the user 2026-12-20: 367.1 is a plan constraint heading whose plan is not in the QC container (backlog OMI-387); 367.3 needs Docker in the QC container, and a fake-port pipeline run showed the uncollected stop reaching main. Every hardening-1 task passed gate and review.)
+
 ## 0.9.0 (2026-12-16)
 
 ### Features
