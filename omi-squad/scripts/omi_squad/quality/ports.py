@@ -49,8 +49,7 @@ class Reports(Protocol):
 
 
 class Locks(Protocol):
-    """Named locks: `lock` returns (handle, acquired); `lock_live` the handle or None; `unlock` takes the handle."""
-    def lock(self, name: str): ...
+    """Named locks: `lock_live` returns the handle or None; `unlock` takes the handle."""
     def lock_live(self, name: str): ...
     def unlock(self, handle) -> None: ...
 
