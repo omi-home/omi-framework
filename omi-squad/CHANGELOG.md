@@ -1,3 +1,36 @@
+## 0.11.0 (2026-12-20)
+
+### Features
+
+- quality control gets the cited plans and a board snapshot
+- fix --profile moves a fix round to another engineer
+- status flags items left in a running stage
+
+### Fixes
+
+- quality Locks protocol drops the unused lock
+- keep features_since as on develop (F-158 skipped)
+- quality-control live lock retries, never strands its chore, and status resumes it
+- status resume rules live in workspace/domain (F-152)
+- quality control lists the unreleased tasks once (F-158)
+- quality control holds live-<key> while the agent runs (F-153)
+- move the agents bridge test to the wiring tests (F-161)
+- quality control refuses to pass with no criteria
+- moving a child between features syncs both; QC tests follow the real close flow
+- retry the live lock so a status probe cannot leave a task unlocked
+- type Ports.board Board | None, only setup passes None (F-100)
+- test run's infra fallback when a worker raises (F-151)
+
+### Other
+
+- lock_live tests join MergeLockTest; zero-criteria refusal covers a parentless task
+- cover fix --profile through run_task and the agents bridge
+- quality-control tests close the feature after adding children
+
+### Not verified
+
+- OMI-394.5: Run the plan with the installed plugins (omi-board 0.13.0, omi-squad 0.10.0), never with this checkout. (Process constraint: main ran every hardening-2 task from the installed omi-squad 0.10.0 / omi-board 0.13.0 cache; the QC container cannot see the plugin cache. Accepted by the user 2026-12-20.)
+
 ## 0.10.0 (2026-12-20)
 
 ### Features
