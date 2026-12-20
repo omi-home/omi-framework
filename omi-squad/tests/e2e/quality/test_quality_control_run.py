@@ -36,7 +36,7 @@ class QualityControlRun(unittest.TestCase):
         runs.mkdir(parents=True, exist_ok=True)
         (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
         self.board.move_status("OMI-2", "done")
-        self.board.move_status("OMI-1", "done")  # last: OMI-3 stays open, a later child change would reopen OMI-1
+        self.board.move_status("OMI-3", "done")  # the last child closing closes OMI-1 by itself
 
     def tearDown(self):
         self.fake.__exit__(None, None, None)
@@ -98,19 +98,24 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn("browser", created[0][-3])   # the image argument of `docker run`
         self.assertEqual(self.fake.ups.count(("browser",)), 1)
 
-    def test_two_runs_same_fail_reuse_one_bug(self):
-        # F9: re-running quality control with the same FAIL must not add a duplicate bug.
+    def test_same_fail_after_bug_closed_opens_a_new_bug(self):
+        # F9: an open bug is reused (_open_bug), but an open bug keeps the feature open, so a rerun never
+        # sees the feature while the bug is open. After the fix lands the bug is done and a repeat FAIL gets a new one.
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"
                              "| OMI-1.2 | FAIL | ran it | expected small, saw big | a.go |\n")
         first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "failed")
-        self.board.move_status("OMI-1", "done")  # the new bug reopened the feature; close it again for the rerun
+        bug = [i for i in self.board.call("list") if i["kind"] == "bug"][0]
+        self.assertEqual(self.board.show("OMI-1")["status"], "todo")  # the open bug keeps the feature open
+        self.board.move_status(bug["key"], "done")  # the fix lands: the feature closes by itself
+        self.assertEqual(self.board.show("OMI-1")["status"], "done")
         second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
-        self.assertEqual(len(bugs), 1)
+        self.assertEqual(len(bugs), 2)
+        self.assertEqual(self.board.show("OMI-1")["status"], "todo")
 
     def test_cancelled_quality_bug_is_not_reused(self):
         # Catches: a quality FAIL reusing a cancelled bug, which never runs again, instead of
@@ -126,7 +131,6 @@ class QualityControlRun(unittest.TestCase):
         cancelled = bugs[0]
         self.board.call("move", cancelled["key"], "--status", "cancelled", "--reason", "dropped")
         self.assertEqual(self.board.show(cancelled["key"])["status"], "cancelled")
-        self.board.move_status("OMI-1", "done")  # the first bug reopened the feature; close it again for the rerun
         second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
@@ -410,7 +414,6 @@ class QualityControlRun(unittest.TestCase):
         extra = self.board.call("add", "task", "Real", "--repo", "sandbox/api", "--parent", "OMI-1")["key"]
         self.board.call("edit", extra, "--file", "create:a.go", "--file", "modify:shared.go")
         self.board.move_status(extra, "done")
-        self.board.move_status("OMI-1", "done")  # the new child reopened the feature
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
                              "| OMI-1.1 | PASS | ran it |  |  |\n"

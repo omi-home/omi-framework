@@ -74,6 +74,31 @@ def test_cancelled_feature_untouched(board):
     assert _status(board, f) == "cancelled"
 
 
-def test_feature_without_children_untouched(board):
-    f = _add(board, "feature", "F")
+def test_feature_left_without_children_untouched(board):
+    f, (a,) = _feature(board, 1)
+    _set(board, a, parent=None)
+    assert _status(board, f) == "todo"
+
+
+def test_task_moved_under_done_feature_reopens_it(board):
+    f, (a,) = _feature(board, 1)
+    _set(board, a, status="done")
+    assert _status(board, f) == "done"
+    other = _add(board, "task", "Loose")
+    _set(board, other, parent=f)
+    assert _status(board, f) == "todo"
+
+
+def test_last_open_child_moved_out_closes_old_feature(board):
+    f, (a, b) = _feature(board)
+    _set(board, a, status="done")
+    _set(board, b, parent=None)
+    assert _status(board, f) == "done"
+
+
+def test_done_child_back_to_todo_reopens_feature(board):
+    f, (a,) = _feature(board, 1)
+    _set(board, a, status="done")
+    assert _status(board, f) == "done"
+    _set(board, a, status="in_progress")
     assert _status(board, f) == "todo"
