@@ -69,6 +69,9 @@ def line(finding: dict) -> str:
         elif finding.get("deleted"):
             what = f"imports {finding['module']}, which this task deletes"
         return f"Task {finding['task']}: {finding['path']} {what}: add it to Files or mark it Unaffected"
+    if finding.get("kind") == "caller":
+        return (f"Task {finding['task']}: {finding['path']} calls {finding['name']} from {finding['module']}:"
+                " add it to Files or mark it Unaffected")
     if finding.get("kind") == "step-file":
         return (f"Task {finding['task']}: step names {finding['path']}, which is not in its Files:"
                 " add it (Modify or Test) or reword the step")

@@ -83,6 +83,24 @@ class Check(unittest.TestCase):
         self.assertEqual(out.strip().splitlines(), ["(nothing added)"])
         self.assertEqual(fixed, PLAN)
 
+    def test_caller_finding_prints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            repo = _repo(root)
+            (repo / "omi-board/scripts/omi_board/items.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+            (repo / "omi-board/scripts/omi_board/caller.py").write_text(
+                "from omi_board.items import f\nf()\n", encoding="utf-8")
+            (root / "docs/plans").mkdir(parents=True)
+            (root / "docs/plans/p.md").write_text(
+                PLAN.replace(f"- Modify: `{ITEMS}`", f"- Modify: `{ITEMS}` (change `f`)"), encoding="utf-8")
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r")
+            parsed = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r")
+        caller_line = (f"Task 1: omi-board/scripts/omi_board/caller.py calls f from {ITEMS}:"
+                       " add it to Files or mark it Unaffected")
+        self.assertEqual(code, 0, err)
+        self.assertIn(caller_line, out.splitlines())
+        self.assertIn(caller_line, [f["line"] for f in parsed["missing"]])
+
     def test_cli_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)

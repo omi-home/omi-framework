@@ -57,6 +57,26 @@ class Line(unittest.TestCase):
         self.assertEqual(line({"task": 3, "step": "4", "serial": True}),
                          "Task 3: Step 4 runs test files serially: add -n 10 --dist worksteal, or name test ids")
 
+    def test_caller_line(self):
+        self.assertEqual(line({"task": 1, "kind": "caller", "path": "pkg/b.py", "module": "pkg/a.py", "name": "f"}),
+                         "Task 1: pkg/b.py calls f from pkg/a.py: add it to Files or mark it Unaffected")
+
+    def test_every_kind_renders(self):
+        findings = [
+            {"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS},
+            {"task": 1, "kind": "path", "path": "nope.py"},
+            {"task": 1, "kind": "importer", "path": "pkg/use_x.py", "module": "pkg/a.py", "deleted": True},
+            {"task": 1, "kind": "step-file", "path": "pkg/test_a.py"},
+            {"task": 1, "kind": "caller", "path": "pkg/b.py", "module": "pkg/a.py", "name": "f"},
+            {"task": 1, "step": "4", "serial": True},
+            {"task": 1, "step": "4", "folder": "omi-squad/tests"},
+        ]
+        for finding in findings:
+            with self.subTest(finding=finding):
+                rendered = line(finding)
+                self.assertIsInstance(rendered, str)
+                self.assertTrue(rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
