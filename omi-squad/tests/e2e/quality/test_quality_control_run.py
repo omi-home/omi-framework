@@ -87,7 +87,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(seen["plan"], (self.fake.root / "docs/plans/p.md").read_bytes())
         self.assertTrue(seen["board"])
 
-    def test_snapshot_failure_leaves_chore_done(self):
+    def test_snapshot_failure_never_stages_review(self):
         # Catches: a failed context copy leaving the chore at `review` with no lock (orphaned for good).
         locks = mock.Mock(wraps=self.ports().locks)
         ports = dataclasses.replace(self.ports(), locks=locks)
@@ -131,11 +131,16 @@ class QualityControlRun(unittest.TestCase):
 
     def test_zero_criteria_with_unreleased_merge_refuses(self):
         self.board.move_status("OMI-1", "todo")
+        orphan = self.board.call("add", "task", "No parent", "--repo", "sandbox/api")["key"]
+        runs = self.fake.runs(orphan)
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
+        self.board.move_status(orphan, "done")
         with self.assertRaises(SquadError) as ctx:
             run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(str(ctx.exception),
-                         "sandbox/api: 1 task(s) merged since the last release but no criteria to check: OMI-2. "
-                         "Each needs a done feature with a spec or plan: OMI-1 (todo)")
+                         "sandbox/api: 2 task(s) merged since the last release but no criteria to check: "
+                         f"OMI-2, {orphan}. Each needs a done feature with a spec or plan: OMI-1 (todo), none")
         self.assertEqual(self.fake.qc_argvs(), [])
         self.assertFalse(list((self.fake.root / ".omi/squad/runs").glob("*/acceptance.md")))
 

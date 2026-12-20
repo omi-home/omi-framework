@@ -44,10 +44,6 @@ class MergeLockTest(unittest.TestCase):
         # Catches: `_merge` failing in its finally when it never got its owner lock (handle None).
         self.locks.unlock(None)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_lock_live_retries_while_probed(self):
         # Catches: a `status` probe holding the lock for an instant leaving the holder with no live lock.
         results = iter([(None, False), ("h", True)])
@@ -62,3 +58,7 @@ if __name__ == "__main__":
             self.assertIsNone(self.locks.lock_live("live-OMI-2"))
         self.assertEqual(sleep.call_count, 4)
         MergeLock(self.sq).unlock(other)
+
+
+if __name__ == "__main__":
+    unittest.main()
