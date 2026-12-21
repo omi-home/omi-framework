@@ -1,4 +1,9 @@
-"""Database migration parsing rules."""
+"""Regex-level extraction of tables and columns from migrations (SQL, Alembic, EF Core).
+
+Not a SQL parser: enough to read names, types, primary keys and foreign keys (spec 6.7 rule 3).
+Each parser returns (tables, (table, column, referenced table) triples given a foreign key by a
+later ALTER), so the caller can match those across every migration file.
+"""
 import re
 from dataclasses import dataclass, field
 
@@ -9,7 +14,7 @@ class Column:
     line: int
     has_fk: bool
     sql_type: str = ""
-    ref: str | None = None
+    ref: str | None = None  # referenced table, unquoted, without schema
 
 
 @dataclass
@@ -26,6 +31,7 @@ def line_of(text: str, pos: int) -> int:
 
 
 def _close(text: str, open_idx: int) -> int:
+    """Index of the parenthesis closing the one at open_idx (skips quoted strings)."""
     depth, quote = 0, None
     for i in range(open_idx, len(text)):
         c = text[i]
@@ -44,7 +50,7 @@ def _close(text: str, open_idx: int) -> int:
 
 
 def _blank(m: re.Match) -> str:
-    return re.sub(r"[^\n]", " ", m.group(0))
+    return re.sub(r"[^\n]", " ", m.group(0))  # keep line numbers
 
 
 def strip_sql_comments(text: str) -> str:
@@ -72,6 +78,7 @@ SQL_TYPE = re.compile(r'\s*([\w\[\]"]+(?:\s*\([^)]*\))?)')
 
 
 def _sql_type(rest: str) -> str:
+    """The type right after a column name: `numeric(12,2)`, `NVARCHAR(MAX)`, `bigint`."""
     m = SQL_TYPE.match(rest)
     if not m or m.group(1).upper() in {"NOT", "NULL", "PRIMARY", "REFERENCES", "DEFAULT", "CONSTRAINT"}:
         return ""
@@ -141,6 +148,7 @@ def parse_sql(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]
         if col.upper() in CONSTRAINT_WORDS:
             continue
         table = unquote(m.group(1))
+        # shortcut: only the first column of a multi-column ADD is read; parse the list if MSSQL users hit it.
         rest = m.group(3)
         col_obj = Column(col, line_of(text, m.start(2)), "REFERENCES" in rest.upper(), _sql_type(rest), _sql_ref(rest))
         tables.append(Table(table, line_of(text, m.start()), [col_obj], created=False))
@@ -164,6 +172,7 @@ def _alembic_type(span: str) -> str:
 
 
 def _alembic_ref(target: str) -> str | None:
+    """`customers.id` or `shop.customers.id` -> `customers`."""
     parts = target.split(".")
     return parts[-2] if len(parts) >= 2 else None
 

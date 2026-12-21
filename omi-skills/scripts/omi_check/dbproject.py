@@ -1,6 +1,6 @@
 """Database projects (spec 6.9): <schema>/<Type>/<Name>.sql, one object per file, the Postgres entry file.
 
-Table rules (db-name, db-fk, db-table, db-docs) run in migrations.py on the table files.
+Table rules (db-name, db-fk, db-table, db-docs) run in omi_skills.database.domain.table_rules on the table files.
 """
 import re
 
