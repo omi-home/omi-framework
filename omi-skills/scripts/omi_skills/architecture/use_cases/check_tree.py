@@ -52,6 +52,7 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
             stem = prel.rsplit("/", 1)[-1]
             stem = stem[:-3] if stem.endswith(".py") else stem.rsplit(".", 1)[0]
             by_stem.setdefault(stem, []).append(prel)
+        use_attributes: dict[tuple[str, str], set[str]] = {}
 
         for rel, prel in zip(rels, proj_rels):
             p = place_of(rel, app.stack, pkg_names)
@@ -72,6 +73,10 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
             # layers: per forbidden import, one per (file, line, top-level/destination).
             if p is None:
                 continue
+            if p.layer == "use_cases" and p.feature is not None:
+                attrs = use_attributes.setdefault((p.package, p.feature), set())
+                if rel.endswith(".py"):
+                    attrs.update(py_reader.attribute_names(text))
             if rel.endswith(".py"):
                 imports = py_reader.imports(text, _python_module(app.stack, rel))
                 is_js = False
@@ -114,23 +119,12 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
                     out.append(Violation("layers", prel, call.line, problem,
                                          "move the file access behind a port"))
         # ports: a Protocol method of a feature's ports.py no use case of that feature names.
-        features = {(p.package, p.feature) for p in [place_of(r, app.stack, pkg_names) for r in rels]
-                    if p is not None and p.layer == "use_cases" and p.feature is not None}
         for rel, prel in zip(rels, proj_rels):
             p = place_of(rel, app.stack, pkg_names)
             if p is None or p.layer != "ports" or p.feature is None \
-                    or (p.package, p.feature) not in features or not rel.endswith(".py"):
+                    or (p.package, p.feature) not in use_attributes or not rel.endswith(".py"):
                 continue
-            used: set[str] = set()
-            for u_rel, u_prel in zip(rels, proj_rels):
-                up = place_of(u_rel, app.stack, pkg_names)
-                if up is None or up.package != p.package or up.feature != p.feature \
-                        or up.layer != "use_cases" or not u_rel.endswith(".py"):
-                    continue
-                try:
-                    used |= py_reader.attribute_names(files.read(cfg.root / u_prel))
-                except OSError:
-                    continue
+            used = use_attributes[(p.package, p.feature)]
             try:
                 methods = py_reader.protocol_methods(files.read(cfg.root / prel))
             except OSError:

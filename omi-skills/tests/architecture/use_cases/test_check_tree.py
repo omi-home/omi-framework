@@ -168,6 +168,25 @@ class CheckTree(unittest.TestCase):
         self.assertEqual(ports[0].problem, "Gate.check is called by no use case of pipeline")
         self.assertEqual(ports[0].fix, "remove it from the Protocol; keep it on the adapter")
 
+    def test_ports_rule_does_not_reread_use_case_files(self):
+        # Catches (F-114): the ports rule re-reading use-case files the layers loop read.
+        tmp = tempfile.mkdtemp()
+        root = make_project(tmp, {"apps": [{"path": APP, "stack": "plugin"}]}, {f"{APP}/.keep": ""})
+        cfg = load_config(root)
+        uc = f"{APP}/{PKG}/pipeline/use_cases/gate.py"
+        texts = {
+            f"{APP}/{PKG}/__init__.py": "",
+            f"{APP}/{PKG}/pipeline/__init__.py": "",
+            f"{APP}/{PKG}/pipeline/ports.py": ("from typing import Protocol\n"
+                                              "class Gate(Protocol):\n"
+                                              "    def check(self, x): ...\n"),
+            f"{APP}/{PKG}/pipeline/use_cases/__init__.py": "",
+            uc: "def f():\n    return g.check(1)\n",
+        }
+        files = FakeFileSource(texts, root)
+        self.assertEqual(check_tree(cfg, files, PythonImports(), JsImports()), [])
+        self.assertEqual(files.reads.count(root / uc), 1)
+
     def test_unused_transaction_only_is_no_ports_violation(self):
         # Catches: `transaction` (exempt) flagged unused though use cases go through it.
         files = {**CLEAN,
