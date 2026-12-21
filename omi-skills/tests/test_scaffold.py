@@ -28,7 +28,7 @@ class Scaffold(unittest.TestCase):
         self.assertEqual({p.name for p in TEMPLATES.iterdir()}, set(STACKS) - set(NO_SCAFFOLD))
         self.assertEqual({p.name for p in (TEMPLATES / "database").iterdir()}, {"postgres"})
 
-    def test_scaffold_passes_omi_check(self):
+    def test_scaffold_passes_the_checker(self):
         # Catches: templates drifting from what omi-check enforces.
         cases = [(s, None) for s in STACKS if s not in ("database", *NO_SCAFFOLD)] + [("database", "postgres")]
         for stack, db in cases:
