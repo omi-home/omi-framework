@@ -130,6 +130,26 @@ class AgentRunFakes(unittest.TestCase):
         self.assertTrue(outcome.detail.endswith("; no other engineer profile of level medium can run"))
         self.assertEqual([r["outcome"] for r in board.run_rows], ["error"])
 
+    def test_provider_unavailable_with_a_resting_profile_left_is_quota(self):
+        # Catches: a credential skip stopping the task as infra while another profile of the level only rests and
+        # will run once it is back.
+        picks = [{"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        board, ports = self._credential_ports(picks, [self._credential_failure()],
+                                              ["No active credentials for provider: x"])
+        resting = "quota: no engineer profile of level medium can run; p1: skipped in this step; p2: resting until 5pm"
+
+        def pick_for(role, level, exclude=()):
+            board.calls.append(("pick_for", role, level, tuple(exclude)))
+            if board.picks:
+                return board._next(role)
+            from omi_squad.shared.domain.errors import SquadError
+            raise SquadError(resting)
+        board.pick_for = pick_for
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual((outcome.kind, outcome.detail), ("quota", resting.removeprefix("quota:").strip()))
+
     def test_forced_profile_provider_unavailable_is_not_retried(self):
         # Catches: `run --profile P` trying another profile after P's credential error.
         picks = [{"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low",

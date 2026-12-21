@@ -58,8 +58,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     step (at most once per account), in the new pick's container (the engineer's share the task's work volume),
     resuming the limited session when the new profile can, else rerunning from the pushed branch. A gateway credential
     error (`h.provider_unavailable`) on a picked, not forced, profile moves the step to the next profile of the level
-    the same way, without resting the account; none left → Outcome("infra"). `model`/`effort` override the
-    profile's."""
+    the same way, without resting the account; none left → Outcome("infra"), or Outcome("quota") while one of them
+    rests. `model`/`effort` override the profile's."""
     item = p.board.show(key)
     repo = item["repo"] or ""
     level = level or item["effective_level"]
@@ -86,7 +86,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 try:
                     answer = pick(not tried and not skipped)   # before the run row: no profile ready starts nothing
                 except SquadError as exc:
-                    if str(exc).startswith("quota:") and skipped:
+                    if str(exc).startswith("quota:") and skipped and "resting until" not in str(exc):
+                        # none rests: no wait brings a profile of the level back
                         return Outcome("infra", f"{provider_error}; no other {role} profile of level {level} can run")
                     if str(exc).startswith("quota:"):
                         return Outcome("quota", str(exc).removeprefix("quota:").strip())
