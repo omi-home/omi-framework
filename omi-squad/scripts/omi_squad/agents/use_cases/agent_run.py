@@ -185,6 +185,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     session, continued = None, False   # once fresh, on the same pick: its account was not used up
                     continue
                 if not parsed["ok"] and not profile and h.provider_unavailable(result.stdout, result.stderr):
+                    keep_run(result.stdout, result.stderr, parsed["session_id"])
                     finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
                     skipped += (answer["profile"],)
                     provider_error = parsed["error"]

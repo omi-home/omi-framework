@@ -113,7 +113,9 @@ class AgentRunFakes(unittest.TestCase):
         self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows], [("p1", "error"), ("p2", "running")])
         self.assertIn(("pick_for", "engineer", "medium", ("p1",)), board.calls)
         self.assertFalse([c for c in board.calls if c[0] == "call" and "rest" in c[1]])
-        self.assertEqual(json.loads(self.files.runs["OMI-2"]["run-1.json"])["stdout"], "ok-out")
+        skipped = json.loads(self.files.runs["OMI-2"]["run-1.json"])   # the skipped run's output is kept
+        self.assertEqual((skipped["meta"]["profile"], skipped["stdout"]), ("p1", "No active credentials for provider: x"))
+        self.assertEqual(json.loads(self.files.runs["OMI-2"]["run-2.json"])["stdout"], "ok-out")
 
     def test_provider_unavailable_with_no_profile_left_is_infra(self):
         # Catches: the last profile's credential error reported as a quota wait instead of an infra stop.
