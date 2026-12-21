@@ -20,7 +20,7 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
             tables, foreign_keys = PARSERS[PurePath(rel).suffix](files.read(cfg.root, rel))
             parsed.append((rel, tables))
             later_fk |= {(table, column) for table, column, _ in foreign_keys}
-        for rel, tables in parsed:
+        for rel, tables in parsed:  # a foreign key may be added in a later migration file
             for table in tables:
                 for column in table.columns:
                     column.has_fk = column.has_fk or (table.name, column.name) in later_fk

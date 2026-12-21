@@ -4,8 +4,6 @@ import os
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from omi_skills.shared.adapters import state_store
-
 from ..domain.table_rules import PARSERS, SKIP_SUFFIXES
 
 
@@ -15,6 +13,7 @@ class MigrationFiles:
         base = root / app.path
         glob = app.migrations.rstrip("/")
         if app.stack == "database":
+            # Not Path.glob: on Windows it ignores case, and `public/Tables/` is not a `tables/` folder.
             found = (Path(directory) / filename for directory, _, filenames in os.walk(base) for filename in filenames)
             candidates = [path for path in found if fnmatchcase(path.relative_to(base).as_posix(), glob + "/*")]
         else:
@@ -36,10 +35,3 @@ class MigrationFiles:
         directory = Path(root) / app.path / app.docs_dir()
         return sorted(path.relative_to(root).as_posix() for path in directory.glob("*.md"))
 
-
-class StateFiles:
-    def load_state(self, root) -> dict:
-        return state_store.load_state(Path(root))
-
-    def save_state(self, root, state: dict) -> None:
-        state_store.save_state(Path(root), state)

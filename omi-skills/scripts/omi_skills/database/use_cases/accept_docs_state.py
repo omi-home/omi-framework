@@ -2,6 +2,8 @@ from omi_skills.database.ports import MigrationSource, StateStore
 
 
 def accept_docs_state(cfg, files: MigrationSource, state: StateStore) -> None:
+    """--write-baseline: take today's migrations and docs as in step. db-docs is not
+    baselined by key, or a later edit to the same migration would stay hidden."""
     current_state = state.load_state(cfg.root)
     for app in cfg.apps:
         if not app.database or not app.migrations:

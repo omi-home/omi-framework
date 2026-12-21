@@ -19,5 +19,6 @@ def docs_rule(app, mig_hashes: dict[str, str], doc_hashes: dict[str, str], state
         return [Violation("db-docs", rel, None, problem, fix) for rel in changed], False
     if not docs_changed:
         return [], False
+    # Record docs-only edits too, or a later migration passes on this old docs change.
     state["apps"][app.path] = {"migrations": mig_hashes, "docs": doc_hashes}
     return [], True

@@ -8,8 +8,6 @@ SCRIPTS = PLUGIN / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-MIGRATED: tuple[str, ...] = ("omi-skills/",)
-
 
 class Architecture(unittest.TestCase):
     def test_moved_code_follows_the_layout(self):
@@ -22,8 +20,7 @@ class Architecture(unittest.TestCase):
         cfg = Config(root=PLUGIN.parent, apps=[App(path="omi-skills", stack="plugin")],
                      ignore=["omi-skills/skills/ui-design/scripts/**"], architecture=True)
         violations = check_tree(cfg, FileSource(), PythonImports(), JsImports())
-        bad = [v for v in violations if v.path.startswith(MIGRATED)]
-        self.assertEqual(bad, [], "\n".join(v.format() for v in bad))
+        self.assertEqual(violations, [], "\n".join(v.format() for v in violations))
 
     def test_repo_as_one_app_follows_the_layout(self):
         # Catches (OMI-428): the same import passing per plugin but failing when the

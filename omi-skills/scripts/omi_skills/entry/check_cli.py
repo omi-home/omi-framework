@@ -18,7 +18,8 @@ from omi_skills.shared.adapters.file_source import FileSource
 from omi_skills.shared.domain.config import SETTINGS_PATH, ConfigError
 from omi_skills.shared.adapters.settings_file import load_config
 from omi_skills.layout.use_cases.check_layout import check_layout
-from omi_skills.database.adapters.migration_files import MigrationFiles, StateFiles
+from omi_skills.database.adapters.migration_files import MigrationFiles
+from omi_skills.database.adapters.state_files import StateFiles
 from omi_skills.database.use_cases.accept_docs_state import accept_docs_state
 from omi_skills.database.use_cases.check_dbproject import check_dbproject
 from omi_skills.database.use_cases.check_migrations import check_migrations

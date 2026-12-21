@@ -36,7 +36,7 @@ WRAPPER_FIX = "move it into an entry/ module and call that module's main"
 
 
 def is_wrapper_file(rel: str) -> bool:
-    """A `.py` directly in a folder named `scripts` (not inside a package folder)."""
+    """For plugin apps: a `.py` directly in a folder named `scripts` (not inside a package folder)."""
     parts = rel.split("/")
     return rel.endswith(".py") and len(parts) >= 2 and parts[-2] == "scripts"
 

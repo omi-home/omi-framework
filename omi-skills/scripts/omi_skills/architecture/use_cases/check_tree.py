@@ -66,7 +66,7 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
             except OSError:
                 continue
             # flat: a script directly in scripts/ is only a wrapper of an entry module.
-            if cfg.architecture and is_wrapper_file(prel):
+            if cfg.architecture and app.stack == "plugin" and is_wrapper_file(prel):
                 defs = py_reader.definitions(text)
                 if defs:
                     out.append(Violation("flat", prel, defs[0][0],

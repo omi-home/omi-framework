@@ -108,6 +108,17 @@ class CheckTree(unittest.TestCase):
             ("flat", "plug/scripts/tool.py", 4, "script in scripts/ holds code: helper",
              "move it into an entry/ module and call that module's main")])
 
+    def test_python_app_script_with_helper_is_not_flat(self):
+        # Catches: the wrapper rule applying to a python app's scripts/ (plugin apps only).
+        tmp = tempfile.mkdtemp()
+        text = "def main():\n    helper()\n\n\ndef helper():\n    pass\n"
+        root = make_project(tmp, {"apps": [{"path": APP, "stack": "python"}], "architecture": True},
+                            {f"{APP}/scripts/seed.py": text})
+        cfg = load_config(root)
+        vs = check_tree(cfg, FakeFileSource({f"{APP}/scripts/seed.py": text}, root),
+                        PythonImports(), JsImports())
+        self.assertEqual([v for v in vs if v.rule == "flat"], [])
+
     def test_thin_wrapper_passes(self):
         # Catches: the rule flagging the sanctioned wrapper shape.
         wrapper = ('#!/usr/bin/env python3\n"""Doc."""\nimport sys\nfrom pathlib import Path\n\n'
