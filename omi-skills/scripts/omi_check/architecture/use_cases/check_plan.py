@@ -223,8 +223,8 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             si = sp.index("scripts")
             if si + 1 < len(sp):
                 folder = sp[si + 1]
-                prefix = "/".join(proj.split("/")[: proj.split("/").index("scripts") + 2]) \
-                    if "scripts" in proj.split("/") else None
+                pp = proj.split("/")
+                prefix = "/".join(pp[:pp.index("scripts") + 2])
                 direct = len(sp) == si + 3   # scripts/<folder>/<file>: a script run by path
                 if prefix not in script_dirs.get((app.path, app.stack), set()) or not direct:
                     known.add(folder)   # plan-created folder: a package for its own files
