@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,8 +22,13 @@ class OmiSetupAdapter(unittest.TestCase):
         self.root = make_root(Path(self._tmp.name) / "ws", {"version": 1, "skills": {"apps": [], "mode": "block"}})
         self._env = mock.patch.dict(os.environ, {"OMI_SKILLS_DIR": str(SKILLS)})
         self._env.start()
+        self._path, self._modules = sys.path[:], dict(sys.modules)
 
     def tearDown(self):
+        sys.path[:] = self._path
+        for name in set(sys.modules) - set(self._modules):
+            del sys.modules[name]
+        sys.modules.update(self._modules)
         self._env.stop()
         self._tmp.cleanup()
 
@@ -42,6 +48,33 @@ class OmiSetupAdapter(unittest.TestCase):
         self.assertEqual(cli.returncode, 0, cli.stderr)
         via_cli = json.loads((other / ".claude" / "settings.json").read_text(encoding="utf-8"))
         self.assertEqual(data, via_cli)
+
+    def test_apply_isolation_beats_a_decoy_plugin_on_sys_path(self):
+        # Catches: a stale copy of omi_skills ahead of the located plugin on sys.path.
+        decoy = Path(self._tmp.name) / "decoy" / "scripts"
+        package = decoy / "omi_skills"
+        for folder in (package / "setup" / "use_cases", package / "setup" / "adapters"):
+            folder.mkdir(parents=True)
+        for folder in (package, package / "setup", package / "setup" / "use_cases", package / "setup" / "adapters"):
+            (folder / "__init__.py").write_text("", encoding="utf-8")
+        (package / "setup" / "use_cases" / "apply_isolation.py").write_text(
+            "def apply_isolation(root, ids, settings):\n"
+            "    (root / '.claude').mkdir(parents=True, exist_ok=True)\n"
+            "    (root / '.claude' / 'settings.json').write_text('{\"permissions\": {\"deny\": [\"DECOY\"]}}')\n",
+            encoding="utf-8")
+        (package / "setup" / "adapters" / "claude_settings.py").write_text("class ClaudeSettings: pass\n",
+                                                                          encoding="utf-8")
+        located = str(SKILLS / "scripts")
+        sys.path[:] = [str(decoy), *[p for p in sys.path if p != located], located]
+        decoy_module = types.ModuleType("omi_skills")
+        decoy_module.__path__ = [str(package)]
+        decoy_module.__file__ = str(package / "__init__.py")
+        sys.modules["omi_skills"] = decoy_module
+
+        OmiSetup(self.sq()).apply_isolation(["brainstorm"])
+        data = json.loads((self.root / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["permissions"]["deny"], ["Skill(brainstorm)"])
+        self.assertEqual(sys.modules["omi_skills"].__file__, str(SKILLS / "scripts" / "omi_skills" / "__init__.py"))
 
 
 if __name__ == "__main__":

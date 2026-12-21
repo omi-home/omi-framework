@@ -14,8 +14,9 @@ class OmiSetup:
     def _module(self):
         """The apply_isolation use case and settings adapter from the located plugin."""
         scripts = locate_plugin("omi-skills", self.sq.root, "OMI_SKILLS_DIR") / "scripts"
-        if str(scripts) not in sys.path:
-            sys.path.insert(0, str(scripts))
+        if str(scripts) in sys.path:
+            sys.path.remove(str(scripts))
+        sys.path.insert(0, str(scripts))
         for name in tuple(sys.modules):
             if name == "omi_skills" or name.startswith("omi_skills."):
                 module = sys.modules[name]
