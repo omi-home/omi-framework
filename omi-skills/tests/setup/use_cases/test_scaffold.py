@@ -65,6 +65,14 @@ class Scaffold(unittest.TestCase):
         self.assertIn("app/src/features/.gitkeep", created)
         self.assertFalse((root / "app/features").exists())
 
+    def test_scaffold_go_ignores_nextjs_src_dir(self):
+        # Catches: any stack with src/app/ taking the nextjs target and writing under src/ twice.
+        root = make_project(self.tmp, None, {"app/src/app/page.tsx": ""})
+        created = scaffold(root, "app", "go", self.templates, name="api")
+        self.assertEqual([p for p in created if p.startswith("app/src/")], [])
+        self.assertIn("app/cmd/api/main.go", created)
+        self.assertFalse((root / "app/src/cmd").exists())
+
     def test_scaffold_database_needs_engine(self):
         for db in (None, "mssql"):
             with self.subTest(db=db), self.assertRaises(ValueError):

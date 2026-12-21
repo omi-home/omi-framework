@@ -32,8 +32,8 @@ class Templates:
     def directory(self, stack, database):
         return _template_dir(stack, database)
 
-    def exists(self, path) -> bool:
-        return path.exists()
+    def is_dir(self, path) -> bool:
+        return path.is_dir()
 
     def copy(self, source, target, rendered: str) -> list[Path]:
         return _copy(source, target, rendered, target)
