@@ -10,6 +10,12 @@ if str(SCRIPTS) not in sys.path:
 
 MIGRATED: tuple[str, ...] = (
     "omi-skills/scripts/omi_skills/",
+    "omi-skills/scripts/omi-check.py",
+    "omi-skills/scripts/omi_setup.py",
+    "omi-skills/scripts/omi_db_docs.py",
+    "omi-skills/scripts/omi_db_entry.py",
+    "omi-skills/scripts/omi_db_plan_check.py",
+    "omi-skills/scripts/omi_debt.py",
     "omi-skills/tests/shared/",
     "omi-skills/tests/layout/",
     "omi-skills/tests/database/",
