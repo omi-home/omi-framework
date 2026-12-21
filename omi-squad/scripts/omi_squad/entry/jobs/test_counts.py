@@ -82,7 +82,7 @@ def _main_guard(node):
 def hidden_tests(text: str) -> list[tuple[str, int]]:
     """(name, line) of every `test*` def pytest cannot collect: nested in a function, in a nested class, or
     under `if __name__ == ...:`. Other module-level `if`/`for`/`while`/`with`/`try` blocks run on import, so
-    they count as the module body. Unparsable text yields []."""
+    they count as the module body, and so do those in the body of a module-level class. Unparsable text yields []."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
