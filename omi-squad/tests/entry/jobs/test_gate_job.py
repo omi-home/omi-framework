@@ -367,11 +367,18 @@ class GateJob(JobRepos):
                 "try:\n    import y\nexcept ImportError:\n    pass\nelse:\n    def test_y():\n        pass\n")
         self.assertEqual(gate_job.hidden_tests(text), [])
 
+    def test_hidden_tests_match_try_star_and_main_else_are_collected(self):
+        # Catches: match cases, try/except* and the else of an `if __name__` guard (all run on import) refused.
+        text = ("match x:\n    case 1:\n        def test_m():\n            pass\n\n"
+                "try:\n    pass\nexcept* ValueError:\n    def test_t():\n        pass\n\n"
+                "if __name__ == \"__main__\":\n    pass\nelse:\n    def test_o():\n        pass\n")
+        self.assertEqual(gate_job.hidden_tests(text), [])
+
     def test_hidden_tests_unparsable_is_empty(self):
         self.assertEqual(gate_job.hidden_tests("def test_a(:\n"), [])
 
     def test_tests_command_reports_new_hidden_tests_only(self):
-        base = "def test_old():\n    pass\n\nif True:\n    def test_known():\n        pass\n"
+        base = "def test_old():\n    pass\n\ndef helper():\n    def test_known():\n        pass\n"
         self.task_commit("OMI-9", {"tests/test_a.py": base})
         self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
         branch = base + "\nif __name__ == \"__main__\":\n    def test_c():\n        pass\n"

@@ -117,10 +117,16 @@ def hidden_tests(text: str) -> list[tuple[str, int]]:
                 hide(node.body)                   # the def itself is collected; anything inside is not
             elif isinstance(node, ast.ClassDef):
                 hide(r for m in node.body for r in (m.body if isinstance(m, funcs) else [m]))
-            elif isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try)) \
-                    and not _main_guard(node):
+            elif _main_guard(node):
+                scan(node.orelse)                 # the else branch runs on import
+                hide(node.body)
+            elif isinstance(node, ast.Match):
+                for case in node.cases:
+                    scan(case.body)
+            elif isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try,
+                                   *([ast.TryStar] if hasattr(ast, "TryStar") else []))):
                 scan(node.body)
-                scan(node.orelse if hasattr(node, "orelse") else [])
+                scan(getattr(node, "orelse", []))
                 scan(getattr(node, "finalbody", []))
                 for handler in getattr(node, "handlers", []):
                     scan(handler.body)
