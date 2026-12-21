@@ -1,3 +1,34 @@
+## 0.13.0 (2026-12-21)
+
+### Features
+
+- a gateway credential error moves the run to the next profile
+- the gate refuses lost comments and shortcut markers
+
+### Fixes
+
+- run the auto-added lock case at start=fix so it guards the in-loop rerun (F-194)
+- restore the dropped _Containers docstring on remove_group
+- the named fix command uses the host path and profile; an in-loop lock names gate
+- a lock conflict names the refused command to rerun
+- locked_stop reads any board key prefix and raises a non-lock error
+- the locked row's code span closes on its own backticks
+- a lock conflict stops as locked, naming its holder
+- an unpinned profile whose subscriptions all rest says until when
+- a credential skip with a resting profile left waits as quota
+- keep the output of a run skipped on a gateway credential error
+- only error events and stderr count as a gateway credential error
+- drop the jobs/cli check the rglob equality already covers (F-99)
+- comment counting skips Markdown and non-comment # lines, names net shortcut loss, shares the diff parser
+- rename test_counts to counts so it is not taken for a test file
+- hidden_tests docstring names class bodies (F-176)
+- the else of an if __name__ != main guard is hidden (F-175)
+
+### Other
+
+- the image jobs list includes counts.py
+- move the test counting from gate_job to test_counts
+
 ## 0.12.1 (2026-12-21)
 
 ### Fixes

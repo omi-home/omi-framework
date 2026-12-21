@@ -1,3 +1,23 @@
+## 0.17.0 (2026-12-21)
+
+### Features
+
+- a gateway credential error moves the run to the next profile
+- flag an api account that could have a quota source
+
+### Fixes
+
+- an unpinned profile whose subscriptions all rest says until when
+- align pick_for's parameters and say low accounts come last (F-166)
+- test that pick puts low accounts last, and say so in its docstring (F-165)
+- finding match skips a nit whose fix names another file
+- suggest_source parses the host without urllib, domain stays free of I/O imports
+- test_pick low-account test lives in Pick, PickLow dropped (F-164)
+
+### Other
+
+- pick's --exclude cases move to the mirrored test_profile_commands
+
 ## 0.16.1 (2026-12-21)
 
 ### Other
