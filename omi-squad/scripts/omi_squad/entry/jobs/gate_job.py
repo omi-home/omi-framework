@@ -111,25 +111,28 @@ def hidden_tests(text: str) -> list[tuple[str, int]]:
         for root in roots:
             found.extend(n for n in ast.walk(root) if isinstance(n, funcs) and n.name.startswith("test"))
 
-    def scan(body) -> None:
+    def scan(body, in_class=False) -> None:
         for node in body:
             if isinstance(node, funcs):
                 hide(node.body)                   # the def itself is collected; anything inside is not
             elif isinstance(node, ast.ClassDef):
-                hide(r for m in node.body for r in (m.body if isinstance(m, funcs) else [m]))
+                if in_class:
+                    hide([node])                  # a nested class is not collected
+                else:
+                    scan(node.body, True)         # the class body runs like the module body
             elif _main_guard(node):
-                scan(node.orelse)                 # the else branch runs on import
+                scan(node.orelse, in_class)       # the else branch runs on import
                 hide(node.body)
             elif isinstance(node, ast.Match):
                 for case in node.cases:
-                    scan(case.body)
+                    scan(case.body, in_class)
             elif isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try,
                                    *([ast.TryStar] if hasattr(ast, "TryStar") else []))):
-                scan(node.body)
-                scan(getattr(node, "orelse", []))
-                scan(getattr(node, "finalbody", []))
+                scan(node.body, in_class)
+                scan(getattr(node, "orelse", []), in_class)
+                scan(getattr(node, "finalbody", []), in_class)
                 for handler in getattr(node, "handlers", []):
-                    scan(handler.body)
+                    scan(handler.body, in_class)
             else:
                 hide([node])
 

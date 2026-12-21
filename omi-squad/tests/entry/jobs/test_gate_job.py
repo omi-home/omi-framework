@@ -374,6 +374,17 @@ class GateJob(JobRepos):
                 "if __name__ == \"__main__\":\n    pass\nelse:\n    def test_o():\n        pass\n")
         self.assertEqual(gate_job.hidden_tests(text), [])
 
+    def test_hidden_tests_class_body_blocks_are_collected(self):
+        # Catches: a test under an `if`/try block in a class body refused, though pytest collects it.
+        text = ("class T(unittest.TestCase):\n    if sys.version_info >= (3, 8):\n        def test_new(self):\n            pass\n\n"
+                "class V:\n    try:\n        import y\n    except ImportError:\n        pass\n    else:\n"
+                "        def test_json(self):\n            pass\n")
+        self.assertEqual(gate_job.hidden_tests(text), [])
+
+    def test_hidden_tests_nested_class_in_class_stays_hidden(self):
+        text = "class T:\n    class U:\n        def test_e(self):\n            pass\n"
+        self.assertEqual(gate_job.hidden_tests(text), [("test_e", 3)])
+
     def test_hidden_tests_unparsable_is_empty(self):
         self.assertEqual(gate_job.hidden_tests("def test_a(:\n"), [])
 
