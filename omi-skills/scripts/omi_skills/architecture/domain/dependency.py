@@ -78,9 +78,10 @@ def problem(src: Place, module: str, dst: Place | None = None) -> str | None:
     if dst is None:
         return None
 
-    # Another top-level package is external whatever the app scope: only domain/use_cases mind.
+    # Another top-level package follows the cross-feature layer rule whatever the app scope:
+    # domain/use_cases may use its domain/ports only; adapters may use any layer.
     if dst.package != src.package:
-        if src.layer in ("domain", "use_cases"):
+        if src.layer in ("domain", "use_cases") and dst.layer in ("use_cases", "adapters", "entry", "use-cases", "api"):
             return f"{src.layer} imports {dst.package} (another package; go through a port)"
         if src.layer == "adapters":
             return None

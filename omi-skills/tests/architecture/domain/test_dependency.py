@@ -144,6 +144,18 @@ class OtherPackageRule(unittest.TestCase):
         self.assertEqual(problem(src, "omi_skills.setup.use_cases.detect", self.OTHER_USE_CASES),
                          "use_cases imports omi_skills (another package; go through a port)")
 
+    def test_use_case_may_import_another_packages_domain(self):
+        # Catches: another package's domain banned though another feature's domain is allowed.
+        src = Place("omi_squad", "workspace", "use_cases")
+        dst = Place("omi_skills", "setup", "domain")
+        self.assertIsNone(problem(src, "omi_skills.setup.domain.x", dst))
+
+    def test_use_case_may_import_another_packages_ports(self):
+        # Catches: another package's ports banned though another feature's ports are allowed.
+        src = Place("omi_squad", "workspace", "use_cases")
+        dst = Place("omi_skills", "setup", "ports")
+        self.assertIsNone(problem(src, "omi_skills.setup.ports", dst))
+
     def test_same_package_cross_feature_still_flagged(self):
         # Catches: the other-package exemption swallowing the cross-feature rule.
         src = Place("omi_squad", "workspace", "adapters")
