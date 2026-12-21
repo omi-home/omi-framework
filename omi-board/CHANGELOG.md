@@ -1,3 +1,15 @@
+## 0.16.0 (2026-12-21)
+
+### Features
+
+- files-check flags e2e CLI tests whose commands reach a modified module
+
+### Fixes
+
+- isolate prepared e2e reachability scans
+- harden e2e CLI reachability scan
+- quota reads record every failure; one HTTP JSON helper for API readers
+
 ## 0.15.0 (2026-12-21)
 
 ### Features
