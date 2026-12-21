@@ -24,7 +24,8 @@ def pick(p: Ports, profile: str, now: str, threshold_usage: dict[str, float] | N
          low: set[str] | None = None) -> dict:
     """The account a run of `profile` uses now. Pinned → that account. Unpinned → the first ready enabled
     subscription with a secret, ordered by account_pick, skipping those at or above quota_threshold while
-    one is below (unknown usage counts as below). Nothing ready → BoardError("quota: ...")."""
+    one is below (unknown usage counts as below); accounts in `low` come last. Nothing ready →
+    BoardError("quota: ...")."""
     found = next((x for x in p.profiles.all_profiles() if x["name"] == profile), None)
     if found is None:
         raise BoardError(f"unknown profile '{profile}'")

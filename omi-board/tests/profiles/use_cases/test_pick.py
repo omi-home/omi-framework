@@ -107,6 +107,13 @@ class Pick(unittest.TestCase):
         self.assertTrue(str(caught.exception).startswith("quota:"))
         self.assertIn("engineer2: skipped in this step", str(caught.exception))
 
+    def test_pick_puts_low_accounts_last(self):
+        # Catches: an unpinned forced pick ignoring `low` and handing out an account at its minimum balance.
+        self.sub("A")
+        self.sub("B")
+        self.assertEqual(pick(self.p, "engineer", NOW)["account"], "A")
+        self.assertEqual(pick(self.p, "engineer", NOW, low={"A"})["account"], "B")
+
     def test_pick_forced_off_profile_refused(self):
         self.sub("s")
         self.profiles(edit_profile, "engineer", "t", enabled=False)
