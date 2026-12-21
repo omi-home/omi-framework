@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.dropped_tests import allows_drop, refusal
+from omi_squad.pipeline.domain.dropped_tests import allows_drop, hidden_refusal, refusal
 
 
 class AllowsDrop(unittest.TestCase):
@@ -107,6 +107,18 @@ class Refusal(unittest.TestCase):
         text = refusal({"removed": 2, "added": 0, "files": [
             {"path": "tests/test_a.py", "removed": 2, "added": 0}]})
         self.assertTrue(text.startswith("The gate refused the change: it removes 2 test definitions and adds 0."))
+
+
+class HiddenRefusal(unittest.TestCase):
+    def test_empty_is_none(self):
+        self.assertIsNone(hidden_refusal([]))
+
+    def test_text_names_each_hidden_test(self):
+        # Catches: a test pytest cannot collect passing the gate, or the refusal not naming where it is.
+        text = hidden_refusal([{"path": "tests/test_x.py", "test": "test_c", "line": 12}])
+        self.assertTrue(text.startswith("The gate refused the change: pytest cannot collect these tests:"))
+        self.assertIn("- tests/test_x.py:L12: test_c", text)
+        self.assertTrue(text.endswith("Move each to module level or into a test class, and commit."))
 
 
 if __name__ == "__main__":

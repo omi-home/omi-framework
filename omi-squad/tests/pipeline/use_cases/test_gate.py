@@ -8,6 +8,7 @@ from fake_ports import FakeBoard, FakeContainers, FakeFiles, FakeJobs, FakeState
 from fake_squad import PipelineBase
 from omi_squad.agents.use_cases.dispatch import dispatch
 from omi_squad.entry import wiring
+from omi_squad.pipeline.domain.dropped_tests import hidden_refusal
 from omi_squad.pipeline.use_cases.gate import gate
 
 
@@ -87,6 +88,29 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("tests: ok -0 +1, asserts -0 +2, duplicates 1", runs.read("OMI-2", "summary.md"))
+
+    def _hidden_counts(self):
+        return {"ok": True, "removed": 0, "added": 1,
+                "hidden_tests": [{"path": "tests/test_x.py", "test": "test_c", "line": 12}],
+                "files": [{"path": "tests/test_x.py", "removed": 0, "added": 1}]}
+
+    def test_hidden_test_refuses_and_no_verify_runs(self):
+        # Catches: a test pytest cannot collect passing the gate as if it ran.
+        ok, text, outside, jobs, runs = self._gate("build it", self._hidden_counts())
+        self.assertFalse(ok)
+        self.assertEqual(outside, [])
+        self.assertEqual(text, hidden_refusal(self._hidden_counts()["hidden_tests"]))
+        self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("hidden tests: FAIL 1", runs.read("OMI-2", "summary.md"))
+
+    def test_hidden_test_refused_despite_may_drop_marker(self):
+        ok, text, _, _, _ = self._gate("build it\n\n**Tests:** may drop (feature removed)", self._hidden_counts())
+        self.assertFalse(ok)
+        self.assertIn("pytest cannot collect", text)
+
+    def test_no_hidden_tests_records_ok(self):
+        _, _, _, _, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)")
+        self.assertIn("hidden tests: ok", runs.read("OMI-2", "summary.md"))
 
     def test_assertion_loss_refuses(self):
         # Catches: an assertion dropped behind an equal definition count passing the gate.

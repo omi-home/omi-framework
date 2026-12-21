@@ -351,6 +351,27 @@ class GateJob(JobRepos):
         self.assertEqual(data["duplicates"],
                          [{"path": "tests/test_a.py", "test": "test_new", "copy_of": "test_a"}])
 
+    def test_hidden_tests_lists_uncollectable_defs(self):
+        # Catches: a test under `if __name__` or inside a function passing as collected.
+        text = ("def test_a():\n    pass\n\n"
+                "class Foo:\n    def test_b(self):\n        pass\n\n"
+                "if __name__ == \"__main__\":\n    def test_c():\n        pass\n    unittest.main()\n\n"
+                "def helper():\n    def test_d():\n        pass\n")
+        self.assertEqual(gate_job.hidden_tests(text), [("test_c", 9), ("test_d", 14)])
+
+    def test_hidden_tests_unparsable_is_empty(self):
+        self.assertEqual(gate_job.hidden_tests("def test_a(:\n"), [])
+
+    def test_tests_command_reports_new_hidden_tests_only(self):
+        base = "def test_old():\n    pass\n\nif True:\n    def test_known():\n        pass\n"
+        self.task_commit("OMI-9", {"tests/test_a.py": base})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        branch = base + "\nif __name__ == \"__main__\":\n    def test_c():\n        pass\n"
+        self.task_commit("OMI-1", {"tests/test_a.py": branch})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["hidden_tests"], [{"path": "tests/test_a.py", "test": "test_c", "line": 9}])
+
     def test_tests_command_reports_added_test_files(self):
         # Catches: a newly added test file not reported, so the gate cannot see it runs nowhere (OMI-360).
         self.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n"})
