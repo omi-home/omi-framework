@@ -3,11 +3,11 @@ import unittest
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
 
-from omi_check.architecture.domain.layout import (
+from omi_skills.architecture.domain.layout import (
     flat_fix, is_flat, is_test_file, layers_fix, mirror_fix, packages,
 )
-from omi_check.architecture.domain.layout import test_stem as stem_of
-from omi_check.architecture.domain.place import Place
+from omi_skills.architecture.domain.layout import test_stem as stem_of
+from omi_skills.architecture.domain.place import Place
 from omi_skills.shared.domain.config import App
 
 
@@ -108,7 +108,7 @@ class LayersFix(unittest.TestCase):
             "depend on use_cases's allowed layers (domain/ports), not adapters")
 
     def test_flat_source_moves_into_a_layer_folder_first(self):
-        # Catches (OMI-325): a flat file (layer None, e.g. omi_check/cli.py) told to
+        # Catches (OMI-325): a flat file (layer None, e.g. omi_skills/entry/check_cli.py) told to
         # "depend on None's allowed layers" instead of moving into a layer first.
         self.assertEqual(
             layers_fix(Place("pkg", "cli", None),

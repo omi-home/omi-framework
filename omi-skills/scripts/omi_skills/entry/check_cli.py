@@ -9,12 +9,12 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from omi_skills.architecture.adapters.js_imports import JsImports
+from omi_skills.architecture.adapters.python_imports import PythonImports
+from omi_skills.architecture.use_cases.check_plan import check_plan
+from omi_skills.architecture.use_cases.check_tree import check_tree
 from omi_skills.shared.adapters import state_store as store
 from omi_skills.shared.adapters.file_source import FileSource
-from .architecture.adapters.js_imports import JsImports
-from .architecture.adapters.python_imports import PythonImports
-from .architecture.use_cases.check_plan import check_plan
-from .architecture.use_cases.check_tree import check_tree
 from omi_skills.shared.domain.config import SETTINGS_PATH, ConfigError
 from omi_skills.shared.adapters.settings_file import load_config
 from omi_skills.layout.use_cases.check_layout import check_layout

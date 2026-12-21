@@ -35,7 +35,7 @@ class Baseline(unittest.TestCase):
     def test_baseline_filters_without_rewriting(self):
         # Catches: new violations hidden by the baseline, or a check silently dropping keys of
         # files that are only absent for now (another branch), which then block when they return.
-        from omi_check import cli
+        import omi_skills.entry.check_cli as cli
         root = make_project(self.tmp, CFG, {"api/a.go": "", "api/b.go": ""})
         run_main(["--root", str(root), "--write-baseline"])
         (root / "api/a.go").rename(root / "a.tmp")

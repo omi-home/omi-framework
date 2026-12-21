@@ -14,14 +14,15 @@ MIGRATED: tuple[str, ...] = (
     "omi-skills/tests/layout/",
     "omi-skills/tests/database/",
     "omi-skills/tests/entry/",
+    "omi-skills/tests/architecture/",
 )
 
 
 class Architecture(unittest.TestCase):
     def test_moved_code_follows_the_layout(self):
-        from omi_check.architecture.adapters.js_imports import JsImports
-        from omi_check.architecture.adapters.python_imports import PythonImports
-        from omi_check.architecture.use_cases.check_tree import check_tree
+        from omi_skills.architecture.adapters.js_imports import JsImports
+        from omi_skills.architecture.adapters.python_imports import PythonImports
+        from omi_skills.architecture.use_cases.check_tree import check_tree
         from omi_skills.shared.adapters.file_source import FileSource
         from omi_skills.shared.domain.config import App, Config
 

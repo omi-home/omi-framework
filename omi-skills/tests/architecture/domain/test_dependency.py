@@ -3,8 +3,8 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_check.architecture.domain import dependency
-from omi_check.architecture.domain.place import Place
+from omi_skills.architecture.domain import dependency
+from omi_skills.architecture.domain.place import Place
 
 DOMAIN = Place("omi_squad", "pipeline", "domain")
 USE_CASES = Place("omi_squad", "pipeline", "use_cases")

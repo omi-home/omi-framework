@@ -3,7 +3,7 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_check.architecture.domain.port_use import unused_methods
+from omi_skills.architecture.domain.port_use import unused_methods
 
 
 class UnusedMethods(unittest.TestCase):

@@ -3,7 +3,7 @@ import hashlib
 
 from _common import emit, project_root, read_payload
 from omi_skills.shared.adapters import state_store as store
-from omi_check.cli import run_check
+from omi_skills.entry.check_cli import run_check
 from omi_skills.shared.domain.config import ConfigError
 from omi_skills.shared.adapters.settings_file import state_dir
 

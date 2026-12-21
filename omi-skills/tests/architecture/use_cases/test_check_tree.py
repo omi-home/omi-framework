@@ -7,9 +7,9 @@ import helpers  # noqa: F401
 from fake_file_source import FakeFileSource, fake_readers
 from helpers import make_project
 
-from omi_check.architecture.adapters.js_imports import JsImports
-from omi_check.architecture.adapters.python_imports import PythonImports
-from omi_check.architecture.use_cases.check_tree import check_tree
+from omi_skills.architecture.adapters.js_imports import JsImports
+from omi_skills.architecture.adapters.python_imports import PythonImports
+from omi_skills.architecture.use_cases.check_tree import check_tree
 from omi_skills.shared.adapters.settings_file import load_config
 
 APP = "plug"
@@ -235,7 +235,7 @@ class CheckTree(unittest.TestCase):
 
     def test_run_check_gates_on_architecture_flag(self):
         # Catches: cli.run_check adding architecture violations while the flag is off.
-        from omi_check import cli
+        from omi_skills.entry import check_cli as cli
         from pathlib import Path
         bad = {**CLEAN,
                f"{PKG}/pipeline.py": "",
@@ -403,10 +403,10 @@ class CheckTree(unittest.TestCase):
                 vs = check_tree(cfg, FileSource(), PythonImports(), JsImports())
                 mine = [v for v in vs if app_path in v.path]
                 mirrors = [v for v in mine if v.rule == "mirror"
-                           and not v.path.startswith(f"{app_path}/tests/test_omi_check")
+                           and not v.path.startswith(f"{app_path}/tests/test_check_cli")
                            and not v.path.startswith(f"{app_path}/tests/test_scaffold")
                            and not v.path.startswith(f"{app_path}/tests/test_ui_design")]
-                # shortcut: test_omi_check_*.py / test_scaffold.py / test_ui_design.py in
+                # shortcut: test_check_cli.py / test_scaffold.py / test_ui_design.py in
                 # omi-skills genuinely mirror no module (they test the omi-check CLI,
                 # scaffolding and skill scripts end to end); see report. They were
                 # already mirror findings before this task and are not rule bugs.
@@ -419,13 +419,13 @@ class CheckTree(unittest.TestCase):
     def test_checker_passes_its_own_rules(self):
         # Catches (F-79, Task 8 Step 1): the architecture checker failing its own rules
         # (adapters import, file I/O in use_cases, dividers) with architecture on. The
-        # config's app covers omi-skills/scripts/omi_check/architecture and its tests.
+        # config's app covers omi-skills/scripts/omi_skills/architecture and its tests.
         from omi_skills.shared.adapters.file_source import FileSource
         from omi_skills.shared.domain.config import App, Config
         root = Path(__file__).resolve().parents[3]
         cfg = Config(root=root, apps=[App(".", "plugin")], architecture=True)
         vs = check_tree(cfg, FileSource(), PythonImports(), JsImports())
-        mine = [v for v in vs if "omi_check/architecture" in v.path
+        mine = [v for v in vs if "omi_skills/architecture" in v.path
                 or "tests/architecture" in v.path]
         self.assertEqual(mine, [])
 

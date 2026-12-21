@@ -1,4 +1,4 @@
-"""omi_check.config: `.omi/omi-setting.json` section `skills`, legacy `.omi-skills.json` fallback."""
+"""omi_skills.shared.domain.config / shared.adapters.settings_file: `.omi/omi-setting.json` section `skills`, legacy `.omi-skills.json` fallback."""
 import tempfile
 import unittest
 

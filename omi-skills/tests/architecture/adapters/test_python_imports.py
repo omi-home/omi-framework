@@ -3,8 +3,8 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_check.architecture.adapters.python_imports import PythonImports
-from omi_check.architecture.ports import ImportReader
+from omi_skills.architecture.adapters.python_imports import PythonImports
+from omi_skills.architecture.ports import ImportReader
 
 MODULE = "omi_squad.pipeline.use_cases.gate"
 

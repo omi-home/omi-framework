@@ -16,7 +16,7 @@ CLEAN = """CREATE TABLE orders (
 
 
 def db(root, update_state=True):
-    from omi_check import cli
+    from omi_skills.entry import check_cli as cli
     res = cli.run_check(Path(root), update_state=update_state)
     return sorted((v.rule, v.problem) for v in res.all if v.rule.startswith("db-"))
 
@@ -122,7 +122,7 @@ class DbRules(unittest.TestCase):
             "be/src/Shop/Migrations/20240101_Init.cs": ef,
             "be/src/Shop/Migrations/20240101_Init.Designer.cs": ef,
         })
-        from omi_check import cli
+        from omi_skills.entry import check_cli as cli
         got = sorted((v.rule, v.path) for v in cli.run_check(root).all if v.rule.startswith("db-"))
         self.assertEqual(got, [
             ("db-fk", "svc/alembic/versions/0001_init.py"),

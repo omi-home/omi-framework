@@ -3,7 +3,7 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_check.architecture.domain import mirror
+from omi_skills.architecture.domain import mirror
 
 PACKAGES = {"omi_squad": "omi-squad/scripts/omi_squad"}
 # A repo-wide map (review finding): the plugin's own package must win, not the first entry.

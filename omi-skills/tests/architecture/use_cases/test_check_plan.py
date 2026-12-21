@@ -6,7 +6,7 @@ import helpers  # noqa: F401
 from fake_file_source import FakeFileSource
 from helpers import make_project
 
-from omi_check.architecture.use_cases.check_plan import _walks_for, check_plan
+from omi_skills.architecture.use_cases.check_plan import _walks_for, check_plan
 from omi_skills.shared.adapters.settings_file import load_config
 
 BASE = {
@@ -219,7 +219,7 @@ class CheckPlan(unittest.TestCase):
         # Catches (OMI-325): Create: omi-skills/scripts/omi_new.py +
         # Create: omi-skills/tests/test_omi_new.py refused as unmirrored because
         # the top-level test only proposed <pkg>/omi_new.py.
-        files = {**BASE, "omi-skills/scripts/omi_check/__init__.py": ""}
+        files = {**BASE, "omi-skills/scripts/omi_skills/__init__.py": ""}
         found = findings(plan(
             "- Create: `omi-skills/scripts/omi_new.py`",
             "- Create: `omi-skills/tests/test_omi_new.py`"), files=files)

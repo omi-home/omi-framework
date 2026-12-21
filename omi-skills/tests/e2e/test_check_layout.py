@@ -11,7 +11,7 @@ GO = {"path": "api", "stack": "go"}
 
 
 def check(root):
-    from omi_check import cli
+    from omi_skills.entry import check_cli as cli
     return cli.run_check(Path(root)).all
 
 
@@ -189,7 +189,7 @@ class LayoutRules(unittest.TestCase):
 
     def test_run_check_passes_file_source_scope_to_cli(self):
         # Catches (F-78): run_check wiring the real files through cli instead of a FileSource.
-        from omi_check import cli
+        from omi_skills.entry import check_cli as cli
         root = make_project(self.tmp, {"apps": [{"path": "fw", "stack": "plugin"}],
                                       "architecture": True}, {
             "fw/scripts/pkg/__init__.py": "",

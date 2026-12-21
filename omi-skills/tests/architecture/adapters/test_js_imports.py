@@ -3,8 +3,8 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_check.architecture.adapters.js_imports import JsImports
-from omi_check.architecture.ports import ImportReader
+from omi_skills.architecture.adapters.js_imports import JsImports
+from omi_skills.architecture.ports import ImportReader
 
 LIST = "web/items/components/list.js"
 
