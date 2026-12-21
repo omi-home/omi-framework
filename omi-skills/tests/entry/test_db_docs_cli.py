@@ -1,4 +1,4 @@
-"""omi_db_docs.py: the erDiagram is drawn by a script, not by the model."""
+"""DbDocs: the erDiagram is drawn by a script, not by the model."""
 import io
 import sys
 import tempfile
@@ -8,7 +8,6 @@ from contextlib import redirect_stderr, redirect_stdout
 from helpers import SCRIPTS, make_project
 
 sys.path.insert(0, str(SCRIPTS))
-import omi_db_docs  # noqa: E402
 
 PG_CFG = {"apps": [{"path": "database/shop_db", "stack": "database", "database": "postgres"}]}
 MS_CFG = {"apps": [{"path": "api", "stack": "go", "database": "mssql", "migrations": "migrations"}]}
@@ -21,9 +20,11 @@ MS_ORDERS = ("CREATE TABLE [dbo].[Orders] ([Id] BIGINT IDENTITY NOT NULL PRIMARY
 
 
 def run(argv):
+    from omi_skills.entry.db_docs_cli import main
+
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        code = omi_db_docs.main(argv)
+        code = main(argv)
     return code, out.getvalue() + err.getvalue()
 
 

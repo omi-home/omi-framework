@@ -17,10 +17,10 @@ from .architecture.use_cases.check_plan import check_plan
 from .architecture.use_cases.check_tree import check_tree
 from omi_skills.shared.domain.config import SETTINGS_PATH, ConfigError
 from omi_skills.shared.adapters.settings_file import load_config
-from .dbproject import check_dbproject
 from omi_skills.layout.use_cases.check_layout import check_layout
 from omi_skills.database.adapters.migration_files import MigrationFiles, StateFiles
 from omi_skills.database.use_cases.accept_docs_state import accept_docs_state
+from omi_skills.database.use_cases.check_dbproject import check_dbproject
 from omi_skills.database.use_cases.check_migrations import check_migrations
 from omi_skills.shared.domain.violation import Violation
 
@@ -41,7 +41,7 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
     migration_files = MigrationFiles()
     state_files = StateFiles()
     found = (check_layout(cfg, FileSource())
-             + check_dbproject(cfg)
+             + check_dbproject(cfg, FileSource())
              + check_migrations(cfg, migration_files, state_files, update_state))
     if cfg.architecture:
         found += check_tree(cfg, FileSource(), PythonImports(), JsImports())
