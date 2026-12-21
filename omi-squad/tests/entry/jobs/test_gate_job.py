@@ -356,8 +356,16 @@ class GateJob(JobRepos):
         text = ("def test_a():\n    pass\n\n"
                 "class Foo:\n    def test_b(self):\n        pass\n\n"
                 "if __name__ == \"__main__\":\n    def test_c():\n        pass\n    unittest.main()\n\n"
-                "def helper():\n    def test_d():\n        pass\n")
-        self.assertEqual(gate_job.hidden_tests(text), [("test_c", 9), ("test_d", 14)])
+                "def helper():\n    def test_d():\n        pass\n    async def test_f():\n        pass\n\n"
+                "class Foo:\n    class Bar:\n        def test_e(self):\n            pass\n")
+        self.assertEqual(gate_job.hidden_tests(text),
+                         [("test_c", 9), ("test_d", 14), ("test_f", 16), ("test_e", 21)])
+
+    def test_hidden_tests_other_module_blocks_are_collected(self):
+        # Catches: a test under a platform `if` or try/else (run on import, so collected) refused.
+        text = ("if sys.platform == \"linux\":\n    def test_x():\n        pass\n\n"
+                "try:\n    import y\nexcept ImportError:\n    pass\nelse:\n    def test_y():\n        pass\n")
+        self.assertEqual(gate_job.hidden_tests(text), [])
 
     def test_hidden_tests_unparsable_is_empty(self):
         self.assertEqual(gate_job.hidden_tests("def test_a(:\n"), [])
