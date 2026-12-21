@@ -27,8 +27,9 @@ def migrate(root, files: SettingsFile) -> list[str]:
             done.append(f"moved {LEGACY_STATE_DIR}/{name} -> {STATE_DIR}/{name}")
     files.unlink(legacy)
     files.unlink(old / ".gitignore", missing_ok=True)
-    if files.rmdir(old):
+    left = files.rmdir(old)
+    if left == "removed":
         done.append(f"removed {LEGACY_STATE_DIR}/")
-    else:
+    elif left == "kept":
         done.append(f"kept {LEGACY_STATE_DIR}/ (holds files omi-skills does not know)")
     return done

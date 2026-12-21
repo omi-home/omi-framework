@@ -5,7 +5,8 @@ import os
 import sys
 from pathlib import Path
 
-from omi_skills.setup.adapters.claude_settings import ClaudeSettings, SettingsFile
+from omi_skills.setup.adapters.claude_settings import ClaudeSettings
+from omi_skills.setup.adapters.omi_settings import SettingsFile
 from omi_skills.setup.adapters.project_tree import ProjectTree
 from omi_skills.setup.adapters.templates import Templates
 from omi_skills.setup.use_cases.apply_isolation import apply_isolation

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import PLUGIN, make_root
+from omi_squad.shared.domain.errors import ConfigError
 from omi_squad.shared.domain.squad import Squad
 from omi_squad.workspace.adapters.omi_setup import OmiSetup
 
@@ -75,6 +76,17 @@ class OmiSetupAdapter(unittest.TestCase):
         data = json.loads((self.root / ".claude" / "settings.json").read_text(encoding="utf-8"))
         self.assertEqual(data["permissions"]["deny"], ["Skill(brainstorm)"])
         self.assertEqual(sys.modules["omi_skills"].__file__, str(SKILLS / "scripts" / "omi_skills" / "__init__.py"))
+
+    def test_located_omi_skills_without_the_package_is_a_config_error(self):
+        # Catches: an old omi-skills surfacing as a bare ImportError instead of naming the version needed.
+        old = Path(self._tmp.name) / "old-skills"
+        (old / "scripts").mkdir(parents=True)
+        sys.path[:] = [p for p in sys.path if p != str(SKILLS / "scripts")]
+        for name in [n for n in sys.modules if n == "omi_skills" or n.startswith("omi_skills.")]:
+            del sys.modules[name]
+        with mock.patch.dict(os.environ, {"OMI_SKILLS_DIR": str(old)}):
+            with self.assertRaisesRegex(ConfigError, r"omi_skills package \(0\.11\.0 or later\); found .*scripts"):
+                OmiSetup(self.sq()).apply_isolation(["brainstorm"])
 
 
 if __name__ == "__main__":

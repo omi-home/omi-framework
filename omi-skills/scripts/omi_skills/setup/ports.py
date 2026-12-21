@@ -1,5 +1,5 @@
 """Outside capabilities used by the setup use cases."""
-from typing import Protocol
+from typing import Literal, Protocol
 
 
 class ProjectTree(Protocol):
@@ -43,7 +43,7 @@ class SettingsFile(Protocol):
 
     def unlink(self, path, missing_ok: bool = False) -> None: ...
 
-    def rmdir(self, path) -> bool: ...
+    def rmdir(self, path) -> Literal["removed", "kept", "absent"]: ...
 
 
 class ClaudeSettings(Protocol):

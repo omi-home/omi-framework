@@ -17,6 +17,7 @@ class FakeFiles:
         self.texts = {str(root / name): text for name, text in files.items()}
         self.setting = setting
         self.saved, self.moves, self.unlinked, self.made = [], [], [], []
+        self.folder_exists = True
 
     def read(self, root):
         return self.setting
@@ -47,7 +48,9 @@ class FakeFiles:
             del self.texts[str(path)]
 
     def rmdir(self, path):
-        return not any(name.startswith(str(path)) for name in self.texts)
+        if not any(name.startswith(str(path)) for name in self.texts) and not self.folder_exists:
+            return "absent"
+        return "kept" if any(name.startswith(str(path)) for name in self.texts) else "removed"
 
 
 class Migrate(unittest.TestCase):
@@ -84,6 +87,12 @@ class Migrate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid JSON"):
             migrate(self.root, files)
         self.assertEqual(files.saved, [])
+
+    def test_migrate_prints_nothing_about_a_legacy_folder_that_is_absent(self):
+        # Catches: "kept .omi-skills/" printed for a folder that never existed.
+        files = FakeFiles(self.root, {LEGACY_CONFIG: '{"apps": [{"path": ".", "stack": "go"}]}'}, {})
+        files.folder_exists = False
+        self.assertEqual(migrate(self.root, files), [f"moved {LEGACY_CONFIG} -> {SETTINGS_PATH} (skills)"])
 
 
 if __name__ == "__main__":

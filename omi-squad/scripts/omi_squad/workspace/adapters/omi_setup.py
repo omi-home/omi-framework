@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from ...shared.adapters.settings_file import PLUGIN_DIR, locate_plugin
+from ...shared.domain.errors import ConfigError
 from ...shared.domain.squad import Squad
 
 
@@ -23,8 +24,12 @@ class OmiSetup:
                 file = Path(module.__file__).resolve() if getattr(module, "__file__", None) else None
                 if file is None or not file.is_relative_to(scripts.resolve()):
                     del sys.modules[name]
-        from omi_skills.setup.adapters.claude_settings import ClaudeSettings
-        from omi_skills.setup.use_cases import apply_isolation
+        try:
+            from omi_skills.setup.adapters.claude_settings import ClaudeSettings
+            from omi_skills.setup.use_cases import apply_isolation
+        except (ImportError, AttributeError):
+            raise ConfigError(f"omi-squad needs omi-skills with the omi_skills package (0.11.0 or later); "
+                              f"found {scripts}") from None
         return apply_isolation, ClaudeSettings
 
     def ensure_role_file(self) -> bool:

@@ -66,7 +66,9 @@ class SetupCli(unittest.TestCase):
         root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}], "mode": "warn"},
                             {"go.mod": "", ".omi-skills/baseline.json": '{"version": 1, "violations": []}',
                              ".omi-skills/.gitignore": "state.json\n"}, legacy=True)
-        self.assertEqual(run(["migrate", "--root", str(root)])[0], 0)
+        code, text = run(["migrate", "--root", str(root)])
+        self.assertEqual(code, 0)
+        self.assertIn("removed .omi-skills/", text)
         data = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))
         self.assertEqual(data, {"version": 1, "skills": {"apps": [{"path": ".", "stack": "go"}], "mode": "warn"}})
         self.assertTrue((root / ".omi/state/baseline.json").is_file())
@@ -82,6 +84,13 @@ class SetupCli(unittest.TestCase):
         data = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))
         self.assertEqual(data["squad"], {"x": 1})
         self.assertEqual((root / ".omi-skills/notes.txt").read_text(encoding="utf-8"), "mine")
+
+    def test_migrate_prints_no_line_about_a_missing_legacy_folder(self):
+        # Catches: "kept .omi-skills/" printed when the folder never existed.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]}, {"go.mod": ""}, legacy=True)
+        code, text = run(["migrate", "--root", str(root)])
+        self.assertEqual(code, 0)
+        self.assertNotIn(".omi-skills/", text)
 
     def test_migrate_twice_touches_nothing(self):
         # Catches: a second run failing half-way or rewriting the migrated file.
