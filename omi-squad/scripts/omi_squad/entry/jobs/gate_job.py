@@ -91,6 +91,56 @@ def _test_names(text: str) -> set[str]:
     return {name for name, _ in _test_nodes(text)}
 
 
+def _main_guard(node) -> bool:
+    return (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
+            and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__"
+            and isinstance(node.test.ops[0], ast.Eq))
+
+
+def hidden_tests(text: str) -> list[tuple[str, int]]:
+    """(name, line) of every `test*` def pytest cannot collect: nested in a function, in a nested class, or
+    under `if __name__ == ...:`. Other module-level `if`/`for`/`while`/`with`/`try` blocks run on import, so
+    they count as the module body. Unparsable text yields []."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
+    found = []
+
+    def hide(roots) -> None:
+        for root in roots:
+            found.extend(n for n in ast.walk(root) if isinstance(n, funcs) and n.name.startswith("test"))
+
+    def scan(body, in_class=False) -> None:
+        for node in body:
+            if isinstance(node, funcs):
+                hide(node.body)                   # the def itself is collected; anything inside is not
+            elif isinstance(node, ast.ClassDef):
+                if in_class:
+                    hide([node])                  # a nested class is not collected
+                else:
+                    scan(node.body, True)         # the class body runs like the module body
+            elif _main_guard(node):
+                scan(node.orelse, in_class)       # the else branch runs on import
+                hide(node.body)
+            elif isinstance(node, ast.Match):
+                for case in node.cases:
+                    scan(case.body, in_class)
+            elif isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try,
+                                   *([ast.TryStar] if hasattr(ast, "TryStar") else []))):
+                scan(node.body, in_class)
+                scan(getattr(node, "orelse", []), in_class)
+                scan(getattr(node, "finalbody", []), in_class)
+                for handler in getattr(node, "handlers", []):
+                    scan(handler.body, in_class)
+            else:
+                hide([node])
+
+    scan(tree.body)
+    return [(n.name, n.lineno) for n in sorted(found, key=lambda n: n.lineno)]
+
+
 def duplicate_tests(text: str) -> list[tuple[str, str]]:
     """Pairs (later, earlier) of qualified test names (`Class.test_x`; module-level: bare) with equal bodies
     within the same class or among module-level tests, in file order. Unparsable files yield []."""
@@ -224,6 +274,7 @@ def tests(args) -> dict:
     diff = git(args.repo, "diff", "--no-renames", "-U0", f"origin/{args.base}...origin/{args.branch}")
     files = count_tests(diff)
     duplicates: list[dict] = []
+    hidden: list[dict] = []
     fork = _fork_point(args.repo, args.base, args.branch)
     for path in _changed_paths(args.repo, args.base, args.branch):
         if not (_is_test_file(path) and path.endswith(".py")):
@@ -245,12 +296,18 @@ def tests(args) -> dict:
             if chosen[0] not in reported:
                 reported.add(chosen[0])
                 duplicates.append({"path": path, "test": chosen[0], "copy_of": chosen[1]})
+        on_fork = {name for name, _ in hidden_tests(_show(args.repo, fork, path))}
+        hidden += [{"path": path, "test": name, "line": line}
+                   for name, line in hidden_tests(_show(args.repo, f"origin/{args.branch}", path))
+                   if name not in on_fork]
     duplicates.sort(key=lambda d: (d["path"], d["test"]))
+    hidden.sort(key=lambda h: (h["path"], h["line"]))
     return {"ok": True, "removed": sum(f["removed"] for f in files),
             "added": sum(f["added"] for f in files), "files": files,
             "asserts_removed": sum(f["asserts_removed"] for f in files),
             "asserts_added": sum(f["asserts_added"] for f in files),
-            "duplicates": duplicates, "added_test_files": _added_test_files(args.repo, args.base, args.branch),
+            "duplicates": duplicates,
+            "hidden_tests": hidden, "added_test_files": _added_test_files(args.repo, args.base, args.branch),
             "browser_files": _browser_files(args.repo, args.branch)}
 
 

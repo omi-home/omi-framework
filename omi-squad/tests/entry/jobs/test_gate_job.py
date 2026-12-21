@@ -351,6 +351,58 @@ class GateJob(JobRepos):
         self.assertEqual(data["duplicates"],
                          [{"path": "tests/test_a.py", "test": "test_new", "copy_of": "test_a"}])
 
+    def test_hidden_tests_lists_uncollectable_defs(self):
+        # Catches: a test under `if __name__` or inside a function passing as collected.
+        text = ("def test_a():\n    pass\n\n"
+                "class Foo:\n    def test_b(self):\n        pass\n\n"
+                "if __name__ == \"__main__\":\n    def test_c():\n        pass\n    unittest.main()\n\n"
+                "def helper():\n    def test_d():\n        pass\n    async def test_f():\n        pass\n\n"
+                "class Foo:\n    class Bar:\n        def test_e(self):\n            pass\n")
+        self.assertEqual(gate_job.hidden_tests(text),
+                         [("test_c", 9), ("test_d", 14), ("test_f", 16), ("test_e", 21)])
+
+    def test_hidden_tests_other_module_blocks_are_collected(self):
+        # Catches: a test under a platform `if` or try/else (run on import, so collected) refused.
+        text = ("if sys.platform == \"linux\":\n    def test_x():\n        pass\n\n"
+                "try:\n    import y\nexcept ImportError:\n    pass\nelse:\n    def test_y():\n        pass\n")
+        self.assertEqual(gate_job.hidden_tests(text), [])
+
+    def test_hidden_tests_match_try_star_and_main_else_are_collected(self):
+        # Catches: match cases, try/except* and the else of an `if __name__` guard (all run on import) refused.
+        text = ("match x:\n    case 1:\n        def test_m():\n            pass\n\n"
+                "try:\n    pass\nexcept* ValueError:\n    def test_t():\n        pass\n\n"
+                "if __name__ == \"__main__\":\n    pass\nelse:\n    def test_o():\n        pass\n")
+        self.assertEqual(gate_job.hidden_tests(text), [])
+
+    def test_hidden_tests_class_body_blocks_are_collected(self):
+        # Catches: a test under an `if`/try block in a class body refused, though pytest collects it.
+        text = ("class T(unittest.TestCase):\n    if sys.version_info >= (3, 8):\n        def test_new(self):\n            pass\n\n"
+                "class V:\n    try:\n        import y\n    except ImportError:\n        pass\n    else:\n"
+                "        def test_json(self):\n            pass\n")
+        self.assertEqual(gate_job.hidden_tests(text), [])
+
+    def test_hidden_tests_nested_class_in_class_stays_hidden(self):
+        text = "class T:\n    class U:\n        def test_e(self):\n            pass\n"
+        self.assertEqual(gate_job.hidden_tests(text), [("test_e", 3)])
+
+    def test_hidden_tests_main_guard_needs_eq(self):
+        # Catches: `if __name__ != "__main__":` (runs on import) reported as hidden.
+        text = "if __name__ != \"__main__\":\n    def test_x():\n        pass\n"
+        self.assertEqual(gate_job.hidden_tests(text), [])
+
+    def test_hidden_tests_unparsable_is_empty(self):
+        self.assertEqual(gate_job.hidden_tests("def test_a(:\n"), [])
+
+    def test_tests_command_reports_new_hidden_tests_only(self):
+        base = "def test_old():\n    pass\n\ndef helper():\n    def test_known():\n        pass\n"
+        self.task_commit("OMI-9", {"tests/test_a.py": base})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-9")[1]["ok"])
+        branch = base + "\nif __name__ == \"__main__\":\n    def test_c():\n        pass\n"
+        self.task_commit("OMI-1", {"tests/test_a.py": branch})
+        code, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["hidden_tests"], [{"path": "tests/test_a.py", "test": "test_c", "line": 9}])
+
     def test_tests_command_reports_added_test_files(self):
         # Catches: a newly added test file not reported, so the gate cannot see it runs nowhere (OMI-360).
         self.task_commit("OMI-9", {"tests/test_a.py": "def test_one():\n    pass\n"})

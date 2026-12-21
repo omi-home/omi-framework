@@ -1,3 +1,9 @@
+## 0.10.1 (2026-12-21)
+
+### Other
+
+- plan edits the spec instead of reinterpreting it
+
 ## 0.10.0 (2026-12-16)
 
 ### Features

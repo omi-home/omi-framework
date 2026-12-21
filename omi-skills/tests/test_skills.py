@@ -148,6 +148,12 @@ class SkillLint(unittest.TestCase):
         self.assertIn("on its own line of the task", text)
         self.assertIn("or assertion lines", text)
 
+    def test_plan_updates_spec_on_departure(self):
+        # Catches: a plan that reinterprets its spec in a note, so quality-control checks stale criteria.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("edit the spec to match", text)
+        self.assertIn("quality-control checks the spec's words", text)
+
     def test_plan_level_below_risk_needs_a_reason(self):
         # Catches: a plan handing a risky task to a low engineer with no written reason.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")

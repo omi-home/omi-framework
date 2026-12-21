@@ -81,6 +81,12 @@ class RevidAccountApiTest(unittest.TestCase):
         with self.assertRaisesRegex(BoardError, "^revid: request failed"):
             RevidAccountApi(None, Opener(urllib.error.URLError(SECRET))).read_quota("A", SECRET, NOW, URL)
 
+    def test_oversized_rate_is_dropped(self):
+        # Catches: an int over SQLite INTEGER reaching the store and raising there.
+        _, samples = RevidAccountApi(None, Opener(ok({"credits": 1, "rate_per_minute": 2**64}))).read_quota(
+            "a", SECRET, NOW, url=URL)
+        self.assertIsNone(samples[0]["limits"]["per_minute"])
+
 
 if __name__ == "__main__":
     unittest.main()

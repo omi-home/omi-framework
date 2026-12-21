@@ -149,6 +149,7 @@ git commit -m "feat: add specific feature"
 With the spec in front of you, fix inline (no second review):
 
 1. **Coverage:** every spec requirement points to a task; add a task for any gap.
+   When the plan departs from the spec (a path, a name, a value, an acceptance criterion), edit the spec to match and have it approved again; never write a "where the spec says X, read Y" note: quality-control checks the spec's words.
 2. **Steps:** each lets the implementer write exactly one reasonable thing; no
    decide-nothing lines, no bodies the signature and tests already fix.
 3. **Types:** names and signatures in later tasks match earlier ones (`clearLayers()` in

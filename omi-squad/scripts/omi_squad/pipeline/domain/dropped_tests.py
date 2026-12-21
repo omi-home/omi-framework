@@ -33,3 +33,11 @@ def refusal(counts: dict) -> str | None:
     lines.append("Restore the tests at their new paths (a moved test keeps its assertions), "
                  "or ask main to allow it in the plan.")
     return "\n".join(lines)
+
+
+def hidden_refusal(hidden: list[dict]) -> str | None:
+    if not hidden:
+        return None
+    return "\n".join(["The gate refused the change: pytest cannot collect these tests:",
+                      *(f"- {h['path']}:L{h['line']}: {h['test']}" for h in hidden),
+                      "Move each to module level or into a test class, and commit."])

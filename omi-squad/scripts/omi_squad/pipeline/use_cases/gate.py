@@ -1,7 +1,7 @@
 """The gate: scope, no lost tests, each app's verify and omi-check, in the task's gate container."""
 from ..domain.findings import _slug
 from ..domain.collected import uncollected
-from ..domain.dropped_tests import allows_drop, refusal
+from ..domain.dropped_tests import allows_drop, hidden_refusal, refusal
 from ..domain.stops import Stop, uncollected_stop
 from ..domain.verify_commands import _verify_commands, browser_command, touches_web
 from ..ports import Ports
@@ -44,6 +44,11 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
             results.append(f"tests: FAIL {detail}")
             return False, text, [], None
         results.append(f"tests: ok {detail}")
+        hidden = counts.get("hidden_tests") or []
+        if hidden:
+            results.append(f"hidden tests: FAIL {len(hidden)}")
+            return False, hidden_refusal(hidden), [], None
+        results.append("hidden tests: ok")
         all_commands, _ = _verify_commands(sq, repo, p.repos.repo_of, None)
         # `added_test_files` are repo-relative; map each app path to repo-relative, as `covers` does.
         repo_commands = [(app.removeprefix(repo).lstrip("/"), cmd) for app, cmd in all_commands]

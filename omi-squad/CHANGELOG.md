@@ -1,3 +1,16 @@
+## 0.12.0 (2026-12-21)
+
+### Features
+
+- the gate refuses tests pytest cannot collect
+
+### Fixes
+
+- main guard requires == (F-171)
+- tests under class-body blocks are collected
+- make the fork-point hidden-test filter testable and walk match and except*
+- only an if __name__ block hides a test from pytest
+
 ## 0.11.0 (2026-12-20)
 
 ### Features
