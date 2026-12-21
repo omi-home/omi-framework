@@ -1,4 +1,4 @@
-"""test_counts.py: test, assertion, duplicate, hidden-test and comment counts over diffs and source text."""
+"""counts.py: test, assertion, duplicate, hidden-test and comment counts over diffs and source text."""
 import sys
 import unittest
 
@@ -6,7 +6,7 @@ from helpers import JOBS, JobRepos, git, job
 
 if str(JOBS) not in sys.path:
     sys.path.insert(0, str(JOBS))
-import test_counts  # noqa: E402
+import counts  # noqa: E402
 
 
 class TestCounts(JobRepos):
@@ -26,7 +26,7 @@ class TestCounts(JobRepos):
                  "--- /dev/null\n+++ b/tests/e2e/test_a.py\n@@ -0,0 +1,2 @@\n"
                  "+def test_one():\n+def test_two():\n")
         for text in (diff, diff2):
-            rows = test_counts.count_tests(text)
+            rows = counts.count_tests(text)
             self.assertEqual(sum(r["removed"] for r in rows), 2)
             self.assertEqual(sum(r["added"] for r in rows), 2)
             self.assertEqual(len(rows), 2)
@@ -40,7 +40,7 @@ class TestCounts(JobRepos):
         diff = ("diff --git a/tests/test_a.py b/tests/test_a.py\n"
                 "--- a/tests/test_a.py\n+++ /dev/null\n@@ -1,3 +0,0 @@\n"
                 "-def test_one():\n-def test_two():\n-async def test_three():\n")
-        rows = test_counts.count_tests(diff)
+        rows = counts.count_tests(diff)
         self.assertEqual(rows, [{"path": "tests/test_a.py", "removed": 3, "added": 0,
                                  "asserts_removed": 0, "asserts_added": 0}])
 
@@ -57,7 +57,7 @@ class TestCounts(JobRepos):
                 "diff --git a/FooTests.cs b/FooTests.cs\n"
                 "--- a/FooTests.cs\n+++ b/FooTests.cs\n@@ -0,0 +1 @@\n"
                 "+[Fact]\n")
-        rows = test_counts.count_tests(diff)
+        rows = counts.count_tests(diff)
         self.assertEqual(sum(r["added"] for r in rows), 4)
         self.assertEqual(sum(r["removed"] for r in rows), 0)
         self.assertEqual(len(rows), 4)
@@ -66,7 +66,7 @@ class TestCounts(JobRepos):
         diff = ("diff --git a/src/app.py b/src/app.py\n"
                 "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +0,0 @@\n"
                 "-def test_x():\n")
-        self.assertEqual(test_counts.count_tests(diff), [])
+        self.assertEqual(counts.count_tests(diff), [])
 
     def test_tests_command_counts_deleted_test_file(self):
         # Seed a test file on develop, then a branch that deletes it.
@@ -89,7 +89,7 @@ class TestCounts(JobRepos):
                 "--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,2 @@\n"
                 "--- comment\n"
                 "+def test_x():\n")
-        self.assertEqual(test_counts.count_tests(diff),
+        self.assertEqual(counts.count_tests(diff),
                          [{"path": "tests/test_a.py", "removed": 0, "added": 1,
                            "asserts_removed": 0, "asserts_added": 0}])
 
@@ -102,7 +102,7 @@ class TestCounts(JobRepos):
                 "diff --git a/tests/e2e/test_a.py b/tests/e2e/test_a.py\n"
                 "--- /dev/null\n+++ b/tests/e2e/test_a.py\n@@ -0,0 +1,4 @@\n"
                 "+def test_one():\n+    assert a == 1\n+    assert b == 2\n+    assert c == 3\n")
-        rows = test_counts.count_tests(diff)
+        rows = counts.count_tests(diff)
         self.assertEqual(sum(r["asserts_removed"] for r in rows), 2)
         self.assertEqual(sum(r["asserts_added"] for r in rows), 3)
 
@@ -113,7 +113,7 @@ class TestCounts(JobRepos):
                 "--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -0,0 +1,2 @@\n"
                 "+    assert expect(a)\n"
                 "+    assert a == b\n")
-        rows = test_counts.count_tests(diff)
+        rows = counts.count_tests(diff)
         by_path = {r["path"]: r for r in rows}
         self.assertEqual(by_path["tests/test_a.py"]["asserts_added"], 2)
         self.assertEqual(by_path["tests/test_a.py"]["asserts_removed"], 0)
@@ -123,7 +123,7 @@ class TestCounts(JobRepos):
                 "--- a/src/app.py\n+++ b/src/app.py\n@@ -0,0 +1 @@\n"
                 "+    assert a == b\n"
                 "+    self.assertEqual(a, b)\n")
-        rows = test_counts.count_tests(diff)
+        rows = counts.count_tests(diff)
         self.assertEqual(rows, [])
 
     def test_duplicate_tests_finds_copy_and_ignores_docstring(self):
@@ -133,7 +133,7 @@ class TestCounts(JobRepos):
                 "def test_two():\n"
                 '    """A different docstring."""\n'
                 "    assert f(1) == 2\n")
-        self.assertEqual(test_counts.duplicate_tests(text), [("test_two", "test_one")])
+        self.assertEqual(counts.duplicate_tests(text), [("test_two", "test_one")])
 
     def test_duplicate_tests_differs_by_literal_not_duplicate(self):
         text = ("def test_one():\n"
@@ -141,7 +141,7 @@ class TestCounts(JobRepos):
                 "\n"
                 "def test_two():\n"
                 "    assert f(1) == 3\n")
-        self.assertEqual(test_counts.duplicate_tests(text), [])
+        self.assertEqual(counts.duplicate_tests(text), [])
 
     def test_tests_command_reports_new_duplicates(self):
         # Seed a single test on develop, then a branch adding a copy of it.
@@ -190,12 +190,12 @@ class TestCounts(JobRepos):
     def test_duplicate_tests_same_body_in_different_classes_not_duplicate(self):
         text = ("class TestA(Base):\n    def test_roundtrip(self):\n        self.check()\n\n"
                 "class TestB(Base):\n    def test_roundtrip(self):\n        self.check()\n")
-        self.assertEqual(test_counts.duplicate_tests(text), [])
+        self.assertEqual(counts.duplicate_tests(text), [])
 
     def test_duplicate_tests_same_class_uses_qualified_names(self):
         text = ("class TestA(Base):\n    def test_y(self):\n        self.check()\n\n"
                 "    def test_x(self):\n        self.check()\n")
-        self.assertEqual(test_counts.duplicate_tests(text), [("TestA.test_x", "TestA.test_y")])
+        self.assertEqual(counts.duplicate_tests(text), [("TestA.test_x", "TestA.test_y")])
 
     def test_tests_command_base_removed_pair_after_fork_not_reported(self):
         pair = ("def test_one():\n    assert f(1) == 2\n\n"
@@ -254,45 +254,45 @@ class TestCounts(JobRepos):
                 "if __name__ == \"__main__\":\n    def test_c():\n        pass\n    unittest.main()\n\n"
                 "def helper():\n    def test_d():\n        pass\n    async def test_f():\n        pass\n\n"
                 "class Foo:\n    class Bar:\n        def test_e(self):\n            pass\n")
-        self.assertEqual(test_counts.hidden_tests(text),
+        self.assertEqual(counts.hidden_tests(text),
                          [("test_c", 9), ("test_d", 14), ("test_f", 16), ("test_e", 21)])
 
     def test_hidden_tests_other_module_blocks_are_collected(self):
         # Catches: a test under a platform `if` or try/else (run on import, so collected) refused.
         text = ("if sys.platform == \"linux\":\n    def test_x():\n        pass\n\n"
                 "try:\n    import y\nexcept ImportError:\n    pass\nelse:\n    def test_y():\n        pass\n")
-        self.assertEqual(test_counts.hidden_tests(text), [])
+        self.assertEqual(counts.hidden_tests(text), [])
 
     def test_hidden_tests_match_try_star_and_main_else_are_collected(self):
         # Catches: match cases, try/except* and the else of an `if __name__` guard (all run on import) refused.
         text = ("match x:\n    case 1:\n        def test_m():\n            pass\n\n"
                 "try:\n    pass\nexcept* ValueError:\n    def test_t():\n        pass\n\n"
                 "if __name__ == \"__main__\":\n    pass\nelse:\n    def test_o():\n        pass\n")
-        self.assertEqual(test_counts.hidden_tests(text), [])
+        self.assertEqual(counts.hidden_tests(text), [])
 
     def test_hidden_tests_class_body_blocks_are_collected(self):
         # Catches: a test under an `if`/try block in a class body refused, though pytest collects it.
         text = ("class T(unittest.TestCase):\n    if sys.version_info >= (3, 8):\n        def test_new(self):\n            pass\n\n"
                 "class V:\n    try:\n        import y\n    except ImportError:\n        pass\n    else:\n"
                 "        def test_json(self):\n            pass\n")
-        self.assertEqual(test_counts.hidden_tests(text), [])
+        self.assertEqual(counts.hidden_tests(text), [])
 
     def test_hidden_tests_nested_class_in_class_stays_hidden(self):
         text = "class T:\n    class U:\n        def test_e(self):\n            pass\n"
-        self.assertEqual(test_counts.hidden_tests(text), [("test_e", 3)])
+        self.assertEqual(counts.hidden_tests(text), [("test_e", 3)])
 
     def test_hidden_tests_main_guard_needs_eq(self):
         # Catches: `if __name__ != "__main__":` (runs on import) reported as hidden.
         text = "if __name__ != \"__main__\":\n    def test_x():\n        pass\n"
-        self.assertEqual(test_counts.hidden_tests(text), [])
+        self.assertEqual(counts.hidden_tests(text), [])
 
     def test_hidden_tests_main_guard_noteq_else_is_hidden(self):
         # Catches: the `else` of `if __name__ != "__main__":` (script-only) reported as collected.
         text = "if __name__ != \"__main__\":\n    pass\nelse:\n    def test_x():\n        pass\n"
-        self.assertEqual(test_counts.hidden_tests(text), [("test_x", 4)])
+        self.assertEqual(counts.hidden_tests(text), [("test_x", 4)])
 
     def test_hidden_tests_unparsable_is_empty(self):
-        self.assertEqual(test_counts.hidden_tests("def test_a(:\n"), [])
+        self.assertEqual(counts.hidden_tests("def test_a(:\n"), [])
 
     def test_tests_command_reports_new_hidden_tests_only(self):
         base = "def test_old():\n    pass\n\ndef helper():\n    def test_known():\n        pass\n"
@@ -352,41 +352,41 @@ class CountComments(JobRepos):
         # Catches: a comment dropped while a function moves, passing as a pure move.
         diff = self._diff(("a.py", "-# Not Path.glob: on Windows it differs\n"),
                           ("b.py", "+# Not Path.glob: on Windows it differs\n"))
-        got = test_counts.count_comments(diff)
+        got = counts.count_comments(diff)
         self.assertEqual((got["comments_removed"], got["comments_added"]), (1, 1))
         self.assertEqual(got["files"]["a.py"]["comments_removed"], 1)
         self.assertEqual(got["files"]["b.py"]["comments_added"], 1)
 
     def test_docstring_line_is_a_comment(self):
-        got = test_counts.count_comments(self._diff(("a.py", '-    """Docstring."""\n')))
+        got = counts.count_comments(self._diff(("a.py", '-    """Docstring."""\n')))
         self.assertEqual(got["comments_removed"], 1)
 
     def test_js_slash_comment_counts(self):
-        got = test_counts.count_comments(self._diff(("a.js", "-  // note\n")))
+        got = counts.count_comments(self._diff(("a.js", "-  // note\n")))
         self.assertEqual(got["comments_removed"], 1)
 
     def test_shortcut_marker_counts_in_both(self):
-        got = test_counts.count_comments(self._diff(("a.py", "-    # shortcut: 100 rows, paginate\n")))
+        got = counts.count_comments(self._diff(("a.py", "-    # shortcut: 100 rows, paginate\n")))
         self.assertEqual((got["comments_removed"], got["shortcuts_removed"]), (1, 1))
         self.assertEqual((got["comments_added"], got["shortcuts_added"]), (0, 0))
 
     def test_hash_inside_string_and_shebang_do_not_count(self):
         diff = self._diff(("a.py", '-x = "#"\n-#!/usr/bin/env python3\n+y = "// no"\n'))
-        got = test_counts.count_comments(diff)
+        got = counts.count_comments(diff)
         self.assertEqual((got["comments_removed"], got["comments_added"]), (0, 0))
 
     def test_test_files_count_too(self):
         diff = self._diff(("tests/test_a.py", "-    # Catches: x\n"), ("tests/test_b.py", "+    # Catches: x\n"))
-        got = test_counts.count_comments(diff)
+        got = counts.count_comments(diff)
         self.assertEqual((got["comments_removed"], got["comments_added"]), (1, 1))
 
     def test_lockfiles_are_skipped(self):
-        got = test_counts.count_comments(self._diff(("uv.lock", "-# generated\n")))
+        got = counts.count_comments(self._diff(("uv.lock", "-# generated\n")))
         self.assertEqual(got["comments_removed"], 0)
 
     def test_deleted_file_counts_removed(self):
         diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-# gone\n"
-        self.assertEqual(test_counts.count_comments(diff)["files"]["a.py"]["comments_removed"], 1)
+        self.assertEqual(counts.count_comments(diff)["files"]["a.py"]["comments_removed"], 1)
 
     def test_tests_command_reports_comment_counts(self):
         self.task_commit("OMI-1", {"a.py": "# note\nx = 1\n"})
