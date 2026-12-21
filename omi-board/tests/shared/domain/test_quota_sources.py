@@ -66,6 +66,7 @@ class QuotaSources(unittest.TestCase):
         self.assertIsNone(quota_sources.suggest_source("https://api.revidapi.com"))
 
     def test_suggest_source_none_without_a_host(self):
+        self.assertEqual(quota_sources.suggest_source("https://User@Gateway.Huyide.pro:8443/v1?x=1"), "huyide-key-usage")
         self.assertIsNone(quota_sources.suggest_source(None))
         self.assertIsNone(quota_sources.suggest_source("not a url"))
 
