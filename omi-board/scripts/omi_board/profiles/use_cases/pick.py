@@ -53,10 +53,11 @@ def pick(p: Ports, profile: str, now: str, threshold_usage: dict[str, float] | N
 
 
 def pick_for(p: Ports, role: str, level: str, now: str, threshold_usage: dict[str, float] | None = None,
-         low: set[str] | None = None, exclude: frozenset[str] = frozenset()) -> dict:
+             low: set[str] | None = None, exclude: frozenset[str] = frozenset()) -> dict:
     """The profile and account a `role` run of a `level` task uses now: the profiles of role + level by position,
     the first that can run on an account below quota_threshold; when none is below, the first that can run at all;
-    accounts ordered by account_pick. Profiles in `exclude` are passed by (skipped in this step).
+    accounts ordered by account_pick, those in `low` after every other runnable one. Profiles in `exclude` are
+    passed by (skipped in this step).
     None → BoardError("quota: no <role> profile of level <level> can run; <name>: <why>; ...")."""
     if role not in ROLES:
         raise BoardError(f"role '{role}' must be one of {', '.join(ROLES)}")
