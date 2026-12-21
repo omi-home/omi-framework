@@ -2,7 +2,7 @@
 import tempfile
 import unittest
 
-from helpers import SCRIPTS, make_project
+from helpers import make_project
 
 PG = "database/shop_db/"
 CFG = {"apps": [{"path": "database/shop_db", "stack": "database", "database": "postgres"}]}

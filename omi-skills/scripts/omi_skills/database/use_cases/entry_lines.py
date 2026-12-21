@@ -2,6 +2,11 @@ from omi_skills.database.domain.object_rules import ENTRY_ORDER, order_entry
 from omi_skills.shared.ports import FileSource
 
 
+def object_files(files: FileSource, cfg, app) -> list[str]:
+    """App-relative paths of `.sql` files in a type folder or a free folder."""
+    return sorted(files.files(cfg, app, (".sql",)))
+
+
 def entry_lines(cfg, app, files: FileSource) -> list[str]:
     """Lines for the Postgres `schema.sql`, in an order pgschema can load (checked with 1.15):
     types, sequences; functions and procedures (a table's trigger needs its function first);
@@ -11,7 +16,7 @@ def entry_lines(cfg, app, files: FileSource) -> list[str]:
 
     shortcut: objects are matched by name across schemas; qualify if two schemas share a name.
     """
-    rels = sorted(files.files(cfg, app, (".sql",)))
+    rels = object_files(files, cfg, app)
     texts = {}
     for rel in rels:
         parts = rel.split("/")

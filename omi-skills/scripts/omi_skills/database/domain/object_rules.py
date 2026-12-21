@@ -45,11 +45,6 @@ def object_violations(app, rel: str, text: str) -> list[Violation]:
     return out
 
 
-def object_files(files, cfg, app) -> list[str]:
-    """App-relative paths of `.sql` files in a type folder or a free folder."""
-    return sorted(files.files(cfg, app, (".sql",)))
-
-
 def _topo(rels: list[str], deps: dict[str, set[str]], name_of: dict[str, str]) -> list[str]:
     """Dependencies first, ties by path. A cycle keeps path order after a `-- cycle:` line
     (pgschema then reports what is missing)."""

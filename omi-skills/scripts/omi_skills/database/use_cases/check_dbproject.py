@@ -1,6 +1,6 @@
 from omi_skills.database.domain.object_rules import ENTRY, OUTSIDE, name_ok, object_violations
 from omi_skills.database.domain.table_rules import DB
-from omi_skills.database.use_cases.entry_lines import entry_lines
+from omi_skills.database.use_cases.entry_lines import entry_lines, object_files
 from omi_skills.shared.domain.stacks import DB_FOLDERS, DB_FREE_FOLDERS, STACKS
 from omi_skills.shared.domain.violation import Violation
 from omi_skills.shared.ports import FileSource
@@ -29,7 +29,7 @@ def check_dbproject(cfg, files: FileSource) -> list[Violation]:
         if app.stack != "database":
             continue
         bad_schemas = set()
-        rels = sorted(files.files(cfg, app, (".sql",)))
+        rels = object_files(files, cfg, app)
         for rel in rels:
             parts = rel.split("/")
             if parts[0] in DB_FREE_FOLDERS or rel == ENTRY:
