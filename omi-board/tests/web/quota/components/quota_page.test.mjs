@@ -4,7 +4,7 @@ import { quotaCard, showQuota } from "../../../../scripts/omi_board/web/quota/co
 
 const NOW = Date.parse("2026-12-08T10:00:00Z");
 test("quotaCard subscription", () => {
-  const a = { name: "sub-main", kind: "subscription", has_secret: true, enabled: true,
+  const a = { name: "sub-main", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true,
     usage: { observed_at: "2026-12-08T09:58:00Z", five_hour: { utilization: 0.62, resets_at: "2026-12-08T11:40:00Z", status: "allowed" },
       seven_day: { utilization: 0.85, resets_at: "2026-12-11T12:00:00Z", status: "allowed" }, squad: { five_hour: { cost: 4.12, tokens: 1 } } } };
   const c = quotaCard(a, NOW);
@@ -16,12 +16,12 @@ test("quotaCard subscription", () => {
 test("quotaCard api and unknown", () => {
   assert.deepEqual(quotaCard({ name: "ds", kind: "api", has_secret: true, enabled: true }, NOW).bars, null);
   assert.equal(quotaCard({ name: "ds", kind: "api", has_secret: true, enabled: true }, NOW).note, "per token");
-  assert.equal(quotaCard({ name: "s", kind: "subscription", has_secret: true, enabled: true, usage: {} }, NOW).note, "unknown");
+  assert.equal(quotaCard({ name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true, usage: {} }, NOW).note, "unknown");
 });
 
 test("quotaCard source and error", () => {
   const w = { utilization: 0.1, resets_at: "2026-12-08T11:40:00Z", status: "allowed", source: "run" };
-  const c = quotaCard({ name: "s", kind: "subscription", has_secret: true, enabled: true, last_error: "HTTP 401",
+  const c = quotaCard({ name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true, last_error: "HTTP 401",
     usage: { observed_at: "2026-12-08T09:57:00Z", source: "run", five_hour: w, seven_day: null, squad: {} } }, NOW);
   assert.match(c.note, /^updated 3 min ago · from run/);
   assert.equal(c.error, "HTTP 401");
@@ -30,7 +30,7 @@ test("quotaCard source and error", () => {
 test("quotaCard names the newest sample's source, not a live window's", () => {
   // Catches: the source of the live 5h sample (run) shown although a newer read was stored.
   const w = { utilization: 0.1, resets_at: "2026-12-08T11:40:00Z", status: "allowed", source: "run" };
-  const c = quotaCard({ name: "s", kind: "subscription", has_secret: true, enabled: true,
+  const c = quotaCard({ name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true,
     usage: { observed_at: "2026-12-08T09:59:00Z", source: "read", five_hour: w, seven_day: null, squad: {} } }, NOW);
   assert.match(c.note, /from read/);
 });
@@ -42,4 +42,13 @@ test("showQuota resolves to the loaded payload", async () => {
   assert.deepEqual(await showQuota(el), payload);
   globalThis.fetch = async () => ({ ok: false, status: 500 });
   assert.equal(await showQuota(el), null);
+});
+
+test("quotaCard of a balance account and of one without a source", () => {
+  const a = { name: "huy", kind: "api", has_secret: true, enabled: true, quota_source: "huyide-key-usage", usage: { observed_at: "2026-12-08T09:58:00Z", source: "read",
+    balance: { amount: 58675905, unit: "tokens", limit: 100000000, plan: "api_token", expires_at: "2027-01-09T00:00:00Z" } } };
+  const c = quotaCard(a, NOW);
+  assert.match(c.note, /^58\.7M tokens left of 100M/);
+  assert.equal(c.bars[0].label, "used");
+  assert.equal(quotaCard({ name: "ds", kind: "api", has_secret: true, enabled: true, quota_source: null }, NOW).note, "per token");
 });

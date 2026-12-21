@@ -1,5 +1,5 @@
 // Settings actions: validate with the model, call the api, return the new show (or throw today's message).
-import { PRESETS, validateAccount, wizPresets, wizStep3Models, wizStep3Requests } from "../model/settings_model.js";
+import { PRESETS, validateAccount, wizPresets, wizStep3Models, wizStep3Requests, wizardBody } from "../model/settings_model.js";
 import { fetchModels, load, write } from "../api/settings_api.js";
 
 export async function loadShow() { return load(); }
@@ -21,6 +21,7 @@ export async function saveAccount(form, data) {
   if (form.kind === "subscription") for (const k of ["base_url", "protocol", "auth_header"]) delete body[k];
   else body.prices = form.prices || {};
   if (form.secret) body.secret = form.secret;
+  for (const k of ["quota_source", "min_balance", "quota_url"]) if (k in form) body[k] = form[k] ?? null;
   if (form.editingName && form.name !== form.editingName) body.rename = form.name;
   let show = await write("PUT", `/api/settings/account/${enc(form.editingName || form.name)}`, body);
   const keep = form.models?.keep || [];
@@ -74,8 +75,7 @@ export async function wizardNext(state, data, secret) {
     const f = { kind: isApi ? "api" : "subscription", name: state.name, protocol: isApi ? state.provider.slice(4) : null, auth_header: state.auth, base_url: state.url };
     const bad = validateAccount(f);
     if (bad) throw new Error(bad);
-    const body = { name: state.name, kind: f.kind };
-    if (isApi) Object.assign(body, { protocol: f.protocol, auth_header: f.protocol === "anthropic-messages" ? state.auth : null, base_url: state.url || null, prices: {} });
+    const body = wizardBody(state, data.quota_sources);
     if (secret) body.secret = secret;
     let show = await write("POST", "/api/settings/account", body);
     state.created = state.name;

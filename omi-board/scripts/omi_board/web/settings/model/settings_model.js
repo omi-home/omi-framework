@@ -26,6 +26,9 @@ export function accountStatus(a, nowMs) {
   if (!a.enabled) return { label: "off", tone: "off" };
   const until = a.resting_until ? Date.parse(a.resting_until) : NaN;
   if (until > nowMs) return { label: `resting until ${hm(until)}`, tone: "warn" };
+  const b = a.usage?.balance, exp = Date.parse(b?.expires_at);
+  if (exp <= nowMs) return { label: "expired", tone: "bad" };
+  if (b && a.min_balance != null && b.amount <= a.min_balance) return { label: "low balance", tone: "warn" };
   return { label: "ready", tone: "ok" };
 }
 
@@ -216,3 +219,53 @@ export function ago(iso, nowMs) {
 
 // Preset names for an API provider (e.g. "api:anthropic-messages"), then Custom.
 export const wizPresets = (provider) => [...Object.entries(PRESETS).filter(([, v]) => v && `api:${v.protocol}` === provider).map(([k]) => k), "Custom"];
+
+const WINDOWS = [["five_hour", "5h"], ["hourly", "1h"], ["seven_day", "7d"], ["weekly", "wk"]];
+const DAY = 86400e3;
+const num = (n) => n.toLocaleString("en", { maximumFractionDigits: 1 });
+const compact = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : String(+n.toFixed(1));
+
+// The one quota view of an account (rail and Settings card): {bars, lines, tone}, or null without a quota source.
+export function quotaView(a, nowMs) {
+  if (!a.quota_source) return null;
+  const u = a.usage || {}, b = u.balance;
+  const bars = WINDOWS.map(([key, label]) => { const x = usageBar(u[key], nowMs); return x && { label, ...x }; }).filter(Boolean);
+  const lines = [], details = [];
+  let tone = "ok";
+  if (b) {
+    const exp = Date.parse(b.expires_at), left = exp - nowMs;
+    if (b.amount === 0 || left <= 0) tone = "bad";
+    else if ((a.min_balance != null && b.amount <= a.min_balance) || left <= 3 * DAY) tone = "warn";
+    lines.push(b.limit != null ? `${compact(b.amount)} ${b.unit} left of ${compact(b.limit)}`
+      : `${num(b.amount)} ${b.unit}${b.money != null ? ` · ≈${num(b.money)} ${b.currency || ""}`.trimEnd() : ""}`);
+    if (b.limit) bars.push({ label: "used", pct: Math.round((b.limit - b.amount) / b.limit * 100), tone, resetLabel: "" });
+    if (b.plan) details.push(b.plan);
+    if (b.limits?.per_minute != null) details.push(`${b.limits.per_minute}/min`);
+    if (b.limits?.concurrent != null) details.push(`${b.limits.concurrent} concurrent`);
+    if (left > 0) { const d = Math.ceil(left / DAY); details.push(`expires in ${d} day${d === 1 ? "" : "s"}`); }
+    else if (left <= 0) details.push("expired");
+    if (details.length) lines.push(details.join(" · "));
+  }
+  lines.push(u.observed_at ? `updated ${ago(u.observed_at, nowMs)} · from ${u.source || "run"}` : "unknown");
+  return { bars, lines, tone };
+}
+
+// The first source id whose suggest_hosts holds the URL's host.
+export function suggestSource(url, sources) {
+  let host;
+  try { host = new URL(url).hostname; } catch { return null; }
+  return (sources || []).find((s) => (s.suggest_hosts || []).includes(host))?.id ?? null;
+}
+export const quotaUrlPlaceholder = (source, baseUrl) =>
+  source?.default_url ? source.default_url.replace("{base_url}", (baseUrl || "").replace(/\/+$/, "")) : null;
+
+// The wizard's quota source: the user's pick (null = none), else a subscription's own, else the base URL's suggestion.
+export const wizardSource = (wiz, sources) => wiz.quota_source !== undefined ? wiz.quota_source || null
+  : wiz.provider.startsWith("api:") ? suggestSource(wiz.url, sources) : "claude-subscription";
+// The create body wizardNext posts (the secret is added by the caller).
+export function wizardBody(wiz, sources) {
+  const isApi = wiz.provider.startsWith("api:");
+  const body = { name: wiz.name, kind: isApi ? "api" : "subscription", quota_source: wizardSource(wiz, sources) };
+  if (isApi) Object.assign(body, { protocol: wiz.provider.slice(4), auth_header: wiz.provider === "api:anthropic-messages" ? wiz.auth : null, base_url: wiz.url || null, prices: {} });
+  return body;
+}

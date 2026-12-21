@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, harnessOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, wizStep3Requests, wizStep3Models } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
+import { profileColumns, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, harnessOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, wizStep3Requests, wizStep3Models, quotaView, suggestSource, quotaUrlPlaceholder, wizardBody } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -282,4 +282,58 @@ test("wizStep3Requests sends the models, then enables a connection created off",
   assert.deepEqual(wizStep3Requests("s", ["a"], ["a"], true), []);
   assert.deepEqual(wizStep3Requests("s", ["a"], ["a"], false), [["PUT", "/api/settings/account/s", { enabled: true }]]);
   assert.deepEqual(wizStep3Requests("s", [], [], false), []);
+});
+
+const SOURCES = [
+  { id: "claude-subscription", kind: "subscription", shape: "windows", suggest_hosts: [], default_url: null },
+  { id: "revid-account", kind: "api", shape: "balance", suggest_hosts: ["revidapi.com"], default_url: "{base_url}/account" },
+  { id: "huyide-key-usage", kind: "api", shape: "balance", suggest_hosts: ["gateway.huyide.pro"], default_url: "https://www.huyide.pro/api/key-usage" },
+];
+const DAYS = (n) => new Date(NOW + n * 86400e3).toISOString();
+const huy = (o = {}, b = {}) => acct({ kind: "api", quota_source: "huyide-key-usage", min_balance: null, ...o,
+  usage: { observed_at: "2026-12-07T09:58:00Z", source: "read", balance: { shape: "balance", amount: 58675905, unit: "tokens", limit: 100000000, money: null, plan: "api_token", limits: null, expires_at: DAYS(29), ...b } } });
+
+test("quotaView of a HuyIDE balance", () => {
+  const v = quotaView(huy(), NOW);
+  assert.equal(v.lines[0], "58.7M tokens left of 100M");
+  assert.deepEqual(v.bars.map((b) => [b.label, b.pct]), [["used", 41]]);
+  assert.equal(v.tone, "ok");
+  assert.equal(v.lines[1], "api_token · expires in 29 days");
+  assert.equal(v.lines.at(-1), "updated 2 min ago · from read");
+});
+test("quotaView tones and accountStatus follow min_balance and expiry", () => {
+  const low = huy({ min_balance: 60000000 });
+  assert.equal(quotaView(low, NOW).tone, "warn");
+  assert.equal(accountStatus(low, NOW).label, "low balance");
+  const gone = huy({}, { expires_at: DAYS(-1) });
+  assert.equal(quotaView(gone, NOW).tone, "bad");
+  assert.deepEqual(accountStatus(gone, NOW), { label: "expired", tone: "bad" });
+  assert.equal(quotaView(huy({}, { expires_at: DAYS(2) }), NOW).tone, "warn");
+  assert.equal(quotaView(huy({}, { amount: 0 }), NOW).tone, "bad");
+});
+test("quotaView of a revid balance has no bar", () => {
+  const a = huy({ quota_source: "revid-account" }, { amount: 1494.8096, unit: "credits", limit: null, money: 83410, currency: "VND", plan: "basic", limits: { per_minute: 6, concurrent: 2 }, expires_at: null });
+  const v = quotaView(a, NOW);
+  assert.equal(v.lines[0], "1,494.8 credits · ≈83,410 VND");
+  assert.equal(v.lines[1], "basic · 6/min · 2 concurrent");
+  assert.deepEqual(v.bars, []);
+});
+test("quotaView windows", () => {
+  const w = { utilization: 0.5, resets_at: "2026-12-07T10:30:00Z", status: "allowed" };
+  const a = acct({ quota_source: "huyide-key-usage", usage: { observed_at: "2026-12-07T09:58:00Z", hourly: w } });
+  assert.deepEqual(quotaView(a, NOW).bars.map((b) => [b.label, b.pct]), [["1h", 50]]);
+  const s = acct({ quota_source: "claude-subscription", usage: { observed_at: "2026-12-07T09:58:00Z", five_hour: w, seven_day: { ...w, utilization: 0.85 } } });
+  assert.deepEqual(quotaView(s, NOW).bars.map((b) => [b.label, b.pct, b.tone]), [["5h", 50, "ok"], ["7d", 85, "warn"]]);
+  assert.equal(quotaView(acct({ quota_source: "claude-subscription", usage: {} }), NOW).lines.at(-1), "unknown");
+  assert.equal(quotaView(acct({ quota_source: null }), NOW), null);
+});
+test("suggestSource, quotaUrlPlaceholder, wizardBody", () => {
+  assert.equal(suggestSource("https://gateway.huyide.pro/v1", SOURCES), "huyide-key-usage");
+  assert.equal(suggestSource("https://example.com/v1", SOURCES), null);
+  assert.equal(suggestSource("", SOURCES), null);
+  assert.equal(quotaUrlPlaceholder(SOURCES[1], "https://revidapi.com/v1"), "https://revidapi.com/v1/account");
+  assert.equal(quotaUrlPlaceholder(SOURCES[0], "x"), null);
+  assert.equal(wizardBody({ provider: "api:openai-chat", name: "huy", url: "https://gateway.huyide.pro/v1" }, SOURCES).quota_source, "huyide-key-usage");
+  assert.equal(wizardBody({ provider: "claude-subscription", name: "s" }, SOURCES).quota_source, "claude-subscription");
+  assert.equal(wizardBody({ provider: "api:openai-chat", name: "h", url: "https://gateway.huyide.pro/v1", quota_source: null }, SOURCES).quota_source, null);
 });

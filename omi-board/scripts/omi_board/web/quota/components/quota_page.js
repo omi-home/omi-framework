@@ -1,21 +1,19 @@
 // omi-board right rail's Quota tab: quota per account. quotaCard is pure (tested under node); showQuota is the DOM part.
-import { TONE, accountStatus, ago, usageBar } from "../../settings/model/settings_model.js";
+import { TONE, accountStatus, ago, quotaView } from "../../settings/model/settings_model.js";
 import { esc } from "../../shared/model/html.js";
 import { loadQuota, probeAccount } from "../use-cases/probe.js";
 
 export function quotaCard(a, nowMs) {
-  const name = a.name, state = accountStatus(a, nowMs);
-  if (a.kind !== "subscription") return { name, state, bars: null, note: "per token", error: null };
+  const name = a.name, state = accountStatus(a, nowMs), v = quotaView(a, nowMs);
+  if (!v) return { name, state, bars: null, note: a.kind === "subscription" ? "no quota source" : "per token", error: null };
   const u = a.usage || {}, error = a.last_error || null;
-  if (!u.observed_at) return { name, state, bars: [], note: "unknown", error };
-  const bars = [["5h", u.five_hour], ["7d", u.seven_day]]
-    .map(([label, s]) => { const b = usageBar(s, nowMs); return b && { label, ...b }; }).filter(Boolean);
-  const cost = u.squad?.five_hour ? `$${u.squad.five_hour.cost.toFixed(2)}` : "—";
-  return { name, state, bars, note: `updated ${ago(u.observed_at, nowMs)} · from ${u.source || "run"} · squad ${cost}`, error };
+  const lines = [...v.lines];
+  if (a.kind === "subscription" && u.observed_at) lines[lines.length - 1] += ` · squad ${u.squad?.five_hour ? `$${u.squad.five_hour.cost.toFixed(2)}` : "—"}`;
+  return { name, state, bars: v.bars, note: lines.join(" · "), error };
 }
 
 function cardHtml(c, subscription, probing, error) {
-  const bars = (c.bars || []).map((b) => `<div class="bar" title="resets ${esc(b.resetLabel)}"><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b></div>`).join("");
+  const bars = (c.bars || []).map((b) => `<div class="bar" ${b.resetLabel ? `title="resets ${esc(b.resetLabel)}"` : ""}><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b></div>`).join("");
   const probe = subscription ? `<button class="icon-btn" aria-label="Refresh quota of ${esc(c.name)}" data-probe="${esc(c.name)}"${probing ? " disabled" : ""}>⟳</button>` : "";
   return `<li class="qcard"><div class="qhead"><b>${esc(c.name)}</b><span class="chip" style="--c:${TONE[c.state.tone]}">${esc(c.state.label)}</span>${probe}</div>
     ${bars ? `<div class="bars">${bars}</div>` : ""}<div class="used">${esc(c.note)}</div>${error || c.error ? `<div class="error" style="color:var(--st-blocked)">${esc(error || c.error)}</div>` : ""}</li>`;
@@ -29,7 +27,7 @@ export async function showQuota(el) {
   try {
     const data = await loadQuota(), now = Date.now();
     if (mine !== seq) return null; // a newer fetch owns the rail
-    el.innerHTML = data.accounts.map((a) => cardHtml(quotaCard(a, now), a.kind === "subscription", probing.has(a.name), errors.get(a.name))).join("") || `<li class="faint qmsg">No accounts.</li>`;
+    el.innerHTML = data.accounts.map((a) => cardHtml(quotaCard(a, now), !!a.quota_source, probing.has(a.name), errors.get(a.name))).join("") || `<li class="faint qmsg">No accounts.</li>`;
     el.onclick = async (e) => {
       const b = e.target.closest("[data-probe]"); if (!b || b.disabled) return;
       const name = b.dataset.probe;
