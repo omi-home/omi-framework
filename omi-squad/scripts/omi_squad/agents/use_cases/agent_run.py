@@ -56,8 +56,10 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     `h`; `session` ({"id", "message", "model", "harness"}) is resumed instead when the picked profile can go on with
     it, and run fresh once when the harness no longer has it (`h.session_gone`). A usage limit rests the account and moves the step to the next pick in the same
     step (at most once per account), in the new pick's container (the engineer's share the task's work volume),
-    resuming the limited session when the new profile can, else rerunning from the pushed branch. `model`/`effort`
-    override the profile's."""
+    resuming the limited session when the new profile can, else rerunning from the pushed branch. A gateway credential
+    error (`h.provider_unavailable`) on a picked, not forced, profile moves the step to the next profile of the level
+    the same way, without resting the account; none left → Outcome("infra"). `model`/`effort` override the
+    profile's."""
     item = p.board.show(key)
     repo = item["repo"] or ""
     level = level or item["effective_level"]
@@ -72,16 +74,20 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 return p.board.pick(prefer)
             except SquadError:   # off, resting, gone or renamed: the task's level decides
                 pass
-        return p.board.pick_for(role, level)
+        return p.board.pick_for(role, level, exclude=skipped)
 
     slot = slots_use.claim(p, sq, kind, key)
     tried, answer, continued, n, name = [], None, False, 0, None
+    skipped: tuple[str, ...] = ()   # profiles a gateway credential error passed by in this step
+    provider_error = None
     try:
         while True:
             if answer is None:
                 try:
-                    answer = pick(not tried)   # before the run row: no profile ready starts nothing
+                    answer = pick(not tried and not skipped)   # before the run row: no profile ready starts nothing
                 except SquadError as exc:
+                    if str(exc).startswith("quota:") and skipped:
+                        return Outcome("infra", f"{provider_error}; no other {role} profile of level {level} can run")
                     if str(exc).startswith("quota:"):
                         return Outcome("quota", str(exc).removeprefix("quota:").strip())
                     raise
@@ -177,6 +183,13 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 if resuming and not parsed["session_id"] and h.session_gone(result.stdout, result.stderr):
                     finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
                     session, continued = None, False   # once fresh, on the same pick: its account was not used up
+                    continue
+                if not parsed["ok"] and not profile and h.provider_unavailable(result.stdout, result.stderr):
+                    finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
+                    skipped += (answer["profile"],)
+                    provider_error = parsed["error"]
+                    tried.remove(answer["account"])   # never rested: the account's other models still work
+                    answer = None
                     continue
                 if not parsed["ok"] and _usage_limited(p.board, answer["account"], parsed, p.clock.now()):
                     record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,

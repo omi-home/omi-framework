@@ -88,6 +88,14 @@ def session_gone(stdout: str, stderr: str) -> bool:
     return bool(SESSION_MISSING.search(f"{stdout or ''}\n{stderr or ''}"))
 
 
+PROVIDER_UNAVAILABLE = re.compile(r"no active credentials for provider|provider .*(unavailable|not available)", re.I)
+
+
+def provider_unavailable(stdout: str, stderr: str) -> bool:
+    """The gateway has no working credentials for the model's provider: another profile of the level may run."""
+    return bool(PROVIDER_UNAVAILABLE.search(f"{stdout or ''}\n{stderr or ''}"))
+
+
 def _error_message(event: dict) -> str:
     err = event.get("error") or event.get("part") or {}
     if isinstance(err, dict):

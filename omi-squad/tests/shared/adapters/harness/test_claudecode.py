@@ -141,6 +141,10 @@ class ClaudeCode(unittest.TestCase):
     def test_transcript_glob(self):
         self.assertEqual(claudecode.transcript_glob("s-1"), "/home/node/.claude/projects/*/s-1.jsonl")
 
+    def test_provider_unavailable_is_false(self):
+        # Catches: a Claude Code run failing over to another profile on an error only a gateway gives.
+        self.assertFalse(claudecode.provider_unavailable("", "No active credentials for provider: x"))
+
     def test_claudecode_interface(self):
         self.assertEqual(claudecode.files_for("engineer", {"kind": "subscription"}, "rules", "sonnet", "high"),
                          {"/ws/.claude/AGENTS.md": "rules"})

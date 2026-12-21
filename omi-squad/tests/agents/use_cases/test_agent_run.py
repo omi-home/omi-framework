@@ -32,6 +32,9 @@ class _Adapter:
     def session_gone(self, stdout, stderr):
         return False
 
+    def provider_unavailable(self, stdout, stderr):
+        return "No active credentials" in f"{stdout}{stderr}"
+
     def files_for(self, role, account, rules, model, effort):
         return {"/home/AGENTS.md": rules}
 
@@ -84,6 +87,59 @@ class AgentRunFakes(unittest.TestCase):
         stored = json.loads(runs["run-1.json"])
         self.assertEqual(stored["stdout"], "ok-out")
         self.assertEqual(stored["meta"]["account"], "B")
+
+    def _credential_ports(self, picks, results, outputs):
+        board = FakeBoard(picks=picks)
+        containers = FakeContainers(results=[subprocess.CompletedProcess([], 0, out, "") for out in outputs])
+        ports = fake_ports(board=board, containers=containers, jobs=FakeJobs(), state=FakeState(),
+                           harnesses=FakeHarnesses({"fake": _Adapter(results)}), files=self.files)
+        return board, ports
+
+    def _credential_failure(self):
+        return {**_parsed(ok=False), "error": "opencode run did not finish: No active credentials for provider: x"}
+
+    def test_provider_unavailable_moves_to_next_profile(self):
+        # Catches: a gateway credential error on one profile failing the run instead of trying the next profile of
+        # the level, or resting an account whose other models still work (OMI-425).
+        picks = [
+            {"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "A"},
+            {"profile": "p2", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "A"},
+        ]
+        board, ports = self._credential_ports(picks, [self._credential_failure(), _parsed(ok=True)],
+                                              ["No active credentials for provider: x", "", "", "ok-out"])
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertIsNone(outcome)
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows], [("p1", "error"), ("p2", "running")])
+        self.assertIn(("pick_for", "engineer", "medium", ("p1",)), board.calls)
+        self.assertFalse([c for c in board.calls if c[0] == "call" and "rest" in c[1]])
+        self.assertEqual(json.loads(self.files.runs["OMI-2"]["run-1.json"])["stdout"], "ok-out")
+
+    def test_provider_unavailable_with_no_profile_left_is_infra(self):
+        # Catches: the last profile's credential error reported as a quota wait instead of an infra stop.
+        picks = [{"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        board, ports = self._credential_ports(picks, [self._credential_failure()],
+                                              ["No active credentials for provider: x"])
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual(outcome.kind, "infra")
+        self.assertTrue(outcome.detail.startswith("opencode run did not finish: No active credentials"))
+        self.assertTrue(outcome.detail.endswith("; no other engineer profile of level medium can run"))
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["error"])
+
+    def test_forced_profile_provider_unavailable_is_not_retried(self):
+        # Catches: `run --profile P` trying another profile after P's credential error.
+        picks = [{"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        board, ports = self._credential_ports(picks, [self._credential_failure()],
+                                              ["No active credentials for provider: x"])
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False, profile="p1",
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertIsNone(outcome)   # as today: collect reads the failed run
+        self.assertEqual([c for c in board.calls if c[0] in ("pick", "pick_for")], [("pick", "p1")])
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["running"])
+        self.assertIn("run-1.json", self.files.runs["OMI-2"])
 
     def test_role_rules_packet_and_finish_go_through_the_ports(self):
         # Catches: the role's AGENTS.md or the packet's report section read from somewhere else, finish.json lost.

@@ -93,6 +93,20 @@ class Pick(unittest.TestCase):
         self.profiles(edit_profile, "engineer", "t", enabled=False)
         self.assertEqual(pick_for(self.p, "engineer", "medium", NOW)["profile"], "engineer2")
 
+    def test_pick_for_skips_excluded_profile(self):
+        # Catches: a profile that failed on a gateway credential error picked again in the same step (OMI-425).
+        self.two_medium()
+        picked = pick_for(self.p, "engineer", "medium", NOW, exclude=frozenset({"engineer"}))
+        self.assertEqual((picked["profile"], picked["account"]), ("engineer2", "s"))
+
+    def test_pick_for_all_excluded_is_quota(self):
+        # Catches: every profile of the level skipped in this step still handed out, or a quota stop not saying why.
+        self.two_medium()
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "medium", NOW, exclude=frozenset({"engineer", "engineer2"}))
+        self.assertTrue(str(caught.exception).startswith("quota:"))
+        self.assertIn("engineer2: skipped in this step", str(caught.exception))
+
     def test_pick_forced_off_profile_refused(self):
         self.sub("s")
         self.profiles(edit_profile, "engineer", "t", enabled=False)
