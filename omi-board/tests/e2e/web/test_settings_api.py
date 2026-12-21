@@ -136,6 +136,20 @@ class SettingsApi(unittest.TestCase):
         self.assertEqual(status, 200, data)
         self.assertEqual(data["accounts"][0]["fast_model"], "haiku")
 
+    def test_account_quota_fields_routes(self):
+        # Catches: the account dialog's quota source, min balance or URL refused as unknown fields.
+        status, data = self.write("POST", "/api/settings/account", {"name": "sub", "kind": "subscription",
+                                                                    "quota_source": "claude-subscription"})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["accounts"][0]["quota_source"], "claude-subscription")
+        self.assertEqual(data["quota_sources"][0]["id"], "claude-subscription")
+        status, data = self.write("PUT", "/api/settings/account/sub", {"min_balance": 5})
+        self.assertEqual(status, 400)
+        self.assertIn("min_balance needs a balance quota source", data["error"])
+        status, data = self.write("PUT", "/api/settings/account/sub", {"quota_source": None, "quota_url": None})
+        self.assertEqual(status, 200, data)
+        self.assertIsNone(data["accounts"][0]["quota_source"])
+
     def test_profile_enabled_route(self):
         # Catches: the Use switch on a profile card refused as an unknown field, or saved without the CSRF check.
         status, _ = self.write("PUT", "/api/settings/profile/engineer", {"enabled": False}, **{"X-CSRF-Token": None})

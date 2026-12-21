@@ -9,10 +9,6 @@ SUBSCRIPTIONS = tuple(dict(zip(("id", "label", "harness", "supported"), t)) for 
     ("glm-coding-plan", "GLM Coding Plan", "claudecode", False),
     ("kimi-subscription", "Kimi", "claudecode", False)))
 
-# The providers with an active quota reader; quota.adapters.readers.PROVIDERS has the same keys (a test pins it).
-READER_PROVIDERS = ("claude-subscription",)
-
-
 def provider_of(account: Mapping) -> str:
     return "claude-subscription" if account["kind"] == "subscription" else f"api:{account['protocol']}"
 

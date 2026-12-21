@@ -47,7 +47,7 @@ from ..settings.ports import Ports as SettingsPorts
 from ..plans.use_cases.files_check import check as files_check_case
 from ..shared.adapters.sqlite.connection import board_file
 from ..shared.domain.errors import BoardError
-from ..shared.domain.providers import READER_PROVIDERS
+from ..shared.domain.quota_sources import QUOTA_SOURCES
 from ..views.adapters.sqlite_views import SqliteViews
 from ..views.ports import Ports as ViewsPorts
 
@@ -187,12 +187,10 @@ def plans_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Pa
                       documents=_DocumentsSyncer(lambda: documents_ports(conn, root)))
 
 
-def _read_cost(provider: str):
-    if provider not in READER_PROVIDERS:   # no reader: skip loading the quota modules
-        return None
-    from ..quota.adapters.readers import PROVIDERS
-    reader = PROVIDERS.get(provider)
-    return getattr(reader, "READ_COST", None) if reader is not None else None
+def _read_cost(source: str | None):
+    """The registry's read cost of a quota source (None: no source); the quota modules are not loaded."""
+    info = QUOTA_SOURCES.get(source) if source is not None else None
+    return None if info is None else info["read_cost"]
 
 
 class _LazyCatalog:
@@ -264,7 +262,8 @@ class _ProfileAccounts:
         return accounts_ports(self.conn).accounts.subscription_accounts()
 
     def providers(self):
-        return READER_PROVIDERS
+        """The providers with a quota read: a subscription source's id is its provider's."""
+        return tuple(s for s, info in QUOTA_SOURCES.items() if info["kind"] == "subscription")
 
     def models_for(self, account_id):
         return accounts_ports(self.conn).accounts.models(account_id)

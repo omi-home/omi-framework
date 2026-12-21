@@ -84,3 +84,54 @@ def test_rename_moves_every_run_of_the_account(board):
             start_run(runs_ports(conn), key, account=account)
         edit_account(p, "A", "t", rename="B")
     assert [r[0] for r in conn.execute("SELECT account FROM agent_runs ORDER BY id")] == ["B", "B", "C"]
+
+
+def test_quota_fields_checked_on_the_merged_values_and_logged(board):
+    conn = board
+    p = accounts_ports(conn)
+    with pytest.raises(BoardError, match="^min_balance needs a balance quota source$"):
+        with transaction(conn):
+            edit_account(p, "ds", "t", min_balance=5)
+    with pytest.raises(BoardError, match="^quota_url must start with https://$"):
+        with transaction(conn):
+            edit_account(p, "ds", "t", quota_url="http://x")
+    with pytest.raises(BoardError, match="^quota source 'claude-subscription' is for subscription accounts, not api$"):
+        with transaction(conn):
+            edit_account(p, "ds", "t", quota_source="claude-subscription")
+    with transaction(conn):
+        add_account(p, "sub", "subscription", "t", secret="tok-0000")
+    with pytest.raises(BoardError, match="reads a fixed URL: no quota_url"):
+        with transaction(conn):
+            edit_account(p, "sub", "t", quota_url="https://x.example/usage")
+    before = len(history(conn))
+    with transaction(conn):
+        edited = edit_account(p, "sub", "t", quota_source=None)
+    assert edited["quota_source"] is None and edited["read_cost"] is None
+    with transaction(conn):
+        edited = edit_account(p, "sub", "t", quota_source=" claude-subscription ")
+    assert edited["quota_source"] == "claude-subscription"
+    with transaction(conn):
+        edit_account(p, "sub", "t", quota_source="claude-subscription")   # unchanged: no event
+    assert history(conn)[before:] == [("quota_source", "claude-subscription", None),
+                                      ("quota_source", None, "claude-subscription")]
+
+
+def test_balance_fields_set_and_cleared(board, monkeypatch):
+    from omi_board.shared.domain import quota_sources
+    monkeypatch.setitem(quota_sources.QUOTA_SOURCES, "x-account", {
+        "label": "x", "shape": "balance", "kind": "api", "read_cost": "free", "suggest_hosts": (),
+        "default_url": "{base_url}/account"})
+    conn = board
+    p = accounts_ports(conn)
+    before = len(history(conn))
+    with transaction(conn):
+        edited = edit_account(p, "ds", "t", quota_source="x-account", min_balance=5, quota_url="https://y.example/a")
+    assert (edited["quota_source"], edited["min_balance"], edited["quota_url"], edited["read_cost"]) == \
+        ("x-account", 5, "https://y.example/a", "free")
+    with transaction(conn):
+        edited = edit_account(p, "ds", "t", quota_source=None, min_balance=None, quota_url=None)
+    assert (edited["quota_source"], edited["min_balance"], edited["quota_url"]) == (None, None, None)
+    assert history(conn)[before:] == [("quota_source", None, "x-account"), ("min_balance", None, "5.0"),
+                                      ("quota_url", None, "https://y.example/a"),
+                                      ("quota_source", "x-account", None), ("min_balance", "5.0", None),
+                                      ("quota_url", "https://y.example/a", None)]

@@ -73,7 +73,8 @@ class Current(unittest.TestCase):
             self.conn.execute("UPDATE agent_runs SET created_at=? WHERE id=?", (at, run_id))
         squad = current(quota_ports(self.conn), "A", NOW)["squad"]
         self.assertEqual(squad, {"five_hour": {"tokens": 200, "cost": 0.5},
-                                 "seven_day": {"tokens": 220, "cost": 0.75}})
+                                 "seven_day": {"tokens": 220, "cost": 0.75},
+                                 "hourly": None, "weekly": None})
 
 
 if __name__ == "__main__":

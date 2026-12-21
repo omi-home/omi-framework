@@ -2,16 +2,32 @@
 poller should read now."""
 from datetime import timedelta
 
-from .claude_usage import ALLOWED, WINDOWS
+from .claude_usage import ALLOWED
 from ...shared.domain.stamps import parse_stamp, stamp, utc_stamp
 
 KEEP_SAMPLES = timedelta(days=8)
 REST_WITHOUT_RESET = timedelta(hours=1)
+WINDOWS = {"five_hour": timedelta(hours=5), "seven_day": timedelta(days=7), "hourly": timedelta(hours=1),
+           "weekly": timedelta(days=7)}
 
 
 def known(samples: list[dict]) -> list[dict]:
     """The samples of the windows the board stores."""
-    return [s for s in samples if s["window"] in WINDOWS]
+    return [s for s in samples if s.get("window") in WINDOWS]
+
+
+def balance_of(samples: list[dict]) -> dict | None:
+    """The one balance sample of a read, or None."""
+    return next((s for s in samples if s.get("shape") == "balance"), None)
+
+
+def is_low(min_balance: float | None, balance: dict | None, now: str) -> bool:
+    """A balance at or under the account's minimum (when set), or expired (`expires_at` at or before now)."""
+    if balance is None:
+        return False
+    if min_balance is not None and balance["amount"] <= min_balance:
+        return True
+    return balance["expires_at"] is not None and utc_stamp(balance["expires_at"]) <= utc_stamp(now)
 
 
 def prune_before(now: str) -> str:
@@ -22,7 +38,7 @@ def prune_before(now: str) -> str:
 def limit(samples: list[dict], resting_until: str | None, now: str) -> tuple[dict, dict | None]:
     """The answer for these samples and the rest they ask for, or None: on a hit limit (any window) rest until the
     latest limited window resets (an hour without a reset), unless the account already rests longer."""
-    limited = [s for s in samples if s["status"] not in ALLOWED]
+    limited = [s for s in samples if s.get("shape") != "balance" and s["status"] not in ALLOWED]
     if not limited:
         return {"limited": False, "resets_at": None}, None
     default = stamp(parse_stamp(now) + REST_WITHOUT_RESET)
@@ -53,3 +69,10 @@ def is_due(row, tried: str | None, has_read: bool, now: str, minutes: int) -> bo
         return False
     cutoff = stamp(parse_stamp(now) - timedelta(minutes=minutes))
     return (row["newest"] is None or row["newest"] <= cutoff) and (tried is None or utc_stamp(tried) <= cutoff)
+
+
+def balance_out(r) -> dict:
+    """A stored balance row as the balance dict a read returns."""
+    return {"shape": "balance", "amount": r["amount"], "unit": r["unit"], "limit": r["balance_limit"],
+            "money": r["money"], "currency": r["currency"], "plan": r["plan"],
+            "limits": {"per_minute": r["per_minute"], "concurrent": r["concurrent"]}, "expires_at": r["expires_at"]}

@@ -1,7 +1,7 @@
 """omi_board.quota.domain.samples: known windows, pruning, the rest a hit limit asks for, the poller's due rule."""
 import unittest
 
-from omi_board.quota.domain.samples import is_due, known, limit, prune_before, resting, sample_out
+from omi_board.quota.domain.samples import balance_of, is_due, is_low, known, limit, prune_before, resting, sample_out
 
 NOW = "2026-12-07T10:00:00.000Z"
 LIMITED = {"window": "five_hour", "utilization": 1.0, "resets_at": "2026-12-07T13:00:00.000Z", "status": "rejected"}
@@ -25,6 +25,22 @@ class Samples(unittest.TestCase):
         self.assertEqual(limit([LIMITED], "2026-12-08T00:00:00.000Z", NOW), (answer, None))
         no_reset = {**LIMITED, "resets_at": None}
         self.assertEqual(limit([no_reset], None, NOW)[0]["resets_at"], "2026-12-07T11:00:00.000Z")
+
+    def test_balance_ignored_by_known_and_limit(self):
+        balance = {"shape": "balance", "amount": 1.0, "expires_at": None}
+        self.assertEqual(known([balance, LIMITED]), [LIMITED])
+        self.assertEqual(balance_of([LIMITED, balance]), balance)
+        self.assertIsNone(balance_of([LIMITED]))
+        self.assertEqual(limit([balance], None, NOW), ({"limited": False, "resets_at": None}, None))
+
+    def test_is_low(self):
+        bal = {"amount": 100.0, "expires_at": None}
+        self.assertTrue(is_low(100, bal, NOW))
+        self.assertFalse(is_low(99, bal, NOW))
+        self.assertFalse(is_low(None, bal, NOW))
+        self.assertFalse(is_low(100, None, NOW))
+        self.assertTrue(is_low(None, {**bal, "expires_at": NOW}, NOW))
+        self.assertFalse(is_low(None, {**bal, "expires_at": "2026-12-07T10:00:00.001Z"}, NOW))
 
     def test_sample_out_and_resting(self):
         row = {"utilization": 0.2, "resets_at": "r", "status": "allowed", "observed_at": "o", "source": "run", "id": 1}

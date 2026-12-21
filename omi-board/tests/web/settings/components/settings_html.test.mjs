@@ -100,3 +100,9 @@ test("providersPanel renders with one account", () => {
   assert.match(html, /Claude Pro \/ Max/);
   assert.match(html, /data-add="claude-subscription"/);
 });
+
+test("account dialog has the quota source, minimum balance and quota URL fields", () => {
+  assert.match(DIALOGS, /<label for="a-qsrc">Quota source<\/label><select id="a-qsrc">/);
+  assert.match(DIALOGS, /Minimum balance/);
+  assert.match(DIALOGS, /<label for="a-qurl">Quota URL<\/label>/);
+});

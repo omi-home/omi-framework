@@ -140,3 +140,15 @@ test("wizardNext step 2 creates the account then fetches its models", async () =
   assert.equal(calls[0].opts.method, "POST");
   assert.equal(calls[1].path, "/api/settings/account/w1/fetch-models");
 });
+
+test("wizardNext step 2 posts the quota source the host suggests", async () => {
+  await primeCsrf("tok-wiz2");
+  const calls = stubFetch(() => okJson({ ...SHOW, accounts: [{ name: "huy", kind: "api", models: [], enabled: false }] }));
+  const state = { step: 2, provider: "api:openai-chat", name: "huy", preset: "Custom", url: "https://gateway.huyide.pro/v1", auth: "bearer", models: [], created: null };
+  const data = { accounts: [], profiles: [], subscriptions: [],
+    quota_sources: [{ id: "huyide-key-usage", kind: "api", suggest_hosts: ["gateway.huyide.pro"] }] };
+  await wizardNext(state, data, "");
+  const body = JSON.parse(calls[0].opts.body);
+  assert.equal(body.quota_source, "huyide-key-usage");
+  assert.equal(body.base_url, "https://gateway.huyide.pro/v1");
+});

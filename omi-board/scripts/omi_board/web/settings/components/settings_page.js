@@ -1,13 +1,13 @@
 // Settings page: page state, draw, dialogs and event handlers. Pure markup lives in settings_html.js;
 // writes go through use-cases/settings_actions.js (components never import the api layer).
 import { esc } from "../../shared/model/html.js";
-import { HARNESS_LABELS, PRESETS, API_GROUPS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, tabCounts, wizPresets } from "../model/settings_model.js";
+import { HARNESS_LABELS, PRESETS, API_GROUPS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, quotaUrlPlaceholder, suggestSource, tabCounts, wizPresets, wizardSource } from "../model/settings_model.js";
 import { DIALOGS, KEYS, TABS, TAB_PANEL_ID, accountsPanel, harnessesPanel, historyList, profilesBoard, providersPanel, squadHelp, squadPanel } from "./settings_html.js";
 import { deleteThing, fetchAccountModels, loadShow, moveAccount, moveProfile, saveAccount as saveAccountAction, saveProfile as saveProfileAction, saveSetting as saveSettingAction, setAccountEnabled, setProfileEnabled, wizardNext } from "../use-cases/settings_actions.js";
 
 let data = null, host = null, flashName = null, editing = null, editingProf = null, kind = "subscription";
 let tab = "acc", pendingDel = null, wiz = null;
-let mlist = [], mfast = null;
+let mlist = [], mfast = null, qPicked = false;
 const $ = (s) => document.querySelector(s);
 const enc = encodeURIComponent;
 const acc = (n) => data.accounts.find((a) => a.name === n);
@@ -46,6 +46,22 @@ function drawModels() {
   $("#a-models").innerHTML = mlist.map((m) => `<label><input type="checkbox" data-m="${esc(m.n)}" ${m.on ? "checked" : ""}>${esc(m.n)}<button type="button" class="star ${mfast === m.n ? "on" : ""}" data-star="${esc(m.n)}" aria-label="Fast model ${esc(m.n)}">★</button></label>`).join("")
     || `<div class="faint" style="padding:8px 10px;font-size:12.5px">No models yet: fetch or add by hand.</div>`;
 }
+const sources = () => data.quota_sources || [];
+const sourceOf = (id) => sources().find((s) => s.id === id);
+// The Quota source select: the sources that fit the account kind, plus None.
+function fillSources(selected) {
+  $("#a-qsrc").innerHTML = `<option value="">None</option>` + sources().filter((s) => s.kind === kind)
+    .map((s) => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join("");
+  $("#a-qsrc").value = selected && sourceOf(selected)?.kind === kind ? selected : "";
+}
+// Minimum balance only for a balance source; Quota URL only for a source with a default URL.
+function syncSource() {
+  const src = sourceOf($("#a-qsrc").value);
+  $("#a-minbal-f").hidden = src?.shape !== "balance";
+  $("#a-minbal-u").textContent = editing?.usage?.balance?.unit || "";
+  $("#a-qurl-f").hidden = !src?.default_url;
+  $("#a-qurl").placeholder = quotaUrlPlaceholder(src, $("#a-url").value.trim()) || "";
+}
 function syncAccountForm() {
   const api = kind === "api";
   for (const el of document.querySelectorAll("#dlg-acc .api-only")) el.hidden = !api;
@@ -53,6 +69,7 @@ function syncAccountForm() {
   $("#a-sec-l").textContent = api ? "API key" : "Token";
   $("#a-sec").placeholder = "leave empty to keep the current key";
   $("#a-fmsg").textContent = "";
+  syncSource();
 }
 function openAccount(a) {
   editing = a; kind = a.kind;
@@ -60,13 +77,18 @@ function openAccount(a) {
   $("#a-name").value = a.name; $("#a-url").value = a.base_url || ""; $("#a-sec").value = ""; $("#a-err").textContent = "";
   $("#a-proto").value = a.protocol || "anthropic-messages"; $("#a-auth").value = a.auth_header || "bearer";
   for (const p of ["input", "output", "cache_read", "cache_write"]) $(`#a-p-${p}`).value = a.prices?.[p] ?? "";
+  qPicked = false; fillSources(a.quota_source);
+  $("#a-minbal").value = a.min_balance ?? ""; $("#a-qurl").value = a.quota_url || "";
   mlist = a.models.map((n) => ({ n, on: true })); mfast = a.fast_model; syncAccountForm(); drawModels();
   $("#dlg-acc").showModal(); $("#a-name").focus();
 }
 function accountForm() {
   return { kind, name: $("#a-name").value.trim(), protocol: kind === "api" ? $("#a-proto").value : null,
     auth_header: kind === "api" && $("#a-proto").value === "anthropic-messages" ? $("#a-auth").value : null,
-    base_url: kind === "api" ? $("#a-url").value.trim() : null, secret: $("#a-sec").value };
+    base_url: kind === "api" ? $("#a-url").value.trim() : null, secret: $("#a-sec").value,
+    quota_source: $("#a-qsrc").value || null,
+    min_balance: !$("#a-minbal-f").hidden && $("#a-minbal").value.trim() !== "" ? Number($("#a-minbal").value) : null,
+    quota_url: !$("#a-qurl-f").hidden ? $("#a-qurl").value.trim() || null : null };
 }
 function pricesForm() {
   const prices = {};
@@ -119,6 +141,7 @@ function wizPaint() {
   if (step === 2) body.innerHTML = `<div class="field full"><label for="w-name">Name</label><input id="w-name" autocomplete="off" value="${esc(wiz.name)}"></div>
     ${isApi ? `<div class="field"><label for="w-pre">Preset</label><select id="w-pre">${wizPresets(provider).map((x) => `<option ${x === wiz.preset ? "selected" : ""}>${esc(x)}</option>`).join("")}</select><span class="hint">fills the base URL</span></div>
     <div class="field"><label for="w-url">Base URL</label><input id="w-url" value="${esc(wiz.url)}" placeholder="empty = api.anthropic.com (x-api-key only)"></div>` : ""}
+    <div class="field full"><label for="w-qsrc">Quota source</label><select id="w-qsrc">${isApi ? `<option value="">None</option>` : ""}${sources().filter((s) => s.kind === (isApi ? "api" : "subscription")).map((s) => `<option value="${esc(s.id)}" ${s.id === wizardSource(wiz, sources()) ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select><span class="hint">where the board reads this connection's quota or balance</span></div>
     <div class="field full"><label for="w-tok">${isApi ? "API key" : "Setup-token"}</label><input id="w-tok" type="password" autocomplete="new-password" placeholder="${isApi ? "sk-…" : "paste from claude setup-token"}"><span class="hint">Stored on the board, never shown again.</span></div>
     <p class="err full" id="w-err" role="alert"></p>`;
   if (step === 3) body.innerHTML = `<p class="full">Models this connection may run: tick the ones to keep.</p><div class="pick full">${wiz.models.map((m) =>
@@ -128,7 +151,7 @@ function wizPaint() {
 
 function openWizard(provider) {
   const sup = data.subscriptions.find((s) => s.id === provider);
-  wiz = { step: 1, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", models: [], fetchErr: "", created: null };
+  wiz = { step: 1, quota_source: undefined, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", models: [], fetchErr: "", created: null };
   wizPaint(); $("#dlg-add").showModal();
 }
 function wizPickPreset(p) {
@@ -147,6 +170,7 @@ async function wizNextPage() {
       wiz.name = $("#w-name").value.trim();
       const isApi = wiz.provider.startsWith("api:");
       if (isApi) wiz.url = $("#w-url").value.trim();
+      wiz.quota_source = $("#w-qsrc").value || null;
       const secret = $("#w-tok").value;
       await applyShow(await wizardNext(wiz, data, secret));
       wizPaint();
@@ -207,8 +231,22 @@ async function saveSetting(key, value) {
   const el = $("#saved"); if (!el) return;
   el.classList.add("show"); clearTimeout(savedTimer); savedTimer = setTimeout(() => el.classList.remove("show"), 1200);
 }
+// A new base URL preselects the source its host suggests, unless the user already picked one.
+function wizSuggest() {
+  if (wiz.qPicked || !$("#w-qsrc")) return;
+  $("#w-qsrc").value = suggestSource($("#w-url").value.trim(), sources()) || "";
+}
+function accountSuggest() {
+  if (!qPicked && !editing.quota_source) {
+    const id = suggestSource($("#a-url").value.trim(), sources());
+    if (id && sourceOf(id).kind === kind) $("#a-qsrc").value = id;
+  }
+  syncSource();
+}
 function onInput(e) {
   const t = e.target;
+  if (t.id === "w-url") wizSuggest();
+  else if (t.id === "a-url") accountSuggest();
   if (t.dataset?.range) { $("#o-quota_threshold").textContent = Number(t.value) >= 100 ? "off" : `${t.value}%`; $("#h-quota_threshold").textContent = squadHelp("quota_threshold", { quota_threshold: Number(t.value) }); }
 }
 async function onChange(e) {
@@ -227,8 +265,10 @@ async function onChange(e) {
       await applyShow(await setProfileEnabled(t.dataset.pen, t.checked));
       flashName = t.dataset.pen; draw();
       toast(t.checked ? `${t.dataset.pen} on` : `${t.dataset.pen} off: the squad skips it`);
-    } else if (t.id === "w-pre") { wiz.name = $("#w-name").value; wizPickPreset(t.value); $("#w-url").value = wiz.url; }
+    } else if (t.id === "w-pre") { wiz.name = $("#w-name").value; wizPickPreset(t.value); $("#w-url").value = wiz.url; wizSuggest(); }
     else if (t.id === "a-proto") syncAccountForm();
+    else if (t.id === "a-qsrc") { qPicked = true; syncSource(); }
+    else if (t.id === "w-qsrc") { wiz.qPicked = true; }
     else if (t.id === "p-h") { fillEfforts($("#p-eff").value); fillPins($("#p-acc").value); fillModels(); }
     else if (t.id === "p-acc") fillModels();
     else if (t.dataset?.wm) wiz.models.find((x) => x.n === t.dataset.wm).on = t.checked;

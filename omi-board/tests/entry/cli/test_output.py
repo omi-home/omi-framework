@@ -1,7 +1,7 @@
 """entry/cli/output.py: the moved output helpers keep today's text."""
 import unittest
 
-from omi_board.entry.cli.output import _changed, _finding_line
+from omi_board.entry.cli.output import _changed, _finding_line, _usage_text
 
 
 class Output(unittest.TestCase):
@@ -15,6 +15,26 @@ class Output(unittest.TestCase):
         row = {"key": "F-1", "status": "open", "severity": "nit", "repo": "", "file": "a.py",
                "line_start": 3, "line_end": None, "text": "hi"}
         self.assertEqual(_finding_line(row), "F-1  open  nit  ./a.py:L3  hi")
+
+    def test_usage_text_balance_only(self):
+        usage = {"five_hour": None, "seven_day": None, "hourly": None, "weekly": None,
+                 "balance": {"amount": 58675905, "unit": "tokens", "expires_at": "2027-01-09T00:05:29Z"}}
+        self.assertEqual(_usage_text("huy", usage), "huy: balance 58675905 tokens expires 2027-01-09T00:05:29Z")
+
+    def test_usage_text_hourly_then_balance(self):
+        usage = {"five_hour": None, "hourly": {"utilization": 0.95, "resets_at": "t"},
+                 "seven_day": None, "weekly": None,
+                 "balance": {"amount": 1, "unit": "tokens", "expires_at": None}}
+        self.assertEqual(_usage_text("huy", usage), "huy: hourly 95% resets t, balance 1 tokens")
+
+    def test_usage_text_subscription_windows(self):
+        usage = {"five_hour": {"utilization": 0.5, "resets_at": "a"}, "hourly": None,
+                 "seven_day": {"utilization": 0.2, "resets_at": "b"}, "weekly": None, "balance": None}
+        self.assertEqual(_usage_text("huy", usage), "huy: five_hour 50% resets a, seven_day 20% resets b")
+
+    def test_usage_text_unknown(self):
+        usage = {"five_hour": None, "hourly": None, "seven_day": None, "weekly": None, "balance": None}
+        self.assertEqual(_usage_text("huy", usage), "huy: unknown")
 
 
 if __name__ == "__main__":

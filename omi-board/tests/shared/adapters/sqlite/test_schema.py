@@ -248,6 +248,49 @@ class Schema(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_migration_14_sets_quota_source(self):
+        # Catches: migration 14 losing window samples when it widens their CHECK, or setting a source on api accounts.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:13]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO accounts(name, kind) VALUES ('sub', 'subscription')")
+            conn.execute("INSERT INTO accounts(name, kind, protocol, base_url) VALUES"
+                         " ('key', 'api', 'openai-chat', 'https://x.example/v1')")
+            conn.execute("INSERT INTO account_usage_samples(account_id, window, utilization, resets_at, status,"
+                         " observed_at, source) VALUES (1, 'five_hour', 0.2, 'r1', 'allowed', 'o1', 'read'),"
+                         " (1, 'seven_day', 0.7, 'r2', 'allowed', 'o2', 'endpoint')")
+            conn.commit()
+            before = [tuple(r) for r in conn.execute("SELECT * FROM account_usage_samples ORDER BY id")]
+            conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT name, quota_source, min_balance, quota_url"
+                                                             " FROM accounts ORDER BY id")],
+                             [("sub", "claude-subscription", None, None), ("key", None, None, None)])
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT * FROM account_usage_samples ORDER BY id")],
+                             before)
+            self.assertIn("account_usage_samples_account_window", [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='account_usage_samples'")])
+            conn.execute("INSERT INTO account_usage_samples(account_id, window, utilization, status, observed_at)"
+                         " VALUES (2, 'hourly', 0.1, 'allowed', 'o3')")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("INSERT INTO account_usage_samples(account_id, window, utilization, status,"
+                             " observed_at) VALUES (2, 'daily', 0.1, 'allowed', 'o3')")
+            conn.execute("INSERT INTO account_balance_samples(account_id, amount, unit, observed_at, source)"
+                         " VALUES (2, 58.5, 'tokens', 'o4', 'endpoint')")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("INSERT INTO account_balance_samples(account_id, amount, unit, observed_at, source)"
+                             " VALUES (2, 1, 'tokens', 'o4', 'run')")
+            self.assertIn("account_balance_samples_account_observed", [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='account_balance_samples'")])
+            conn.execute("DELETE FROM accounts WHERE name='key'")   # cascades to both sample tables
+            self.assertEqual(conn.execute("SELECT count(*) FROM account_balance_samples").fetchone()[0], 0)
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        finally:
+            conn.close()
+
     def test_documents_migration_keeps_a_020_board(self):
         # Catches: the documents migration losing items, links or runs of a board created by omi-board 0.2.0.
         root = make_root(self.tmp)
@@ -351,7 +394,8 @@ class Schema(unittest.TestCase):
             self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
                              list(range(1, len(schema.MIGRATIONS) + 1)))
             self.assertEqual(_rows(conn, columns), before)
-            self.assertEqual({r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}, indexes)
+            # Every index is kept (later migrations may add their own).
+            self.assertLessEqual(indexes, {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")})
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
             conn.execute("UPDATE items SET risk='medium' WHERE key='OMI-2'")
             self.assertEqual(conn.execute("SELECT risk FROM items WHERE key='OMI-2'").fetchone()[0], "medium")

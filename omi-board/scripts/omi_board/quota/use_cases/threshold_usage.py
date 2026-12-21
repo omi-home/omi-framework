@@ -1,4 +1,4 @@
-from ..domain.claude_usage import WINDOWS
+from ..domain.samples import WINDOWS
 from ..ports import Ports
 from ...shared.domain.stamps import utc_stamp
 

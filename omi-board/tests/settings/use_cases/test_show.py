@@ -53,6 +53,14 @@ class Show(unittest.TestCase):
                           ("reviewer-medium", "sonnet", "medium", "medium", 1),
                           ("engineer-low", "sonnet", "low", "low", 1)])
 
+    def test_show_lists_the_quota_sources(self):
+        sources = show(self.p, NOW)["quota_sources"]
+        self.assertEqual(sources[0], {"id": "claude-subscription", "label": "Claude Pro / Max usage",
+                                      "shape": "windows", "kind": "subscription",
+                                      "read_cost": "~8 input tokens per read", "suggest_hosts": [],
+                                      "default_url": None})
+        json.dumps(sources)
+
     def test_show_fills_usage(self):
         self.do(add_account, accounts_ports, "A", "subscription", "t", secret="tok-A-secret-0000", models=["sonnet"])
         self.do(record, quota_ports, "A", RATE_LIMIT_EVENT, "squad", NOW)

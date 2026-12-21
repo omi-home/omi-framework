@@ -45,6 +45,12 @@ class ClaudeSubscriptionApiTest(unittest.TestCase):
                                     "Anthropic-beta": "oauth-2025-04-20", "Content-type": "application/json"})
         self.assertEqual(json.loads(body)["max_tokens"], 0)
 
+    def test_url_is_ignored(self):
+        # Catches: a quota_url sending a subscription's token anywhere but Anthropic's fixed URLs.
+        http = FakeHttp(usage=lambda: _Response(500, {}), messages=lambda: _Response(200, MESSAGES_HEADERS))
+        ClaudeSubscriptionApi(SqliteQuota(self.conn), http).read_quota("A", SECRET, NOW, url="https://evil.example/x")
+        self.assertEqual([c[0] for c in http.calls], [USAGE_URL, MESSAGES_URL])
+
     def test_429_without_retry_after_waits_an_hour(self):
         # Catches: a 429 without Retry-After asking the usage endpoint again on the next read.
         http = FakeHttp(usage=lambda: _http_error(USAGE_URL, 429, {}),

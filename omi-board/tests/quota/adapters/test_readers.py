@@ -1,4 +1,4 @@
-"""omi_board.quota.adapters.readers: the quota reader of each provider."""
+"""omi_board.quota.adapters.readers: the quota reader of each quota source."""
 import json
 import subprocess
 import sys
@@ -11,10 +11,11 @@ from omi_board.accounts.use_cases.add_account import add_account as add_account_
 from omi_board.entry.wiring import accounts_ports
 from omi_board.accounts.use_cases.edit_account import edit_account as edit_account_case
 from omi_board.accounts.use_cases.rest_account import rest_account as rest_account_case
-from omi_board.quota.adapters.readers import PROVIDERS, Readers
+from omi_board.quota.adapters.readers import SOURCES, Readers
 from omi_board.quota.adapters.sqlite_quota import SqliteQuota
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
-from omi_board.shared.domain.providers import READER_PROVIDERS, subscriptions
+from omi_board.shared.domain.providers import subscriptions
+from omi_board.shared.domain.quota_sources import QUOTA_SOURCES
 
 NOW = "2026-12-07T10:00:00Z"
 SECRET = "tok-A-secret-0000"
@@ -42,18 +43,28 @@ class ReadersTest(unittest.TestCase):
                          [("five_hour", 0.02, "2026-12-07T13:00:00.000Z"),
                           ("seven_day", 0.78, "2026-12-13T05:00:00.000Z")])
 
-    def test_api_provider_has_no_reader(self):
+    def test_no_source_has_no_reader(self):
+        self.assertIsNone(Readers(SqliteQuota(self.conn)).reader_for(None))
         self.assertIsNone(Readers(SqliteQuota(self.conn)).reader_for("api:anthropic-messages"))
 
-    def test_reader_providers_match_the_registry(self):
-        self.assertEqual(tuple(PROVIDERS), READER_PROVIDERS)
+    def test_huyide_key_usage_has_a_reader(self):
+        from omi_board.quota.adapters.huyide_key_usage_api import HuyideKeyUsageApi
+        self.assertIsInstance(Readers(SqliteQuota(self.conn)).reader_for("huyide-key-usage"), HuyideKeyUsageApi)
+
+    def test_revid_account_has_a_reader(self):
+        from omi_board.quota.adapters.revid_account_api import RevidAccountApi
+        self.assertIsInstance(Readers(SqliteQuota(self.conn)).reader_for("revid-account"), RevidAccountApi)
+
+    def test_sources_match_the_registry(self):
+        self.assertEqual(list(SOURCES), list(QUOTA_SOURCES))
 
     def test_every_supported_subscription_has_a_reader(self):
-        self.assertTrue(all(s["id"] in PROVIDERS for s in subscriptions() if s["supported"]))
+        self.assertTrue(all(s["id"] in SOURCES for s in subscriptions() if s["supported"]))
 
     def test_registries_import_alone(self):
         # Catches: an import cycle that works only when settings or quota is imported first.
         for mod in ("omi_board.shared.domain.providers", "omi_board.shared.domain.harnesses",
+                    "omi_board.shared.domain.quota_sources",
                     "omi_board.quota.adapters.claude_subscription_api", "omi_board.quota.adapters.readers",
                     "omi_board.quota.domain.harness_events", "omi_board.quota.use_cases.record",
                     "omi_board.entry.wiring"):

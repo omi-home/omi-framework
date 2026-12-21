@@ -75,6 +75,32 @@ class ProfileCli(unittest.TestCase):
             self.assertEqual(code, 1, args)
             self.assertNotIn("quota:", err)
 
+    def test_pick_skips_account_under_min_balance(self):
+        # Catches: squad-config pick ignoring the stored balance and handing out an account at its minimum.
+        from omi_board.shared.adapters.sqlite.connection import open_board
+        self.add_x()
+        for name in ("huy", "other"):
+            with_stdin("sk-" + name + "-0000\n", run_cli_json, self.root, "squad-config", "account", "add", name,
+                       "--kind", "api", "--protocol", "anthropic-messages", "--base-url", "https://x.test", "--secret", "-",
+                       "--quota-source", "huyide-key-usage")
+            run_cli_json(self.root, "squad-config", "account", "models", name, "--add", "m")
+            run_cli_json(self.root, "squad-config", "account", "edit", name, "--enable")
+        run_cli_json(self.root, "squad-config", "profile", "edit", "engineer-low", "--disable")
+        for name, pin in (("p1", "huy"), ("p2", "other")):
+            run_cli_json(self.root, "squad-config", "profile", "add", name, "--role", "engineer", "--model", "m",
+                         "--effort", "low", "--level", "low", "--account", pin)
+        conn = open_board(self.root)
+        try:
+            with conn:
+                aid = conn.execute("SELECT id FROM accounts WHERE name='huy'").fetchone()[0]
+                conn.execute("UPDATE accounts SET min_balance=10 WHERE name='huy'")
+                conn.execute("INSERT INTO account_balance_samples(account_id, amount, unit, observed_at, source)"
+                             " VALUES (?,?,?,?,?)", (aid, 5.0, "usd", "2999-01-01T00:00:00.000Z", "read"))
+        finally:
+            conn.close()
+        out = run_cli_json(self.root, "squad-config", "pick", "--role", "engineer", "--level", "low")
+        self.assertEqual(out["profile"], "p2")
+
     def test_pick_without_account_is_quota_exit_1(self):
         run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
         code, _, err = run_cli(self.root, "squad-config", "pick", "engineer")

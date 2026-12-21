@@ -134,11 +134,11 @@ test("board page smoke",
       await slider.fill(moved);
       await slider.dispatchEvent("change");
       await page.waitForFunction((v) => document.querySelector("#o-quota_threshold")?.textContent === v + "%", moved);
-      const persisted = await page.evaluate(async () => {
-        const r = await fetch("/api/settings");
-        return (await r.json()).settings.quota_threshold;
-      });
-      assert.equal(persisted, Number(moved));
+       await page.waitForFunction(async (v) => {
+         const r = await fetch("/api/settings");
+         return (await r.json()).settings.quota_threshold === Number(v);
+       }, moved);
+
 
       assert.deepEqual(errors, []);
     } finally {

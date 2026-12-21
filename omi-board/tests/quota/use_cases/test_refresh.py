@@ -113,6 +113,110 @@ class Refresh(unittest.TestCase):
         self.do(record, "B", EVENT, "squad", NOW)
         self.assertEqual(current(quota_ports(self.conn), "B", NOW)["seven_day"]["source"], "run")
 
+    def test_refresh_follows_the_quota_source(self):
+        # Catches: refresh picking the reader by provider: a subscription with no source still read, or the
+        # source's URL not passed to the reader.
+        self.do(edit_account_case, "A", "t", quota_source=None)
+        with self.assertRaisesRegex(BoardError, "^account 'A' has no quota read$"):
+            refresh(quota_ports(self.conn), "A", "t", NOW)
+        seen = []
+
+        class Reader:
+            def read_quota(self, account, secret, now, url=None):
+                seen.append((account, secret, url))
+                return "read", []
+
+        class Readers:
+            def reader_for(self, source):
+                return Reader() if source == "claude-subscription" else None
+
+        from dataclasses import replace
+        refresh(replace(quota_ports(self.conn), readers=Readers()), "B", "t", NOW)
+        self.assertEqual(seen, [("B", "tok-B-secret-0000", None)])
+
+    def test_balance_only_read(self):
+        # Catches: a balance with no `status` resting the account, or a balance-only read leaving the account unseen.
+        balance = {"shape": "balance", "amount": 5.0, "unit": "tokens", "limit": None, "money": None,
+                   "currency": None, "plan": None, "limits": {"per_minute": None, "concurrent": None},
+                   "expires_at": None}
+
+        class Reader:
+            def read_quota(self, account, secret, now, url=None):
+                return "read", [balance]
+
+        class Readers:
+            def reader_for(self, source):
+                return Reader()
+
+        from dataclasses import replace
+        result = refresh(replace(quota_ports(self.conn), readers=Readers()), "B", "t", NOW)
+        self.assertFalse(result["limited"])
+        self.assertIsNone(self.conn.execute("SELECT resting_until FROM accounts WHERE name='B'").fetchone()[0])
+        shown = current(quota_ports(self.conn), "B", NOW)
+        self.assertEqual((shown["balance"]["amount"], shown["observed_at"]), (5.0, "2026-12-07T10:00:00.000Z"))
+
+    def test_refresh_reads_revid_balance(self):
+        # Catches: the revid read going to the wrong URL, ignoring quota_url, or leaving last_error behind.
+        import json as _json
+        seen = []
+
+        class Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return _json.dumps({"credits": 12.5, "value_vnd": 700, "goi": "basic", "rate_per_minute": 6,
+                                    "rate_concurrent": 2, "email": "x@y"}).encode()
+
+        def opener(req, timeout):
+            seen.append(req.full_url)
+            return Resp()
+
+        self.do(add_account_case, "rv", "api", "t", protocol="anthropic-messages", base_url="https://revidapi.com/v1",
+                secret="k", quota_source="revid-account")
+        with self.conn:
+            self.conn.execute("UPDATE accounts SET last_error='old' WHERE name='rv'")
+        refresh(quota_ports(self.conn, opener=opener), "rv", "t", NOW)
+        self.do(edit_account_case, "rv", "t", quota_url="https://other.example/acct")
+        refresh(quota_ports(self.conn, opener=opener), "rv", "t", NOW)
+        self.assertEqual(seen, ["https://revidapi.com/v1/account", "https://other.example/acct"])
+        self.assertIsNone(self.conn.execute("SELECT last_error FROM accounts WHERE name='rv'").fetchone()[0])
+        self.assertEqual(current(quota_ports(self.conn), "rv", NOW)["balance"]["amount"], 12.5)
+
+    def test_refresh_reads_huyide_balance(self):
+        # Catches: the HuyIDE sample failing to store, or the read not posting to the fixed URL.
+        import json as _json
+        seen = []
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return _json.dumps({"ok": True, "isValid": True, "status": "active", "planTier": "api_token",
+                                    "expiresAt": "2027-01-09T00:05:29.622Z", "name": "n",
+                                    "quota": {"tokenLimit": 100000000, "tokensRemaining": 58675905,
+                                              "bonusTokens": 0, "hourlyQuota": None, "weeklyQuota": None},
+                                    "recent_requests": [{}]}).encode()
+
+        def opener(req, timeout):
+            seen.append((req.full_url, req.get_method()))
+            return Resp()
+
+        self.do(add_account_case, "hy", "api", "t", protocol="anthropic-messages",
+                base_url="https://gateway.huyide.pro", secret="k", quota_source="huyide-key-usage")
+        refresh(quota_ports(self.conn, opener=opener), "hy", "t", NOW)
+        self.assertEqual(seen, [("https://www.huyide.pro/api/key-usage", "POST")])
+        self.assertEqual(current(quota_ports(self.conn), "hy", NOW)["balance"]["amount"], 58675905)
+
     def test_refresh_401_sets_last_error(self):
         # Catches: a revoked token failing silently, so the rail never shows why the quota went stale.
         http = FakeHttp(usage=lambda: _http_error(USAGE_URL, 401, {}),

@@ -1,3 +1,28 @@
+## 0.15.0 (2026-12-21)
+
+### Features
+
+- one quota view for the rail and Settings, with balances and a quota source
+- read a HuyIDE key's token quota
+- read a revid key's balance
+- the squad skips an account at its minimum balance or past its expiry
+- store and read balance quota samples
+- accounts choose their quota source and a minimum balance
+
+### Fixes
+
+- keep quota imports lazy in CLI output
+- null quota source is never low, refresh prints balances, no None source for a subscription
+- treat an out-of-range HuyIDE time as absent
+- normalise HuyIDE times to board stamps
+- validate revid answer fields and account URL
+- refuse a non-finite min_balance
+
+### Other
+
+- wait for quota setting persistence in browser smoke
+- set quota source for balance pick coverage
+
 ## 0.14.0 (2026-12-20)
 
 ### Features

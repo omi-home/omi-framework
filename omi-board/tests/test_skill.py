@@ -83,5 +83,16 @@ class Skill(unittest.TestCase):
             self.assertIn(verb, known)
 
 
+    def test_skill_teaches_the_quota_source_flags(self):
+        # Catches: the skill naming a quota flag the account edit command does not take.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("--quota-source", body)
+        squad = cli.build_parser()._subparsers._group_actions[0].choices["squad-config"]
+        account = squad._subparsers._group_actions[0].choices["account"]
+        edit = account._subparsers._group_actions[0].choices["edit"]
+        flags = {o for a in edit._actions for o in a.option_strings}
+        for flag in re.findall(r"(--quota-[a-z]+|--min-balance)", body):
+            self.assertIn(flag, flags)
+
 if __name__ == "__main__":
     unittest.main()

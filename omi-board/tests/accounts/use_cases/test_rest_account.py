@@ -30,7 +30,7 @@ def test_rest_normalises_and_clears(board):
     row = p.accounts.account("A")
     assert (row["resting_until"], row["last_error"]) == (None, None)
     fields = [r[0] for r in conn.execute("SELECT field FROM settings_events WHERE name='A' ORDER BY id")]
-    assert fields == ["account", "resting_until", "last_error", "resting_until", "last_error"]
+    assert fields == ["account", "quota_source", "resting_until", "last_error", "resting_until", "last_error"]
 
 
 def test_rest_refuses_a_time_without_zone(board):

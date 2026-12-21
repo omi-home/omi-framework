@@ -4,6 +4,7 @@ from ...items.domain import catalog
 
 _OFF_HINT = ("{name} is off until it has models and is enabled: "
              "account models {name} --add <model>, then account edit {name} --enable")
+_WINDOWS = ("five_hour", "seven_day", "hourly", "weekly")
 
 
 def _table(rows: list[dict]) -> str:
@@ -62,7 +63,15 @@ def _account_out(a):
 
 
 def _usage_text(name, usage) -> str:
-    def window(w):
-        s = usage[w]
-        return f"{w} " + ("unknown" if s is None else f"{round(s['utilization'] * 100)}% resets {s['resets_at']}")
-    return f"{name}: {window('five_hour')}, {window('seven_day')}"
+    parts = []
+    for window in _WINDOWS:
+        sample = usage.get(window)
+        if sample is not None:
+            parts.append(f"{window} {round(sample['utilization'] * 100)}% resets {sample['resets_at']}")
+    balance = usage.get("balance")
+    if balance is not None:
+        text = f"balance {balance['amount']} {balance['unit']}"
+        if balance.get("expires_at"):
+            text += f" expires {balance['expires_at']}"
+        parts.append(text)
+    return f"{name}: {', '.join(parts) if parts else 'unknown'}"

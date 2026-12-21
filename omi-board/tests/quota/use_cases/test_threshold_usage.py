@@ -38,6 +38,15 @@ class ThresholdUsage(unittest.TestCase):
         # Catches: a window that already reset still holding the account above the threshold.
         self.assertEqual(threshold_usage(quota_ports(self.conn), "2026-12-14T00:00:00+00:00"), {})
 
+    def test_hourly_window_counts(self):
+        # Catches: threshold_usage reading only the Claude windows, so an hourly account looks unused.
+        with transaction(self.conn):
+            quota_ports(self.conn).quota.store_samples(
+                self.conn.execute("SELECT id FROM accounts WHERE name='B'").fetchone()[0],
+                [{"window": "hourly", "utilization": 0.95, "resets_at": "2026-12-07T11:00:00.000Z",
+                  "status": "allowed"}], NOW, "read")
+        self.assertEqual(threshold_usage(quota_ports(self.conn), NOW)["B"], 0.95)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,12 +1,14 @@
 """The rules of an account: kinds, protocols and their auth header, prices, a secret fit for an HTTP header, model
 names, the subscription order, and which harness can use it.
 """
+import math
 from collections.abc import Callable
 
 from .secret_hint import hint
 from ...shared.domain.errors import BoardError
 from ...shared.domain.harnesses import HARNESSES
 from ...shared.domain.providers import provider_of
+from ...shared.domain.quota_sources import source_info
 
 PROTOCOLS = ("anthropic-messages", "openai-chat", "openai-responses", "google")
 AUTH_HEADERS = ("bearer", "x-api-key")
@@ -39,6 +41,29 @@ def check_account(kind, protocol, auth_header, base_url, priority) -> str | None
         raise BoardError(f"an api account with protocol {protocol} needs a base_url"
                          " (only anthropic-messages with x-api-key defaults to api.anthropic.com)")
     return auth_header
+
+
+def check_quota(kind, quota_source, min_balance, quota_url) -> None:
+    """The quota fields of an account: a source that fits its kind, an https quota_url only where the source has an
+    overridable URL, a min_balance ≥ 0 only with a balance source."""
+    info = None if quota_source is None else source_info(quota_source)
+    if info is not None and info["kind"] != kind:
+        raise BoardError(f"quota source '{quota_source}' is for {info['kind']} accounts, not {kind}")
+    if quota_url is not None:
+        if not quota_url.startswith("https://"):
+            raise BoardError("quota_url must start with https://")
+        if info is None:
+            raise BoardError("quota_url needs a quota source")
+        if info["default_url"] is None:
+            raise BoardError(f"quota source '{quota_source}' reads a fixed URL: no quota_url")
+    if min_balance is not None:
+        if not isinstance(min_balance, (int, float)) or isinstance(min_balance, bool) \
+                or not math.isfinite(min_balance) or min_balance < 0:
+            raise BoardError("min_balance must be a number ≥ 0")
+        if info is None:
+            raise BoardError("min_balance needs a balance quota source")
+        if info["shape"] != "balance":
+            raise BoardError(f"min_balance needs a balance quota source, not '{quota_source}' ({info['shape']})")
 
 
 def blank(value):

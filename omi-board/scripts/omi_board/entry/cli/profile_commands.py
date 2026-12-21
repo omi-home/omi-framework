@@ -52,9 +52,11 @@ def _cmd_sc_pick(args, conn, root):
         raise BoardError("pick takes a profile name, or --role and --level")
     now = _now()
     from ...quota.use_cases import threshold_usage as threshold_usage_case
+    from ...quota.use_cases.low_accounts import low_accounts
     usage = threshold_usage_case.threshold_usage(wiring.quota_ports(conn), now)
-    data = (pick_case(wiring.profiles_ports(conn), args.profile, now, threshold_usage=usage) if args.profile is not None
-            else pick_for_case(wiring.profiles_ports(conn), args.role, args.level, now, threshold_usage=usage))
+    low = low_accounts(wiring.quota_ports(conn), now)
+    data = (pick_case(wiring.profiles_ports(conn), args.profile, now, threshold_usage=usage, low=low) if args.profile is not None
+            else pick_for_case(wiring.profiles_ports(conn), args.role, args.level, now, threshold_usage=usage, low=low))
     return data, f"{data['profile']}: {data['account']} ({data['kind']}) {data['model']} {data['effort']}"
 
 

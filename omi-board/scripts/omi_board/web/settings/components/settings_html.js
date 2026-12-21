@@ -1,6 +1,6 @@
 // Settings markup: every HTML builder for the Settings page (pure string functions over the show payload).
 import { esc } from "../../shared/model/html.js";
-import { PROTOCOLS, HARNESS_LABELS, API_GROUPS, TONE, accountChips, accountStatus, accountsByProvider, ago, costLabel, groupProfiles, groupWarning, harnessEntries, isOff, profileColumns, providerOf, usageBar } from "../model/settings_model.js";
+import { PROTOCOLS, HARNESS_LABELS, API_GROUPS, TONE, accountChips, accountStatus, accountsByProvider, ago, costLabel, groupProfiles, groupWarning, harnessEntries, isOff, profileColumns, providerOf, quotaView } from "../model/settings_model.js";
 
 const I = (d, extra = "") => `<svg class="i" viewBox="0 0 24 24" ${extra}><path d="${d}"/></svg>`;
 export const ICON = {
@@ -47,15 +47,15 @@ const pickMode = (s) => { const m = PICK_MODES.find((x) => x[0] === s.account_pi
 export const levelBadge = (level) => `<span class="badge${level === "low" ? "" : ` ${level}`}">${level}</span>`;
 
 export function quotaCell(a, now) {
-  if (a.kind === "subscription") {
-    const u = a.usage || {};
-    const bars = [["5h", u.five_hour], ["7d", u.seven_day]].map(([l, s]) => { const b = usageBar(s, now); return b && { l, ...b }; }).filter(Boolean)
-      .map((b) => `<div class="bar" title="resets ${esc(b.resetLabel)}"><span>${b.l}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b></div>`).join("");
-    return `${bars}<div class="used">${u.observed_at ? `updated ${esc(ago(u.observed_at, now))}` : "unknown"}</div>`;
+  const v = quotaView(a, now);
+  if (!v) {
+    if (a.kind === "subscription") return `<span class="muted">no quota source</span>`;
+    const { input, output } = a.prices || {};
+    return `<span class="muted">${input == null || output == null ? "per token" : `$${esc(input)} / $${esc(output)} per M`}</span>`;
   }
-  if (a.balance) return `<b>${esc(a.balance.label)}</b>${a.balance.note ? `<div class="used">${esc(a.balance.note)}</div>` : ""}`;
-  const { input, output } = a.prices || {};
-  return `<span class="muted">${input == null || output == null ? "per token" : `$${esc(input)} / $${esc(output)} per M`}</span>`;
+  const bars = v.bars.map((b) => `<div class="bar"${b.resetLabel ? ` title="resets ${esc(b.resetLabel)}"` : ""}><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b></div>`).join("");
+  const color = v.tone === "ok" ? "" : ` style="color:${TONE[v.tone]}"`;
+  return `${bars}${v.lines.map((l, i) => `<div class="used"${i === 0 ? color : ""}>${esc(l)}</div>`).join("")}`;
 }
 
 const CHIP_TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--text-faint)", accent: "var(--accent)", violet: "var(--st-review)", muted: "var(--text-muted)" };
@@ -69,8 +69,10 @@ function accountCard(a, subs, now, data, ctx) {
   const i = subs.indexOf(a), n = esc(a.name), tip = a.last_error && accountStatus(a, now).tone === "warn" ? ` title="${esc(a.last_error)}"` : "";
   const move = a.kind === "subscription"
     ? `<button class="icon-btn" aria-label="Move ${n} up" data-mv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-mv="${n}" data-d="1" ${i === subs.length - 1 ? "disabled" : ""}>${ICON.down}</button>` : "";
-  const body = a.kind === "subscription" ? quotaCell(a, now) : `<div class="mlist">${a.models.map((m) => `<span>${esc(m)}</span>`).join("")}</div>`;
-  const note = a.kind === "subscription" ? (a.usage?.observed_at ? `updated ${ago(a.usage.observed_at, now)}` : "quota unknown") : `key ${a.has_secret ? a.secret_hint || "set" : "missing"}`;
+  const models = `<div class="mlist">${a.models.map((m) => `<span>${esc(m)}</span>`).join("")}</div>`;
+  const body = a.kind === "subscription" ? quotaCell(a, now) : `${a.quota_source ? quotaCell(a, now) : ""}${models}`;
+  const note = a.quota_source ? (a.usage?.observed_at ? `updated ${ago(a.usage.observed_at, now)}` : "quota unknown")
+    : a.kind === "subscription" ? "quota off" : `key ${a.has_secret ? a.secret_hint || "set" : "missing"}`;
   return `<article class="card ${a.enabled ? "" : "off"} ${ctx.flashName === a.name ? "flash" : ""}"${tip}>
     ${title(a.name, label(ctx, providerOf(a)), `<div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ea="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="account" data-name="${n}">${ICON.del}</button></div>`)}
     ${chipRow(accountChips(a, data, now))}${body}
@@ -192,6 +194,9 @@ export const DIALOGS = `
   <div class="field api-only"><label for="a-proto">API protocol</label><select id="a-proto">${Object.entries(PROTOCOLS).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
   <div class="field api-only anth-only"><label for="a-auth">Key header</label><select id="a-auth"><option value="bearer">Bearer (AUTH_TOKEN)</option><option value="x-api-key">x-api-key (API_KEY)</option></select></div>
   <div class="field full api-only"><label for="a-url">Base URL</label><input id="a-url" placeholder="empty = api.anthropic.com (x-api-key only)"></div>
+  <div class="field full"><label for="a-qsrc">Quota source</label><select id="a-qsrc"><option value="">None</option></select><span class="hint">where the board reads this account's quota or balance</span></div>
+  <div class="field" id="a-minbal-f" hidden><label for="a-minbal">Minimum balance</label><div class="prices"><input id="a-minbal" inputmode="decimal"><span id="a-minbal-u" class="hint"></span></div><span class="hint">at or under it the squad skips the account</span></div>
+  <div class="field full" id="a-qurl-f" hidden><label for="a-qurl">Quota URL</label><input id="a-qurl"><span class="hint">empty = the default; https only</span></div>
   <div class="field full"><label for="a-sec" id="a-sec-l">Token</label><input id="a-sec" type="password" autocomplete="new-password"><span class="hint">Write-only: stored encrypted, never shown again.</span></div>
   <div class="field full api-only"><label>Price, $ per million tokens: input · output · cache read · cache write</label><div class="prices">${["input", "output", "cache_read", "cache_write"].map((p) => `<input id="a-p-${p}" inputmode="decimal" aria-label="${p.replace("_", " ")}">`).join("")}</div><span class="hint">optional; without it cost shows “unknown”</span></div>
   <div class="mhead"><label>Models</label><button type="button" class="btn" id="a-fetch">⟳ Fetch available models</button><span class="msg" id="a-fmsg" role="status"></span></div>

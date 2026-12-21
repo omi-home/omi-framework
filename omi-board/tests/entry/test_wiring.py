@@ -1,5 +1,8 @@
+import subprocess
+import sys
+
 import pytest
-from helpers import make_root
+from helpers import SCRIPTS, make_root
 
 from omi_board.coordination.adapters.sqlite_coordination import SqliteCoordination
 from omi_board.documents.adapters.doc_files import DocFiles
@@ -64,3 +67,15 @@ def test_plans_ports_binds_sqlite_files_and_bridges(conn, tmp_path):
                                 actor="main")
         assert pp.items.get_item(key)["title"] == "T"
         assert pp.milestones.exists("M1") is False
+
+
+def test_read_cost_and_profile_providers_come_from_the_quota_sources():
+    # Catches: the read cost or the subscription providers loading the quota modules (OMI-385), or drifting from
+    # the registry.
+    code = ("import sys; from omi_board.entry import wiring; "
+            "assert wiring._read_cost('claude-subscription') == '~8 input tokens per read'; "
+            "assert wiring._read_cost(None) is None and wiring._read_cost('nope') is None; "
+            "assert wiring._ProfileAccounts(None).providers() == ('claude-subscription',); "
+            "sys.exit(any(m.startswith('omi_board.quota') for m in sys.modules))")
+    r = subprocess.run([sys.executable, "-c", code], cwd=SCRIPTS, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-300:]
