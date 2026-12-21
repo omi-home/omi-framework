@@ -30,6 +30,10 @@ class JsImports:
         """No Protocol check for JavaScript (Python only)."""
         return []
 
+    def definitions(self, text: str) -> list[tuple[int, str]]:
+        """No definition check for JavaScript (Python only)."""
+        return []
+
     def attribute_names(self, text: str) -> set[str]:
         """No attribute-name check for JavaScript (Python only)."""
         return set()

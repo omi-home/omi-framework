@@ -19,6 +19,10 @@ class ImportReader(Protocol):
         """(line, class, method) of each Protocol class method; [] for languages not read."""
         ...
 
+    def definitions(self, text: str) -> list[tuple[int, str]]:
+        """(line, name) of each top-level def and class; [] for languages not read."""
+        ...
+
     def attribute_names(self, text: str) -> set[str]:
         """Attribute names used in one source text; empty for languages not read."""
         ...

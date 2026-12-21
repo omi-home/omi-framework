@@ -54,6 +54,9 @@ class FakeImportReader:
     def io_calls(self, text):
         return []
 
+    def definitions(self, text):
+        return []
+
 
 def fake_readers(py=None, js=None):
     return FakeImportReader(py), FakeImportReader(js)

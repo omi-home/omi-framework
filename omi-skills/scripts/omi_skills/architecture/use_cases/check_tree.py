@@ -3,7 +3,8 @@ from omi_skills.shared.domain.violation import Violation
 from omi_skills.shared.ports import FileSource
 from ..domain import dependency, divider, mirror, port_use
 from ..domain.layout import (
-    flat_fix, is_flat, is_test_file, layers_fix, mirror_fix, packages, test_stem,
+    flat_fix, is_flat, is_test_file, is_wrapper_file, layers_fix, mirror_fix, packages,
+    test_stem, wrapper_fix,
 )
 from ..domain.place import place_of, module_place, packages_of
 from ..ports import ImportReader
@@ -64,6 +65,13 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
                 text = files.read(cfg.root / prel)
             except OSError:
                 continue
+            # flat: a script directly in scripts/ is only a wrapper of an entry module.
+            if cfg.architecture and is_wrapper_file(prel):
+                defs = py_reader.definitions(text)
+                if defs:
+                    out.append(Violation("flat", prel, defs[0][0],
+                                         f"script in scripts/ holds code: {defs[0][1]}",
+                                         wrapper_fix()))
             # sections: one violation per divider line.
             for ln in divider.lines(text):
                 out.append(Violation("sections", prel, ln,

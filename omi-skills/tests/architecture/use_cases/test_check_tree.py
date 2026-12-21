@@ -88,6 +88,27 @@ class CheckTree(unittest.TestCase):
         _, vs = violations(TWO_PACKAGES, True)
         self.assertEqual([v for v in vs if v.rule == "mirror"], [])
 
+    def test_wrapper_with_helper_def_is_flat(self):
+        # Catches: code left in a top-level script instead of an entry/ module.
+        _, vs = violations({"scripts/tool.py": "import sys\n\n\ndef helper():\n    pass\n"}, True)
+        self.assertEqual([(v.rule, v.path, v.line, v.problem, v.fix) for v in vs], [
+            ("flat", "plug/scripts/tool.py", 4, "script in scripts/ holds code: helper",
+             "move it into an entry/ module and call that module's main")])
+
+    def test_thin_wrapper_passes(self):
+        # Catches: the rule flagging the sanctioned wrapper shape.
+        wrapper = ('#!/usr/bin/env python3\n"""Doc."""\nimport sys\nfrom pathlib import Path\n\n'
+                   'sys.path.insert(0, str(Path(__file__).resolve().parent))\n'
+                   'from omi_skills.entry.tool_cli import main  # noqa: E402\n\n'
+                   'if __name__ == "__main__":\n    sys.exit(main())\n')
+        _, vs = violations({"scripts/tool.py": wrapper}, True)
+        self.assertEqual([v for v in vs if v.rule == "flat"], [])
+
+    def test_rule_off_without_architecture(self):
+        # Catches: the wrapper rule running when cfg.architecture is off.
+        _, vs = violations({"scripts/tool.py": "def helper():\n    pass\n"}, None)
+        self.assertEqual(vs, [])
+
     def test_script_folder_without_init_is_not_flat(self):
         # Catches (OMI-319): scripts/jobs/gate_job.py (scripts run by path, no __init__.py)
         # reported flat in check_tree.

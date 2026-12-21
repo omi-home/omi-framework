@@ -4,7 +4,8 @@ import unittest
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
 
 from omi_skills.architecture.domain.layout import (
-    flat_fix, is_flat, is_test_file, layers_fix, mirror_fix, packages,
+    flat_fix, is_flat, is_test_file, is_wrapper_file, layers_fix, mirror_fix, packages,
+    wrapper_fix,
 )
 from omi_skills.architecture.domain.layout import test_stem as stem_of
 from omi_skills.architecture.domain.place import Place
@@ -122,6 +123,18 @@ class LayersFix(unittest.TestCase):
         self.assertEqual(
             layers_fix(Place("pkg", "items", "model"), None, "fs", True),
             "move I/O (fs) behind a port in ports.py, implemented in adapters/")
+
+
+class Wrapper(unittest.TestCase):
+    def test_wrapper_file_is_a_py_directly_in_scripts(self):
+        # Catches: a package module or a nested scripts/ subfolder file read as a wrapper.
+        self.assertTrue(is_wrapper_file("omi-skills/scripts/omi_debt.py"))
+        self.assertFalse(is_wrapper_file("omi-skills/scripts/omi_skills/entry/debt_cli.py"))
+        self.assertFalse(is_wrapper_file("omi-squad/scripts/jobs/run.py"))
+        self.assertFalse(is_wrapper_file("omi-skills/scripts/readme.md"))
+
+    def test_wrapper_fix_names_entry_module(self):
+        self.assertEqual(wrapper_fix(), "move it into an entry/ module and call that module's main")
 
 
 if __name__ == "__main__":

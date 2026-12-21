@@ -35,6 +35,7 @@ together. The layout per stack (spec Layout section):
 Go `internal/<feature>/{domain,usecase,adapter}` with `cmd/` as entry; .NET
 `src/<App>/<Feature>/{Domain,UseCases,Adapters}` with `Api/` as entry; React
 `src/features/<feature>/{model,use-cases,api,components}` with `app/` as entry.
+A script in `scripts/` is only a wrapper of an entry module: no `def`, no `class`.
 Tests mirror modules one to one (Python `tests/<feature>/<layer>/test_x.py`, Go
 `x_test.go` beside `x.go`, .NET `XTests.cs` in the mirrored test project, React
 `X.test.tsx` beside `X.tsx`).

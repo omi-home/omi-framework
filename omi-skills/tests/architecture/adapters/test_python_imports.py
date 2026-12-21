@@ -20,6 +20,15 @@ class PythonImportsTest(unittest.TestCase):
         # Catches: PythonImports drifting from the ports.ImportReader surface.
         self.assertIsInstance(PythonImports(), ImportReader)
 
+    def test_definitions_lists_top_level_defs_and_classes(self):
+        # Catches: nested methods listed, or a class/def missed.
+        text = "import sys\ndef main():\n    pass\nclass A:\n    def m(self): pass\n"
+        self.assertEqual(PythonImports().definitions(text), [(2, "main"), (4, "A")])
+
+    def test_definitions_on_syntax_error_is_empty(self):
+        # Catches: a broken script crashing the wrapper rule.
+        self.assertEqual(PythonImports().definitions("def (:\n"), [])
+
     def test_import_dotted_name(self):
         # Catches: `import os.path` mangled to `os` (I/O check would miss subpath attribution).
         self.assertEqual(imports("import os.path\n"), [(1, "os.path")])

@@ -32,6 +32,19 @@ def flat_fix(rel: str, p: Place) -> str:
     return f"move into {p.feature}/{fix}"
 
 
+WRAPPER_FIX = "move it into an entry/ module and call that module's main"
+
+
+def is_wrapper_file(rel: str) -> bool:
+    """A `.py` directly in a folder named `scripts` (not inside a package folder)."""
+    parts = rel.split("/")
+    return rel.endswith(".py") and len(parts) >= 2 and parts[-2] == "scripts"
+
+
+def wrapper_fix() -> str:
+    return WRAPPER_FIX
+
+
 def is_flat(stack: str, rel: str, p: Place) -> bool:
     """A package code file with no layer. Package-root `__main__` is allowed, and `__init__.py`
     only marks a folder (feature/shared/entry/layer packages) — it carries no responsibility

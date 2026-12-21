@@ -57,6 +57,15 @@ class PythonImports:
                 return True
         return False
 
+    def definitions(self, text: str) -> list[tuple[int, str]]:
+        """(line, name) per top-level def, async def and class; [] on a syntax error."""
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return []
+        return [(n.lineno, n.name) for n in tree.body
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+
     def attribute_names(self, text: str) -> set[str]:
         """Attribute names of `x.<name>` accesses in one source text."""
         try:
