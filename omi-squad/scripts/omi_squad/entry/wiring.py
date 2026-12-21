@@ -23,7 +23,6 @@ from ..release.use_cases import full_suite as release_full_suite
 from ..shared.adapters.board_client import BoardClient
 from ..shared.adapters.container_jobs import ContainerJobs
 from ..shared.adapters.docker import images as docker_images
-from ..shared.adapters.docker import volumes as docker_volumes
 from ..shared.adapters.docker.containers import DockerContainers
 from ..shared.adapters.git import Git
 from ..shared.adapters.harness import registry as harness_registry
@@ -71,13 +70,6 @@ def agents_ports(sq: Squad, board: BoardClient) -> AgentsPorts:
     return AgentsPorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers),
                        state=RunState(sq), harnesses=_Harnesses(), clock=_Clock(), files=_AgentsFiles(sq),
                        slot_lock=SlotLock(sq), templates=_Templates())
-
-
-class _Containers(DockerContainers):
-    """The workspace's containers, plus removing an owner's whole group (its containers and volumes)."""
-
-    def remove_group(self, owner: str) -> None:
-        docker_volumes.remove_group(self.sq, owner)
 
 
 class _AppRepos:
@@ -179,7 +171,7 @@ class _Threads:
 
 
 def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
-    containers = _Containers(sq)
+    containers = DockerContainers(sq)
     return PipelinePorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers), state=RunState(sq),
                          agents=_Agents(sq, board), repos=_AppRepos(sq), release_suite=_ReleaseSuite(sq, board), git=Git(),
                          plan=_Plan(sq, board), harnesses=_Harnesses(), images=_Images(sq), files=_RunFiles(),
@@ -188,7 +180,7 @@ def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
 
 def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:
     files = ReportFiles(sq, board, Git())
-    return QualityPorts(board=board, agents=_Agents(sq, board), containers=_Containers(sq), plan=_Plan(sq, board),
+    return QualityPorts(board=board, agents=_Agents(sq, board), containers=DockerContainers(sq), plan=_Plan(sq, board),
                         release=PluginFiles(sq), reports=files, docs=files, git=files, state=files,
                         locks=MergeLock(sq))
 
@@ -212,7 +204,7 @@ class _UtcDate:
 
 
 def release_ports(sq: Squad, board: BoardClient) -> ReleasePorts:
-    containers = _Containers(sq)
+    containers = DockerContainers(sq)
     files = PluginFiles(sq)
     return ReleasePorts(board=board, git=HostGit(), containers=containers, jobs=ContainerJobs(sq, containers),
                         images=_Images(sq), repos=_AppRepos(sq), plan=_Plan(sq, board), quality=_Quality(sq, board),

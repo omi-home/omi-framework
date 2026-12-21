@@ -86,6 +86,9 @@ class DockerContainers:
         if names:
             docker_cli.run(["docker", "stop", *names], check=False)
 
+    def remove_group(self, owner: str) -> None:
+        volumes_mod.remove_group(self.sq, owner)
+
     def owners(self) -> set[str]:
         """Owners (`omi.task` labels) that still hold a container or a work volume in this workspace."""
         sq = self.sq

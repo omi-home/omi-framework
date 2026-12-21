@@ -1,10 +1,11 @@
 """Stops: where a pipeline ends, and which items wait for main (pure)."""
+import re
 from dataclasses import dataclass
 
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 # stops that park the item; conflict/gate_fail only come from a `merge` of an item main queued from `waiting`
 WAIT_FOR_MAIN = ("findings", "needs_decision", "blocked", "max_attempts", "infra", "conflict", "gate_fail", "stalled",
-                 "scope", "uncollected")
+                 "scope", "uncollected", "locked")
 
 
 @dataclass
@@ -12,6 +13,7 @@ class Stop:
     key: str
     kind: str     # merged | blocked | needs_decision | findings | max_attempts | infra | refused | sync | quota
     #               | conflict | gate_fail | suite_fail | stalled | scope | uncollected
+    #               | locked
     detail: str
     sync: "Stop | None" = None   # a `sync` stop riding on a `merged` one (a refused per-merge host sync)
 
@@ -34,6 +36,15 @@ def uncollected_stop(key: str, paths: list[str]) -> Stop:
     """A new test file no verify command collects: stop for main (workspace config), naming the paths."""
     return Stop(key, "uncollected",
                 f"{', '.join(paths)}; add them to a verify command in .omi/omi-setting.json")
+
+
+def locked_stop(key: str, error: str) -> Stop:
+    """A lock conflict (the board's `locked: <path> (<holder>), ...`): stop for main, naming the paths and
+    their holders; the item reruns at `gate` once the holders have merged."""
+    paths = error.split("locked: ", 1)[-1].strip()
+    holders = list(dict.fromkeys(re.findall(r"\((OMI-\d+)\)", paths)))
+    merge = "merges" if len(holders) == 1 else "merge"
+    return Stop(key, "locked", f"{paths}; rerun `gate {key}` after {', '.join(holders)} {merge}")
 
 
 def stage_before_wait(item: dict, state: dict) -> str | None:

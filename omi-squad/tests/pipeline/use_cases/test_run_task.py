@@ -298,9 +298,9 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.assertTrue(any(e.get("field") == "lock" and "omi-board/tests/test_x.py" in (e.get("new") or "")
                             for e in events), events)
 
-    def test_auto_added_file_held_by_other_item_stops_scope(self):
+    def test_auto_added_path_lock_conflict_is_locked(self):
         # Catches: an auto-added file held by another item crashing the pipeline or staying added unlocked;
-        # it must stop at scope naming the path.
+        # it must stop at locked naming the path and its holder.
         self._list_plugin_file()
         self.board.call("add", "task", "Other", "--repo", "sandbox/api")
         other = self.board.call("list", "--kind", "task")[-1]["key"]
@@ -309,7 +309,7 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.fake.agent = self.fake.agent_writes(
             {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
         stop = run_task(self.ports(), self.sq, "OMI-2")
-        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "locked"))
         self.assertIn("omi-board/tests/test_x.py", stop.detail)
 
     def _held_other_item(self):
@@ -319,23 +319,34 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.board.call("lock", other)
         return other
 
-    def test_gate_start_with_held_path_stops_scope(self):
+    def test_gate_start_with_held_path_stops_locked(self):
         # Catches: a re-gated task (start="gate") skipping the lock, so a path another item holds is never refused.
         self._list_plugin_file()
         self._held_other_item()
         self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
         stop = run_task(self.ports(), self.sq, "OMI-2", start="gate")
-        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "locked"))
         self.assertIn("omi-board/tests/test_x.py", stop.detail)
+        self.assertNotIn("engineer's reason", stop.detail)
         self.assertNotEqual(self.board.show("OMI-2")["stage"], "done")
 
-    def test_fix_start_with_held_path_stops_scope_before_engineer(self):
+    def test_gate_lock_conflict_is_locked_not_scope(self):
+        # Catches: a lock conflict reported as scope, so main is asked for an engineer's reason that is no one's.
+        self._list_plugin_file()
+        other = self._held_other_item()
+        self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="gate")
+        self.assertEqual(stop.kind, "locked")
+        self.assertIn(f"({other})", stop.detail)
+        self.assertNotIn("engineer's reason", stop.detail)
+
+    def test_fix_start_with_held_path_stops_locked_before_engineer(self):
         # Catches: start="fix" running the engineer before the lock check on a path another item holds.
         self._list_plugin_file()
         self._held_other_item()
         self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
         stop = run_task(self.ports(), self.sq, "OMI-2", start="fix")
-        self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
+        self.assertEqual((stop.key, stop.kind), ("OMI-2", "locked"))
         self.assertIn("omi-board/tests/test_x.py", stop.detail)
         self.assertEqual(self.fake.harness_argvs(), [])
 

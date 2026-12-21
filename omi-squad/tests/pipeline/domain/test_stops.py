@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.stops import Stop, auto_scope, needs_main, stage_before_wait, waits_for_main
+from omi_squad.pipeline.domain.stops import Stop, WAIT_FOR_MAIN, auto_scope, locked_stop, needs_main, stage_before_wait, waits_for_main
 
 
 class Stops(unittest.TestCase):
@@ -20,6 +20,18 @@ class Stops(unittest.TestCase):
         # Catches: an uncollected new test file sent to the engineer as a fix round instead of main (OMI-360).
         self.assertIn("uncollected", __import__("omi_squad.pipeline.domain.stops", fromlist=["WAIT_FOR_MAIN"]).WAIT_FOR_MAIN)
         self.assertTrue(needs_main(Stop("OMI-2", "uncollected", "x.test.mjs")))
+
+    def test_locked_stop_names_paths_and_holders(self):
+        # Catches: a lock conflict reported as a scope stop, with no holder to wait for.
+        stop = locked_stop("OMI-9", "omi-board: locked: a/b.py (OMI-7), c.py (OMI-8)")
+        self.assertEqual((stop.key, stop.kind), ("OMI-9", "locked"))
+        self.assertEqual(stop.detail, "a/b.py (OMI-7), c.py (OMI-8); rerun `gate OMI-9` after OMI-7, OMI-8 merge")
+        self.assertIn("locked", WAIT_FOR_MAIN)
+        self.assertTrue(needs_main(stop))
+
+    def test_locked_stop_one_holder(self):
+        stop = locked_stop("OMI-9", "locked: a.py (OMI-7), b.py (OMI-7)")
+        self.assertEqual(stop.detail, "a.py (OMI-7), b.py (OMI-7); rerun `gate OMI-9` after OMI-7 merges")
 
     def test_auto_scope(self):
         # Catches: test/doc files of a task's plugin being stopped for main instead of auto-added,

@@ -60,6 +60,13 @@ class Containers(unittest.TestCase):
         self.assertEqual(fake.calls[-1], ["docker", "exec", "-u", "node", "-w", "/ws/sandbox/api",
                                           "omi-7-ws-gate", "git", "status"])
 
+    def test_remove_group_removes_volumes(self):
+        fake = FakeDocker({("docker", "ps"): (0, "omi-104-ws-gate\n")})
+        with mock.patch.object(docker_cli, "run", fake):
+            self.containers().remove_group("OMI-104")
+        self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-104-ws-gate"]])
+        self.assertEqual(fake.named("volume rm"), [["docker", "volume", "rm", f"omi-{self.sq.label}-omi-104-work"]])
+
     def test_resources(self):
         fake = FakeDocker({("docker", "ps"): (0, "a\nb\n"), ("docker", "volume", "ls"): (0, "v\n"),
                            ("docker", "image", "ls"): (0, "id1\nid2\n"),

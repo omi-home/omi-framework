@@ -99,6 +99,13 @@ class Skill(unittest.TestCase):
         self.assertIn("import-plan", row)
         self.assertIn("run OMI-n", row)
 
+    def test_skill_documents_locked(self):
+        # Catches: main not told a lock conflict waits for the holder's merge, then `gate OMI-n`.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "OMI-n locked:" in line)
+        self.assertIn("wait for OMI-m", row)
+        self.assertIn("gate OMI-n", row)
+
     def test_skill_documents_scope(self):
         # Catches: main not told a change outside Files stops for a decision (extend Files, or undo), or the
         # reviewer never naming the file its suggested fix needs outside Files.
