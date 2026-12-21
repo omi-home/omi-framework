@@ -31,8 +31,7 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
     for app in cfg.apps:
         if app.stack not in ("plugin", "python"):
             continue
-        proj_rels = files.files(cfg, app, EXTS)
-        rels = proj_rels
+        rels = files.files(cfg, app, EXTS)
         rel_set = set(rels)
         proj_rels = [app.project_path(rel) for rel in rels]
         proj_set = set(proj_rels)
