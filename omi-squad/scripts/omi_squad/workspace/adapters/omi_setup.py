@@ -1,7 +1,7 @@
-"""omi-skills' omi_setup module and main's role file and settings in workspace `sq`."""
-import importlib.util
+"""omi-skills' setup use case and main's role file and settings in workspace `sq`."""
 import json
 import sys
+from pathlib import Path
 
 from ...shared.adapters.settings_file import PLUGIN_DIR, locate_plugin
 from ...shared.domain.squad import Squad
@@ -12,14 +12,19 @@ class OmiSetup:
         self.sq = sq
 
     def _module(self):
-        """The module imported from the located plugin (its scripts folder on sys.path)."""
+        """The apply_isolation use case and settings adapter from the located plugin."""
         scripts = locate_plugin("omi-skills", self.sq.root, "OMI_SKILLS_DIR") / "scripts"
         if str(scripts) not in sys.path:
             sys.path.insert(0, str(scripts))
-        spec = importlib.util.spec_from_file_location("omi_setup", scripts / "omi_setup.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
+        for name in tuple(sys.modules):
+            if name == "omi_skills" or name.startswith("omi_skills."):
+                module = sys.modules[name]
+                file = Path(module.__file__).resolve() if getattr(module, "__file__", None) else None
+                if file is None or not file.is_relative_to(scripts.resolve()):
+                    del sys.modules[name]
+        from omi_skills.setup.adapters.claude_settings import ClaudeSettings
+        from omi_skills.setup.use_cases import apply_isolation
+        return apply_isolation, ClaudeSettings
 
     def ensure_role_file(self) -> bool:
         agents = self.sq.root / ".claude" / "AGENTS.md"
@@ -36,4 +41,5 @@ class OmiSetup:
             if settings.exists() else []
 
     def apply_isolation(self, skills: list[str]) -> None:
-        self._module().apply_isolation(self.sq.root, skills)
+        use_case, settings = self._module()
+        use_case.apply_isolation(self.sq.root, skills, settings())

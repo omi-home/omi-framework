@@ -1,0 +1,59 @@
+"""Pure stack and database decisions over file names and texts."""
+import re
+
+BACKENDS = ("go", "python", "dotnet")
+DB_PATTERNS = {
+    "postgres": re.compile(r"(?i)jackc/pgx|lib/pq|psycopg|asyncpg|npgsql"),
+    "mssql": re.compile(r"(?i)go-mssqldb|pyodbc|pymssql|\bmssql\b|Microsoft\.Data\.SqlClient|EntityFrameworkCore\.SqlServer"),
+}
+# Run inside the app folder; SessionStart prefixes `cd <app> && `.
+TEST_COMMANDS = {"go": "go test ./...", "python": "python3 -m pytest -n 10 --dist worksteal -q -p no:cacheprovider",
+                 "dotnet": "dotnet test"}
+MAX_DEPTH = 4
+
+
+def _deps(pkg: dict) -> dict:
+    out = {}
+    for key in ("dependencies", "devDependencies"):
+        if isinstance(pkg.get(key), dict):
+            out.update(pkg[key])
+    return out
+
+
+def _web_stack(files: set[str], package: dict | None) -> tuple[str | None, str]:
+    if "package.json" not in files:
+        return None, ""
+    if package is None:
+        return None, "package.json is not a valid JSON object"
+    deps = _deps(package)
+    if "next" in deps:
+        return "nextjs", ""
+    if "react" in deps:
+        return "react", ""
+    return None, "package.json without react or next"
+
+
+def _stack_of(files: set[str], package: dict | None, has_src: bool) -> tuple[str | None, str]:
+    """(stack, reason); stack None with a reason when the folder is a project of no supported stack."""
+    web, reason = _web_stack(files, package)
+    backend = None
+    if "go.mod" in files:
+        backend = "go"
+    elif files & {"pyproject.toml", "setup.py"} or (
+            # requirements.txt alone (mkdocs, tooling) is a python app only next to python code
+            "requirements.txt" in files and (any(f.endswith(".py") for f in files) or has_src)):
+        backend = "python"
+    elif any(f.endswith((".csproj", ".sln")) for f in files):
+        backend = "dotnet"
+    if backend and web:
+        return backend, f"also a {web} app in the same folder; one stack per path, move it or add it by hand"
+    if backend:
+        return backend, ""
+    return web, reason
+
+
+def _database(text: str) -> tuple[str | None, str]:
+    found = [db for db, pat in DB_PATTERNS.items() if pat.search(text)]
+    if len(found) > 1:
+        return None, f"drivers for both {' and '.join(found)}; set 'database' by hand"
+    return (found[0], "") if found else (None, "")
