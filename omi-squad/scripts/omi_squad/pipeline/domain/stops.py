@@ -40,9 +40,9 @@ def uncollected_stop(key: str, paths: list[str]) -> Stop:
                 f"{', '.join(paths)}; add them to a verify command in .omi/omi-setting.json")
 
 
-def locked_stop(key: str, error: str) -> Stop:
+def locked_stop(key: str, error: str, rerun: str) -> Stop:
     """A lock conflict (the board's `locked: <path> (<holder>), ...`): stop for main, naming the paths and
-    their holders; the item reruns at `gate` once the holders have merged. Any other board error is not a
+    their holders; `rerun` is the command the refused run named, to run once the holders have merged. Any other board error is not a
     lock conflict and is raised again."""
     if "locked: " not in error:
         raise SquadError(error)
@@ -50,8 +50,7 @@ def locked_stop(key: str, error: str) -> Stop:
     holders = list(dict.fromkeys(re.findall(r"\(([A-Z0-9]{2,10}-\d+)\)", paths)))
     if not holders:
         return Stop(key, "locked", paths)
-    merge = "merges" if len(holders) == 1 else "merge"
-    return Stop(key, "locked", f"{paths}; rerun `gate {key}` after {', '.join(holders)} {merge}")
+    return Stop(key, "locked", f"{paths}; rerun `{rerun}` after {', '.join(holders)} merge")
 
 
 def stage_before_wait(item: dict, state: dict) -> str | None:

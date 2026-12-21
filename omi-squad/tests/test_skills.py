@@ -104,7 +104,7 @@ class Skill(unittest.TestCase):
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         row = next(line for line in body.splitlines() if "OMI-n locked:" in line)
         self.assertIn("wait for OMI-m", row)
-        self.assertIn("gate OMI-n", row)
+        self.assertIn("run the command the stop names", row)
 
     def test_skill_documents_scope(self):
         # Catches: main not told a change outside Files stops for a decision (extend Files, or undo), or the

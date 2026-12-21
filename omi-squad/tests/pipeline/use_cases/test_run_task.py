@@ -340,6 +340,27 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.assertIn(f"({other})", stop.detail)
         self.assertNotIn("engineer's reason", stop.detail)
 
+    def test_fix_lock_conflict_names_the_fix_command(self):
+        # Catches: a lock conflict at start="fix" telling main to run `gate`, which drops the fix message.
+        self._list_plugin_file()
+        self._held_other_item()
+        self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="fix", message_file=".omi/squad/runs/OMI-2/fix-2.md")
+        self.assertEqual(stop.kind, "locked")
+        self.assertIn("rerun `fix OMI-2 .omi/squad/runs/OMI-2/fix-2.md` after", stop.detail)
+
+    def test_fix_after_locked_is_not_counted(self):
+        # Catches: the answer resent after a lock conflict counting as a failed fix round.
+        state = RunState(self.sq)
+        saved = state.load("OMI-2")
+        saved.update(attempts=1, last_stop="locked")
+        state.save("OMI-2", saved)
+        message = self.sq.root / "fix-2.md"
+        message.write_text("answer\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"a.go": "x\n"})
+        run_task(self.ports(), self.sq, "OMI-2", start="fix", message_file=str(message))
+        self.assertEqual(state.load("OMI-2")["attempts"], 1)
+
     def test_fix_start_with_held_path_stops_locked_before_engineer(self):
         # Catches: start="fix" running the engineer before the lock check on a path another item holds.
         self._list_plugin_file()

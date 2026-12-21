@@ -122,6 +122,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             p.state.save(key, state)
             p.board.move_status(key, "in_progress")
     lock_error = None
+    rerun = f"fix {key} {message_file}" if start == "fix" else f"gate {key}"
     if start in ("gate", "fix", "review"):
         # Lock before anything runs (the engineer in `fix` included): an auto-added path left in Files
         # from an earlier run (there is no files remove) must still refuse while another item holds it.
@@ -133,7 +134,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
-        counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked")
+        counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked", "locked")
         stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted,
                                                           profile=profile),
                                 counted=counted)
@@ -150,7 +151,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         return _stop(p, sq, key, stop)
 
     if lock_error is not None:
-        return done(locked_stop(key, str(lock_error)))
+        return done(locked_stop(key, str(lock_error), rerun))
     if stop:
         return done(stop)
     gated = start == "review"
@@ -177,7 +178,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                     try:
                         p.board.lock(key)
                     except SquadError as exc:
-                        return done(locked_stop(key, str(exc)))
+                        return done(locked_stop(key, str(exc), rerun))
                 if rest:
                     return done(_scope_stop(p, key, rest))
                 continue
