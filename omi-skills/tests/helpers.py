@@ -1,4 +1,4 @@
-"""Shared test helpers: build throwaway projects and import omi_check."""
+"""Shared test helpers: build throwaway projects and import omi_skills."""
 import io
 import json
 import sys
@@ -31,8 +31,8 @@ def make_project(tmp, config, files, legacy=False):
 
 
 def run_main(argv):
-    """Run omi_check.cli.main, return (exit code, stdout)."""
-    from omi_check import cli
+    """Run omi_skills.entry.check_cli.main, return (exit code, stdout)."""
+    import omi_skills.entry.check_cli as cli
     buf = io.StringIO()
     with redirect_stdout(buf):
         code = cli.main(argv)

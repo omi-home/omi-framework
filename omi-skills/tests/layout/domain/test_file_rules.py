@@ -1,0 +1,22 @@
+import unittest
+
+import helpers  # noqa: F401
+from omi_skills.layout.domain.file_rules import path_violations
+from omi_skills.shared.domain.config import App
+from omi_skills.shared.domain.stacks import STACKS
+
+
+class FileRules(unittest.TestCase):
+    def test_go_file_outside_layout(self):
+        app = App(path="api", stack="go")
+        violations = path_violations(app, STACKS["go"], "handlers.go", set())
+        self.assertEqual([(v.rule, v.path) for v in violations], [("layout", "api/handlers.go")])
+
+    def test_wrong_case_name(self):
+        app = App(path="api", stack="go")
+        violations = path_violations(app, STACKS["go"], "internal/orders/Bad.go", set())
+        self.assertEqual([(v.rule, v.path) for v in violations], [("naming", "api/internal/orders/Bad.go")])
+
+
+if __name__ == "__main__":
+    unittest.main()

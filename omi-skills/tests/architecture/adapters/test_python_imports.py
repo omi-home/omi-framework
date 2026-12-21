@@ -3,8 +3,8 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_check.architecture.adapters.python_imports import PythonImports
-from omi_check.architecture.ports import ImportReader
+from omi_skills.architecture.adapters.python_imports import PythonImports
+from omi_skills.architecture.ports import ImportReader
 
 MODULE = "omi_squad.pipeline.use_cases.gate"
 
@@ -19,6 +19,15 @@ class PythonImportsTest(unittest.TestCase):
     def test_implements_import_reader(self):
         # Catches: PythonImports drifting from the ports.ImportReader surface.
         self.assertIsInstance(PythonImports(), ImportReader)
+
+    def test_definitions_lists_top_level_defs_and_classes(self):
+        # Catches: nested methods listed, or a class/def missed.
+        text = "import sys\ndef main():\n    pass\nclass A:\n    def m(self): pass\n"
+        self.assertEqual(PythonImports().definitions(text), [(2, "main"), (4, "A")])
+
+    def test_definitions_on_syntax_error_is_empty(self):
+        # Catches: a broken script crashing the wrapper rule.
+        self.assertEqual(PythonImports().definitions("def (:\n"), [])
 
     def test_import_dotted_name(self):
         # Catches: `import os.path` mangled to `os` (I/O check would miss subpath attribution).
@@ -137,6 +146,14 @@ class ProtocolMethodsTest(unittest.TestCase):
         # Catches: `class R(typing.Protocol)` bases missed.
         text = "import typing\nclass R(typing.Protocol):\n    def find(self, k): ...\n"
         self.assertEqual(PythonImports().protocol_methods(text), [(3, "R", "find")])
+
+    def test_generic_protocol_base(self):
+        # Catches (F-113): `class R(Protocol[T])` skipped because its base is a Subscript.
+        text = ("from typing import Protocol, TypeVar\n"
+                "T = TypeVar('T')\n"
+                "class R(Protocol[T]):\n"
+                "    def find(self, k): ...\n")
+        self.assertEqual(PythonImports().protocol_methods(text), [(4, "R", "find")])
 
     def test_plain_class_and_dataclass_yield_nothing(self):
         # Catches: ordinary classes (not ports) treated as Protocol carriers.

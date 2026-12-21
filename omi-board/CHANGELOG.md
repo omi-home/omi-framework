@@ -1,3 +1,11 @@
+## 0.16.1 (2026-12-21)
+
+### Other
+
+- whole plugins pass the architecture rules
+- architecture feature and check entry; drop omi_check
+- shared package and layout feature
+
 ## 0.16.0 (2026-12-21)
 
 ### Features

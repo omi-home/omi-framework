@@ -1,3 +1,44 @@
+## 0.11.0 (2026-12-21)
+
+### Features
+
+- flag code in top-level scripts
+
+### Fixes
+
+- state files adapter split, wrapper rule for plugins only, comments restored
+- file source docstring says app-relative paths (F-179)
+- migrate reports removed, kept or absent; settings file adapter split
+- another package's domain and ports stay allowed (F-1)
+- another package's import is external in every app scope
+- cover top-level wrappers in the architecture guard (F-187)
+- reword the test_ui_design shortcut comment (F-186)
+- drop dead mirror exclusions (F-184)
+- drop unused setup adapter helpers
+- restore nextjs-only scaffold target
+- name app-relative walks rels (F-180)
+- collect use-case attribute names once (F-114)
+- detect generic Protocol bases (F-113)
+- keep object file discovery out of domain
+- address OMI-419 review findings
+- address database review findings
+- remove duplicate dbproject imports (F-177)
+- return app-relative file paths (F-91)
+- simplify plan path splitting (F-90)
+- cache plan package names (F-89)
+
+### Other
+
+- whole plugins pass the architecture rules
+- debt feature
+- setup feature
+- drop stale omi_check names after module move
+- architecture feature and check entry; drop omi_check
+- database project rules and db tools
+- database feature, migration rules
+- shared package and layout feature
+- leftovers of OMI-417
+
 ## 0.10.1 (2026-12-21)
 
 ### Other

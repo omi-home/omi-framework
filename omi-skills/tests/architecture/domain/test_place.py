@@ -4,8 +4,8 @@ import unittest
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
 
-from omi_check.architecture.domain import place
-from omi_check.architecture.domain.place import Place
+from omi_skills.architecture.domain import place
+from omi_skills.architecture.domain.place import Place
 
 
 class PlaceOfPlugin(unittest.TestCase):

@@ -3,8 +3,8 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_check.architecture.adapters.js_imports import JsImports
-from omi_check.architecture.ports import ImportReader
+from omi_skills.architecture.adapters.js_imports import JsImports
+from omi_skills.architecture.ports import ImportReader
 
 LIST = "web/items/components/list.js"
 
@@ -24,6 +24,10 @@ class JsImportsTest(unittest.TestCase):
         # Catches: the port-use rule applying to JavaScript (Python only).
         self.assertEqual(JsImports().protocol_methods("class R { find() {} }\n"), [])
         self.assertEqual(JsImports().attribute_names("p.items.get_item(k)\n"), set())
+
+    def test_definitions_is_empty_for_js(self):
+        # Catches: the wrapper rule applying to JavaScript (Python only).
+        self.assertEqual(JsImports().definitions("function f() {}\nclass A {}\n"), [])
 
     def test_implements_import_reader(self):
         # Catches: JsImports drifting from the ports.ImportReader surface.

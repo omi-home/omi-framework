@@ -27,7 +27,7 @@ class GateSelectsByFiles(PipelineBase):
         self.assertEqual(len(cmds), 3)   # then omi-check
         self.assertIn("skipped: echo test-web", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
-    def test_gate_with_no_matching_command_still_runs_omi_check(self):
+    def test_gate_with_no_matching_command_still_runs_the_checker(self):
         sq, cmds = self._run([{"run": "echo test-web", "paths": ["web"]}])
         self.assertEqual(len(cmds), 1)
         self.assertIn("omi-check", cmds[0])
@@ -323,7 +323,7 @@ class GateBrowser(unittest.TestCase):
         self.assertFalse(any("other.browser.mjs" in c or "root.browser.mjs" in c for c in cmds), cmds)
         self.assertTrue(any("page_smoke.browser.mjs" in c for c in cmds), cmds)
 
-    def test_web_file_still_runs_app_verify_and_omi_check(self):
+    def test_web_file_still_runs_app_verify_and_the_checker(self):
         ok, text, jobs, _, _ = self._gate(["omi-board/scripts/omi_board/web/main.js"],
                                           browser_files=["omi-board/tests/e2e/web/page_smoke.browser.mjs"])
         self.assertTrue(ok, text)

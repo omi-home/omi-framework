@@ -1,0 +1,135 @@
+"""setup_cli entry: detect, migrate, isolation and scaffold commands over a throwaway project."""
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+from helpers import SCRIPTS, make_project
+
+sys.path.insert(0, str(SCRIPTS))
+import omi_skills.entry.setup_cli as setup_cli  # noqa: E402
+from omi_skills.setup.adapters.project_tree import ProjectTree  # noqa: E402
+from omi_skills.setup.use_cases.detect import detect  # noqa: E402
+
+
+def run(argv):
+    out = io.StringIO()
+    with redirect_stdout(out), redirect_stderr(out):
+        code = setup_cli.main(argv)
+    return code, out.getvalue()
+
+
+class SetupCli(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_makefile_test_wins_and_write_never_overwrites(self):
+        # Catches: invented per-app commands when the project has one; clobbering an existing config.
+        root = make_project(self.tmp, None, {"go.mod": "", "Makefile": "test:\n\tgo test ./...\n"})
+        self.assertEqual(detect(root, ProjectTree())["config"]["verify"], ["make test"])
+        self.assertEqual(run(["detect", "--root", str(root), "--write"])[0], 0)
+        written = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))["skills"]
+        self.assertEqual(written["apps"], [{"path": ".", "stack": "go"}])
+        self.assertEqual(run(["detect", "--root", str(root), "--write"])[0], 1)
+
+    def test_write_merges_and_never_overwrites(self):
+        # Catches: setup dropping another module's section, or replacing an existing skills section.
+        root = make_project(self.tmp, '{"version": 1, "squad": {"maxParallel": 3}}', {"go.mod": ""})
+        self.assertEqual(run(["detect", "--root", str(root), "--write"])[0], 0)
+        data = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["squad"], {"maxParallel": 3})
+        self.assertEqual(data["skills"]["apps"], [{"path": ".", "stack": "go"}])
+        self.assertEqual(run(["detect", "--root", str(root), "--write"])[0], 1)
+
+    def test_write_refuses_while_legacy_exists(self):
+        # Catches: two configs side by side, the legacy one silently ignored.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]}, {"go.mod": ""}, legacy=True)
+        self.assertEqual(run(["detect", "--root", str(root), "--write"])[0], 1)
+        self.assertFalse((root / ".omi").exists())
+
+    def test_refuses_repo_root(self):
+        # Catches: .omi/ and .claude/ written into a code repo instead of the workspace that holds it.
+        root = make_project(self.tmp, None, {"go.mod": "", ".git/HEAD": "ref: refs/heads/main\n"})
+        self.assertEqual(run(["detect", "--root", str(root), "--write"])[0], 2)
+        self.assertEqual(run(["migrate", "--root", str(root)])[0], 2)
+        self.assertFalse((root / ".omi").exists())
+
+    def test_migrate_moves_config_and_state(self):
+        # Catches: a migration that loses the baseline or leaves the legacy files behind.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}], "mode": "warn"},
+                            {"go.mod": "", ".omi-skills/baseline.json": '{"version": 1, "violations": []}',
+                             ".omi-skills/.gitignore": "state.json\n"}, legacy=True)
+        code, text = run(["migrate", "--root", str(root)])
+        self.assertEqual(code, 0)
+        self.assertIn("removed .omi-skills/", text)
+        data = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(data, {"version": 1, "skills": {"apps": [{"path": ".", "stack": "go"}], "mode": "warn"}})
+        self.assertTrue((root / ".omi/state/baseline.json").is_file())
+        self.assertFalse((root / ".omi-skills.json").exists())
+        self.assertFalse((root / ".omi-skills").exists())
+
+    def test_migrate_keeps_unknown_files_and_other_sections(self):
+        # Catches: migrate deleting a file it does not know, or dropping squad's section.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]},
+                            {"go.mod": "", ".omi-skills/notes.txt": "mine", ".omi/omi-setting.json": '{"squad": {"x": 1}}'},
+                            legacy=True)
+        self.assertEqual(run(["migrate", "--root", str(root)])[0], 0)
+        data = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["squad"], {"x": 1})
+        self.assertEqual((root / ".omi-skills/notes.txt").read_text(encoding="utf-8"), "mine")
+
+    def test_migrate_prints_no_line_about_a_missing_legacy_folder(self):
+        # Catches: "kept .omi-skills/" printed when the folder never existed.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]}, {"go.mod": ""}, legacy=True)
+        code, text = run(["migrate", "--root", str(root)])
+        self.assertEqual(code, 0)
+        self.assertNotIn(".omi-skills/", text)
+
+    def test_migrate_twice_touches_nothing(self):
+        # Catches: a second run failing half-way or rewriting the migrated file.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]}, {"go.mod": ""}, legacy=True)
+        self.assertEqual(run(["migrate", "--root", str(root)])[0], 0)
+        before = (root / ".omi/omi-setting.json").read_bytes()
+        self.assertEqual(run(["migrate", "--root", str(root)])[0], 1)
+        self.assertEqual((root / ".omi/omi-setting.json").read_bytes(), before)
+
+    def test_migrate_refuses_when_skills_already_there(self):
+        # Catches: migrate overwriting a skills section someone already wrote; nothing may move then.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]},
+                            {"go.mod": "", ".omi-skills/state.json": "{}"})
+        (root / ".omi-skills.json").write_text('{"apps": [{"path": ".", "stack": "go"}]}', encoding="utf-8")
+        self.assertEqual(run(["migrate", "--root", str(root)])[0], 1)
+        self.assertTrue((root / ".omi-skills.json").is_file())
+        self.assertTrue((root / ".omi-skills/state.json").is_file())
+
+    def test_scaffold_help_omits_plugin(self):
+        # Catches: --stack help advertising `plugin`, which has no scaffold.
+        buf = io.StringIO()
+        with redirect_stdout(buf), self.assertRaises(SystemExit):
+            setup_cli.main(["--help"])
+        text = " ".join(buf.getvalue().split())
+        stack_help = text.rsplit("--stack STACK", 1)[1].split("--name", 1)[0]
+        self.assertIn("go", stack_help)
+        self.assertNotIn("plugin", stack_help)
+
+    def test_scaffold_cli(self):
+        code, out = run(["scaffold", "--root", str(self.tmp), "--app", "api", "--stack", "go"])
+        self.assertEqual(code, 0)
+        self.assertIn("created api/cmd/api/main.go", out)
+        self.assertIn("omi-setup: 2 created, 0 already there", out)
+
+    def test_scaffold_refuses_plugin(self):
+        code, err = run(["scaffold", "--root", str(self.tmp), "--app", "fw", "--stack", "plugin"])
+        self.assertEqual(code, 1)
+        self.assertIn("has no scaffold", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

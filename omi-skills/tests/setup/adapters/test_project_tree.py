@@ -1,0 +1,40 @@
+"""ProjectTree adapter: walks a project without entering dependency or hidden folders."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import SCRIPTS
+
+sys.path.insert(0, str(SCRIPTS))
+from omi_skills.setup.adapters.project_tree import ProjectTree  # noqa: E402
+
+
+class ProjectTreeAdapter(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.tree = ProjectTree()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_walk_dirs_prunes_ignored_and_hidden_folders(self):
+        # Catches: node_modules or .git folders proposed as apps by detect.
+        for rel in ("app/node_modules/x.go", "app/.git/config", "app/src/a.go"):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("", encoding="utf-8")
+        rels = [rel for rel, _, files in self.tree.walk_dirs(self.root)]
+        self.assertEqual(rels, [".", "app", "app/src"])
+
+    def test_migrations_keeps_the_deepest_versions_folder(self):
+        # Catches: both migrations and migrations/versions proposed as two separate folders.
+        path = self.root / "svc" / "migrations" / "versions" / "001.sql"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+        self.assertEqual(self.tree.migrations(self.root / "svc", "python"), ("migrations/versions", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

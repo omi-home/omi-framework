@@ -1,0 +1,260 @@
+"""check_plan: a plan may only create files inside the architecture layout.
+
+Reads the plan's `Create:` lines exactly as omi-board's plan import does
+(only inside a task's `**Files:**` block; patterns copied — omi-skills cannot
+import omi-board) and returns (task, path, problem, fix) for each created
+source path that would be `flat` and each created test path whose expected
+source is neither on disk nor created by the same plan. Plan paths are
+repo-relative: `repo` prefixes them before apps are matched. The
+`skills.architecture` flag gates nothing here; cli.py gates.
+"""
+import re
+
+from omi_skills.shared.domain.config import App
+from omi_skills.shared.ports import FileSource
+from ..domain import mirror
+
+from ..domain.layout import flat_fix, is_flat, is_test_file, mirror_fix, packages, test_stem
+from ..domain.place import packages_of, place_of, script_dirs_of
+
+_TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
+_HEADING = re.compile(r"^#{1,3} ")
+_FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):\s*(.*)$")
+_LINE_SUFFIX = re.compile(r":[0-9][0-9,\-–]*$")
+
+
+def _unfenced(lines):
+    """Yield (line, inside_fence) so examples in ``` blocks are never read as plan metadata."""
+    fenced = False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            yield line, True
+        else:
+            yield line, fenced
+
+
+def _paths(rest: str) -> list[str]:
+    """Backticked paths of a Files bullet up to its first sentence end, skipping text inside (...)
+    and spans with spaces, and dropping a `:12,40` line suffix (copied from omi-board)."""
+    out, depth, i = [], 0, 0
+    while i < len(rest):
+        ch = rest[i]
+        if ch == "`":
+            end = rest.find("`", i + 1)
+            if end < 0:
+                break
+            span = rest[i + 1:end].strip()
+            if depth == 0 and span and " " not in span:
+                out.append(_LINE_SUFFIX.sub("", span))
+            i = end + 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+        elif ch == "." and depth == 0 and rest[i + 1:i + 2] in ("", " ", "\t"):
+            break   # the path list ended; what follows is prose, whose `code` is not a file
+        i += 1
+    return out
+
+
+def _parse_creates(plan_text: str) -> list[tuple[int, str]]:
+    """(task number, created path) for every `- Create:` in a task's **Files:** block."""
+    found: list[tuple[int, str]] = []
+    task = 0
+    in_task = False
+    in_files = False
+    for line, fenced in _unfenced(plan_text.lstrip("\ufeff").splitlines()):
+        if fenced:
+            in_files = False
+            continue
+        if _HEADING.match(line):
+            in_files = False
+            if m := _TASK.match(line):
+                task, in_task = int(m.group(1)), True
+            else:
+                in_task = False
+            continue
+        if not in_task:
+            continue
+        stripped = line.strip()
+        if stripped.startswith("**Files:**"):
+            in_files = True
+            continue
+        if not in_files:
+            continue
+        bullet = _FILES_BULLET.match(stripped)
+        if bullet and bullet.group(1) == "Create":
+            for path in _paths(bullet.group(2)):
+                found.append((task, path))
+            continue
+        if line[:1].isspace() and not bullet:
+            continue   # an indented continuation of a bullet
+        in_files = False
+    return found
+
+
+def _synth_apps(cfg, created_paths: list[str], repo: str | None) -> list:
+    """Synthetic apps for repo trees the plan touches but no configured app declares."""
+    out = []
+    for proj in created_paths:
+        synth = _app_for(cfg, proj, repo)
+        if synth is not None and synth not in cfg.apps and synth not in out:
+            out.append(synth)
+    return out
+
+
+def _walks_for(cfg, created_paths: list[str], files: FileSource, repo: str | None = None, apps=None):
+    """(pkg_map, walk of each app): one file walk per app, hoisted out of the finding loop.
+
+    pkg_map maps a package name to its project-relative folder (from walked files,
+    cfg.ignore honoured, plus packages the plan itself creates). Walks are keyed by
+    (app.path, app.stack); `apps` (configured + synthetic) is built once by the caller.
+    Walks are app-relative paths from the injected FileSource.
+    """
+    pkg_map: dict[str, str] = {}
+    walks = {}
+    if apps is None:
+        apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
+    for app in apps:
+        if app.stack not in ("plugin", "python"):
+            continue
+        rels = files.files(cfg, app, (".py", ".js", ".mjs"))
+        walks[(app.path, app.stack)] = rels
+        found = packages(app.stack, rels)
+        if app.stack == "plugin":
+            found = {name: app.project_path(folder) for name, folder in found.items()}
+        pkg_map.update(found)
+    for proj in created_paths:
+        parts = [p for p in proj.split("/") if p]
+        if "scripts" in parts:
+            i = parts.index("scripts")
+            if i + 1 < len(parts) and not parts[i + 1].endswith(".py"):
+                pkg_map.setdefault(parts[i + 1], "/".join(parts[: i + 2]))
+    return pkg_map, walks
+
+
+def _app_for(cfg, proj_path: str, repo: str | None = None):
+    """The app whose tree holds proj_path (longest matching path prefix), or None.
+    Fallback (Ruling): a synthetic repo-rooted app of the stack the path shape
+    implies (scripts/<pkg>/ = plugin, src/ = python), so a plan creating files
+    in a tree no configured app declares is still checked; its files are walked
+    through the injected FileSource (IGNORED_DIRS + cfg.ignore pruning), never an
+    unpruned scan."""
+    best = None
+    for app in cfg.apps:
+        if app.stack not in ("plugin", "python"):
+            continue
+        if app.path == "." or proj_path == app.path or proj_path.startswith(app.path + "/"):
+            if best is None or len(app.path) > len(best.path):
+                best = app
+    if best is None and repo:
+        rel = proj_path[len(repo) + 1:] if proj_path.startswith(repo + "/") else proj_path
+        parts = rel.split("/")
+        if "scripts" in parts and parts.index("scripts") + 1 < len(parts):
+            verbatim = App(repo.rstrip("/"), "plugin")
+        elif "tests" in parts or "src" in parts[:1]:
+            verbatim = App(repo.rstrip("/"), "plugin" if "tests" in parts else "python")
+        else:
+            verbatim = None
+        if verbatim is not None:
+            return verbatim
+    return best
+
+
+def _app_rel(app, proj_path: str) -> str:
+    if app.path == ".":
+        return proj_path
+    return proj_path[len(app.path) + 1:]
+
+
+def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
+               tasks: set[int] | None = None) -> list[tuple[int, str, str, str]]:
+    """(task number, path, problem, fix) per `Create:` path outside the layout.
+
+    `repo` is the plan's repo folder (workspace-relative); created paths are
+    repo-relative and are joined with it before apps are matched. `tasks`
+    limits the check to those task numbers (a multi-repo plan is checked once
+    per repo, with that repo's tasks). Findings report the path as written.
+    """
+    creates = _parse_creates(plan_text)
+    prefix = f"{repo.rstrip('/')}/" if repo else ""
+    joined = [(task, path, prefix + path) for task, path in creates]
+    created_proj = {proj for _, _, proj in joined}
+    created_paths = [proj for _, _, proj in joined]
+    # Configured + synthetic apps built once; one file walk per app, hoisted out of the loop.
+    apps = list(cfg.apps) + _synth_apps(cfg, created_paths, repo)
+    pkg_map, walks = _walks_for(cfg, created_paths, files, repo, apps)
+    # Per-app package and script dirs by project path (`<plugin>/scripts/<dir>`), keyed
+    # by (path, stack): a package folder holds __init__.py; a script folder (jobs/) does
+    # not. A folder the plan creates under scripts/ counts as a package for its own
+    # files (fix-1 #3) — recognised in the loop below, not via the global `packages`
+    # map, which also carries disk folders.
+    pkg_dirs: dict[tuple[str, str], set[str]] = {}
+    package_names: dict[tuple[str, str], set[str]] = {}
+    script_dirs: dict[tuple[str, str], set[str]] = {}
+    for a in apps:
+        if a.stack != "plugin":
+            continue
+        rels = walks.get((a.path, a.stack), [])
+        proj_rels = [a.project_path(r) for r in rels]
+        pkg_names = packages_of(rels) | packages_of(proj_rels) | packages_of(created_paths)
+        package_names[(a.path, a.stack)] = pkg_names
+        all_dirs = script_dirs_of(proj_rels) | script_dirs_of(created_paths)
+        pkg_dirs[(a.path, a.stack)] = {d for d in all_dirs if d.rsplit("/", 1)[-1] in pkg_names}
+        # Script dirs are the folders under scripts/ the walk saw on disk that are not
+        # packages. A created folder not on disk is not a script dir (fix-1 #3);
+        # one the plan also creates __init__.py for is a package (in pkg_dirs).
+        script_dirs[(a.path, a.stack)] = script_dirs_of(proj_rels) - pkg_dirs[(a.path, a.stack)]
+    out: list[tuple[int, str, str, str]] = []
+    for task, path, proj in joined:
+        if tasks is not None and task not in tasks:
+            continue   # another repo's task: that repo's invocation checks it
+        app = _app_for(cfg, proj, repo)
+        if app is None:
+            continue
+        rel = _app_rel(app, proj)
+        known = set(package_names.get((app.path, app.stack), set()))
+        sp = rel.split("/")
+        if "scripts" in sp:
+            si = sp.index("scripts")
+            if si + 1 < len(sp):
+                folder = sp[si + 1]
+                pp = proj.split("/")
+                prefix = "/".join(pp[:pp.index("scripts") + 2])
+                direct = len(sp) == si + 3   # scripts/<folder>/<file>: a script run by path
+                if prefix not in script_dirs.get((app.path, app.stack), set()) or not direct:
+                    known.add(folder)   # plan-created folder: a package for its own files
+        place = place_of(rel, app.stack, known)
+        if place is not None:
+            if is_flat(app.stack, rel, place):
+                out.append((task, path,
+                            f"{place.feature or 'package'} file outside a layer folder: flat",
+                            flat_fix(rel, place)))
+            continue
+        probe = proj if app.stack == "plugin" else rel
+        expecteds = mirror.expected_sources(probe, app.stack, pkg_map)
+        if not expecteds:
+            continue
+        if any(e in created_proj for e in expecteds):
+            continue
+        if app.stack == "plugin":
+            if any(files.exists(cfg.root / e) for e in expecteds):
+                continue
+            expected_proj = ", ".join(expecteds)
+        else:
+            if any(files.exists(cfg.root / app.project_path(e)) for e in expecteds):
+                continue
+            expected_proj = ", ".join(app.project_path(e) for e in expecteds)
+        stem = test_stem(rel)
+        existing = walks.get((app.path, app.stack), [])
+        existing_proj = [app.project_path(r) for r in existing]
+        candidates = [c for c in (created_proj | set(existing_proj))
+                      if not is_test_file(c)
+                      and (c.rsplit("/", 1)[-1][:-3] if c.endswith(".py")
+                           else c.rsplit("/", 1)[-1].rsplit(".", 1)[0]) == stem]
+        out.append((task, path,
+                    f"test does not mirror an existing module (expected {expected_proj}): mirror",
+                    mirror_fix(stem, candidates, app, pkg_map, proj)))
+    return out

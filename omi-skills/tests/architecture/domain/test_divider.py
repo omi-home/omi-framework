@@ -3,7 +3,7 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_check.architecture.domain import divider
+from omi_skills.architecture.domain import divider
 
 
 class DividerLines(unittest.TestCase):

@@ -1,3 +1,17 @@
+## 0.12.1 (2026-12-21)
+
+### Fixes
+
+- migrate reports removed, kept or absent; settings file adapter split
+- load setup from the located plugin first
+
+### Other
+
+- setup feature
+- drop stale omi_check names after module move
+- architecture feature and check entry; drop omi_check
+- shared package and layout feature
+
 ## 0.12.0 (2026-12-21)
 
 ### Features

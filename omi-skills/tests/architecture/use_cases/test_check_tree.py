@@ -4,13 +4,13 @@ import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401
-from fake_file_source import FakeFileSource, FakeImportReader, fake_readers
+from fake_file_source import FakeFileSource, fake_readers
 from helpers import make_project
 
-from omi_check.architecture.adapters.js_imports import JsImports
-from omi_check.architecture.adapters.python_imports import PythonImports
-from omi_check.architecture.use_cases.check_tree import check_tree
-from omi_check.config import load_config
+from omi_skills.architecture.adapters.js_imports import JsImports
+from omi_skills.architecture.adapters.python_imports import PythonImports
+from omi_skills.architecture.use_cases.check_tree import check_tree
+from omi_skills.shared.adapters.settings_file import load_config
 
 APP = "plug"
 PKG = "scripts/pkg"
@@ -87,6 +87,51 @@ class CheckTree(unittest.TestCase):
         # was mirrored to scripts/harness/hub.py, and told to rename to itself.
         _, vs = violations(TWO_PACKAGES, True)
         self.assertEqual([v for v in vs if v.rule == "mirror"], [])
+
+    def test_adapter_importing_another_packages_use_case_is_external(self):
+        # Catches (OMI-428): two packages under one app, one's adapter calling the other's
+        # use case, flagged as a cross-feature import.
+        files = {**CLEAN,
+                 "scripts/other/__init__.py": "",
+                 "scripts/other/setup/__init__.py": "",
+                 "scripts/other/setup/use_cases/__init__.py": "",
+                 "scripts/other/setup/use_cases/detect.py": "def detect(): ...\n",
+                 f"{PKG}/pipeline/adapters/git.py": "from other.setup.use_cases.detect import detect\n",
+                 "tests/setup/use_cases/test_detect.py": ""}
+        _, vs = violations(files, True)
+        self.assertEqual([v for v in vs if v.rule == "layers"], [])
+
+    def test_wrapper_with_helper_def_is_flat(self):
+        # Catches: code left in a top-level script instead of an entry/ module.
+        _, vs = violations({"scripts/tool.py": "import sys\n\n\ndef helper():\n    pass\n"}, True)
+        self.assertEqual([(v.rule, v.path, v.line, v.problem, v.fix) for v in vs], [
+            ("flat", "plug/scripts/tool.py", 4, "script in scripts/ holds code: helper",
+             "move it into an entry/ module and call that module's main")])
+
+    def test_python_app_script_with_helper_is_not_flat(self):
+        # Catches: the wrapper rule applying to a python app's scripts/ (plugin apps only).
+        tmp = tempfile.mkdtemp()
+        text = "def main():\n    helper()\n\n\ndef helper():\n    pass\n"
+        root = make_project(tmp, {"apps": [{"path": APP, "stack": "python"}], "architecture": True},
+                            {f"{APP}/scripts/seed.py": text})
+        cfg = load_config(root)
+        vs = check_tree(cfg, FakeFileSource({f"{APP}/scripts/seed.py": text}, root),
+                        PythonImports(), JsImports())
+        self.assertEqual([v for v in vs if v.rule == "flat"], [])
+
+    def test_thin_wrapper_passes(self):
+        # Catches: the rule flagging the sanctioned wrapper shape.
+        wrapper = ('#!/usr/bin/env python3\n"""Doc."""\nimport sys\nfrom pathlib import Path\n\n'
+                   'sys.path.insert(0, str(Path(__file__).resolve().parent))\n'
+                   'from omi_skills.entry.tool_cli import main  # noqa: E402\n\n'
+                   'if __name__ == "__main__":\n    sys.exit(main())\n')
+        _, vs = violations({"scripts/tool.py": wrapper}, True)
+        self.assertEqual([v for v in vs if v.rule == "flat"], [])
+
+    def test_rule_off_without_architecture(self):
+        # Catches: the wrapper rule running when cfg.architecture is off.
+        _, vs = violations({"scripts/tool.py": "def helper():\n    pass\n"}, None)
+        self.assertEqual(vs, [])
 
     def test_script_folder_without_init_is_not_flat(self):
         # Catches (OMI-319): scripts/jobs/gate_job.py (scripts run by path, no __init__.py)
@@ -168,6 +213,25 @@ class CheckTree(unittest.TestCase):
         self.assertEqual(ports[0].problem, "Gate.check is called by no use case of pipeline")
         self.assertEqual(ports[0].fix, "remove it from the Protocol; keep it on the adapter")
 
+    def test_ports_rule_does_not_reread_use_case_files(self):
+        # Catches (F-114): the ports rule re-reading use-case files the layers loop read.
+        tmp = tempfile.mkdtemp()
+        root = make_project(tmp, {"apps": [{"path": APP, "stack": "plugin"}]}, {f"{APP}/.keep": ""})
+        cfg = load_config(root)
+        uc = f"{APP}/{PKG}/pipeline/use_cases/gate.py"
+        texts = {
+            f"{APP}/{PKG}/__init__.py": "",
+            f"{APP}/{PKG}/pipeline/__init__.py": "",
+            f"{APP}/{PKG}/pipeline/ports.py": ("from typing import Protocol\n"
+                                              "class Gate(Protocol):\n"
+                                              "    def check(self, x): ...\n"),
+            f"{APP}/{PKG}/pipeline/use_cases/__init__.py": "",
+            uc: "def f():\n    return g.check(1)\n",
+        }
+        files = FakeFileSource(texts, root)
+        self.assertEqual(check_tree(cfg, files, PythonImports(), JsImports()), [])
+        self.assertEqual(files.reads.count(root / uc), 1)
+
     def test_unused_transaction_only_is_no_ports_violation(self):
         # Catches: `transaction` (exempt) flagged unused though use cases go through it.
         files = {**CLEAN,
@@ -235,7 +299,7 @@ class CheckTree(unittest.TestCase):
 
     def test_run_check_gates_on_architecture_flag(self):
         # Catches: cli.run_check adding architecture violations while the flag is off.
-        from omi_check import cli
+        from omi_skills.entry import check_cli as cli
         from pathlib import Path
         bad = {**CLEAN,
                f"{PKG}/pipeline.py": "",
@@ -394,8 +458,8 @@ class CheckTree(unittest.TestCase):
         # cli.py/config.py/... are flat and omi_setup.py has dividers), so only
         # the mirror findings and the fix texts are asserted here; full-tree
         # cleanliness is Task 8's test_checker_passes_its_own_rules scope.
-        from omi_check.architecture.adapters.file_source import FileSource
-        from omi_check.config import App, Config
+        from omi_skills.shared.adapters.file_source import FileSource
+        from omi_skills.shared.domain.config import App, Config
         root = Path(__file__).resolve().parents[4]
         for app_path in ("omi-skills", "omi-squad"):
             with self.subTest(app=app_path):
@@ -403,13 +467,8 @@ class CheckTree(unittest.TestCase):
                 vs = check_tree(cfg, FileSource(), PythonImports(), JsImports())
                 mine = [v for v in vs if app_path in v.path]
                 mirrors = [v for v in mine if v.rule == "mirror"
-                           and not v.path.startswith(f"{app_path}/tests/test_omi_check")
-                           and not v.path.startswith(f"{app_path}/tests/test_scaffold")
                            and not v.path.startswith(f"{app_path}/tests/test_ui_design")]
-                # shortcut: test_omi_check_*.py / test_scaffold.py / test_ui_design.py in
-                # omi-skills genuinely mirror no module (they test the omi-check CLI,
-                # scaffolding and skill scripts end to end); see report. They were
-                # already mirror findings before this task and are not rule bugs.
+                # shortcut: test_ui_design.py in omi-skills genuinely mirrors no module (it tests skill scripts end to end); see report. It was already a mirror finding before this task and is not a rule bug.
                 self.assertEqual(mirrors, [])
                 for v in mine:
                     self.assertNotIn("None", v.fix)
@@ -419,13 +478,13 @@ class CheckTree(unittest.TestCase):
     def test_checker_passes_its_own_rules(self):
         # Catches (F-79, Task 8 Step 1): the architecture checker failing its own rules
         # (adapters import, file I/O in use_cases, dividers) with architecture on. The
-        # config's app covers omi-skills/scripts/omi_check/architecture and its tests.
-        from omi_check.architecture.adapters.file_source import FileSource
-        from omi_check.config import App, Config
+        # config's app covers omi-skills/scripts/omi_skills/architecture and its tests.
+        from omi_skills.shared.adapters.file_source import FileSource
+        from omi_skills.shared.domain.config import App, Config
         root = Path(__file__).resolve().parents[3]
         cfg = Config(root=root, apps=[App(".", "plugin")], architecture=True)
         vs = check_tree(cfg, FileSource(), PythonImports(), JsImports())
-        mine = [v for v in vs if "omi_check/architecture" in v.path
+        mine = [v for v in vs if "omi_skills/architecture" in v.path
                 or "tests/architecture" in v.path]
         self.assertEqual(mine, [])
 

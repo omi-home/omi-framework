@@ -1,4 +1,4 @@
-"""Shared by the hook scripts: read the hook payload, find the project, import omi_check."""
+"""Shared by the hook scripts: read the hook payload, find the project, import omi_skills."""
 import json
 import os
 import sys

@@ -3,8 +3,8 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_check.architecture.domain import dependency
-from omi_check.architecture.domain.place import Place
+from omi_skills.architecture.domain import dependency
+from omi_skills.architecture.domain.place import Place
 
 DOMAIN = Place("omi_squad", "pipeline", "domain")
 USE_CASES = Place("omi_squad", "pipeline", "use_cases")
@@ -127,6 +127,41 @@ class CrossFeatureRule(unittest.TestCase):
         self.assertEqual(problem(USE_CASES, "omi_squad.shared.adapters.docker", SHARED_ADAPTERS),
                          "use_cases imports adapters")
         self.assertIsNone(problem(DOMAIN, "omi_squad.shared.domain.rules", SHARED_DOMAIN))
+
+
+class OtherPackageRule(unittest.TestCase):
+    OTHER_USE_CASES = Place("omi_skills", "setup", "use_cases")
+
+    def test_adapter_may_import_another_packages_use_case(self):
+        # Catches (OMI-428): another package's import judged by the cross-feature rule when
+        # the app covers both packages, but passing when it does not.
+        src = Place("omi_squad", "workspace", "adapters")
+        self.assertIsNone(problem(src, "omi_skills.setup.use_cases.detect", self.OTHER_USE_CASES))
+
+    def test_use_case_may_not_import_another_package(self):
+        # Catches: a use case coupled to another package instead of going through a port.
+        src = Place("omi_squad", "workspace", "use_cases")
+        self.assertEqual(problem(src, "omi_skills.setup.use_cases.detect", self.OTHER_USE_CASES),
+                         "use_cases imports omi_skills (another package; go through a port)")
+
+    def test_use_case_may_import_another_packages_domain(self):
+        # Catches: another package's domain banned though another feature's domain is allowed.
+        src = Place("omi_squad", "workspace", "use_cases")
+        dst = Place("omi_skills", "setup", "domain")
+        self.assertIsNone(problem(src, "omi_skills.setup.domain.x", dst))
+
+    def test_use_case_may_import_another_packages_ports(self):
+        # Catches: another package's ports banned though another feature's ports are allowed.
+        src = Place("omi_squad", "workspace", "use_cases")
+        dst = Place("omi_skills", "setup", "ports")
+        self.assertIsNone(problem(src, "omi_skills.setup.ports", dst))
+
+    def test_same_package_cross_feature_still_flagged(self):
+        # Catches: the other-package exemption swallowing the cross-feature rule.
+        src = Place("omi_squad", "workspace", "adapters")
+        dst = Place("omi_squad", "setup", "adapters")
+        self.assertEqual(problem(src, "omi_squad.setup.adapters.x", dst),
+                         "workspace imports setup.adapters")
 
 
 class AdaptersAndEntryRule(unittest.TestCase):
