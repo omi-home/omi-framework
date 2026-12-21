@@ -2,6 +2,8 @@
 import re
 from dataclasses import dataclass
 
+from ...shared.domain.errors import SquadError
+
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
 # stops that park the item; conflict/gate_fail only come from a `merge` of an item main queued from `waiting`
 WAIT_FOR_MAIN = ("findings", "needs_decision", "blocked", "max_attempts", "infra", "conflict", "gate_fail", "stalled",
@@ -40,9 +42,14 @@ def uncollected_stop(key: str, paths: list[str]) -> Stop:
 
 def locked_stop(key: str, error: str) -> Stop:
     """A lock conflict (the board's `locked: <path> (<holder>), ...`): stop for main, naming the paths and
-    their holders; the item reruns at `gate` once the holders have merged."""
+    their holders; the item reruns at `gate` once the holders have merged. Any other board error is not a
+    lock conflict and is raised again."""
+    if "locked: " not in error:
+        raise SquadError(error)
     paths = error.split("locked: ", 1)[-1].strip()
-    holders = list(dict.fromkeys(re.findall(r"\((OMI-\d+)\)", paths)))
+    holders = list(dict.fromkeys(re.findall(r"\(([A-Z0-9]{2,10}-\d+)\)", paths)))
+    if not holders:
+        return Stop(key, "locked", paths)
     merge = "merges" if len(holders) == 1 else "merge"
     return Stop(key, "locked", f"{paths}; rerun `gate {key}` after {', '.join(holders)} {merge}")
 
