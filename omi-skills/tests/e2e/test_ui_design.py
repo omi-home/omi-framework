@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-UI_SCRIPTS = Path(__file__).resolve().parent.parent / "skills" / "ui-design" / "scripts"
+UI_SCRIPTS = Path(__file__).resolve().parent.parent.parent / "skills" / "ui-design" / "scripts"
 if str(UI_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(UI_SCRIPTS))
 

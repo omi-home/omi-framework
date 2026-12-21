@@ -21,9 +21,7 @@ class Architecture(unittest.TestCase):
 
         cfg = Config(root=PLUGIN.parent, apps=[App(path="omi-board", stack="plugin")], architecture=True)
         violations = check_tree(cfg, FileSource(), PythonImports(), JsImports())
-        # test_skill.py tests the board skill document (spec rule 4), not a module:
-        # its name follows the document, so the mirror rule has no source for it.
-        bad = [v for v in violations if v.path.startswith(MIGRATED) and v.path != "omi-board/tests/test_skill.py"]
+        bad = [v for v in violations if v.path.startswith(MIGRATED)]
         self.assertEqual(bad, [], "\n".join(v.format() for v in bad))
 
 
