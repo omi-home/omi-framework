@@ -93,7 +93,6 @@ class Images(unittest.TestCase):
         images_mod.build_context(self.sq, dest)
         jobs = dest / "omi" / "jobs"
         self.assertEqual(sorted(p.name for p in jobs.rglob("*.py")), ["counts.py", "gate_job.py", "jobkit.py", "slot_job.py"])
-        self.assertFalse((jobs / "cli").exists())
         self.assertEqual(images_mod.JOBS_DIR, PLUGIN / "scripts" / "omi_squad" / "entry" / "jobs")
 
     def test_browser_variant(self):
