@@ -338,12 +338,6 @@ class Pick(unittest.TestCase):
                          [("engineer-deep", "high", 1), ("reviewer", "high", 1), ("engineer", "medium", 1),
                           ("mine", "medium", 2)])
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-class PickLow(Pick):
     def _two_api(self):
         self.api("huy")
         self.api("other")
@@ -364,4 +358,5 @@ class PickLow(Pick):
         self.assertEqual(pick_for(self.p, "engineer", "low", NOW, low={"huy"})["profile"], "p1")
 
 
-del Pick   # keep unittest from collecting the base twice
+if __name__ == "__main__":
+    unittest.main()
