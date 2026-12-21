@@ -37,7 +37,7 @@ def commands(test_text: str) -> list[tuple[str, ...]]:
                 words = []
                 for arg in node.args[1:]:
                     if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str) \
-                            or arg.value == "--" or arg.value.startswith("--"):
+                            or arg.value.startswith("--"):
                         break
                     words.append(arg.value)
                 command = tuple(words)
@@ -70,11 +70,24 @@ def _source_for(module: str, sources: dict[str, str], package_dir: str) -> str |
     return path if path in sources else None
 
 
+_MISSING = object()
+_TREE_CACHE: dict[int, tuple[dict[str, str], dict[str, ast.Module | None]]] = {}
+_ROUTE_CACHE: dict[tuple[int, str], tuple[dict[str, str], dict[tuple[str, ...], _Function]]] = {}
+
+
 def _tree(path: str, sources: dict[str, str]) -> ast.Module | None:
-    try:
-        return ast.parse(sources[path])
-    except (KeyError, SyntaxError):
-        return None
+    key = id(sources)
+    cached = _TREE_CACHE.get(key)
+    if cached is None or cached[0] is not sources:
+        trees = {}
+        for source, text in sources.items():
+            try:
+                trees[source] = ast.parse(text)
+            except SyntaxError:
+                trees[source] = None
+        _TREE_CACHE[key] = sources, trees
+        cached = _TREE_CACHE[key]
+    return cached[1].get(path)
 
 
 def _functions(tree: ast.Module | None) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -125,10 +138,15 @@ class _Routes:
         self.visited: set[tuple[str, str, tuple]] = set()
 
     def find(self) -> dict[tuple[str, ...], _Function]:
+        cache_key = (id(self.sources), self.package_dir)
+        cached = _ROUTE_CACHE.get(cache_key)
+        if cached is not None and cached[0] is self.sources:
+            return cached[1]
         path = f"{self.package_dir}/entry/cli/main.py"
         function = _function(path, "build_parser", self.sources)
         if function:
             self._run(path, function, {"parser": _Parser(())})
+        _ROUTE_CACHE[cache_key] = self.sources, self.routes
         return self.routes
 
     def _run(self, module: str, function: ast.FunctionDef | ast.AsyncFunctionDef, values: dict,
@@ -188,8 +206,25 @@ class _Routes:
             self.routes[path.path] = handler
 
     def _call(self, module: str, node: ast.Call, values: dict):
-        args = [self._eval(module, arg, values) for arg in node.args]
         func = node.func
+        if isinstance(func, ast.Attribute):
+            base = self._eval(module, func.value, values)
+            args = [self._eval(module, arg, values) for arg in node.args]
+            if func.attr == "add_subparsers":
+                return base
+            if func.attr == "add_parser":
+                name = args[0] if args else None
+                return _Parser(base.path + (name,)) if isinstance(base, _Parser) and isinstance(name, str) else None
+            if func.attr == "set_defaults":
+                handler = next((self._eval(module, kw.value, values) for kw in node.keywords if kw.arg == "run"), None)
+                self._route(base, handler)
+                return base
+            if isinstance(base, _Module):
+                function = _function(base.path, func.attr, self.sources)
+                if function:
+                    return self._run(base.path, function, {"__args__": tuple(args)})
+            return base
+        args = [self._eval(module, arg, values) for arg in node.args]
         if isinstance(func, ast.Name):
             name = func.id
             if name in ("_leaf", "_command") and len(args) > 3:
@@ -204,32 +239,6 @@ class _Routes:
                     return self._run(value.module, function, {"__args__": tuple(args)}, value.closure)
             if name in ("_Parser", "ArgumentParser"):
                 return _Parser(())
-            return None
-        if not isinstance(func, ast.Attribute):
-            return None
-        if func.attr == "add_subparsers":
-            return self._eval(module, func.value, values)
-        if func.attr == "add_parser":
-            parent = self._eval(module, func.value, values)
-            name = args[0] if args else None
-            return _Parser(parent.path + (name,)) if isinstance(parent, _Parser) and isinstance(name, str) else None
-        if func.attr == "set_defaults":
-            path = self._eval(module, func.value, values)
-            handler = next((self._eval(module, kw.value, values) for kw in node.keywords if kw.arg == "run"), None)
-            self._route(path, handler)
-            return path
-        if func.attr == "register":
-            base = self._eval(module, func.value, values)
-            if isinstance(base, _Module):
-                function = _function(base.path, "register", self.sources)
-                if function:
-                    local = {"__args__": tuple(args)}
-                    self._run(base.path, function, local)
-            return None
-        if isinstance(func.value, ast.Name):
-            base = values.get(func.value.id)
-            if isinstance(base, _Module):
-                return None
         return None
 
 

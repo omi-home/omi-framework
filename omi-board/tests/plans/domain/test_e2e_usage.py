@@ -82,6 +82,32 @@ class Reach(unittest.TestCase):
         self.assertIn("pkg/entry/cli/main.py", found)
         self.assertIn("pkg/entry/cli/main.py", reach(("other",), sources, "pkg"))
 
+    def test_resolves_command_chain_and_generic_register_function(self):
+        sources = {
+            "pkg/entry/cli/main.py": (
+                "from . import board_commands\n"
+                "def _command(sub, common, name, run, help_text):\n"
+                "    p = sub.add_parser(name, parents=[common])\n"
+                "    p.set_defaults(run=run)\n"
+                "    return p\n"
+                "def build_parser():\n"
+                "    parser = _Parser()\n"
+                "    sub = parser.add_subparsers()\n"
+                "    common = _Parser()\n"
+                "    def command(name, run, help_text):\n"
+                "        return _command(sub, common, name, run, help_text)\n"
+                "    board_commands.register_special(sub, common, command)\n"
+            ),
+            "pkg/entry/cli/board_commands.py": (
+                "def register_special(sub, common, command):\n"
+                "    command('special', _cmd_special, 'special').add_argument('key')\n"
+                "def _cmd_special(args):\n"
+                "    pass\n"
+            ),
+        }
+        found = reach(("special", "key"), sources, "pkg")
+        self.assertIn("pkg/entry/cli/board_commands.py", found)
+
 
 if __name__ == "__main__":
     unittest.main()
