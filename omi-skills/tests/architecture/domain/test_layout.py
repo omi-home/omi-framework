@@ -108,6 +108,12 @@ class LayersFix(unittest.TestCase):
                        Place("pkg", "pipeline", "adapters"), "os", False),
             "depend on use_cases's allowed layers (domain/ports), not adapters")
 
+    def test_another_package_goes_through_a_port(self):
+        self.assertEqual(
+            layers_fix(Place("omi_squad", "pipeline", "use_cases"),
+                       Place("omi_skills", "setup", "use_cases"), "omi_skills.setup.use_cases", False),
+            "go through a port in ports.py, implemented in adapters/")
+
     def test_flat_source_moves_into_a_layer_folder_first(self):
         # Catches (OMI-325): a flat file (layer None, e.g. omi_skills/entry/check_cli.py) told to
         # "depend on None's allowed layers" instead of moving into a layer first.
