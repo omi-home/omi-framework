@@ -112,6 +112,27 @@ class GateRefusesDroppedTests(unittest.TestCase):
         _, _, _, _, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)")
         self.assertIn("hidden tests: ok", runs.read("OMI-2", "summary.md"))
 
+    def _comment_counts(self):
+        return {"ok": True, "removed": 0, "added": 0, "comments_removed": 3, "comments_added": 1,
+                "shortcuts_removed": 1, "shortcuts_added": 0,
+                "comment_files": {"a.go": {"comments_removed": 3, "comments_added": 1}}, "files": []}
+
+    def test_gate_refuses_lost_comments(self):
+        # Catches: comments and shortcut: markers lost in a move passing the gate.
+        ok, text, outside, jobs, runs = self._gate("build it", self._comment_counts())
+        self.assertFalse(ok)
+        self.assertEqual(outside, [])
+        self.assertTrue(text.startswith("The gate refused the change: it removes 3 comment or docstring lines"))
+        self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("comments: FAIL -3 +1, shortcuts -1 +0", runs.read("OMI-2", "summary.md"))
+
+    def test_gate_allows_comment_loss_with_marker(self):
+        ok, _, _, jobs, runs = self._gate("build it\n\n**Comments:** may drop (dead code removed)",
+                                          self._comment_counts())
+        self.assertTrue(ok)
+        self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("comments: ok -3 +1, shortcuts -1 +0", runs.read("OMI-2", "summary.md"))
+
     def test_assertion_loss_refuses(self):
         # Catches: an assertion dropped behind an equal definition count passing the gate.
         counts = {"ok": True, "removed": 1, "added": 1, "asserts_removed": 3, "asserts_added": 1,

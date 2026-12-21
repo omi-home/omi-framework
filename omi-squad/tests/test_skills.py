@@ -75,6 +75,12 @@ class Skill(unittest.TestCase):
         self.assertIn("board findings", row)
         self.assertIn("F-n", row)
 
+    def test_skill_documents_comment_refusal(self):
+        # Catches: main not told a comment-loss refusal goes to the engineer like a test-loss one.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("A gate refusal about lost comments, docstrings or `shortcut:` markers goes to the engineer",
+                      body)
+
     def test_skill_documents_outside_files_merged(self):
         # Catches: main not told a merged detail naming outside-Files findings needs a task per finding.
         _, body = _split(SKILL.read_text(encoding="utf-8"))

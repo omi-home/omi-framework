@@ -1,6 +1,7 @@
 """The gate: scope, no lost tests, each app's verify and omi-check, in the task's gate container."""
 from ..domain.findings import _slug
 from ..domain.collected import uncollected
+from ..domain import dropped_comments
 from ..domain.dropped_tests import allows_drop, hidden_refusal, refusal
 from ..domain.stops import Stop, uncollected_stop
 from ..domain.verify_commands import _verify_commands, browser_command, touches_web
@@ -44,6 +45,14 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
             results.append(f"tests: FAIL {detail}")
             return False, text, [], None
         results.append(f"tests: ok {detail}")
+        c_removed, c_added = counts.get("comments_removed", 0), counts.get("comments_added", 0)
+        detail = (f"-{c_removed} +{c_added}, shortcuts -{counts.get('shortcuts_removed', 0)} "
+                  f"+{counts.get('shortcuts_added', 0)}")
+        text = dropped_comments.refusal(counts)
+        if text is not None and not dropped_comments.allows_drop(item.get("body")):
+            results.append(f"comments: FAIL {detail}")
+            return False, text, [], None
+        results.append(f"comments: ok {detail}")
         hidden = counts.get("hidden_tests") or []
         if hidden:
             results.append(f"hidden tests: FAIL {len(hidden)}")

@@ -14,7 +14,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 from jobkit import JobError, git, lines, ok, run
-from test_counts import (_is_test_file, _matches_test_glob, count_tests, duplicate_tests,
+from test_counts import (_is_test_file, _matches_test_glob, count_comments, count_tests, duplicate_tests,
                          hidden_tests, _test_names)
 
 LOCKFILES = {"go.sum": "go mod tidy", "package-lock.json": "npm install --package-lock-only",
@@ -122,7 +122,11 @@ def tests(args) -> dict:
                    if name not in on_fork]
     duplicates.sort(key=lambda d: (d["path"], d["test"]))
     hidden.sort(key=lambda h: (h["path"], h["line"]))
+    comments = count_comments(diff)
     return {"ok": True, "removed": sum(f["removed"] for f in files),
+            **{k: comments[k] for k in ("comments_removed", "comments_added", "shortcuts_removed",
+                                        "shortcuts_added")},
+            "comment_files": comments["files"],
             "added": sum(f["added"] for f in files), "files": files,
             "asserts_removed": sum(f["asserts_removed"] for f in files),
             "asserts_added": sum(f["asserts_added"] for f in files),

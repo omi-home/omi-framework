@@ -193,3 +193,50 @@ def count_tests(diff_text: str) -> list[dict]:
     return [{"path": p, "removed": removed.get(p, 0), "added": added.get(p, 0),
              "asserts_removed": asserts_removed.get(p, 0),
              "asserts_added": asserts_added.get(p, 0)} for p in paths]
+
+
+_LOCKFILE_NAMES = {"go.sum", "package-lock.json", "pnpm-lock.yaml", "uv.lock", "yarn.lock", "Cargo.lock",
+                   "poetry.lock"}
+_SHORTCUT = re.compile(r"^(#|//).*\bshortcut:")
+
+
+def _is_comment(body: str) -> bool:
+    text = body.strip()
+    return (text.startswith(("//", '"""', "'''")) or (text.startswith("#") and not text.startswith("#!")))
+
+
+def count_comments(diff_text: str) -> dict:
+    """Comment, docstring and `shortcut:` marker lines removed and added by a unified diff, in total and per path
+    (`files`); a comment line starts with `#` (not `#!`), `//` or a docstring quote. Lockfiles are skipped."""
+    keys = ("comments_removed", "comments_added", "shortcuts_removed", "shortcuts_added")
+    files: dict[str, dict] = {}
+    old_path = new_path = None
+    in_hunk = False
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            in_hunk = False
+            continue
+        if line.startswith("@@"):
+            in_hunk = True
+            continue
+        if not in_hunk and line.startswith(("--- ", "+++ ")):
+            rest = line[4:].strip()
+            path = None if rest == "/dev/null" else rest[2:] if rest[:2] in ("a/", "b/") else rest
+            if line.startswith("---"):
+                old_path, new_path = path, None
+            else:
+                new_path = path
+            continue
+        if not line.startswith(("+", "-")):
+            continue
+        removed = line.startswith("-")
+        path = old_path if removed else new_path
+        body = line[1:]
+        if not path or PurePosixPath(path).name in _LOCKFILE_NAMES or not _is_comment(body):
+            continue
+        row = files.setdefault(path, dict.fromkeys(keys, 0))
+        side = "removed" if removed else "added"
+        row[f"comments_{side}"] += 1
+        if _SHORTCUT.match(body.strip()):
+            row[f"shortcuts_{side}"] += 1
+    return {**{k: sum(r[k] for r in files.values()) for k in keys}, "files": dict(sorted(files.items()))}

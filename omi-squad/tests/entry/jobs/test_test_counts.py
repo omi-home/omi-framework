@@ -343,5 +343,57 @@ class TestCounts(JobRepos):
                           "tests/e2e/web/page_smoke.browser.mjs"])
 
 
+class CountComments(JobRepos):
+    @staticmethod
+    def _diff(*parts):
+        return "".join(f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -1 +1 @@\n{body}" for p, body in parts)
+
+    def test_comment_moved_between_files_counts_both_sides(self):
+        # Catches: a comment dropped while a function moves, passing as a pure move.
+        diff = self._diff(("a.py", "-# Not Path.glob: on Windows it differs\n"),
+                          ("b.py", "+# Not Path.glob: on Windows it differs\n"))
+        got = test_counts.count_comments(diff)
+        self.assertEqual((got["comments_removed"], got["comments_added"]), (1, 1))
+        self.assertEqual(got["files"]["a.py"]["comments_removed"], 1)
+        self.assertEqual(got["files"]["b.py"]["comments_added"], 1)
+
+    def test_docstring_line_is_a_comment(self):
+        got = test_counts.count_comments(self._diff(("a.py", '-    """Docstring."""\n')))
+        self.assertEqual(got["comments_removed"], 1)
+
+    def test_js_slash_comment_counts(self):
+        got = test_counts.count_comments(self._diff(("a.js", "-  // note\n")))
+        self.assertEqual(got["comments_removed"], 1)
+
+    def test_shortcut_marker_counts_in_both(self):
+        got = test_counts.count_comments(self._diff(("a.py", "-    # shortcut: 100 rows, paginate\n")))
+        self.assertEqual((got["comments_removed"], got["shortcuts_removed"]), (1, 1))
+        self.assertEqual((got["comments_added"], got["shortcuts_added"]), (0, 0))
+
+    def test_hash_inside_string_and_shebang_do_not_count(self):
+        diff = self._diff(("a.py", '-x = "#"\n-#!/usr/bin/env python3\n+y = "// no"\n'))
+        got = test_counts.count_comments(diff)
+        self.assertEqual((got["comments_removed"], got["comments_added"]), (0, 0))
+
+    def test_test_files_count_too(self):
+        diff = self._diff(("tests/test_a.py", "-    # Catches: x\n"), ("tests/test_b.py", "+    # Catches: x\n"))
+        got = test_counts.count_comments(diff)
+        self.assertEqual((got["comments_removed"], got["comments_added"]), (1, 1))
+
+    def test_lockfiles_are_skipped(self):
+        got = test_counts.count_comments(self._diff(("uv.lock", "-# generated\n")))
+        self.assertEqual(got["comments_removed"], 0)
+
+    def test_deleted_file_counts_removed(self):
+        diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-# gone\n"
+        self.assertEqual(test_counts.count_comments(diff)["files"]["a.py"]["comments_removed"], 1)
+
+    def test_tests_command_reports_comment_counts(self):
+        self.task_commit("OMI-1", {"a.py": "# note\nx = 1\n"})
+        _, data = self.gate("tests", "--branch", "task/OMI-1")
+        self.assertEqual((data["comments_added"], data["comments_removed"]), (1, 0))
+        self.assertEqual(data["comment_files"]["a.py"]["comments_added"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
