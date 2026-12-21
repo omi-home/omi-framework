@@ -286,6 +286,11 @@ class TestCounts(JobRepos):
         text = "if __name__ != \"__main__\":\n    def test_x():\n        pass\n"
         self.assertEqual(test_counts.hidden_tests(text), [])
 
+    def test_hidden_tests_main_guard_noteq_else_is_hidden(self):
+        # Catches: the `else` of `if __name__ != "__main__":` (script-only) reported as collected.
+        text = "if __name__ != \"__main__\":\n    pass\nelse:\n    def test_x():\n        pass\n"
+        self.assertEqual(test_counts.hidden_tests(text), [("test_x", 4)])
+
     def test_hidden_tests_unparsable_is_empty(self):
         self.assertEqual(test_counts.hidden_tests("def test_a(:\n"), [])
 

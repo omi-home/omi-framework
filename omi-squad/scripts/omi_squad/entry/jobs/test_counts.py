@@ -70,10 +70,13 @@ def _test_names(text: str) -> set[str]:
     return {name for name, _ in _test_nodes(text)}
 
 
-def _main_guard(node) -> bool:
-    return (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
+def _main_guard(node):
+    """The comparison operator (`ast.Eq`, `ast.NotEq`) of an `if __name__ <op> ...:` node, else None."""
+    if (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
             and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__"
-            and isinstance(node.test.ops[0], ast.Eq))
+            and isinstance(node.test.ops[0], (ast.Eq, ast.NotEq))):
+        return type(node.test.ops[0])
+    return None
 
 
 def hidden_tests(text: str) -> list[tuple[str, int]]:
@@ -100,9 +103,13 @@ def hidden_tests(text: str) -> list[tuple[str, int]]:
                     hide([node])                  # a nested class is not collected
                 else:
                     scan(node.body, True)         # the class body runs like the module body
-            elif _main_guard(node):
-                scan(node.orelse, in_class)       # the else branch runs on import
-                hide(node.body)
+            elif (guard := _main_guard(node)) is not None:
+                if guard is ast.Eq:
+                    scan(node.orelse, in_class)   # the else branch runs on import
+                    hide(node.body)
+                else:
+                    scan(node.body, in_class)     # `!=`: the body runs on import, the else only as a script
+                    hide(node.orelse)
             elif isinstance(node, ast.Match):
                 for case in node.cases:
                     scan(case.body, in_class)
