@@ -138,6 +138,14 @@ class ProtocolMethodsTest(unittest.TestCase):
         text = "import typing\nclass R(typing.Protocol):\n    def find(self, k): ...\n"
         self.assertEqual(PythonImports().protocol_methods(text), [(3, "R", "find")])
 
+    def test_generic_protocol_base(self):
+        # Catches (F-113): `class R(Protocol[T])` skipped because its base is a Subscript.
+        text = ("from typing import Protocol, TypeVar\n"
+                "T = TypeVar('T')\n"
+                "class R(Protocol[T]):\n"
+                "    def find(self, k): ...\n")
+        self.assertEqual(PythonImports().protocol_methods(text), [(4, "R", "find")])
+
     def test_plain_class_and_dataclass_yield_nothing(self):
         # Catches: ordinary classes (not ports) treated as Protocol carriers.
         self.assertEqual(PythonImports().protocol_methods("class R:\n    def find(self): ...\n"), [])

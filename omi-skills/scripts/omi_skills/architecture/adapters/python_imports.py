@@ -48,6 +48,8 @@ class PythonImports:
     @staticmethod
     def _is_protocol(node: ast.ClassDef) -> bool:
         for base in node.bases:
+            if isinstance(base, ast.Subscript):
+                base = base.value
             if isinstance(base, ast.Name) and base.id == "Protocol":
                 return True
             if isinstance(base, ast.Attribute) and base.attr == "Protocol" \
