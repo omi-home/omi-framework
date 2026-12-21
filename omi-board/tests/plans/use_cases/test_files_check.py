@@ -158,6 +158,20 @@ class Check(unittest.TestCase):
         serial = [f for f in found if f.get("serial")]
         self.assertEqual([(f["step"], f["folder"]) for f in folder], [("2", "omi-squad/tests")])
         self.assertEqual([f["step"] for f in serial], ["4"])
+    def test_real_e2e_cli_reaching_quota_adapter_is_reported(self):
+        checkout = Path(__file__).resolve().parents[4]
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Modify: `omi-board/scripts/omi_board/quota/adapters/sqlite_quota.py`\n")
+        found = _check(plan, checkout)
+        profile = [f for f in found if f.get("test") == "omi-board/tests/e2e/profiles/test_profile_cli.py"]
+        self.assertTrue(profile)
+
+    def test_real_e2e_cli_not_reaching_document_module_is_not_reported(self):
+        checkout = Path(__file__).resolve().parents[4]
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Modify: `omi-board/scripts/omi_board/documents/domain/doc_paths.py`\n")
+        found = _check(plan, checkout)
+        self.assertFalse(any(f.get("test") == "omi-board/tests/e2e/profiles/test_profile_cli.py" for f in found))
 
 
 class ImporterAndPath(unittest.TestCase):
