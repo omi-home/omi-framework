@@ -380,6 +380,14 @@ class CountComments(JobRepos):
         got = counts.count_comments(diff)
         self.assertEqual((got["comments_removed"], got["comments_added"]), (1, 1))
 
+    def test_markdown_heading_and_non_comment_hash_lines_do_not_count(self):
+        # Catches: a removed `## Heading` or `#[derive]` refused as a lost comment.
+        diff = self._diff(("SKILL.md", "-## Steps\n"), ("a.rs", "-#[derive(Debug)]\n"),
+                          ("a.c", "-#include <x.h>\n"), ("a.py", "-# real comment\n"))
+        got = counts.count_comments(diff)
+        self.assertEqual(got["comments_removed"], 1)
+        self.assertEqual(list(got["files"]), ["a.py"])
+
     def test_lockfiles_are_skipped(self):
         got = counts.count_comments(self._diff(("uv.lock", "-# generated\n")))
         self.assertEqual(got["comments_removed"], 0)

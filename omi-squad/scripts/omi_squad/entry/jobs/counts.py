@@ -143,12 +143,9 @@ def duplicate_tests(text: str) -> list[tuple[str, str]]:
     return [(later, earlier) for later, earlier, _ in pairs]
 
 
-def count_tests(diff_text: str) -> list[dict]:
-    """Per-file test-definition and assertion counts from a unified diff; only files with a change, sorted by path."""
-    removed: dict[str, int] = {}
-    added: dict[str, int] = {}
-    asserts_removed: dict[str, int] = {}
-    asserts_added: dict[str, int] = {}
+def _diff_lines(diff_text: str):
+    """(removed, path, body) for every `+`/`-` content line of a unified diff; path is the old path for a removed
+    line, the new path for an added one, None for /dev/null."""
     old_path: str | None = None
     new_path: str | None = None
 
@@ -174,21 +171,26 @@ def count_tests(diff_text: str) -> list[dict]:
                 new_path = header(rest[2:] if rest.startswith("b/") else rest)
                 continue
         if line.startswith("+") or line.startswith("-"):
-            body = line[1:]
-            is_assert_line = any(p.search(body) for p in _ASSERT_PATTERNS)
-            is_test_def = any(p.search(body) for p in _TEST_PATTERNS)
-            if not is_test_def and not is_assert_line:
-                continue
-            if line.startswith("-") and _is_test_file(old_path):
-                if is_test_def:
-                    removed[old_path] = removed.get(old_path, 0) + 1
-                if is_assert_line:
-                    asserts_removed[old_path] = asserts_removed.get(old_path, 0) + 1
-            elif line.startswith("+") and _is_test_file(new_path):
-                if is_test_def:
-                    added[new_path] = added.get(new_path, 0) + 1
-                if is_assert_line:
-                    asserts_added[new_path] = asserts_added.get(new_path, 0) + 1
+            removed = line.startswith("-")
+            yield removed, old_path if removed else new_path, line[1:]
+
+
+def count_tests(diff_text: str) -> list[dict]:
+    """Per-file test-definition and assertion counts from a unified diff; only files with a change, sorted by path."""
+    removed: dict[str, int] = {}
+    added: dict[str, int] = {}
+    asserts_removed: dict[str, int] = {}
+    asserts_added: dict[str, int] = {}
+    for is_removed, path, body in _diff_lines(diff_text):
+        is_assert_line = any(p.search(body) for p in _ASSERT_PATTERNS)
+        is_test_def = any(p.search(body) for p in _TEST_PATTERNS)
+        if (not is_test_def and not is_assert_line) or not _is_test_file(path):
+            continue
+        defs, asserts = (removed, asserts_removed) if is_removed else (added, asserts_added)
+        if is_test_def:
+            defs[path] = defs.get(path, 0) + 1
+        if is_assert_line:
+            asserts[path] = asserts.get(path, 0) + 1
     paths = sorted(set(removed) | set(added) | set(asserts_removed) | set(asserts_added))
     return [{"path": p, "removed": removed.get(p, 0), "added": added.get(p, 0),
              "asserts_removed": asserts_removed.get(p, 0),
@@ -197,42 +199,26 @@ def count_tests(diff_text: str) -> list[dict]:
 
 _LOCKFILE_NAMES = {"go.sum", "package-lock.json", "pnpm-lock.yaml", "uv.lock", "yarn.lock", "Cargo.lock",
                    "poetry.lock"}
+_MARKDOWN = (".md", ".markdown")
 _SHORTCUT = re.compile(r"^(#|//).*\bshortcut:")
 
 
 def _is_comment(body: str) -> bool:
     text = body.strip()
-    return (text.startswith(("//", '"""', "'''")) or (text.startswith("#") and not text.startswith("#!")))
+    if text.startswith(("//", '"""', "'''")):
+        return True
+    return text.startswith("#") and (len(text) == 1 or text[1].isspace())
 
 
 def count_comments(diff_text: str) -> dict:
     """Comment, docstring and `shortcut:` marker lines removed and added by a unified diff, in total and per path
-    (`files`); a comment line starts with `#` (not `#!`), `//` or a docstring quote. Lockfiles are skipped."""
+    (`files`); a comment line starts with `#` and a space (not `#!`, `#[`, `#include`), `//` or a docstring quote.
+    Lockfiles and Markdown files are skipped."""
     keys = ("comments_removed", "comments_added", "shortcuts_removed", "shortcuts_added")
     files: dict[str, dict] = {}
-    old_path = new_path = None
-    in_hunk = False
-    for line in diff_text.splitlines():
-        if line.startswith("diff --git "):
-            in_hunk = False
-            continue
-        if line.startswith("@@"):
-            in_hunk = True
-            continue
-        if not in_hunk and line.startswith(("--- ", "+++ ")):
-            rest = line[4:].strip()
-            path = None if rest == "/dev/null" else rest[2:] if rest[:2] in ("a/", "b/") else rest
-            if line.startswith("---"):
-                old_path, new_path = path, None
-            else:
-                new_path = path
-            continue
-        if not line.startswith(("+", "-")):
-            continue
-        removed = line.startswith("-")
-        path = old_path if removed else new_path
-        body = line[1:]
-        if not path or PurePosixPath(path).name in _LOCKFILE_NAMES or not _is_comment(body):
+    for removed, path, body in _diff_lines(diff_text):
+        if not path or PurePosixPath(path).name in _LOCKFILE_NAMES or path.endswith(_MARKDOWN) \
+                or not _is_comment(body):
             continue
         row = files.setdefault(path, dict.fromkeys(keys, 0))
         side = "removed" if removed else "added"

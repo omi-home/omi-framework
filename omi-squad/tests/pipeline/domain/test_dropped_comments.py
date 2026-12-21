@@ -18,10 +18,10 @@ class DroppedComments(unittest.TestCase):
                                       "or ask main to allow it in the plan."))
 
     def test_shortcut_loss_is_named(self):
-        counts = {"comments_removed": 1, "comments_added": 1, "shortcuts_removed": 1, "shortcuts_added": 0}
+        counts = {"comments_removed": 1, "comments_added": 1, "shortcuts_removed": 3, "shortcuts_added": 2}
         text = refusal(counts)
         self.assertTrue(text.startswith("The gate refused the change:"))
-        self.assertIn("It removes 1 shortcut: marker.", text)
+        self.assertIn("It removes 3 shortcut: markers and adds 2.", text)
 
     def test_no_loss_is_none(self):
         counts = {"comments_removed": 2, "comments_added": 2, "shortcuts_removed": 1, "shortcuts_added": 1}
