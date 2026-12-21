@@ -1,4 +1,4 @@
-"""omi_debt.py: the shortcut ledger is built by a script, not by the model."""
+"""ledger: the shortcut ledger of a project."""
 import sys
 import tempfile
 import unittest
@@ -7,7 +7,10 @@ from unittest import mock
 from helpers import SCRIPTS, make_project
 
 sys.path.insert(0, str(SCRIPTS))
-import omi_debt  # noqa: E402
+from omi_skills.debt.adapters.git_hits import GitBlame, GitHits  # noqa: E402
+from omi_skills.debt.adapters.walk_hits import WalkHits  # noqa: E402
+from omi_skills.debt.domain.ledger_text import render  # noqa: E402
+from omi_skills.debt.use_cases.ledger import ledger  # noqa: E402
 
 FILES = {
     ".gitignore": "gen/\n",
@@ -32,6 +35,10 @@ EXPECTED = [
 ]
 
 
+def build(root, **kw):
+    return ledger(root, GitHits(), WalkHits(), GitBlame(), **kw)
+
+
 class Ledger(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -42,7 +49,7 @@ class Ledger(unittest.TestCase):
 
     def rows(self, **kw):
         return [(r["path"], r["line"], r["ceiling"], r["upgrade"], r["no_trigger"])
-                for r in omi_debt.ledger(self.root, **kw)]
+                for r in build(self.root, **kw)]
 
     def test_with_git(self):
         # Catches: gitignored, dependency or doc hits in the ledger; prose or strings without a comment
@@ -51,7 +58,7 @@ class Ledger(unittest.TestCase):
 
     def test_without_git(self):
         # Catches: the fallback walk disagreeing with git (minus .gitignore, which needs git).
-        with mock.patch.object(omi_debt, "_git_hits", return_value=None):
+        with mock.patch.object(GitHits, "hits", return_value=None):
             rows = self.rows()
         # Without git there is no .gitignore, and build folders are skipped by name.
         self.assertEqual([r for r in rows if not r[0].startswith("gen/")],
@@ -59,18 +66,10 @@ class Ledger(unittest.TestCase):
 
     def test_render_and_folder(self):
         # Catches: missing no-trigger tag or summary; a folder argument ignored.
-        text = omi_debt.render(omi_debt.ledger(self.root))
+        text = render(build(self.root))
         self.assertIn("  1: ceiling: no backoff. [no-trigger]", text)
         self.assertTrue(text.endswith("6 markers, 1 with no trigger."))
-        self.assertEqual(omi_debt.render(omi_debt.ledger(self.root, folder="docs")),
-                         "No shortcut debt. Clean ledger.")
-
-    def test_missing_folder_is_an_error(self):
-        # Catches: a mistyped folder reported as "Clean ledger".
-        import io
-        from contextlib import redirect_stderr
-        with redirect_stderr(io.StringIO()):
-            self.assertEqual(omi_debt.main(["--root", str(self.root), "nope"]), 2)
+        self.assertEqual(render(build(self.root, folder="docs")), "No shortcut debt. Clean ledger.")
 
 
 if __name__ == "__main__":
