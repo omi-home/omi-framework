@@ -31,11 +31,10 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
     for app in cfg.apps:
         if app.stack not in ("plugin", "python"):
             continue
-        proj_rels = [p for p in files.files(cfg, app, EXTS)]
-        # App-relative paths are derived by stripping the app's project prefix.
-        prefix = "" if app.path == "." else app.path + "/"
-        rels = [p[len(prefix):] if prefix and p.startswith(prefix) else p for p in proj_rels]
+        proj_rels = files.files(cfg, app, EXTS)
+        rels = proj_rels
         rel_set = set(rels)
+        proj_rels = [app.project_path(rel) for rel in rels]
         proj_set = set(proj_rels)
         pkg_map = packages(app.stack, rels)
         if app.stack == "plugin":

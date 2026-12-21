@@ -111,7 +111,7 @@ def _walks_for(cfg, created_paths: list[str], files: FileSource, repo: str | Non
     pkg_map maps a package name to its project-relative folder (from walked files,
     cfg.ignore honoured, plus packages the plan itself creates). Walks are keyed by
     (app.path, app.stack); `apps` (configured + synthetic) is built once by the caller.
-    Walks are project-relative paths from the injected FileSource.
+    Walks are app-relative paths from the injected FileSource.
     """
     pkg_map: dict[str, str] = {}
     walks = {}
@@ -120,9 +120,7 @@ def _walks_for(cfg, created_paths: list[str], files: FileSource, repo: str | Non
     for app in apps:
         if app.stack not in ("plugin", "python"):
             continue
-        proj = files.files(cfg, app, (".py", ".js", ".mjs"))
-        prefix = "" if app.path == "." else app.path + "/"
-        rels = [p[len(prefix):] if prefix and p.startswith(prefix) else p for p in proj]
+        rels = files.files(cfg, app, (".py", ".js", ".mjs"))
         walks[(app.path, app.stack)] = rels
         found = packages(app.stack, rels)
         if app.stack == "plugin":

@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 class FakeFileSource:
-    """FileSource over a {project-relative path: text} dict, rooted at `root`."""
+    """FileSource over a {project-relative path: text} dict, returning app-relative files."""
 
     def __init__(self, texts, root=None):
         self._texts = dict(texts)
@@ -11,14 +11,15 @@ class FakeFileSource:
         self.reads = []
 
     def files(self, cfg, app, exts):
-        """Project-relative paths under the app with one of `exts` (cfg honoured like the walk)."""
+        """App-relative paths under the app with matching extensions; cfg.ignore is not applied."""
         prefix = "" if app.path == "." else app.path + "/"
         out = []
         for rel in sorted(self._texts):
             if prefix and not rel.startswith(prefix):
                 continue
-            if rel.endswith(tuple(exts)):
-                out.append(rel)
+            app_rel = rel[len(prefix):] if prefix else rel
+            if app_rel.endswith(tuple(exts)):
+                out.append(app_rel)
         return out
 
     def read(self, path):

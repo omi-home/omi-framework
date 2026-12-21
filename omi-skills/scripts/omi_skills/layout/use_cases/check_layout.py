@@ -12,9 +12,7 @@ def check_layout(cfg, files: FileSource) -> list[Violation]:
         rules = STACKS[app.stack]
         if rules.db_project:
             continue
-        for project_rel in files.files(cfg, app, rules.exts):
-            prefix = "" if app.path == "." else app.path + "/"
-            rel = project_rel[len(prefix):] if prefix and project_rel.startswith(prefix) else project_rel
+        for rel in files.files(cfg, app, rules.exts):
             if in_migrations(rel, app.migrations):
                 continue
             out.extend(path_violations(app, rules, rel, seen_dirs))

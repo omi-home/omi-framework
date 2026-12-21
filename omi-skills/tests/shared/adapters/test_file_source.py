@@ -1,18 +1,12 @@
 """FileSource: the real adapter over `walk.iter_files` and the filesystem."""
 import tempfile
 import unittest
-from pathlib import Path
 
 from helpers import make_project
 
 from omi_skills.shared.adapters.file_source import FileSource
 from omi_skills.shared.ports import FileSource as FileSourcePort
 from omi_skills.shared.adapters.settings_file import load_config
-from omi_skills.shared.domain.config import App, Config
-
-
-def cfg_for(root, app_path="plug"):
-    return Config(root=Path(root), apps=[App(app_path, "plugin")])
 
 
 class FileSourceTests(unittest.TestCase):
@@ -31,11 +25,11 @@ class FileSourceTests(unittest.TestCase):
                 "plug/node_modules/pkg/e.py": "import os\n",
                 "plug/skip/f.py": "import os\n",
             })
-            cfg = cfg_for(root)
+            cfg = load_config(root)
             cfg.ignore = ["plug/skip/**"]
             src = FileSource()
             self.assertEqual(src.files(cfg, cfg.apps[0], (".py", ".js", ".mjs")),
-                             ["plug/a.py", "plug/b.js", "plug/c.mjs"])
+                             ["a.py", "b.js", "c.mjs"])
 
     def test_read_and_exists(self):
         # Catches: read/exists missing a file that is there, or inventing one that is not.
@@ -43,7 +37,7 @@ class FileSourceTests(unittest.TestCase):
             root = make_project(tmp, {"apps": [{"path": "plug", "stack": "plugin"}]},
                                 {"plug/a.py": "x = 1\n"})
             src = FileSource()
-            cfg = cfg_for(root)
+            cfg = load_config(root)
             self.assertEqual(src.read(root / "plug/a.py"), "x = 1\n")
             self.assertTrue(src.exists(root / "plug/a.py"))
             self.assertFalse(src.exists(root / "plug/missing.py"))

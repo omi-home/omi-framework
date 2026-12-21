@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401
-from fake_file_source import FakeFileSource, FakeImportReader, fake_readers
+from fake_file_source import FakeFileSource, fake_readers
 from helpers import make_project
 
 from omi_check.architecture.adapters.js_imports import JsImports
