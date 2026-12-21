@@ -5,6 +5,7 @@ A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts g
 waking main, until max_attempts.
 """
 import re
+from pathlib import PurePath
 
 from . import fix_round as fix_round_use
 from . import merge
@@ -15,6 +16,7 @@ from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope, locked_stop
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
 from ...shared.domain.errors import InfraError, SquadError
+from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
 
@@ -122,7 +124,10 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             p.state.save(key, state)
             p.board.move_status(key, "in_progress")
     lock_error = None
-    rerun = f"fix {key} {message_file}" if start == "fix" else f"gate {key}"
+    # message_file is the container path; main reruns on the host, where the file sits in the runs dir.
+    rerun = f"fix {key} {runs_dir(sq, key) / PurePath(message_file).name}" if start == "fix" and message_file else f"gate {key}"
+    if start == "fix" and message_file and profile:
+        rerun += f" --profile {profile}"
     if start in ("gate", "fix", "review"):
         # Lock before anything runs (the engineer in `fix` included): an auto-added path left in Files
         # from an earlier run (there is no files remove) must still refuse while another item holds it.
@@ -178,7 +183,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                     try:
                         p.board.lock(key)
                     except SquadError as exc:
-                        return done(locked_stop(key, str(exc), rerun))
+                        return done(locked_stop(key, str(exc), f"gate {key}"))
                 if rest:
                     return done(_scope_stop(p, key, rest))
                 continue

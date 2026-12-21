@@ -10,6 +10,7 @@ from omi_squad.agents.domain.report import Outcome
 from omi_squad.pipeline.use_cases.review import review
 from omi_squad.pipeline.use_cases.run_task import _log_nudge, _log_retry, _names, _scope_stop, _stop, run_task
 from omi_squad.shared.adapters.run_state import RunState
+from omi_squad.shared.domain.paths import runs_dir
 
 
 class ReportNudge(PipelineBase):
@@ -311,6 +312,7 @@ class OutsideTestOrDocAdds(PipelineBase):
         stop = run_task(self.ports(), self.sq, "OMI-2")
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "locked"))
         self.assertIn("omi-board/tests/test_x.py", stop.detail)
+        self.assertIn("rerun `gate OMI-2` after", stop.detail)   # the engineer already had the message
 
     def _held_other_item(self):
         self.board.call("add", "task", "Other", "--repo", "sandbox/api")
@@ -345,9 +347,9 @@ class OutsideTestOrDocAdds(PipelineBase):
         self._list_plugin_file()
         self._held_other_item()
         self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
-        stop = run_task(self.ports(), self.sq, "OMI-2", start="fix", message_file=".omi/squad/runs/OMI-2/fix-2.md")
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="fix", message_file="/runs/OMI-2/fix-2.md", profile="p2")
         self.assertEqual(stop.kind, "locked")
-        self.assertIn("rerun `fix OMI-2 .omi/squad/runs/OMI-2/fix-2.md` after", stop.detail)
+        self.assertIn(f"rerun `fix OMI-2 {runs_dir(self.sq, 'OMI-2')}/fix-2.md --profile p2` after", stop.detail)
 
     def test_fix_after_locked_is_not_counted(self):
         # Catches: the answer resent after a lock conflict counting as a failed fix round.
