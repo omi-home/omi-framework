@@ -93,7 +93,8 @@ def _test_names(text: str) -> set[str]:
 
 def _main_guard(node) -> bool:
     return (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
-            and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__")
+            and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__"
+            and isinstance(node.test.ops[0], ast.Eq))
 
 
 def hidden_tests(text: str) -> list[tuple[str, int]]:

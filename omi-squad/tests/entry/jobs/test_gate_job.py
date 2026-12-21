@@ -385,6 +385,11 @@ class GateJob(JobRepos):
         text = "class T:\n    class U:\n        def test_e(self):\n            pass\n"
         self.assertEqual(gate_job.hidden_tests(text), [("test_e", 3)])
 
+    def test_hidden_tests_main_guard_needs_eq(self):
+        # Catches: `if __name__ != "__main__":` (runs on import) reported as hidden.
+        text = "if __name__ != \"__main__\":\n    def test_x():\n        pass\n"
+        self.assertEqual(gate_job.hidden_tests(text), [])
+
     def test_hidden_tests_unparsable_is_empty(self):
         self.assertEqual(gate_job.hidden_tests("def test_a(:\n"), [])
 
