@@ -6,7 +6,7 @@ from .file_walk import iter_files
 
 class FileSource:
     def files(self, cfg, app, exts) -> list[str]:
-        """Project-relative paths of the app's files ending in one of `exts`."""
+        """App-relative paths of the app's files ending in one of `exts`."""
         return sorted(iter_files(cfg, app, tuple(exts)))
 
     def read(self, path: Path) -> str:
