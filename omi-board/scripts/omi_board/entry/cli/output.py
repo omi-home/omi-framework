@@ -50,7 +50,9 @@ def _account_line(a):
     state = ("enabled" if a["enabled"] else "disabled") + (f", resting until {a['resting_until']}"
                                                            if a["resting_until"] else "")
     return (f"{a['name']}  {a['kind']}  {where}  secret {a['secret_hint'] or '-'}  {state}  "
-            f"models {', '.join(a['models']) or '-'}" + (f" (fast {a['fast_model']})" if a["fast_model"] else ""))
+            f"models {', '.join(a['models']) or '-'}" + (f" (fast {a['fast_model']})" if a["fast_model"] else "")
+            + (f"  no quota source: squad-config account edit {a['name']} --quota-source {a['suggested_source']}"
+               if a.get("suggested_source") else ""))
 
 
 def _profile_line(p):

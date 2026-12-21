@@ -1,5 +1,7 @@
 """Quota sources: where an account's quota is read from (pure data; the reader of each id is in
 quota.adapters.readers.SOURCES, whose keys a test pins to these). Nothing here imports quota (OMI-385)."""
+from urllib.parse import urlsplit
+
 from .errors import BoardError
 
 # In display order. `default_url` may hold `{base_url}`; None: the source reads a fixed URL (no quota_url).
@@ -29,3 +31,12 @@ def read_url(source_id: str, base_url: str | None, quota_url: str | None) -> str
     if default is None:
         return None
     return default.replace("{base_url}", (base_url or "").rstrip("/"))
+
+
+def suggest_source(base_url: str | None) -> str | None:
+    """The first source id whose `suggest_hosts` holds the base URL's host, else None (twin of the web's suggestSource)."""
+    try:
+        host = urlsplit(base_url or "").hostname
+    except ValueError:
+        return None
+    return next((i for i, info in QUOTA_SOURCES.items() if host and host in info["suggest_hosts"]), None)

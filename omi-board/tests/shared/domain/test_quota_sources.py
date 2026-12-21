@@ -60,6 +60,15 @@ class QuotaSources(unittest.TestCase):
     def test_read_url_none_without_default(self):
         self.assertIsNone(quota_sources.read_url("claude-subscription", None, None))
 
+    def test_suggest_source_by_host(self):
+        self.assertEqual(quota_sources.suggest_source("https://gateway.huyide.pro/v1"), "huyide-key-usage")
+        self.assertEqual(quota_sources.suggest_source("https://revidapi.com/v1"), "revid-account")
+        self.assertIsNone(quota_sources.suggest_source("https://api.revidapi.com"))
+
+    def test_suggest_source_none_without_a_host(self):
+        self.assertIsNone(quota_sources.suggest_source(None))
+        self.assertIsNone(quota_sources.suggest_source("not a url"))
+
     def test_imports_nothing_from_quota(self):
         code = ("import sys, omi_board.shared.domain.quota_sources; "
                 "sys.exit(any(m.startswith('omi_board.quota') for m in sys.modules))")
