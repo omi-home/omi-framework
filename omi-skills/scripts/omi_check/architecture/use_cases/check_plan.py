@@ -194,6 +194,7 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
     # files (fix-1 #3) — recognised in the loop below, not via the global `packages`
     # map, which also carries disk folders.
     pkg_dirs: dict[tuple[str, str], set[str]] = {}
+    package_names: dict[tuple[str, str], set[str]] = {}
     script_dirs: dict[tuple[str, str], set[str]] = {}
     for a in apps:
         if a.stack != "plugin":
@@ -201,6 +202,7 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
         rels = walks.get((a.path, a.stack), [])
         proj_rels = [a.project_path(r) for r in rels]
         pkg_names = packages_of(rels) | packages_of(proj_rels) | packages_of(created_paths)
+        package_names[(a.path, a.stack)] = pkg_names
         all_dirs = script_dirs_of(proj_rels) | script_dirs_of(created_paths)
         pkg_dirs[(a.path, a.stack)] = {d for d in all_dirs if d.rsplit("/", 1)[-1] in pkg_names}
         # Script dirs are the folders under scripts/ the walk saw on disk that are not
@@ -215,8 +217,7 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
         if app is None:
             continue
         rel = _app_rel(app, proj)
-        known = set(packages_of(walks.get((app.path, app.stack), []))) \
-            | set(packages_of([app.project_path(r) for r in walks.get((app.path, app.stack), [])]))
+        known = set(package_names.get((app.path, app.stack), set()))
         sp = rel.split("/")
         if "scripts" in sp:
             si = sp.index("scripts")
