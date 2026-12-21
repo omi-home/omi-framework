@@ -422,12 +422,10 @@ class CheckTree(unittest.TestCase):
                 vs = check_tree(cfg, FileSource(), PythonImports(), JsImports())
                 mine = [v for v in vs if app_path in v.path]
                 mirrors = [v for v in mine if v.rule == "mirror"
-                           and not v.path.startswith(f"{app_path}/tests/test_check_cli")
-                           and not v.path.startswith(f"{app_path}/tests/test_scaffold")
                            and not v.path.startswith(f"{app_path}/tests/test_ui_design")]
-                # shortcut: test_check_cli.py / test_scaffold.py / test_ui_design.py in
-                # omi-skills genuinely mirror no module (they test the omi-check CLI,
-                # scaffolding and skill scripts end to end); see report. They were
+                # shortcut: test_ui_design.py in
+                # omi-skills genuinely mirrors no module (they test
+                # skill scripts end to end); see report. They were
                 # already mirror findings before this task and are not rule bugs.
                 self.assertEqual(mirrors, [])
                 for v in mine:
