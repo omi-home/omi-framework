@@ -4,13 +4,19 @@ Table rules (db-name, db-fk, db-table, db-docs) run in migrations.py on the tabl
 """
 import re
 
-from .migrations import DB
+from omi_skills.database.domain.sqlparse import (
+    IDENT,
+    parse_sql,
+    strip_sql_comments as _strip_sql_comments,
+    unquote as _unquote,
+)
+from omi_skills.database.domain.table_rules import DB
 from omi_skills.shared.domain.violation import Violation
+from omi_skills.shared.adapters.file_walk import iter_files
+from omi_skills.shared.domain.stacks import DB_FOLDERS, DB_FREE_FOLDERS, STACKS
 from omi_skills.shared.domain.stacks import DB_FOLDERS, DB_FREE_FOLDERS, STACKS
 from omi_skills.shared.adapters.file_walk import iter_files
-from .sqlparse import IDENT, _strip_sql_comments, _unquote, parse_sql
-from omi_skills.shared.domain.stacks import DB_FOLDERS, DB_FREE_FOLDERS, STACKS
-from omi_skills.shared.adapters.file_walk import iter_files
+
 
 OBJECT = re.compile(
     rf"\bCREATE\s+(?:OR\s+(?:ALTER|REPLACE)\s+)?(?:MATERIALIZED\s+)?"

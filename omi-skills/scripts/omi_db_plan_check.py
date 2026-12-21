@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from omi_check.sqlparse import IDENT, _line, _strip_sql_comments  # noqa: E402
+from omi_skills.database.domain.sqlparse import IDENT, line_of, strip_sql_comments  # noqa: E402
 
 RISKY = [
     ("DROP TABLE", re.compile(r"\bDROP\s+TABLE\b", re.I)),
@@ -24,8 +24,8 @@ RISKY = [
 
 
 def risky(sql: str) -> list[tuple[int, str]]:
-    text = _strip_sql_comments(sql)
-    found = {(_line(text, m.start()), kind) for kind, rx in RISKY for m in rx.finditer(text)}
+    text = strip_sql_comments(sql)
+    found = {(line_of(text, m.start()), kind) for kind, rx in RISKY for m in rx.finditer(text)}
     return sorted(found)
 
 

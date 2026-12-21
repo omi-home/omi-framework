@@ -12,6 +12,7 @@ MIGRATED: tuple[str, ...] = (
     "omi-skills/scripts/omi_skills/",
     "omi-skills/tests/shared/",
     "omi-skills/tests/layout/",
+    "omi-skills/tests/database/",
 )
 
 

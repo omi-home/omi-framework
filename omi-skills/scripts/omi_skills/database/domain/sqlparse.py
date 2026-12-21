@@ -1,9 +1,4 @@
-"""Regex-level extraction of tables and columns from migrations (SQL, Alembic, EF Core).
-
-Not a SQL parser: enough to read names, types, primary keys and foreign keys (spec 6.7 rule 3).
-Each parser returns (tables, (table, column, referenced table) triples given a foreign key by a
-later ALTER), so the caller can match those across every migration file.
-"""
+"""Database migration parsing rules."""
 import re
 from dataclasses import dataclass, field
 
@@ -14,7 +9,7 @@ class Column:
     line: int
     has_fk: bool
     sql_type: str = ""
-    ref: str | None = None  # referenced table, unquoted, without schema
+    ref: str | None = None
 
 
 @dataclass
@@ -26,12 +21,11 @@ class Table:
     has_pk: bool = False
 
 
-def _line(text: str, pos: int) -> int:
+def line_of(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
 
 def _close(text: str, open_idx: int) -> int:
-    """Index of the parenthesis closing the one at open_idx (skips quoted strings)."""
     depth, quote = 0, None
     for i in range(open_idx, len(text)):
         c = text[i]
@@ -50,14 +44,14 @@ def _close(text: str, open_idx: int) -> int:
 
 
 def _blank(m: re.Match) -> str:
-    return re.sub(r"[^\n]", " ", m.group(0))  # keep line numbers
+    return re.sub(r"[^\n]", " ", m.group(0))
 
 
-def _strip_sql_comments(text: str) -> str:
+def strip_sql_comments(text: str) -> str:
     return re.sub(r"--[^\n]*|/\*.*?\*/", _blank, text, flags=re.S)
 
 
-def _unquote(ident: str) -> str:
+def unquote(ident: str) -> str:
     return re.sub(r'["`\[\]]', "", ident).split(".")[-1]
 
 
@@ -78,7 +72,6 @@ SQL_TYPE = re.compile(r'\s*([\w\[\]"]+(?:\s*\([^)]*\))?)')
 
 
 def _sql_type(rest: str) -> str:
-    """The type right after a column name: `numeric(12,2)`, `NVARCHAR(MAX)`, `bigint`."""
     m = SQL_TYPE.match(rest)
     if not m or m.group(1).upper() in {"NOT", "NULL", "PRIMARY", "REFERENCES", "DEFAULT", "CONSTRAINT"}:
         return ""
@@ -87,7 +80,7 @@ def _sql_type(rest: str) -> str:
 
 def _sql_ref(text: str) -> str | None:
     m = REFERENCES.search(text)
-    return _unquote(m.group(1)) if m else None
+    return unquote(m.group(1)) if m else None
 
 
 def _split_top(body: str, offset: int) -> list[tuple[str, int]]:
@@ -110,16 +103,16 @@ def _split_top(body: str, offset: int) -> list[tuple[str, int]]:
 
 
 def _cols(raw: str) -> list[str]:
-    return [_unquote(c.strip()) for c in raw.split(",") if c.strip()]
+    return [unquote(c.strip()) for c in raw.split(",") if c.strip()]
 
 
 def parse_sql(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]:
-    text = _strip_sql_comments(text)
+    text = strip_sql_comments(text)
     tables: list[Table] = []
     for m in CREATE_SQL.finditer(text):
         open_idx = m.end() - 1
         close = _close(text, open_idx)
-        t = Table(_unquote(m.group(1)), _line(text, m.start()))
+        t = Table(unquote(m.group(1)), line_of(text, m.start()))
         fk: dict[str, str | None] = {}
         for part, pos in _split_top(text[open_idx + 1:close], open_idx + 1):
             stripped = part.strip()
@@ -130,28 +123,27 @@ def parse_sql(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]
                 t.has_pk = True
             if stripped.split()[0].upper() in CONSTRAINT_WORDS:
                 for cols, ref in FK_COLS.findall(stripped):
-                    fk.update(dict.fromkeys(_cols(cols), _unquote(ref) if ref else None))
+                    fk.update(dict.fromkeys(_cols(cols), unquote(ref) if ref else None))
                 continue
             lead = len(part) - len(part.lstrip())
             name = stripped.split()[0]
             rest = stripped[len(name):]
-            t.columns.append(Column(_unquote(name), _line(text, pos + lead), "REFERENCES" in upper,
+            t.columns.append(Column(unquote(name), line_of(text, pos + lead), "REFERENCES" in upper,
                                     _sql_type(rest), _sql_ref(rest)))
         for c in t.columns:
             if c.name in fk:
                 c.has_fk, c.ref = True, c.ref or fk[c.name]
         tables.append(t)
-    later_fk = {(_unquote(m.group(1)), c, _unquote(m.group(3)) if m.group(3) else None)
+    later_fk = {(unquote(m.group(1)), c, unquote(m.group(3)) if m.group(3) else None)
                 for m in ALTER_FK_SQL.finditer(text) for c in _cols(m.group(2))}
     for m in ADD_SQL.finditer(text):
-        col = _unquote(m.group(2))
+        col = unquote(m.group(2))
         if col.upper() in CONSTRAINT_WORDS:
             continue
-        table = _unquote(m.group(1))
-        # shortcut: only the first column of a multi-column ADD is read; parse the list if MSSQL users hit it.
+        table = unquote(m.group(1))
         rest = m.group(3)
-        col_obj = Column(col, _line(text, m.start(2)), "REFERENCES" in rest.upper(), _sql_type(rest), _sql_ref(rest))
-        tables.append(Table(table, _line(text, m.start()), [col_obj], created=False))
+        col_obj = Column(col, line_of(text, m.start(2)), "REFERENCES" in rest.upper(), _sql_type(rest), _sql_ref(rest))
+        tables.append(Table(table, line_of(text, m.start()), [col_obj], created=False))
     return tables, later_fk
 
 
@@ -172,7 +164,6 @@ def _alembic_type(span: str) -> str:
 
 
 def _alembic_ref(target: str) -> str | None:
-    """`customers.id` or `shop.customers.id` -> `customers`."""
     parts = target.split(".")
     return parts[-2] if len(parts) >= 2 else None
 
@@ -190,7 +181,7 @@ def parse_alembic(text: str) -> tuple[list[Table], set[tuple[str, str, str | Non
     for m in ALEMBIC_CREATE.finditer(text):
         open_idx = text.index("(", m.start())
         body = text[open_idx:_close(text, open_idx) + 1]
-        t = Table(m.group(1), _line(text, m.start()))
+        t = Table(m.group(1), line_of(text, m.start()))
         t.has_pk = "PrimaryKeyConstraint" in body
         fk: dict[str, str | None] = {}
         for raw_cols, raw_targets in ALEMBIC_FK_CONSTRAINT.findall(body):
@@ -203,7 +194,7 @@ def parse_alembic(text: str) -> tuple[list[Table], set[tuple[str, str, str | Non
             t.has_pk = t.has_pk or "primary_key=True" in span
             target = ALEMBIC_FK_TARGET.search(span)
             ref = _alembic_ref(target.group(1)) if target else fk.get(cm.group(1))
-            t.columns.append(Column(cm.group(1), _line(text, open_idx + cm.start()),
+            t.columns.append(Column(cm.group(1), line_of(text, open_idx + cm.start()),
                                     "ForeignKey(" in span or cm.group(1) in fk, _alembic_type(span), ref))
         tables.append(t)
     later_fk = {(m.group(1), c, m.group(2)) for m in ALEMBIC_CREATE_FK.finditer(text) for c in _quoted(m.group(3))}
@@ -211,9 +202,9 @@ def parse_alembic(text: str) -> tuple[list[Table], set[tuple[str, str, str | Non
         col_open = text.rindex("Column(", m.start(), m.start(2)) + len("Column")
         span = text[col_open:_close(text, col_open)]
         target = ALEMBIC_FK_TARGET.search(span)
-        col = Column(m.group(2), _line(text, m.start(2)), "ForeignKey(" in span, _alembic_type(span),
+        col = Column(m.group(2), line_of(text, m.start(2)), "ForeignKey(" in span, _alembic_type(span),
                      _alembic_ref(target.group(1)) if target else None)
-        tables.append(Table(m.group(1), _line(text, m.start()), [col], created=False))
+        tables.append(Table(m.group(1), line_of(text, m.start()), [col], created=False))
     return tables, later_fk
 
 
@@ -221,7 +212,8 @@ EF_CREATE = re.compile(r"CreateTable\(\s*name:\s*\"(\w+)\"")
 EF_COLUMN = re.compile(r"(\w+)\s*=\s*table\.Column<([^>]*)>")
 EF_FK = re.compile(r"table\.ForeignKey\(")
 EF_ADD = re.compile(
-    r"AddColumn<([^>]*)>\(\s*name:\s*\"(\w+)\"\s*,\s*(?:schema:\s*\"\w+\"\s*,\s*)?table:\s*\"(\w+)\"")
+    r"AddColumn<([^>]*)>\(\s*name:\s*\"(\w+)\"\s*,\s*(?:schema:\s*\"\w+\"\s*,\s*)?table:\s*\"(\w+)\""
+)
 EF_ADD_FK = re.compile(r"AddForeignKey\(")
 EF_TYPE = re.compile(r"type:\s*\"([^\"]+)\"")
 EF_PRINCIPAL = re.compile(r"principalTable:\s*\"(\w+)\"")
@@ -237,7 +229,7 @@ def parse_ef(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]:
     for m in EF_CREATE.finditer(text):
         open_idx = text.index("(", m.start())
         body = text[open_idx:_close(text, open_idx) + 1]
-        t = Table(m.group(1), _line(text, m.start()))
+        t = Table(m.group(1), line_of(text, m.start()))
         t.has_pk = "table.PrimaryKey(" in body
         fk: dict[str, str | None] = {}
         for fm in EF_FK.finditer(body):
@@ -251,7 +243,7 @@ def parse_ef(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]:
         for cm in EF_COLUMN.finditer(body):
             co = body.index("(", cm.end() - 1)
             span = body[co:_close(body, co)]
-            t.columns.append(Column(cm.group(1), _line(text, open_idx + cm.start()), cm.group(1) in fk,
+            t.columns.append(Column(cm.group(1), line_of(text, open_idx + cm.start()), cm.group(1) in fk,
                                     _ef_type(span, cm.group(2)), fk.get(cm.group(1))))
         tables.append(t)
     later_fk = set()
@@ -265,7 +257,7 @@ def parse_ef(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]:
     for m in EF_ADD.finditer(text):
         ao = text.index("(", m.end(1))
         span = text[ao:_close(text, ao)]
-        tables.append(Table(m.group(3), _line(text, m.start()),
-                            [Column(m.group(2), _line(text, m.start()), False, _ef_type(span, m.group(1)))],
+        tables.append(Table(m.group(3), line_of(text, m.start()),
+                            [Column(m.group(2), line_of(text, m.start()), False, _ef_type(span, m.group(1)))],
                             created=False))
     return tables, later_fk

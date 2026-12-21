@@ -19,7 +19,9 @@ from omi_skills.shared.domain.config import SETTINGS_PATH, ConfigError
 from omi_skills.shared.adapters.settings_file import load_config
 from .dbproject import check_dbproject
 from omi_skills.layout.use_cases.check_layout import check_layout
-from .migrations import accept_docs_state, check_migrations
+from omi_skills.database.adapters.migration_files import MigrationFiles, StateFiles
+from omi_skills.database.use_cases.accept_docs_state import accept_docs_state
+from omi_skills.database.use_cases.check_migrations import check_migrations
 from omi_skills.shared.domain.violation import Violation
 
 
@@ -36,7 +38,11 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
     cfg = load_config(Path(root))
     if cfg is None:
         return None
-    found = check_layout(cfg, FileSource()) + check_dbproject(cfg) + check_migrations(cfg, update_state)
+    migration_files = MigrationFiles()
+    state_files = StateFiles()
+    found = (check_layout(cfg, FileSource())
+             + check_dbproject(cfg)
+             + check_migrations(cfg, migration_files, state_files, update_state))
     if cfg.architecture:
         found += check_tree(cfg, FileSource(), PythonImports(), JsImports())
     found = sorted(found, key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
@@ -105,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.write_baseline:
         keys = [v.key for v in result.all if v.rule != "db-docs"]
         store.write_baseline(Path(args.root), keys)
-        accept_docs_state(load_config(Path(args.root)))
+        accept_docs_state(load_config(Path(args.root)), MigrationFiles(), StateFiles())
         print(f"omi-check: baseline written ({len(keys)}); migrations and docs accepted as in step")
         return 0
     if args.json:

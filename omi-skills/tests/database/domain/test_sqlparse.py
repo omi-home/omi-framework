@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
-from omi_check.sqlparse import parse_alembic, parse_ef, parse_sql
+from omi_skills.database.domain.sqlparse import parse_alembic, parse_ef, parse_sql
 
 SQL = '''CREATE TABLE customers (id bigserial PRIMARY KEY, full_name varchar(200) NOT NULL);
 CREATE TABLE orders (id bigserial PRIMARY KEY,

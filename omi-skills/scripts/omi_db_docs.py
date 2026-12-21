@@ -19,8 +19,9 @@ if hasattr(sys.stdout, "reconfigure"):
 
 from omi_skills.shared.domain.config import App, ConfigError  # noqa: E402
 from omi_skills.shared.adapters.settings_file import load_config  # noqa: E402
-from omi_check.migrations import PARSERS, migration_files  # noqa: E402
-from omi_check.sqlparse import Column  # noqa: E402
+from omi_skills.database.adapters.migration_files import MigrationFiles  # noqa: E402
+from omi_skills.database.domain.sqlparse import Column  # noqa: E402
+from omi_skills.database.domain.table_rules import PARSERS  # noqa: E402
 
 
 def schema(root: Path, app: App) -> dict[str, list[Column]]:
@@ -30,8 +31,9 @@ def schema(root: Path, app: App) -> dict[str, list[Column]]:
     """
     tables: dict[str, list[Column]] = {}
     later_fk = []
-    for f in migration_files(root, app):
-        parsed, fks = PARSERS[f.suffix](f.read_text(encoding="utf-8", errors="replace"))
+    files = MigrationFiles()
+    for rel in files.migration_files(root, app):
+        parsed, fks = PARSERS[Path(rel).suffix](files.read(root, rel))
         later_fk.extend(fks)
         for t in parsed:
             if t.created:
