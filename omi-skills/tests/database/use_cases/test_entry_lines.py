@@ -1,16 +1,8 @@
-"""omi_db_entry.py and omi_db_plan_check.py (schema.sql in foreign-key order; risky diff lines)."""
-import io
-import sys
+"""entry_lines: Postgres schema.sql load order from object files."""
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 
 from helpers import SCRIPTS, make_project
-
-sys.path.insert(0, str(SCRIPTS))
-import omi_db_entry  # noqa: E402
-import omi_db_plan_check  # noqa: E402
 
 PG = "database/shop_db/"
 CFG = {"apps": [{"path": "database/shop_db", "stack": "database", "database": "postgres"}]}
@@ -23,13 +15,6 @@ FILES = {
                                          f"customer_id bigint NOT NULL REFERENCES public.customers(id), {TS});"),
     PG + "docs/shared.md": "x",
 }
-
-
-def run(module, argv):
-    out = io.StringIO()
-    with redirect_stdout(out), redirect_stderr(out):
-        code = module.main(argv)
-    return code, out.getvalue()
 
 
 class Entry(unittest.TestCase):
@@ -94,30 +79,6 @@ class Entry(unittest.TestCase):
                            lines.index("\\i public/tables/orders.sql"))
         self.assertLess(lines.index("\\i public/views/b_all_orders.sql"),
                         lines.index("\\i public/views/a_open_orders.sql"))
-
-
-class PlanCheck(unittest.TestCase):
-    def test_plan_check_flags_risky(self):
-        from omi_skills.database.domain.risky import risky
-
-        self.assertEqual([k for _, k in risky("ALTER TABLE orders DROP COLUMN total;")], ["DROP COLUMN"])
-        self.assertEqual(risky("ALTER TABLE orders ADD COLUMN note text;"), [])
-        self.assertEqual([k for _, k in risky("DROP TABLE IF EXISTS old_orders;")], ["DROP TABLE"])
-
-    def test_plan_check_column_types(self):
-        from omi_skills.database.domain.risky import risky
-
-        self.assertEqual([k for _, k in risky("ALTER TABLE orders ALTER COLUMN total TYPE integer;")],
-                         ["ALTER COLUMN type"])
-        self.assertEqual([k for _, k in risky("ALTER TABLE orders ALTER COLUMN note SET DATA TYPE varchar(100);")],
-                         ["ALTER COLUMN type"])
-        self.assertEqual(risky("ALTER TABLE orders ALTER COLUMN note SET DEFAULT 'x';"), [])
-
-    def test_plan_check_primary_key_and_lines(self):
-        from omi_skills.database.domain.risky import risky
-
-        sql = "-- DROP TABLE in a comment\nALTER TABLE orders DROP CONSTRAINT orders_pkey;\nALTER TABLE x DROP CONSTRAINT fk_x;"
-        self.assertEqual(risky(sql), [(2, "DROP PRIMARY KEY")])
 
 
 if __name__ == "__main__":

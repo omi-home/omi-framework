@@ -1,4 +1,4 @@
-from omi_skills.database.domain.object_rules import ENTRY, OUTSIDE, _name_ok, object_violations
+from omi_skills.database.domain.object_rules import ENTRY, OUTSIDE, name_ok, object_violations
 from omi_skills.database.domain.table_rules import DB
 from omi_skills.database.use_cases.entry_lines import entry_lines
 from omi_skills.shared.domain.stacks import DB_FOLDERS, DB_FREE_FOLDERS, STACKS
@@ -37,7 +37,7 @@ def check_dbproject(cfg, files: FileSource) -> list[Violation]:
             if len(parts) != 3 or parts[1] not in DB_FOLDERS:
                 out.append(Violation("layout", app.project_path(rel), None, OUTSIDE, STACKS["database"].fix))
                 continue
-            if not _name_ok(parts[0], app.database) and parts[0] not in bad_schemas:
+            if not name_ok(parts[0], app.database) and parts[0] not in bad_schemas:
                 bad_schemas.add(parts[0])
                 out.append(Violation("naming", app.project_path(parts[0]), None,
                                      f"schema folder '{parts[0]}' is not {DB[app.database]['case']}",

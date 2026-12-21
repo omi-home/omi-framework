@@ -1,9 +1,16 @@
-"""Database-project object layout and PostgreSQL schema load ordering."""
+"""Database projects (spec 6.9): <schema>/<Type>/<Name>.sql, one object per file, the Postgres entry file.
+
+Table rules (db-name, db-fk, db-table, db-docs) run in omi_skills.database.domain.table_rules on the table files.
+"""
 import re
 
-from omi_skills.database.domain.sqlparse import IDENT, parse_sql, strip_sql_comments as _strip_sql_comments, unquote as _unquote
+from omi_skills.database.domain.sqlparse import (
+    IDENT,
+    parse_sql,
+    strip_sql_comments,
+    unquote,
+)
 from omi_skills.database.domain.table_rules import DB
-from omi_skills.shared.domain.stacks import DB_FOLDERS, DB_FREE_FOLDERS, STACKS
 from omi_skills.shared.domain.violation import Violation
 
 OBJECT = re.compile(
@@ -17,14 +24,14 @@ ENTRY_ORDER = ("types", "sequences", "functions", "procedures", "tables", "views
 SIGNATURE_END = re.compile(r"\bAS\b|\$\$|\bBEGIN\s+ATOMIC\b", re.I)
 
 
-def _name_ok(name: str, db: str) -> bool:
+def name_ok(name: str, db: str) -> bool:
     return bool(DB[db]["rx"].match(name))
 
 
-def _object_file(app, rel: str, text: str) -> list[Violation]:
+def object_violations(app, rel: str, text: str) -> list[Violation]:
     path = app.project_path(rel)
     stem = rel.rsplit("/", 1)[-1][: -len(".sql")]
-    names = [_unquote(m.group(1)) for m in OBJECT.finditer(_strip_sql_comments(text))]
+    names = [unquote(match.group(1)) for match in OBJECT.finditer(strip_sql_comments(text))]
     out = []
     if names and names[0] != stem:
         out.append(Violation("naming", path, None, f"file name ≠ object name {names[0]}",
@@ -32,14 +39,15 @@ def _object_file(app, rel: str, text: str) -> list[Violation]:
     if len(names) > 1:
         out.append(Violation("layout", path, None, "one object per file",
                              f"move {', '.join(names[1:])} into its own file"))
-    if not _name_ok(stem, app.database):
+    if not name_ok(stem, app.database):
         out.append(Violation("naming", path, None, f"'{stem}' is not {DB[app.database]['case']}",
                              f"rename to {DB[app.database]['fix'](stem)}.sql"))
     return out
 
 
-def object_violations(app, rel: str, text: str) -> list[Violation]:
-    return _object_file(app, rel, text)
+def object_files(files, cfg, app) -> list[str]:
+    """App-relative paths of `.sql` files in a type folder or a free folder."""
+    return sorted(files.files(cfg, app, (".sql",)))
 
 
 def _topo(rels: list[str], deps: dict[str, set[str]], name_of: dict[str, str]) -> list[str]:
@@ -61,18 +69,22 @@ def _stem(rel: str) -> str:
 
 
 def _mentions(text: str, names: set[str]) -> set[str]:
-    words = set(re.findall(r"\w+", _strip_sql_comments(text)))
+    words = set(re.findall(r"\w+", strip_sql_comments(text)))
     return names & words
 
 
 def order_entry(texts: dict[str, str]) -> list[str]:
-    """Order database-project object files for PostgreSQL's generated schema.sql.
+    """Lines for the Postgres `schema.sql`, in an order pgschema can load (checked with 1.15):
+    types, sequences; functions and procedures (a table's trigger needs its function first);
+    tables in foreign-key order; functions and procedures whose signature names a table
+    (`RETURNS SETOF orders` needs the table first); views, each after the views it reads;
+    then `security/`. Never `scripts/`.
 
     shortcut: objects are matched by name across schemas; qualify if two schemas share a name.
     """
-    by_kind: dict[str, list[str]] = {kind: [] for kind in ENTRY_ORDER}
+    by_kind: dict[str, list[str]] = {key: [] for key in ENTRY_ORDER}
     security = []
-    for rel in texts:
+    for rel in sorted(texts):
         parts = rel.split("/")
         if len(parts) == 3 and parts[1] in by_kind:
             by_kind[parts[1]].append(rel)
@@ -93,7 +105,7 @@ def order_entry(texts: dict[str, str]) -> list[str]:
 
     early, late = [], []
     for rel in sorted(by_kind["functions"] + by_kind["procedures"], key=lambda path: (path.split("/")[1], path)):
-        body = _strip_sql_comments(texts[rel])
+        body = strip_sql_comments(texts[rel])
         match = SIGNATURE_END.search(body)
         (late if _mentions(body[:match.start()] if match else body, set(table_rel)) else early).append(rel)
 
