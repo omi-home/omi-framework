@@ -22,6 +22,7 @@ class LowAccounts(unittest.TestCase):
         with transaction(self.conn):
             add_account_case(accounts_ports(self.conn), "huy", "api", "t", protocol="openai-chat", base_url="https://x.test", secret="k-huy-secret-0000")
             edit_account_case(accounts_ports(self.conn), "huy", "t", enabled=True)
+            self.conn.execute("UPDATE accounts SET quota_source='huyide-key-usage' WHERE name='huy'")
         self.id = self.conn.execute("SELECT id FROM accounts WHERE name='huy'").fetchone()[0]
         self.store(BALANCE)
 
@@ -49,11 +50,15 @@ class LowAccounts(unittest.TestCase):
         self.set(min_balance=1000)
         self.assertEqual(self.low(), set())
 
+    def test_null_source_is_never_low(self):
+        # Catches: an API account with no quota source being skipped by an old balance.
+        self.set(quota_source=None)
+        self.store({**BALANCE, "expires_at": "2026-12-01T00:00:00.000Z"})
+        self.assertEqual(self.low(), set())
     def test_expired_without_minimum(self):
         self.store({**BALANCE, "expires_at": "2026-12-01T00:00:00.000Z"})
         self.assertEqual(self.low(), {"huy"})
 
-    def test_disabled_never_listed(self):
         self.set(min_balance=60000000, enabled=0)
         self.assertEqual(self.low(), set())
 

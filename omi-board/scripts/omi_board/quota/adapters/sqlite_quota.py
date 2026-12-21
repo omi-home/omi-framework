@@ -84,7 +84,7 @@ class SqliteQuota:
     def balances(self):
         """Per enabled account (by id): {name, min_balance, balance} with its newest balance row, or None."""
         return [{"name": r["name"], "min_balance": r["min_balance"], "balance": self._newest_balance(r["id"])}
-                for r in self.conn.execute("SELECT id, name, min_balance FROM accounts WHERE enabled ORDER BY id")]
+                for r in self.conn.execute("SELECT id, name, min_balance FROM accounts WHERE enabled AND quota_source IS NOT NULL ORDER BY id")]
 
     def set_last_error(self, account, error, actor):
         row = self._account(account)
