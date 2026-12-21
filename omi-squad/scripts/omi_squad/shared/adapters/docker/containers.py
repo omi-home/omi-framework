@@ -87,6 +87,7 @@ class DockerContainers:
             docker_cli.run(["docker", "stop", *names], check=False)
 
     def remove_group(self, owner: str) -> None:
+        """The workspace's containers, plus removing an owner's whole group (its containers and volumes)."""
         volumes_mod.remove_group(self.sq, owner)
 
     def owners(self) -> set[str]:
