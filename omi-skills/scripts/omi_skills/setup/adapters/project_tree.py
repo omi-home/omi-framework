@@ -106,12 +106,6 @@ class ProjectTree:
     def walk_dirs(self, root):
         yield from _walk_dirs(root)
 
-    def walk(self, root):
-        yield from _walk(root)
-
-    def read(self, path):
-        return _read(path)
-
     def is_dir(self, path) -> bool:
         return path.is_dir()
 

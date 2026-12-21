@@ -16,7 +16,7 @@ def _template_dir(stack: str, database: str | None) -> Path:
     return TEMPLATES / stack / database
 
 
-def _copy(source: Path, target: Path, rendered: str, root: Path) -> list[Path]:
+def _copy(source: Path, target: Path, rendered: str) -> list[Path]:
     created = []
     for src in sorted(p for p in source.rglob("*") if p.is_file()):
         dest = target / src.relative_to(source).as_posix().replace("{{name}}", rendered)
@@ -36,7 +36,7 @@ class Templates:
         return path.is_dir()
 
     def copy(self, source, target, rendered: str) -> list[Path]:
-        return _copy(source, target, rendered, target)
+        return _copy(source, target, rendered)
 
     def name_of(self, path) -> str:
         return Path(path).resolve().name
