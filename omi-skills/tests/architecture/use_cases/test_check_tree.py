@@ -88,6 +88,19 @@ class CheckTree(unittest.TestCase):
         _, vs = violations(TWO_PACKAGES, True)
         self.assertEqual([v for v in vs if v.rule == "mirror"], [])
 
+    def test_adapter_importing_another_packages_use_case_is_external(self):
+        # Catches (OMI-428): two packages under one app, one's adapter calling the other's
+        # use case, flagged as a cross-feature import.
+        files = {**CLEAN,
+                 "scripts/other/__init__.py": "",
+                 "scripts/other/setup/__init__.py": "",
+                 "scripts/other/setup/use_cases/__init__.py": "",
+                 "scripts/other/setup/use_cases/detect.py": "def detect(): ...\n",
+                 f"{PKG}/pipeline/adapters/git.py": "from other.setup.use_cases.detect import detect\n",
+                 "tests/setup/use_cases/test_detect.py": ""}
+        _, vs = violations(files, True)
+        self.assertEqual([v for v in vs if v.rule == "layers"], [])
+
     def test_wrapper_with_helper_def_is_flat(self):
         # Catches: code left in a top-level script instead of an entry/ module.
         _, vs = violations({"scripts/tool.py": "import sys\n\n\ndef helper():\n    pass\n"}, True)

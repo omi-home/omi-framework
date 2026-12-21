@@ -78,6 +78,13 @@ def problem(src: Place, module: str, dst: Place | None = None) -> str | None:
     if dst is None:
         return None
 
+    # Another top-level package is external whatever the app scope: only domain/use_cases mind.
+    if dst.package != src.package:
+        if src.layer in ("domain", "use_cases"):
+            return f"{src.layer} imports {dst.package} (another package; go through a port)"
+        if src.layer == "adapters":
+            return None
+
     # Cross-feature: another feature's use_cases/adapters/api (and JS equivalents) forbidden.
     if dst.feature is not None and src.feature is not None and not _same_feature(src, dst):
         if dst.layer in ("use_cases", "adapters", "use-cases", "api"):

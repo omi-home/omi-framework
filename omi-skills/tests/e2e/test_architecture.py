@@ -25,6 +25,21 @@ class Architecture(unittest.TestCase):
         bad = [v for v in violations if v.path.startswith(MIGRATED)]
         self.assertEqual(bad, [], "\n".join(v.format() for v in bad))
 
+    def test_repo_as_one_app_follows_the_layout(self):
+        # Catches (OMI-428): the same import passing per plugin but failing when the
+        # workspace's own config covers the repo as one app.
+        from omi_skills.architecture.adapters.js_imports import JsImports
+        from omi_skills.architecture.adapters.python_imports import PythonImports
+        from omi_skills.architecture.use_cases.check_tree import check_tree
+        from omi_skills.shared.adapters.file_source import FileSource
+        from omi_skills.shared.domain.config import App, Config
+
+        repo = PLUGIN.parent
+        cfg = Config(root=repo.parent, apps=[App(path=repo.name, stack="plugin")],
+                     ignore=[f"{repo.name}/omi-skills/skills/ui-design/scripts/**"], architecture=True)
+        violations = check_tree(cfg, FileSource(), PythonImports(), JsImports())
+        self.assertEqual(violations, [], "\n".join(v.format() for v in violations))
+
 
 if __name__ == "__main__":
     unittest.main()
