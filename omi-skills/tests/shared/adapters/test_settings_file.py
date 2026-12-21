@@ -3,7 +3,8 @@ import tempfile
 import unittest
 
 from helpers import make_project
-from omi_check.config import ConfigError, load_config, state_dir
+from omi_skills.shared.domain.config import ConfigError
+from omi_skills.shared.adapters.settings_file import load_config, state_dir
 
 
 class Config(unittest.TestCase):

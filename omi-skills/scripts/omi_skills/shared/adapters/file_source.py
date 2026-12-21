@@ -1,7 +1,7 @@
-"""FileSource: an app's files via `walk.iter_files`, their texts via the filesystem."""
+"""FileSource: an app's files via `file_walk.iter_files`, their texts via the filesystem."""
 from pathlib import Path
 
-from ...walk import iter_files
+from .file_walk import iter_files
 
 
 class FileSource:

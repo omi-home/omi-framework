@@ -10,11 +10,12 @@ repo-relative: `repo` prefixes them before apps are matched. The
 """
 import re
 
-from ...config import App
+from omi_skills.shared.domain.config import App
+from omi_skills.shared.ports import FileSource
 from ..domain import mirror
+
 from ..domain.layout import flat_fix, is_flat, is_test_file, mirror_fix, packages, test_stem
 from ..domain.place import packages_of, place_of, script_dirs_of
-from ..ports import FileSource
 
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")

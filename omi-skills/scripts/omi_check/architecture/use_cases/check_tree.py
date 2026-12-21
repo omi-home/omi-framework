@@ -1,11 +1,12 @@
 """check_tree: rules layers/flat/mirror/sections/ports over each plugin/python app's tree."""
-from ...model import Violation
+from omi_skills.shared.domain.violation import Violation
+from omi_skills.shared.ports import FileSource
 from ..domain import dependency, divider, mirror, port_use
 from ..domain.layout import (
     flat_fix, is_flat, is_test_file, layers_fix, mirror_fix, packages, test_stem,
 )
 from ..domain.place import place_of, module_place, packages_of
-from ..ports import FileSource, ImportReader
+from ..ports import ImportReader
 
 EXTS = (".py", ".js", ".mjs")
 

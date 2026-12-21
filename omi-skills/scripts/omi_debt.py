@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from omi_check.walk import IGNORED_DIRS  # noqa: E402
+from omi_skills.shared.adapters.file_walk import IGNORED_DIRS  # noqa: E402
 
 COMMENT = r"(#|//|/[*]|--|<!--)"  # also valid as a git grep -E (POSIX ERE) pattern
 CLOSERS = re.compile(r"\s*(?:\*/|-->)\s*$")

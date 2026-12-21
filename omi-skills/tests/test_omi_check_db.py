@@ -151,7 +151,7 @@ class DbRules(unittest.TestCase):
 
     def test_accepted_docs_gap_does_not_hide_later_edits(self):
         # Catches: a baselined db-docs key hiding every later change to the same migration.
-        from omi_check import store
+        from omi_skills.shared.adapters import state_store as store
         root = self.project(PG, CLEAN)
         mig = root / "api/migrations/0001_init.sql"
         db(root)

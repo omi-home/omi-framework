@@ -11,7 +11,7 @@ from helpers import SCRIPTS, make_project
 sys.path.insert(0, str(SCRIPTS))
 import omi_db_entry  # noqa: E402
 import omi_db_plan_check  # noqa: E402
-from omi_check.config import load_config  # noqa: E402
+from omi_skills.shared.adapters.settings_file import load_config  # noqa: E402
 from omi_check.dbproject import entry_lines  # noqa: E402
 from omi_db_plan_check import risky  # noqa: E402
 

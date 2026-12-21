@@ -219,7 +219,7 @@ class SkillLint(unittest.TestCase):
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.
         import helpers  # noqa: F401  (puts scripts/ on sys.path)
-        from omi_check.stacks import STACKS
+        from omi_skills.shared.domain.stacks import STACKS
         doc = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
         for name in STACKS:
             with self.subTest(stack=name):

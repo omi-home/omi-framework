@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from typing import Iterable
 
-from .config import state_dir
+from .settings_file import state_dir
 
 
 def ensure_state_dir(root: Path) -> Path:

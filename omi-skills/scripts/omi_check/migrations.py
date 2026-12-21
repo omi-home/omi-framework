@@ -5,10 +5,11 @@ import re
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from . import store
-from .model import Violation
+from omi_skills.shared.adapters import state_store as store
+from omi_skills.shared.domain.violation import Violation
+from omi_skills.shared.domain.stacks import to_pascal, to_snake, words
 from .sqlparse import Table, parse_alembic, parse_ef, parse_sql
-from .stacks import to_pascal, to_snake, words
+from omi_skills.shared.domain.stacks import to_pascal, to_snake, words
 
 PARSERS = {".sql": parse_sql, ".py": parse_alembic, ".cs": parse_ef}
 SKIP_SUFFIXES = (".Designer.cs", "ModelSnapshot.cs")

@@ -5,9 +5,10 @@ from pathlib import Path
 
 from helpers import make_project
 
-from omi_check.architecture.adapters.file_source import FileSource
-from omi_check.architecture.ports import FileSource as FileSourcePort
-from omi_check.config import App, Config
+from omi_skills.shared.adapters.file_source import FileSource
+from omi_skills.shared.ports import FileSource as FileSourcePort
+from omi_skills.shared.adapters.settings_file import load_config
+from omi_skills.shared.domain.config import App, Config
 
 
 def cfg_for(root, app_path="plug"):

@@ -10,7 +10,7 @@ from helpers import PLUGIN, SCRIPTS, make_project, run_main
 
 sys.path.insert(0, str(SCRIPTS))
 import omi_setup  # noqa: E402
-from omi_check.stacks import NO_SCAFFOLD, STACKS  # noqa: E402
+from omi_skills.shared.domain.stacks import NO_SCAFFOLD, STACKS  # noqa: E402
 from omi_setup import scaffold  # noqa: E402
 
 TEMPLATES = PLUGIN / "templates"

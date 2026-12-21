@@ -49,8 +49,8 @@ class Baseline(unittest.TestCase):
 
     def test_baseline_key_ignores_line_numbers(self):
         # Catches: a baselined violation resurfacing when its line number moves.
-        from omi_check import store
-        from omi_check.model import Violation
+        from omi_skills.shared.adapters import state_store as store
+        from omi_skills.shared.domain.violation import Violation
         root = make_project(self.tmp, CFG, {"api/internal/x/y.go": ""})
         v1 = Violation("db-name", "api/migrations/1.sql", 3, "bad", "fix")
         v2 = Violation("db-name", "api/migrations/1.sql", 9, "bad", "fix")

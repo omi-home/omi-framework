@@ -165,7 +165,8 @@ class LayoutRules(unittest.TestCase):
 
     def test_config_errors(self):
         # Catches: a broken config crashing or being silently ignored.
-        from omi_check.config import ConfigError, load_config
+        from omi_skills.shared.domain.config import ConfigError
+        from omi_skills.shared.adapters.settings_file import load_config
         cases = [
             ("{not json", "json"),
             ({"apps": [{"path": "api", "stack": "rust"}]}, "stack"),
@@ -188,7 +189,7 @@ class LayoutRules(unittest.TestCase):
 
     def test_run_check_passes_file_source_scope_to_cli(self):
         # Catches (F-78): run_check wiring the real files through cli instead of a FileSource.
-        from omi_check.architecture.adapters.file_source import FileSource
+        from omi_skills.shared.adapters.file_source import FileSource
         from omi_check import cli
         root = make_project(self.tmp, {"apps": [{"path": "fw", "stack": "plugin"}],
                                       "architecture": True}, {

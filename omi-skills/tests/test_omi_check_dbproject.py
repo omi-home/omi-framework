@@ -116,7 +116,8 @@ class DbProject(unittest.TestCase):
 
     def test_database_stack_requires_postgres(self):
         # Catches: a SQL Server database project accepted while only PostgreSQL is supported.
-        from omi_check.config import ConfigError, load_config
+        from omi_skills.shared.domain.config import ConfigError
+        from omi_skills.shared.adapters.settings_file import load_config
         for app in ({"path": "db", "stack": "database"},
                     {"path": "db", "stack": "database", "database": "mssql"}):
             with self.subTest(app=app):
@@ -127,7 +128,7 @@ class DbProject(unittest.TestCase):
 
     def test_mssql_migrations_still_supported(self):
         # Catches: dropping SQL Server database projects also dropping legacy MSSQL migration checks.
-        from omi_check.config import load_config
+        from omi_skills.shared.adapters.settings_file import load_config
         cfg = {"apps": [{"path": "api", "stack": "go", "database": "mssql"}]}
         root = make_project(self.tmp, cfg, {"api/.keep": ""})
         self.assertEqual(load_config(root).apps[0].database, "mssql")

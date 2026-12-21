@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from omi_check.config import App, ConfigError, load_config  # noqa: E402
+from omi_skills.shared.domain.config import App, ConfigError  # noqa: E402
+from omi_skills.shared.adapters.settings_file import load_config  # noqa: E402
 from omi_check.migrations import PARSERS, migration_files  # noqa: E402
 from omi_check.sqlparse import Column  # noqa: E402
 

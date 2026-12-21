@@ -25,10 +25,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from omi_check.config import (LEGACY_CONFIG, LEGACY_STATE_DIR, SETTINGS_PATH, SETTINGS_VERSION,  # noqa: E402
-                              STATE_DIR, ConfigError, read_settings)
-from omi_check.stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, NO_SCAFFOLD, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
-from omi_check.walk import IGNORED_DIRS  # noqa: E402
+from omi_skills.shared.domain.config import (LEGACY_CONFIG, LEGACY_STATE_DIR, SETTINGS_PATH, SETTINGS_VERSION,  # noqa: E402
+                                              STATE_DIR, ConfigError)
+from omi_skills.shared.adapters.settings_file import read_settings  # noqa: E402
+from omi_skills.shared.domain.stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, NO_SCAFFOLD, STACKS, to_kebab, to_pascal, to_snake  # noqa: E402
+from omi_skills.shared.adapters.file_walk import IGNORED_DIRS  # noqa: E402
 
 SKIP_DIRS = IGNORED_DIRS | {".claude", ".idea", ".vscode"}
 MAX_DEPTH = 4

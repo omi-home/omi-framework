@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 
 from _common import PLUGIN, SCRIPTS, project_root, read_payload
-from omi_check.config import LEGACY_CONFIG, ConfigError, load_config
+from omi_skills.shared.domain.config import LEGACY_CONFIG, ConfigError
+from omi_skills.shared.adapters.settings_file import load_config
 
 
 def describe(cfg) -> str:

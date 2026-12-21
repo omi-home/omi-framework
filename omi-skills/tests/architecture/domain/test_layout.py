@@ -8,7 +8,7 @@ from omi_check.architecture.domain.layout import (
 )
 from omi_check.architecture.domain.layout import test_stem as stem_of
 from omi_check.architecture.domain.place import Place
-from omi_check.config import App
+from omi_skills.shared.domain.config import App
 
 
 def app(stack="plugin", path="."):

@@ -7,7 +7,7 @@ from fake_file_source import FakeFileSource
 from helpers import make_project
 
 from omi_check.architecture.use_cases.check_plan import _walks_for, check_plan
-from omi_check.config import load_config
+from omi_skills.shared.adapters.settings_file import load_config
 
 BASE = {
     "omi-squad/scripts/omi_squad/__init__.py": "",

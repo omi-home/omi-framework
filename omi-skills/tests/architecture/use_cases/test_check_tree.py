@@ -10,7 +10,7 @@ from helpers import make_project
 from omi_check.architecture.adapters.js_imports import JsImports
 from omi_check.architecture.adapters.python_imports import PythonImports
 from omi_check.architecture.use_cases.check_tree import check_tree
-from omi_check.config import load_config
+from omi_skills.shared.adapters.settings_file import load_config
 
 APP = "plug"
 PKG = "scripts/pkg"
@@ -394,8 +394,8 @@ class CheckTree(unittest.TestCase):
         # cli.py/config.py/... are flat and omi_setup.py has dividers), so only
         # the mirror findings and the fix texts are asserted here; full-tree
         # cleanliness is Task 8's test_checker_passes_its_own_rules scope.
-        from omi_check.architecture.adapters.file_source import FileSource
-        from omi_check.config import App, Config
+        from omi_skills.shared.adapters.file_source import FileSource
+        from omi_skills.shared.domain.config import App, Config
         root = Path(__file__).resolve().parents[4]
         for app_path in ("omi-skills", "omi-squad"):
             with self.subTest(app=app_path):
@@ -420,8 +420,8 @@ class CheckTree(unittest.TestCase):
         # Catches (F-79, Task 8 Step 1): the architecture checker failing its own rules
         # (adapters import, file I/O in use_cases, dividers) with architecture on. The
         # config's app covers omi-skills/scripts/omi_check/architecture and its tests.
-        from omi_check.architecture.adapters.file_source import FileSource
-        from omi_check.config import App, Config
+        from omi_skills.shared.adapters.file_source import FileSource
+        from omi_skills.shared.domain.config import App, Config
         root = Path(__file__).resolve().parents[3]
         cfg = Config(root=root, apps=[App(".", "plugin")], architecture=True)
         vs = check_tree(cfg, FileSource(), PythonImports(), JsImports())
