@@ -188,6 +188,44 @@ class Refresh(unittest.TestCase):
         self.assertIsNone(self.conn.execute("SELECT last_error FROM accounts WHERE name='rv'").fetchone()[0])
         self.assertEqual(current(quota_ports(self.conn), "rv", NOW)["balance"]["amount"], 12.5)
 
+    def _revid(self, answer):
+        self.do(add_account_case, "rv", "api", "t", protocol="anthropic-messages", base_url="https://revidapi.com/v1",
+                secret="k", quota_source="revid-account")
+        ports = quota_ports(self.conn)
+        ports.readers.reader_for = lambda source: answer
+        return ports
+
+    def test_refresh_records_an_unexpected_reader_error(self):
+        # Catches: a non-BoardError from the read escaping without last_error.
+        class Reader:
+            def read_quota(self, *a, **k):
+                raise KeyError("x")
+
+        ports = self._revid(Reader())
+        with self.assertRaises(BoardError) as caught:
+            refresh(ports, "rv", "t", NOW)
+        text = "revid-account: unexpected answer (KeyError)"
+        self.assertEqual(str(caught.exception), text)
+        self.assertEqual(self.conn.execute("SELECT last_error FROM accounts WHERE name='rv'").fetchone()[0], text)
+
+    def test_refresh_records_a_store_error(self):
+        # Catches: a store failure (INTEGER overflow) leaving no last_error, or a half-stored sample.
+        balance = {"shape": "balance", "amount": 1.0, "unit": "credits", "limit": None, "money": None,
+                   "currency": None, "plan": None, "limits": {"per_minute": 2**70, "concurrent": None},
+                   "expires_at": None}
+
+        class Reader:
+            def read_quota(self, *a, **k):
+                return "endpoint", [balance]
+
+        ports = self._revid(Reader())
+        with self.assertRaises(BoardError) as caught:
+            refresh(ports, "rv", "t", NOW)
+        text = "revid-account: unexpected answer (OverflowError)"
+        self.assertEqual(str(caught.exception), text)
+        self.assertEqual(self.conn.execute("SELECT last_error FROM accounts WHERE name='rv'").fetchone()[0], text)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM account_balance_samples").fetchone()[0], 0)
+
     def test_refresh_reads_huyide_balance(self):
         # Catches: the HuyIDE sample failing to store, or the read not posting to the fixed URL.
         import json as _json

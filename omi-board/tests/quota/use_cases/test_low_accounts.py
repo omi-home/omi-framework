@@ -62,6 +62,18 @@ class LowAccounts(unittest.TestCase):
         self.set(min_balance=60000000, enabled=0)
         self.assertEqual(self.low(), set())
 
+    def test_unjudgeable_balance_is_skipped(self):
+        # Catches: one stored expires_at that is not a stamp stopping every pick.
+        with transaction(self.conn):
+            add_account_case(accounts_ports(self.conn), "bad", "api", "t", protocol="openai-chat", base_url="https://x.test", secret="k-bad-secret-0000")
+            edit_account_case(accounts_ports(self.conn), "bad", "t", enabled=True)
+            self.conn.execute("UPDATE accounts SET quota_source='huyide-key-usage' WHERE name='bad'")
+        bad = self.conn.execute("SELECT id FROM accounts WHERE name='bad'").fetchone()[0]
+        with transaction(self.conn):
+            quota_ports(self.conn).quota.store_samples(bad, [{**BALANCE, "expires_at": "soon"}], NOW, "read")
+        self.store({**BALANCE, "expires_at": "2026-12-01T00:00:00.000Z"})
+        self.assertEqual(self.low(), {"huy"})
+
 
 if __name__ == "__main__":
     unittest.main()
