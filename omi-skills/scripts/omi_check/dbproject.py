@@ -14,8 +14,6 @@ from omi_skills.database.domain.table_rules import DB
 from omi_skills.shared.domain.violation import Violation
 from omi_skills.shared.adapters.file_walk import iter_files
 from omi_skills.shared.domain.stacks import DB_FOLDERS, DB_FREE_FOLDERS, STACKS
-from omi_skills.shared.domain.stacks import DB_FOLDERS, DB_FREE_FOLDERS, STACKS
-from omi_skills.shared.adapters.file_walk import iter_files
 
 
 OBJECT = re.compile(
