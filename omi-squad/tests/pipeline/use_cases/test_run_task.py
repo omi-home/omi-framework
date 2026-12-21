@@ -301,7 +301,8 @@ class OutsideTestOrDocAdds(PipelineBase):
 
     def test_auto_added_path_lock_conflict_is_locked(self):
         # Catches: an auto-added file held by another item crashing the pipeline or staying added unlocked;
-        # it must stop at locked naming the path and its holder.
+        # it must stop at locked naming the path and its holder, rerunning `gate` because the engineer
+        # already had the message (in-loop, after the fix resume; not the refused `fix` command).
         self._list_plugin_file()
         self.board.call("add", "task", "Other", "--repo", "sandbox/api")
         other = self.board.call("list", "--kind", "task")[-1]["key"]
@@ -309,10 +310,13 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.board.call("lock", other)
         self.fake.agent = self.fake.agent_writes(
             {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
-        stop = run_task(self.ports(), self.sq, "OMI-2")
+        (self.fake.runs("OMI-2") / "fix-2.md").parent.mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-2.md").write_text("answer\n", encoding="utf-8")
+        stop = run_task(self.ports(), self.sq, "OMI-2", start="fix", message_file="/runs/OMI-2/fix-2.md")
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "locked"))
         self.assertIn("omi-board/tests/test_x.py", stop.detail)
         self.assertIn("rerun `gate OMI-2` after", stop.detail)   # the engineer already had the message
+        self.assertNotIn("rerun `fix OMI-2", stop.detail)
 
     def _held_other_item(self):
         self.board.call("add", "task", "Other", "--repo", "sandbox/api")
