@@ -423,10 +423,7 @@ class CheckTree(unittest.TestCase):
                 mine = [v for v in vs if app_path in v.path]
                 mirrors = [v for v in mine if v.rule == "mirror"
                            and not v.path.startswith(f"{app_path}/tests/test_ui_design")]
-                # shortcut: test_ui_design.py in
-                # omi-skills genuinely mirrors no module (they test
-                # skill scripts end to end); see report. They were
-                # already mirror findings before this task and are not rule bugs.
+                # shortcut: test_ui_design.py in omi-skills genuinely mirrors no module (it tests skill scripts end to end); see report. It was already a mirror finding before this task and is not a rule bug.
                 self.assertEqual(mirrors, [])
                 for v in mine:
                     self.assertNotIn("None", v.fix)
