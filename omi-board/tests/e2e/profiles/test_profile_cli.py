@@ -81,7 +81,8 @@ class ProfileCli(unittest.TestCase):
         self.add_x()
         for name in ("huy", "other"):
             with_stdin("sk-" + name + "-0000\n", run_cli_json, self.root, "squad-config", "account", "add", name,
-                       "--kind", "api", "--protocol", "anthropic-messages", "--base-url", "https://x.test", "--secret", "-")
+                       "--kind", "api", "--protocol", "anthropic-messages", "--base-url", "https://x.test", "--secret", "-",
+                       "--quota-source", "huyide-key-usage")
             run_cli_json(self.root, "squad-config", "account", "models", name, "--add", "m")
             run_cli_json(self.root, "squad-config", "account", "edit", name, "--enable")
         run_cli_json(self.root, "squad-config", "profile", "edit", "engineer-low", "--disable")
