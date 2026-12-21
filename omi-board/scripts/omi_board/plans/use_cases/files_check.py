@@ -3,7 +3,7 @@ and Run steps that run a whole test folder or test files serially."""
 import re
 
 from ..domain.callers import callers, definitions
-from ..domain.e2e_usage import commands as e2e_commands, reach as e2e_reach
+from ..domain.e2e_usage import commands as e2e_commands, prepare as prepare_e2e
 from ..domain.file_notes import deleted_modules, moved_names
 from ..domain.files_fix import add_tests
 from ..domain.importers import importers
@@ -26,7 +26,8 @@ def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
         created_before[t["number"]] = set(seen)
         seen.update(path for action, path in t["files"] if action == "create")
     sources = None
-    e2e_reached: dict[str, set[str]] = {}
+    e2e_reached: dict[tuple[str, str], set[str]] = {}
+    e2e_prepared: dict[str, object] = {}
     for task_row in plan["tasks"]:
         if task is not None and task_row["number"] != task:
             continue
@@ -45,20 +46,25 @@ def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
             e2e_tests = [test for test in tests if test not in covered and test.split("/")[0] == module.split("/")[0]
                          and "/tests/e2e/" in f"/{test}/" and test.endswith(".py")]
             if e2e_tests and module.endswith(".py"):
-                if sources is None:
-                    sources = {rel: p.files.read(rel) for rel in p.files.sources()}
                 parts = module.split("/")
                 scripts = max((i for i, part in enumerate(parts[:-1]) if part == "scripts"), default=-1)
-                package_dir = "/".join(parts[:scripts + 2]) if scripts >= 0 else ""
-                for test in e2e_tests:
-                    if test not in e2e_reached:
-                        e2e_reached[test] = {reached for command in e2e_commands(p.files.read(test))
-                                             for reached in e2e_reach(command, sources, package_dir)}
-                    if uses(test, p.files.read(test), module):
-                        continue
-                    if module in e2e_reached[test]:
-                        finding = {"task": task_row["number"], "test": test, "module": module}
-                        out.append({**finding, "line": line(finding)})
+                package_dir = "/".join(parts[:scripts + 2]) if scripts >= 0 and scripts + 2 < len(parts) - 1 else ""
+                if package_dir:
+                    if sources is None:
+                        sources = {rel: p.files.read(rel) for rel in p.files.sources()}
+                    if package_dir not in e2e_prepared:
+                        e2e_prepared[package_dir] = prepare_e2e(sources, package_dir)
+                    prepared = e2e_prepared[package_dir]
+                    for test in e2e_tests:
+                        key = (test, package_dir)
+                        if key not in e2e_reached:
+                            e2e_reached[key] = set().union(
+                                *(prepared.reach(command) for command in e2e_commands(p.files.read(test))))
+                        if uses(test, p.files.read(test), module):
+                            continue
+                        if module in e2e_reached[key]:
+                            finding = {"task": task_row["number"], "test": test, "module": module}
+                            out.append({**finding, "line": line(finding)})
 
             # Callers of a changed function named in the note: a JS module is skipped (Python ast only).
             if module.endswith(".py") and not path_error(module) and p.files.is_file(module):

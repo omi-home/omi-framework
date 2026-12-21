@@ -1,7 +1,7 @@
 """plans.domain.e2e_usage: statically map e2e CLI commands to reachable modules."""
 import unittest
 
-from omi_board.plans.domain.e2e_usage import commands, reach
+from omi_board.plans.domain.e2e_usage import commands, prepare, reach
 
 
 class Commands(unittest.TestCase):
@@ -81,6 +81,23 @@ class Reach(unittest.TestCase):
         found = reach(("pick",), sources, "pkg")
         self.assertIn("pkg/entry/cli/main.py", found)
         self.assertIn("pkg/entry/cli/main.py", reach(("other",), sources, "pkg"))
+
+    def test_prepared_usage_reaches_commands_without_global_cache(self):
+        sources = {
+            "pkg/entry/cli/main.py": (
+                "def build_parser():\n"
+                "    parser = _Parser()\n"
+                "    sub = parser.add_subparsers()\n"
+                "    p = sub.add_parser('pick')\n"
+                "    p.set_defaults(run=_cmd_pick)\n"
+                "def _cmd_pick(args):\n"
+                "    pass\n"
+            ),
+            "pkg/entry/cli/other.py": "pass\n",
+        }
+        usage = prepare(sources, "pkg")
+        self.assertIn("pkg/entry/cli/main.py", usage.reach(("pick",)))
+        self.assertIsInstance(usage.reach(("missing",)), set)
 
     def test_resolves_command_chain_and_generic_register_function(self):
         sources = {

@@ -71,23 +71,15 @@ def _source_for(module: str, sources: dict[str, str], package_dir: str) -> str |
 
 
 _MISSING = object()
-_TREE_CACHE: dict[int, tuple[dict[str, str], dict[str, ast.Module | None]]] = {}
-_ROUTE_CACHE: dict[tuple[int, str], tuple[dict[str, str], dict[tuple[str, ...], _Function]]] = {}
 
 
-def _tree(path: str, sources: dict[str, str]) -> ast.Module | None:
-    key = id(sources)
-    cached = _TREE_CACHE.get(key)
-    if cached is None or cached[0] is not sources:
-        trees = {}
-        for source, text in sources.items():
-            try:
-                trees[source] = ast.parse(text)
-            except SyntaxError:
-                trees[source] = None
-        _TREE_CACHE[key] = sources, trees
-        cached = _TREE_CACHE[key]
-    return cached[1].get(path)
+def _tree(path: str, sources: dict[str, str], trees: dict[str, ast.Module | None] | None = None) -> ast.Module | None:
+    if trees is not None:
+        return trees.get(path)
+    try:
+        return ast.parse(sources[path])
+    except (KeyError, SyntaxError):
+        return None
 
 
 def _functions(tree: ast.Module | None) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -126,27 +118,23 @@ def _imports(path: str, tree: ast.Module | None, sources: dict[str, str], packag
     return found
 
 
-def _function(path: str, name: str, sources: dict[str, str]) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
-    return _functions(_tree(path, sources)).get(name)
+def _function(path: str, name: str, sources: dict[str, str], trees=None) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    return _functions(_tree(path, sources, trees)).get(name)
 
 
 class _Routes:
-    def __init__(self, sources: dict[str, str], package_dir: str):
+    def __init__(self, sources: dict[str, str], package_dir: str, trees: dict[str, ast.Module | None]):
         self.sources = sources
         self.package_dir = package_dir.rstrip("/")
+        self.trees = trees
         self.routes: dict[tuple[str, ...], _Function] = {}
         self.visited: set[tuple[str, str, tuple]] = set()
 
     def find(self) -> dict[tuple[str, ...], _Function]:
-        cache_key = (id(self.sources), self.package_dir)
-        cached = _ROUTE_CACHE.get(cache_key)
-        if cached is not None and cached[0] is self.sources:
-            return cached[1]
         path = f"{self.package_dir}/entry/cli/main.py"
-        function = _function(path, "build_parser", self.sources)
+        function = _function(path, "build_parser", self.sources, self.trees)
         if function:
             self._run(path, function, {"parser": _Parser(())})
-        _ROUTE_CACHE[cache_key] = self.sources, self.routes
         return self.routes
 
     def _run(self, module: str, function: ast.FunctionDef | ast.AsyncFunctionDef, values: dict,
@@ -157,8 +145,8 @@ class _Routes:
         if key in self.visited:
             return None
         self.visited.add(key)
-        values = {**_imports(module, _tree(module, self.sources), self.sources, self.package_dir), **(closure or {}), **values}
-        values.update({name: _Function(module, name) for name in _functions(_tree(module, self.sources))})
+        values = {**_imports(module, _tree(module, self.sources, self.trees), self.sources, self.package_dir), **(closure or {}), **values}
+        values.update({name: _Function(module, name) for name in _functions(_tree(module, self.sources, self.trees))})
         for arg, value in zip(function.args.args, values.pop("__args__", ())):
             values[arg.arg] = value
         for node in function.body:
@@ -220,7 +208,7 @@ class _Routes:
                 self._route(base, handler)
                 return base
             if isinstance(base, _Module):
-                function = _function(base.path, func.attr, self.sources)
+                function = _function(base.path, func.attr, self.sources, self.trees)
                 if function:
                     return self._run(base.path, function, {"__args__": tuple(args)})
             return base
@@ -234,7 +222,7 @@ class _Routes:
                     return _Parser(path.path + (command,))
             value = values.get(name)
             if isinstance(value, _Function):
-                function = value.node or _function(value.module, value.name, self.sources)
+                function = value.node or _function(value.module, value.name, self.sources, self.trees)
                 if function:
                     return self._run(value.module, function, {"__args__": tuple(args)}, value.closure)
             if name in ("_Parser", "ArgumentParser"):
@@ -242,11 +230,85 @@ class _Routes:
         return None
 
 
-_MISSING = object()
-
-
 def _is_entry(path: str, package_dir: str) -> bool:
     return path.startswith(package_dir.rstrip("/") + "/entry/")
+
+
+class _PreparedUsage:
+    def __init__(self, sources: dict[str, str], package_dir: str):
+        self.sources = sources
+        self.package_dir = package_dir.rstrip("/")
+        self.trees = {}
+        for path, text in sources.items():
+            try:
+                self.trees[path] = ast.parse(text)
+            except SyntaxError:
+                self.trees[path] = None
+        self.routes = _Routes(sources, self.package_dir, self.trees).find()
+
+    def reach(self, command: tuple[str, ...]) -> set[str]:
+        matches = [(key, value) for key, value in self.routes.items() if command[:len(key)] == key]
+        handler = max(matches, key=lambda item: len(item[0]), default=(None, None))[1]
+        if handler is None:
+            return set()
+        result: set[str] = set()
+        pending: list[tuple[str, str | None, bool]] = [(handler.module, handler.name, True)]
+        seen_functions: set[tuple[str, str]] = set()
+
+        def include(path: str, transitive: bool):
+            if path not in self.sources or path in result:
+                return
+            result.add(path)
+            if path.endswith("/ports.py"):
+                prefix = path.rsplit("/", 1)[0] + "/adapters/"
+                for adapter in self.sources:
+                    if adapter.startswith(prefix) and adapter.endswith(".py"):
+                        include(adapter, False)
+            if transitive and not _is_entry(path, self.package_dir):
+                tree = self.trees.get(path)
+                for target in _imports(path, tree, self.sources, self.package_dir).values():
+                    target_path = target.path if isinstance(target, _Module) else target.module if isinstance(target, _Function) else None
+                    if target_path and not _is_entry(target_path, self.package_dir):
+                        include(target_path, True)
+
+        while pending:
+            path, function_name, transitive = pending.pop()
+            include(path, transitive)
+            if function_name is None or (path, function_name) in seen_functions:
+                continue
+            seen_functions.add((path, function_name))
+            function = _function(path, function_name, self.sources, self.trees)
+            tree = self.trees.get(path)
+            if function is None or tree is None:
+                continue
+            bindings = _imports(path, tree, self.sources, self.package_dir)
+            for call in ast.walk(function):
+                if not isinstance(call, ast.Call):
+                    continue
+                target = None
+                target_name = None
+                if isinstance(call.func, ast.Name):
+                    value = bindings.get(call.func.id)
+                    if isinstance(value, _Function):
+                        target, target_name = value.module, value.name
+                    elif isinstance(value, _Module):
+                        target = value.path
+                elif isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
+                    value = bindings.get(call.func.value.id)
+                    if isinstance(value, _Module):
+                        target, target_name = value.path, call.func.attr
+                    elif isinstance(value, _Function):
+                        target, target_name = value.module, value.name
+                if target is None:
+                    continue
+                include(target, not _is_entry(target, self.package_dir))
+                if target_name is not None:
+                    pending.append((target, target_name, not _is_entry(target, self.package_dir)))
+        return result
+
+
+def prepare(sources: dict[str, str], package_dir: str) -> _PreparedUsage:
+    return _PreparedUsage(sources, package_dir)
 
 
 def reach(command: tuple[str, ...], sources: dict[str, str], package_dir: str) -> set[str]:
@@ -254,62 +316,4 @@ def reach(command: tuple[str, ...], sources: dict[str, str], package_dir: str) -
 
     # shortcut: static and approximate (no dynamic dispatch); upgrade if a missed e2e test stalls a task again.
     """
-    routes = _Routes(sources, package_dir).find()
-    matches = [(key, value) for key, value in routes.items() if command[:len(key)] == key]
-    handler = max(matches, key=lambda item: len(item[0]), default=(None, None))[1]
-    if handler is None:
-        return set()
-    result: set[str] = set()
-    pending: list[tuple[str, str | None, bool]] = [(handler.module, handler.name, True)]
-    seen_functions: set[tuple[str, str]] = set()
-
-    def include(path: str, transitive: bool):
-        if path not in sources or path in result:
-            return
-        result.add(path)
-        if path.endswith("/ports.py"):
-            prefix = path.rsplit("/", 1)[0] + "/adapters/"
-            for adapter in sources:
-                if adapter.startswith(prefix) and adapter.endswith(".py"):
-                    include(adapter, False)
-        if transitive and not _is_entry(path, package_dir):
-            tree = _tree(path, sources)
-            for target in _imports(path, tree, sources, package_dir).values():
-                target_path = target.path if isinstance(target, _Module) else target.module if isinstance(target, _Function) else None
-                if target_path and not _is_entry(target_path, package_dir):
-                    include(target_path, True)
-
-    while pending:
-        path, function_name, transitive = pending.pop()
-        include(path, transitive)
-        if function_name is None or (path, function_name) in seen_functions:
-            continue
-        seen_functions.add((path, function_name))
-        function = _function(path, function_name, sources)
-        tree = _tree(path, sources)
-        if function is None or tree is None:
-            continue
-        bindings = _imports(path, tree, sources, package_dir)
-        for call in ast.walk(function):
-            if not isinstance(call, ast.Call):
-                continue
-            target = None
-            target_name = None
-            if isinstance(call.func, ast.Name):
-                value = bindings.get(call.func.id)
-                if isinstance(value, _Function):
-                    target, target_name = value.module, value.name
-                elif isinstance(value, _Module):
-                    target = value.path
-            elif isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
-                value = bindings.get(call.func.value.id)
-                if isinstance(value, _Module):
-                    target, target_name = value.path, call.func.attr
-                elif isinstance(value, _Function):
-                    target, target_name = value.module, value.name
-            if target is None:
-                continue
-            include(target, not _is_entry(target, package_dir))
-            if target_name is not None:
-                pending.append((target, target_name, not _is_entry(target, package_dir)))
-    return result
+    return prepare(sources, package_dir).reach(command)

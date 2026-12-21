@@ -172,7 +172,16 @@ class Check(unittest.TestCase):
                           "- Modify: `omi-board/scripts/omi_board/documents/domain/doc_paths.py`\n")
         found = _check(plan, checkout)
         self.assertFalse(any(f.get("test") == "omi-board/tests/e2e/profiles/test_profile_cli.py" for f in found))
-    def test_real_e2e_milestone_cli_reaches_milestone_adapter(self):
+    def test_e2e_reachability_is_cached_per_test_and_package(self):
+        checkout = Path(__file__).resolve().parents[4]
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Modify: `omi-board/tests/helpers.py`\n\n"
+                          "### Task 2: B\n\n**Files:**\n"
+                          "- Modify: `omi-board/scripts/omi_board/quota/adapters/sqlite_quota.py`\n")
+        found = _check(plan, checkout)
+        self.assertTrue(any(f["task"] == 2 and f.get("test") ==
+                            "omi-board/tests/e2e/profiles/test_profile_cli.py" for f in found))
+
         checkout = Path(__file__).resolve().parents[4]
         plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
                           "- Modify: `omi-board/scripts/omi_board/milestones/adapters/sqlite_milestones.py`\n")
