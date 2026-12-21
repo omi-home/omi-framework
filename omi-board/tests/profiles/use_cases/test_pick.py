@@ -176,13 +176,27 @@ class Pick(unittest.TestCase):
         with self.assertRaises(BoardError) as caught:
             pick_for(self.p, "engineer", "low", NOW)
         self.assertEqual(str(caught.exception),
-                         "quota: no engineer profile of level low can run; engineer-low: no subscription ready"
-                         "; p-off: account off"
-                         "; p-sub: no subscription ready; p-nosecret: no secret"
+                         "quota: no engineer profile of level low can run"
+                         f"; engineer-low: resting until {LATER_STORED}; p-off: account off"
+                         f"; p-sub: resting until {LATER_STORED}; p-nosecret: no secret"
                          f"; p-rest: resting until {LATER_STORED}")
         self.profiles(add_profile, "r-low", "reviewer", "sonnet", "low", "t", level="low")
-        with self.assertRaisesRegex(BoardError, "^quota: no reviewer profile of level low can run; r-low: no subscription ready$"):
+        with self.assertRaisesRegex(BoardError, f"^quota: no reviewer profile of level low can run; r-low: resting until {LATER_STORED}$"):
             pick_for(self.p, "reviewer", "low", NOW)
+
+    def test_pick_for_unpinned_with_every_subscription_resting_says_until_when(self):
+        # Catches: an unpinned profile whose subscriptions all rest reported as "no subscription ready", which
+        # squad reads as nothing to wait for and parks the task as infra after a credential skip (OMI-425).
+        self.sub("A")
+        self.sub("B")
+        self.accounts(rest_account, "A", LATEST, "limit", "t")
+        self.accounts(rest_account, "B", LATER, "limit", "t")
+        with self.assertRaisesRegex(BoardError, f"; engineer: resting until {LATER_STORED}(;|$)"):
+            pick_for(self.p, "engineer", "medium", NOW)
+        self.accounts(edit_account, "A", "t", secret=None)
+        self.accounts(edit_account, "B", "t", secret=None)
+        with self.assertRaisesRegex(BoardError, "; engineer: no subscription ready(;|$)"):
+            pick_for(self.p, "engineer", "medium", NOW)
 
     def test_pick_for_threshold(self):
         # Catches: a pinned subscription over the threshold used while another profile of the level is below it.

@@ -138,17 +138,39 @@ class AgentRunFakes(unittest.TestCase):
         board, ports = self._credential_ports(picks, [self._credential_failure()],
                                               ["No active credentials for provider: x"])
         resting = "quota: no engineer profile of level medium can run; p1: skipped in this step; p2: resting until 5pm"
+        self._then_quota(board, resting)
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual((outcome.kind, outcome.detail), ("quota", resting.removeprefix("quota:").strip()))
 
+    @staticmethod
+    def _then_quota(board, text):
+        """The fake board's `pick_for` hands out the scripted picks, then raises `text`."""
         def pick_for(role, level, exclude=()):
             board.calls.append(("pick_for", role, level, tuple(exclude)))
             if board.picks:
                 return board._next(role)
             from omi_squad.shared.domain.errors import SquadError
-            raise SquadError(resting)
+            raise SquadError(text)
         board.pick_for = pick_for
+
+    def test_provider_unavailable_with_an_unpinned_profile_resting_is_quota(self):
+        # Catches: the step parked as infra when the profile left is unpinned and its usage limit earlier in this
+        # step rested every subscription: it runs again once one is back.
+        picks = [
+            {"profile": "p2", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "A"},
+            {"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "B"},
+        ]
+        board, ports = self._credential_ports(
+            picks, [_parsed(ok=False, usage_text={"resets": "5pm"}), self._credential_failure()],
+            ["limited-out", "", "", "No active credentials for provider: x"])
+        resting = ("quota: no engineer profile of level medium can run; p1: skipped in this step"
+                   "; p2: resting until 2026-12-07T17:00:00.000Z")
+        self._then_quota(board, resting)
         outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
                             fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
         self.assertEqual((outcome.kind, outcome.detail), ("quota", resting.removeprefix("quota:").strip()))
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["usage_limit", "error"])
 
     def test_forced_profile_provider_unavailable_is_not_retried(self):
         # Catches: `run --profile P` trying another profile after P's credential error.

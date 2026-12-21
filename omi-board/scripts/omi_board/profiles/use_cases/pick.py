@@ -65,6 +65,10 @@ def pick_for(p: Ports, role: str, level: str, now: str, threshold_usage: dict[st
         raise BoardError(f"level '{level}' must be low, medium or high")
     now = utc_stamp(now)
     subscriptions = _ready_subscriptions(p, now)
+    with_secret = [] if subscriptions else [a for a in p.accounts.subscription_accounts() if a["secret"] is not None]
+    # every subscription rests: say until when, so the task waits for one instead of stopping as infra
+    no_subscription = (f"resting until {min(a['resting_until'] for a in with_secret)}" if with_secret
+                       else "no subscription ready")
     runnable, why = [], []   # (profile, accounts it can run on, in order)
     for profile in (x for x in p.profiles.all_profiles() if (x["role"], x["level"]) == (role, level)):
         if profile["name"] in exclude:
@@ -72,7 +76,7 @@ def pick_for(p: Ports, role: str, level: str, now: str, threshold_usage: dict[st
         elif not profile["enabled"]:
             accounts, reason = [], "off"
         elif profile["account"] is None:
-            accounts, reason = subscriptions, "no subscription ready"
+            accounts, reason = subscriptions, no_subscription
         else:
             account = p.accounts.account(profile["account"])
             reason = ("account off" if not account["enabled"] else "no secret" if account["secret"] is None
