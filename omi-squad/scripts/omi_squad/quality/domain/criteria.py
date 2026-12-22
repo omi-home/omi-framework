@@ -1,4 +1,4 @@
-"""Acceptance criteria of a feature: from its linked spec, else its linked plan, else a fallback row."""
+"""Acceptance criteria of a feature: from its linked spec, else its linked plan (its Acceptance criteria, else Goal and Global Constraints), else a fallback row."""
 import re
 from collections.abc import Callable
 
@@ -31,7 +31,7 @@ def _feature_links(feature: dict, kind: str) -> list[str]:
 
 
 def criteria_for(feature: dict, read: Callable[[str], str | None]) -> list[dict]:
-    """Extract criteria from a linked spec, falling back to the linked plan. `read(rel_path)` is a linked
+    """Extract criteria from a linked spec, falling back to the linked plan (its `## Acceptance criteria` before its Goal). `read(rel_path)` is a linked
     document's text, None when it is not a file."""
     entries: list[tuple[str, str]] = []
     for spec in _feature_links(feature, "spec"):
@@ -53,8 +53,9 @@ def criteria_for(feature: dict, read: Callable[[str], str | None]) -> list[dict]
                 break
     plans = [(plan, read(plan)) for plan in _feature_links(feature, "plan")] if not entries else []
     for plan, text in plans:
-        if text is not None and _bullets(_section(text, "Acceptance criteria")):
-            entries = [(value, f"{plan}:Acceptance criteria") for value in _bullets(_section(text, "Acceptance criteria"))]
+        values = _bullets(_section(text, "Acceptance criteria")) if text is not None else []
+        if values:
+            entries = [(value, f"{plan}:Acceptance criteria") for value in values]
             break
     if not entries:
         for plan, text in plans:

@@ -29,6 +29,17 @@ class BugFiles(unittest.TestCase):
         files = bug_files(self._board(), "F-1", {"files": "a/path.py:169"})
         self.assertEqual([f["path"] for f in files], ["a/path.py"])
 
+    def test_result_does_not_depend_on_the_prefix(self):
+        tasks = [{"key": "T-1", "kind": "task", "status": "done", "parent": "F-1",
+                  "files": [{"path": "omi-squad/x.py", "action": "modify"}]},
+                 {"key": "T-2", "kind": "task", "status": "done", "parent": "F-1",
+                  "files": [{"path": "other-omi-squad/x.py", "action": "modify"}]}]
+        board = SimpleNamespace(call=lambda *a, **k: tasks, show=lambda key: {"repo": "r"})
+        for cell in ("omi-framework/omi-squad/x.py", "/ws/omi-framework/omi-squad/x.py:12", "omi-squad/x.py"):
+            self.assertEqual(bug_files(board, "F-1", {"files": cell})[0]["path"], "omi-squad/x.py", cell)
+        self.assertEqual(bug_files(board, "F-1", {"files": "other-omi-squad/x.py"})[0]["path"],
+                         "other-omi-squad/x.py")
+
     def test_tie_goes_to_the_later_task(self):
         files = bug_files(self._board(), "F-1", {"files": "a/path.py, omi-skills/x/write_lint.py"})
         self.assertEqual(files[0]["path"], "omi-skills/x/write_lint.py")

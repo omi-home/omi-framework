@@ -18,10 +18,11 @@ def bug_files(board: Board, feature_key: str, row: dict | None = None) -> list[d
     if not tasks:
         return None
     cell = (row or {}).get("files", "") or ""
+    tokens = {t.rstrip(".,") for t in re.findall(r"[\w./-]+", cell)}
     best, best_count = None, 0
     for task in tasks:
         paths = {f["path"] if isinstance(f, dict) else str(f) for f in task["files"]}
-        count = sum(1 for p in paths if re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", cell))
+        count = sum(1 for p in paths if any(t == p or t.endswith("/" + p) for t in tokens))
         if count and count >= best_count:
             best, best_count = task, count
     if best:
