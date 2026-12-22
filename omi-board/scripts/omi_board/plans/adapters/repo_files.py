@@ -4,7 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from omi_board.plans.domain.test_usage import SUFFIXES
+from omi_board.plans.domain.usage_scan import SUFFIXES
 from omi_board.shared.adapters.workspace_root import id_prefix
 from omi_board.shared.domain.errors import BoardError
 

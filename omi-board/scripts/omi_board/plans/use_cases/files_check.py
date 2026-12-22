@@ -10,7 +10,7 @@ from ..domain.importers import importers
 from ..domain.plan_paths import is_test, path_error
 from ..domain.run_steps import line, run_steps, runs_serially, runs_whole_folder
 from ..domain.step_paths import unlisted
-from ..domain.test_usage import uses
+from ..domain.usage_scan import uses
 from ..ports import Ports
 
 

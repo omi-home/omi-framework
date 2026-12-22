@@ -1,11 +1,11 @@
 """Pure import scan: of a repo's Python sources, those that import a module's path, or a named symbol from it."""
 import ast
 
-from .test_usage import module_target
+from .usage_scan import module_target
 
 
 def _module_of(path: str) -> str | None:
-    """Dotted module of a source path (packages from its nearest scripts/ parent, like test_usage.module_target)."""
+    """Dotted module of a source path (packages from its nearest scripts/ parent, like usage_scan.module_target)."""
     if not path.endswith(".py"):
         return None
     package, module, _ = module_target(path)

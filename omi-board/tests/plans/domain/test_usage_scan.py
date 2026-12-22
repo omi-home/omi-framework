@@ -1,8 +1,8 @@
-"""plans.domain.test_usage: does a test file use a modified module."""
+"""plans.domain.usage_scan: does a test file use a modified module."""
 import unittest
 
 from helpers import CHECK_MODULE as ITEMS
-from omi_board.plans.domain.test_usage import uses
+from omi_board.plans.domain.usage_scan import uses
 
 
 class Uses(unittest.TestCase):
