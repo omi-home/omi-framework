@@ -9,6 +9,7 @@ export async function load() {
   return data;
 }
 
+// Answers the new show payload (the page keeps its csrf token).
 export async function call(method, path, body) {
   const res = await fetch(path, { method, headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(body || {}) });
   const out = await res.json().catch(() => ({}));
