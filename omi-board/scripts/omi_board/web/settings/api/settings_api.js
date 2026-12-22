@@ -16,12 +16,6 @@ export async function call(method, path, body) {
   return out;
 }
 
-// Answers the new show payload (the page keeps its csrf token).
-export async function write(method, path, body) {
-  const out = await call(method, path, body);
-  return out;
-}
-
 export async function fetchModels(name) {
   const out = await call("POST", `/api/settings/account/${encodeURIComponent(name)}/fetch-models`);
   return out.models;
