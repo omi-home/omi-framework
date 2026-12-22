@@ -12,8 +12,10 @@ from pathlib import Path
 from omi_skills.architecture.adapters.go_imports import GoImports
 from omi_skills.architecture.adapters.js_imports import JsImports
 from omi_skills.architecture.adapters.python_imports import PythonImports
+from omi_skills.architecture.adapters.web_imports import WebImports
 from omi_skills.architecture.use_cases.check_plan import check_plan
 from omi_skills.architecture.use_cases.check_go import check_go
+from omi_skills.architecture.use_cases.check_web import check_web
 from omi_skills.architecture.use_cases.check_tree import check_tree
 from omi_skills.shared.adapters import state_store as store
 from omi_skills.shared.adapters.file_source import FileSource
@@ -49,6 +51,7 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
     if cfg.architecture:
         found += check_tree(cfg, FileSource(), PythonImports(), JsImports())
         found += check_go(cfg, FileSource(), GoImports())
+        found += check_web(cfg, FileSource(), WebImports())
     found = sorted(found, key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
     new, baselined = store.filter_new(cfg.root, found)
     return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode)

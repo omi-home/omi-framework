@@ -43,3 +43,20 @@ class GoReader(Protocol):
     def generated(self, text: str) -> bool:
         """True when a `// Code generated ... DO NOT EDIT.` line comes before `package`."""
         ...
+
+
+@runtime_checkable
+class WebReader(Protocol):
+    """What the React and Next.js check reads from source text and tsconfig.json."""
+
+    def imports(self, text: str, rel: str, aliases: dict[str, str]) -> list[tuple[int, str]]:
+        """(line, app-relative path without extension, or the bare specifier) per import."""
+        ...
+
+    def fetch_calls(self, text: str) -> list[int]:
+        """Lines with a call of the global `fetch(`."""
+        ...
+
+    def aliases(self, tsconfig: str | None, has_src: bool) -> dict[str, str]:
+        """Alias prefix -> app-relative folder prefix."""
+        ...
