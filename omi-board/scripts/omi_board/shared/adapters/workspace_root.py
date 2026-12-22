@@ -1,5 +1,6 @@
 """Workspace root: board directory, root checks and id prefix."""
 import json
+import os
 import re
 from pathlib import Path
 
@@ -42,5 +43,9 @@ def _make_private(folder: Path) -> None:
         try:
             if path.stat().st_mode & 0o777 != 0o600:
                 path.chmod(0o600)
-        except (FileNotFoundError, PermissionError):
+        except FileNotFoundError:
             pass
+        except PermissionError:
+            # Another user's file cannot be tightened by this one; a file of ours must not stay readable.
+            if not hasattr(os, "getuid") or path.stat().st_uid == os.getuid():
+                raise

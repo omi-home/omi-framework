@@ -39,10 +39,21 @@ class WorkspaceRoot(unittest.TestCase):
                 raise PermissionError(1, "Operation not permitted")
             return original(self, mode, *args, **kwargs)
 
-        with mock.patch.object(Path, "chmod", refuse_owned_by_another):
+        with mock.patch.object(Path, "chmod", refuse_owned_by_another), \
+                mock.patch("os.getuid", return_value=os.getuid() + 1):
             _make_private(folder)
         self.assertEqual(stat.S_IMODE((folder / "board.db-wal").stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE((folder / "board.db").stat().st_mode), 0o644)
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_make_private_raises_on_a_file_of_this_user(self):
+        # Catches: a chmod failure on our own board.db swallowed, leaving the secrets readable by others.
+        folder = Path(self.tmp)
+        (folder / "board.db").write_text("x", encoding="utf-8")
+        (folder / "board.db").chmod(0o644)
+        with mock.patch.object(Path, "chmod", side_effect=PermissionError(1, "Operation not permitted")):
+            with self.assertRaises(PermissionError):
+                _make_private(folder)
 
 
 if __name__ == "__main__":
