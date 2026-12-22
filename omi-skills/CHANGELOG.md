@@ -1,3 +1,18 @@
+## 0.13.1 (2026-12-22)
+
+### Fixes
+
+- drop test_code_suffixes (F-202)
+- FakeFileSource.files keeps its docstring (F-201)
+- source files named like a test get a mirror finding; flat only for code suffixes (OMI-438, OMI-441, F-181, F-193)
+- tests/layout reuses the shared FakeFileSource and asserts the database app is never walked (F-182, F-183)
+- a flat feature module under features/ names its feature without .py (F-76)
+
+### Other
+
+- fake rmdir computes held once (F-190)
+- claude_settings docstring drops the migrated files (F-189)
+
 ## 0.13.0 (2026-12-22)
 
 ### Features
