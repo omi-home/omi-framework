@@ -252,7 +252,8 @@ test("History tab paints through the quota request sequence", async () => {
   const { readFile } = await import("node:fs/promises");
   const js = await boardSources();
   const tab = js.slice(js.indexOf("function setRailTab"), js.indexOf("// Filter bar state"));
-  assert.ok(tab.includes('showQuota($("#quota")).then'));
+  assert.ok(js.includes('showQuota($("#quota"), (data)'));
+  assert.ok(tab.includes("refreshRail()"));
   assert.ok(tab.includes("histShown()"));
   assert.ok(tab.includes("historyList"));
   assert.doesNotMatch(js, /histSeq|paintRailHist/);
