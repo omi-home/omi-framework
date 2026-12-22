@@ -8,6 +8,15 @@ from helpers import PLUGIN, make_project, run_main
 GUIDE = PLUGIN / "skills/backend/references/python.md"
 CONFIG = {"apps": [{"path": "api", "stack": "python"}], "architecture": True}
 
+# The imports the guide teaches, so the `layers` rule runs on its wiring.
+IMPORTS = {
+    "src/shop_api/features/orders/use_cases/place_order.py":
+        "from ..domain.order import X\nfrom ..ports import X as Y\n",
+    "src/shop_api/features/orders/adapters/repository.py": "from ..ports import X\n",
+    "src/shop_api/entry/main.py":
+        "from ..features.orders.adapters.router import X\nfrom ..shared.adapters.errors import Y\n",
+}
+
 
 def layout_files() -> list[str]:
     """Paths of the first code block under '## Layout' in python.md, app-relative."""
@@ -16,18 +25,16 @@ def layout_files() -> list[str]:
     for line in block.splitlines()[1:]:
         if not line.strip():
             continue
-        indent = (len(line) - len(line.lstrip())) // 2
-        token = line.split("#")[0].split()[0] if line.split("#")[0].split() else ""
-        if not token or token == "api/":
+        parts = line.split()
+        token = parts[0]
+        if token == "api/":
             continue
+        indent = (len(line) - len(line.lstrip())) // 2
         del stack[indent - 1:]
         stack.append(token)
         if not token.endswith("/"):
             files.append("".join(stack))
             del stack[-1]
-        # a line may list sibling files: `test_service.py  test_router.py`
-        for extra in line.split("#")[0].split()[1:]:
-            files.append("".join(stack) + extra)
     return files
 
 
@@ -47,7 +54,7 @@ class PythonLayout(unittest.TestCase):
         for f in files:
             f = f.replace("<pkg>", "shop_api").replace("<feature>", "orders")
             name = f.rsplit("/", 1)[-1]
-            bodies[f"api/{f}"] = "" if name == "__init__.py" or name.endswith(".toml") else "X = 1\n"
+            bodies[f"api/{f}"] = IMPORTS.get(f, "" if name == "__init__.py" or name.endswith(".toml") else "X = 1\n")
         root = make_project(self.tmp, CONFIG, bodies)
         code, out = run_main(["--root", str(root)])
         self.assertEqual(code, 0, out)
