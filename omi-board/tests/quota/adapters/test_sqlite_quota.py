@@ -80,7 +80,6 @@ class SqliteQuotaTest(unittest.TestCase):
         with self.assertRaisesRegex(BoardError, "unknown account 'X'"):
             self.quota.usage_retry_after("X")
 
-
     def test_board_errors_is_a_locked_board(self):
         # Catches: the use case unable to tell a locked board from a failed read.
         self.assertEqual(SqliteQuota.board_errors, (sqlite3.OperationalError,))
