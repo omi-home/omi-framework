@@ -1,13 +1,13 @@
 // Settings actions: validate with the model, call the api, return the new show (or throw today's message).
 import { PRESETS, validateAccount, wizPresets, wizStep3Models, wizStep3Requests, wizardBody } from "../model/settings_model.js";
-import { fetchModels, load, write } from "../api/settings_api.js";
+import { fetchModels, call, load } from "../api/settings_api.js";
 
 export async function loadShow() { return load(); }
 export async function fetchAccountModels(name) { return fetchModels(name); }
-export async function setAccountEnabled(name, enabled) { return write("PUT", `/api/settings/account/${enc(name)}`, { enabled }); }
-export async function setProfileEnabled(name, enabled) { return write("PUT", `/api/settings/profile/${enc(name)}`, { enabled }); }
-export async function moveAccount(name, priority) { return write("PUT", `/api/settings/account/${enc(name)}/priority`, { priority }); }
-export async function moveProfile(name, position) { return write("PUT", `/api/settings/profile/${enc(name)}/position`, { position }); }
+export async function setAccountEnabled(name, enabled) { return call("PUT", `/api/settings/account/${enc(name)}`, { enabled }); }
+export async function setProfileEnabled(name, enabled) { return call("PUT", `/api/settings/profile/${enc(name)}`, { enabled }); }
+export async function moveAccount(name, priority) { return call("PUT", `/api/settings/account/${enc(name)}/priority`, { priority }); }
+export async function moveProfile(name, position) { return call("PUT", `/api/settings/profile/${enc(name)}/position`, { position }); }
 
 const enc = encodeURIComponent;
 const accOf = (data, n) => data?.accounts?.find((a) => a.name === n);
@@ -23,14 +23,14 @@ export async function saveAccount(form, data) {
   if (form.secret) body.secret = form.secret;
   for (const k of ["quota_source", "min_balance", "quota_url"]) if (k in form) body[k] = form[k] ?? null;
   if (form.editingName && form.name !== form.editingName) body.rename = form.name;
-  let show = await write("PUT", `/api/settings/account/${enc(form.editingName || form.name)}`, body);
+  let show = await call("PUT", `/api/settings/account/${enc(form.editingName || form.name)}`, body);
   const keep = form.models?.keep || [];
   const have = accOf(show, form.name)?.models || accOf(data, form.name)?.models || [];
   const add = keep.filter((m) => !have.includes(m)), remove = have.filter((m) => !keep.includes(m));
   const fast = form.models?.fast ?? null;
   if (add.length || remove.length || fast !== (accOf(show, form.name)?.fast_model ?? null)) {
     try {
-      show = await write("PUT", `/api/settings/account/${enc(form.name)}/models`, { add, remove, fast });
+      show = await call("PUT", `/api/settings/account/${enc(form.name)}/models`, { add, remove, fast });
     } catch (e) {
       e.show = show;
       throw e;
@@ -45,17 +45,17 @@ export async function saveProfile(form, data) {
   const v = { name: form.name, role: form.role, harness: form.harness, model: form.model, effort: form.effort, level: form.level, account: form.account || null };
   if (data?.editingName) {
     const { name, ...rest } = v;
-    return write("PUT", `/api/settings/profile/${enc(data.editingName)}`, name !== data.editingName ? { ...rest, rename: name } : rest);
+    return call("PUT", `/api/settings/profile/${enc(data.editingName)}`, name !== data.editingName ? { ...rest, rename: name } : rest);
   }
-  return write("POST", "/api/settings/profile", v);
+  return call("POST", "/api/settings/profile", v);
 }
 
 export async function saveSetting(key, value) {
-  return write("PUT", `/api/settings/setting/${enc(key)}`, { value });
+  return call("PUT", `/api/settings/setting/${enc(key)}`, { value });
 }
 
 export async function deleteThing(kind, name) {
-  return write("DELETE", `/api/settings/${kind}/${enc(name)}`);
+  return call("DELETE", `/api/settings/${kind}/${enc(name)}`);
 }
 
 // Wizard step machine over `state` (mutated like today's wiz). Steps 1 is paint-only
@@ -77,7 +77,7 @@ export async function wizardNext(state, data, secret) {
     if (bad) throw new Error(bad);
     const body = wizardBody(state, data.quota_sources);
     if (secret) body.secret = secret;
-    let show = await write("POST", "/api/settings/account", body);
+    let show = await call("POST", "/api/settings/account", body);
     state.created = state.name;
     const have = accOf(show, state.name)?.models || [];
     const names = []; state.fetchErr = "";
@@ -91,7 +91,7 @@ export async function wizardNext(state, data, secret) {
   let show = data;
   for (const [method, path, body] of wizStep3Requests(state.created, keep, cur?.models || [], cur?.enabled)) {
     try {
-      show = await write(method, path, body);
+      show = await call(method, path, body);
     } catch (e) {
       if (show !== data) e.show = show;
       throw e;

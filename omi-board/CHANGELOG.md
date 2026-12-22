@@ -1,3 +1,38 @@
+## 0.18.1 (2026-12-22)
+
+### Fixes
+
+- restore fetch in the right quota test (F-199)
+- no blank line at the end of placing.py (F-203)
+- quota test drops the needless wait and restores fetch (F-198, F-199)
+- path strip stops once the path is allowed (F-195)
+- refresh _fail is annotated NoReturn (F-170)
+- import_setting docstring names entry/cli/settings_commands (F-126)
+- check_profiles checks each profile fully in list order (F-123, F-125)
+- _HISTORY lives in sqlite_settings, its only reader (F-120)
+- plan_tasks no longer selects stage; F-143 was fixed in efa57f49 (F-143)
+- delete it skips only before a backticked name after from (F-150)
+- plan_tasks rows hold the stage (F-143)
+- a module directly in the package gets the e2e reach check (F-173)
+- delete it from a name is not a file delete (F-150)
+- keep the payload comment on call (F-135)
+- the focus ring of .who and .flow is no longer clipped (F-56)
+- a finished probe repaints the History rail (F-61)
+
+### Other
+
+- place keeps its docstring (OMI-455)
+- set, profile list and profile move skip the full show (OMI-393)
+- close_parent kind rules come from items/domain/catalog (F-155)
+- one blank line between kind_of and title_of (F-136)
+- one place() in shared/domain/ordering (F-134)
+- rename test_usage to usage_scan so a source module has no test file's name
+- one report for a test that imports and reaches the module (F-174)
+- delete it from cases and the notes class above the main guard (F-150)
+- files-check names every kind of line and the json shapes (F-133)
+- the History tab test follows refreshRail (F-61)
+- settings actions call the api's call directly (F-135)
+
 ## 0.18.0 (2026-12-22)
 
 ### Features

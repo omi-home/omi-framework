@@ -105,6 +105,8 @@ class PlaceOfPythonAndJs(unittest.TestCase):
                          Place("app", "orders", "ports"))
         self.assertEqual(place.place_of("src/app/features/orders/order.py", "python"),
                          Place("app", "orders", None))
+        self.assertEqual(place.place_of("src/app/features/billing.py", "python"),
+                         Place("app", "billing", None))
         self.assertEqual(place.place_of("src/app/shared/adapters/db.py", "python"),
                          Place("app", None, "adapters"))
         self.assertEqual(place.place_of("src/app/entry/cli/run.py", "python"),

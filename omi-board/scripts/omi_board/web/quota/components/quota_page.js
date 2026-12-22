@@ -22,7 +22,7 @@ function cardHtml(c, subscription, probing, error) {
 let seq = 0;
 const probing = new Set(), errors = new Map();
 
-export async function showQuota(el) {
+export async function showQuota(el, onData) {
   const mine = ++seq;
   try {
     const data = await loadQuota(), now = Date.now();
@@ -35,8 +35,9 @@ export async function showQuota(el) {
       const r = await probeAccount(name, data.csrf);
       if (!r.ok) errors.set(name, r.error);
       probing.delete(name);
-      showQuota(el);
+      await showQuota(el, onData);
     };
+    onData?.(data);
     return data;
   } catch {
     if (mine === seq) el.innerHTML = `<li class="faint qmsg">Could not load quota</li>`;

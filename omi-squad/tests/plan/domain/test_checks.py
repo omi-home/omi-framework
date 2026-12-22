@@ -87,7 +87,7 @@ class CheckTests(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             check_tests({"sandbox/api": findings}, "docs/plans/p.md", [task(files=("a.py",))])
         self.assertEqual(str(ctx.exception).splitlines(),
-                         ["plan docs/plans/p.md has tests missing from Files:", findings[0]["line"]])
+                         ["plan docs/plans/p.md has files missing from Files:", findings[0]["line"]])
 
     def test_done_task_findings_are_skipped(self):
         findings = [{"task": 1, "module": "a.py", "line": "Task 1: t.py uses a.py"}]

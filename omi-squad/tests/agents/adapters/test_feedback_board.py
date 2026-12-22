@@ -29,8 +29,8 @@ class FeedbackBoardSend(unittest.TestCase):
                                      "--body-file", "-", "--project", "minibox", "--redact", "minibox", "totp"))
         self.assertEqual(args.kwargs, {"stdin": "## What happened\n"})
 
-    def test_no_project_name_without_label_and_no_empty_redact(self):
-        # Catches: project_label false still naming the project, or a bare --redact the board refuses.
+    def test_labelled_project_with_empty_redact_passes_no_redact(self):
+        # Catches: a labelled project not named with --project, or a bare --redact the board refuses.
         args = self.send({"workspace": "/fw", "project_label": True, "redact": []})
         self.assertEqual(args.args, ("field-feedback", "add", "--kind", "bug", "--title", "omi-squad: x fails",
                                      "--body-file", "-", "--project", "minibox"))

@@ -1,3 +1,32 @@
+## 0.14.1 (2026-12-22)
+
+### Fixes
+
+- files_check docstring lists caller findings (F-204)
+- browser_command docstring says a - in the path is doubled (F-200)
+- resume prompt names the report by role (OMI-452)
+- setup ConfigError keeps the real import cause (F-191)
+- resume docstring has no line over 115 characters (F-162)
+- run computes unreleased tasks once and features_since takes the list (F-158, F-159)
+- open quality-control bugs match the exact title from bugs.py (F-157)
+- browser log names escape a dash in the path (F-197)
+- plan refusal header says files, not tests (F-149)
+- sync raises DirtyHost and init catches it (F-146)
+- review-plan says no blocking findings, nits are on the board (F-142)
+- files_check docstring names step-file findings (F-133)
+- fast_forward lives on Git, HostGit is gone (F-97)
+- browser image drops the apt index (F-73)
+- drain parks a failed merge its dead owner never read (F-84)
+- each browser file gets its own gate log (F-140)
+- one removed shortcut: marker reads singular (F-192)
+
+### Other
+
+- say once how a browser log is named (F-207)
+- gate expects the dash-escaped browser log names (F-197)
+- rename the labelled-project redact test to say what it checks (F-196)
+- resume rules move to workspace/domain/resume (F-152)
+
 ## 0.14.0 (2026-12-22)
 
 ### Features

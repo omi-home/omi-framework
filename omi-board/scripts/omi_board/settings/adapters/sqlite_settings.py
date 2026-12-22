@@ -1,7 +1,9 @@
 """Settings in board.db (squad_settings) and their history rows."""
 from ..domain.settings_rules import DEFAULTS, INT_SETTINGS
 from ...shared.adapters.sqlite.connection import transaction
-from ...shared.adapters.sqlite.settings_history import _HISTORY, log_change
+from ...shared.adapters.sqlite.settings_history import log_change
+
+_HISTORY = 20
 
 
 class SqliteSettings:

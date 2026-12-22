@@ -1,4 +1,4 @@
-"""ClaudeSettings: JSON settings, skills and the files setup migrates."""
+"""ClaudeSettings: JSON settings and skills."""
 import json
 import os
 from pathlib import Path

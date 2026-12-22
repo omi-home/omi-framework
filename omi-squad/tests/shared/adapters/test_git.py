@@ -28,6 +28,21 @@ class GitRun(unittest.TestCase):
         self.assertEqual(Git().run(self.repo, "branch", "--show-current", check=False), "develop")
         self.assertEqual(Git().run(self.repo, "rev-parse", "--verify", "-q", "refs/heads/nope", check=False), "")
 
+    def test_fast_forward_true_when_ref_is_ahead_false_when_diverged(self):
+        # Catches: a fast-forward that reports success for a diverged ref, or fails for an ahead one.
+        git(self.repo, "checkout", "-q", "-b", "ahead")
+        (self.repo / "a.txt").write_text("a", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "ahead")
+        git(self.repo, "checkout", "-q", "develop")
+        self.assertTrue(Git().fast_forward(self.repo, "ahead"))
+        self.assertTrue((self.repo / "a.txt").exists())
+        git(self.repo, "checkout", "-q", "-b", "other", "HEAD~1")
+        (self.repo / "b.txt").write_text("b", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "other")
+        self.assertFalse(Git().fast_forward(self.repo, "develop"))
+
 
 if __name__ == "__main__":
     unittest.main()

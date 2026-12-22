@@ -85,8 +85,10 @@ class OmiSetupAdapter(unittest.TestCase):
         for name in [n for n in sys.modules if n == "omi_skills" or n.startswith("omi_skills.")]:
             del sys.modules[name]
         with mock.patch.dict(os.environ, {"OMI_SKILLS_DIR": str(old)}):
-            with self.assertRaisesRegex(ConfigError, r"omi_skills package \(0\.11\.0 or later\); found .*scripts"):
+            with self.assertRaisesRegex(ConfigError, r"omi_skills package \(0\.11\.0 or later\); found .*scripts "
+                                                     r"\(.*omi_skills.*\)$") as ctx:
                 OmiSetup(self.sq()).apply_isolation(["brainstorm"])
+        self.assertIsInstance(ctx.exception.__cause__, ImportError)   # the real cause is kept (F-191)
 
 
 if __name__ == "__main__":

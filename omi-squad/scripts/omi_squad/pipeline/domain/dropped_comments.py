@@ -20,6 +20,7 @@ def refusal(counts: dict) -> str | None:
             if f["comments_removed"] > f["comments_added"]:
                 lines.append(f"- {path}: -{f['comments_removed']} +{f['comments_added']}")
     if shortcuts_removed > shortcuts_added:
-        lines.append(f"It removes {shortcuts_removed} shortcut: markers and adds {shortcuts_added}.")
+        lines.append(f"It removes {shortcuts_removed} shortcut: marker{'s' if shortcuts_removed != 1 else ''} "
+                     f"and adds {shortcuts_added}.")
     lines.append("Put each comment back word for word at its new place, or ask main to allow it in the plan.")
     return "\n".join(lines)

@@ -342,5 +342,59 @@ class CallerOfChangedFunction(unittest.TestCase):
         self.assertEqual([f for f in found if f.get("kind") == "caller"], [])
 
 
+class _Files:
+    def __init__(self, texts):
+        self.texts, self.reads = texts, {}
+
+    def has_repo(self):
+        return True
+
+    def is_file(self, path):
+        return path in self.texts
+
+    def tests(self):
+        return [t for t in self.texts if "/tests/" in t]
+
+    def sources(self):
+        return [t for t in self.texts if "/scripts/" in t]
+
+    def read(self, path):
+        self.reads[path] = self.reads.get(path, 0) + 1
+        return self.texts[path]
+
+
+class E2eReach(unittest.TestCase):
+    def _run(self, module):
+        from types import SimpleNamespace
+        from unittest import mock
+        e2e = "omi-board/tests/e2e/x/test_x_cli.py"
+        files = _Files({module: "", e2e: "run_cli(root, 'x')\n"})
+        plan = parse_plan(f"# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `{module}`\n")
+        prepared = SimpleNamespace(reach=lambda command: {module})
+        with mock.patch("omi_board.plans.use_cases.files_check.prepare_e2e", lambda *a: prepared), \
+                mock.patch("omi_board.plans.use_cases.files_check.e2e_commands", lambda text: [("x",)]):
+            found = check(SimpleNamespace(files=files), plan)
+        return found, files.reads[e2e]
+
+    def test_module_directly_in_the_package_is_checked_for_e2e_reach(self):
+        # Catches: `scripts + 2 < len(parts) - 1` rejecting omi_board/x.py.
+        found, reads = self._run("omi-board/scripts/omi_board/x.py")
+        self.assertEqual([f["test"] for f in found], ["omi-board/tests/e2e/x/test_x_cli.py"])
+        self.assertEqual(reads, 1)
+
+    def test_a_test_that_imports_and_reaches_the_module_is_reported_once(self):
+        # Catches: the e2e loop reporting again a test the importer loop already found.
+        from types import SimpleNamespace
+        from unittest import mock
+        module, e2e = "omi-board/scripts/omi_board/x.py", "omi-board/tests/e2e/x/test_x_cli.py"
+        files = _Files({module: "", e2e: "from omi_board import x\nrun_cli(root, 'x')\n"})
+        plan = parse_plan(f"# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `{module}`\n")
+        prepared = SimpleNamespace(reach=lambda command: {module})
+        with mock.patch("omi_board.plans.use_cases.files_check.prepare_e2e", lambda *a: prepared), \
+                mock.patch("omi_board.plans.use_cases.files_check.e2e_commands", lambda text: [("x",)]):
+            found = check(SimpleNamespace(files=files), plan)
+        self.assertEqual([f["test"] for f in found], [e2e])
+
+
 if __name__ == "__main__":
     unittest.main()

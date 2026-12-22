@@ -33,5 +33,19 @@ class FileNotes(unittest.TestCase):
         self.assertEqual(moved_names(task, "a/foo.py"), [])
 
 
+class DeleteItFrom(unittest.TestCase):
+    def test_delete_it_from_something_is_not_a_file_delete(self):
+        # Catches: "`old`: delete it from `__all__`" marking the whole file as deleted.
+        self.assertEqual(deleted_modules(_task("`old`: delete it from `__all__`")), [])
+        self.assertEqual(deleted_modules(_task("`old`: deletes it from `__all__`")), [])
+        self.assertEqual(deleted_modules(_task("delete it")), ["a/foo.py"])
+        self.assertEqual(deleted_modules(_task("delete it; callers use x")), ["a/foo.py"])
+
+    def test_delete_it_from_without_a_backticked_name_still_deletes(self):
+        for note in ("delete it from the repo", "delete it from disk"):
+            self.assertEqual(deleted_modules(_task(note)), ["a/foo.py"], note)
+        self.assertEqual(deleted_modules(_task("delete items from the list")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

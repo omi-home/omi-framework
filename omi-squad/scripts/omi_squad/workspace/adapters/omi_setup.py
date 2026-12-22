@@ -27,9 +27,9 @@ class OmiSetup:
         try:
             from omi_skills.setup.adapters.claude_settings import ClaudeSettings
             from omi_skills.setup.use_cases import apply_isolation
-        except (ImportError, AttributeError):
+        except (ImportError, AttributeError) as e:
             raise ConfigError(f"omi-squad needs omi-skills with the omi_skills package (0.11.0 or later); "
-                              f"found {scripts}") from None
+                              f"found {scripts} ({e})") from e
         return apply_isolation, ClaudeSettings
 
     def ensure_role_file(self) -> bool:

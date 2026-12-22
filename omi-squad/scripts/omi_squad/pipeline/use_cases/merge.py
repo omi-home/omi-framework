@@ -127,12 +127,13 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
     A requeued key's failed merge parks only when no run owns it any more: `_merge` holds
     `owner-<key>.lock` while it waits, so a drainer that can take that lock itself (then releases it)
     knows the owner is gone; a live owner handles its own conflict through state.json.
+    At its start and at its end the drain also parks every key an owner left unread (`_park_ownerless`).
     shortcut: one merge lock per workspace, enough while one host runs the squad."""
     handle, held = p.merge_lock.lock()
     if not held:
         return []
     try:
-        stops = []
+        stops = _park_ownerless(p, sq)
         merging = [r for r in p.board.queue("list") if r["state"] == "merging"]
         requeued = {r["key"] for r in merging}
         for row in merging:
@@ -177,9 +178,32 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
             if stop and (parks or (key in requeued and stop.kind == "merged")
                          or (all_merged and stop.kind == "merged")):
                 stops.append(stop)
-        return stops
+        return stops + _park_ownerless(p, sq)
     finally:
         p.merge_lock.unlock(handle)
+
+
+def _park_ownerless(p: Ports, sq: Squad) -> list[Stop]:
+    """Park (and return the stops of) keys whose owner run died before reading a failed merge: stage
+    `merging`, no queue row at `queued` or `merging`, a `merge_result` that is not `merged` and not `read`,
+    and an `owner-<key>.lock` this drainer can take itself. Called with the merge lock held. The read is
+    checked with the owner lock held: a live owner marks its result read before it releases that lock."""
+    active = {r["key"] for r in p.board.queue("list") if r["state"] in ("queued", "merging")}
+    stops = []
+    for item in p.board.call("list"):
+        key = item["key"]
+        if item.get("stage") != "merging" or key in active:
+            continue
+        owner, taken = p.merge_lock.lock(f"owner-{key}")
+        if not taken:
+            continue   # a live owner reads its own result
+        try:
+            result = p.state.load(key).get("merge_result")
+            if result and result["kind"] != "merged" and not result.get("read"):
+                stops.append(run_task_use._stop(p, sq, key, Stop(key, result["kind"], result["detail"])))
+        finally:
+            p.merge_lock.unlock(owner)
+    return stops
 
 
 def _clear_hand_queued(p: Ports, key: str) -> None:
@@ -203,8 +227,12 @@ def _merge(p: Ports, sq: Squad, key: str) -> dict:
         p.board.queue("add", key)
         while True:
             drain_queue(p, sq)
-            result = p.state.load(key).get("merge_result")
+            state = p.state.load(key)
+            result = state.get("merge_result")
             if result:
+                # Read before the owner lock goes: a drainer that can take it then leaves this result alone.
+                result["read"] = True
+                p.state.save(key, state)
                 return result
             time.sleep(POLL_SECONDS)
     finally:

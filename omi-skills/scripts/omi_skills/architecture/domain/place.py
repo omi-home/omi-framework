@@ -115,7 +115,8 @@ def place_of(rel: str, stack: str, packages=None) -> Place | None:
         if rest and rest[0] == "features":
             if len(rest) < 2:
                 return None
-            return Place(pkg, rest[1], _layer_of(rest[2:]))
+            feature = rest[1][:-3] if rest[1].endswith(".py") and len(rest) == 2 else rest[1]
+            return Place(pkg, feature, _layer_of(rest[2:]))
         return _from_feature(pkg, rest)
     # plugin: <plugin>/scripts/<pkg>/... or app-relative scripts/<pkg>/...
     # A folder under scripts/ is a package only when it has __init__.py (jobs/ is not);

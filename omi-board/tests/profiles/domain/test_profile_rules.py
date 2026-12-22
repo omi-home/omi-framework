@@ -1,7 +1,7 @@
 """omi_board.profiles.domain.profile_rules: a profile's own shape and its order."""
 import unittest
 
-from omi_board.profiles.domain.profile_rules import check_profile_shape, check_profiles, profile_order
+from omi_board.profiles.domain.profile_rules import check_profile, check_profile_shape, check_profiles, profile_order
 from omi_board.shared.domain.errors import BoardError
 
 BASE = {"name": "p", "role": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
@@ -29,6 +29,16 @@ class ProfileRules(unittest.TestCase):
         # Catches: an opencode profile with no pinned account, which no subscription can run.
         with self.assertRaisesRegex(BoardError, "opencode.*must pin an account"):
             check_profile_shape({**BASE, "harness": "opencode"})
+
+
+class CheckProfile(unittest.TestCase):
+    def test_unknown_account_is_refused(self):
+        with self.assertRaisesRegex(BoardError, "unknown account 'nope'"):
+            check_profile({**BASE, "account": "nope"}, ("claude-subscription",), {}, [])
+
+    def test_shape_is_checked_before_the_pin(self):
+        with self.assertRaisesRegex(BoardError, "role 'boss'"):
+            check_profile({**BASE, "role": "boss", "account": "nope"}, ("claude-subscription",), {}, [])
 
 
 def _account(name, kind="subscription", protocol=None):
@@ -60,6 +70,13 @@ class CheckProfiles(unittest.TestCase):
         with self.assertRaisesRegex(BoardError, "cannot use account"):
             check_profiles(self.profiles(pinned), ("claude-subscription",),
                            {"oa": (_account("oa", kind="api", protocol="openai-chat"), ["m1"])}, [])
+
+    def test_check_profiles_names_the_first_problem_in_list_order(self):
+        # Catches: every shape checked before any pin, which names a later profile's bad shape first.
+        first = {**BASE, "name": "a", "model": "m9", "enabled": True}
+        second = {**BASE, "name": "b", "effort": "turbo"}
+        with self.assertRaisesRegex(BoardError, "profile a: model 'm9' is not in subscription"):
+            check_profiles([first, second], ("claude-subscription",), {}, [(_account("s"), ["sonnet"])])
 
     def test_check_profiles_requires_engineer_and_reviewer(self):
         with self.assertRaisesRegex(BoardError, "at least one reviewer profile"):

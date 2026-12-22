@@ -152,6 +152,14 @@ class CheckTree(unittest.TestCase):
         self.assertEqual(flat[0].path, f"{APP}/{PKG}/pipeline.py")
         self.assertIn("pipeline/{domain,use_cases,adapters}/", flat[0].fix)
 
+    def test_source_named_like_a_test_is_one_mirror_violation(self):
+        # Catches (OMI-438): entry/jobs/test_counts.py read as a test and checked for a mirror.
+        _, vs = violations({**CLEAN, f"{PKG}/entry/jobs/test_counts.py": "import subprocess\n"}, True)
+        self.assertEqual([(v.rule, v.path, v.problem, v.fix) for v in vs],
+                         [("mirror", f"{APP}/{PKG}/entry/jobs/test_counts.py",
+                           "source file named like a test",
+                           "rename it: the gate treats this name as a test file")])
+
     def test_layers_domain_imports_io(self):
         # Catches: domain importing subprocess escaping rule 2 (line must be the import's).
         files = {**CLEAN, f"{PKG}/pipeline/domain/findings.py": "# header\nimport subprocess\n"}

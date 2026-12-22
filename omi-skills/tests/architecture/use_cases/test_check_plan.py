@@ -56,6 +56,18 @@ class CheckPlan(unittest.TestCase):
             "- Create: `omi-squad/tests/pipeline/use_cases/test_dispatch.py`"), files=TWO_BASE)
         self.assertEqual(found, [])
 
+    def test_created_template_in_a_package_is_not_flat(self):
+        # Catches (OMI-441): a created templates/x.md in a package reported flat.
+        found = findings(plan("- Create: `omi-squad/scripts/omi_squad/templates/x.md`"))
+        self.assertEqual(found, [])
+
+    def test_created_source_named_like_a_test_is_a_mirror_finding(self):
+        # Catches (OMI-438): entry/jobs/test_counts.py (source) taken for a test or a flat file.
+        found = findings(plan("- Create: `omi-squad/scripts/omi_squad/entry/jobs/test_counts.py`"))
+        self.assertEqual(found, [(1, "omi-squad/scripts/omi_squad/entry/jobs/test_counts.py",
+                                  "source file named like a test: mirror",
+                                  "rename it: the gate treats this name as a test file")])
+
     def test_script_folder_create_is_clean(self):
         # Catches (OMI-319): creating scripts/jobs/gate_job.py (a script run by path,
         # no __init__.py) reported flat by check_plan.

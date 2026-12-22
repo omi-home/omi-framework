@@ -69,7 +69,7 @@ def register(sub, common, command):
     p = command("import-plan", _cmd_import_plan, "import or re-import a plan as a feature and its tasks")
     p.add_argument("plan"); p.add_argument("--repo", help="repo path the tasks belong to, e.g. sandbox/api")
 
-    p = command("files-check", _cmd_files_check, "list tests that use a task's modified files but are not in its Files")
+    p = command("files-check", _cmd_files_check, "list what a plan misses: tests, importers and callers of a changed module, wrong paths, step-files, whole-folder or serial Run steps (--json: {\"missing\": [{task, test|kind|step, ..., line}]})")
     p.add_argument("plan"); p.add_argument("--repo", required=True, help="repo path, e.g. sandbox/api")
     p.add_argument("--task", type=int, help="check only this task")
     p.add_argument("--fix", action="store_true", help="add each flagged test to its task's Files in the plan")

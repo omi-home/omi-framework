@@ -71,8 +71,11 @@ class BoardClient:
     def files_check(self, plan_rel: str, repo: str, task: int | None = None) -> list[dict]:
         """Findings of `files-check`: [{"task", "test", "module", "line"}] for a test missing from its task's
         Files, Run-step findings {"task", "step", "folder"} (the step runs a whole tests folder) or
-        {"task", "step", "serial"} (the step runs test files serially), and {"kind": "importer"|"path"}
-        findings for a non-test importer of a deleted/moved-out module, or a Modify path that is not a file."""
+        {"task", "step", "serial"} (the step runs test files serially), and {"kind": "importer"|"caller"|"path"}
+        findings for a non-test importer of a deleted/moved-out module, a caller of a changed function, or a
+        Modify path that is not a file,
+        and {"task", "kind": "step-file", "path", "line"} findings for a file a step names that is missing from
+        the task's Files (no `test` or `module` key)."""
         args = ["files-check", plan_rel, "--repo", repo]
         if task is not None:
             args += ["--task", str(task)]

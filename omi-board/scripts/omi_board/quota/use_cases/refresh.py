@@ -1,3 +1,5 @@
+from typing import NoReturn
+
 from ..domain.samples import limit, resting
 from ..ports import Ports
 from ...shared.domain.errors import BoardError
@@ -5,7 +7,7 @@ from ...shared.domain.quota_sources import read_url
 from ...shared.domain.stamps import utc_stamp
 
 
-def _fail(p: Ports, row: dict, account: str, actor: str, now: str, exc: Exception):
+def _fail(p: Ports, row: dict, account: str, actor: str, now: str, exc: Exception) -> NoReturn:
     """Record a failed read or store as the account's last_error (unless it rests: its error is why) and raise it
     as a BoardError; an exception that is not one is reported by type only, never by its text."""
     if not isinstance(exc, BoardError):

@@ -22,6 +22,8 @@ class DroppedComments(unittest.TestCase):
         text = refusal(counts)
         self.assertTrue(text.startswith("The gate refused the change:"))
         self.assertIn("It removes 3 shortcut: markers and adds 2.", text)
+        one = refusal({"comments_removed": 0, "comments_added": 0, "shortcuts_removed": 1, "shortcuts_added": 0})
+        self.assertIn("It removes 1 shortcut: marker and adds 0.", one)
 
     def test_no_loss_is_none(self):
         counts = {"comments_removed": 2, "comments_added": 2, "shortcuts_removed": 1, "shortcuts_added": 1}

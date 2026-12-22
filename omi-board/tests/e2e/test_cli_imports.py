@@ -70,6 +70,16 @@ class CliImports(unittest.TestCase):
                 self.assertEqual(r.stderr.strip().splitlines()[-1], "0", r.stderr[-300:])
                 self._assert_not_loaded(r.stdout)
 
+    def test_set_and_profile_list_and_move_load_no_quota(self):
+        # Catches: set/list/move printing through the full `show`, which loads each account's usage.
+        with tempfile.TemporaryDirectory() as root:
+            self._run_cli(root, "profile", "add", "p1", "--role", "reviewer", "--model", "m",
+                          "--effort", "low", "--level", "low")
+            for argv in (("set", "max_parallel", "3"), ("profile", "list"), ("profile", "move", "p1", "1")):
+                r = self._run_cli(root, *argv)
+                self.assertEqual(r.stderr.strip().splitlines()[-1], "0", r.stderr[-300:])
+                self._assert_not_loaded(r.stdout)
+
     def test_models_fetch_loads_the_catalog(self):
         with tempfile.TemporaryDirectory() as root:
             self._run_cli(root, "account", "add", "a1", "--kind", "api", "--protocol", "openai-chat",

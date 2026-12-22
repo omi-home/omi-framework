@@ -9,9 +9,11 @@ class FakeFileSource:
         self._texts = dict(texts)
         self._root = Path(root) if root else Path("/fixture")
         self.reads = []
+        self.file_calls = 0
 
     def files(self, cfg, app, exts):
         """App-relative paths under the app with matching extensions; cfg.ignore is not applied."""
+        self.file_calls += 1
         prefix = "" if app.path == "." else app.path + "/"
         out = []
         for rel in sorted(self._texts):

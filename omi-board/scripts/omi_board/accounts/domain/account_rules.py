@@ -7,6 +7,7 @@ from collections.abc import Callable
 from .secret_hint import hint
 from ...shared.domain.errors import BoardError
 from ...shared.domain.harnesses import HARNESSES
+from ...shared.domain.ordering import place as place_in_order
 from ...shared.domain.providers import provider_of
 from ...shared.domain.quota_sources import source_info
 
@@ -116,10 +117,7 @@ def place(names, name, priority) -> tuple[list[str], int]:
     """The subscription order with `name` at `priority` (1-based, clamped to the end) and the position it got."""
     if isinstance(priority, bool) or not str(priority).strip().isdecimal() or int(priority) < 1:
         raise BoardError(f"priority '{priority}' must be a whole number ≥ 1")
-    names = [n for n in names if n != name]
-    position = min(int(priority), len(names) + 1)
-    names.insert(position - 1, name)
-    return names, position
+    return place_in_order(names, name, int(priority))
 
 
 def usable_by(account, harness: str) -> bool:

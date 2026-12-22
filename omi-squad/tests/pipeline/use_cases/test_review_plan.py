@@ -57,7 +57,7 @@ class PlanReview(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")
         self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
         code, out, err = run_cli(self.sq.root, "review-plan", "docs/plans/p.md")
-        self.assertEqual((code, out.strip()), (0, "no findings"), err)
+        self.assertEqual((code, out.strip()), (0, "no blocking findings (nits, if any, are findings on the board)"), err)
 
     def test_review_plan_nit_only_does_not_stop(self):
         # Catches: review-plan stopping at findings for a nit-only review instead of recording and clearing.

@@ -77,10 +77,9 @@ def check_profile(profile: dict, providers, pins, subscriptions) -> None:
 
 
 def check_profiles(profiles: list[dict], providers, pins, subscriptions) -> None:
-    """Every profile's shape, an enabled one's pin/model (through check_profile), plus the required roles."""
+    """Each profile in list order: its shape, then an enabled one's pin/model; plus the required roles."""
     for profile in profiles:
         check_profile_shape(profile, providers)
-    for profile in profiles:
         if profile["enabled"]:   # an off profile's model and pin are checked when it is turned on
-            check_profile(profile, providers, pins, subscriptions)
+            _check_enabled_pin(profile, pins, subscriptions)
     check_required_roles(profiles)
