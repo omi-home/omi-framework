@@ -7,7 +7,7 @@ from ...shared.domain.errors import BoardError
 
 def import_setting(p: Ports, actor: str) -> dict:
     """Fill an empty board from the setting file. The file is rewritten last, inside the caller's transaction, so
-    a failed write rolls the board back too. Returns the data dict for the CLI (see cli._cmd_sc_import_setting)."""
+    a failed write rolls the board back too. Returns the data dict for the CLI (see entry/cli/settings_commands._cmd_sc_import_setting)."""
     raw, setting = p.setting_file.read()
     if raw is None:
         return {"imported": False}
