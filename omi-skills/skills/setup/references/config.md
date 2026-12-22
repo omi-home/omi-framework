@@ -101,7 +101,7 @@ still name-checked.
 
 Run only with `skills.architecture` true. Feature folders, per stack: `go` `internal/<feature>`
 (not `platform`); `python` `src/<pkg>/features/<feature>`; `react` `src/features/<feature>`;
-`nextjs` `features/<feature>` or `src/features/<feature>`; `dotnet` `src/<App>/Features/<Feature>`.
+`nextjs` `features/<feature>` or `src/features/<feature>`; `dotnet` `src/<App>/Features/<Feature>` or `Features/<Feature>`.
 Rules `layers`, `flat`, `mirror` and `sections` apply per stack inside them; each violation
 names the file, the line for an import or a call, and where the code goes.
 
