@@ -53,7 +53,8 @@ the references. Follow what is there; use a default only where nothing is chosen
 ## 2. Feature anatomy
 
 Inside a feature, code lives only in `domain/`, `use_cases/`, `adapters/` or `ports.py`
-(Go: `{domain,usecase,adapter}`; .NET: `{Domain,UseCases,Adapters}`). One responsibility
+(Go: `{domain,usecase,adapter}`, where an adapter folder is named by its
+technology, `adapter/httpapi/` or `adapter/postgres/`; .NET: `{Domain,UseCases,Adapters}`). One responsibility
 per file; a new responsibility is a new file in its layer.
 
 | Part | Does | Does not |
