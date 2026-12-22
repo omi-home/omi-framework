@@ -36,15 +36,19 @@ def open_board(root: Path) -> sqlite3.Connection:
     id_prefix(root)
     board_dir(root).mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(board_dir(root) / "board.db", timeout=5, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=5000")
-    conn.execute("PRAGMA foreign_keys=ON")
-    _switch_to_wal(conn)
-    schema.migrate(conn)
-    if not conn.execute("SELECT 1 FROM projects WHERE id=1").fetchone():
-        conn.execute("INSERT OR IGNORE INTO projects(id, name) VALUES (1, ?)", (root.resolve().name,))
-    if os.name != "nt":
-        _make_private(board_dir(root))
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA foreign_keys=ON")
+        _switch_to_wal(conn)
+        schema.migrate(conn)
+        if not conn.execute("SELECT 1 FROM projects WHERE id=1").fetchone():
+            conn.execute("INSERT OR IGNORE INTO projects(id, name) VALUES (1, ?)", (root.resolve().name,))
+        if os.name != "nt":
+            _make_private(board_dir(root))
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
