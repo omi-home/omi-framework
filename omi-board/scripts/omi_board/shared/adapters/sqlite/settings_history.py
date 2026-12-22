@@ -1,5 +1,4 @@
 """The settings history: one settings_events row per changed field of a setting, account or profile."""
-_HISTORY = 20
 
 
 def log_change(conn, actor, entity, name, field, old, new, always=False) -> None:
