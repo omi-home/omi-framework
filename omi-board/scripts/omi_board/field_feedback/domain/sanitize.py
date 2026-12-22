@@ -21,7 +21,7 @@ _TOKEN = re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}|\bghp_[A-Za-z0-9]{16,}|\bBearer\s
 _PATH = re.compile(r"(?<![\w])[A-Za-z]:[\\/]"                 # X:/ or X:\
                    r"|(?<![\w./~])~/"                         # ~/
                    r"|(?<![\w\\])\\\\[^\s\\]+\\"              # \\host\
-                   r"|(?<![\w./:~])/[^\s/\"'`]+/[^\s/\"'`]")  # /a/b (two or more segments)
+                   r"|(?<![\w.~])(?<!:/)/[^\s/\"'`]+/[^\s/\"'`]")  # /a/b (two or more segments)
 _QUOTES = {'"': '"', "'": "'", "`": "`"}
 _TRAILING = ".,;:!?)]}>"
 

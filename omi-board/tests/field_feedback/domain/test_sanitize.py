@@ -53,6 +53,19 @@ def test_other_path_forms_are_redacted():
     assert clean == "a [redacted] and [redacted] and [redacted] (see [redacted]).\n"
 
 
+@pytest.mark.parametrize("text", ["file:///home/jane/shop/x.go", "scp srv:/srv/shop/db.sql",
+                                  "PATH=$HOME/bin:/home/jane/shop/bin"])
+def test_a_path_after_a_colon_or_slash_is_redacted(text):
+    clean, count = sanitize(text, [], ROOTS)
+    assert count == 1
+    assert "jane" not in clean and "shop" not in clean
+
+
+def test_framework_text_after_a_colon_is_kept():
+    text = "see:/opt/omi/skills/x and https://github.com/omi-home/omi-framework/pull/1 /omi-skills:plan a/b/c\n"
+    assert sanitize(text, [], ROOTS) == (text, 0)
+
+
 def test_a_redaction_is_not_matched_again():
     clean, count = sanitize("token Bearer abc.def and the word redacted", ["redacted"], ROOTS)
     assert count == 2
