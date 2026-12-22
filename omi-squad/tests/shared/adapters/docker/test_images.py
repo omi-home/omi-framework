@@ -1,5 +1,6 @@
 """Docker images: dockerfile, image names, build context, ensure_image and its lock."""
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -70,6 +71,18 @@ class Images(unittest.TestCase):
             self.assertIn("pytest-xdist>=3.2", text)
             self.assertLess(text.index("pytest-xdist"), text.rindex("USER node"))   # last USER: the header comment says it too
 
+    def test_go_image_has_pinned_checked_golangci_lint(self):
+        # Catches: a Go image whose golangci-lint is unpinned (latest) or fetched without a
+        # checksum, so a tampered/misbuilt download ships silently.
+        text = images_mod.dockerfile(["go"])
+        self.assertNotRegex(text, r"GOLANGCI_LINT_VERSION=.*latest")
+        self.assertRegex(text, r"GOLANGCI_LINT_VERSION=v?2\.\d+\.\d+")
+        hashes = re.findall(r"\b[0-9a-f]{64}\b", text)
+        self.assertGreaterEqual(len(hashes), 2, text)
+        self.assertIn("sha256sum -c", text)
+        self.assertIn("golangci-lint", text)
+        self.assertLess(text.index("GOLANGCI_LINT_VERSION"), text.rindex("USER node"))
+
     def test_build_context_role_skills(self):
         jobs = self.tmp / "jobs"
         jobs.mkdir()
@@ -97,7 +110,7 @@ class Images(unittest.TestCase):
 
     def test_browser_variant(self):
         self.assertEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0"),
-                         "omi-agent-go-postgres:629ced2bd630")
+                         "omi-agent-go-postgres:0b2dc700061f")
         self.assertNotEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0"),
                             images_mod.image_name(self.sq, "0.5.0", "0.1.0", extra=("browser",)))
         text = images_mod.dockerfile([], extra=("browser",))

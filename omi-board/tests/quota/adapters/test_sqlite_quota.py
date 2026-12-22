@@ -1,4 +1,5 @@
 """omi_board.quota.adapters.sqlite_quota: samples, the squad's use in a window, and the account columns quota writes."""
+import sqlite3
 import tempfile
 import unittest
 
@@ -78,6 +79,11 @@ class SqliteQuotaTest(unittest.TestCase):
         self.assertEqual(tuple(event), ("last_error", None, "HTTP 401"))
         with self.assertRaisesRegex(BoardError, "unknown account 'X'"):
             self.quota.usage_retry_after("X")
+
+
+    def test_board_errors_is_a_locked_board(self):
+        # Catches: the use case unable to tell a locked board from a failed read.
+        self.assertEqual(SqliteQuota.board_errors, (sqlite3.OperationalError,))
 
 
 if __name__ == "__main__":

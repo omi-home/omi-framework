@@ -1,3 +1,55 @@
+## 0.14.0 (2026-12-22)
+
+### Features
+
+- setup writes golangci-lint and eslint configs
+- setup turns the architecture rules on for a new project
+- the plan check knows Go, React and Next.js layouts
+- omi-check enforces the Clean layout in React and Next.js apps
+- Clean layout rules for React and Next.js
+- omi-check enforces the Clean layout in Go apps
+- Clean layout rules for Go
+
+### Fixes
+
+- lint says what to add to an own golangci config
+- the Go import reader stops at the head of the file
+- GoImports reads the head of a file as tokens
+- eslint entry lists match web_place
+- proxy.ts and proxy.js are an entry of a Next.js app
+- a one-line import group ends on its line
+- AppFiles.present, so omi-check does not read the port call as file I/O in a use case
+- depguard entries are exact or path forms so netshop is not net (F-6)
+- an eslintrc config counts as the app's own in setup lint (F-3)
+- eslint library rules match anchored regexes, not path segments (F-2)
+- setup lint refuses a project with architecture off (F-1)
+- python layout test checks every IMPORTS key is a guide file (F-212)
+- config.md lists Features/<Feature> for a lone dotnet app (F-214)
+- feature detection sees a lone dotnet app's Features and skips cache folders (F-1..F-3)
+- a .py plan path never goes to a go, react or nextjs app
+- a Python file in a Go or web repo is still checked as a plugin path
+- plan check names repo-relative sources, configured app beats a synthetic one (F-1..F-3)
+- WebImports reads specifiers once, so aliased and relative imports on one line both resolve
+- catch-all tsconfig path and relative imports no longer mangled by an alias
+- components/ui is exempt from the fetch rule, shared-to-feature case runs (F-1, F-3)
+- Go library rule runs without go.mod
+- platform importing cmd is told to move code into platform (F-2)
+- a feature's e2e folder is not flat (F-1)
+- Go fix texts per refused import, platform/domain keeps out of features (F-1, F-2, F-4)
+- any Go file outside the layer folders is flat (F-3)
+- python apps get the entry folder and the layered guide
+
+### Other
+
+- Go and React guides teach the Clean layout
+- file access of setup lint goes through its own AppFiles port (F-4)
+- drop the config check web_place never needed (F-2)
+- python layout test reads one token per line and checks the guide's imports
+
+### Not verified
+
+- OMI-460.3: `golangci-lint version` works in the squad's Go image. (no Docker in the check environment; checked by hand: the Go layer built on the squad base image runs golangci-lint 2.16.0 as the agent user)
+
 ## 0.13.1 (2026-12-22)
 
 ### Fixes

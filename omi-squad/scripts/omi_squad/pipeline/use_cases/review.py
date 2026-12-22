@@ -1,5 +1,5 @@
 """The task review: a reviewer of the task's risk on the gated diff, resumed on a re-review."""
-from ..domain.findings import FINDING, new_findings
+from ..domain.findings import FINDING, new_findings, unread_verdict
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.squad import Squad
@@ -88,6 +88,8 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
         return Stop(key, "blocked", "reviewer wrote no review.md")
     previous = p.runs.read(key, "review-previous.md") or ""
     findings = new_findings(written, previous)
+    if unread_verdict(written, previous):
+        return Stop(key, "findings", f"runs/{key}/review.md")
     # A finding whose line says `outside Files:` is work beyond this task's Files: record it like a
     # nit (verbatim, dedup) and never stop (OMI-283). Any other non-nit stops at findings.
     # `finding add --from` without --file refuses a file-less line, so it stops like a risk.

@@ -1,3 +1,21 @@
+## 0.15.0 (2026-12-22)
+
+### Features
+
+- golangci-lint in the Go image
+
+### Fixes
+
+- an unread finding line beside nits stops the merge
+- a finding on several lines stops the merge
+- go image hash pin follows the reverted PATH line (F-209)
+- test_images checks only the version line, import re at module top (F-210, F-211)
+- go image PATH without /usr/local/bin (F-209)
+
+### Not verified
+
+- OMI-460.3: `golangci-lint version` works in the squad's Go image. (no Docker in the check environment; checked by hand: the Go layer built on the squad base image runs golangci-lint 2.16.0 as the agent user)
+
 ## 0.14.1 (2026-12-22)
 
 ### Fixes

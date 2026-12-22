@@ -7,7 +7,7 @@ from pathlib import Path
 from omi_skills.shared.adapters.file_walk import IGNORED_DIRS
 from omi_skills.shared.domain.stacks import DEFAULT_MIGRATIONS
 
-from ..domain.stack_detection import MAX_DEPTH
+from ..domain.stack_detection import FEATURE_EXCLUDED, FEATURE_FOLDERS, MAX_DEPTH, PLACEHOLDER_FILES
 
 SKIP_DIRS = IGNORED_DIRS | {".claude", ".idea", ".vscode"}
 
@@ -102,6 +102,18 @@ def _database_project(rel: str, here: Path) -> str | None:
     return None
 
 
+def _has_features(here: Path, stack: str) -> bool:
+    """True when a feature folder of the stack holds a file besides the placeholders."""
+    skip = FEATURE_EXCLUDED.get(stack, set())
+    for pattern in FEATURE_FOLDERS.get(stack, ()):
+        for folder in here.glob(pattern):
+            if folder.is_dir() and folder.name not in skip and any(
+                    f.is_file() and f.name not in PLACEHOLDER_FILES
+                    and not SKIP_DIRS.intersection(f.relative_to(folder).parts) for f in folder.rglob("*")):
+                return True
+    return False
+
+
 class ProjectTree:
     def walk_dirs(self, root):
         yield from _walk_dirs(root)
@@ -129,3 +141,6 @@ class ProjectTree:
 
     def database_project(self, rel, here) -> str | None:
         return _database_project(rel, here)
+
+    def has_features(self, here, stack) -> bool:
+        return _has_features(here, stack)

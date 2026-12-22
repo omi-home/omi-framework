@@ -39,6 +39,7 @@ folder's name as the project. `redact`: words removed from reports (case-insensi
 | `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. An entry may be `{"run": "<cmd>", "paths": [...]}`: paths are relative to the app; the squad gate runs it only when a changed file is under one of them; omitted = always. |
 | `verify` | Commands run from the project root (a root `make test`). Shown to Claude in the always-on conventions. |
 | `ignore` | Globs relative to the project root that omi-check skips (generated code, legacy folders). |
+| `architecture` | `true` turns on the architecture rules of each stack (below). `detect` proposes it for a new project (a code app, no feature folder with a file yet); on a project with features it leaves it out and notes it, and `setup` asks. Off, the output is as before. |
 | `mode` | `block` (default): the Stop hook blocks a turn with new violations. `warn`: report only. |
 
 Never scanned: `.git`, `node_modules`, `.next`, `dist`, `build`, `out`, `bin`, `obj`,
@@ -84,7 +85,7 @@ still name-checked.
   `loading`, `error`, `not-found`, `route`, `template`, `default`, `global-error`,
   metadata images, `sitemap`, `robots`, `manifest`). Everything else goes in
   `features/<feature>/`, `shared/` or `components/ui/` (optionally under `src/`), plus
-  `middleware`, `instrumentation`, root `*.config.*`, `next-env.d.ts`. shadcn: `init`
+  `middleware`, `proxy`, `instrumentation`, root `*.config.*`, `next-env.d.ts`. shadcn: `init`
   always writes `lib/utils.ts`, so after it move that file to `shared/utils.ts` and set
   `aliases.utils` in `components.json` to `@/shared/utils`; `add` then rewrites
   `@/lib/utils` imports to it (shadcn CLI 4.24; its own components import `cn` from the
@@ -95,6 +96,23 @@ still name-checked.
   modules camelCase or kebab-case. Suffixes `.test`, `.spec`, `.stories`, `.d` are fine.
   Files directly in `components/ui/` may be kebab-case (`dropdown-menu.tsx`), as the
   shadcn CLI writes them.
+
+## Architecture rules (`architecture`)
+
+Run only with `skills.architecture` true. Feature folders, per stack: `go` `internal/<feature>`
+(not `platform`); `python` `src/<pkg>/features/<feature>`; `react` `src/features/<feature>`;
+`nextjs` `features/<feature>` or `src/features/<feature>`; `dotnet` `src/<App>/Features/<Feature>` or `Features/<Feature>`.
+Rules `layers`, `flat`, `mirror` and `sections` apply per stack inside them; each violation
+names the file, the line for an import or a call, and where the code goes.
+
+Linter configs (`go`, `react`, `nextjs`): `<omi-setup> lint --app <path>` needs `skills.architecture` true (else exit 1), then writes `.golangci.yml`
+(Go) or `eslint.omi.mjs` and `eslint.config.mjs` (React, Next.js) from `templates/lint/`, each
+only when the app has none, and adds `golangci-lint run ./...` or `npx --no-install eslint .`
+to the app's `verify` once. An existing config is never changed: the command prints the import
+line and the `...omi` entry to add; for Go it prints the template's `linters:` block to merge in
+(none when the config already holds both `domain` and `usecase` globs). An eslint 8 style config (`.eslintrc*`, `eslintConfig` in
+`package.json`) counts as the app's own: only `eslint.omi.mjs` is written, with a note that eslint 9+
+needs an `eslint.config.*`. It installs nothing; it prints the one install command.
 
 ## Database projects (stack `database`, PostgreSQL)
 

@@ -1,0 +1,149 @@
+"""write_lint use case over fakes: new app, own config, second run, stack without a linter."""
+import copy
+import unittest
+from pathlib import PurePosixPath
+
+from helpers import SCRIPTS  # noqa: F401
+from omi_skills.setup.use_cases.write_lint import write_lint
+
+ROOT = PurePosixPath("/p")
+FILES = {
+    "go": {".golangci.yml": "version: \"2\"\n# c\nlinters:\n  enable:\n    - depguard\n"
+           "  # database/sql\n  files: [\"**/internal/*/domain/**\", \"**/internal/*/usecase/**\"]\n"},
+    "react": {"eslint.omi.mjs": "export default [];\n", "eslint.config.mjs": "import omi from './eslint.omi.mjs';\n"},
+}
+
+
+class FakeTemplates:
+    def __init__(self, disk):
+        self.disk = disk
+
+    def lint(self, stack):
+        return FILES["react" if stack == "nextjs" else stack]
+
+
+class FakeFiles:
+    def __init__(self, disk):
+        self.disk = disk
+
+    def present(self, path):
+        return str(path) in self.disk
+
+    def read(self, path):
+        return self.disk[str(path)]
+
+    def write(self, path, text):
+        self.disk[str(path)] = text
+
+
+class FakeSettings:
+    def __init__(self, apps, architecture=True):
+        self.data = {"version": 1, "skills": {"apps": apps, "architecture": architecture}}
+        self.saves = 0
+
+    def read(self, root):
+        return copy.deepcopy(self.data)
+
+    def save(self, root, data):
+        self.data = copy.deepcopy(data)
+        self.saves += 1
+
+
+class WriteLint(unittest.TestCase):
+    def test_new_go_app_gets_config_and_verify_once(self):
+        # Catches: no config written, or the command added twice on a second run.
+        disk, settings = {}, FakeSettings([{"path": "api", "stack": "go", "verify": ["go test ./..."]}])
+        lines = write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
+        self.assertEqual(disk, {"/p/api/.golangci.yml": FILES["go"][".golangci.yml"]})
+        self.assertEqual(settings.data["skills"]["apps"][0]["verify"], ["go test ./...", "golangci-lint run ./..."])
+        self.assertTrue(any("golangci-lint" in line for line in lines))
+        before, saves = copy.deepcopy(settings.data), settings.saves
+        write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
+        self.assertEqual((settings.data, settings.saves), (before, saves))
+        self.assertEqual(len(disk), 1)
+
+    def test_own_go_config_is_untouched(self):
+        # Catches: an existing linter config overwritten.
+        disk = {"/p/api/.golangci.yaml": "mine\n"}
+        write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), FakeSettings([{"path": "api", "stack": "go"}]))
+        self.assertEqual(disk, {"/p/api/.golangci.yaml": "mine\n"})
+
+    def test_own_go_config_without_globs_says_what_to_add(self):
+        # Catches: library rules silently missing; the config changed.
+        for name in (".golangci.yml", ".golangci.toml"):
+            with self.subTest(name=name):
+                disk = {f"/p/api/{name}": "mine\n"}
+                lines = write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk),
+                                   FakeSettings([{"path": "api", "stack": "go"}]))
+                self.assertEqual(disk, {f"/p/api/{name}": "mine\n"})
+                text = "\n".join(lines)
+                tail = FILES["go"][".golangci.yml"].split("linters:", 1)[1]
+                self.assertIn(f"add to api/{name} (merge into its linters section, as YAML):\nlinters:" + tail.rstrip("\n"), text)
+                for want in ("depguard", "**/internal/*/domain/**", "**/internal/*/usecase/**", "database/sql"):
+                    self.assertIn(want, text)
+
+    def test_own_go_config_with_both_globs_gets_no_add_lines(self):
+        disk = {"/p/api/.golangci.yml": 'x: ["**/internal/*/domain/**", "**/internal/*/usecase/**"]\n'}
+        lines = write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), FakeSettings([{"path": "api", "stack": "go"}]))
+        self.assertFalse(any(line.startswith("add to") for line in lines))
+
+    def test_own_eslint_config_is_untouched_and_lines_say_what_to_add(self):
+        # Catches: eslint.config.* replaced; the user left without the import line.
+        disk = {"/p/web/eslint.config.js": "export default [];\n"}
+        settings = FakeSettings([{"path": "web", "stack": "react"}])
+        lines = write_lint(ROOT, "web", FakeTemplates(disk), FakeFiles(disk), settings)
+        self.assertEqual(disk["/p/web/eslint.config.js"], "export default [];\n")
+        self.assertNotIn("/p/web/eslint.config.mjs", disk)
+        self.assertEqual(disk["/p/web/eslint.omi.mjs"], FILES["react"]["eslint.omi.mjs"])
+        text = "\n".join(lines)
+        self.assertIn('import omi from "./eslint.omi.mjs";', text)
+        self.assertIn("...omi", text)
+        self.assertEqual(settings.data["skills"]["apps"][0]["verify"], ["npx --no-install eslint ."])
+
+    def test_new_web_app_gets_both_files_and_a_second_run_is_silent_on_disk(self):
+        disk, settings = {}, FakeSettings([{"path": ".", "stack": "nextjs"}])
+        write_lint(ROOT, ".", FakeTemplates(disk), FakeFiles(disk), settings)
+        self.assertEqual(set(disk), {"/p/eslint.omi.mjs", "/p/eslint.config.mjs"})
+        before = dict(disk)
+        lines = write_lint(ROOT, ".", FakeTemplates(disk), FakeFiles(disk), settings)
+        self.assertEqual(disk, before)
+        self.assertNotIn("...omi", "\n".join(lines))  # the config already holds the import
+
+    def test_command_given_as_object_counts_as_present(self):
+        settings = FakeSettings([{"path": "api", "stack": "go", "verify": [{"run": "golangci-lint run ./..."}]}])
+        write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
+        self.assertEqual(settings.saves, 0)
+
+    def test_legacy_eslint_config_gets_only_the_omi_file(self):
+        # Catches: an eslint.config.mjs written beside an .eslintrc, which eslint 9 would then use alone.
+        for name, text in ((".eslintrc.json", "{}"), ("package.json", '{"eslintConfig": {}}')):
+            with self.subTest(name=name):
+                disk = {f"/p/web/{name}": text}
+                lines = write_lint(ROOT, "web", FakeTemplates(disk), FakeFiles(disk), FakeSettings([{"path": "web", "stack": "nextjs"}]))
+                self.assertEqual(set(disk), {f"/p/web/{name}", "/p/web/eslint.omi.mjs"})
+                self.assertEqual(disk[f"/p/web/{name}"], text)
+                self.assertIn("eslint.config.*", "\n".join(lines))
+                self.assertIn("...omi", "\n".join(lines))
+
+    def test_package_json_without_eslint_config_is_no_config(self):
+        disk = {"/p/web/package.json": "{}"}
+        write_lint(ROOT, "web", FakeTemplates(disk), FakeFiles(disk), FakeSettings([{"path": "web", "stack": "react"}]))
+        self.assertIn("/p/web/eslint.config.mjs", disk)
+
+    def test_architecture_off_writes_nothing(self):
+        # Catches: layer rules and a failing lint command forced on a project that has them off.
+        disk, settings = {}, FakeSettings([{"path": "api", "stack": "go"}], architecture=False)
+        with self.assertRaisesRegex(ValueError, "architecture rules are off"):
+            write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
+        self.assertEqual((disk, settings.saves), ({}, 0))
+
+    def test_stack_without_linter_and_unknown_app_are_errors(self):
+        settings = FakeSettings([{"path": "api", "stack": "python"}])
+        with self.assertRaisesRegex(ValueError, "python"):
+            write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
+        with self.assertRaisesRegex(ValueError, "no app"):
+            write_lint(ROOT, "nope", FakeTemplates({}), FakeFiles({}), settings)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,6 @@
 """omi_board.quota.use_cases.refresh: read an account's quota from its provider now."""
 import json
+import sqlite3
 import tempfile
 import unittest
 import urllib.error
@@ -280,6 +281,53 @@ class Refresh(unittest.TestCase):
         row = self.conn.execute("SELECT last_error, resting_until FROM accounts WHERE name='A'").fetchone()
         self.assertEqual(tuple(row), ("usage limit: five_hour rejected", "2026-12-07T12:00:00.000Z"))
         self.assertFalse(self.conn.in_transaction)
+
+    def _failing_ports(self, read=None, store=None):
+        import dataclasses
+        ports = quota_ports(self.conn, opener=FakeHttp(usage=lambda: _Response(200, MESSAGES_HEADERS),
+                                                       messages=lambda: _Response(200, MESSAGES_HEADERS)))
+        if read is not None:
+            class Reader:
+                def read_quota(self, *a, **k):
+                    raise read
+            ports = dataclasses.replace(ports, readers=type("R", (), {"reader_for": lambda s, src: Reader()})())
+        if store is not None:
+            inner = ports.quota
+
+            class Quota:
+                board_errors = inner.board_errors
+                transaction = inner.transaction
+                set_last_error = inner.set_last_error
+
+                def store_samples(self, *a, **k):
+                    raise store
+            ports = dataclasses.replace(ports, quota=Quota())
+        return ports
+
+    def _last_error(self):
+        return self.conn.execute("SELECT last_error FROM accounts WHERE name='A'").fetchone()[0]
+
+    def test_refresh_board_error_from_read_passes_through(self):
+        # Catches: a locked board stored as the account's last_error and reported as a BoardError.
+        locked = sqlite3.OperationalError("database is locked")
+        with self.assertRaises(sqlite3.OperationalError) as cm:
+            refresh(self._failing_ports(read=locked), "A", "t", NOW)
+        self.assertIs(cm.exception, locked)
+        self.assertIsNone(self._last_error())
+
+    def test_refresh_board_error_from_store_passes_through(self):
+        # Catches: a locked board while storing samples recorded as a quota error.
+        locked = sqlite3.OperationalError("database is locked")
+        with self.assertRaises(sqlite3.OperationalError) as cm:
+            refresh(self._failing_ports(store=locked), "A", "t", NOW)
+        self.assertIs(cm.exception, locked)
+        self.assertIsNone(self._last_error())
+
+    def test_refresh_other_exception_is_recorded_by_type(self):
+        # Catches: the board_errors pass-through swallowing every exception class.
+        with self.assertRaisesRegex(BoardError, r"unexpected answer \(ValueError\)"):
+            refresh(self._failing_ports(read=ValueError("x")), "A", "t", NOW)
+        self.assertIn("unexpected answer (ValueError)", self._last_error())
 
 
 if __name__ == "__main__":

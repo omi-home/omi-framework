@@ -11,16 +11,20 @@ _BARE = re.compile(r"""^\s*import\s*["']([^"']+)["']""", re.MULTILINE)
 
 
 class JsImports:
-    def imports(self, text: str, module: str) -> list[tuple[int, str]]:
-        """(line, resolved path without extension or bare specifier) per import."""
+    def specifiers(self, text: str) -> list[tuple[int, str]]:
+        """(line, specifier as written) per import."""
         found: list[tuple[int, str]] = []
         for match in _FROM.finditer(text):
             # Line of the `from "…"` specifier (F2: a multi-line import starts earlier).
-            found.append((text.count("\n", 0, match.start(1)) + 1, self._resolve(match.group(1), module)))
+            found.append((text.count("\n", 0, match.start(1)) + 1, match.group(1)))
         for pattern in (_DYNAMIC, _BARE):
             for match in pattern.finditer(text):
-                found.append((text.count("\n", 0, match.start()) + 1, self._resolve(match.group(1), module)))
-        return sorted(found)
+                found.append((text.count("\n", 0, match.start()) + 1, match.group(1)))
+        return found
+
+    def imports(self, text: str, module: str) -> list[tuple[int, str]]:
+        """(line, resolved path without extension or bare specifier) per import."""
+        return sorted((line, self.resolve(spec, module)) for line, spec in self.specifiers(text))
 
     def io_calls(self, text: str) -> list[IoCall]:
         """No path I/O check for JavaScript."""
@@ -39,7 +43,7 @@ class JsImports:
         return set()
 
     @staticmethod
-    def _resolve(spec: str, module: str) -> str:
+    def resolve(spec: str, module: str) -> str:
         """Relative specifiers resolve against the importing file's folder; bare ones stay."""
         if not spec.startswith("."):
             return spec

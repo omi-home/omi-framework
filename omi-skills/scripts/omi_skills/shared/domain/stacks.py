@@ -145,10 +145,10 @@ STACKS: dict[str, StackRules] = {
     ),
     "python": StackRules(
         (".py",),
-        _rx(r"^src/[a-z_][a-z0-9_]*/(features/[^/]+/.+|features/__init__\.py|shared/.+"
+        _rx(r"^src/[a-z_][a-z0-9_]*/(features/[^/]+/.+|features/__init__\.py|shared/.+|entry/.+"
             r"|(__init__|__main__|main|app|config)\.py)$",
             r"^alembic/env\.py$", r"^conftest\.py$"),
-        "move into src/<pkg>/features/<feature>/ or src/<pkg>/shared/",
+        "move into src/<pkg>/features/<feature>/, src/<pkg>/shared/ or src/<pkg>/entry/",
         python_names,
     ),
     "dotnet": StackRules(
@@ -166,7 +166,7 @@ STACKS: dict[str, StackRules] = {
     ),
     "nextjs": StackRules(
         WEB_EXTS,
-        _rx(r"^(src/)?(features/[^/]+/.+|shared/.+|components/ui/.+|(middleware|instrumentation)\.(ts|js))$",
+        _rx(r"^(src/)?(features/[^/]+/.+|shared/.+|components/ui/.+|(middleware|proxy|instrumentation)\.(ts|js))$",
             CONFIG_FILE, r"^next-env\.d\.ts$"),
         "move into features/<feature>/ or shared/",
         web_names,

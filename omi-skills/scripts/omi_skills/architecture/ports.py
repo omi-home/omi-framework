@@ -26,3 +26,37 @@ class ImportReader(Protocol):
     def attribute_names(self, text: str) -> set[str]:
         """Attribute names used in one source text; empty for languages not read."""
         ...
+
+
+@runtime_checkable
+class GoReader(Protocol):
+    """What the Go check reads from source text and go.mod."""
+
+    def imports(self, text: str) -> list[tuple[int, str]]:
+        """(line, import path) of each import declaration."""
+        ...
+
+    def module(self, go_mod: str) -> str | None:
+        """The module path of a go.mod text, None when it has none."""
+        ...
+
+    def generated(self, text: str) -> bool:
+        """True when a `// Code generated ... DO NOT EDIT.` line comes before `package`."""
+        ...
+
+
+@runtime_checkable
+class WebReader(Protocol):
+    """What the React and Next.js check reads from source text and tsconfig.json."""
+
+    def imports(self, text: str, rel: str, aliases: dict[str, str]) -> list[tuple[int, str]]:
+        """(line, app-relative path without extension, or the bare specifier) per import."""
+        ...
+
+    def fetch_calls(self, text: str) -> list[int]:
+        """Lines with a call of the global `fetch(`."""
+        ...
+
+    def aliases(self, tsconfig: str | None, has_src: bool) -> dict[str, str]:
+        """Alias prefix -> app-relative folder prefix."""
+        ...

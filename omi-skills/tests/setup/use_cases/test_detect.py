@@ -39,6 +39,37 @@ class Detect(unittest.TestCase):
         self.assertEqual(result["config"]["verify"], [])
         self.assertIn("tools: left out (package.json without react or next)", result["notes"])
 
+    def test_architecture_on_for_empty_go_and_fresh_next(self):
+        # Catches: a new project left without the architecture rules.
+        go = make_project(self.tmp, None, {"api/go.mod": "module x\n", "api/internal/platform/db.go": ""})
+        self.assertTrue(detect(go, self.tree)["config"]["architecture"])
+        with tempfile.TemporaryDirectory() as t:
+            web = make_project(t, None, {"web/package.json": json.dumps({"dependencies": {"next": "15"}}),
+                                         "web/app/page.tsx": ""})
+            self.assertTrue(detect(web, self.tree)["config"]["architecture"])
+
+    def test_architecture_off_with_note_when_features_exist(self):
+        # Catches: rules turned on over an existing project without asking.
+        root = make_project(self.tmp, None, {"api/go.mod": "module x\n", "api/internal/orders/service.go": ""})
+        result = detect(root, self.tree)
+        self.assertNotIn("architecture", result["config"])
+        self.assertIn("architecture rules are off: the project has features already; ask whether to turn them on",
+                      result["notes"])
+
+    def test_architecture_absent_for_database_only(self):
+        root = make_project(self.tmp, None, {"database/shop_db/public/tables/x.sql": ""})
+        result = detect(root, self.tree)
+        self.assertNotIn("architecture", result["config"])
+        self.assertEqual(result["notes"], [])
+
+    def test_architecture_off_for_csproj_only_app_with_features(self):
+        # Catches: a lone dotnet project with Features/ treated as new.
+        root = make_project(self.tmp, None, {"Shop/Shop.csproj": "<Project />",
+                                             "Shop/Features/Orders/OrderService.cs": ""})
+        result = detect(root, self.tree)
+        self.assertNotIn("architecture", result["config"])
+        self.assertTrue(any("architecture rules are off" in n for n in result["notes"]))
+
     def test_detect_sqlproj_is_not_an_app(self):
         # Catches: a SQL Server project proposed while only PostgreSQL projects are supported.
         root = make_project(self.tmp, None, {"database/ShopDb/ShopDb.sqlproj": "<Project />",

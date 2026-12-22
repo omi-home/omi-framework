@@ -217,7 +217,7 @@ class SkillLint(unittest.TestCase):
 
     def test_backend_references_match_templates(self):
         # Catches: a reference showing a layout the templates (and so omi-check) do not use.
-        for stack, marker in (("go", "internal/platform/"), ("python", "src/<pkg>/features/"),
+        for stack, marker in (("go", "adapter/httpapi/"), ("python", "src/<pkg>/features/"),
                               ("dotnet", "src/<App>/Features/")):
             with self.subTest(stack=stack):
                 text = (SKILLS / f"backend/references/{stack}.md").read_text(encoding="utf-8")
@@ -226,8 +226,15 @@ class SkillLint(unittest.TestCase):
     def test_react_layout_reference(self):
         # Catches: the React/Next.js layout reference drifting from the templates and omi-check.
         text = (SKILLS / "ui-design/references/react-nextjs-layout.md").read_text(encoding="utf-8")
-        for term in ("src/features/", "app/", "components/ui/", "@/shared/utils"):
+        for term in ("src/features/", "app/", "components/ui/", "shared/model/utils.ts",
+                     "use-cases/", "eslint"):
             self.assertIn(term, text)
+
+    def test_guides_name_the_lint_command_and_adapter_naming(self):
+        # Catches: a guide that drops the lint command or the technology-named Go adapter folder.
+        self.assertIn("golangci-lint run ./...", (SKILLS / "backend/references/go.md").read_text(encoding="utf-8"))
+        self.assertIn("adapter/postgres/db/", (SKILLS / "backend/references/go.md").read_text(encoding="utf-8"))
+        self.assertIn("named by its", (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8"))
 
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.

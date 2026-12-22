@@ -43,3 +43,8 @@ class Templates:
 
     def count(self, source) -> int:
         return sum(1 for f in source.rglob("*") if f.is_file())
+
+    def lint(self, stack) -> dict[str, str]:
+        """File name -> text of the stack's linter config templates."""
+        folder = TEMPLATES / "lint" / stack
+        return {f.name: f.read_text(encoding="utf-8") for f in sorted(folder.iterdir()) if f.is_file()}

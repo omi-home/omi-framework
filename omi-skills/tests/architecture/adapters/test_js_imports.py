@@ -33,6 +33,11 @@ class JsImportsTest(unittest.TestCase):
         # Catches: JsImports drifting from the ports.ImportReader surface.
         self.assertIsInstance(JsImports(), ImportReader)
 
+    def test_specifiers_are_given_as_written(self):
+        # Catches: specifiers resolved or reordered before the caller sees them.
+        text = 'import a from "../x.js"\nimport("@/y");\nimport "z"\n'
+        self.assertEqual(sorted(JsImports().specifiers(text)), [(1, "../x.js"), (2, "@/y"), (3, "z")])
+
     def test_import_from_resolved_against_the_file_folder(self):
         # Catches: `../model/item.js` left relative, so place_of cannot place it.
         self.assertEqual(imports('import { a } from "../model/item.js"\n'),

@@ -17,6 +17,18 @@ class FileRules(unittest.TestCase):
         violations = path_violations(app, STACKS["go"], "internal/orders/Bad.go", set())
         self.assertEqual([(v.rule, v.path) for v in violations], [("naming", "api/internal/orders/Bad.go")])
 
+    def test_python_entry_folder(self):
+        app = App(path="api", stack="python")
+        for rel in ("src/shop_api/entry/main.py", "src/shop_api/entry/config.py", "src/shop_api/entry/__init__.py"):
+            self.assertEqual(path_violations(app, STACKS["python"], rel, set()), [], rel)
+        old = path_violations(app, STACKS["python"], "src/shop_api/main.py", set())
+        self.assertEqual(old, [])
+
+    def test_nextjs_proxy_is_an_entry(self):
+        app = App(path="web", stack="nextjs")
+        for rel in ("proxy.ts", "src/proxy.ts", "proxy.js", "middleware.ts"):
+            self.assertEqual(path_violations(app, STACKS["nextjs"], rel, set()), [], rel)
+
 
 if __name__ == "__main__":
     unittest.main()

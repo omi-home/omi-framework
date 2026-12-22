@@ -38,7 +38,7 @@ class Scaffold(unittest.TestCase):
     def test_scaffold_renders_name_per_stack(self):
         cases = {
             ("go", None): "app/cmd/shop-api/main.go",
-            ("python", None): "app/src/shop_api/main.py",
+            ("python", None): "app/src/shop_api/entry/main.py",
             ("dotnet", None): "app/src/ShopApi/Program.cs",
             ("database", "postgres"): "app/public/tables/.gitkeep",
         }
@@ -49,7 +49,7 @@ class Scaffold(unittest.TestCase):
 
     def test_scaffold_default_name(self):
         self.assertIn("orders-api/cmd/orders-api/main.go", scaffold(self.tmp, "orders-api", "go", self.templates))
-        self.assertIn("Shop/src/shop/main.py", scaffold(self.tmp, "Shop", "python", self.templates))
+        self.assertIn("Shop/src/shop/entry/main.py", scaffold(self.tmp, "Shop", "python", self.templates))
 
     def test_scaffold_never_overwrites(self):
         # Catches: scaffold after `go mod init` or an existing project wiping the user's files.

@@ -53,6 +53,11 @@ proposal unchanged, run `<omi-setup> detect --write`; it adds the section to
 `.omi/omi-setting.json`, keeps other sections, and never overwrites `skills`. Otherwise
 write the edited section yourself.
 
+A note `architecture rules are off: the project has features already; ask whether to turn
+them on` means the project is not new: ask. On yes, set `"architecture": true` in the
+section; step 5's baseline then takes the violations present. (A new project's proposal
+already carries `"architecture": true`.)
+
 Then ask once whether to report omi-framework gaps found while working here. If yes, ask for the
 framework workspace (the folder with `.omi/board/board.db`), whether reports may carry this
 project's name, and any words to redact, then run
@@ -72,6 +77,12 @@ uses but keeps no database project for), offer the skeleton; ask before running 
   --stack database --database postgres`. The `database` skill moves the schema into it.
   SQL Server has no database project yet: keep its migrations.
 - `scaffold` never overwrites a file and prints what it created. Never move existing files.
+- For each `go`, `react` or `nextjs` app, offer `<omi-setup> lint --app <path>`: it needs `"architecture": true` (else it
+  refuses, exit 1), writes the
+  linter config the app lacks and adds the lint command to its `verify`. An existing config
+  stays as it is; show the user the lines it prints to add (for Go, the `linters:` block to merge into
+  its own golangci config, unless that already holds both `domain` and `usecase` globs). It installs nothing: tell the
+  user the install command it prints.
 
 ## 5. Baseline
 
