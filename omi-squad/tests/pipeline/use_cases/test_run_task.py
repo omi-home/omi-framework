@@ -681,6 +681,11 @@ class ReviewInMemory(unittest.TestCase):
         self.assertIn("Diff to review: `git diff origin/develop...HEAD`", request)
         self.assertEqual(self.state.load("OMI-2")["reviewed_sha"], "g1")
 
+    def test_fix_verdict_with_unreadable_finding_stops(self):
+        # Catches: a `fix` verdict above a line no pattern reads merging the task unseen.
+        stop = review(self.ports("Verdict: fix\n\na.go line 2 - risk - new\n"), self.sq, "OMI-2")
+        self.assertEqual((stop.kind, stop.detail), ("findings", "runs/OMI-2/review.md"))
+
     def test_findings_stop_names_review_md(self):
         # Catches: a review with findings read from anywhere but runs/<KEY>/review.md.
         stop = review(self.ports("a.go:L2: bug: new\n"), self.sq, "OMI-2")

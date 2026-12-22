@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.findings import FINDING, _numbered, _slug, has_findings, new_findings
+from omi_squad.pipeline.domain.findings import FINDING, _numbered, _slug, has_findings, new_findings, unread_verdict
 
 
 class FindingLine(unittest.TestCase):
@@ -11,6 +11,23 @@ class FindingLine(unittest.TestCase):
         for line in ("a.go:L1: risk: x", "internal/o.go:L9-L22: nit: x", "- `a.go:L3-4: \U0001F535 nit: x`"):
             self.assertTrue(FINDING.search("prose\n" + line), line)
         self.assertIsNone(FINDING.search("No findings.\nVerdict: Ship."))
+
+    def test_several_places_count(self):
+        # Catches: `a.go:L27,L33: risk: x` read as prose, so an open risk merged unseen (OMI-474, OMI-411).
+        for line in ("a.go:L27,L33: risk: x", "a.go:L11-19,L45: bug: x", "a.go:L4, L9-L12: nit: x"):
+            self.assertEqual(len(new_findings(line)), 1, line)
+
+
+class UnreadVerdict(unittest.TestCase):
+    def test_fix_verdict_above_an_unreadable_line(self):
+        # Catches: a `fix` verdict whose finding line no pattern reads merging unseen.
+        for verdict in ("Verdict: fix", "**Verdict: Fix**", "**Verdict:** FIX", "- Verdict: fix."):
+            self.assertTrue(unread_verdict(verdict + "\n\na.go line 3 - risk - x\n"), verdict)
+
+    def test_other_reviews_are_read(self):
+        self.assertFalse(unread_verdict("No findings.\nVerdict: Ship.\n"))
+        self.assertFalse(unread_verdict("Verdict: fix\n\na.go:L1: nit: x\n"))   # counted nits still merge
+        self.assertFalse(unread_verdict("a.go line 3 - risk - x\n"))   # no verdict
 
 
 class HasFindings(unittest.TestCase):
@@ -60,7 +77,8 @@ class FindingBoardParity(unittest.TestCase):
         from omi_board.shared.domain.errors import BoardError
         lines = ("a.go:L1: nit: x", "- `b.go:L3-4: 🔵 nit: y`", "`c.go:L2: nit: z`",
                  "C:/x.go:L1: nit: w", "a`b.go:L1: nit: x",
-                 "a.go:L1: nit: `code` inside", "* a.go:L9-L22: risk: x")
+                 "a.go:L1: nit: `code` inside", "* a.go:L9-L22: risk: x",
+                 "a.go:L27,L33: risk: x", "a.go:L11-19,L45: bug: x", "a.go:L4, L9-L12: nit: x")
         for line in lines:
             self.assertEqual(bool(new_findings(line)), bool(parse_quick(line, None)), line)
         # A file-less line counts on neither side without a --file default: the board refuses it.

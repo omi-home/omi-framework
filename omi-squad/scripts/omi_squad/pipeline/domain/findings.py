@@ -4,7 +4,9 @@ import re
 # The file group is omi-board's quick format (`[^\s:`]+`, optional): every line counted here is one the
 # board's quick parser matches; a file-less `L1:` line counts too, but `finding add --from` refuses it
 # without `--file`, so a file-less nit stops at `findings` instead of being recorded (see review.py).
-FINDING = re.compile(r"^[-*]?\s*`?(?:([^\s:`]+):)?L(\d+)(?:-L?\d+)?: (?:🔴 |🟡 |🔵 |❓ )?(bug|risk|nit|q): ", re.M)
+FINDING = re.compile(r"^[-*]?\s*`?(?:([^\s:`]+):)?L(\d+)(?:-L?\d+)?(?:,\s*L\d+(?:-L?\d+)?)*: (?:🔴 |🟡 |🔵 |❓ )?(bug|risk|nit|q): ", re.M)
+# A `Verdict: fix` line, with or without `**`: a review that says fix but has no countable finding line.
+VERDICT_FIX = re.compile(r"^\s*[-*]?\s*\**verdict\**\s*:\s*\**\s*fix\b", re.I | re.M)
 # A re-review's "Previous findings" section restates old findings (often as fixed); it runs to the next `#` heading.
 HEADING = re.compile(r"^\s*#+\s")
 PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.I)
@@ -31,6 +33,11 @@ def has_findings(text: str, previous: str = "") -> bool:
     """A finding line, except one inside the "Previous findings" section (its heading to the next `#` heading)
     whose file and start line match a finding of the previous review."""
     return bool(new_findings(text, previous))
+
+
+def unread_verdict(text: str, previous: str = "") -> bool:
+    """A `Verdict: fix` line with no finding line `new_findings` counts: the format was not read, so the run stops."""
+    return bool(VERDICT_FIX.search(text)) and not new_findings(text, previous)
 
 
 def _numbered(existing, prefix: str) -> str:

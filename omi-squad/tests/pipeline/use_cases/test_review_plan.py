@@ -68,6 +68,13 @@ class PlanReview(PipelineBase):
                           self.board.finding("list", "--item", "OMI-1", "--status", "open")],
                          [("nit", "comment style")])
 
+    def test_review_plan_stops_on_fix_verdict_with_unreadable_finding(self):
+        # Catches: a plan review saying fix over a line no pattern reads passing as clean.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("**Verdict: fix**\n\na.go line 1 - risk - x")
+        stop = review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind), ("OMI-1", "findings"))
+
     def test_review_plan_stops_on_failing_full_suite(self):
         # Catches: the whole plan's review spending tokens on a develop whose full suite is already red.
         run(self.ports(), self.sq, ["OMI-2"])
