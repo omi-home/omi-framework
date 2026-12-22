@@ -60,12 +60,16 @@ class GoImports:
                 if rest.startswith("("):
                     grouped = True
                     rest = rest[1:].strip()
-                    if rest.startswith(")"):
-                        grouped = False
-                    elif rest:
-                        m = _SPEC.match(rest)
+                    for part in rest.split(";"):
+                        part = part.strip()
+                        closed = part.endswith(")") and part.count('"') % 2 == 0 and "`" not in part
+                        if closed:
+                            part = part[:-1].strip()
+                        m = _SPEC.match(part)
                         if m:
                             found.append((n, m.group(1) or m.group(2)))
+                        if closed:
+                            grouped = False
                 else:
                     m = _SPEC.match(rest)
                     if m:

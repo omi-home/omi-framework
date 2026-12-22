@@ -16,6 +16,15 @@ class Imports(unittest.TestCase):
         self.assertEqual(R.imports(text), [(4, "fmt"), (5, "github.com/x/pgx"),
                                            (6, "github.com/x/drv"), (7, "github.com/x/dot")])
 
+    def test_one_line_group_ends_on_its_line(self):
+        # Catches: `import ("fmt")` leaving the group open so a later `case "os":` reads as an import.
+        tail = 'func f() {\n\tswitch x {\n\tcase "os":\n\t}\n}\n'
+        for decl, want in (('import ("fmt")', [(2, "fmt")]),
+                           ('import ("fmt"; "os")', [(2, "fmt"), (2, "os")]),
+                           ('import ( f "fmt" )', [(2, "fmt")])):
+            with self.subTest(decl=decl):
+                self.assertEqual(R.imports(f"package a\n{decl}\n\n{tail}"), want)
+
     def test_single_import(self):
         self.assertEqual(R.imports('package a\nimport "net/http"\n'), [(2, "net/http")])
         self.assertEqual(R.imports('package a\nimport h "net/http"\n'), [(2, "net/http")])
