@@ -17,6 +17,7 @@ from ..documents.adapters.sqlite_documents import SqliteDocuments
 from ..documents.ports import Ports as DocumentsPorts
 from ..documents.use_cases.show_docs import list_docs as list_docs_case
 from ..documents.use_cases.sync import sync as sync_documents
+from ..field_feedback.ports import Ports as FieldFeedbackPorts
 from ..findings.adapters.sqlite_findings import SqliteFindings
 from ..findings.ports import Ports as FindingsPorts
 from ..findings.use_cases.list_findings import list_findings as list_findings_case
@@ -169,6 +170,30 @@ class _PlansItems:
 
     def log_event(self, item_id, actor, field, old, new):
         items_ports(self.conn).items.log_event(item_id, actor, field, old, new)
+
+
+class _FieldFeedbackItems:
+    """The items use cases a field-feedback report calls, each with the items Ports of the same connection."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def add_item(self, prefix, kind, title, *, body, priority, actor):
+        return add_item.add_item(items_ports(self.conn), prefix, kind, title, body=body, priority=priority, actor=actor)
+
+    def add_label(self, key, label, actor):
+        return labels.add_label(items_ports(self.conn), key, label, actor)
+
+    def set_fields(self, key, actor, **fields):
+        return set_fields.set_fields(items_ports(self.conn), key, actor, **fields)
+
+    def list_items(self, label):
+        p = items_ports(self.conn)
+        return [item_dict_case(p, row, full=True) for row in list_items_case(p, label=label)]
+
+
+def field_feedback_ports(conn: sqlite3.Connection, root: Path | None = None) -> FieldFeedbackPorts:
+    return FieldFeedbackPorts(items=_FieldFeedbackItems(conn))
 
 
 class _MilestoneNames:

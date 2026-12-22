@@ -1,0 +1,82 @@
+import pytest
+
+from omi_board.field_feedback.domain.sanitize import REFUSAL, sanitize
+from omi_board.shared.domain.errors import BoardError
+
+ROOTS = ["~/.claude/plugins/cache", "E:/Orgs/omi-home/workspaces/omi-framework-workspace", "/opt/omi"]
+
+
+def _block(fence, lines, close=True):
+    inner = "\n".join(f"line {n}" for n in range(lines))
+    return f"before\n{fence}\n{inner}\n" + (f"{fence}\n" if close else "") + "after\n"
+
+
+def test_each_kind_of_project_detail_is_redacted_once():
+    text = ("Mail dev@example.com, see https://internal.example/x, key sk-ABCdef1234567890ABCdef1234567890,\n"
+            "file E:/Github/minibox/api/x.go in Minibox.\n")
+    clean, count = sanitize(text, ["minibox"], ROOTS)
+    assert count == 5
+    assert clean.count("[redacted]") == 5
+    for leaked in ("dev@example.com", "internal.example", "sk-", "Github", "minibox", "Minibox"):
+        assert leaked not in clean
+
+
+def test_framework_text_is_kept():
+    text = ("Path ~/.claude/plugins/cache/omi/omi-skills/1.0/skills/plan/SKILL.md and "
+            "e:\\orgs\\omi-home\\workspaces\\omi-framework-workspace\\docs\\x.md and /opt/omi/skills/x.\n"
+            "PR https://github.com/omi-home/omi-framework/pull/1 after /omi-skills:plan in minibox2,\n"
+            "a relative path omi-board/scripts/x.py and and/or.\n")
+    clean, count = sanitize(text, ["minibox"], ROOTS)
+    assert (clean, count) == (text, 0)
+
+
+def test_lookalike_repo_url_and_sibling_folder_are_redacted():
+    text = ("https://github.com/omi-home/omi-framework-private and "
+            "E:/Orgs/omi-home/workspaces/omi-framework-workspace-old/x.md and /opt/omi2/x\n")
+    clean, count = sanitize(text, [], ROOTS)
+    assert count == 3
+    assert "private" not in clean and "-old" not in clean and "omi2" not in clean
+
+
+def test_quoted_path_with_a_space_is_redacted_to_the_closing_quote():
+    text = 'Ran "C:/Users/Jane Doe/shop/x.go" and `/home/jane doe/shop/y.go` then.\n'
+    clean, count = sanitize(text, [], ROOTS)
+    assert count == 2
+    assert "Doe" not in clean and "doe" not in clean and "shop" not in clean
+    assert clean == 'Ran "[redacted]" and `[redacted]` then.\n'
+
+
+def test_other_path_forms_are_redacted():
+    text = "a ~/work/app/x and \\\\host\\share\\x and /home/dev/app (see /srv/app/main.go).\n"
+    clean, count = sanitize(text, [], ROOTS)
+    assert count == 4
+    assert clean == "a [redacted] and [redacted] and [redacted] (see [redacted]).\n"
+
+
+def test_a_redaction_is_not_matched_again():
+    clean, count = sanitize("token Bearer abc.def and the word redacted", ["redacted"], ROOTS)
+    assert count == 2
+    assert clean == "token [redacted] and the word [redacted]"
+    again, more = sanitize(clean, ["redacted"], ROOTS)
+    assert (again, more) == (clean, 0)
+
+
+def test_a_github_token_and_a_long_mixed_run_are_redacted():
+    text = "ghp_abcdefghijklmnopqrstuvwxyz0123456789 and Ab3" + "x" * 30 + " but not omi-board-field-feedback-sanitizer-tests"
+    clean, count = sanitize(text, [], ROOTS)
+    assert count == 2
+    assert clean == "[redacted] and [redacted] but not omi-board-field-feedback-sanitizer-tests"
+
+
+def test_a_five_line_block_passes():
+    for fence in ("```", "~~~"):
+        assert sanitize(_block(fence, 5), [], ROOTS)[1] == 0
+
+
+@pytest.mark.parametrize("text", [_block("```", 6), _block("~~~", 10), _block("```", 6, close=False),
+                                  "a@b.io c@d.io e@f.io g@h.io i@j.io k@l.io"])
+def test_too_much_project_detail_is_refused(text):
+    with pytest.raises(BoardError) as exc:
+        sanitize(text, [], ROOTS)
+    assert str(exc.value) == "field-feedback: too much project detail; rewrite in framework terms"
+    assert REFUSAL == str(exc.value)

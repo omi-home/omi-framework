@@ -11,8 +11,8 @@ from pathlib import Path
 
 from ...shared.adapters.sqlite.connection import open_board, transaction
 from ...shared.domain.errors import BoardError, RootError
-from . import (account_commands, board_commands, coordination_commands, doc_commands, finding_commands,
-               item_commands, plan_commands, profile_commands, run_commands, settings_commands)
+from . import (account_commands, board_commands, coordination_commands, doc_commands, field_feedback_commands,
+               finding_commands, item_commands, plan_commands, profile_commands, run_commands, settings_commands)
 from .board_commands import _cmd_backup
 from .item_commands import _cmd_template
 from .plan_commands import _cmd_files_check
@@ -55,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     coordination_commands.register(sub, common, command)
     run_commands.register(sub, common, command)
     finding_commands.register(sub, common)
+    field_feedback_commands.register(sub, common)
     doc_commands.register(sub, common)
     squad = sub.add_parser("squad-config", help="omi-squad settings, accounts and profiles (secrets by stdin)")
     ssub = squad.add_subparsers(dest="squad_action", required=True)

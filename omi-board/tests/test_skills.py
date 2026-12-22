@@ -70,6 +70,13 @@ class Skill(unittest.TestCase):
         self.assertIn("finding release F-7 --outside <path>", body)
         self.assertIn("--outside", body)
 
+    def test_framework_triages_field_feedback(self):
+        # Catches: field-feedback reports piling up on the framework board without a session-start triage.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("<omi-board> list --label field-feedback --status todo", body)
+        self.assertIn("`brainstorm`", body)
+        self.assertIn('<omi-board> move OMI-170 --status cancelled --reason "<why>"', body)
+
     def test_squad_config_account_commands_exist(self):
         # Catches: the skill teaching an account command the CLI renamed (probe became refresh).
         _, body = _split(SKILL.read_text(encoding="utf-8"))
