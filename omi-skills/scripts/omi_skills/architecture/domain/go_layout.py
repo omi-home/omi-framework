@@ -1,0 +1,60 @@
+"""Where a Go file or package sits: area, feature, layer, technology (pure)."""
+from dataclasses import dataclass
+
+GO_LAYERS = ("domain", "usecase", "adapter")
+_EXEMPT_TESTS = ("main_test.go", "export_test.go", "helpers_test.go")
+
+
+@dataclass(frozen=True)
+class GoPlace:
+    area: str  # entry, platform or feature
+    feature: str | None
+    layer: str | None  # domain, usecase, adapter or None (flat)
+    tech: str | None = None  # folder under adapter/
+
+
+def _parts(rel: str) -> list[str]:
+    return [p for p in rel.removeprefix("./").split("/") if p]
+
+
+def go_place(rel: str) -> GoPlace | None:
+    """App-relative file or package folder -> GoPlace, or None outside cmd/ and internal/."""
+    parts = _parts(rel)
+    if not parts:
+        return None
+    if parts[0] == "cmd":
+        return GoPlace("entry", None, None)
+    if parts[0] != "internal" or len(parts) < 2 or parts[1].endswith(".go"):
+        return None
+    feature, rest = parts[1], parts[2:]
+    if feature == "platform":
+        layer = "domain" if rest[:1] == ["domain"] else "adapter"
+        return GoPlace("platform", None, layer)
+    layer = rest[0] if rest and rest[0] in GO_LAYERS else None
+    tech = None
+    if layer == "adapter" and len(rest) > 1 and not rest[1].endswith(".go"):
+        tech = rest[1]
+    return GoPlace("feature", feature, layer, tech)
+
+
+def go_flat_fix(rel: str) -> str | None:
+    """None when the file is well placed, else where it goes."""
+    parts = _parts(rel)
+    if parts[:1] != ["internal"] or not parts[-1].endswith(".go"):
+        return None
+    if len(parts) == 3 and parts[1] != "platform":
+        return f"move into {parts[1]}/{{domain,usecase,adapter/<technology>}}/"
+    if len(parts) == 4 and parts[1] != "platform" and parts[2] == "adapter":
+        return f"move into {parts[1]}/adapter/<technology>/"
+    return None
+
+
+def go_test_source(rel: str) -> str | None:
+    """The source a `_test.go` file needs beside it; None for no test or an exempt one."""
+    parts = _parts(rel)
+    name = parts[-1] if parts else ""
+    if not name.endswith("_test.go") or name in _EXEMPT_TESTS:
+        return None
+    if name.startswith("fake_") or "e2e" in parts[:-1]:
+        return None
+    return "/".join(parts[:-1] + [name.removesuffix("_test.go") + ".go"])
