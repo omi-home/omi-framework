@@ -15,10 +15,3 @@ def default_position(group, pinned) -> int:
             return i + 1
     return len(group) + 1
 
-
-def place(names: list[str], name: str, position: int) -> tuple[list[str], int]:
-    """The group order with `name` at `position` (1-based, clamped to the end) and the position it got."""
-    names = [n for n in names if n != name]
-    position = min(position, len(names) + 1)
-    names.insert(position - 1, name)
-    return names, position

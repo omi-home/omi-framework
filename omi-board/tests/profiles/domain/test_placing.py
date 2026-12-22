@@ -1,7 +1,7 @@
 """omi_board.profiles.domain.placing: where a profile goes in its role + level."""
 import unittest
 
-from omi_board.profiles.domain.placing import default_position, place
+from omi_board.profiles.domain.placing import default_position
 
 
 def row(name, kind=None, price=None):
@@ -23,12 +23,6 @@ class Placing(unittest.TestCase):
         self.assertEqual(default_position(group, pinned("api", 1.0, 0.37)), 2)
         self.assertEqual(default_position(group, pinned("api", 5.0, 4.0)), 4)
         self.assertEqual(default_position(group, pinned("api")), 4)
-
-    def test_place_clamps_and_shifts(self):
-        names, position = place(["a", "b", "c"], "c", 1)
-        self.assertEqual((names, position), (["c", "a", "b"], 1))
-        names, position = place(["a", "b"], "b", 9)
-        self.assertEqual((names, position), (["a", "b"], 2))
 
 
 if __name__ == "__main__":

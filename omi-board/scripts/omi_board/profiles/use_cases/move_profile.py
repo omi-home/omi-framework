@@ -1,6 +1,6 @@
 from ..ports import Ports
 from ...shared.domain.errors import BoardError
-from ..domain.placing import place
+from ...shared.domain.ordering import place
 
 
 def move_profile(p: Ports, name: str, position, actor: str) -> dict:

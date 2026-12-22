@@ -1,9 +1,10 @@
-from ..domain.placing import default_position, place
+from ..domain.placing import default_position
 from ..domain.profile_rules import check_profile
 from .check_profile import check_inputs
 from ..ports import Ports
 from ...accounts.domain.account_rules import blank as _blank
 from ...shared.domain.errors import BoardError
+from ...shared.domain.ordering import place
 
 
 def add_profile(p: Ports, name: str, role: str, model: str, effort: str, actor: str, harness: str = "claudecode",
