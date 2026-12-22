@@ -36,8 +36,8 @@ class FakeFiles:
 
 
 class FakeSettings:
-    def __init__(self, apps):
-        self.data = {"version": 1, "skills": {"apps": apps}}
+    def __init__(self, apps, architecture=True):
+        self.data = {"version": 1, "skills": {"apps": apps, "architecture": architecture}}
         self.saves = 0
 
     def read(self, root):
@@ -93,6 +93,13 @@ class WriteLint(unittest.TestCase):
         settings = FakeSettings([{"path": "api", "stack": "go", "verify": [{"run": "golangci-lint run ./..."}]}])
         write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
         self.assertEqual(settings.saves, 0)
+
+    def test_architecture_off_writes_nothing(self):
+        # Catches: layer rules and a failing lint command forced on a project that has them off.
+        disk, settings = {}, FakeSettings([{"path": "api", "stack": "go"}], architecture=False)
+        with self.assertRaisesRegex(ValueError, "architecture rules are off"):
+            write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
+        self.assertEqual((disk, settings.saves), ({}, 0))
 
     def test_stack_without_linter_and_unknown_app_are_errors(self):
         settings = FakeSettings([{"path": "api", "stack": "python"}])

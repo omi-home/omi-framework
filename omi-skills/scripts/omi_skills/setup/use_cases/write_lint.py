@@ -16,6 +16,9 @@ def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
     app = next((a for a in apps if (str(a.get("path", "")).removeprefix("./").strip("/") or ".") == path), None)
     if app is None:
         raise ValueError(f"no app '{path}' in the skills config")
+    if data["skills"].get("architecture") is not True:
+        raise ValueError("architecture rules are off: the linter configs carry the layer rules; "
+                         'set "architecture": true in the skills section first')
     stack = app.get("stack")
     if stack not in LINT_COMMANDS:
         raise ValueError(f"stack {stack} has no linter config (go, react and nextjs have)")

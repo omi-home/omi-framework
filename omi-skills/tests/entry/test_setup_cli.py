@@ -158,6 +158,9 @@ class SetupCli(unittest.TestCase):
         self.assertEqual(apps[0]["verify"], ["npm test", "npx --no-install eslint ."])
         self.assertEqual(run(["lint", "--root", str(root), "--app", "api"])[0], 1)
         self.assertEqual(run(["lint", "--root", str(root), "--app", "nope"])[0], 1)
+        off = make_project(self.tmp / "off", {"apps": [{"path": "web", "stack": "react"}]}, {"web/package.json": "{}\n"})
+        self.assertEqual(run(["lint", "--root", str(off), "--app", "web"])[0], 1)
+        self.assertFalse((off / "web/eslint.omi.mjs").exists())
 
 
 if __name__ == "__main__":
