@@ -205,7 +205,9 @@ class SkillLint(unittest.TestCase):
         for text in (review, board, reviewer):
             self.assertIsNone(re.search("[\U0001F534\U0001F7E1\U0001F535\u2753]", text))
         self.assertIn("<file>:L<a>[-<b>]: <bug|risk|nit|q>:", review)
-        self.assertIn("Verdict:", review)
+        for text in (review, reviewer):
+            self.assertIn("The last line is `Verdict: ...`", text)
+            self.assertIn("L27,L33", text)
 
     def test_plan_names_mirrored_test(self):
         # Catches: a plan creating a module without its mirrored test.
