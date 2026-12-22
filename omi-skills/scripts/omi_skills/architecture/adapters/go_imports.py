@@ -3,82 +3,61 @@ import re
 
 _GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
 _MODULE = re.compile(r'^\s*module\s+("?)([^\s"]+)\1\s*(?://.*)?$', re.M)
-_SPEC = re.compile(r'^(?:[\w.]+\s+)?(?:`([^`]*)`|"([^"]*)")')
-_DECL = re.compile(r"^(func|type|var|const)\b")
 
 
-def _strip(text: str) -> list[tuple[int, str]]:
-    """(line, code) with comments removed; a string is kept whole."""
-    out: list[tuple[int, str]] = []
-    in_block = False
-    for n, raw in enumerate(text.splitlines(), 1):
-        buf, i = [], 0
-        while i < len(raw):
-            if in_block:
-                j = raw.find("*/", i)
-                if j < 0:
-                    i = len(raw)
-                else:
-                    in_block, i = False, j + 2
-                continue
-            two = raw[i:i + 2]
-            if two == "//":
-                break
-            if two == "/*":
-                in_block, i = True, i + 2
-                continue
-            c = raw[i]
-            if c in "\"`":
-                j = raw.find(c, i + 1)
-                j = len(raw) - 1 if j < 0 else j
-                buf.append(raw[i:j + 1])
-                i = j + 1
-                continue
-            buf.append(c)
-            i += 1
-        out.append((n, "".join(buf).strip()))
-    return out
+_TOKEN = re.compile(
+    r'(?P<skip>//[^\n]*|/\*.*?(?:\*/|\Z)|\s+)'
+    r'|(?P<raw>`[^`]*`?)|(?P<str>"(?:\\.|[^"\\\n])*"?)'
+    r'|(?P<word>\w+)|(?P<ch>.)',
+    re.S,
+)
+
+
+def _tokens(text: str):
+    """(kind, value, line): comments and blanks dropped; kind is str, word or ch."""
+    for m in _TOKEN.finditer(text):
+        kind = m.lastgroup
+        if kind == "skip":
+            continue
+        value = m.group()
+        if kind == "raw":
+            kind, value = "str", value[1:-1] if value.endswith("`") and len(value) > 1 else value[1:]
+        elif kind == "str":
+            kind, value = "str", value[1:-1] if value.endswith('"') and len(value) > 1 else value[1:]
+        yield kind, value, text.count("\n", 0, m.start()) + 1
 
 
 class GoImports:
     def imports(self, text: str) -> list[tuple[int, str]]:
+        """The import specs after the package clause; the first other token ends the scan."""
+        toks = list(_tokens(text))
         found: list[tuple[int, str]] = []
-        grouped = False
-        for n, code in _strip(text):
-            if not code:
+        i = 0
+        if toks[:1] and toks[0][:2] == ("word", "package"):
+            i = 2
+        while i < len(toks) and toks[i][:2] in (("word", "import"), ("ch", ";")):
+            if toks[i][1] == ";":
+                i += 1
                 continue
-            if grouped:
-                if code.startswith(")"):
-                    grouped = False
+            i += 1
+            grouped = i < len(toks) and toks[i][:2] == ("ch", "(")
+            i += grouped
+            while i < len(toks):
+                if grouped and toks[i][:2] == ("ch", ")"):
+                    i += 1
+                    break
+                if grouped and toks[i][:2] == ("ch", ";"):
+                    i += 1
                     continue
-                m = _SPEC.match(code)
-                if m:
-                    found.append((n, m.group(1) or m.group(2)))
-                continue
-            if code.startswith("import"):
-                rest = code[len("import"):].strip()
-                if rest.startswith("("):
-                    grouped = True
-                    rest = rest[1:].strip()
-                    for part in rest.split(";"):
-                        part = part.strip()
-                        closed = part.endswith(")") and part.count('"') % 2 == 0 and "`" not in part
-                        if closed:
-                            part = part[:-1].strip()
-                        m = _SPEC.match(part)
-                        if m:
-                            found.append((n, m.group(1) or m.group(2)))
-                        if closed:
-                            grouped = False
-                else:
-                    m = _SPEC.match(rest)
-                    if m:
-                        found.append((n, m.group(1) or m.group(2)))
-                continue
-            if code.startswith("package"):
-                continue
-            if _DECL.match(code):
-                break
+                if toks[i][0] == "word" or toks[i][1] == ".":
+                    i += 1  # alias
+                if i < len(toks) and toks[i][0] == "str":
+                    found.append((toks[i][2], toks[i][1]))
+                    i += 1
+                    if not grouped:
+                        break
+                    continue
+                return found  # not a spec: an unclosed group or other code
         return found
 
     def module(self, go_mod: str) -> str | None:

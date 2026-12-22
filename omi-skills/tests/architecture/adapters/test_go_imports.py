@@ -25,6 +25,20 @@ class Imports(unittest.TestCase):
             with self.subTest(decl=decl):
                 self.assertEqual(R.imports(f"package a\n{decl}\n\n{tail}"), want)
 
+    def test_group_edge_forms(self):
+        # Catches: a group closed on its last spec's line, or left open, reading a later `case` as an import.
+        case = 'func f() {\n\tswitch x {\n\tcase "net/http":\n\t}\n}\n'
+        cases = {
+            "close on last spec": ('import (\n\t"fmt"\n\t"os")\n\n', [(3, "fmt"), (4, "os")]),
+            "two on a line": ('import (\n\t"fmt"; "os"\n)\n\n', [(3, "fmt"), (3, "os")]),
+            "raw one-line": ("import (`fmt`)\n\n", [(2, "fmt")]),
+            "comment with ) and quote": ('import (\n\t"fmt" // ) "x\n\t"os"\n)\n\n', [(3, "fmt"), (4, "os")]),
+            "unclosed": ('import (\n\t"fmt"\n\n', [(3, "fmt")]),
+        }
+        for name, (decl, want) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(R.imports(f"package a\n{decl}{case}"), want)
+
     def test_single_import(self):
         self.assertEqual(R.imports('package a\nimport "net/http"\n'), [(2, "net/http")])
         self.assertEqual(R.imports('package a\nimport h "net/http"\n'), [(2, "net/http")])
