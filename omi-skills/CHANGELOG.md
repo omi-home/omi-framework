@@ -1,3 +1,15 @@
+## 0.15.0 (2026-12-22)
+
+### Features
+
+- one emoji-free quick review format with file, comma places and Verdict (OMI-472)
+- omi-check I/O fix text names the port type (OMI-473)
+- a plan without a spec carries Acceptance criteria (OMI-458)
+
+### Fixes
+
+- quick review format test asserts the last-line Verdict rule and comma form (F-217)
+
 ## 0.14.0 (2026-12-22)
 
 ### Features

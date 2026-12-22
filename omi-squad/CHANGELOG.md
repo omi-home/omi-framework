@@ -1,3 +1,19 @@
+## 0.16.0 (2026-12-22)
+
+### Features
+
+- resume prompt tells engineer and reviewer to reread the task packet
+- one emoji-free quick review format with file, comma places and Verdict (OMI-472)
+- a finding the engineer reports already fixed is dismissed (OMI-451)
+
+### Fixes
+
+- the task packet shows the board's Files
+- already fixed ruling matches with trailing text (OMI-451)
+- review and fix round rebuild the task packet from the board (OMI-471)
+- bug files match a path whatever its prefix; plan criteria computed once
+- quality control reads whole criteria, plan criteria and files cells (OMI-478)
+
 ## 0.15.0 (2026-12-22)
 
 ### Features
