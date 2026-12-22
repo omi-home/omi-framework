@@ -36,6 +36,11 @@ class Imports(unittest.TestCase):
         out = R.imports('import x from "@/lib/y"', FILE, {"@/": "src/", "@/lib/": "src/shared/"})
         self.assertEqual(out, [(1, "src/shared/y")])
 
+    def test_alias_is_never_applied_to_a_relative_specifier(self):
+        text = 'import a from "react";\nimport b from "../api/z";\n'
+        self.assertEqual(R.imports(text, FILE, {"src/": "x/", "re": "y/"}),
+                         [(1, "y/act"), (2, "src/features/orders/api/z")])
+
     def test_scoped_package_is_not_an_alias(self):
         self.assertEqual(R.imports('import x from "@scope/pkg"', FILE, A), [(1, "@scope/pkg")])
 

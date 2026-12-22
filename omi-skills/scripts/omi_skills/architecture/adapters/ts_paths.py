@@ -41,8 +41,8 @@ def read_aliases(text: str | None, has_src: bool) -> dict[str, str]:
         base = options.get("baseUrl") or "."
         found: dict[str, str] = {}
         for pattern, targets in paths.items():
-            if not (pattern.endswith("*") and targets and targets[0].endswith("*")):
-                continue  # shortcut: only `prefix*` patterns; an exact alias or a bare baseUrl import is not resolved
+            if pattern == "*" or not (pattern.endswith("*") and targets and targets[0].endswith("*")):
+                continue  # `*` matches every import; shortcut: only `prefix*` patterns; an exact alias or a bare baseUrl import is not resolved
             folder = posixpath.normpath(posixpath.join(base, targets[0][:-1] or "."))
             found[pattern[:-1]] = "" if folder == "." else folder.removeprefix("./") + "/"
     except (ValueError, AttributeError, TypeError):

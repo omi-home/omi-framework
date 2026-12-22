@@ -40,11 +40,12 @@ def check_web(cfg, files: FileSource, reader: WebReader) -> list[Violation]:
                                      "split the file at each divider"))
             name = rel.rsplit("/", 1)[-1]
             sources = web_test_sources(rel)
-            is_test = bool(sources) or bool(_TEST.search(name)) or "__tests__" in rel.split("/")
+            is_test = bool(_TEST.search(name)) or "__tests__" in rel.split("/")
             if sources and not any(s in rel_set for s in sources):
                 base = sources[0].rsplit(".", 1)[0]
+                exts = ", ".join(f"{base}{e}" for e in WEB_EXTS)
                 out.append(Violation("mirror", prel, None,
-                                     f"test does not mirror an existing file (expected {base}.ts or {base}.tsx)",
+                                     f"test does not mirror an existing file (expected one of {exts})",
                                      f"put the test beside its source, or add {base}.ts(x)"))
             if is_test:
                 continue

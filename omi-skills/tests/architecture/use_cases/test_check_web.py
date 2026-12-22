@@ -158,6 +158,13 @@ class CheckWeb(unittest.TestCase):
         (v,) = self.both("react", files)
         self.assertEqual((v.rule, v.line), ("sections", 2))
 
+    def test_catch_all_paths_still_reports_model_importing_react(self):
+        files = react()
+        files["tsconfig.json"] = '{"compilerOptions": {"paths": {"*": ["types/*"], "@/*": ["./src/*"]}}}'
+        files[F + "model/order.ts"] = 'import { useState } from "react";\nimport z from "../api/orders-api";\n'
+        found = self.both("react", files)
+        self.assertEqual([v.line for v in found], [1, 2])
+
     def test_default_alias_without_tsconfig(self):
         files = react()
         del files["tsconfig.json"]
