@@ -40,7 +40,7 @@ def go_place(rel: str) -> GoPlace | None:
 def go_flat_fix(rel: str) -> str | None:
     """None when the file is well placed, else where it goes."""
     parts = _parts(rel)
-    if parts[:1] != ["internal"] or not parts[-1].endswith(".go"):
+    if parts[:1] != ["internal"] or not parts[-1].endswith(".go") or "e2e" in parts[:-1]:
         return None
     if len(parts) >= 3 and parts[1] != "platform" and parts[2] not in GO_LAYERS:
         return f"move into {parts[1]}/{{domain,usecase,adapter/<technology>}}/"

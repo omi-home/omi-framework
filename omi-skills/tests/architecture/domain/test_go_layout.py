@@ -39,7 +39,7 @@ class FlatTest(unittest.TestCase):
 
     def test_well_placed(self):
         for rel in ("internal/orders/domain/order.go", "internal/orders/adapter/postgres/r.go",
-                    "internal/platform/config.go", "cmd/api/main.go", "internal/orders/README.md"):
+                    "internal/platform/config.go", "internal/orders/e2e/flow_test.go", "cmd/api/main.go", "internal/orders/README.md"):
             with self.subTest(rel):
                 self.assertIsNone(go_flat_fix(rel))
 
