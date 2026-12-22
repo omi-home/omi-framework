@@ -50,11 +50,13 @@ class PythonLayout(unittest.TestCase):
         # Catches: python.md teaching a layout that omi-check refuses.
         files = layout_files()
         self.assertIn("src/shop_api/entry/main.py", [f.replace("<pkg>", "shop_api") for f in files])
-        bodies = {}
+        bodies, placed = {}, set()
         for f in files:
             f = f.replace("<pkg>", "shop_api").replace("<feature>", "orders")
+            placed.add(f)
             name = f.rsplit("/", 1)[-1]
             bodies[f"api/{f}"] = IMPORTS.get(f, "" if name == "__init__.py" or name.endswith(".toml") else "X = 1\n")
+        self.assertLessEqual(set(IMPORTS), placed)  # a renamed guide file must not drop its import body
         root = make_project(self.tmp, CONFIG, bodies)
         code, out = run_main(["--root", str(root)])
         self.assertEqual(code, 0, out)
