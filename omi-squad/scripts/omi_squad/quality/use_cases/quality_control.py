@@ -3,7 +3,7 @@ agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows).""
 from ..domain.criteria import criteria_for
 from ..domain.report import _carried_rows, _render_report
 from ..ports import Board, Ports
-from .bugs import bug_files, create_bug, sync_bug_files
+from .bugs import bug_files, create_bug, open_qc_bugs, sync_bug_files
 from .features_since import features_since, unreleased_tasks
 from ...pipeline.domain.stops import Stop
 from ...shared.domain.errors import InfraError, SquadError
@@ -58,9 +58,7 @@ def _previous(p: Ports, sq: Squad, key: str, criteria: list[dict], new_sha: str)
 def run(p: Ports, sq: Squad, repo: str) -> Stop:
     key = _chore_key(p.board, repo)
     # Task 1 reopens the feature of a failed-criterion bug, so features_since would skip it.
-    open_bugs = [i["key"] for i in p.board.call("list", "--repo", repo)
-                 if i.get("kind") == "bug" and i.get("title", "").startswith("Quality control ")
-                 and i["title"].endswith(" failed") and i.get("status") not in ("done", "cancelled")]
+    open_bugs = open_qc_bugs(p.board, repo)
     if open_bugs:
         raise SquadError(f"{repo}: quality-control bug(s) still open: {', '.join(open_bugs)}. "
                          "Run them, then quality-control again")

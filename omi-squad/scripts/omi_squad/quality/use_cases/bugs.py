@@ -44,9 +44,27 @@ def _open_bug(board: Board, repo: str, feature: str, title: str) -> str | None:
     return None
 
 
+def bug_title(criterion_id: str) -> str:
+    return f"Quality control {criterion_id} failed"
+
+
+def open_qc_bugs(board: Board, repo: str) -> list[str]:
+    """Keys of the open (not done, not cancelled) bugs `create_bug` filed: the title is exactly
+    `bug_title(<id without spaces>)`, so a hand-filed "Quality control run is slow and failed" does not count."""
+    head, _, tail = bug_title("\0").partition("\0")
+    keys = []
+    for item in board.call("list", "--repo", repo):
+        title = item.get("title", "")
+        crit = title[len(head):len(title) - len(tail)]
+        if item.get("kind") == "bug" and title.startswith(head) and title.endswith(tail) \
+                and crit and not any(c.isspace() for c in crit) and item.get("status") not in ("done", "cancelled"):
+            keys.append(item["key"])
+    return keys
+
+
 def create_bug(board: Board, repo: str, row: dict, files: list[dict] | None) -> str | None:
     feature = row["id"].rsplit(".", 1)[0]
-    title = f"Quality control {row['id']} failed"
+    title = bug_title(row["id"])
     existing = _open_bug(board, repo, feature, title)
     if existing:
         return existing
