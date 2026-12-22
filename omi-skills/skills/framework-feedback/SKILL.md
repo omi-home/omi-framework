@@ -36,13 +36,13 @@ Never file the project's own bugs, nor anything the user caused. When unsure, do
 4. Run:
 
 ```
-python "<omi-board>/scripts/omi_board.py" --root "<workspace>" field-feedback add --kind bug|change --title "..." --body-file <file> [--project <workspace folder name>] [--blocked] [--redact <word> ...]
+python "<omi-board>/scripts/omi_board.py" --root "<workspace>" field-feedback add --kind bug|change --title "..." --body-file <file> [--project <this project's folder name>] [--blocked] [--redact <word> ...]
 ```
 
-- `<omi-board>` is the `installPath` of the `omi-board@omi-framework` entry in `~/.claude/plugins/installed_plugins.json` whose `projectPath` is `<workspace>`.
-- `--project` only when `project_label` is not `false`; its value is the workspace folder's name.
+- `<omi-board>` is the `installPath` of the `omi-board@omi-framework` entry in `~/.claude/plugins/installed_plugins.json` whose `projectPath` is `<workspace>`. `<workspace>` is the framework workspace (`field_feedback.workspace`).
+- `--project` only when `project_label` is not `false`; its value is this project's folder name: the folder holding the `.omi/omi-setting.json` just read. Never the framework workspace's name.
 - `--blocked` when the framework stopped the work (priority p1; otherwise p2).
-- One `--redact` followed by every word of the `redact` list.
+- `--redact` only when the list is not empty: one `--redact` followed by every word of the `redact` list.
 
 ## After
 
