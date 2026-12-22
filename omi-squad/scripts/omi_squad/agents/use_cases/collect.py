@@ -119,7 +119,10 @@ def _collect(p: Ports, key: str) -> Outcome:
         p.board.move_status(key, "blocked")
         return Outcome(report["status"].lower(), report["question"])
     planned = {f["key"] for f in p.board.finding("list", "--item", key, "--status", "planned") if f["fixed_by"] == key}
-    skipped = [k for k in report["skips"] if k in planned]
+    for k in report["already_fixed"]:
+        if k in planned:
+            p.board.finding("dismiss", k, "--reason", f"already fixed ({key})")
+    skipped = [k for k in report["skips"] if k in planned and k not in report["already_fixed"]]
     plain = [k for k in skipped if k not in report["outside"]]
     if plain:
         p.board.finding("release", *plain)

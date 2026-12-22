@@ -57,6 +57,7 @@ class Skill(unittest.TestCase):
         self.assertIn("once at the end", engineer)
         self.assertIn("timeout", engineer)
         self.assertIn("background", engineer)
+        self.assertIn("Ruling: skip F-n already fixed", engineer)
 
     def test_skill_documents_run_wave_plan(self):
         # Catches: main starting a plan with hand-listed keys (picking up another plan's ready
