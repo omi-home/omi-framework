@@ -13,8 +13,8 @@ def touches_web(files) -> bool:
 def browser_command(path: str) -> tuple[str, str]:
     """(verify command, log name) for one `*.browser.mjs` file: the gate must never let it skip silently, so
     `OMI_GATE_BROWSER=1` makes a missing playwright fail the step (OMI-361). The log name carries the file's
-    repo path (`.browser.mjs` dropped, `-` for each `/`), so two browser files never share a log."""
-    stem = path.removesuffix(".browser.mjs").replace("/", "-")
+    repo path (`.browser.mjs` dropped, `-` for each `/`, each `-` of the path doubled first), so two browser files never share a log."""
+    stem = path.removesuffix(".browser.mjs").replace("-", "--").replace("/", "-")
     return (f"OMI_GATE_BROWSER=1 node --test {path}", f"gate-browser-{stem}.log")
 
 

@@ -57,6 +57,11 @@ class BrowserCommands(unittest.TestCase):
         logs = [browser_command(f)[1] for f in ("a/web/page_smoke.browser.mjs", "b/web/page_smoke.browser.mjs")]
         self.assertEqual(logs, ["gate-browser-a-web-page_smoke.log", "gate-browser-b-web-page_smoke.log"])
 
+    def test_dash_and_slash_in_a_path_get_two_logs(self):
+        # Catches: `a-b/x` and `a/b-x` both writing gate-browser-a-b-x.log (F-197).
+        logs = [browser_command(f)[1] for f in ("a-b/x.browser.mjs", "a/b-x.browser.mjs")]
+        self.assertEqual(logs, ["gate-browser-a--b-x.log", "gate-browser-a-b--x.log"])
+
 
 if __name__ == "__main__":
     unittest.main()
