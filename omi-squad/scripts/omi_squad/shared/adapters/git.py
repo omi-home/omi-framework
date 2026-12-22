@@ -27,3 +27,7 @@ class Git:
         if result.returncode != 0:
             raise InfraError(f"gh {args[0]} {args[1]}: {(result.stderr.strip().splitlines() or ['failed'])[-1]}")
         return result.stdout.strip()
+
+    def fast_forward(self, repo: Path | str, ref: str) -> bool:
+        """Merge `ref` into the checked-out branch only as a fast-forward; whether it could."""
+        return subprocess.run(["git", "-C", str(repo), "merge", "-q", "--ff-only", ref]).returncode == 0

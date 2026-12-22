@@ -17,7 +17,7 @@ from ..plan.use_cases import sync as plan_sync
 from ..quality.adapters.report_files import ReportFiles
 from ..quality.ports import Ports as QualityPorts
 from ..quality.use_cases import accept as quality_accept
-from ..release.adapters.plugin_files import HostGit, PluginFiles
+from ..release.adapters.plugin_files import PluginFiles
 from ..release.ports import Ports as ReleasePorts
 from ..release.use_cases import full_suite as release_full_suite
 from ..shared.adapters.board_client import BoardClient
@@ -208,7 +208,7 @@ class _UtcDate:
 def release_ports(sq: Squad, board: BoardClient) -> ReleasePorts:
     containers = DockerContainers(sq)
     files = PluginFiles(sq)
-    return ReleasePorts(board=board, git=HostGit(), containers=containers, jobs=ContainerJobs(sq, containers),
+    return ReleasePorts(board=board, git=Git(), containers=containers, jobs=ContainerJobs(sq, containers),
                         images=_Images(sq), repos=_AppRepos(sq), plan=_Plan(sq, board), quality=_Quality(sq, board),
                         units=files, files=files, clock=_UtcDate())
 

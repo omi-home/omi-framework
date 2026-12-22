@@ -105,9 +105,3 @@ class PluginFiles:
     def remove_pending(self, repo: str) -> None:
         _pending(self.sq, repo).unlink()
 
-
-class HostGit(Git):
-    """Git and gh on the host, plus a fast-forward that reports whether it could."""
-
-    def fast_forward(self, repo, ref: str) -> bool:
-        return subprocess.run(["git", "-C", str(repo), "merge", "-q", "--ff-only", ref]).returncode == 0
