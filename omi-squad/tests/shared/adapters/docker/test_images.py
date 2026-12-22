@@ -110,7 +110,7 @@ class Images(unittest.TestCase):
 
     def test_browser_variant(self):
         self.assertEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0"),
-                         "omi-agent-go-postgres:81e3f39f38ba")
+                         "omi-agent-go-postgres:0b2dc700061f")
         self.assertNotEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0"),
                             images_mod.image_name(self.sq, "0.5.0", "0.1.0", extra=("browser",)))
         text = images_mod.dockerfile([], extra=("browser",))
