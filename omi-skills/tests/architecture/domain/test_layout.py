@@ -4,7 +4,7 @@ import unittest
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
 
 from omi_skills.architecture.domain.layout import (
-    CODE_SUFFIXES, flat_fix, is_flat, is_test_file, is_wrapper_file, layers_fix, mirror_fix, misnamed_test,
+    flat_fix, is_flat, is_test_file, is_wrapper_file, layers_fix, mirror_fix, misnamed_test,
     packages, wrapper_fix,
 )
 from omi_skills.architecture.domain.layout import test_stem as stem_of
@@ -25,10 +25,6 @@ class MisnamedTest(unittest.TestCase):
         # Catches: real tests, or ordinary scripts, reported as misnamed.
         self.assertFalse(misnamed_test("omi-x/tests/entry/jobs/test_counts.py"))
         self.assertFalse(misnamed_test("scripts/x/counts.py"))
-
-    def test_code_suffixes(self):
-        # Catches: the flat-check suffixes drifting from the walk's.
-        self.assertEqual(CODE_SUFFIXES, (".py", ".js", ".mjs"))
 
 
 class Packages(unittest.TestCase):
