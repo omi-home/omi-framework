@@ -61,6 +61,13 @@ class LintTemplates(unittest.TestCase):
             for name, body in layers.items():
                 self.assertEqual("UI_LIBRARIES" in body, name == "model", name)
 
+    def test_library_patterns_are_anchored_regexes(self):
+        # Catches: an unanchored gitignore pattern refusing our own ./net or ../model/next module.
+        for stack in ("react", "nextjs"):
+            text = (LINT / stack / "eslint.omi.mjs").read_text(encoding="utf-8")
+            self.assertIn('const lib = (names, node = false) => `^${node ? "(node:)?" : ""}(${names.join("|")})(/.*)?$`;', text)
+            self.assertNotIn("flatMap", text)
+
     def test_config_imports_omi_last(self):
         for stack, last in (("react", "eslint-plugin-react-hooks"), ("nextjs", "eslint-config-next")):
             text = (LINT / stack / "eslint.config.mjs").read_text(encoding="utf-8")

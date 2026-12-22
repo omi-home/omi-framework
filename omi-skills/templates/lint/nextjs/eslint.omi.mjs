@@ -5,13 +5,16 @@ const NODE_IO = ["child_process", "fs", "http", "https", "net", "os"];
 const HTTP_CLIENTS = ["axios", "ky", "got"];
 const UI_LIBRARIES = ["react", "react-dom", "next"];
 
-// A library, its subpaths and, for Node modules, the node: form.
-const lib = (names, node = false) => names.flatMap((n) => [n, `${n}/**`, ...(node ? [`node:${n}`, `node:${n}/**`] : [])]);
+// A library, its subpaths and, for Node modules, the node: form: an anchored regex, so that
+// ./net or ../model/next (our own modules) are not taken for the libraries.
+const lib = (names, node = false) => `^${node ? "(node:)?" : ""}(${names.join("|")})(/.*)?$`;
 // A layer folder, as a relative path (../api/x) or through an alias (@/features/orders/api/x).
 const layer = (name) => [`**/${name}`, `**/${name}/**`];
 
 const imports = (...patterns) => ({
-  "no-restricted-imports": ["error", { patterns: patterns.map(([group, message]) => ({ group, message })) }],
+  "no-restricted-imports": ["error", {
+    patterns: patterns.map(([where, message]) => (typeof where === "string" ? { regex: where, message } : { group: where, message })),
+  }],
 });
 const noFetch = {
   "no-restricted-globals": ["error", { name: "fetch", message: "Call fetch only in api/: move this call into the feature's api/ and reach it through use-cases/." }],
