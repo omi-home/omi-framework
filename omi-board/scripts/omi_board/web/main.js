@@ -57,10 +57,11 @@ function setRailTab(t) {
   railTab = pickRailTab(t);
   try { localStorage.setItem("omi-board.rail", railTab); } catch {}
   render();
-  showQuota($("#quota")).then((data) => {
-    if (data && histShown()) $("#rail-hist").innerHTML = historyList(data.history, Date.now());
-  });
+  refreshRail();
 }
+const refreshRail = () => showQuota($("#quota"), (data) => {
+  if (histShown()) $("#rail-hist").innerHTML = historyList(data.history, Date.now());
+});
 const histShown = () => railTab === "history" && state.view !== "settings";
 const fstate = Object.fromEntries(Object.keys(FILTER_VIEWS).map((v) => [v, { filter: emptyFilter(v), current: null, open: null }]));
 function setState(patch) {
@@ -280,9 +281,7 @@ function onBoard(next) {
   render();
   if (state.view === "settings") showSettings($("#content"), true);
   renderEvents(fresh);
-  showQuota($("#quota")).then((data) => {
-    if (data && histShown()) $("#rail-hist").innerHTML = historyList(data.history, Date.now());
-  });
+  refreshRail();
   if (openKey) refreshPanel();
 }
 function connect() {
