@@ -35,4 +35,4 @@ def _cmd_review_plan(args, root):
     sq = settings_file.load(root)
     data, text, code = _stops_out(run_use.run_plan_review(wiring.pipeline_ports(sq, BoardClient(root)), sq,
                                                           Path(args.plan).as_posix()))
-    return data, text if data else "no findings", code
+    return data, text if data else "no blocking findings (nits, if any, are findings on the board)", code
