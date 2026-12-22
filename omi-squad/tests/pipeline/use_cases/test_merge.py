@@ -72,6 +72,9 @@ class RunFolderInMemory(unittest.TestCase):
                 self.calls.append(("queue", action, key))
                 return [{"key": "OMI-2", "state": "merging"}] if action == "list" else None
 
+            def call(self, *args):
+                return []   # no item at stage merging without a queue row: nothing ownerless to park
+
         agents = SimpleNamespace(release_held=lambda kind, key: None)
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123")
         p = pipeline_fake_ports(board=QueueBoard(), containers=FakeContainers(), runs=self.runs, agents=agents)
@@ -244,7 +247,10 @@ class Merge(PipelineBase):
             p.board.move_stage(key, "merging")
             p.board.queue("done", key)
             merge._set_result(p, key, "conflict", "rebase conflicts")
-            MergeLock(self.sq).unlock(handle)   # the owner sees the result and releases its lock
+            state = RunState(self.sq).load(key)   # the owner reads the result, marks it read
+            state["merge_result"]["read"] = True
+            RunState(self.sq).save(key, state)
+            MergeLock(self.sq).unlock(handle)   # and releases its lock
             return Stop(key, "conflict", "rebase conflicts")
 
         with mock.patch.object(merge, "merge_one", conflict):
@@ -255,6 +261,71 @@ class Merge(PipelineBase):
         self.assertNotIn("last_stop", state)
         self.assertEqual(state["merge_result"]["kind"], "conflict")   # left for the owner's `_merge` loop
         self.assertEqual(self.board.queue("list"), [])
+
+    def _left_at_merging(self, key="OMI-2", **result):
+        """`key` at stage merging with no queue row and the given merge_result, as a drainer left it for an
+        owner run that died before reading it."""
+        self.board.move_stage(key, "merging")
+        state = RunState(self.sq).load(key)
+        state["merge_result"] = {"kind": "conflict", "detail": "rebase conflicts", **result}
+        RunState(self.sq).save(key, state)
+
+    def test_conflict_for_an_owner_that_died_after_queueing_parks_at_the_end_of_the_drain(self):
+        # Catches: an owner run killed after `queue add`: the drainer's conflict lands in state.json with no
+        # reader and the key stays at stage merging forever (F-84).
+        self.board.move_stage("OMI-2", "merging")
+        self.board.queue("add", "OMI-2")   # its owner queued it, then died: nobody holds owner-OMI-2.lock
+        with mock.patch.object(merge, "merge_one", self._conflicting_merge_one()):
+            stops = merge.drain_queue(wiring.pipeline_ports(self.sq, self.board), self.sq)
+        self.assertEqual([(s.key, s.kind, s.detail) for s in stops], [("OMI-2", "conflict", "rebase conflicts")])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        state = RunState(self.sq).load("OMI-2")
+        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
+
+    def test_unread_failed_result_left_by_an_earlier_process_parks_at_the_next_drain(self):
+        # Catches: a failed merge_result an earlier drainer wrote for a dead owner never parked by later drains.
+        self._left_at_merging(kind="gate_fail", detail="The gate failed")
+        stops = merge.drain_queue(wiring.pipeline_ports(self.sq, self.board), self.sq)
+        self.assertEqual([(s.key, s.kind, s.detail) for s in stops], [("OMI-2", "gate_fail", "The gate failed")])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        state = RunState(self.sq).load("OMI-2")
+        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "gate_fail"))
+
+    def test_unread_failed_result_of_a_live_owner_is_left_alone(self):
+        # Catches: the drain parking a key whose owner is still in `_merge` and will read its result.
+        self._left_at_merging()
+        handle, taken = MergeLock(self.sq).lock("owner-OMI-2")
+        self.assertTrue(taken)
+        try:
+            stops = merge.drain_queue(wiring.pipeline_ports(self.sq, self.board), self.sq)
+        finally:
+            MergeLock(self.sq).unlock(handle)
+        self.assertEqual(stops, [])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
+        self.assertNotIn("last_stop", RunState(self.sq).load("OMI-2"))
+
+    def test_read_failed_result_is_left_alone(self):
+        # Catches: the drain parking a key whose owner already read its result and is in its fix round.
+        self._left_at_merging(read=True)
+        self.assertEqual(merge.drain_queue(wiring.pipeline_ports(self.sq, self.board), self.sq), [])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
+        self.assertNotIn("last_stop", RunState(self.sq).load("OMI-2"))
+
+    def test_merged_result_is_never_parked(self):
+        # Catches: the ownerless-result sweep parking a key whose merge landed.
+        self._left_at_merging(kind="merged", detail="abc")
+        self.assertEqual(merge.drain_queue(wiring.pipeline_ports(self.sq, self.board), self.sq), [])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
+        self.assertNotIn("last_stop", RunState(self.sq).load("OMI-2"))
+
+    def test_owner_marks_its_result_read(self):
+        # Catches: a live owner's result looking ownerless once it releases owner-<key>.lock.
+        self.board.move_stage("OMI-2", "gate")
+        with mock.patch.object(merge, "merge_one", self._conflicting_merge_one()):
+            merge._merge(wiring.pipeline_ports(self.sq, self.board), self.sq, "OMI-2")
+        self.assertTrue(RunState(self.sq).load("OMI-2")["merge_result"]["read"])
+        self.assertEqual(merge.drain_queue(wiring.pipeline_ports(self.sq, self.board), self.sq), [])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
 
     def test_waiting_item_queued_and_merged_as_is(self):
         # Catches: a waiting item merged by hand (`queue add` + `merge`) left out of done.
@@ -343,8 +414,13 @@ class Merge(PipelineBase):
         # Catches: `merge` parking or printing a key a concurrent `run` queued, which that run sends back to its engineer.
         self.board.move_stage("OMI-2", "gate")
         self.board.queue("add", "OMI-2")
-        with mock.patch.object(merge, "merge_one", self._conflicting_merge_one()):
-            stops = merge.merge_queued(wiring.pipeline_ports(self.sq, self.board), self.sq)
+        handle, taken = MergeLock(self.sq).lock("owner-OMI-2")   # the concurrent run, alive in `_merge`
+        self.assertTrue(taken)
+        try:
+            with mock.patch.object(merge, "merge_one", self._conflicting_merge_one()):
+                stops = merge.merge_queued(wiring.pipeline_ports(self.sq, self.board), self.sq)
+        finally:
+            MergeLock(self.sq).unlock(handle)
         self.assertEqual(self.kinds(stops), [])
         self.assertEqual(self.board.show("OMI-2")["stage"], "merging")
         self.assertNotIn("last_stop", RunState(self.sq).load("OMI-2"))
