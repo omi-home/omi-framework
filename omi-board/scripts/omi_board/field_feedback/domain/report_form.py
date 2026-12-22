@@ -9,14 +9,16 @@ _TITLE = re.compile(r"^\s*([A-Za-z0-9][\w.-]*):\s+\S")
 _HEADING = re.compile(r"^##\s+(.+?)\s*$", re.M)
 
 
-def section(body: str, name: str) -> str | None:
-    """The text under the first `## <name>` up to the next `## ` heading; None when there is none."""
+def sections(body: str) -> list[tuple[str, int, int]]:
+    """Each `## ` section as (heading, start, end): its text is body[start:end], up to the next `## ` heading."""
     headings = list(_HEADING.finditer(body))
-    for i, m in enumerate(headings):
-        if m.group(1).lower() == name.lower():
-            end = headings[i + 1].start() if i + 1 < len(headings) else len(body)
-            return body[m.end():end]
-    return None
+    return [(m.group(1), m.end(), headings[i + 1].start() if i + 1 < len(headings) else len(body))
+            for i, m in enumerate(headings)]
+
+
+def section(body: str, name: str) -> str | None:
+    """The text under the first `## <name>`; None when there is none."""
+    return next((body[start:end] for heading, start, end in sections(body) if heading.lower() == name.lower()), None)
 
 
 def check_form(kind: str, title: str, body: str) -> None:

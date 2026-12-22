@@ -1,9 +1,5 @@
 """The `## Occurrences` section of a report body: one `- <date> <project> <framework>` line per report."""
-import re
-
-from .report_form import section
-
-_HEADING = re.compile(r"^##\s+(.+?)\s*$", re.M)
+from .report_form import section, sections
 
 
 def occurrence_line(today: str, project: str | None, body: str) -> str:
@@ -12,12 +8,8 @@ def occurrence_line(today: str, project: str | None, body: str) -> str:
 
 
 def _last_section(body: str) -> tuple[int, int] | None:
-    headings = list(_HEADING.finditer(body))
-    for i in range(len(headings) - 1, -1, -1):
-        if headings[i].group(1).lower() == "occurrences":
-            end = headings[i + 1].start() if i + 1 < len(headings) else len(body)
-            return headings[i].end(), end
-    return None
+    return next(((start, end) for heading, start, end in reversed(sections(body)) if heading.lower() == "occurrences"),
+                None)
 
 
 def add_occurrence(body: str, line: str) -> str:
