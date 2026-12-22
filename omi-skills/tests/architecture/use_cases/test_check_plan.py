@@ -306,6 +306,12 @@ class CheckPlanStacks(unittest.TestCase):
                                [{"path": "api", "stack": "go"}], {"api/go.mod": "module x\n"}, repo="api")
         self.assertEqual([f[2].rsplit(": ", 1)[1] for f in found], ["flat"])
 
+    def test_python_file_in_a_nested_go_app_is_still_checked_as_a_plugin(self):
+        found = stack_findings(plan("- Create: `api/scripts/omi_api/items/helpers.py`"),
+                               [{"path": "omi/api", "stack": "go"}], {"omi/api/go.mod": "module x\n"},
+                               repo="omi")
+        self.assertEqual([f[2].rsplit(": ", 1)[1] for f in found], ["flat"])
+
     def _both_refused(self, apps, files, flat, test, repo=None):
         found = stack_findings(plan(f"- Create: `{flat}`", f"- Create: `{test}`"), apps, files, repo=repo)
         self.assertEqual([(f[1], f[2].rsplit(": ", 1)[1]) for f in found],

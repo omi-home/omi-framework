@@ -225,10 +225,11 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             continue   # another repo's task: that repo's invocation checks it
         app = _app_for(cfg, proj, repo)
         stack_app = _plan_app(cfg, proj)
-        # A synthetic app of the same path loses to the stack app, except for a Python file:
-        # a plugin's scripts/ or tests/ inside a Go or web repo is still checked as a plugin.
-        if stack_app is not None and (app is None or len(stack_app.path) > len(app.path)
-                                      or (app not in cfg.apps and not proj.endswith(".py"))):
+        # A Python file never goes to a stack app: a plugin's scripts/ or tests/ inside a Go
+        # or web repo is still checked as a plugin. Otherwise a longer path, or a synthetic
+        # app of the same path, loses to the stack app.
+        if (stack_app is not None and not proj.endswith(".py")
+                and (app is None or app not in cfg.apps or len(stack_app.path) > len(app.path))):
             rel = _app_rel(stack_app, proj)
             repo_dir = repo.rstrip("/") if repo else ""
             app_in_repo = stack_app.path.removeprefix(repo_dir).strip("/") if repo_dir else stack_app.path
