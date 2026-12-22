@@ -167,6 +167,12 @@ class SkillLint(unittest.TestCase):
         self.assertIn("edit the spec to match", text)
         self.assertIn("quality-control checks the spec's words", text)
 
+    def test_plan_without_spec_gets_acceptance_criteria(self):
+        # Catches: a spec-less plan that quality-control can only judge by its goal and process rules.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("## Acceptance criteria", text)
+        self.assertIn("process rules never go there", text)
+
     def test_plan_level_below_risk_needs_a_reason(self):
         # Catches: a plan handing a risky task to a low engineer with no written reason.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
