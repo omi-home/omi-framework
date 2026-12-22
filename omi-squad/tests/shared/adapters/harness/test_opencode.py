@@ -123,6 +123,7 @@ class OpenCode(unittest.TestCase):
         self.assertEqual(opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "xhigh"),
                          ["opencode", "run", "--format", "json", "--session", "ses_abc",
                           "Read /runs/K/fix-1.md and act on it. "
+                          "Read the task packet again first: it may have changed. "
                           "Update the report file named in the task packet before you finish."])
 
     def test_resume_prompt_names_the_report_by_role(self):
@@ -133,7 +134,8 @@ class OpenCode(unittest.TestCase):
             with self.subTest(role=role):
                 prompt = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", role, "high")[-1]
                 self.assertIn("Update the report file it names", prompt)
-                self.assertNotIn("task packet", prompt)
+                self.assertNotIn("named in the task packet", prompt)
+                self.assertEqual("Read the task packet again first" in prompt, role == "reviewer")
 
     def test_env_and_files(self):
         # Catches: the effort reaching OpenCode only via `--variant` (which sends nothing) instead of the

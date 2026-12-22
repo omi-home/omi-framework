@@ -33,7 +33,8 @@ def resume_cmd(session_id: str, message_file: str, role: str, effort: str) -> li
     """`effort` is accepted for the shared adapter contract; the resume reads the config `files_for` rewrote
     before it, which carries the new effort (and keeps the model)."""
     report = "named in the task packet" if role == "engineer" else "it names"
-    prompt = (f"Read {message_file} and act on it. "
+    again = "Read the task packet again first: it may have changed. " if role in ("engineer", "reviewer") else ""
+    prompt = (f"Read {message_file} and act on it. {again}"
               f"Update the report file {report} before you finish.")
     return ["opencode", "run", "--format", "json", "--session", session_id, prompt]
 
