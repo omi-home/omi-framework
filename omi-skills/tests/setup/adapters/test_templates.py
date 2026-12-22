@@ -23,7 +23,7 @@ class TemplatesAdapter(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_every_stack_has_a_template(self):
-        self.assertEqual({p.name for p in TEMPLATES.iterdir()}, set(STACKS) - set(NO_SCAFFOLD))
+        self.assertEqual({p.name for p in TEMPLATES.iterdir()} - {"lint"}, set(STACKS) - set(NO_SCAFFOLD))
         self.assertEqual({p.name for p in (TEMPLATES / "database").iterdir()}, {"postgres"})
 
     def test_directory_rejects_unknown_stacks_and_engines(self):
@@ -41,6 +41,19 @@ class TemplatesAdapter(unittest.TestCase):
         created = self.templates.copy(self.templates.directory("go", None), target, "api")
         self.assertNotIn(target / "cmd" / "api" / "main.go", created)
         self.assertEqual((target / "cmd" / "api" / "main.go").read_text(encoding="utf-8"), "// mine\n")
+
+    def test_lint_templates_per_stack(self):
+        # Catches: a linter template the lint command cannot find; a stack that gets one by mistake.
+        self.assertEqual({p.name for p in (TEMPLATES / "lint").iterdir()}, {"go", "react", "nextjs"})
+        self.assertEqual(set(self.templates.lint("go")), {".golangci.yml"})
+        self.assertEqual(set(self.templates.lint("react")), {"eslint.omi.mjs", "eslint.config.mjs"})
+        self.assertEqual(set(self.templates.lint("nextjs")), {"eslint.omi.mjs", "eslint.config.mjs"})
+
+    def test_write_read_exists(self):
+        path = self.root / "x.txt"
+        self.assertFalse(self.templates.exists(path))
+        self.templates.write(path, "a\n")
+        self.assertEqual((self.templates.exists(path), self.templates.read(path)), (True, "a\n"))
 
 
 if __name__ == "__main__":

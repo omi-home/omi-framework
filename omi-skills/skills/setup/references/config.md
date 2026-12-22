@@ -105,6 +105,12 @@ Run only with `skills.architecture` true. Feature folders, per stack: `go` `inte
 Rules `layers`, `flat`, `mirror` and `sections` apply per stack inside them; each violation
 names the file, the line for an import or a call, and where the code goes.
 
+Linter configs (`go`, `react`, `nextjs`): `<omi-setup> lint --app <path>` writes `.golangci.yml`
+(Go) or `eslint.omi.mjs` and `eslint.config.mjs` (React, Next.js) from `templates/lint/`, each
+only when the app has none, and adds `golangci-lint run ./...` or `npx --no-install eslint .`
+to the app's `verify` once. An existing config is never changed: the command prints the import
+line and the `...omi` entry to add. It installs nothing; it prints the one install command.
+
 ## Database projects (stack `database`, PostgreSQL)
 
 A database's `CREATE` files are its source of truth; new projects have no hand-written

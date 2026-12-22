@@ -1,0 +1,30 @@
+"""lint_rules: the lint command, config names and install hint of each stack."""
+import unittest
+
+from helpers import SCRIPTS  # noqa: F401
+from omi_skills.setup.domain.lint_rules import CONFIG_NAMES, INSTALL_HINTS, LINT_COMMANDS
+
+
+class LintRules(unittest.TestCase):
+    def test_commands_are_the_spec_ones(self):
+        # Catches: a lint command that skips a missing tool (npx without --no-install).
+        self.assertEqual(LINT_COMMANDS, {"go": "golangci-lint run ./...", "react": "npx --no-install eslint .",
+                                         "nextjs": "npx --no-install eslint ."})
+
+    def test_every_stack_has_names_and_one_hint(self):
+        for stack in LINT_COMMANDS:
+            with self.subTest(stack=stack):
+                self.assertTrue(CONFIG_NAMES[stack])
+                self.assertEqual(len(INSTALL_HINTS[stack].splitlines()), 1)
+
+    def test_config_names_cover_every_accepted_file(self):
+        # Catches: an app's own config not seen, then overwritten or doubled.
+        self.assertLessEqual({".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json"},
+                             set(CONFIG_NAMES["go"]))
+        want = {f"eslint.config.{e}" for e in ("js", "mjs", "cjs", "ts", "mts", "cts")}
+        self.assertLessEqual(want, set(CONFIG_NAMES["react"]))
+        self.assertEqual(CONFIG_NAMES["react"], CONFIG_NAMES["nextjs"])
+
+
+if __name__ == "__main__":
+    unittest.main()

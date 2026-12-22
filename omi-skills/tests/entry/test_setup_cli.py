@@ -145,6 +145,20 @@ class SetupCli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("has no scaffold", err)
 
+    def test_lint_writes_config_and_verify_on_a_real_project(self):
+        # Catches: lint not wired to the CLI; the command added twice; an unsupported stack accepted.
+        config = {"apps": [{"path": "web", "stack": "react", "verify": ["npm test"]},
+                           {"path": "api", "stack": "python"}], "architecture": True}
+        root = make_project(self.tmp, config, {"web/package.json": "{}\n", "api/x.py": ""})
+        self.assertEqual(run(["lint", "--root", str(root), "--app", "web"])[0], 0)
+        self.assertTrue((root / "web/eslint.omi.mjs").exists() and (root / "web/eslint.config.mjs").exists())
+        for _ in range(2):
+            run(["lint", "--root", str(root), "--app", "web"])
+        apps = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))["skills"]["apps"]
+        self.assertEqual(apps[0]["verify"], ["npm test", "npx --no-install eslint ."])
+        self.assertEqual(run(["lint", "--root", str(root), "--app", "api"])[0], 1)
+        self.assertEqual(run(["lint", "--root", str(root), "--app", "nope"])[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,69 @@
+version: "2"
+# omi-skills: the standard linters plus the library part of the Clean layout rules.
+# omi-check enforces folders and directions between layers; depguard denies the I/O packages.
+linters:
+  default: standard
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        domain:
+          list-mode: lax
+          files:
+            - "**/internal/*/domain/**"
+            - "!$test"
+          allow:
+            - "net/url"
+            - "net/netip"
+          deny:
+            - pkg: "net"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+            - pkg: "os"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+            - pkg: "io/ioutil"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+            - pkg: "database/sql"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+            - pkg: "syscall"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+            - pkg: "github.com/jackc/pgx"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+            - pkg: "github.com/lib/pq"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+            - pkg: "github.com/jmoiron/sqlx"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+            - pkg: "gorm.io/gorm"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+            - pkg: "github.com/redis/go-redis"
+              desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
+
+        usecase:
+          list-mode: lax
+          files:
+            - "**/internal/*/usecase/**"
+            - "!$test"
+          allow:
+            - "net/url"
+            - "net/netip"
+          deny:
+            - pkg: "net"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"
+            - pkg: "os"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"
+            - pkg: "io/ioutil"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"
+            - pkg: "database/sql"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"
+            - pkg: "syscall"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"
+            - pkg: "github.com/jackc/pgx"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"
+            - pkg: "github.com/lib/pq"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"
+            - pkg: "github.com/jmoiron/sqlx"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"
+            - pkg: "gorm.io/gorm"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"
+            - pkg: "github.com/redis/go-redis"
+              desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"

@@ -1,4 +1,4 @@
-"""setup_cli entry: detect, migrate, isolation, scaffold and field-feedback commands."""
+"""setup_cli entry: detect, migrate, isolation, scaffold, lint and field-feedback commands."""
 import argparse
 import json
 import os
@@ -15,6 +15,7 @@ from omi_skills.setup.use_cases.isolation import isolation
 from omi_skills.setup.use_cases.migrate import migrate
 from omi_skills.setup.use_cases.scaffold import scaffold
 from omi_skills.setup.use_cases.write_field_feedback import write_field_feedback
+from omi_skills.setup.use_cases.write_lint import write_lint
 from omi_skills.setup.use_cases.write_skills import repo_root_error, write_skills
 from omi_skills.shared.domain.config import SETTINGS_PATH
 from omi_skills.shared.domain.stacks import NO_SCAFFOLD, STACKS
@@ -48,12 +49,12 @@ def _print_isolation(result: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="omi-setup")
-    p.add_argument("command", choices=("detect", "migrate", "isolation", "scaffold", "field-feedback"))
+    p.add_argument("command", choices=("detect", "migrate", "isolation", "scaffold", "lint", "field-feedback"))
     p.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     p.add_argument("--json", action="store_true")
     p.add_argument("--write", action="store_true", help=f"detect: add the skills section to {SETTINGS_PATH} if it has none")
     p.add_argument("--apply", nargs="+", metavar="ID", help="isolation: plugin ids or skill names to turn off")
-    p.add_argument("--app", help="scaffold: app path, relative to the root")
+    p.add_argument("--app", help="scaffold, lint: app path, relative to the root")
     p.add_argument("--stack", help="scaffold: " + " | ".join(s for s in STACKS if s not in NO_SCAFFOLD))
     p.add_argument("--name", help="scaffold: name for {{name}} (default: the app folder's name)")
     p.add_argument("--database", help="scaffold: postgres, for stack database")
@@ -80,6 +81,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"created {path}")
         total = templates.count(templates.directory(args.stack, args.database))
         print(f"omi-setup: {len(created)} created, {total - len(created)} already there")
+        return 0
+
+    if args.command == "lint":
+        if not args.app:
+            p.error("lint needs --app")
+        try:
+            lines = write_lint(root, args.app, templates, settings)
+        except ValueError as e:
+            print(f"omi-setup: {e}", file=sys.stderr)
+            return 1
+        for line in lines:
+            print(line)
         return 0
 
     if args.command == "field-feedback" and not args.workspace:
