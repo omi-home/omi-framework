@@ -63,4 +63,4 @@ def check_tests(findings_by_repo: dict, plan_rel: str, tasks: list[dict]) -> Non
         missing += [f for f in findings_by_repo.get(repo, [])
                     if f.get("module") in mine and f["task"] not in closed]
     if missing:
-        raise SquadError("\n".join([f"plan {plan_rel} has tests missing from Files:", *(f["line"] for f in missing)]))
+        raise SquadError("\n".join([f"plan {plan_rel} has files missing from Files:", *(f["line"] for f in missing)]))
