@@ -33,7 +33,7 @@ web/
   next.config.ts
   next-env.d.ts
   components.json
-  middleware.ts
+  middleware.ts                          (or proxy.ts)
   app/layout.tsx                         route files only
   app/page.tsx
   app/orders/page.tsx                    imports OrderList from features, renders it
@@ -74,7 +74,7 @@ export default async function OrdersPage() {
 | `use-cases` | `components`, Node I/O modules, HTTP clients |
 | `api` | `components` |
 | `components` | `api`, Node I/O modules, HTTP clients |
-| entry (`App.tsx`, `main.tsx`, `app/`, `middleware.ts`) | `api`: a page or a route handler goes through `use-cases` |
+| entry (`App.tsx`, `main.tsx`, `app/`, `middleware.ts`, `proxy.ts`) | `api`: a page or a route handler goes through `use-cases` |
 | `shared` | any feature |
 
 - `components` reach data only through `use-cases`, which call `api`. Server actions live

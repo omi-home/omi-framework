@@ -24,6 +24,11 @@ class FileRules(unittest.TestCase):
         old = path_violations(app, STACKS["python"], "src/shop_api/main.py", set())
         self.assertEqual(old, [])
 
+    def test_nextjs_proxy_is_an_entry(self):
+        app = App(path="web", stack="nextjs")
+        for rel in ("proxy.ts", "src/proxy.ts", "proxy.js", "middleware.ts"):
+            self.assertEqual(path_violations(app, STACKS["nextjs"], rel, set()), [], rel)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,8 @@ class WebPlaceTest(unittest.TestCase):
             ("app/orders/page.tsx", "nextjs", WebPlace("entry", None, None)),
             ("src/app/orders/page.tsx", "nextjs", WebPlace("entry", None, None)),
             ("middleware.ts", "nextjs", WebPlace("entry", None, None)),
+            ("proxy.ts", "nextjs", WebPlace("entry", None, None)),
+            ("src/proxy.js", "nextjs", WebPlace("entry", None, None)),
             ("src/instrumentation.ts", "nextjs", WebPlace("entry", None, None)),
         ]
         for rel, stack, want in cases:

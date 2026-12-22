@@ -7,7 +7,7 @@ from ...shared.domain.stacks import NEXT_APP, TEST_DIRS, WEB_EXTS
 WEB_LAYERS = ("model", "use-cases", "api", "components")
 _LAYER_FIX = "{model,use-cases,api,components}"
 _REACT_ENTRY = re.compile(r"^(main|App|index)\.(t|j)sx?$")
-_NEXT_ENTRY = re.compile(r"^(middleware|instrumentation)\.(t|j)sx?$")
+_NEXT_ENTRY = re.compile(r"^(middleware|proxy|instrumentation)\.(t|j)sx?$")
 _TEST_FILE = re.compile(r"^(.+)\.(test|spec)\.(ts|tsx|js|jsx)$")
 
 

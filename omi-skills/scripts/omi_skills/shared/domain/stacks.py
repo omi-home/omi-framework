@@ -166,7 +166,7 @@ STACKS: dict[str, StackRules] = {
     ),
     "nextjs": StackRules(
         WEB_EXTS,
-        _rx(r"^(src/)?(features/[^/]+/.+|shared/.+|components/ui/.+|(middleware|instrumentation)\.(ts|js))$",
+        _rx(r"^(src/)?(features/[^/]+/.+|shared/.+|components/ui/.+|(middleware|proxy|instrumentation)\.(ts|js))$",
             CONFIG_FILE, r"^next-env\.d\.ts$"),
         "move into features/<feature>/ or shared/",
         web_names,
