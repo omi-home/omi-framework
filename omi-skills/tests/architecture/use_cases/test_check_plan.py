@@ -258,3 +258,41 @@ class CheckPlan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def stack_findings(plan_text, apps, files=None, repo=None):
+    tmp = tempfile.mkdtemp()
+    files = files or {}
+    root = make_project(tmp, {"apps": apps, "architecture": True}, files)
+    cfg = load_config(root)
+    return check_plan(cfg, plan_text, FakeFileSource(files, root), repo=repo)
+
+
+class CheckPlanStacks(unittest.TestCase):
+    GO = [{"path": ".", "stack": "go"}]
+
+    def test_go_and_react_flat_refused(self):
+        found = stack_findings(plan("- Create: `internal/orders/service.go`"), self.GO)
+        self.assertEqual([f[2].endswith(": flat") for f in found], [True])
+        found = stack_findings(plan("- Create: `src/features/orders/OrderList.tsx`"),
+                               [{"path": ".", "stack": "react"}])
+        self.assertEqual([f[2].endswith(": flat") for f in found], [True])
+
+    def test_go_pair_accepted(self):
+        found = stack_findings(plan(
+            "- Create: `internal/orders/usecase/create_order.go`",
+            "- Create: `internal/orders/usecase/create_order_test.go`"), self.GO)
+        self.assertEqual(found, [])
+
+    def test_go_test_alone_refused_unless_source_on_disk(self):
+        p = plan("- Create: `internal/orders/usecase/create_order_test.go`")
+        found = stack_findings(p, self.GO)
+        self.assertTrue(found and found[0][2].endswith(": mirror"))
+        found = stack_findings(p, self.GO, {"internal/orders/usecase/create_order.go": "package usecase\n"})
+        self.assertEqual(found, [])
+
+    def test_app_in_repo(self):
+        apps = [{"path": "omi/api", "stack": "go"}]
+        found = stack_findings(plan("- Create: `api/internal/orders/service.go`"), apps,
+                                {"omi/api/go.mod": "module x\n"}, repo="omi")
+        self.assertEqual([f[1] for f in found], ["api/internal/orders/service.go"])
