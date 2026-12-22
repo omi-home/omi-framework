@@ -4,8 +4,8 @@ import unittest
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
 
 from omi_skills.architecture.domain.layout import (
-    flat_fix, is_flat, is_test_file, is_wrapper_file, layers_fix, mirror_fix, packages,
-    wrapper_fix,
+    CODE_SUFFIXES, flat_fix, is_flat, is_test_file, is_wrapper_file, layers_fix, mirror_fix, misnamed_test,
+    packages, wrapper_fix,
 )
 from omi_skills.architecture.domain.layout import test_stem as stem_of
 from omi_skills.architecture.domain.place import Place
@@ -14,6 +14,21 @@ from omi_skills.shared.domain.config import App
 
 def app(stack="plugin", path="."):
     return App(path, stack)
+
+
+class MisnamedTest(unittest.TestCase):
+    def test_test_named_file_outside_tests_folder_is_misnamed(self):
+        # Catches: a source file called test_*.py (entry/jobs/) the gate would run as a test.
+        self.assertTrue(misnamed_test("omi-x/scripts/pkg/entry/jobs/test_counts.py"))
+
+    def test_test_file_under_tests_or_plain_source_is_not(self):
+        # Catches: real tests, or ordinary scripts, reported as misnamed.
+        self.assertFalse(misnamed_test("omi-x/tests/entry/jobs/test_counts.py"))
+        self.assertFalse(misnamed_test("scripts/x/counts.py"))
+
+    def test_code_suffixes(self):
+        # Catches: the flat-check suffixes drifting from the walk's.
+        self.assertEqual(CODE_SUFFIXES, (".py", ".js", ".mjs"))
 
 
 class Packages(unittest.TestCase):

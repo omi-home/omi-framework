@@ -13,8 +13,9 @@ import re
 from omi_skills.shared.domain.config import App
 from omi_skills.shared.ports import FileSource
 from ..domain import mirror
-
-from ..domain.layout import flat_fix, is_flat, is_test_file, mirror_fix, packages, test_stem
+from ..domain.layout import (
+    CODE_SUFFIXES, MISNAMED_FIX, flat_fix, is_flat, is_test_file, mirror_fix, misnamed_test, packages, test_stem,
+)
 from ..domain.place import place_of, script_dirs_of
 
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
@@ -120,7 +121,7 @@ def _walks_for(cfg, created_paths: list[str], files: FileSource, repo: str | Non
     for app in apps:
         if app.stack not in ("plugin", "python"):
             continue
-        rels = files.files(cfg, app, (".py", ".js", ".mjs"))
+        rels = files.files(cfg, app, CODE_SUFFIXES)
         walks[(app.path, app.stack)] = rels
         found = packages(app.stack, rels)
         if app.stack == "plugin":
@@ -203,7 +204,6 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
         # because plugin A has a jobs/ package.
         inits = [p for p in proj_rels + created_paths if p.rsplit("/", 1)[-1] == "__init__.py"]
         pkg_dirs[(a.path, a.stack)] = script_dirs_of(inits)
-        all_dirs = script_dirs_of(proj_rels) | script_dirs_of(created_paths)
         # Script dirs are the folders under scripts/ the walk saw on disk that are not
         # packages. A created folder not on disk is not a script dir (fix-1 #3);
         # one the plan also creates __init__.py for is a package (in pkg_dirs).
@@ -229,9 +229,13 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
                         or prefix not in script_dirs.get((app.path, app.stack), set())
                         or not direct):
                     known.add(folder)   # plan-created folder: a package for its own files
+        if misnamed_test(rel):
+            out.append((task, path, "source file named like a test: mirror",
+                        MISNAMED_FIX))
+            continue
         place = place_of(rel, app.stack, known)
         if place is not None:
-            if is_flat(app.stack, rel, place):
+            if rel.endswith(CODE_SUFFIXES) and is_flat(app.stack, rel, place):
                 out.append((task, path,
                             f"{place.feature or 'package'} file outside a layer folder: flat",
                             flat_fix(rel, place)))

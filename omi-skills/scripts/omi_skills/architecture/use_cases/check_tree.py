@@ -3,13 +3,11 @@ from omi_skills.shared.domain.violation import Violation
 from omi_skills.shared.ports import FileSource
 from ..domain import dependency, divider, mirror, port_use
 from ..domain.layout import (
-    flat_fix, is_flat, is_test_file, is_wrapper_file, layers_fix, mirror_fix, packages,
-    test_stem, wrapper_fix,
+    CODE_SUFFIXES, MISNAMED_FIX, flat_fix, is_flat, is_test_file, is_wrapper_file, layers_fix, mirror_fix, misnamed_test,
+    packages, test_stem, wrapper_fix,
 )
 from ..domain.place import place_of, module_place, packages_of
 from ..ports import ImportReader
-
-EXTS = (".py", ".js", ".mjs")
 
 
 def _python_module(stack: str, rel: str) -> str:
@@ -32,7 +30,7 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
     for app in cfg.apps:
         if app.stack not in ("plugin", "python"):
             continue
-        rels = files.files(cfg, app, EXTS)
+        rels = files.files(cfg, app, CODE_SUFFIXES)
         rel_set = set(rels)
         proj_rels = [app.project_path(rel) for rel in rels]
         proj_set = set(proj_rels)
@@ -55,6 +53,10 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
         use_attributes: dict[tuple[str, str], set[str]] = {}
 
         for rel, prel in zip(rels, proj_rels):
+            if misnamed_test(rel):
+                out.append(Violation("mirror", prel, None, "source file named like a test",
+                                     MISNAMED_FIX))
+                continue
             p = place_of(rel, app.stack, pkg_names)
             # flat: a package file whose Place.layer is None (package-root files allowed).
             if p is not None and is_flat(app.stack, rel, p):
@@ -144,7 +146,7 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
         # domain.mirror expects app-relative paths for the python stack and
         # project-relative paths for plugin (it picks the plugin by prefix).
         for rel, prel in zip(rels, proj_rels):
-            if not is_test_file(rel):
+            if not is_test_file(rel) or misnamed_test(rel):
                 continue
             probe = prel if app.stack == "plugin" else rel
             expecteds = mirror.expected_sources(probe, app.stack, pkg_map)
