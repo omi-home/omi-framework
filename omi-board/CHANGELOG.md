@@ -1,3 +1,15 @@
+## 0.18.2 (2026-12-22)
+
+### Fixes
+
+- an unread finding line beside nits stops the merge
+- a finding on several lines stops the merge
+- a locked board is not a quota error
+
+### Not verified
+
+- OMI-460.3: `golangci-lint version` works in the squad's Go image. (no Docker in the check environment; checked by hand: the Go layer built on the squad base image runs golangci-lint 2.16.0 as the agent user)
+
 ## 0.18.1 (2026-12-22)
 
 ### Fixes
