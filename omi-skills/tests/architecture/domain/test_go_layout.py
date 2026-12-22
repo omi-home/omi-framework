@@ -33,6 +33,8 @@ class FlatTest(unittest.TestCase):
     def test_flat(self):
         self.assertEqual(go_flat_fix("internal/orders/service.go"),
                          "move into orders/{domain,usecase,adapter/<technology>}/")
+        self.assertEqual(go_flat_fix("internal/orders/util/x.go"),
+                         "move into orders/{domain,usecase,adapter/<technology>}/")
         self.assertEqual(go_flat_fix("internal/orders/adapter/x.go"), "move into orders/adapter/<technology>/")
 
     def test_well_placed(self):

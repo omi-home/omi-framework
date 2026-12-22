@@ -42,7 +42,7 @@ def go_flat_fix(rel: str) -> str | None:
     parts = _parts(rel)
     if parts[:1] != ["internal"] or not parts[-1].endswith(".go"):
         return None
-    if len(parts) == 3 and parts[1] != "platform":
+    if len(parts) >= 3 and parts[1] != "platform" and parts[2] not in GO_LAYERS:
         return f"move into {parts[1]}/{{domain,usecase,adapter/<technology>}}/"
     if len(parts) == 4 and parts[1] != "platform" and parts[2] == "adapter":
         return f"move into {parts[1]}/adapter/<technology>/"
