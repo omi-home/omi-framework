@@ -145,10 +145,10 @@ STACKS: dict[str, StackRules] = {
     ),
     "python": StackRules(
         (".py",),
-        _rx(r"^src/[a-z_][a-z0-9_]*/(features/[^/]+/.+|features/__init__\.py|shared/.+"
+        _rx(r"^src/[a-z_][a-z0-9_]*/(features/[^/]+/.+|features/__init__\.py|shared/.+|entry/.+"
             r"|(__init__|__main__|main|app|config)\.py)$",
             r"^alembic/env\.py$", r"^conftest\.py$"),
-        "move into src/<pkg>/features/<feature>/ or src/<pkg>/shared/",
+        "move into src/<pkg>/features/<feature>/, src/<pkg>/shared/ or src/<pkg>/entry/",
         python_names,
     ),
     "dotnet": StackRules(
