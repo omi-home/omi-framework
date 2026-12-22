@@ -49,8 +49,8 @@ def web_problem(src: WebPlace, specifier: str, dst: WebPlace | None) -> str | No
 
 
 def fetch_problem(src: WebPlace) -> str | None:
-    """A call of the global fetch( is refused everywhere but in layer api."""
-    if src.layer == "api":
+    """A call of the global fetch( is refused everywhere but in layer api and shadcn's components/ui/."""
+    if src.layer == "api" or src.area == "ui":
         return None
     return f"{_name(src)} calls fetch("
 

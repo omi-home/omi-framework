@@ -45,8 +45,6 @@ class WebProblemTest(unittest.TestCase):
 
     def test_refused(self):
         for src, spec, dst in REFUSED:
-            if src is SHARED and dst is MODEL:
-                continue
             with self.subTest(src=src, spec=spec, dst=dst):
                 self.assertTrue(web_problem(src, spec, dst))
                 self.assertTrue(web_fix(src, dst))
@@ -72,6 +70,7 @@ class FetchTest(unittest.TestCase):
     def test_fetch(self):
         self.assertIsNone(fetch_problem(API))
         self.assertIsNone(fetch_problem(WebPlace("shared", None, "api")))
+        self.assertIsNone(fetch_problem(UI))
         for p in (MODEL, UC, COMP, ENTRY, SHARED):
             with self.subTest(p=p):
                 self.assertTrue(fetch_problem(p))
