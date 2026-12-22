@@ -133,10 +133,10 @@ class BoardClient:
         `quota:` when none is ready."""
         return self._pick(profile)
 
-    def pick_for(self, role: str, level: str) -> dict:
-        """The first profile of role + level that can run now, and its account; SquadError starting `quota:` when
-        none can (the task waits: its level never changes here)."""
-        return self._pick("--role", role, "--level", level)
+    def pick_for(self, role: str, level: str, exclude: tuple[str, ...] = ()) -> dict:
+        """The first profile of role + level that can run now, and its account, passing by the profiles in
+        `exclude`; SquadError starting `quota:` when none can (the task waits: its level never changes here)."""
+        return self._pick("--role", role, "--level", level, *(a for name in exclude for a in ("--exclude", name)))
 
     def profiles(self) -> list[dict]:
         """Every profile with its role, level and position."""

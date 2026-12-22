@@ -1,7 +1,7 @@
 """entry/cli/output.py: the moved output helpers keep today's text."""
 import unittest
 
-from omi_board.entry.cli.output import _changed, _finding_line, _usage_text
+from omi_board.entry.cli.output import _account_line, _changed, _finding_line, _usage_text
 
 
 class Output(unittest.TestCase):
@@ -9,6 +9,13 @@ class Output(unittest.TestCase):
         # Catches: edit/move/assign lines changing shape after the move.
         self.assertEqual(_changed("OMI-1", ["status"]), ({"key": "OMI-1", "changed": ["status"]}, "OMI-1: status"))
         self.assertEqual(_changed("OMI-1", []), ({"key": "OMI-1", "changed": []}, "OMI-1: no change"))
+
+    def test_account_line_suggests_a_quota_source(self):
+        a = {"name": "HuyIDE-v2", "kind": "api", "protocol": "anthropic-messages", "base_url": "https://gateway.huyide.pro/v1",
+             "secret_hint": "…ab", "enabled": True, "resting_until": None, "models": ["m"], "fast_model": None,
+             "priority": None, "suggested_source": "huyide-key-usage"}
+        self.assertTrue(_account_line(a).endswith("  no quota source: squad-config account edit HuyIDE-v2 --quota-source huyide-key-usage"))
+        self.assertNotIn("no quota source", _account_line({**a, "suggested_source": None}))
 
     def test_finding_line_formats_location(self):
         # Catches: `finding list` lines losing the repo/file:line shape after the move.

@@ -34,3 +34,41 @@ def test_match_only_own_files_nits_cap_and_outside_marker(board):
         _add(p, "api/z.go", "nit")
         _add(p, "api/x.go", "nit", "nit. outside Files: x/slots.py")
         assert [f["key"] for f in match(p, "OMI-1")] == nits[:3]
+
+
+def _board_files(conn, p, paths):
+    with transaction(conn):
+        set_files(items_ports(conn), "OMI-1", [("modify", x) for x in paths], "main")
+
+
+def test_match_skips_nit_naming_a_file_outside_files(board):
+    conn, p = board
+    _board_files(conn, p, ["a/x.py"])
+    with transaction(conn):
+        _add(p, "a/x.py", "nit", "fix by editing a/y.py")
+        assert match(p, "OMI-1") == []
+
+
+def test_match_keeps_nit_naming_its_own_file(board):
+    conn, p = board
+    _board_files(conn, p, ["a/x.py"])
+    with transaction(conn):
+        k = _add(p, "a/x.py", "nit", "rename in a/x.py")
+        assert [f["key"] for f in match(p, "OMI-1")] == [k]
+
+
+def test_match_keeps_nit_naming_a_file_in_files(board):
+    conn, p = board
+    _board_files(conn, p, ["a/x.py", "a/y.py"])
+    with transaction(conn):
+        k = _add(p, "a/x.py", "nit", "also touch a/y.py")
+        assert [f["key"] for f in match(p, "OMI-1")] == [k]
+
+
+def test_match_limit_counts_after_skip(board):
+    conn, p = board
+    _board_files(conn, p, ["a/x.py"])
+    with transaction(conn):
+        _add(p, "a/x.py", "nit", "edit a/other.py")
+        rest = [_add(p, "a/x.py", "nit") for _ in range(3)]
+        assert [f["key"] for f in match(p, "OMI-1", 3)] == rest

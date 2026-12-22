@@ -29,3 +29,18 @@ def read_url(source_id: str, base_url: str | None, quota_url: str | None) -> str
     if default is None:
         return None
     return default.replace("{base_url}", (base_url or "").rstrip("/"))
+
+
+def _host(url: str | None) -> str | None:
+    """The lowercase host of an absolute URL (no userinfo, no port), else None; pure, as the domain does no I/O."""
+    scheme, sep, rest = (url or "").strip().partition("://")
+    if not sep or not scheme.isalpha():
+        return None
+    host = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].rpartition("@")[2].partition(":")[0]
+    return host.lower() or None
+
+
+def suggest_source(base_url: str | None) -> str | None:
+    """The first source id whose `suggest_hosts` holds the base URL's host, else None (twin of the web's suggestSource)."""
+    host = _host(base_url)
+    return next((i for i, info in QUOTA_SOURCES.items() if host and host in info["suggest_hosts"]), None)

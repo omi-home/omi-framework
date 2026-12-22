@@ -71,6 +71,11 @@ def session_gone(stdout: str, stderr: str) -> bool:
     return SESSION_GONE in (stderr or "")
 
 
+def provider_unavailable(stdout: str, stderr: str) -> bool:
+    """Claude Code talks to one provider: no gateway credential error moves a run to another profile."""
+    return False
+
+
 def _empty(error: str) -> dict:
     return {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
             "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None, "turns": None, "model": None,

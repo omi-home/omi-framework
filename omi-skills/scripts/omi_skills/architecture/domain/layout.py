@@ -101,6 +101,8 @@ def test_stem(rel: str) -> str:
 def layers_fix(src: Place, dst: Place | None, mod: str, is_js: bool) -> str:
     if src.layer is None:
         return "move into a layer folder first"
+    if dst is not None and dst.package != src.package:
+        return "go through a port in ports.py, implemented in adapters/"
     if dst is not None and dst.layer is not None:
         if src.layer in ("domain", "model"):
             return "depend on domain only; move I/O and cross-layer use behind ports"

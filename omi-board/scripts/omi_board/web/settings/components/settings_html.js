@@ -71,7 +71,7 @@ function accountCard(a, subs, now, data, ctx) {
     ? `<button class="icon-btn" aria-label="Move ${n} up" data-mv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-mv="${n}" data-d="1" ${i === subs.length - 1 ? "disabled" : ""}>${ICON.down}</button>` : "";
   const models = `<div class="mlist">${a.models.map((m) => `<span>${esc(m)}</span>`).join("")}</div>`;
   const body = a.kind === "subscription" ? quotaCell(a, now) : `${a.quota_source ? quotaCell(a, now) : ""}${models}`;
-  const note = a.quota_source ? (a.usage?.observed_at ? `updated ${ago(a.usage.observed_at, now)}` : "quota unknown")
+  const note = a.suggested_source ? `no quota source: set ${a.suggested_source} in Edit` : a.quota_source ? (a.usage?.observed_at ? `updated ${ago(a.usage.observed_at, now)}` : "quota unknown")
     : a.kind === "subscription" ? "quota off" : `key ${a.has_secret ? a.secret_hint || "set" : "missing"}`;
   return `<article class="card ${a.enabled ? "" : "off"} ${ctx.flashName === a.name ? "flash" : ""}"${tip}>
     ${title(a.name, label(ctx, providerOf(a)), `<div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ea="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="account" data-name="${n}">${ICON.del}</button></div>`)}

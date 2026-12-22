@@ -34,7 +34,7 @@ def test_sqlite_findings_round_trip(board):
         assert (d["key"], d["status"], d["severity"], d["repo"], d["found_in"]) == ("F-1", "open", "nit", "sandbox/api", "OMI-1")
         assert [r["key"] for r in repo.filtered(None, None, None, None)] == ["F-1"]
         assert [r["key"] for r in repo.filtered("open", None, None, item_id)] == ["F-1"]
-        assert [r["key"] for r in repo.matched(item_id, "sandbox/api", 3)] == ["F-1"]
+        assert [r["key"] for r in repo.matched(item_id, "sandbox/api")] == ["F-1"]
         assert repo.planned_for_item(item_id) == []
         repo.set_status(row["id"], "planned", fixed_by_item_id=item_id)
         assert [r["key"] for r in repo.planned_for_item(item_id)] == ["F-1"]
@@ -45,6 +45,6 @@ def test_sqlite_findings_round_trip(board):
         assert repo.require("F-1")["text"] == "one outside Files: omi-squad/x.py"
         repo.append_outside(row["id"], "omi-squad/y.py")
         assert repo.require("F-1")["text"].count("outside Files:") == 1
-        assert repo.matched(item_id, "sandbox/api", 3) == []
+        assert repo.matched(item_id, "sandbox/api") == []
         with pytest.raises(BoardError, match="unknown finding"):
             repo.require("F-9")

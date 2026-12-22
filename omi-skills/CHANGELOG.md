@@ -1,3 +1,13 @@
+## 0.12.0 (2026-12-21)
+
+### Features
+
+- the gate refuses lost comments and shortcut markers
+
+### Fixes
+
+- package folders by path; another package's fix hint
+
 ## 0.11.0 (2026-12-21)
 
 ### Features

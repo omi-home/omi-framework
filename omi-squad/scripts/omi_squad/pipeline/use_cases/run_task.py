@@ -5,16 +5,18 @@ A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts g
 waking main, until max_attempts.
 """
 import re
+from pathlib import PurePath
 
 from . import fix_round as fix_round_use
 from . import merge
 from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
-from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope
+from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope, locked_stop
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
 from ...shared.domain.errors import InfraError, SquadError
+from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
 
@@ -122,6 +124,10 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             p.state.save(key, state)
             p.board.move_status(key, "in_progress")
     lock_error = None
+    # message_file is the container path; main reruns on the host, where the file sits in the runs dir.
+    rerun = f"fix {key} {runs_dir(sq, key) / PurePath(message_file).name}" if start == "fix" and message_file else f"gate {key}"
+    if start == "fix" and message_file and profile:
+        rerun += f" --profile {profile}"
     if start in ("gate", "fix", "review"):
         # Lock before anything runs (the engineer in `fix` included): an auto-added path left in Files
         # from an earlier run (there is no files remove) must still refuse while another item holds it.
@@ -133,7 +139,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is.
-        counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked")
+        counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked", "locked")
         stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted,
                                                           profile=profile),
                                 counted=counted)
@@ -150,8 +156,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         return _stop(p, sq, key, stop)
 
     if lock_error is not None:
-        paths = [f["path"] for f in p.board.show(key)["files"] if f'{f["path"]} (' in str(lock_error)]
-        return done(_scope_stop(p, key, paths or [str(lock_error)]))
+        return done(locked_stop(key, str(lock_error), rerun))
     if stop:
         return done(stop)
     gated = start == "review"
@@ -178,8 +183,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                     try:
                         p.board.lock(key)
                     except SquadError as exc:
-                        held = [path for path in auto if f'{path} (' in str(exc)]
-                        return done(_scope_stop(p, key, held or auto))
+                        return done(locked_stop(key, str(exc), f"gate {key}"))
                 if rest:
                     return done(_scope_stop(p, key, rest))
                 continue

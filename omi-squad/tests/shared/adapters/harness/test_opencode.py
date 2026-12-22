@@ -93,6 +93,29 @@ class OpenCode(unittest.TestCase):
         self.assertTrue(opencode.session_gone("Error: session not found\n", ""))
         self.assertFalse(opencode.session_gone(FIXTURE.read_text(encoding="utf-8"), ""))
 
+    def test_provider_unavailable_on_no_active_credentials(self):
+        # Catches: a gateway with no credentials for the model's provider failing the run as infra instead of
+        # moving it to the next profile of the level (OMI-425).
+        stdout = json.dumps({"type": "error", "sessionID": "ses_1", "error": {
+            "name": "APIError", "data": {"message": "No active credentials for provider: antigravity"}}}) + "\n"
+        self.assertTrue(opencode.provider_unavailable(stdout, ""))
+
+    def test_provider_unavailable_ignores_tool_output(self):
+        # Catches: a tool's output that quotes the credential text moving a run that failed for another reason.
+        stdout = "\n".join(json.dumps(e) for e in (
+            {"type": "tool_use", "part": {"tool": "bash", "state": {
+                "output": "No active credentials for provider: antigravity"}}},
+            {"type": "error", "error": {"data": {"message": "connection reset"}}}))
+        self.assertFalse(opencode.provider_unavailable(stdout + "\n", ""))
+
+    def test_provider_unavailable_false_for_a_usage_limit(self):
+        stdout = json.dumps({"type": "error", "error": {"data": {"message": "Rate limit exceeded: usage limit"}}})
+        self.assertFalse(opencode.provider_unavailable(stdout + "\n", "429 Too Many Requests"))
+
+    def test_provider_unavailable_false_for_a_normal_failure(self):
+        self.assertFalse(opencode.provider_unavailable("", "Error: connect ECONNREFUSED 10.0.0.1:443"))
+        self.assertFalse(opencode.provider_unavailable(FIXTURE.read_text(encoding="utf-8"), ""))
+
     def test_cmds(self):
         self.assertEqual(opencode.build_cmd("/runs/K/task.md", "engineer", "vendor/m1", "high")[:6],
                          ["opencode", "run", "--format", "json", "-m", "omi/vendor/m1"])

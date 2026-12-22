@@ -42,8 +42,8 @@ class FakeBoard:
         self.calls.append(("pick", profile))
         return self._next(profile)
 
-    def pick_for(self, role, level):
-        self.calls.append(("pick_for", role, level))
+    def pick_for(self, role, level, exclude=()):
+        self.calls.append(("pick_for", role, level, *((tuple(exclude),) if exclude else ())))
         return self._next(role)
 
     def _next(self, who):

@@ -46,9 +46,11 @@ def _cmd_sc_profile_list(args, conn, root):
 
 
 def _cmd_sc_pick(args, conn, root):
-    """`pick <profile>` (a forced profile) or `pick --role R --level L` (the first profile of a level that can run)."""
+    """`pick <profile>` (a forced profile) or `pick --role R --level L [--exclude NAME]...` (the first profile of a
+    level that can run, passing by the excluded ones)."""
     by_level = args.role is not None or args.level is not None
-    if (args.profile is not None) == by_level or (by_level and (args.role is None or args.level is None)):
+    if (args.profile is not None) == by_level or (by_level and (args.role is None or args.level is None)) \
+            or (args.exclude and not by_level):
         raise BoardError("pick takes a profile name, or --role and --level")
     now = _now()
     from ...quota.use_cases import threshold_usage as threshold_usage_case
@@ -56,7 +58,8 @@ def _cmd_sc_pick(args, conn, root):
     usage = threshold_usage_case.threshold_usage(wiring.quota_ports(conn), now)
     low = low_accounts(wiring.quota_ports(conn), now)
     data = (pick_case(wiring.profiles_ports(conn), args.profile, now, threshold_usage=usage, low=low) if args.profile is not None
-            else pick_for_case(wiring.profiles_ports(conn), args.role, args.level, now, threshold_usage=usage, low=low))
+            else pick_for_case(wiring.profiles_ports(conn), args.role, args.level, now, threshold_usage=usage, low=low,
+                               exclude=frozenset(args.exclude or ())))
     return data, f"{data['profile']}: {data['account']} ({data['kind']}) {data['model']} {data['effort']}"
 
 
@@ -89,3 +92,5 @@ def register(ssub, common):
     p = _leaf(ssub, common, "pick", _cmd_sc_pick, "the profile and account a run uses now: by profile name, or the first"
              " profile of --role and --level that can run ('quota:' error when none)")
     p.add_argument("profile", nargs="?"); p.add_argument("--role"); p.add_argument("--level")
+    p.add_argument("--exclude", action="append", metavar="NAME",
+                   help="pass this profile by (repeatable; only with --role and --level)")

@@ -15,7 +15,7 @@ from omi_skills.shared.ports import FileSource
 from ..domain import mirror
 
 from ..domain.layout import flat_fix, is_flat, is_test_file, mirror_fix, packages, test_stem
-from ..domain.place import packages_of, place_of, script_dirs_of
+from ..domain.place import place_of, script_dirs_of
 
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
@@ -192,17 +192,18 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
     # files (fix-1 #3) — recognised in the loop below, not via the global `packages`
     # map, which also carries disk folders.
     pkg_dirs: dict[tuple[str, str], set[str]] = {}
-    package_names: dict[tuple[str, str], set[str]] = {}
     script_dirs: dict[tuple[str, str], set[str]] = {}
     for a in apps:
         if a.stack != "plugin":
             continue
         rels = walks.get((a.path, a.stack), [])
         proj_rels = [a.project_path(r) for r in rels]
-        pkg_names = packages_of(rels) | packages_of(proj_rels) | packages_of(created_paths)
-        package_names[(a.path, a.stack)] = pkg_names
+        # A package folder is found by path: it holds __init__.py on disk or in the plan's
+        # created paths. A bare folder name would make plugin B's scripts/jobs/ a package
+        # because plugin A has a jobs/ package.
+        inits = [p for p in proj_rels + created_paths if p.rsplit("/", 1)[-1] == "__init__.py"]
+        pkg_dirs[(a.path, a.stack)] = script_dirs_of(inits)
         all_dirs = script_dirs_of(proj_rels) | script_dirs_of(created_paths)
-        pkg_dirs[(a.path, a.stack)] = {d for d in all_dirs if d.rsplit("/", 1)[-1] in pkg_names}
         # Script dirs are the folders under scripts/ the walk saw on disk that are not
         # packages. A created folder not on disk is not a script dir (fix-1 #3);
         # one the plan also creates __init__.py for is a package (in pkg_dirs).
@@ -215,7 +216,7 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
         if app is None:
             continue
         rel = _app_rel(app, proj)
-        known = set(package_names.get((app.path, app.stack), set()))
+        known: set[str] = set()
         sp = rel.split("/")
         if "scripts" in sp:
             si = sp.index("scripts")
@@ -224,7 +225,9 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
                 pp = proj.split("/")
                 prefix = "/".join(pp[:pp.index("scripts") + 2])
                 direct = len(sp) == si + 3   # scripts/<folder>/<file>: a script run by path
-                if prefix not in script_dirs.get((app.path, app.stack), set()) or not direct:
+                if (prefix in pkg_dirs.get((app.path, app.stack), set())
+                        or prefix not in script_dirs.get((app.path, app.stack), set())
+                        or not direct):
                     known.add(folder)   # plan-created folder: a package for its own files
         place = place_of(rel, app.stack, known)
         if place is not None:

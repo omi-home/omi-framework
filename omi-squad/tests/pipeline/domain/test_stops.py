@@ -2,7 +2,8 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.stops import Stop, auto_scope, needs_main, stage_before_wait, waits_for_main
+from omi_squad.shared.domain.errors import SquadError
+from omi_squad.pipeline.domain.stops import Stop, WAIT_FOR_MAIN, auto_scope, locked_stop, needs_main, stage_before_wait, waits_for_main
 
 
 class Stops(unittest.TestCase):
@@ -20,6 +21,39 @@ class Stops(unittest.TestCase):
         # Catches: an uncollected new test file sent to the engineer as a fix round instead of main (OMI-360).
         self.assertIn("uncollected", __import__("omi_squad.pipeline.domain.stops", fromlist=["WAIT_FOR_MAIN"]).WAIT_FOR_MAIN)
         self.assertTrue(needs_main(Stop("OMI-2", "uncollected", "x.test.mjs")))
+
+    def test_locked_stop_names_paths_and_holders(self):
+        # Catches: a lock conflict reported as a scope stop, with no holder to wait for.
+        stop = locked_stop("OMI-9", "omi-board: locked: a/b.py (OMI-7), c.py (OMI-8)", rerun="gate OMI-9")
+        self.assertEqual((stop.key, stop.kind), ("OMI-9", "locked"))
+        self.assertEqual(stop.detail, "a/b.py (OMI-7), c.py (OMI-8); rerun `gate OMI-9` after OMI-7, OMI-8 merge")
+        self.assertIn("locked", WAIT_FOR_MAIN)
+        self.assertTrue(needs_main(stop))
+
+    def test_locked_stop_one_holder(self):
+        stop = locked_stop("OMI-9", "locked: a.py (OMI-7), b.py (OMI-7)", rerun="gate OMI-9")
+        self.assertEqual(stop.detail, "a.py (OMI-7), b.py (OMI-7); rerun `gate OMI-9` after OMI-7 merge")
+
+    def test_locked_stop_names_the_rerun_command(self):
+        # Catches: the rerun clause always saying `gate`, which drops a fix message.
+        fix = "fix OMI-9 .omi/squad/runs/OMI-9/fix-2.md"
+        stop = locked_stop("OMI-9", "omi-board: locked: a.py (OMI-7)", rerun=fix)
+        self.assertEqual(stop.detail, f"a.py (OMI-7); rerun `{fix}` after OMI-7 merge")
+        stop = locked_stop("OMI-9", "omi-board: locked: a.py (OMI-7)", rerun="gate OMI-9")
+        self.assertEqual(stop.detail, "a.py (OMI-7); rerun `gate OMI-9` after OMI-7 merge")
+
+    def test_locked_stop_other_key_prefix(self):
+        # Catches: holders matched only with the OMI prefix, so `board.idPrefix` workspaces get no wait-for target.
+        stop = locked_stop("ACME-9", "locked: a.py (ACME-7)", rerun="gate ACME-9")
+        self.assertEqual(stop.detail, "a.py (ACME-7); rerun `gate ACME-9` after ACME-7 merge")
+
+    def test_locked_stop_without_holder_has_no_rerun_clause(self):
+        self.assertEqual(locked_stop("OMI-9", "omi-board: locked: a.py", rerun="gate OMI-9").detail, "a.py")
+
+    def test_locked_stop_raises_a_non_lock_error(self):
+        # Catches: any board error reported as a lock conflict.
+        with self.assertRaises(SquadError):
+            locked_stop("OMI-9", "omi-board: no such item OMI-9", rerun="gate OMI-9")
 
     def test_auto_scope(self):
         # Catches: test/doc files of a task's plugin being stopped for main instead of auto-added,

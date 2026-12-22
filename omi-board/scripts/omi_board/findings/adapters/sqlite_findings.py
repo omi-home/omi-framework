@@ -42,12 +42,15 @@ class SqliteFindings:
         sql = "SELECT * FROM findings" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY number"
         return self.conn.execute(sql, params).fetchall()
 
-    def matched(self, item_id, repo_path, limit):
+    def matched(self, item_id, repo_path):
         return self.conn.execute(
             "SELECT f.* FROM findings f JOIN item_files x ON x.item_id=? AND x.path=f.file_path"
             " WHERE f.status='open' AND f.severity='nit' AND coalesce(f.repo_path,'')=?"
             " AND f.text NOT LIKE '%outside Files:%'"
-            " ORDER BY f.number LIMIT ?", (item_id, repo_path or "", limit)).fetchall()
+            " ORDER BY f.number", (item_id, repo_path or "")).fetchall()
+
+    def item_files(self, item_id):
+        return [r[0] for r in self.conn.execute("SELECT path FROM item_files WHERE item_id=? ORDER BY id", (item_id,))]
 
     def planned_for_item(self, item_id):
         return self.conn.execute("SELECT * FROM findings WHERE status='planned' AND fixed_by_item_id=? ORDER BY number",

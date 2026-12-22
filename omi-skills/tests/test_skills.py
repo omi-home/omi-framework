@@ -148,6 +148,12 @@ class SkillLint(unittest.TestCase):
         self.assertIn("on its own line of the task", text)
         self.assertIn("or assertion lines", text)
 
+    def test_plan_names_comments_may_drop_marker(self):
+        # Catches: a plan deleting comments on purpose without the marker, so the gate refuses it.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("**Comments:** may drop (<reason>)", text)
+        self.assertIn("net loss of comment, docstring or `shortcut:` lines", text)
+
     def test_plan_updates_spec_on_departure(self):
         # Catches: a plan that reinterprets its spec in a note, so quality-control checks stale criteria.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")

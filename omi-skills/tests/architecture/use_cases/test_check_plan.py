@@ -62,6 +62,17 @@ class CheckPlan(unittest.TestCase):
         found = findings(plan("- Create: `omi-squad/scripts/jobs/slot_job.py`"), files=TWO_BASE)
         self.assertEqual(found, [])
 
+    def test_script_folder_named_like_another_package_is_not_a_package(self):
+        # Catches (F-88): plugin B's scripts/jobs/ (no __init__.py) treated as a package
+        # because plugin A has a jobs/ package, so its script was reported flat.
+        files = {
+            **BASE,
+            "omi-a/scripts/jobs/__init__.py": "",
+            "omi-b/scripts/jobs/gate_job.py": "",
+        }
+        found = findings(plan("- Create: `omi-b/scripts/jobs/slot_job.py`"), files=files)
+        self.assertEqual(found, [])
+
     def test_flat_create_is_refused(self):
         # Catches: a Create: of a flat feature file (pipeline/helpers.py) accepted by the plan check.
         found = findings(plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`"))

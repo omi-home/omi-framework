@@ -61,6 +61,22 @@ class Show(unittest.TestCase):
                                       "default_url": None})
         json.dumps(sources)
 
+    def _api(self, name="HuyIDE-v2", **kw):
+        self.do(add_account, accounts_ports, name, "api", "t", protocol="anthropic-messages",
+                base_url="https://gateway.huyide.pro/v1", secret="sk-secret-0000", models=["m"], **kw)
+        return show(self.p, NOW)["accounts"][0]
+
+    def test_api_account_without_source_gets_suggestion(self):
+        # Catches: an api account on a known host with no quota source going unflagged.
+        self.assertEqual(self._api()["suggested_source"], "huyide-key-usage")
+
+    def test_no_suggestion_with_source_disabled_or_subscription(self):
+        self.assertIsNone(self._api(quota_source="huyide-key-usage")["suggested_source"])
+        self.do(edit_account, accounts_ports, "HuyIDE-v2", "t", quota_source=None, enabled=False)
+        self.assertIsNone(show(self.p, NOW)["accounts"][0]["suggested_source"])
+        self.do(add_account, accounts_ports, "A", "subscription", "t", secret="tok-A-secret-0000", models=["sonnet"])
+        self.assertIsNone([a for a in show(self.p, NOW)["accounts"] if a["name"] == "A"][0]["suggested_source"])
+
     def test_show_fills_usage(self):
         self.do(add_account, accounts_ports, "A", "subscription", "t", secret="tok-A-secret-0000", models=["sonnet"])
         self.do(record, quota_ports, "A", RATE_LIMIT_EVENT, "squad", NOW)

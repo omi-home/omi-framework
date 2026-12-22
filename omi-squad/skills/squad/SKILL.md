@@ -48,6 +48,7 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 | `OMI-n findings: runs/OMI-n/review.md` | only a new `bug`, `risk` or `q` finding stops; nit-only reviews merge and their lines become board findings `F-n` |
 | `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
 | `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently, or `fix OMI-n <file> --profile P` to move the round to another engineer; reviewer stalled: `gate OMI-n` to run the review again |
+| ``OMI-n locked: <path> (OMI-m), ...; rerun `<command>` after OMI-m merge`` | another item holds the file lock → wait for OMI-m to merge, then run the command the stop names |
 | `OMI-n scope: <paths>; engineer's reason: ...` | the change is needed → add the path to the task's Files in the plan, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, `init docs/plans/<plan>.md` again, then `gate OMI-n` (after `gate OMI-n`, a gate failure goes back to the engineer by itself); not needed → `fix OMI-n <file>` telling the engineer to undo it |
 | `OMI-n refused: files-check against develop found ...` | fix the plan's Files, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, `init docs/plans/<plan>.md`, then `run OMI-n` (the item is back to ready) |
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
@@ -66,13 +67,12 @@ Write the answer or the findings to fix in `.omi/squad/runs/OMI-n/fix-<k>.md`, t
 `<omi-squad> fix OMI-n .omi/squad/runs/OMI-n/fix-<k>.md` in the background. The same engineer
 session resumes (`fix OMI-n <file> --profile P` moves the round to another engineer), then gate, review and merge continue. Findings you defer go to the board:
 write them in `quick` form to a file and `omi_board.py finding add --item OMI-n --from <file>`
-(see the `board` skill); later tasks on those files fix them along the way.
+(see the `board` skill); later tasks on those files fix them along the way. A gate refusal about lost comments, docstrings or `shortcut:` markers goes to the engineer like a test-loss refusal: send it back through `fix`.
 
 ## End of plan
 
 When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one `quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`.
-Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`)
-and run like any task. Then tell the user.
+Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`) and run like any task. Then tell the user.
 
 ## Quality control
 

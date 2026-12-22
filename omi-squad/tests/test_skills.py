@@ -75,6 +75,12 @@ class Skill(unittest.TestCase):
         self.assertIn("board findings", row)
         self.assertIn("F-n", row)
 
+    def test_skill_documents_comment_refusal(self):
+        # Catches: main not told a comment-loss refusal goes to the engineer like a test-loss one.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("A gate refusal about lost comments, docstrings or `shortcut:` markers goes to the engineer",
+                      body)
+
     def test_skill_documents_outside_files_merged(self):
         # Catches: main not told a merged detail naming outside-Files findings needs a task per finding.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
@@ -92,6 +98,13 @@ class Skill(unittest.TestCase):
         self.assertIn("doc approve", row)
         self.assertIn("import-plan", row)
         self.assertIn("run OMI-n", row)
+
+    def test_skill_documents_locked(self):
+        # Catches: main not told a lock conflict waits for the holder's merge, then `gate OMI-n`.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "OMI-n locked:" in line)
+        self.assertIn("wait for OMI-m", row)
+        self.assertIn("run the command the stop names", row)
 
     def test_skill_documents_scope(self):
         # Catches: main not told a change outside Files stops for a decision (extend Files, or undo), or the

@@ -36,8 +36,8 @@ class Quota(PipelineBase):
         self.board.call("edit", "OMI-2", "--level", "medium")
         stops = run(self.ports(), self.sq, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
-        self.assertEqual(stops[0].detail,
-                         "no engineer profile of level medium can run; engineer: no subscription ready")
+        self.assertRegex(stops[0].detail,   # the rest ends at the limit's reset time, which follows today's date
+                         r"^no engineer profile of level medium can run; engineer: resting until \S+Z$")
         self.assertTrue(needs_main(stops[0]))
         item = self.board.show("OMI-2")
         self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
