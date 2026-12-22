@@ -3,6 +3,7 @@ import re
 import unittest
 
 from helpers import PLUGIN, SCRIPTS  # noqa: F401
+from omi_skills.architecture.domain.web_layout import WebPlace, web_place
 from omi_skills.architecture.domain.library_rules import (
     GO_IO_PACKAGES, GO_PURE_PACKAGES, NODE_IO_MODULES, WEB_HTTP_CLIENTS, WEB_UI_LIBRARIES,
 )
@@ -18,6 +19,24 @@ def _quoted(text: str) -> set[str]:
 def _list(text: str, name: str) -> list[str]:
     body = re.search(rf"const {name} = \[(.*?)\];", text, re.S).group(1)
     return re.findall(r'"([^"]+)"', body)
+
+
+def _glob_re(glob: str) -> re.Pattern:
+    """Minimal glob: `**`, `*`, `{a,b}` (empty alternative allowed)."""
+    out, i = "", 0
+    while i < len(glob):
+        c = glob[i]
+        if glob[i:i + 2] == "**":
+            out, i = out + ".*", i + 2
+            continue
+        if c == "{":
+            j = glob.index("}", i)
+            out += "(?:" + "|".join(re.escape(a) for a in glob[i + 1:j].split(",")) + ")"
+            i = j + 1
+            continue
+        out += "[^/]*" if c == "*" else re.escape(c)
+        i += 1
+    return re.compile(out + "$")
 
 
 class LintTemplates(unittest.TestCase):
@@ -65,6 +84,21 @@ class LintTemplates(unittest.TestCase):
                 self.assertNotIn("noIo", layers[name])
             for name, body in layers.items():
                 self.assertEqual("UI_LIBRARIES" in body, name == "model", name)
+
+    def test_entry_globs_cover_every_web_place_entry(self):
+        # Catches: an entry file web_place accepts that the eslint entry rule does not cover.
+        names = {
+            "react": [f"src/{n}.{e}" for n in ("main", "App", "index") for e in ("ts", "tsx", "js", "jsx")],
+            "nextjs": [f"{d}{n}.{e}" for d in ("", "src/") for n in ("middleware", "proxy", "instrumentation")
+                       for e in ("ts", "js")],
+        }
+        for stack, files in names.items():
+            text = (LINT / stack / "eslint.omi.mjs").read_text(encoding="utf-8")
+            globs = _list(text, "ENTRY_FILES")
+            for rel in files:
+                with self.subTest(stack=stack, rel=rel):
+                    self.assertEqual(web_place(rel, stack), WebPlace("entry", None, None))
+                    self.assertTrue(any(_glob_re(g).match(rel) for g in globs), (rel, globs))
 
     def test_library_patterns_are_anchored_regexes(self):
         # Catches: an unanchored gitignore pattern refusing our own ./net or ../model/next module.

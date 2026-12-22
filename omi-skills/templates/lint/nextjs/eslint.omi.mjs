@@ -24,7 +24,7 @@ const noIo = [lib(NODE_IO, true), "Node I/O belongs in api/: move this code into
 const noHttp = [lib(HTTP_CLIENTS), "HTTP clients belong in api/: move this call into the feature's api/."];
 const FILES = "{ts,tsx,js,jsx}";
 
-const ENTRY_FILES = ["app/**", "src/app/**", "middleware.ts", "src/middleware.ts"];
+const ENTRY_FILES = ["app/**", "src/app/**", "{,src/}{middleware,proxy,instrumentation}.{ts,js}"];
 
 const omi = [
   {
