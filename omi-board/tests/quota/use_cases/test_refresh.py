@@ -1,4 +1,5 @@
 """omi_board.quota.use_cases.refresh: read an account's quota from its provider now."""
+import dataclasses
 import json
 import sqlite3
 import tempfile
@@ -283,7 +284,6 @@ class Refresh(unittest.TestCase):
         self.assertFalse(self.conn.in_transaction)
 
     def _failing_ports(self, read=None, store=None):
-        import dataclasses
         ports = quota_ports(self.conn, opener=FakeHttp(usage=lambda: _Response(200, MESSAGES_HEADERS),
                                                        messages=lambda: _Response(200, MESSAGES_HEADERS)))
         if read is not None:
