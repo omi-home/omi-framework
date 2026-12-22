@@ -342,10 +342,6 @@ class CallerOfChangedFunction(unittest.TestCase):
         self.assertEqual([f for f in found if f.get("kind") == "caller"], [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class _Files:
     def __init__(self, texts):
         self.texts, self.reads = texts, {}
@@ -385,3 +381,20 @@ class E2eReach(unittest.TestCase):
         found, reads = self._run("omi-board/scripts/omi_board/x.py")
         self.assertEqual([f["test"] for f in found], ["omi-board/tests/e2e/x/test_x_cli.py"])
         self.assertEqual(reads, 1)
+
+    def test_a_test_that_imports_and_reaches_the_module_is_reported_once(self):
+        # Catches: the e2e loop reporting again a test the importer loop already found.
+        from types import SimpleNamespace
+        from unittest import mock
+        module, e2e = "omi-board/scripts/omi_board/x.py", "omi-board/tests/e2e/x/test_x_cli.py"
+        files = _Files({module: "", e2e: "from omi_board import x\nrun_cli(root, 'x')\n"})
+        plan = parse_plan(f"# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `{module}`\n")
+        prepared = SimpleNamespace(reach=lambda command: {module})
+        with mock.patch("omi_board.plans.use_cases.files_check.prepare_e2e", lambda *a: prepared), \
+                mock.patch("omi_board.plans.use_cases.files_check.e2e_commands", lambda text: [("x",)]):
+            found = check(SimpleNamespace(files=files), plan)
+        self.assertEqual([f["test"] for f in found], [e2e])
+
+
+if __name__ == "__main__":
+    unittest.main()
