@@ -30,6 +30,11 @@ def test_framework_text_is_kept():
     assert (clean, count) == (text, 0)
 
 
+def test_run_root_in_any_case_keeps_its_full_stop_outside():
+    clean, count = sanitize("see /runs/<key>. and /runs/<KEY>.\n", [], ROOTS)
+    assert (clean, count) == ("see /runs/<key>. and /runs/<KEY>.\n", 0)
+
+
 def test_lookalike_repo_url_and_sibling_folder_are_redacted():
     text = ("https://github.com/omi-home/omi-framework-private and "
             "E:/Orgs/omi-home/workspaces/omi-framework-workspace-old/x.md and /opt/omi2/x\n")

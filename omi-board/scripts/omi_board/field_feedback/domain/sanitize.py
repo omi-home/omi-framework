@@ -102,7 +102,7 @@ def _paths(roots):
                 end = start
                 while end < len(part) and not part[end].isspace() and part[end] not in "\"'`":
                     end += 1
-                while end > start and part[end - 1] in _TRAILING and not part[start:end].endswith("<KEY>"):
+                while end > start and part[end - 1] in _TRAILING and not _allowed(part[start:end], roots):
                     end -= 1
             path = part[start:end]
             out.append(part[pos:start])
