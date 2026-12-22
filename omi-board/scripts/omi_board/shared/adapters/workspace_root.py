@@ -42,5 +42,5 @@ def _make_private(folder: Path) -> None:
         try:
             if path.stat().st_mode & 0o777 != 0o600:
                 path.chmod(0o600)
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError):
             pass

@@ -1,9 +1,13 @@
 """omi_board.shared.adapters.workspace_root: board_dir, check_root, id_prefix."""
+import os
+import stat
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from helpers import make_root
-from omi_board.shared.adapters.workspace_root import id_prefix
+from omi_board.shared.adapters.workspace_root import _make_private, id_prefix
 
 
 class WorkspaceRoot(unittest.TestCase):
@@ -18,6 +22,27 @@ class WorkspaceRoot(unittest.TestCase):
         self.assertEqual(id_prefix(make_root(self.tmp)), "OMI")
         root2 = make_root(tempfile.mkdtemp(dir=self.tmp), {"version": 1, "board": {"idPrefix": "SHOP2"}})
         self.assertEqual(id_prefix(root2), "SHOP2")
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_make_private_ignores_a_file_owned_by_another_user(self):
+        # Catches: a board whose board.db belongs to another user (but is writable) failing to open
+        # on the chmod, instead of tightening only the files this user owns.
+        folder = Path(self.tmp)
+        for name in ("board.db", "board.db-wal"):
+            path = folder / name
+            path.write_text("x", encoding="utf-8")
+            path.chmod(0o644)
+        original = Path.chmod
+
+        def refuse_owned_by_another(self, mode, *args, **kwargs):
+            if self.name == "board.db":
+                raise PermissionError(1, "Operation not permitted")
+            return original(self, mode, *args, **kwargs)
+
+        with mock.patch.object(Path, "chmod", refuse_owned_by_another):
+            _make_private(folder)
+        self.assertEqual(stat.S_IMODE((folder / "board.db-wal").stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((folder / "board.db").stat().st_mode), 0o644)
 
 
 if __name__ == "__main__":
