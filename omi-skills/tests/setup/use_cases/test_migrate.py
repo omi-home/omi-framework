@@ -48,9 +48,8 @@ class FakeFiles:
             del self.texts[str(path)]
 
     def rmdir(self, path):
-        if not any(name.startswith(str(path)) for name in self.texts) and not self.folder_exists:
-            return "absent"
-        return "kept" if any(name.startswith(str(path)) for name in self.texts) else "removed"
+        held = any(name.startswith(str(path)) for name in self.texts)
+        return "kept" if held else ("removed" if self.folder_exists else "absent")
 
 
 class Migrate(unittest.TestCase):
