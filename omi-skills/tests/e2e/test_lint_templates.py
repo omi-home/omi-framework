@@ -32,8 +32,13 @@ class LintTemplates(unittest.TestCase):
             self.assertIn(f'"{glob}"', block)
             self.assertIn('"!$test"', block)
             allow, deny = block.split("deny:")
-            self.assertEqual(set(re.findall(r'- "([^"]+)"', allow.split("allow:")[1])), set(GO_PURE_PACKAGES))
-            self.assertEqual(set(re.findall(r'pkg: "([^"]+)"', deny)), set(GO_IO_PACKAGES))
+            allowed = re.findall(r'- "([^"]+)"', allow.split("allow:")[1])
+            denied = re.findall(r'pkg: "([^"]+)"', deny)
+            # depguard matches by string prefix: only "x$" (exact) and "x/" (path) forms, never a bare "x".
+            for entry in (*allowed, *denied):
+                self.assertRegex(entry, r"(\$|/)$", f"{name}: {entry} is a bare prefix")
+            for names, entries in ((set(GO_PURE_PACKAGES), allowed), (set(GO_IO_PACKAGES), denied)):
+                self.assertEqual(set(entries), {f"{n}$" for n in names} | {f"{n}/" for n in names}, name)
 
     def test_web_configs_deny_exactly_the_lists(self):
         # Catches: a library missing from the layer that must refuse it; a denied library outside the lists.
