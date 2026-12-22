@@ -4,7 +4,6 @@ from ...profiles.use_cases.move_profile import move_profile as move_profile_case
 from ...profiles.use_cases.pick import pick as pick_case
 from ...profiles.use_cases.pick import pick_for as pick_for_case
 from ...profiles.use_cases.remove_profile import remove_profile as remove_profile_case
-from ...settings.use_cases.show import show as show_case
 from ...shared.domain.errors import BoardError
 from .. import wiring
 from .args import _leaf, _now, _nullable
@@ -41,7 +40,7 @@ def _cmd_sc_profile_move(args, conn, root):
 
 
 def _cmd_sc_profile_list(args, conn, root):
-    data = show_case(wiring.settings_ports(conn, root), _now())["profiles"]
+    data = wiring.profiles_ports(conn).profiles.all_profiles()
     return data, "\n".join(_profile_line(p) for p in data)
 
 

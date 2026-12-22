@@ -16,8 +16,9 @@ def _cmd_sc_show(args, conn, root):
 
 
 def _cmd_sc_set(args, conn, root):
-    set_setting_case(wiring.settings_ports(conn, root), args.key, args.value, args.actor)
-    value = show_case(wiring.settings_ports(conn, root), _now())["settings"][args.key]
+    ports = wiring.settings_ports(conn, root)
+    set_setting_case(ports, args.key, args.value, args.actor)
+    value = ports.settings.settings_values()[args.key]
     return {"key": args.key, "value": value}, f"{args.key}: {value}"
 
 
