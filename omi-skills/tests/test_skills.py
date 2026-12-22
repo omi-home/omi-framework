@@ -197,6 +197,16 @@ class SkillLint(unittest.TestCase):
         self.assertIn("Architecture", text)
         self.assertIn("never nit", text)
 
+    def test_review_quick_format_has_no_emoji(self):
+        # Catches: severity emoji or a missing file/Verdict in the quick format.
+        review = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
+        board = (PLUGIN.parent / "omi-board/skills/board/SKILL.md").read_text(encoding="utf-8")
+        reviewer = (PLUGIN.parent / "omi-squad/templates/reviewer/AGENTS.md").read_text(encoding="utf-8")
+        for text in (review, board, reviewer):
+            self.assertIsNone(re.search("[\U0001F534\U0001F7E1\U0001F535\u2753]", text))
+        self.assertIn("<file>:L<a>[-<b>]: <bug|risk|nit|q>:", review)
+        self.assertIn("Verdict:", review)
+
     def test_plan_names_mirrored_test(self):
         # Catches: a plan creating a module without its mirrored test.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")

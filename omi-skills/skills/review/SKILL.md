@@ -141,27 +141,27 @@ on what you checked.
 
 One line per finding: location, problem, fix. No throat-clearing.
 
-Format: `L<line>: <severity>: <problem>. <fix>.` — or `<file>:L<line>: ...`
-when the change spans several files. Severity:
-- `🔴 bug` — broken behavior, will cause an incident
-- `🟡 risk` — works but fragile (race, missing null check, swallowed error); an
+Format: `<file>:L<a>[-<b>]: <bug|risk|nit|q>: <problem>. <fix>.` More places go
+after the first with a comma (`x.go:L27,L33: risk: ...`). Severity:
+- `bug` — broken behavior, will cause an incident
+- `risk` — works but fragile (race, missing null check, swallowed error); an
   Architecture violation (section 2, item 6) is always `risk`, never nit
-- `🔵 nit` — a small lean or speed suggestion (section 2, items 5 and 7); author can ignore
-- `❓ q` — a genuine question, not a suggestion
+- `nit` — a small lean or speed suggestion (section 2, items 5 and 7); author can ignore
+- `q` — a genuine question, not a suggestion
 
 Drop: "I noticed that...", "It seems like...", "You might want to
 consider...", praise per comment, restating what the line does, hedging
-("perhaps", "maybe" — if unsure, use `❓ q`).
+("perhaps", "maybe" — if unsure, use `q`).
 
 Keep: exact line numbers, exact symbol names in backticks, a concrete fix
 (not "consider refactoring"), the *why* when the fix isn't obvious.
 
 Examples:
-- `L42: 🔴 bug: user can be null after .find(). Add guard before .email.`
-- `L88-140: 🔵 nit: 50-line fn does 4 things. Extract validate/normalize/persist.`
-- `L23: 🟡 risk: no retry on 429. Wrap in withBackoff(3).`
+- `api/user.go:L42: bug: user can be null after .find(). Add guard before .email.`
+- `api/user.go:L88-140: nit: 50-line fn does 4 things. Extract validate/normalize/persist.`
+- `api/user.go:L23,L61: risk: no retry on 429. Wrap in withBackoff(3).`
 
-End with the `Verdict:` line from section 4.
+The last line is `Verdict: ...` (section 4).
 
 **Auto-clarity:** drop the one-line form for security findings (they need a
 full explanation and a reference), architectural disagreements (they need

@@ -74,7 +74,7 @@ the web Settings tab) lists them; secrets are never shown.
 A finding is a review comment the user or main decided **not** to fix before merging. A finding that must be fixed now goes back to the task instead.
 
 1. Copy the deferred `quick` review lines, unchanged, into a file, e.g.
-   `api/orders/handler.go:L42: 🔵 nit: name too short. Rename to orderCount.`
+   `api/orders/handler.go:L42: nit: name too short. Rename to orderCount.`
 2. `<omi-board> finding add --item OMI-12 --from deferred.md` (add `--file <path>` for lines
    without a file). One at a time: `--file F --line 42 --severity nit --text "..."`.
 3. `<omi-board> finding list --status open --repo <repo>` shows what is waiting. When a repo has
