@@ -1,7 +1,7 @@
 # Go toolchain
 ARG GO_VERSION=1.25.5
 RUN curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-$(dpkg --print-architecture).tar.gz" | tar -C /usr/local -xz
-ENV PATH="/usr/local/go/bin:/usr/local/bin:/home/node/go/bin:${PATH}"
+ENV PATH="/usr/local/go/bin:/home/node/go/bin:${PATH}"
 
 # golangci-lint, pinned and checksum-verified per architecture.
 ARG GOLANGCI_LINT_VERSION=v2.16.0
