@@ -52,6 +52,8 @@ def go_fix(src: GoPlace, dst: GoPlace | None) -> str:
     """Where the code goes instead."""
     if dst is None:
         return "move the I/O into an adapter/<technology>/ folder behind a port in usecase/ports.go"
+    if dst.area == "entry" and src.area == "platform":
+        return "move the shared code out of cmd/ into platform/, cmd only wires"
     if dst.area == "entry":
         return "move the shared code out of cmd/ into the feature, cmd only wires"
     if src.area == "platform":

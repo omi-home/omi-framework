@@ -29,6 +29,7 @@ ALLOWED = [
     (CMD, "x", PG), (CMD, "x", PLAT),
 ]
 IO = "move the I/O into an adapter/<technology>/ folder behind a port in usecase/ports.go"
+PLAT_CMD_FIX = "move the shared code out of cmd/ into platform/, cmd only wires"
 CMD_FIX = "move the shared code out of cmd/ into the feature, cmd only wires"
 PLAT_FIX = "pass the value in through a port, or move the pure rule into platform/domain/"
 PLAT_FREE = "keep platform free of features: pass the value in from cmd/ or define it in platform"
@@ -50,7 +51,7 @@ REFUSED = [
     (HTTP, "x", PG, ADAPTER_FIX), (HTTP, "x", O_USECASE, FEATURE_FIX), (HTTP, "x", O_ADAPTER, FEATURE_FIX),
     (HTTP, "x", CMD, CMD_FIX),
     (PLAT, "x", DOMAIN, PLAT_FREE), (PLAT, "x", USECASE, PLAT_FREE), (PLAT, "x", HTTP, PLAT_FREE),
-    (PLAT, "x", CMD, CMD_FIX),
+    (PLAT, "x", CMD, PLAT_CMD_FIX),
 ]
 
 
