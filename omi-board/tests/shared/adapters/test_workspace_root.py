@@ -55,6 +55,21 @@ class WorkspaceRoot(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 _make_private(folder)
 
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_make_private_ignores_a_file_gone_when_chmod_raises(self):
+        # Catches: a second stat in the handler raising FileNotFoundError for a WAL file another process removed.
+        folder = Path(self.tmp)
+        path = folder / "board.db-wal"
+        path.write_text("x", encoding="utf-8")
+        path.chmod(0o644)
+
+        def vanish(self, mode, *args, **kwargs):
+            self.unlink()
+            raise PermissionError(1, "Operation not permitted")
+
+        with mock.patch.object(Path, "chmod", vanish), mock.patch("os.getuid", return_value=os.getuid() + 1):
+            _make_private(folder)
+
 
 if __name__ == "__main__":
     unittest.main()
