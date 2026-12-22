@@ -10,6 +10,10 @@ from omi_squad.entry import wiring
 from omi_squad.quality.use_cases.features_since import features_since, unreleased_tasks
 
 
+def _since(p, sq):
+    return features_since(p, "repo", unreleased_tasks(p, sq, "repo"))
+
+
 class FeaturesSinceTests(unittest.TestCase):
     def test_only_tasks_merged_after_last_tag_qualify_their_features(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -44,7 +48,7 @@ class FeaturesSinceTests(unittest.TestCase):
 
             board = SimpleNamespace(call=lambda *args, **kwargs: features + tasks)
             squad = SimpleNamespace(root=root)
-            self.assertEqual(features_since(wiring.quality_ports(squad, board), squad, "repo"), [features[1]])
+            self.assertEqual(_since(wiring.quality_ports(squad, board), squad), [features[1]])
 
     def test_unreleased_tasks_lists_merges_after_tag(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -115,7 +119,7 @@ class FeaturesSinceTests(unittest.TestCase):
 
             board = SimpleNamespace(call=lambda *args, **kwargs: features + tasks)
             squad = SimpleNamespace(root=root)
-            self.assertEqual([f["key"] for f in features_since(wiring.quality_ports(squad, board), squad, "repo")],
+            self.assertEqual([f["key"] for f in _since(wiring.quality_ports(squad, board), squad)],
                              ["OMI-board", "OMI-squad"])
 
     def _marketplace(self, root):
@@ -165,7 +169,7 @@ class FeaturesSinceTests(unittest.TestCase):
             self._merged(root, "T-root", root_sha)
             self._merged(root, "T-root-after", after_sha)
             board = SimpleNamespace(call=lambda *a, **k: features + tasks)
-            self.assertEqual([f["key"] for f in features_since(wiring.quality_ports(SimpleNamespace(root=root), board), SimpleNamespace(root=root), "repo")],
+            self.assertEqual([f["key"] for f in _since(wiring.quality_ports(SimpleNamespace(root=root), board), SimpleNamespace(root=root))],
                              ["OMI-root-after"])
 
     def test_features_since_uses_whole_task_range(self):
@@ -187,8 +191,17 @@ class FeaturesSinceTests(unittest.TestCase):
             self._merged(root, "T-range", tip_sha, before=base_sha)
             self._merged(root, "T-fallback", tip_sha)
             board = SimpleNamespace(call=lambda *a, **k: features + tasks)
-            self.assertEqual([f["key"] for f in features_since(wiring.quality_ports(SimpleNamespace(root=root), board), SimpleNamespace(root=root), "repo")],
+            self.assertEqual([f["key"] for f in _since(wiring.quality_ports(SimpleNamespace(root=root), board), SimpleNamespace(root=root))],
                              ["OMI-range"])
+
+    def test_features_since_takes_the_given_list(self):
+        # Catches: features_since computing the unreleased tasks again instead of using the list it is given (F-158),
+        # or deriving the parents from a rescan of the board (F-159).
+        feature = {"key": "OMI-9", "kind": "feature", "status": "done"}
+        other = {"key": "OMI-10", "kind": "feature", "status": "done"}
+        p = SimpleNamespace(board=SimpleNamespace(call=lambda *a: [feature, other]))
+        self.assertEqual(features_since(p, "repo", [{"key": "T-1", "parent": "OMI-10"}]), [other])
+        self.assertEqual(features_since(p, "repo", []), [])
 
 
 class HostPathOnly(unittest.TestCase):
@@ -205,7 +218,7 @@ class HostPathOnly(unittest.TestCase):
                                                     last_tag=lambda host, pattern: seen.append(("tag", host))),
                             git=SimpleNamespace(before=lambda host, sha, tag: True))
         sq = SimpleNamespace(root=PurePosixPath("/w"))
-        self.assertEqual(features_since(p, sq, "repo"), [feature])
+        self.assertEqual(_since(p, sq), [feature])
         self.assertEqual(seen, [("plugins", PurePosixPath("/w/repo")), ("tag", PurePosixPath("/w/repo"))])
         self.assertEqual({type(host) for _, host in seen}, {PurePosixPath})
 
