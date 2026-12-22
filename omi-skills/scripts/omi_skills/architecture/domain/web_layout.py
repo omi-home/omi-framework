@@ -9,7 +9,6 @@ _LAYER_FIX = "{model,use-cases,api,components}"
 _REACT_ENTRY = re.compile(r"^(main|App|index)\.(t|j)sx?$")
 _NEXT_ENTRY = re.compile(r"^(middleware|instrumentation)\.(t|j)sx?$")
 _TEST_FILE = re.compile(r"^(.+)\.(test|spec)\.(ts|tsx|js|jsx)$")
-_CONFIG = re.compile(r"^[^/]+\.config\.(ts|js|mjs|cjs)$")
 
 
 @dataclass(frozen=True)
@@ -35,8 +34,6 @@ def web_place(rel: str, stack: str) -> WebPlace | None:
     """App-relative file or folder -> WebPlace; None for config, `*.d.ts`, test folders and the rest."""
     parts = _parts(rel)
     if not parts or any(p in TEST_DIRS for p in parts[:-1]) or _is_dts(parts[-1]):
-        return None
-    if len(parts) == 1 and _CONFIG.match(parts[0]):
         return None
     rest = _strip_src(parts)
     if stack == "nextjs":
