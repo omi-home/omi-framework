@@ -11,14 +11,15 @@ _COMMENT_LINE = ("//", "/*", "*")
 class WebImports:
     def imports(self, text: str, rel: str, aliases: dict[str, str]) -> list[tuple[int, str]]:
         """(line, app-relative path without extension, or the bare specifier) per import."""
+        js = JsImports()
         out = []
-        # A specifier JsImports resolves differently for another file folder is relative: no alias applies to it.
-        resolved = JsImports().imports(text, rel)
-        probe = JsImports().imports(text, "\0/\0")
-        for (line, spec), (_, other) in zip(resolved, probe):
-            best = None if spec != other else max((a for a in aliases if spec.startswith(a)), key=len, default=None)
+        for line, spec in js.specifiers(text):
+            if spec.startswith("."):
+                out.append((line, js.resolve(spec, rel)))
+                continue
+            best = max((a for a in aliases if spec.startswith(a)), key=len, default=None)
             out.append((line, aliases[best] + spec[len(best):] if best is not None else spec))
-        return out
+        return sorted(out)
 
     def fetch_calls(self, text: str) -> list[int]:
         """Lines with a call of the global `fetch(`, comment lines left out."""

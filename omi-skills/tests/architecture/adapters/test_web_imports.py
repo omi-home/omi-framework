@@ -41,6 +41,11 @@ class Imports(unittest.TestCase):
         self.assertEqual(R.imports(text, FILE, {"src/": "x/", "re": "y/"}),
                          [(1, "y/act"), (2, "src/features/orders/api/z")])
 
+    def test_aliased_and_relative_dynamic_imports_on_one_line(self):
+        text = 'await Promise.all([import("@/features/b/api/x"), import("./y")]);\n'
+        self.assertEqual(R.imports(text, FILE, A),
+                         [(1, "src/features/b/api/x"), (1, "src/features/orders/components/y")])
+
     def test_scoped_package_is_not_an_alias(self):
         self.assertEqual(R.imports('import x from "@scope/pkg"', FILE, A), [(1, "@scope/pkg")])
 
