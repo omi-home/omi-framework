@@ -122,7 +122,7 @@ class SkillLint(unittest.TestCase):
         # Catches: the command missing its parts, --redact sent with an empty list, or --project taking the framework's name.
         text = (SKILLS / "framework-feedback/SKILL.md").read_text(encoding="utf-8")
         for needle in ("field-feedback add", "--redact", "installed_plugins.json", "project's own bugs",
-                       "only when the list is not empty", "this project's folder name"):
+                       "only when the list is not empty", "this project's folder name", "`project_label` is `false`, add this project's folder name"):
             self.assertIn(needle, text)
 
     def test_body_length(self):

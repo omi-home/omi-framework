@@ -9,11 +9,12 @@ from .args import _read_text
 
 _CACHE = "~/.claude/plugins/cache"
 _CONTAINER = "/opt/omi"
+_RUN = "/runs/<KEY>"
 
 
 def _allowed_roots(root: Path) -> list[str]:
-    """The plugin cache (as written and expanded), this framework workspace and the framework in a squad container."""
-    return [_CACHE, str(Path(_CACHE).expanduser()), str(Path(root).resolve()), str(root), _CONTAINER]
+    """The plugin cache (as written and expanded), this framework workspace and the framework in a squad container, and a run folder with its key removed."""
+    return [_CACHE, str(Path(_CACHE).expanduser()), str(Path(root).resolve()), str(root), _CONTAINER, _RUN]
 
 
 def _cmd_field_feedback_add(args, conn, root):

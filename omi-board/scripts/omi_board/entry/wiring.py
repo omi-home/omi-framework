@@ -192,7 +192,7 @@ class _FieldFeedbackItems:
         return [item_dict_case(p, row, full=True) for row in list_items_case(p, label=label)]
 
 
-def field_feedback_ports(conn: sqlite3.Connection, root: Path | None = None) -> FieldFeedbackPorts:
+def field_feedback_ports(conn: sqlite3.Connection) -> FieldFeedbackPorts:
     return FieldFeedbackPorts(items=_FieldFeedbackItems(conn))
 
 

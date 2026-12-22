@@ -45,6 +45,14 @@ class FieldFeedback(unittest.TestCase):
         self.assertIn("[redacted] is fine", body)
         self.assertIn("a project", body)
 
+    def test_run_paths_with_the_key_removed_survive(self):
+        paths = [f"/runs/<KEY>/f{n}.md" for n in range(6)]
+        self.body.write_text(BODY.replace("It runs them.", "It reads " + ", ".join(paths) + "."), encoding="utf-8")
+        self.assertEqual(self.add(), (0, "OMI-1 (new)\n", ""))
+        body = run_cli_json(self.root, "show", "OMI-1")["body"]
+        for path in paths:
+            self.assertIn(path, body)
+
     def test_a_refusal_exits_1_and_files_nothing(self):
         self.body.write_text(BODY.replace("It runs them.", "```\n" + "x\n" * 10 + "```"), encoding="utf-8")
         code, out, err = self.add()

@@ -3,7 +3,7 @@ import pytest
 from omi_board.field_feedback.domain.sanitize import REFUSAL, sanitize
 from omi_board.shared.domain.errors import BoardError
 
-ROOTS = ["~/.claude/plugins/cache", "E:/Orgs/omi-home/workspaces/omi-framework-workspace", "/opt/omi"]
+ROOTS = ["~/.claude/plugins/cache", "E:/Orgs/omi-home/workspaces/omi-framework-workspace", "/opt/omi", "/runs/<KEY>"]
 
 
 def _block(fence, lines, close=True):
@@ -81,7 +81,7 @@ def test_a_url_of_any_scheme_is_one_redaction(text, leaks):
 
 
 def test_a_redaction_is_not_matched_again():
-    clean, count = sanitize("token Bearer abc.def and the word redacted", ["redacted"], ROOTS)
+    clean, count = sanitize("token Bearer abcdef1234567890abcdef and the word redacted", ["redacted"], ROOTS)
     assert count == 2
     assert clean == "token [redacted] and the word [redacted]"
     again, more = sanitize(clean, ["redacted"], ROOTS)
@@ -107,3 +107,17 @@ def test_too_much_project_detail_is_refused(text):
         sanitize(text, [], ROOTS)
     assert str(exc.value) == "field-feedback: too much project detail; rewrite in framework terms"
     assert REFUSAL == str(exc.value)
+
+
+@pytest.mark.parametrize("text", ["/runs/<KEY>", "see /runs/<KEY>/task.md now", "in /runs/<KEY>, and", "(/runs/<KEY>/a/b.md)."])
+def test_the_run_folder_with_its_key_removed_is_kept(text):
+    assert sanitize(text, [], ROOTS) == (text, 0)
+
+
+def test_a_run_folder_with_a_key_is_redacted():
+    assert sanitize("see /runs/OMI-12/task.md", [], ROOTS) == ("see [redacted]", 1)
+
+
+def test_bearer_needs_a_long_value():
+    assert sanitize("Bearer tokens are fine", [], ROOTS) == ("Bearer tokens are fine", 0)
+    assert sanitize("Bearer abcdef1234567890abcdef", [], ROOTS) == ("[redacted]", 1)

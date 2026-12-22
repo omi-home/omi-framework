@@ -1,4 +1,6 @@
 """Forward a run's framework-issues.md to the framework board: sent blocks are set aside, the rest stay."""
+import re
+
 from ...shared.domain.errors import SquadError
 from ..domain.issue_blocks import join_blocks, split_blocks
 from ..ports import Ports
@@ -12,6 +14,11 @@ def _sent_name(p: Ports, key: str) -> str:
     while p.files.exists(key, f"framework-issues-sent-{n}.md"):
         n += 1
     return f"framework-issues-sent-{n}.md"
+
+
+def _unkeyed(text: str, key: str) -> str:
+    """`/runs/<key>` becomes `/runs/<KEY>`, only where the key ends (`OMI-1` leaves `OMI-12` alone)."""
+    return re.sub(rf"/runs/{re.escape(key)}(?![A-Za-z0-9_\-])", "/runs/<KEY>", text)
 
 
 def forward_issues(p: Ports, key: str) -> list[str]:
@@ -30,7 +37,7 @@ def forward_issues(p: Ports, key: str) -> list[str]:
         try:   # a board of another version may answer oddly: that costs only this block
             if not block.title:
                 raise SquadError("no `# <plugin>: <short problem>` title")
-            result = p.feedback.send(block.kind, block.title, block.body)
+            result = p.feedback.send(block.kind, _unkeyed(block.title, key), _unkeyed(block.body, key))
             if not isinstance(result, dict) or "key" not in result or "new" not in result:
                 raise SquadError("unexpected answer from the framework board")
             line = f"{key} reported to omi-framework: " + \

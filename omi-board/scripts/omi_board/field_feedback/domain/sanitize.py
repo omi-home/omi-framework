@@ -17,7 +17,7 @@ _URL = re.compile(r"\b[a-z][a-z0-9+.-]+://[^\s<>\"'`)\]]+"            # any sche
                   r"|(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+:[^\s<>\"'`)\]]+", re.I)  # a git remote in scp form
 _OURS = re.compile(r"https://github\.com/omi-home/omi-framework(?:[/?#].*)?", re.I)
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
-_TOKEN = re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}|\bghp_[A-Za-z0-9]{16,}|\bBearer\s+[A-Za-z0-9._~+/=\-]+"
+_TOKEN = re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}|\bghp_[A-Za-z0-9]{16,}|\bBearer\s+[A-Za-z0-9._~+/=\-]{16,}"
                     r"|(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]{32,}(?![A-Za-z0-9_\-])")
 _PATH = re.compile(r"(?<![\w])[A-Za-z]:[\\/]"                 # X:/ or X:\
                    r"|(?<![\w./~])~/"                         # ~/
@@ -102,7 +102,7 @@ def _paths(roots):
                 end = start
                 while end < len(part) and not part[end].isspace() and part[end] not in "\"'`":
                     end += 1
-                while end > start and part[end - 1] in _TRAILING:
+                while end > start and part[end - 1] in _TRAILING and not part[start:end].endswith("<KEY>"):
                     end -= 1
             path = part[start:end]
             out.append(part[pos:start])

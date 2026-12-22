@@ -12,8 +12,11 @@ class FeedbackBoard:
 
     def send(self, kind: str, title: str, body: str) -> dict:
         args = ["field-feedback", "add", "--kind", kind, "--title", title, "--body-file", "-"]
+        words = list(self.settings.get("redact") or [])
         if self.settings.get("project_label", True) is not False:
             args += ["--project", self.project]
-        if self.settings.get("redact"):
-            args += ["--redact", *self.settings["redact"]]
+        else:
+            words.append(self.project)   # no label: the name must not leak, so it is redacted instead
+        if words:
+            args += ["--redact", *words]
         return BoardClient(Path(self.settings["workspace"])).call(*args, stdin=body)

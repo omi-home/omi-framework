@@ -27,6 +27,15 @@ class ForwardIssues(unittest.TestCase):
                 self.assertEqual(self.forward(text, feedback)[0], [])
                 self.assertEqual(feedback.sent, [])
 
+    def test_the_task_key_in_a_run_path_is_removed_only_where_it_ends(self):
+        block = ("# omi-squad: x fails\n\n## What happened\n\nSee /runs/OMI-1/task.md and /runs/OMI-12/x.\n")
+        feedback = FakeFeedback([{"key": "OMI-5", "new": True, "occurrences": 1}])
+        files = FakeFiles()
+        files.write("OMI-1", FILE, block)
+        forward_issues(fake_ports(files=files, feedback=feedback), "OMI-1")
+        self.assertEqual(feedback.sent[0][2], "\n## What happened\n\nSee /runs/<KEY>/task.md and /runs/OMI-12/x.\n")
+        self.assertEqual(files.read("OMI-1", "framework-issues-sent-1.md"), block)
+
     def test_without_a_workspace_the_file_is_kept(self):
         lines, files = self.forward(ONE)
         self.assertEqual(lines, ["OMI-2 framework issues kept: runs/OMI-2/framework-issues.md"])
