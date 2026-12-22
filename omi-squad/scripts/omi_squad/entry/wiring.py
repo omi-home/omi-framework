@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..agents.ports import Ports as AgentsPorts
 from ..agents.use_cases import agent_run as agents_agent_run
+from ..agents.use_cases import build_packet
 from ..agents.use_cases import collect as agents_collect
 from ..agents.use_cases import dispatch as agents_dispatch
 from ..agents.use_cases import slots as agents_slots
@@ -105,6 +106,9 @@ class _Agents:
 
     def collect(self, key: str):
         return agents_collect.collect(agents_ports(self.sq, self.board), key)
+
+    def refresh_packet(self, key: str) -> None:
+        build_packet.build(agents_ports(self.sq, self.board), self.sq, key, f"task/{key}")
 
     def dispatch(self, key: str, profile: str | None, model: str | None, effort: str | None):
         return agents_dispatch.dispatch(agents_ports(self.sq, self.board), self.sq, key, profile, model, effort)

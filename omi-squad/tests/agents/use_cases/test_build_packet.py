@@ -125,6 +125,15 @@ class Packet(unittest.TestCase):
         self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
         self.assertEqual(self.board.finding("show", f1)["fixed_by"], "OMI-2")
 
+    def test_rebuild_never_matches_new_findings(self):
+        # Catches: a rebuild (task.md exists) planning an open finding that matches the item's files.
+        build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")
+        f1 = self.add_finding("web/orders.go")
+        text = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
+        self.assertNotIn(f1, text)
+        self.assertNotIn("## Also fix", text)
+        self.assertEqual(self.board.finding("show", f1)["status"], "open")
+
 
 class CopyContextSelection(unittest.TestCase):
     """Packet selection with in-memory files: spec/plan links, design folders, design-system file."""

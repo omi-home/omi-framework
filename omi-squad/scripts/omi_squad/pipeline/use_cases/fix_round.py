@@ -26,6 +26,7 @@ def fix_round(p: Ports, sq: Squad, key: str, message_file: str, count: bool = Tr
         p.state.save(key, state)
     try:
         p.board.move_stage(key, "fixing")
+        p.agents.refresh_packet(key)
         stop = run_task_use._outcome_stop(key, p.agents.resume(key, message_file, profile))
     except InfraError:
         if count:   # an infra failure raised before any outcome is no more an attempt than an infra stop

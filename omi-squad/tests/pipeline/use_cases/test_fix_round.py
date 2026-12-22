@@ -15,6 +15,9 @@ class FakeAgents:
     def __init__(self, outcome=None, error=None):
         self.outcome, self.error, self.resumed, self.profiles = outcome, error, [], []
 
+    def refresh_packet(self, key):
+        pass
+
     def resume(self, key, message_file, profile=None):
         self.resumed.append((key, message_file))
         self.profiles.append(profile)
@@ -52,6 +55,16 @@ class FixRoundInfra(PipelineBase):
         p = dataclasses.replace(self.ports(), agents=agents)
         fix_round(p, self.sq, "OMI-2", "/runs/OMI-2/fix-1.md", profile="eng-b")
         self.assertEqual(agents.profiles, ["eng-b"])
+
+    def test_packet_refreshed_before_resume(self):
+        # Catches: the engineer resumed on a task.md older than the item's body.
+        self._counted_round_due()
+        order = []
+        agents = FakeAgents(outcome=Outcome("ok", ""))
+        agents.refresh_packet = lambda key: order.append(("refresh", key))
+        agents.resume = lambda key, message_file, profile=None: order.append(("resume", key)) or Outcome("ok", "")
+        fix_round(dataclasses.replace(self.ports(), agents=agents), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(order, [("refresh", "OMI-2"), ("resume", "OMI-2")])
 
     CUT_OFF = "output limit: 32000 reasoning + 2 output tokens in one step"
 
