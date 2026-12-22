@@ -11,7 +11,19 @@ def _section(text: str, name: str) -> str:
 
 
 def _bullets(text: str) -> list[str]:
-    return [match.group(1).strip() for match in re.finditer(r"^\s*[-*+]\s+(.+?)\s*$", text, re.M)]
+    """Bullets of a section; a bullet continues over the indented non-blank, non-bullet lines under it."""
+    out: list[list[str]] = []
+    open_bullet = False
+    for line in text.splitlines():
+        bullet = re.match(r"^\s*[-*+]\s+(.+?)\s*$", line)
+        if bullet:
+            out.append([bullet.group(1)])
+            open_bullet = True
+        elif open_bullet and line.strip() and line[0].isspace():
+            out[-1].append(line.strip())
+        else:
+            open_bullet = False
+    return [" ".join(parts) for parts in out]
 
 
 def _feature_links(feature: dict, kind: str) -> list[str]:
@@ -39,9 +51,13 @@ def criteria_for(feature: dict, read: Callable[[str], str | None]) -> list[dict]
                        [(value, f"{spec}:Goals") for value in _bullets(goals)])
             if entries:
                 break
+    plans = [(plan, read(plan)) for plan in _feature_links(feature, "plan")] if not entries else []
+    for plan, text in plans:
+        if text is not None and _bullets(_section(text, "Acceptance criteria")):
+            entries = [(value, f"{plan}:Acceptance criteria") for value in _bullets(_section(text, "Acceptance criteria"))]
+            break
     if not entries:
-        for plan in _feature_links(feature, "plan"):
-            text = read(plan)
+        for plan, text in plans:
             if text is None:
                 continue
             goal = re.search(r"^\*\*Goal:\*\*\s*(.+?)\s*$", text, re.M)

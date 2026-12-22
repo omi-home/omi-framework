@@ -4,11 +4,37 @@ from types import SimpleNamespace
 
 import helpers  # noqa: F401  puts scripts/ on sys.path
 
-from omi_squad.quality.use_cases.bugs import bug_title, open_qc_bugs
+from omi_squad.quality.use_cases.bugs import bug_files, bug_title, open_qc_bugs
 
 
 def _bug(key, title, status="open", kind="bug"):
     return {"key": key, "kind": kind, "title": title, "status": status}
+
+
+class BugFiles(unittest.TestCase):
+    def _board(self):
+        tasks = [{"key": "T-1", "kind": "task", "status": "done", "parent": "F-1",
+                  "files": [{"path": "a/path.py", "action": "modify"}]},
+                 {"key": "T-2", "kind": "task", "status": "done", "parent": "F-1",
+                  "files": [{"path": "omi-skills/x/write_lint.py", "action": "modify"},
+                            {"path": "omi-skills/templates/lint/y", "action": "modify"}]}]
+        return SimpleNamespace(call=lambda *a, **k: tasks, show=lambda key: {"repo": "r"})
+
+    def test_paths_are_found_inside_the_cell_text(self):
+        # Catches: a cell with backticks and explanations matching no task, so the bug gets the union.
+        row = {"files": "`omi-skills/x/write_lint.py` (`if stack` skips Go); omi-skills/templates/lint/"}
+        self.assertEqual(bug_files(self._board(), "F-1", row)[0]["path"], "omi-skills/x/write_lint.py")
+
+    def test_line_suffix_still_matches(self):
+        files = bug_files(self._board(), "F-1", {"files": "a/path.py:169"})
+        self.assertEqual([f["path"] for f in files], ["a/path.py"])
+
+    def test_tie_goes_to_the_later_task(self):
+        files = bug_files(self._board(), "F-1", {"files": "a/path.py, omi-skills/x/write_lint.py"})
+        self.assertEqual(files[0]["path"], "omi-skills/x/write_lint.py")
+
+    def test_no_match_gives_the_union(self):
+        self.assertEqual(len(bug_files(self._board(), "F-1", {"files": "nothing"})), 3)
 
 
 class OpenQcBugs(unittest.TestCase):

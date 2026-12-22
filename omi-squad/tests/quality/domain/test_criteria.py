@@ -50,6 +50,30 @@ class CriteriaTests(unittest.TestCase):
         rows = criteria_for(feature, self.read)
         self.assertEqual([r["text"] for r in rows], ["Deliver the feature.", "Preserve compatibility"])
 
+    def test_wrapped_bullet_is_one_criterion(self):
+        # Catches: a criterion cut at its first line, so quality control checks half a sentence.
+        (self.root / "docs/specs/test.md").write_text(
+            "## Acceptance criteria\n- First part\n  second part\n    third part\n- Next\n", encoding="utf-8")
+        feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "docs/specs/test.md"}]}
+        self.assertEqual([r["text"] for r in criteria_for(feature, self.read)],
+                         ["First part second part third part", "Next"])
+
+    def test_blank_line_and_paragraph_end_a_bullet(self):
+        (self.root / "docs/specs/test.md").write_text(
+            "## Acceptance criteria\n- Only this\n\n  A paragraph\nUnindented\n", encoding="utf-8")
+        feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "docs/specs/test.md"}]}
+        self.assertEqual([r["text"] for r in criteria_for(feature, self.read)], ["Only this"])
+
+    def test_plan_acceptance_criteria_win_over_goal(self):
+        (self.root / "docs/plans/test.md").write_text(
+            "**Goal:** Deliver.\n\n## Acceptance criteria\n- It runs\n- It stops\n\n"
+            "## Global Constraints\n- Preserve compatibility\n", encoding="utf-8")
+        feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "none"},
+                                                {"kind": "plan", "target": "docs/plans/test.md"}]}
+        rows = criteria_for(feature, self.read)
+        self.assertEqual([r["text"] for r in rows], ["It runs", "It stops"])
+        self.assertEqual(rows[0]["source"], "docs/plans/test.md:Acceptance criteria")
+
     def test_no_written_criteria_fallback(self):
         feature = {"key": "OMI-9", "links": []}
         self.assertEqual(criteria_for(feature, self.read)[0]["text"], "no written criteria")

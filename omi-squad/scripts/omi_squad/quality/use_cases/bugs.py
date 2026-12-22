@@ -9,7 +9,7 @@ def _repo_of(board: Board, key: str) -> str:
 
 
 def bug_files(board: Board, feature_key: str, row: dict | None = None) -> list[dict] | None:
-    """Files for a FAIL bug: the done task under the feature whose Files match the row's files cell;
+    """Files for a FAIL bug: the done task under the feature owning the most paths found in the row's files cell (the later on a tie);
     else the union of the done tasks' Files; None when no done task has Files."""
     repo = _repo_of(board, feature_key)
     tasks = [i for i in board.call("list", "--repo", repo)
@@ -17,14 +17,15 @@ def bug_files(board: Board, feature_key: str, row: dict | None = None) -> list[d
              and i.get("status") == "done" and i.get("files")]
     if not tasks:
         return None
-    wanted = set()
-    if row:
-        wanted = {p.strip() for p in re.split(r"[,;]", row.get("files", "") or "") if p.strip()}
-    if wanted:
-        for task in tasks:
-            paths = {f["path"] if isinstance(f, dict) else str(f) for f in task["files"]}
-            if paths & wanted:
-                return task["files"]
+    cell = (row or {}).get("files", "") or ""
+    best, best_count = None, 0
+    for task in tasks:
+        paths = {f["path"] if isinstance(f, dict) else str(f) for f in task["files"]}
+        count = sum(1 for p in paths if re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", cell))
+        if count and count >= best_count:
+            best, best_count = task, count
+    if best:
+        return best["files"]
     seen, union = set(), []
     for task in tasks:
         for f in task["files"]:
