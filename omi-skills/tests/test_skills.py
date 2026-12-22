@@ -167,6 +167,12 @@ class SkillLint(unittest.TestCase):
         self.assertIn("edit the spec to match", text)
         self.assertIn("quality-control checks the spec's words", text)
 
+    def test_plan_without_spec_gets_acceptance_criteria(self):
+        # Catches: a spec-less plan that quality-control can only judge by its goal and process rules.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("## Acceptance criteria", text)
+        self.assertIn("process rules never go there", text)
+
     def test_plan_level_below_risk_needs_a_reason(self):
         # Catches: a plan handing a risky task to a low engineer with no written reason.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
@@ -190,6 +196,18 @@ class SkillLint(unittest.TestCase):
         text = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("Architecture", text)
         self.assertIn("never nit", text)
+
+    def test_review_quick_format_has_no_emoji(self):
+        # Catches: severity emoji or a missing file/Verdict in the quick format.
+        review = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
+        board = (PLUGIN.parent / "omi-board/skills/board/SKILL.md").read_text(encoding="utf-8")
+        reviewer = (PLUGIN.parent / "omi-squad/templates/reviewer/AGENTS.md").read_text(encoding="utf-8")
+        for text in (review, board, reviewer):
+            self.assertIsNone(re.search("[\U0001F534\U0001F7E1\U0001F535\u2753]", text))
+        self.assertIn("<file>:L<a>[-<b>]: <bug|risk|nit|q>:", review)
+        for text in (review, reviewer):
+            self.assertIn("The last line is `Verdict: ...`", text)
+            self.assertIn("L27,L33", text)
 
     def test_plan_names_mirrored_test(self):
         # Catches: a plan creating a module without its mirrored test.

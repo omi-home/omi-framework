@@ -1,3 +1,18 @@
+## 0.19.0 (2026-12-22)
+
+### Features
+
+- one emoji-free quick review format with file, comma places and Verdict (OMI-472)
+
+### Fixes
+
+- open_board closes its connection when a step after connect raises
+- _make_private reuses its first stat so a vanished file is ignored
+- chmod failure on a file of this user is raised
+- import dataclasses as a module import in test_refresh (F-216)
+- one blank line before test_board_errors_is_a_locked_board (F-215)
+- open a board whose db file is owned by another user (OMI-459)
+
 ## 0.18.2 (2026-12-22)
 
 ### Fixes

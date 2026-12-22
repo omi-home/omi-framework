@@ -34,6 +34,26 @@ class Connection(unittest.TestCase):
             self.assertEqual({c for c in cols if c.endswith("_id")} - fks, set(), table)
         conn.close()
 
+    @unittest.skipIf(os.name == "nt", "_make_private runs off Windows only")
+    def test_open_board_closes_the_connection_when_a_step_raises(self):
+        # Catches: a leaked connection per failed open in the long-running web server.
+        from unittest import mock
+        conns = []
+        real = sqlite3.connect
+
+        def spy(*args, **kwargs):
+            conns.append(real(*args, **kwargs))
+            return conns[-1]
+
+        error = PermissionError(1, "Operation not permitted")
+        with mock.patch("sqlite3.connect", spy), \
+                mock.patch("omi_board.shared.adapters.sqlite.connection._make_private", side_effect=error):
+            with self.assertRaises(PermissionError) as ctx:
+                open_board(make_root(self.tmp))
+        self.assertIs(ctx.exception, error)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conns[0].execute("SELECT 1")
+
     def test_first_open_waits_for_wal_switch(self):
         # Catches (race found after 0.1.0, ~4% of 8 parallel first opens): `PRAGMA journal_mode=WAL` does not wait
         # on busy_timeout while another process holds the write lock, so it failed at once.

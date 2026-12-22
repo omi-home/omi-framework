@@ -48,9 +48,10 @@ def _copy_context(p: Ports, sq: Squad, items: list[dict], key: str) -> list:
 
 
 def _findings(p: Ports, key: str) -> list[dict]:
-    """Findings already planned for this item (a rebuild), else open matches on its own files, now planned."""
+    """Findings already planned for this item (a rebuild: task.md exists, never matches new ones), else open
+    matches on its own files, now planned."""
     planned = [f for f in p.board.finding("list", "--item", key, "--status", "planned") if f["fixed_by"] == key]
-    if planned:
+    if planned or p.files.exists(key, "task.md"):
         return planned
     matched = p.board.finding("match", key)
     if matched:
@@ -71,10 +72,15 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     report = f"/runs/{key}/report.md"
     out = [f"# {key}: {item['title']}", "",
            f"Branch: {branch} (already checked out in {'/ws/' + item['repo'] if item['repo'] else '/ws'})", "",
-           "## Task", "", (item.get("body") or "").strip(), "",
-           "## Global Constraints", "", plan_sections(plan_text)["Global Constraints"] or "(none)", ""]
+           "## Task", "", (item.get("body") or "").strip(), ""]
+    if item.get("files"):
+        out += ["## Files", "", "The gate checks this list; it wins over a Files block in the task text above.", "",
+                *[f"- {f['action']}: {f['path']}" for f in item["files"]], ""]
+    out += ["## Global Constraints", "", plan_sections(plan_text)["Global Constraints"] or "(none)", ""]
     if findings:
         out += ["## Also fix", "", *map(_finding_line, findings), "",
+                'First check that the code a finding describes is still there. When it is gone, change nothing '
+                'for it and write "Ruling: skip F-n already fixed" in the report.',
                 'Fix each in its own commit "fix: ... (F-n)", or write "Ruling: skip F-n <reason>" in the report.',
                 'If a fix needs a file outside this task\'s Files, do not touch that file: '
                 'write "Ruling: skip F-n outside Files: <path>" instead.', ""]

@@ -76,6 +76,18 @@ class CollectFakes(unittest.TestCase):
         self.assertIn(("release", "F-4"), releases)
         self.assertEqual(len(releases), 2)
 
+    def test_already_fixed_is_dismissed_and_other_skips_released(self):
+        # Catches: an "already fixed" finding released for the next task, or dismissed without the reason.
+        planned = [{"key": "F-3", "status": "planned", "fixed_by": "OMI-2"},
+                   {"key": "F-4", "status": "planned", "fixed_by": "OMI-2"}]
+        board = FakeBoard(findings=planned)
+        self._run_file(report="Status: DONE\nRuling: skip F-3 already fixed\nRuling: skip F-4 too wide\n")
+        outcome = collect(fake_ports(board=board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+        calls = [(action, *args) for kind, action, args in board.calls
+                 if kind == "finding" and action in ("release", "dismiss")]
+        self.assertEqual(calls, [("dismiss", "F-3", "--reason", "already fixed (OMI-2)"), ("release", "F-4")])
+
     def test_no_report_file(self):
         self._run_file(report=None)
         outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")

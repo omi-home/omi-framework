@@ -187,6 +187,14 @@ class CheckTree(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self._layers_of("use_cases/gate.py", text), expected)
 
+    def test_io_fix_names_the_port_type(self):
+        # Catches: a fix text that does not tell a port-typed parameter to be annotated.
+        _, vs = violations({**CLEAN, f"{PKG}/pipeline/use_cases/gate.py":
+                            "def f(files, x):\n    files.exists(x)\n"}, True)
+        fixes = [v.fix for v in vs if v.rule == "layers"]
+        self.assertEqual(fixes, ["move the file access behind a port; "
+                                 "if the object is a port, annotate the parameter with its type from ports.py"])
+
     def test_layers_pathlib_import_in_domain(self):
         # Catches: `from pathlib import Path` / `import pathlib` allowed in domain.
         self.assertEqual([m for _, m in self._layers_of("domain/findings.py", "from pathlib import Path\n")],

@@ -47,6 +47,7 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
                   "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
         return "\n".join(lines) + "\n"
+    p.agents.refresh_packet(key)
     request = write(p, key, "review-request.md", text(again))
     # A re-review that cannot resume its session runs fresh: that reviewer never saw the earlier diff.
     full = write(p, key, "review-request-full.md", text(False)) if again else None

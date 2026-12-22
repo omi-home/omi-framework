@@ -57,6 +57,7 @@ class Skill(unittest.TestCase):
         self.assertIn("once at the end", engineer)
         self.assertIn("timeout", engineer)
         self.assertIn("background", engineer)
+        self.assertIn("Ruling: skip F-n already fixed", engineer)
 
     def test_skill_documents_run_wave_plan(self):
         # Catches: main starting a plan with hand-listed keys (picking up another plan's ready
@@ -148,6 +149,9 @@ class Skill(unittest.TestCase):
         # Catches: the reviewer role template no longer running the review skill's Architecture check.
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("Architecture check", reviewer)
+        self.assertIn("<file>:L<a>[-<b>]: <bug|risk|nit|q>:", reviewer)
+        self.assertIn("Verdict:", reviewer)
+        self.assertIsNone(re.search("[\U0001F534\U0001F7E1\U0001F535\u2753]", reviewer))
         self.assertIn("risk", reviewer)
 
     def test_framework_issues_reported_through_the_run_folder(self):

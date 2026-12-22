@@ -116,11 +116,13 @@ class ClaudeCode(unittest.TestCase):
         # Catches: a reviewer told to update a report "named in the task packet" (its message file is the review request).
         engineer = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", "engineer", "high")[2]
         self.assertIn("named in the task packet", engineer)
+        self.assertIn("Read the task packet again first: it may have changed.", engineer)
         for role in ("reviewer", "quality-control-engineer"):
             with self.subTest(role=role):
                 prompt = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", role, "high")[2]
                 self.assertIn("Update the report file it names", prompt)
-                self.assertNotIn("task packet", prompt)
+                self.assertNotIn("named in the task packet", prompt)
+                self.assertEqual("Read the task packet again first" in prompt, role == "reviewer")
 
     def test_env_for_subscription(self):
         self.assertEqual(claudecode.env_for({"kind": "subscription", "protocol": None}, "tok", "engineer"),

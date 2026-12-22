@@ -236,6 +236,9 @@ class ReviewAgents:
     def last_run(self, key, role):
         return None
 
+    def refresh_packet(self, key):
+        self.refreshed = getattr(self, "refreshed", []) + [key]
+
     def agent_run(self, key, **kwargs):
         self.runs_called.append(kwargs)
         if self.review is not None:
@@ -675,6 +678,7 @@ class ReviewInMemory(unittest.TestCase):
         self.assertIsNone(review(self.ports("No findings.\n"), self.sq, "OMI-2"))
         self.assertEqual(self.runs.read("OMI-2", "review-previous.md"), "a.go:L1: bug: old\n")
         self.assertEqual(self.runs.read("OMI-2", "review.md"), "No findings.\n")
+        self.assertEqual(self.agents.refreshed, ["OMI-2"])   # the packet is current before the request
         request = self.runs.read("OMI-2", "review-request.md")
         self.assertIn("Gate logs (tests already ran; do not re-run them): "
                       "/runs/OMI-2/gate-api-1.log, /runs/OMI-2/gate-omi-check.log\n", request)
