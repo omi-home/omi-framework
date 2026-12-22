@@ -80,3 +80,10 @@ def test_dependencies_among(conn):
     add_dependency(items_ports(conn), b, a, "main")
     add_dependency(items_ports(conn), c, a, "main")
     assert SqlitePlans(conn).dependencies_among([a_id, b_id]) == [(b_id, a_id)]
+
+
+def test_plan_tasks_rows_hold_the_stage(conn):
+    # Catches: import_plan needing one get_item per stored task to learn its stage.
+    a, item_id = _item(conn, "A", "docs/plans/p.md", 1)
+    conn.execute("UPDATE items SET stage='ready' WHERE id=?", (item_id,))
+    assert [r["stage"] for r in SqlitePlans(conn).plan_tasks("docs/plans/p.md")] == ["ready"]

@@ -28,7 +28,7 @@ class SqlitePlans:
 
     def plan_tasks(self, plan_rel):
         return self.conn.execute(
-            "SELECT id, plan_task_number, key, title, status FROM items WHERE plan_path=? AND plan_task_number > 0",
+            "SELECT id, plan_task_number, key, title, status, stage FROM items WHERE plan_path=? AND plan_task_number > 0",
             (plan_rel,)).fetchall()
 
     def dependencies_among(self, item_ids):
