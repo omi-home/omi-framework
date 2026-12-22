@@ -37,6 +37,8 @@ test("quotaCard names the newest sample's source, not a live window's", () => {
 
 test("showQuota resolves to the loaded payload", async () => {
   const payload = { accounts: [], history: [] };
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
   globalThis.fetch = async () => ({ ok: true, json: async () => payload });
   const el = {};
   assert.deepEqual(await showQuota(el), payload);
@@ -53,7 +55,7 @@ test("quotaCard of a balance account and of one without a source", () => {
   assert.equal(quotaCard({ name: "ds", kind: "api", has_secret: true, enabled: true, quota_source: null }, NOW).note, "per token");
 });
 
-test("showQuota calls onData after a finished probe, not after an overtaken render", async () => {
+test("showQuota calls onData after a finished probe, not after an overtaken render", async (t) => {
   const sub = { name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true, usage: {} };
   const payload = { accounts: [sub], history: [], csrf: "t" };
   globalThis.fetch = async () => ({ ok: true, json: async () => payload });
@@ -61,7 +63,6 @@ test("showQuota calls onData after a finished probe, not after an overtaken rend
   await showQuota(el, (d) => seen.push(d));
   assert.equal(seen.length, 1);
   await el.onclick({ target: { closest: () => ({ dataset: { probe: "s" } }) } });
-  await new Promise((r) => setTimeout(r, 0));
   assert.equal(seen.length, 2);
   assert.equal(seen[1], payload);
   const late = [], first = showQuota(el, (d) => late.push(d)), second = showQuota(el, () => {});
