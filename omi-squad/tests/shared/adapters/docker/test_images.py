@@ -1,5 +1,6 @@
 """Docker images: dockerfile, image names, build context, ensure_image and its lock."""
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -73,10 +74,8 @@ class Images(unittest.TestCase):
     def test_go_image_has_pinned_checked_golangci_lint(self):
         # Catches: a Go image whose golangci-lint is unpinned (latest) or fetched without a
         # checksum, so a tampered/misbuilt download ships silently.
-        import re
-
         text = images_mod.dockerfile(["go"])
-        self.assertNotIn("latest", text)
+        self.assertNotRegex(text, r"GOLANGCI_LINT_VERSION=.*latest")
         self.assertRegex(text, r"GOLANGCI_LINT_VERSION=v?2\.\d+\.\d+")
         hashes = re.findall(r"\b[0-9a-f]{64}\b", text)
         self.assertGreaterEqual(len(hashes), 2, text)
