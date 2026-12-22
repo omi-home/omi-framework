@@ -1,5 +1,7 @@
 """Quota samples in board.db (account_usage_samples), the account columns a quota read writes (last_error,
 usage_retry_after), and what the squad's runs used in a window."""
+import sqlite3
+
 from ..domain.samples import WINDOWS, balance_of, known, prune_before, balance_out, sample_out, window_start
 from ...shared.adapters.sqlite.connection import transaction, update_row
 from ...shared.adapters.sqlite.settings_history import log_change
@@ -7,6 +9,8 @@ from ...shared.domain.errors import BoardError
 
 
 class SqliteQuota:
+    board_errors = (sqlite3.OperationalError,)
+
     def __init__(self, conn):
         self.conn = conn
 

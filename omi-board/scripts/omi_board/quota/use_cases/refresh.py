@@ -21,7 +21,8 @@ def _fail(p: Ports, row: dict, account: str, actor: str, now: str, exc: Exceptio
 def refresh(p: Ports, account: str, actor: str, now: str) -> dict:
     """Read an account's quota from its quota source now (Claude: the usage endpoint unless its Retry-After is still
     ahead, else one `max_tokens: 0` /v1/messages call read from its rate-limit headers). A failed read is raised and
-    stored as the account's `last_error` unless the account rests (its error is why); a good one clears a read's
+    stored as the account's `last_error` (a `board_errors` exception, a locked board, passes through unchanged and
+    stores nothing) unless the account rests (its error is why); a good one clears a read's
     error (not a rest's). Must run outside any transaction: it waits on the network and commits its own writes."""
     now = utc_stamp(now)
     row = p.accounts.account(account)
@@ -31,6 +32,8 @@ def refresh(p: Ports, account: str, actor: str, now: str) -> dict:
     try:
         source, samples = reader.read_quota(account, p.accounts.secret_of(account), now,
                                             url=read_url(row["quota_source"], row["base_url"], row["quota_url"]))
+    except p.quota.board_errors:   # a locked board ends the tick: it is not the account's error
+        raise
     except Exception as exc:
         _fail(p, row, account, actor, now, exc)
     try:
@@ -42,7 +45,7 @@ def refresh(p: Ports, account: str, actor: str, now: str) -> dict:
             answer, rest = limit(samples, row["resting_until"], now)
             if rest is not None:
                 p.accounts.rest_account(account, rest["until"], rest["error"], actor)
-    except BoardError:
+    except (BoardError, *p.quota.board_errors):
         raise
     except Exception as exc:
         _fail(p, row, account, actor, now, exc)
