@@ -1,3 +1,20 @@
+## 0.18.0 (2026-12-22)
+
+### Features
+
+- field-feedback intake with sanitizer and dedupe
+
+### Fixes
+
+- field feedback keeps run paths and redacts an unlabelled project's name
+- redact URLs of any scheme and scp-form git remotes
+- redact a POSIX path that follows a colon or slash
+- restore the milestone real-repo test's own def line (F-172)
+
+### Other
+
+- occurrences reuses the report form's section scan
+
 ## 0.17.0 (2026-12-21)
 
 ### Features

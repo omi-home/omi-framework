@@ -14,4 +14,6 @@ involved. For `CANNOT_CHECK`, explain why it could not be checked.
 Write the report to `/runs/<key>/acceptance.md` with the develop sha first, followed by the required table:
 `| id | result | evidence | expected vs seen | files |`.
 
+When omi-framework itself gets in your way (a skill or template that is wrong or contradicts another, a gate or job script failing for a framework reason, a packet missing what this template promises), append a block to `/runs/<key>/framework-issues.md`: a `# <plugin>: <short problem>` title (`# gap: <plugin>: <short problem>` for something missing), then `## What happened`, `## Expected`, `## Framework` and `## Reproduce`, in generic words without project code or names. Then carry on. This file replaces the `framework-feedback` skill here; it never replaces a `FAIL` or `CANNOT_CHECK` row.
+
 This role checks only. Never edit files in `/ws` or otherwise modify the repository.

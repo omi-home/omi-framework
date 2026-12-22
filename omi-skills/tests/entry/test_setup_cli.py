@@ -61,6 +61,21 @@ class SetupCli(unittest.TestCase):
         self.assertEqual(run(["migrate", "--root", str(root)])[0], 2)
         self.assertFalse((root / ".omi").exists())
 
+    def test_field_feedback_writes_the_section_once(self):
+        # Catches: the flags not reaching the section, or a second run overwriting it.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}]}, {"go.mod": ""})
+        fw = self.tmp / "fw"
+        (fw / ".omi" / "board").mkdir(parents=True)
+        (fw / ".omi" / "board" / "board.db").write_text("")
+        argv = ["field-feedback", "--root", str(root), "--workspace", str(fw), "--no-project-label",
+                "--redact", "acme", "shop"]
+        self.assertEqual(run(argv)[0], 0)
+        data = json.loads((root / ".omi" / "omi-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["field_feedback"], {"workspace": fw.resolve().as_posix(), "project_label": False,
+                                                  "redact": ["acme", "shop"]})
+        self.assertIn("skills", data)
+        self.assertEqual(run(argv)[0], 1)
+
     def test_migrate_moves_config_and_state(self):
         # Catches: a migration that loses the baseline or leaves the legacy files behind.
         root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "go"}], "mode": "warn"},

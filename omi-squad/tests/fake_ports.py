@@ -301,14 +301,30 @@ class FakeClock:
         return self.moment
 
 
+class FakeFeedback:
+    """The framework board: records each sent block; scripted results (an exception is raised), else a new item."""
+
+    def __init__(self, results=()):
+        self.results = list(results)
+        self.sent = []
+
+    def send(self, kind, title, body):
+        self.sent.append((kind, title, body))
+        result = self.results.pop(0) if self.results else \
+            {"key": f"OMI-{100 + len(self.sent)}", "new": True, "occurrences": 1}
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
 def fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=None, clock=None,
-               files=None, slot_lock=None, templates=None) -> Ports:
-    """A Ports bundle of fakes; arguments replace the matching fake."""
+               files=None, slot_lock=None, templates=None, feedback=None) -> Ports:
+    """A Ports bundle of fakes; arguments replace the matching fake. No `feedback`: no framework workspace."""
     return Ports(board=board or FakeBoard(), containers=containers or FakeContainers(),
                  jobs=jobs or FakeJobs(), state=state or FakeState(),
                  harnesses=harnesses or FakeHarnesses(), clock=clock or FakeClock(),
                  files=files or FakeFiles(), slot_lock=slot_lock or FakeSlotLock(),
-                 templates=templates or FakeTemplates())
+                 templates=templates or FakeTemplates(), feedback=feedback)
 
 
 class PlanFakeBoard:

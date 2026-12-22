@@ -182,6 +182,7 @@ class Check(unittest.TestCase):
         self.assertTrue(any(f["task"] == 2 and f.get("test") ==
                             "omi-board/tests/e2e/profiles/test_profile_cli.py" for f in found))
 
+    def test_real_e2e_milestone_cli_reaches_milestone_adapter(self):
         checkout = Path(__file__).resolve().parents[4]
         plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
                           "- Modify: `omi-board/scripts/omi_board/milestones/adapters/sqlite_milestones.py`\n")

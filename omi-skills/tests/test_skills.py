@@ -11,7 +11,7 @@ SKILLS = PLUGIN / "skills"
 EXPECTED_SKILLS = [
     "brainstorm", "plan", "execute", "debug", "lean", "review",
     "review-feedback", "audit", "ui-design", "e2e", "commit", "brief", "setup", "database",
-    "backend", "quality-control",
+    "backend", "quality-control", "framework-feedback",
 ]
 SOURCE_NAMES = re.compile(
     r"(?i)superpowers|ponytail|caveman|\bcave\b|lean-build|ui-ux-pro-max"
@@ -117,6 +117,13 @@ class SkillLint(unittest.TestCase):
             self.assertIn(term, skill)
         brainstorm = (SKILLS / "brainstorm/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("## Acceptance criteria", brainstorm)
+
+    def test_framework_feedback_skill(self):
+        # Catches: the command missing its parts, --redact sent with an empty list, or --project taking the framework's name.
+        text = (SKILLS / "framework-feedback/SKILL.md").read_text(encoding="utf-8")
+        for needle in ("field-feedback add", "--redact", "installed_plugins.json", "project's own bugs",
+                       "only when the list is not empty", "this project's folder name", "`project_label` is `false`, add this project's folder name"):
+            self.assertIn(needle, text)
 
     def test_body_length(self):
         for d in skill_dirs():

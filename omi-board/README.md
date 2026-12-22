@@ -40,6 +40,7 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 | `agent-run add <KEY> [--slot --profile --skills '<json>' --harness --model --effort --session --input-tokens --output-tokens --cache-read-tokens --cache-creation-tokens --cost --duration-ms --outcome --account]` / `agent-run list [<KEY>]` | cost of each agent run, with totals |
 | `squad-config ...` | omi-squad settings, accounts and profiles; see [squad-config](#squad-config) |
 | `finding add\|list\|show\|match\|plan\|release\|resolve\|dismiss` | review findings that do not block a merge (see the `board` skill) |
+| `field-feedback add --kind bug\|change --title T --body-file F\|- [--project NAME] [--blocked] [--redact WORD ...]` | file a framework report from a project: sanitized (refused with too much project detail), label `field-feedback`, a repeat of an open report adds an occurrence |
 | `doc sync` / `doc list [--kind --status]` / `doc show <ref> [--version n]` / `doc diff <ref> [--from n --to m]` | specs, plans and designs of `docs/` snapshotted as versions (a new one only when the sha256 changes; the files are never written). `list` columns KIND STATUS CHANGED VERSIONS PATH TITLE; `CHANGED` is `yes` when edited since approval, `missing` when the file is gone. `<ref>` is a workspace-relative path or an id |
 | `doc approve <path> [--by user]` / `doc supersede <old> --by <new>` | approve the path's latest version (it is synced first); mark a document superseded. Unknown ref: exit 1 `omi-board: no document <ref>` |
 | `backup` | copy the board into `backups/` |

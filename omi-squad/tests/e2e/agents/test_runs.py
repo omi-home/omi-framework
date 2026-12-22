@@ -1,5 +1,6 @@
 """The agent run, dispatch, resume and collect against the fake Docker: real git jobs, scripted agent, real board."""
 import contextlib
+import io
 import json
 import tempfile
 import types
@@ -9,7 +10,8 @@ from unittest import mock
 
 from fake_squad import FakeSquad, add_account
 from helpers import STREAM_LIMIT
-from helpers import git
+from helpers import git, make_root
+from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases.agent_run import AGENT_RUN_SECONDS
 from omi_squad.agents.use_cases.collect import collect
@@ -214,6 +216,48 @@ class Runs(unittest.TestCase):
         outcome = self.dispatch()
         self.assertEqual(outcome, Outcome("no_report", "engineer wrote no valid report.md"))
         self.assertNotEqual(self.board.show("OMI-2")["status"], "blocked")
+
+    ISSUE = ("# omi-squad: gate ignores verify paths\n\n## What happened\n\nThe gate ran no verify entry.\n\n"
+             "## Expected\n\nIt runs them.\n\n## Framework\n\nomi-squad, `omi_squad.py run`\n\n"
+             "## Reproduce\n\n1. Run a task.\n")
+
+    def dispatch_reporting(self, issue):
+        """An engineer run that writes `issue` to framework-issues.md, with a second board as the framework's."""
+        framework = make_root(Path(self._tmp.name) / "framework")
+        path = self.sq.root / ".omi" / "omi-setting.json"
+        setting = json.loads(path.read_text(encoding="utf-8"))
+        setting["field_feedback"] = {"workspace": framework.as_posix(), "redact": ["sandbox"]}
+        path.write_text(json.dumps(setting), encoding="utf-8")
+        self.sq = settings_file.load(self.sq.root)
+        self.fake.agent = self.fake.agent_writes(
+            {"a.go": "y\n"}, also=lambda key, cwd: (self.fake.runs(key) / "framework-issues.md").write_text(
+                issue, encoding="utf-8"))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            outcome = self.dispatch()
+        board = BoardClient(framework)
+        return outcome, err.getvalue(), board.call("list", "--label", "field-feedback")
+
+    def test_framework_issue_reaches_the_framework_board(self):
+        # Catches: an agent's framework issue lost, sent to the project's own board, or changing the outcome.
+        outcome, err, items = self.dispatch_reporting(self.ISSUE)
+        self.assertEqual(outcome, Outcome("ok", ""))
+        self.assertEqual(len(items), 1, items)
+        self.assertIn("omi-squad: OMI-2 reported to omi-framework: ", err)
+        self.assertIn(" (new)", err)
+        self.assertTrue((self.fake.runs("OMI-2") / "framework-issues-sent-1.md").exists())
+        self.assertFalse((self.fake.runs("OMI-2") / "framework-issues.md").exists())
+        self.assertEqual(self.board.call("list", "--label", "field-feedback"), [])
+
+    def test_framework_issue_with_project_code_is_refused_and_kept(self):
+        code = "```go\n" + "".join(f"line{i} := {i}\n" for i in range(10)) + "```\n"
+        issue = self.ISSUE.replace("It runs them.\n", "It runs them.\n\n" + code)
+        outcome, err, items = self.dispatch_reporting(issue)
+        self.assertEqual(outcome, Outcome("ok", ""))
+        self.assertEqual(items, [])
+        self.assertIn("omi-squad: OMI-2 framework issue refused (too much project detail): "
+                      "runs/OMI-2/framework-issues.md", err)
+        self.assertEqual((self.fake.runs("OMI-2") / "framework-issues.md").read_text(encoding="utf-8"), issue)
 
     def test_needs_decision(self):
         self.fake.agent = self.fake.agent_writes({}, status="NEEDS_DECISION", question="which table?")

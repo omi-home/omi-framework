@@ -150,6 +150,20 @@ class Skill(unittest.TestCase):
         self.assertIn("Architecture check", reviewer)
         self.assertIn("risk", reviewer)
 
+    def test_framework_issues_reported_through_the_run_folder(self):
+        # Catches: a role not told where framework issues go, or main not told to relay or refile them.
+        for role in ("engineer", "reviewer", "quality-control-engineer"):
+            with self.subTest(role):
+                text = (PLUGIN / "templates" / role / "AGENTS.md").read_text(encoding="utf-8")
+                self.assertIn("framework-issues.md", text)
+                self.assertIn("# gap: <plugin>: <short problem>", text)
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("reported to omi-framework", body)
+        self.assertIn("framework issue refused", body)
+        self.assertIn("framework-feedback", body)
+        row = next(line for line in body.splitlines() if "framework issue refused" in line)
+        self.assertIn("delete that block from `runs/OMI-n/framework-issues.md`", row)
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):

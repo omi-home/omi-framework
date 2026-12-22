@@ -53,9 +53,9 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   or `--stage done`; `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`.
 - **Group into a release:** `<omi-board> milestone add v0.2.0 --due 2026-12-31`, then
   `<omi-board> edit OMI-12 --milestone v0.2.0`; `<omi-board> milestone list` shows open/done counts.
-- **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label
-  OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.
-- **Squad settings:** see "Squad settings" below.
+- **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.
+- **Field feedback, in the framework workspace at session start:** `<omi-board> list --label field-feedback --status todo`; report the items to the user and check each claim against the framework code:
+  a fix becomes a plan task, a gap goes to `brainstorm`, not the framework's fault is `<omi-board> move OMI-170 --status cancelled --reason "<why>"`.
 
 ## Squad settings
 

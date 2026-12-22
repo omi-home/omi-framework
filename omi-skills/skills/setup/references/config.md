@@ -22,6 +22,12 @@ keep their own sections in the same file; omi-skills reads and writes only `skil
 }
 ```
 
+`field_feedback` (top level, optional): `{"workspace": str, "project_label": bool, "redact": [str]}`.
+`workspace` is the framework workspace holding `.omi/board/board.db` (absolute, `/` separators);
+without it nothing is reported. `project_label` (default `true`): reports carry the workspace
+folder's name as the project. `redact`: words removed from reports (case-insensitive, whole word).
+`omi_setup.py field-feedback --workspace W [--no-project-label] [--redact WORD ...]` writes it once.
+
 `version` is `1` (or absent). A file without `skills` means omi-skills is not opted in.
 
 | Field | Meaning |

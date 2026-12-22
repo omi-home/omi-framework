@@ -81,7 +81,7 @@ class Images(unittest.TestCase):
                          ["backend", "commit", "database", "debug", "e2e", "execute", "lean", "ui-design"])
         self.assertEqual(sorted(os.listdir(dest / "omi/reviewer/skills")), ["audit", "review"])
         self.assertEqual(sorted(os.listdir(dest / "omi/quality-control-engineer/skills")), ["e2e", "quality-control"])
-        self.assertEqual(len(os.listdir(dest / "omi/skills/skills")), 16)
+        self.assertEqual(len(os.listdir(dest / "omi/skills/skills")), 17)
         self.assertTrue((dest / "omi/engineer/hooks").is_dir())
         self.assertTrue((dest / "omi/jobs/gate_job.py").exists())
         self.assertTrue((dest / "Dockerfile").exists())

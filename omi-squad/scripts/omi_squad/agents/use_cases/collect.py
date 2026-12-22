@@ -5,6 +5,7 @@ import sys
 
 from ..domain.report import Outcome, parse_report
 from ..ports import Ports
+from .forward_issues import forward_issues
 
 
 def _forward_usage(board, account: str, parsed: dict) -> dict | None:
@@ -69,7 +70,25 @@ def _summary(p: Ports, key: str, report: dict) -> None:
 
 
 def collect(p: Ports, key: str) -> Outcome:
-    """Record unrecorded runs, then read the latest one and the report. Safe to run again."""
+    """Record unrecorded runs, then read the latest one and the report. Safe to run again. Then forward the run's
+    framework issues, whatever the outcome (their lines go to stderr: stdout carries `--json`)."""
+    try:
+        return _collect(p, key)
+    finally:
+        _forward_issues(p, key)
+
+
+def _forward_issues(p: Ports, key: str) -> None:
+    """Never raises: a framework issue never changes the run's outcome."""
+    try:
+        lines = forward_issues(p, key)
+    except Exception as exc:   # any failure here costs only the forwarding, never the run
+        lines = [f"{key} framework issues not forwarded ({exc}): runs/{key}/framework-issues.md"]
+    for line in lines:
+        print(f"omi-squad: {line}", file=sys.stderr)
+
+
+def _collect(p: Ports, key: str) -> Outcome:
     state = p.state.load(key)
     files = run_names(p, key)
     if not files:

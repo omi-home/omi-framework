@@ -69,6 +69,11 @@ class SlotLockPort(Protocol):
     def release(self, slot: str) -> None: ...
 
 
+class Feedback(Protocol):
+    """The framework workspace's board: one framework issue filed as a `field-feedback` report."""
+    def send(self, kind: str, title: str, body: str) -> dict: ...
+
+
 class Clock(Protocol):
     def now(self) -> datetime: ...
 
@@ -84,3 +89,4 @@ class Ports:
     files: Files
     slot_lock: SlotLockPort
     templates: Templates
+    feedback: Feedback | None = None   # None: the project names no framework workspace

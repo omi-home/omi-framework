@@ -29,6 +29,7 @@ from ..shared.adapters.harness import registry as harness_registry
 from ..shared.adapters.settings_file import repo_of
 from ..shared.adapters.run_files import RunFiles
 from ..shared.adapters.run_state import RunState
+from ..agents.adapters.feedback_board import FeedbackBoard
 from ..agents.adapters.files import RealFiles
 from ..agents.adapters.slot_lock import SlotLock
 from ..shared.domain.squad import Squad
@@ -69,7 +70,8 @@ def agents_ports(sq: Squad, board: BoardClient) -> AgentsPorts:
     containers = DockerContainers(sq)
     return AgentsPorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers),
                        state=RunState(sq), harnesses=_Harnesses(), clock=_Clock(), files=_AgentsFiles(sq),
-                       slot_lock=SlotLock(sq), templates=_Templates())
+                       slot_lock=SlotLock(sq), templates=_Templates(),
+                       feedback=FeedbackBoard(sq.field_feedback, Path(sq.root).name) if sq.field_feedback else None)
 
 
 class _AppRepos:

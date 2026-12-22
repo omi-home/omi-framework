@@ -16,6 +16,7 @@ class Squad:
     profiles: dict
     apps: list
     label: str
+    field_feedback: dict | None = None   # the project's `field_feedback` section; None without a workspace
 
 
 def label_of(path: str) -> str:
