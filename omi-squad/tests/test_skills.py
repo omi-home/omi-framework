@@ -161,6 +161,8 @@ class Skill(unittest.TestCase):
         self.assertIn("reported to omi-framework", body)
         self.assertIn("framework issue refused", body)
         self.assertIn("framework-feedback", body)
+        row = next(line for line in body.splitlines() if "framework issue refused" in line)
+        self.assertIn("delete that block from `runs/OMI-n/framework-issues.md`", row)
 
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
