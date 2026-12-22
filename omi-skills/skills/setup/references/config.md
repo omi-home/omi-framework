@@ -39,6 +39,7 @@ folder's name as the project. `redact`: words removed from reports (case-insensi
 | `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. An entry may be `{"run": "<cmd>", "paths": [...]}`: paths are relative to the app; the squad gate runs it only when a changed file is under one of them; omitted = always. |
 | `verify` | Commands run from the project root (a root `make test`). Shown to Claude in the always-on conventions. |
 | `ignore` | Globs relative to the project root that omi-check skips (generated code, legacy folders). |
+| `architecture` | `true` turns on the architecture rules of each stack (below). `detect` proposes it for a new project (a code app, no feature folder with a file yet); on a project with features it leaves it out and notes it, and `setup` asks. Off, the output is as before. |
 | `mode` | `block` (default): the Stop hook blocks a turn with new violations. `warn`: report only. |
 
 Never scanned: `.git`, `node_modules`, `.next`, `dist`, `build`, `out`, `bin`, `obj`,
@@ -95,6 +96,14 @@ still name-checked.
   modules camelCase or kebab-case. Suffixes `.test`, `.spec`, `.stories`, `.d` are fine.
   Files directly in `components/ui/` may be kebab-case (`dropdown-menu.tsx`), as the
   shadcn CLI writes them.
+
+## Architecture rules (`architecture`)
+
+Run only with `skills.architecture` true. Feature folders, per stack: `go` `internal/<feature>`
+(not `platform`); `python` `src/<pkg>/features/<feature>`; `react` `src/features/<feature>`;
+`nextjs` `features/<feature>` or `src/features/<feature>`; `dotnet` `src/<App>/Features/<Feature>`.
+Rules `layers`, `flat`, `mirror` and `sections` apply per stack inside them; each violation
+names the file, the line for an import or a call, and where the code goes.
 
 ## Database projects (stack `database`, PostgreSQL)
 

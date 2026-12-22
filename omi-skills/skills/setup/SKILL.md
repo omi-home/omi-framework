@@ -53,6 +53,11 @@ proposal unchanged, run `<omi-setup> detect --write`; it adds the section to
 `.omi/omi-setting.json`, keeps other sections, and never overwrites `skills`. Otherwise
 write the edited section yourself.
 
+A note `architecture rules are off: the project has features already; ask whether to turn
+them on` means the project is not new: ask. On yes, set `"architecture": true` in the
+section; step 5's baseline then takes the violations present. (A new project's proposal
+already carries `"architecture": true`.)
+
 Then ask once whether to report omi-framework gaps found while working here. If yes, ask for the
 framework workspace (the folder with `.omi/board/board.db`), whether reports may carry this
 project's name, and any words to redact, then run

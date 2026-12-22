@@ -38,13 +38,23 @@ def detect(root, tree: ProjectTree) -> dict:
                     app["migrations"] = mig
                 if why:
                     notes.append(f"{rel}: {why}")
+        app["_here"] = here
         app["_tests"] = (tree.has_tests(here, stack) if stack in TEST_COMMANDS
                          else "test" in ((package or {}).get("scripts") or {}))
         apps.append(app)
 
+    code = [a for a in apps if a["stack"] != "database"]
+    has_features = any(tree.has_features(a["_here"], a["stack"]) for a in code)
+    config_extra = {}
+    if code and not has_features:
+        config_extra["architecture"] = True
+    elif code:
+        notes.append("architecture rules are off: the project has features already; ask whether to turn them on")
+
     verify = ["make test"] if tree.makefile_test(root) else []
     for a in apps:
         has_tests = a.pop("_tests")
+        a.pop("_here", None)
         if verify or a["stack"] == "database":
             continue
         if has_tests:
@@ -55,4 +65,4 @@ def detect(root, tree: ProjectTree) -> dict:
             notes.append(f"{a['path']}: no tests found, no verify command")
     if not apps:
         notes.append("no app of a supported stack found (go, python, dotnet, react, nextjs, database project)")
-    return {"config": {"apps": apps, "verify": verify, "mode": "block"}, "notes": notes}
+    return {"config": {"apps": apps, "verify": verify, "mode": "block", **config_extra}, "notes": notes}

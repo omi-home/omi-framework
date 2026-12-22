@@ -23,6 +23,8 @@ class ProjectTree(Protocol):
 
     def database_project(self, rel, here) -> str | None: ...
 
+    def has_features(self, here, stack) -> bool: ...
+
 
 class SettingsFile(Protocol):
     """The workspace settings file and the legacy files a migration moves."""

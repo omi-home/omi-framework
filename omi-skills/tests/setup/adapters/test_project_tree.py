@@ -19,6 +19,16 @@ class ProjectTreeAdapter(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_has_features_ignores_placeholders_and_platform(self):
+        # Catches: a scaffold with only .gitkeep or platform/ counted as a project with features.
+        for rel in ("internal/platform/db.go", "internal/orders/.gitkeep"):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("", encoding="utf-8")
+        self.assertFalse(self.tree.has_features(self.root, "go"))
+        (self.root / "internal/orders/service.go").write_text("", encoding="utf-8")
+        self.assertTrue(self.tree.has_features(self.root, "go"))
+
     def test_walk_dirs_prunes_ignored_and_hidden_folders(self):
         # Catches: node_modules or .git folders proposed as apps by detect.
         for rel in ("app/node_modules/x.go", "app/.git/config", "app/src/a.go"):
