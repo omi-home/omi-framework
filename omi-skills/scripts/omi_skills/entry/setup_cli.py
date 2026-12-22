@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 
+from omi_skills.setup.adapters.app_files import AppFiles
 from omi_skills.setup.adapters.claude_settings import ClaudeSettings
 from omi_skills.setup.adapters.omi_settings import SettingsFile
 from omi_skills.setup.adapters.project_tree import ProjectTree
@@ -87,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.app:
             p.error("lint needs --app")
         try:
-            lines = write_lint(root, args.app, templates, settings)
+            lines = write_lint(root, args.app, templates, AppFiles(), settings)
         except ValueError as e:
             print(f"omi-setup: {e}", file=sys.stderr)
             return 1

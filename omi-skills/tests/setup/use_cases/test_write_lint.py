@@ -20,6 +20,11 @@ class FakeTemplates:
     def lint(self, stack):
         return FILES["react" if stack == "nextjs" else stack]
 
+
+class FakeFiles:
+    def __init__(self, disk):
+        self.disk = disk
+
     def exists(self, path):
         return str(path) in self.disk
 
@@ -47,26 +52,26 @@ class WriteLint(unittest.TestCase):
     def test_new_go_app_gets_config_and_verify_once(self):
         # Catches: no config written, or the command added twice on a second run.
         disk, settings = {}, FakeSettings([{"path": "api", "stack": "go", "verify": ["go test ./..."]}])
-        lines = write_lint(ROOT, "api", FakeTemplates(disk), settings)
+        lines = write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
         self.assertEqual(disk, {"/p/api/.golangci.yml": FILES["go"][".golangci.yml"]})
         self.assertEqual(settings.data["skills"]["apps"][0]["verify"], ["go test ./...", "golangci-lint run ./..."])
         self.assertTrue(any("golangci-lint" in line for line in lines))
         before, saves = copy.deepcopy(settings.data), settings.saves
-        write_lint(ROOT, "api", FakeTemplates(disk), settings)
+        write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
         self.assertEqual((settings.data, settings.saves), (before, saves))
         self.assertEqual(len(disk), 1)
 
     def test_own_go_config_is_untouched(self):
         # Catches: an existing linter config overwritten.
         disk = {"/p/api/.golangci.yaml": "mine\n"}
-        write_lint(ROOT, "api", FakeTemplates(disk), FakeSettings([{"path": "api", "stack": "go"}]))
+        write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), FakeSettings([{"path": "api", "stack": "go"}]))
         self.assertEqual(disk, {"/p/api/.golangci.yaml": "mine\n"})
 
     def test_own_eslint_config_is_untouched_and_lines_say_what_to_add(self):
         # Catches: eslint.config.* replaced; the user left without the import line.
         disk = {"/p/web/eslint.config.js": "export default [];\n"}
         settings = FakeSettings([{"path": "web", "stack": "react"}])
-        lines = write_lint(ROOT, "web", FakeTemplates(disk), settings)
+        lines = write_lint(ROOT, "web", FakeTemplates(disk), FakeFiles(disk), settings)
         self.assertEqual(disk["/p/web/eslint.config.js"], "export default [];\n")
         self.assertNotIn("/p/web/eslint.config.mjs", disk)
         self.assertEqual(disk["/p/web/eslint.omi.mjs"], FILES["react"]["eslint.omi.mjs"])
@@ -77,24 +82,24 @@ class WriteLint(unittest.TestCase):
 
     def test_new_web_app_gets_both_files_and_a_second_run_is_silent_on_disk(self):
         disk, settings = {}, FakeSettings([{"path": ".", "stack": "nextjs"}])
-        write_lint(ROOT, ".", FakeTemplates(disk), settings)
+        write_lint(ROOT, ".", FakeTemplates(disk), FakeFiles(disk), settings)
         self.assertEqual(set(disk), {"/p/eslint.omi.mjs", "/p/eslint.config.mjs"})
         before = dict(disk)
-        lines = write_lint(ROOT, ".", FakeTemplates(disk), settings)
+        lines = write_lint(ROOT, ".", FakeTemplates(disk), FakeFiles(disk), settings)
         self.assertEqual(disk, before)
         self.assertNotIn("...omi", "\n".join(lines))  # the config already holds the import
 
     def test_command_given_as_object_counts_as_present(self):
         settings = FakeSettings([{"path": "api", "stack": "go", "verify": [{"run": "golangci-lint run ./..."}]}])
-        write_lint(ROOT, "api", FakeTemplates({}), settings)
+        write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
         self.assertEqual(settings.saves, 0)
 
     def test_stack_without_linter_and_unknown_app_are_errors(self):
         settings = FakeSettings([{"path": "api", "stack": "python"}])
         with self.assertRaisesRegex(ValueError, "python"):
-            write_lint(ROOT, "api", FakeTemplates({}), settings)
+            write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
         with self.assertRaisesRegex(ValueError, "no app"):
-            write_lint(ROOT, "nope", FakeTemplates({}), settings)
+            write_lint(ROOT, "nope", FakeTemplates({}), FakeFiles({}), settings)
 
 
 if __name__ == "__main__":

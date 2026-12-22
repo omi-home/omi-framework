@@ -49,12 +49,6 @@ class TemplatesAdapter(unittest.TestCase):
         self.assertEqual(set(self.templates.lint("react")), {"eslint.omi.mjs", "eslint.config.mjs"})
         self.assertEqual(set(self.templates.lint("nextjs")), {"eslint.omi.mjs", "eslint.config.mjs"})
 
-    def test_write_read_exists(self):
-        path = self.root / "x.txt"
-        self.assertFalse(self.templates.exists(path))
-        self.templates.write(path, "a\n")
-        self.assertEqual((self.templates.exists(path), self.templates.read(path)), (True, "a\n"))
-
 
 if __name__ == "__main__":
     unittest.main()

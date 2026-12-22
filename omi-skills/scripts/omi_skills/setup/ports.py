@@ -79,6 +79,10 @@ class Templates(Protocol):
 
     def lint(self, stack) -> dict[str, str]: ...
 
+
+class AppFiles(Protocol):
+    """Files inside an app: the linter config the app may already have, and the one written."""
+
     def exists(self, path) -> bool: ...
 
     def read(self, path) -> str: ...
