@@ -6,7 +6,7 @@ from pathlib import Path
 import helpers  # noqa: F401
 from fake_ports import plan_fake_ports
 from omi_squad.plan.use_cases.sync import sync
-from omi_squad.shared.domain.errors import SquadError
+from omi_squad.shared.domain.errors import DirtyHost, SquadError
 from omi_squad.shared.domain.squad import Squad
 
 
@@ -41,6 +41,7 @@ class SyncFakes(unittest.TestCase):
         git = FakeGit({"status": " M a.go\n"})
         with self.assertRaises(SquadError) as ctx:
             sync(self._ports(git), self.sq, "sandbox/api")
+        self.assertIsInstance(ctx.exception, DirtyHost)
         self.assertEqual(str(ctx.exception), "sandbox/api: uncommitted changes; commit or stash them first")
         self.assertEqual([a for _, a in git.calls], [("status", "--porcelain", "--untracked-files=no")])
 

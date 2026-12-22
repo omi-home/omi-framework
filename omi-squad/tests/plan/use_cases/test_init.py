@@ -16,7 +16,7 @@ from omi_squad.plan.use_cases.init import init
 from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
-from omi_squad.shared.domain.errors import InfraError, SquadError
+from omi_squad.shared.domain.errors import DirtyHost, InfraError, SquadError
 from omi_squad.shared.adapters.docker.cli import DAEMON_DOWN
 from omi_squad.shared.adapters.docker.containers import DockerContainers
 
@@ -192,6 +192,13 @@ class Hub(unittest.TestCase):
         self.assertIn("uncommitted changes", result["not_synced"]["sandbox/api"])
         self.assertNotIn("sandbox/api", result.get("synced", {}))
 
+    def test_init_dirty_host_is_not_synced_whatever_the_message_says(self):
+        # Catches: init picking the dirty case out by the message text, so a reworded message crashes init (F-146).
+        init(self._ports(), self.sq, "docs/plans/p.md")
+        with mock.patch("omi_squad.plan.use_cases.init.sync", side_effect=DirtyHost("host is not clean")):
+            result = init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertEqual(result["not_synced"], {"sandbox/api": "host is not clean"})
+
     def test_init_dirty_and_behind_host_raises_uncommitted(self):
         # Catches: a dirty, behind-the-hub host getting push_base's "run sync" advice (which
         # would also fail on the uncommitted changes) instead of the uncommitted-changes reason.
@@ -301,7 +308,7 @@ class InitFilesCheck(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             init(self._ports(), self.sq, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception).splitlines(), [
-            "plan docs/plans/p.md has tests missing from Files:",
+            "plan docs/plans/p.md has files missing from Files:",
             "Task 1: omi-board/tests/test_x.py uses omi-board/scripts/omi_board/items.py: "
             "add it to Files or mark it Unaffected"])
         self.assertFalse(hub_path(self.sq, "sandbox/api").exists())   # refused before any push
@@ -320,7 +327,7 @@ class InitFilesCheck(unittest.TestCase):
             init(self._ports(), self.sq, "docs/plans/p.md")
         # test_y.py (repo web) uses Task 1's module, but Task 1 is in repo api: not reported
         self.assertEqual(str(ctx.exception).splitlines(), [
-            "plan docs/plans/p.md has tests missing from Files:",
+            "plan docs/plans/p.md has files missing from Files:",
             "Task 1: omi-board/tests/test_x.py uses omi-board/scripts/omi_board/items.py: "
             "add it to Files or mark it Unaffected"])
 

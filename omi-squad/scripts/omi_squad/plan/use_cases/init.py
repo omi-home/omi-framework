@@ -1,5 +1,5 @@
 """Init: check the plan, push develop to the hub, mark the plan's tasks ready."""
-from ...shared.domain.errors import SquadError
+from ...shared.domain.errors import DirtyHost, SquadError
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 from ..domain.checks import check_levels, check_repos, check_tests, needed_picks
@@ -34,11 +34,8 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
             before = p.git.run(sq.root / repo, "rev-parse", sq.base_branch, check=False)
             try:
                 sha = sync(p, sq, repo)
-            except SquadError as exc:
-                if "uncommitted changes" in str(exc):
-                    not_synced[repo] = str(exc)
-                else:
-                    raise
+            except DirtyHost as exc:
+                not_synced[repo] = str(exc)
             else:
                 if sha != before:   # an unchanged host is not "synced" again
                     synced[repo] = sha

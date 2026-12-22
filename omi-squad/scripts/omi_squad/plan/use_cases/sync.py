@@ -1,5 +1,5 @@
 """Sync one repo: fast-forward the host repo's develop from the hub."""
-from ...shared.domain.errors import SquadError
+from ...shared.domain.errors import DirtyHost, SquadError
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 from ..ports import Ports
@@ -8,7 +8,7 @@ from ..ports import Ports
 def sync(p: Ports, sq: Squad, repo: str) -> str:
     host, hub, base = sq.root / repo, hub_path(sq, repo), sq.base_branch
     if p.git.run(host, "status", "--porcelain", "--untracked-files=no", check=False):
-        raise SquadError(f"{repo}: uncommitted changes; commit or stash them first")
+        raise DirtyHost(f"{repo}: uncommitted changes; commit or stash them first")
     current = p.git.run(host, "branch", "--show-current")
     try:
         if current == base:
