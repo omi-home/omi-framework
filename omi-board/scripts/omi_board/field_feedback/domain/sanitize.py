@@ -13,7 +13,8 @@ REDACTED = "[redacted]"
 
 _DONE = re.compile(re.escape(REDACTED))
 _FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
-_URL = re.compile(r"\bhttps?://[^\s<>\"'`)\]]+", re.I)
+_URL = re.compile(r"\b[a-z][a-z0-9+.-]+://[^\s<>\"'`)\]]+"            # any scheme of 2+ chars; C:/ stays a path
+                  r"|(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+:[^\s<>\"'`)\]]+", re.I)  # a git remote in scp form
 _OURS = re.compile(r"https://github\.com/omi-home/omi-framework(?:[/?#].*)?", re.I)
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 _TOKEN = re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}|\bghp_[A-Za-z0-9]{16,}|\bBearer\s+[A-Za-z0-9._~+/=\-]+"

@@ -66,6 +66,20 @@ def test_framework_text_after_a_colon_is_kept():
     assert sanitize(text, [], ROOTS) == (text, 0)
 
 
+@pytest.mark.parametrize("text, leaks", [
+    ("ssh://build-shop/home/jane/x", ("build-shop", "home", "jane")),
+    ("redis://cache.shop.internal:6379/0", ("cache", "shop", "6379")),
+    ("postgresql://app:pw@db.shop/orders", ("app", "pw", "db.shop", "orders")),
+    ("REDIS://cache.shop/0", ("cache", "shop")),
+    ("git@build-shop:team/shop.git", ("git@", "build-shop", "team", "shop")),
+    ("file:///home/jane/shop/x.go", ("home", "jane", "shop")),
+])
+def test_a_url_of_any_scheme_is_one_redaction(text, leaks):
+    clean, count = sanitize(f"see {text} now", [], ROOTS)
+    assert (clean, count) == ("see [redacted] now", 1)
+    assert not any(leak in clean for leak in leaks)
+
+
 def test_a_redaction_is_not_matched_again():
     clean, count = sanitize("token Bearer abc.def and the word redacted", ["redacted"], ROOTS)
     assert count == 2
