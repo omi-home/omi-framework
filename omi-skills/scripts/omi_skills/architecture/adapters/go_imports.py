@@ -15,34 +15,54 @@ _TOKEN = re.compile(
 
 def _tokens(text: str):
     """(kind, value, line): comments and blanks dropped; kind is str, word or ch."""
+    line = 1
     for m in _TOKEN.finditer(text):
         kind = m.lastgroup
+        value = m.group()
+        start, line = line, line + value.count("\n")
         if kind == "skip":
             continue
-        value = m.group()
         if kind == "raw":
             kind, value = "str", value[1:-1] if value.endswith("`") and len(value) > 1 else value[1:]
         elif kind == "str":
             kind, value = "str", value[1:-1] if value.endswith('"') and len(value) > 1 else value[1:]
-        yield kind, value, text.count("\n", 0, m.start()) + 1
+        yield kind, value, start
+
+
+class _Lazy:
+    """Tokens drawn from an iterator only when indexed; has(i) says whether token i exists."""
+
+    def __init__(self, it):
+        self._it, self._buf = it, []
+
+    def has(self, i: int) -> bool:
+        while len(self._buf) <= i:
+            tok = next(self._it, None)
+            if tok is None:
+                return False
+            self._buf.append(tok)
+        return True
+
+    def __getitem__(self, i: int):
+        return self._buf[i]
 
 
 class GoImports:
     def imports(self, text: str) -> list[tuple[int, str]]:
         """The import specs after the package clause; the first other token ends the scan."""
-        toks = list(_tokens(text))
+        toks = _Lazy(_tokens(text))
         found: list[tuple[int, str]] = []
         i = 0
-        if toks[:1] and toks[0][:2] == ("word", "package"):
+        if toks.has(0) and toks[0][:2] == ("word", "package"):
             i = 2
-        while i < len(toks) and toks[i][:2] in (("word", "import"), ("ch", ";")):
+        while toks.has(i) and toks[i][:2] in (("word", "import"), ("ch", ";")):
             if toks[i][1] == ";":
                 i += 1
                 continue
             i += 1
-            grouped = i < len(toks) and toks[i][:2] == ("ch", "(")
+            grouped = toks.has(i) and toks[i][:2] == ("ch", "(")
             i += grouped
-            while i < len(toks):
+            while toks.has(i):
                 if grouped and toks[i][:2] == ("ch", ")"):
                     i += 1
                     break
@@ -51,7 +71,7 @@ class GoImports:
                     continue
                 if toks[i][0] == "word" or toks[i][1] == ".":
                     i += 1  # alias
-                if i < len(toks) and toks[i][0] == "str":
+                if toks.has(i) and toks[i][0] == "str":
                     found.append((toks[i][2], toks[i][1]))
                     i += 1
                     if not grouped:

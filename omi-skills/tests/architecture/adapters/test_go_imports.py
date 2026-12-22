@@ -1,8 +1,10 @@
 """GoImports: import declarations, module path, generated header."""
 import unittest
+from unittest import mock
 
 import helpers  # noqa: F401
 
+from omi_skills.architecture.adapters import go_imports
 from omi_skills.architecture.adapters.go_imports import GoImports
 
 R = GoImports()
@@ -53,6 +55,31 @@ class Imports(unittest.TestCase):
         # Catches: a string in code after the imports read as an import.
         text = 'package a\nimport "fmt"\nfunc f() { _ = `import "os"` }\nimport "late"\n'
         self.assertEqual(R.imports(text), [(2, "fmt")])
+
+    def test_reads_only_the_head(self):
+        # Catches: tokenizing the whole file, so the cost grows with the function bodies.
+        drawn = []
+        real = go_imports._tokens
+
+        def counting(text):
+            for tok in real(text):
+                drawn.append(tok)
+                yield tok
+
+        for n in (10, 60000):
+            drawn.clear()
+            text = 'package a\nimport "fmt"\nimport "os"\n' + "func f() { return }\n" * n
+            with mock.patch.object(go_imports, "_tokens", counting):
+                self.assertEqual(R.imports(text), [(2, "fmt"), (3, "os")])
+            if n == 10:
+                first = len(drawn)
+        self.assertEqual(len(drawn), first)
+
+    def test_line_numbers_after_multiline_comment_and_raw_string(self):
+        # Catches: a line count that misses newlines inside a comment or raw string.
+        text = ('/* a\nb */\npackage a\nimport (\n\t_ `x\ny`\n\t"fmt"\n)\n'
+                'import "os"\n')
+        self.assertEqual(R.imports(text), [(5, "x\ny"), (7, "fmt"), (9, "os")])
 
     def test_module_path(self):
         self.assertEqual(R.module("module example.com/shop\n\ngo 1.22\n"), "example.com/shop")
