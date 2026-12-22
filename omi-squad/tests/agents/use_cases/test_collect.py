@@ -228,5 +228,25 @@ class CollectForwardsIssues(unittest.TestCase):
         self.assertEqual(files.read("OMI-2", "framework-issues.md"), ISSUE)
 
 
+    def test_a_raising_feedback_or_file_port_keeps_the_outcome(self):
+        # Catches: an unexpected error while forwarding replacing the run's outcome with a traceback.
+        class Broken(FakeFiles):
+            def exists(self, key, name):
+                if name.startswith("framework-issues-sent-"):
+                    raise RuntimeError("disk gone")
+                return super().exists(key, name)
+
+        report = "Status: DONE\nRulings: none\n"
+        plain, _ = self._collect(self._files("engineer", report, False), FakeFeedback())
+        outcome, err = self._collect(self._files("engineer", report, True), FakeFeedback([RuntimeError("boom")]))
+        self.assertEqual(outcome, plain)
+        self.assertIn("framework issue not sent (boom)", err)
+        broken = Broken()
+        broken.runs = self._files("engineer", report, True).runs
+        outcome, err = self._collect(broken, FakeFeedback())
+        self.assertEqual(outcome, plain)
+        self.assertIn("framework issues not forwarded (disk gone)", err)
+
+
 if __name__ == "__main__":
     unittest.main()

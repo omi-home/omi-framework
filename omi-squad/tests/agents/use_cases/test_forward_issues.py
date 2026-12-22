@@ -69,6 +69,26 @@ class ForwardIssues(unittest.TestCase):
                 self.assertEqual(lines, [f"OMI-2 framework issue not sent ({exc}): runs/OMI-2/framework-issues.md"])
                 self.assertEqual(files.runs["OMI-2"], {FILE: ONE})
 
+    def test_an_odd_answer_costs_only_its_block(self):
+        # Catches: a framework board of another version (no answer, missing keys, bad JSON) losing the
+        # blocks already sent or stopping the ones after it.
+        three = ONE + TWO + "# omi-board: third\n\n## What happened\n\nX.\n"
+        lines, files = self.forward(three, FakeFeedback([{"key": "OMI-1", "new": True, "occurrences": 1}, None,
+                                                         {"key": "OMI-3", "new": False, "occurrences": 2}]))
+        self.assertEqual(lines, ["OMI-2 reported to omi-framework: OMI-1 (new)",
+                                 "OMI-2 framework issue not sent (unexpected answer from the framework board): "
+                                 "runs/OMI-2/framework-issues.md",
+                                 "OMI-2 reported to omi-framework: (+1 to OMI-3)"])
+        self.assertEqual(files.read("OMI-2", FILE), TWO)
+        self.assertEqual(files.read("OMI-2", "framework-issues-sent-1.md"),
+                         ONE + "# omi-board: third\n\n## What happened\n\nX.\n")
+        for answer, message in (({}, "unexpected answer from the framework board"),
+                                (ValueError("Expecting value: line 1 column 1"), "Expecting value: line 1 column 1")):
+            with self.subTest(answer=answer):
+                lines, files = self.forward(ONE, FakeFeedback([answer]))
+                self.assertEqual(lines, [f"OMI-2 framework issue not sent ({message}): runs/OMI-2/framework-issues.md"])
+                self.assertEqual(files.runs["OMI-2"], {FILE: ONE})
+
     def test_text_without_a_title_is_not_sent(self):
         feedback = FakeFeedback()
         lines, files = self.forward("loose words\n" + ONE, feedback)

@@ -80,10 +80,9 @@ def collect(p: Ports, key: str) -> Outcome:
 
 def _forward_issues(p: Ports, key: str) -> None:
     """Never raises: a framework issue never changes the run's outcome."""
-    from ...shared.domain.errors import ConfigError, InfraError, SquadError
     try:
         lines = forward_issues(p, key)
-    except (SquadError, ConfigError, InfraError, OSError) as exc:
+    except Exception as exc:   # any failure here costs only the forwarding, never the run
         lines = [f"{key} framework issues not forwarded ({exc}): runs/{key}/framework-issues.md"]
     for line in lines:
         print(f"omi-squad: {line}", file=sys.stderr)
