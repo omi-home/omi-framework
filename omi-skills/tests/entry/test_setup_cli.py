@@ -145,6 +145,16 @@ class SetupCli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("has no scaffold", err)
 
+    def test_lint_prints_the_block_for_an_own_go_config(self):
+        config = {"apps": [{"path": "api", "stack": "go"}], "architecture": True}
+        root = make_project(self.tmp, config, {"api/.golangci.yml": "version: \"2\"\n"})
+        code, out = run(["lint", "--root", str(root), "--app", "api"])
+        self.assertEqual(code, 0)
+        self.assertIn("kept api/.golangci.yml", out)
+        self.assertIn("add to api/.golangci.yml (merge into its linters section, as YAML):", out)
+        self.assertIn("depguard", out)
+        self.assertEqual((root / "api/.golangci.yml").read_text(encoding="utf-8"), "version: \"2\"\n")
+
     def test_lint_writes_config_and_verify_on_a_real_project(self):
         # Catches: lint not wired to the CLI; the command added twice; an unsupported stack accepted.
         config = {"apps": [{"path": "web", "stack": "react", "verify": ["npm test"]},

@@ -24,3 +24,14 @@ LEGACY_ESLINT = tuple(f".eslintrc{ext}" for ext in ("", ".js", ".cjs", ".yaml", 
 
 OMI_ESLINT = "eslint.omi.mjs"
 IMPORT_LINE = f'import omi from "./{OMI_ESLINT}";'
+
+GO_GLOBS = ("**/internal/*/domain/**", "**/internal/*/usecase/**")
+
+
+def go_rules_to_add(own_text: str, template: str) -> list[str]:
+    """Lines to merge into an own golangci config that lacks a library glob: the template from `linters:` on."""
+    if all(g in own_text for g in GO_GLOBS):
+        return []
+    rules = template.splitlines()
+    start = next((i for i, line in enumerate(rules) if line.startswith("linters:")), None)
+    return [] if start is None else rules[start:]

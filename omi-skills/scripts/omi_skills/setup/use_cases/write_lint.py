@@ -1,7 +1,7 @@
 """write_lint: the linter config of an app from the templates, and its lint command in `verify`."""
 import json
 
-from ..domain.lint_rules import CONFIG_NAMES, IMPORT_LINE, LEGACY_ESLINT, INSTALL_HINTS, LINT_COMMANDS, OMI_ESLINT
+from ..domain.lint_rules import CONFIG_NAMES, IMPORT_LINE, LEGACY_ESLINT, INSTALL_HINTS, LINT_COMMANDS, OMI_ESLINT, go_rules_to_add
 from ..ports import AppFiles, SettingsFile, Templates
 
 
@@ -43,7 +43,8 @@ def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
     own = next((n for n in CONFIG_NAMES[stack] if files.present(folder / n)), None)
     legacy = None if stack == "go" or own else _legacy_eslint(folder, files)
     lines = []
-    for name, text in templates.lint(stack).items():
+    shipped = templates.lint(stack)
+    for name, text in shipped.items():
         if name == OMI_ESLINT or not (own or legacy):
             if not files.present(folder / name):
                 files.write(folder / name, text)
@@ -55,7 +56,12 @@ def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
     elif own:
         shown = (folder / own).relative_to(root).as_posix()
         lines.append(f"kept {shown}")
-        if stack != "go" and OMI_ESLINT not in files.read(folder / own):
+        if stack == "go":
+            add = go_rules_to_add(files.read(folder / own), shipped.get(".golangci.yml", ""))
+            if add:
+                lines.append(f"add to {shown} (merge into its linters section, as YAML):")
+                lines.extend(add)
+        elif OMI_ESLINT not in files.read(folder / own):
             lines.append(f'add to {shown}: {IMPORT_LINE}')
             lines.append("and spread the array into the exported config, last: ...omi")
     verify = app.setdefault("verify", [])

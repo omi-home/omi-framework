@@ -8,7 +8,8 @@ from omi_skills.setup.use_cases.write_lint import write_lint
 
 ROOT = PurePosixPath("/p")
 FILES = {
-    "go": {".golangci.yml": "version: \"2\"\n"},
+    "go": {".golangci.yml": "version: \"2\"\n# c\nlinters:\n  enable:\n    - depguard\n"
+           "  # database/sql\n  files: [\"**/internal/*/domain/**\", \"**/internal/*/usecase/**\"]\n"},
     "react": {"eslint.omi.mjs": "export default [];\n", "eslint.config.mjs": "import omi from './eslint.omi.mjs';\n"},
 }
 
@@ -66,6 +67,25 @@ class WriteLint(unittest.TestCase):
         disk = {"/p/api/.golangci.yaml": "mine\n"}
         write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), FakeSettings([{"path": "api", "stack": "go"}]))
         self.assertEqual(disk, {"/p/api/.golangci.yaml": "mine\n"})
+
+    def test_own_go_config_without_globs_says_what_to_add(self):
+        # Catches: library rules silently missing; the config changed.
+        for name in (".golangci.yml", ".golangci.toml"):
+            with self.subTest(name=name):
+                disk = {f"/p/api/{name}": "mine\n"}
+                lines = write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk),
+                                   FakeSettings([{"path": "api", "stack": "go"}]))
+                self.assertEqual(disk, {f"/p/api/{name}": "mine\n"})
+                text = "\n".join(lines)
+                tail = FILES["go"][".golangci.yml"].split("linters:", 1)[1]
+                self.assertIn(f"add to api/{name} (merge into its linters section, as YAML):\nlinters:" + tail.rstrip("\n"), text)
+                for want in ("depguard", "**/internal/*/domain/**", "**/internal/*/usecase/**", "database/sql"):
+                    self.assertIn(want, text)
+
+    def test_own_go_config_with_both_globs_gets_no_add_lines(self):
+        disk = {"/p/api/.golangci.yml": 'x: ["**/internal/*/domain/**", "**/internal/*/usecase/**"]\n'}
+        lines = write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), FakeSettings([{"path": "api", "stack": "go"}]))
+        self.assertFalse(any(line.startswith("add to") for line in lines))
 
     def test_own_eslint_config_is_untouched_and_lines_say_what_to_add(self):
         # Catches: eslint.config.* replaced; the user left without the import line.

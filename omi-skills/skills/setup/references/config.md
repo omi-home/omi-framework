@@ -109,7 +109,8 @@ Linter configs (`go`, `react`, `nextjs`): `<omi-setup> lint --app <path>` needs 
 (Go) or `eslint.omi.mjs` and `eslint.config.mjs` (React, Next.js) from `templates/lint/`, each
 only when the app has none, and adds `golangci-lint run ./...` or `npx --no-install eslint .`
 to the app's `verify` once. An existing config is never changed: the command prints the import
-line and the `...omi` entry to add. An eslint 8 style config (`.eslintrc*`, `eslintConfig` in
+line and the `...omi` entry to add; for Go it prints the template's `linters:` block to merge in
+(none when the config already holds both `domain` and `usecase` globs). An eslint 8 style config (`.eslintrc*`, `eslintConfig` in
 `package.json`) counts as the app's own: only `eslint.omi.mjs` is written, with a note that eslint 9+
 needs an `eslint.config.*`. It installs nothing; it prints the one install command.
 

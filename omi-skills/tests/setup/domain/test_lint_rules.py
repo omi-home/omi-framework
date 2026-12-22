@@ -2,7 +2,7 @@
 import unittest
 
 from helpers import SCRIPTS  # noqa: F401
-from omi_skills.setup.domain.lint_rules import CONFIG_NAMES, INSTALL_HINTS, LINT_COMMANDS
+from omi_skills.setup.domain.lint_rules import CONFIG_NAMES, INSTALL_HINTS, LINT_COMMANDS, go_rules_to_add
 
 
 class LintRules(unittest.TestCase):
@@ -24,6 +24,12 @@ class LintRules(unittest.TestCase):
         want = {f"eslint.config.{e}" for e in ("js", "mjs", "cjs", "ts", "mts", "cts")}
         self.assertLessEqual(want, set(CONFIG_NAMES["react"]))
         self.assertEqual(CONFIG_NAMES["react"], CONFIG_NAMES["nextjs"])
+
+    def test_go_rules_to_add_starts_at_linters_and_skips_a_complete_config(self):
+        tpl = "version: \"2\"\n# c\nlinters:\n  a: 1\n"
+        self.assertEqual(go_rules_to_add("x", tpl), ["linters:", "  a: 1"])
+        self.assertEqual(go_rules_to_add("**/internal/*/domain/** **/internal/*/usecase/**", tpl), [])
+        self.assertEqual(go_rules_to_add("**/internal/*/domain/**", tpl), ["linters:", "  a: 1"])
 
 
 if __name__ == "__main__":

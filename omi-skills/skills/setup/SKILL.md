@@ -80,7 +80,8 @@ uses but keeps no database project for), offer the skeleton; ask before running 
 - For each `go`, `react` or `nextjs` app, offer `<omi-setup> lint --app <path>`: it needs `"architecture": true` (else it
   refuses, exit 1), writes the
   linter config the app lacks and adds the lint command to its `verify`. An existing config
-  stays as it is; show the user the lines it prints to add. It installs nothing: tell the
+  stays as it is; show the user the lines it prints to add (for Go, the `linters:` block to merge into
+  its own golangci config, unless that already holds both `domain` and `usecase` globs). It installs nothing: tell the
   user the install command it prints.
 
 ## 5. Baseline
