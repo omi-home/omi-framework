@@ -14,4 +14,3 @@ def default_position(group, pinned) -> int:
         if group[i]["price"] is None or group[i]["price"] > price:
             return i + 1
     return len(group) + 1
-
