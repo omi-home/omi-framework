@@ -126,7 +126,8 @@ def check_tree(cfg, files: FileSource, py_reader: ImportReader,
                 if problem is not None and (call.line, call.name) not in seen_io:
                     seen_io.add((call.line, call.name))
                     out.append(Violation("layers", prel, call.line, problem,
-                                         "move the file access behind a port"))
+                                         "move the file access behind a port; if the object is a port, "
+                                         "annotate the parameter with its type from ports.py"))
         # ports: a Protocol method of a feature's ports.py no use case of that feature names.
         for rel, prel in zip(rels, proj_rels):
             p = place_of(rel, app.stack, pkg_names)
