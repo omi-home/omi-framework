@@ -256,10 +256,6 @@ class CheckPlan(unittest.TestCase):
         self.assertIn("flat", found[0][2])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def stack_findings(plan_text, apps, files=None, repo=None):
     tmp = tempfile.mkdtemp()
     files = files or {}
@@ -296,3 +292,34 @@ class CheckPlanStacks(unittest.TestCase):
         found = stack_findings(plan("- Create: `api/internal/orders/service.go`"), apps,
                                 {"omi/api/go.mod": "module x\n"}, repo="omi")
         self.assertEqual([f[1] for f in found], ["api/internal/orders/service.go"])
+
+    def test_nested_app_test_names_repo_relative_source(self):
+        apps = [{"path": "omi/api", "stack": "go"}]
+        found = stack_findings(plan("- Create: `api/internal/orders/usecase/create_order_test.go`"), apps,
+                               {"omi/api/go.mod": "module x\n"}, repo="omi")
+        self.assertEqual(len(found), 1)
+        self.assertIn("api/internal/orders/usecase/create_order.go", found[0][2])
+        self.assertIn("create api/internal/orders/usecase/create_order.go", found[0][3])
+
+    def _both_refused(self, apps, files, flat, test, repo=None):
+        found = stack_findings(plan(f"- Create: `{flat}`", f"- Create: `{test}`"), apps, files, repo=repo)
+        self.assertEqual([(f[1], f[2].rsplit(": ", 1)[1]) for f in found],
+                         [(flat, "flat"), (test, "mirror")])
+
+    def test_repo_is_the_react_app(self):
+        self._both_refused([{"path": "web", "stack": "react"}], {"web/package.json": "{}"},
+                           "src/features/orders/OrderList.tsx", "src/features/orders/model/order.test.ts",
+                           repo="web")
+
+    def test_repo_is_the_go_app(self):
+        self._both_refused([{"path": "api", "stack": "go"}], {"api/go.mod": "module x\n"},
+                           "internal/orders/service.go", "internal/orders/usecase/create_order_test.go",
+                           repo="api")
+
+    def test_root_react_app_without_repo(self):
+        self._both_refused([{"path": ".", "stack": "react"}], {},
+                           "src/features/orders/OrderList.tsx", "src/features/orders/model/order.test.ts")
+
+
+if __name__ == "__main__":
+    unittest.main()

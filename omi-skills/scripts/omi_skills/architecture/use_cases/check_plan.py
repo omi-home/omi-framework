@@ -225,13 +225,15 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             continue   # another repo's task: that repo's invocation checks it
         app = _app_for(cfg, proj, repo)
         stack_app = _plan_app(cfg, proj)
-        if stack_app is not None and (app is None or len(stack_app.path) > len(app.path)):
+        if stack_app is not None and (app is None or app not in cfg.apps
+                                      or len(stack_app.path) > len(app.path)):
             rel = _app_rel(stack_app, proj)
-            created_rel = {_app_rel(stack_app, c) for c in created_proj
-                           if stack_app.path == "." or c.startswith(stack_app.path + "/")}
+            repo_dir = repo.rstrip("/") if repo else ""
+            app_in_repo = stack_app.path.removeprefix(repo_dir).strip("/") if repo_dir else stack_app.path
             found = path_finding(stack_app.stack, rel,
-                                 lambda r: r in created_rel
-                                 or files.exists(cfg.root / stack_app.project_path(r)))
+                                 lambda r: stack_app.project_path(r) in created_proj
+                                 or files.exists(cfg.root / stack_app.project_path(r)),
+                                 "" if app_in_repo in ("", ".") else app_in_repo + "/")
             if found is not None:
                 out.append((task, path, *found))
             continue
