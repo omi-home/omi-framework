@@ -24,6 +24,18 @@ class UnreadVerdict(unittest.TestCase):
         for verdict in ("Verdict: fix", "**Verdict: Fix**", "**Verdict:** FIX", "- Verdict: fix."):
             self.assertTrue(unread_verdict(verdict + "\n\na.go line 3 - risk - x\n"), verdict)
 
+    def test_unreadable_line_beside_a_nit_stops(self):
+        # Catches: `b.go:L27 & L33: risk: y` beside a counted nit (or a fix verdict) merging unseen.
+        self.assertTrue(unread_verdict("Verdict: fix 1 and 2\n\na.go:L1: nit: x\nb.go:L27 & L33: risk: y\n"))
+        self.assertTrue(unread_verdict("a.go:L1: nit: x\nb.go:L27 & L33: risk: y\n"))
+
+    def test_unreadable_line_in_previous_findings_is_ignored(self):
+        self.assertFalse(unread_verdict("a.go:L1: nit: x\n\n## Previous findings\n\nb.go:L27 & L33: risk: y\n"))
+
+    def test_prose_is_not_a_finding(self):
+        self.assertFalse(unread_verdict("a.go:L1: nit: x\nThe risk of L12 is low: see the bug tracker.\n"))
+        self.assertFalse(unread_verdict("Verdict: fix\n\na.go:L1: nit: x\n"))   # nit-only still merges
+
     def test_other_reviews_are_read(self):
         self.assertFalse(unread_verdict("No findings.\nVerdict: Ship.\n"))
         self.assertFalse(unread_verdict("Verdict: fix\n\na.go:L1: nit: x\n"))   # counted nits still merge

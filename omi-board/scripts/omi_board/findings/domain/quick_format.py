@@ -17,7 +17,7 @@ def parse_quick(text: str, default_file: str | None) -> list[dict]:
         if not file:
             raise BoardError(f"no file in '{line.strip()}': pass --file")
         more = [place.strip() for place in m.group("more").split(",") if place.strip()]
-        text = m.group("text").strip() + (f" (also {', '.join(more)})" if more else "")
+        body = m.group("text").strip() + (f" (also {', '.join(more)})" if more else "")
         found.append({"file": file, "line_start": int(m.group("a")), "line_end": int(m.group("b")) if m.group("b") else None,
-                      "severity": m.group("sev"), "text": text})
+                      "severity": m.group("sev"), "text": body})
     return found
