@@ -1,3 +1,16 @@
+## 0.14.0 (2026-12-22)
+
+### Features
+
+- agents report framework issues; collect forwards them to the framework board
+- framework-feedback skill, always-on line and setup command
+
+### Fixes
+
+- field feedback keeps run paths and redacts an unlabelled project's name
+- an odd framework board answer costs only its block
+- main deletes a refused framework issue once it filed it
+
 ## 0.13.0 (2026-12-21)
 
 ### Features

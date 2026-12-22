@@ -1,3 +1,14 @@
+## 0.13.0 (2026-12-22)
+
+### Features
+
+- framework-feedback skill, always-on line and setup command
+
+### Fixes
+
+- field feedback keeps run paths and redacts an unlabelled project's name
+- framework-feedback passes --redact only for a non-empty list and names this project for --project
+
 ## 0.12.0 (2026-12-21)
 
 ### Features
