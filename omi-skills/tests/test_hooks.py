@@ -57,6 +57,7 @@ class Hooks(unittest.TestCase):
         self.assertNotRegex(out, r"\{(stack|verify|check)\}")
         # Catches: the SOLID/Clean line dropped from every session's always-on core.
         self.assertIn("SOLID and Clean Architecture", out)
+        self.assertIn("framework-feedback", out)
         self.assertLessEqual(len(out), 3200)
 
     def test_session_start_without_verify(self):

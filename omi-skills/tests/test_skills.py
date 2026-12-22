@@ -11,7 +11,7 @@ SKILLS = PLUGIN / "skills"
 EXPECTED_SKILLS = [
     "brainstorm", "plan", "execute", "debug", "lean", "review",
     "review-feedback", "audit", "ui-design", "e2e", "commit", "brief", "setup", "database",
-    "backend", "quality-control",
+    "backend", "quality-control", "framework-feedback",
 ]
 SOURCE_NAMES = re.compile(
     r"(?i)superpowers|ponytail|caveman|\bcave\b|lean-build|ui-ux-pro-max"

@@ -53,6 +53,12 @@ proposal unchanged, run `<omi-setup> detect --write`; it adds the section to
 `.omi/omi-setting.json`, keeps other sections, and never overwrites `skills`. Otherwise
 write the edited section yourself.
 
+Then ask once whether to report omi-framework gaps found while working here. If yes, ask for the
+framework workspace (the folder with `.omi/board/board.db`), whether reports may carry this
+project's name, and any words to redact, then run
+`<omi-setup> field-feedback --workspace <path> [--no-project-label] [--redact <word> ...]`.
+If no, write nothing.
+
 ## 4. Skeleton
 
 For each app whose layout folders are missing (a new project, or a database the project

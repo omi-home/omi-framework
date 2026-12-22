@@ -66,7 +66,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(setting["squad"], {"maxParallel": 3})
 
     def test_main_keeps_its_skills(self):
-        kept = {"brainstorm", "plan", "review-feedback", "ui-design", "setup", "brief"}
+        kept = {"brainstorm", "plan", "review-feedback", "ui-design", "setup", "brief", "framework-feedback"}
         denied = {s.split(":")[1] for s in MAIN_DENY}
         self.assertIn("quality-control", denied)
         self.assertEqual(kept & denied, set())

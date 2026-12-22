@@ -24,6 +24,7 @@ Inside Claude Code the skills are namespaced: `/omi-skills:plan`, `/omi-skills:r
 | `e2e` | Drive a browser with playwright-cli (`npm i -g @playwright/cli@0.1.25`) | UI look (`ui-design`), unit tests (`execute`) |
 | `commit` | Conventional Commits message, follows your attribution rules | reviewing the change (`review`) |
 | `brief` | Terse replies for the rest of the session; manual only (`/omi-skills:brief`) | — |
+| `framework-feedback` | File a gap in omi-framework itself (wrong skill guidance, framework-caused stop, omi-check false positive) as a sanitized report | the project's own bugs |
 | `setup` | Opt a project in: write `.omi/omi-setting.json`, baseline, skill isolation (`isolation`) | feature code (`lean` / `execute`) |
 
 ## Install (project scope)
