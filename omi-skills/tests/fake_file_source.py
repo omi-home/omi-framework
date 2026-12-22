@@ -12,8 +12,8 @@ class FakeFileSource:
         self.file_calls = 0
 
     def files(self, cfg, app, exts):
-        self.file_calls += 1
         """App-relative paths under the app with matching extensions; cfg.ignore is not applied."""
+        self.file_calls += 1
         prefix = "" if app.path == "." else app.path + "/"
         out = []
         for rel in sorted(self._texts):
