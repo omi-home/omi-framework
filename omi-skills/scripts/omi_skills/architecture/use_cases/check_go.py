@@ -53,11 +53,11 @@ def check_go(cfg, files: FileSource, reader: GoReader) -> list[Violation]:
             if fix is not None:
                 out.append(Violation("flat", prel, None, "Go file outside a layer folder", fix))
             src = go_place(rel)
-            if module is None or src is None:
+            if src is None:
                 continue
             seen: set[tuple[int, str]] = set()
             for line, package in reader.imports(text):
-                folder = _app_path(module, package)
+                folder = _app_path(module, package) if module is not None else None
                 dst = go_place(folder) if folder is not None else None
                 if folder is not None and dst is None:
                     continue  # this module, outside cmd/ and internal/

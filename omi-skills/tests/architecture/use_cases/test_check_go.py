@@ -119,7 +119,9 @@ class CheckGo(unittest.TestCase):
         files["internal/orders/domain/order.go"] = 'package domain\nimport "net/http"\n'
         files["internal/orders/service.go"] = "package orders\n"
         vs = self.both(files)
-        self.assertEqual([v.rule for v in vs], ["flat"])
+        self.assertEqual(sorted(v.rule for v in vs), ["flat", "layers"])
+        (layer,) = [v for v in vs if v.rule == "layers"]
+        self.assertEqual((layer.path, layer.line), ("internal/orders/domain/order.go", 2))
 
 
 if __name__ == "__main__":
