@@ -25,7 +25,7 @@ class FakeFiles:
     def __init__(self, disk):
         self.disk = disk
 
-    def exists(self, path):
+    def present(self, path):
         return str(path) in self.disk
 
     def read(self, path):

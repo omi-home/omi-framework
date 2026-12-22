@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 class AppFiles:
-    def exists(self, path) -> bool:
+    def present(self, path) -> bool:
         return Path(path).exists()
 
     def read(self, path) -> str:

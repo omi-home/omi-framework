@@ -12,9 +12,9 @@ def _has_command(verify: list, command: str) -> bool:
 def _legacy_eslint(folder, files) -> str | None:
     """Name of the app's eslint 8 style config (a file or `eslintConfig` in package.json), or None."""
     for name in LEGACY_ESLINT:
-        if files.exists(folder / name):
+        if files.present(folder / name):
             return name
-    if files.exists(folder / "package.json"):
+    if files.present(folder / "package.json"):
         try:
             if "eslintConfig" in json.loads(files.read(folder / "package.json")):
                 return "package.json (eslintConfig)"
@@ -40,12 +40,12 @@ def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
         raise ValueError(f"stack {stack} has no linter config (go, react and nextjs have)")
 
     folder = root / path
-    own = next((n for n in CONFIG_NAMES[stack] if files.exists(folder / n)), None)
+    own = next((n for n in CONFIG_NAMES[stack] if files.present(folder / n)), None)
     legacy = None if stack == "go" or own else _legacy_eslint(folder, files)
     lines = []
     for name, text in templates.lint(stack).items():
         if name == OMI_ESLINT or not (own or legacy):
-            if not files.exists(folder / name):
+            if not files.present(folder / name):
                 files.write(folder / name, text)
                 lines.append(f"created {(folder / name).relative_to(root).as_posix()}")
     if legacy:
