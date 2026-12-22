@@ -108,7 +108,8 @@ def _has_features(here: Path, stack: str) -> bool:
     for pattern in FEATURE_FOLDERS.get(stack, ()):
         for folder in here.glob(pattern):
             if folder.is_dir() and folder.name not in skip and any(
-                    f.is_file() and f.name not in PLACEHOLDER_FILES for f in folder.rglob("*")):
+                    f.is_file() and f.name not in PLACEHOLDER_FILES
+                    and not SKIP_DIRS.intersection(f.relative_to(folder).parts) for f in folder.rglob("*")):
                 return True
     return False
 

@@ -29,6 +29,24 @@ class ProjectTreeAdapter(unittest.TestCase):
         (self.root / "internal/orders/service.go").write_text("", encoding="utf-8")
         self.assertTrue(self.tree.has_features(self.root, "go"))
 
+    def test_has_features_per_stack_pattern(self):
+        # Catches: a stack's feature glob that matches nothing, or a __pycache__ file counted as a feature.
+        cases = [("python", "src/app/features/orders/service.py"), ("react", "src/features/orders/index.ts"),
+                 ("nextjs", "features/orders/index.ts"), ("nextjs", "src/features/orders/index.ts"),
+                 ("dotnet", "Features/Orders/OrderService.cs"), ("dotnet", "src/Shop/Features/Orders/O.cs")]
+        for stack, rel in cases:
+            with tempfile.TemporaryDirectory() as t:
+                root = Path(t)
+                self.assertFalse(self.tree.has_features(root, stack))
+                (root / rel).parent.mkdir(parents=True)
+                (root / rel).write_text("", encoding="utf-8")
+                self.assertTrue(self.tree.has_features(root, stack), rel)
+        with tempfile.TemporaryDirectory() as t:
+            for rel in ("src/app/features/orders/__init__.py", "src/app/features/orders/__pycache__/x.pyc"):
+                (Path(t) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(t) / rel).write_text("", encoding="utf-8")
+            self.assertFalse(self.tree.has_features(Path(t), "python"))
+
     def test_walk_dirs_prunes_ignored_and_hidden_folders(self):
         # Catches: node_modules or .git folders proposed as apps by detect.
         for rel in ("app/node_modules/x.go", "app/.git/config", "app/src/a.go"):

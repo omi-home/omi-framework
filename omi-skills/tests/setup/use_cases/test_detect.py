@@ -62,6 +62,14 @@ class Detect(unittest.TestCase):
         self.assertNotIn("architecture", result["config"])
         self.assertEqual(result["notes"], [])
 
+    def test_architecture_off_for_csproj_only_app_with_features(self):
+        # Catches: a lone dotnet project with Features/ treated as new.
+        root = make_project(self.tmp, None, {"Shop/Shop.csproj": "<Project />",
+                                             "Shop/Features/Orders/OrderService.cs": ""})
+        result = detect(root, self.tree)
+        self.assertNotIn("architecture", result["config"])
+        self.assertTrue(any("architecture rules are off" in n for n in result["notes"]))
+
     def test_detect_sqlproj_is_not_an_app(self):
         # Catches: a SQL Server project proposed while only PostgreSQL projects are supported.
         root = make_project(self.tmp, None, {"database/ShopDb/ShopDb.sqlproj": "<Project />",

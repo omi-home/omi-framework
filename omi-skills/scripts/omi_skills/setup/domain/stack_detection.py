@@ -12,7 +12,7 @@ TEST_COMMANDS = {"go": "go test ./...", "python": "python3 -m pytest -n 10 --dis
 MAX_DEPTH = 4
 # Folders (globs relative to the app) that hold one feature each; the architecture rules start from them.
 FEATURE_FOLDERS = {"go": ("internal/*",), "python": ("src/*/features/*",), "react": ("src/features/*",),
-                   "nextjs": ("features/*", "src/features/*"), "dotnet": ("src/*/Features/*",)}
+                   "nextjs": ("features/*", "src/features/*"), "dotnet": ("src/*/Features/*", "Features/*")}
 FEATURE_EXCLUDED = {"go": {"platform"}}
 PLACEHOLDER_FILES = (".gitkeep", "__init__.py")
 
