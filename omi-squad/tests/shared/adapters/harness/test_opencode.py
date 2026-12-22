@@ -125,6 +125,16 @@ class OpenCode(unittest.TestCase):
                           "Read /runs/K/fix-1.md and act on it. "
                           "Update the report file named in the task packet before you finish."])
 
+    def test_resume_prompt_names_the_report_by_role(self):
+        # Catches: a reviewer told to update a report "named in the task packet" (its message file is the review request).
+        engineer = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "high")[-1]
+        self.assertIn("named in the task packet", engineer)
+        for role in ("reviewer", "quality-control-engineer"):
+            with self.subTest(role=role):
+                prompt = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", role, "high")[-1]
+                self.assertIn("Update the report file it names", prompt)
+                self.assertNotIn("task packet", prompt)
+
     def test_env_and_files(self):
         # Catches: the effort reaching OpenCode only via `--variant` (which sends nothing) instead of the
         # model entry's `options.reasoningEffort`.
