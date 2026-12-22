@@ -72,8 +72,11 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     report = f"/runs/{key}/report.md"
     out = [f"# {key}: {item['title']}", "",
            f"Branch: {branch} (already checked out in {'/ws/' + item['repo'] if item['repo'] else '/ws'})", "",
-           "## Task", "", (item.get("body") or "").strip(), "",
-           "## Global Constraints", "", plan_sections(plan_text)["Global Constraints"] or "(none)", ""]
+           "## Task", "", (item.get("body") or "").strip(), ""]
+    if item.get("files"):
+        out += ["## Files", "", "The gate checks this list; it wins over a Files block in the task text above.", "",
+                *[f"- {f['action']}: {f['path']}" for f in item["files"]], ""]
+    out += ["## Global Constraints", "", plan_sections(plan_text)["Global Constraints"] or "(none)", ""]
     if findings:
         out += ["## Also fix", "", *map(_finding_line, findings), "",
                 'First check that the code a finding describes is still there. When it is gone, change nothing '

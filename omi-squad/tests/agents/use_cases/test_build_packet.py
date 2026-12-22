@@ -59,6 +59,31 @@ class Packet(unittest.TestCase):
         self.assertTrue((self.runs("OMI-2") / "context" / "plan" / "shop.md").exists())
         self.assertTrue((self.runs("OMI-2") / "context" / "spec" / "shop.md").exists())
 
+    def _packet(self, key="OMI-2"):
+        sq = settings_file.load(self.root)
+        return build_packet.build(wiring.agents_ports(sq, self.board), sq, key, f"task/{key}").read_text(encoding="utf-8")
+
+    def test_files_section_lists_the_board_files(self):
+        # Catches: the packet showing only the Files block of the item's text, not the board's list.
+        self.board.call("edit", "OMI-2", "--file", "create:web/a.go", "--file", "test:web/a_test.go")
+        text = self._packet()
+        self.assertLess(text.index("## Task\n"), text.index("## Files\n"))
+        self.assertLess(text.index("## Files\n"), text.index("## Global Constraints\n"))
+        self.assertIn("The gate checks this list; it wins over a Files block in the task text above.\n\n"
+                      "- create: web/a.go\n- test: web/a_test.go\n", text)
+
+    def test_files_section_follows_a_change_on_the_board(self):
+        self.board.call("edit", "OMI-2", "--file", "create:web/a.go")
+        self._packet()
+        self.board.call("edit", "OMI-2", "--file", "modify:web/b.go")
+        text = self._packet()
+        self.assertIn("- modify: web/b.go", text)
+        self.assertNotIn("web/a.go", text)
+
+    def test_no_files_no_files_section(self):
+        self.board.call("edit", "OMI-2", "--file", "none")
+        self.assertNotIn("## Files", self._packet())
+
     def test_no_findings_no_also_fix(self):
         text = build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2").read_text(encoding="utf-8")
         self.assertNotIn("## Also fix", text)
