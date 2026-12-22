@@ -26,3 +26,20 @@ class ImportReader(Protocol):
     def attribute_names(self, text: str) -> set[str]:
         """Attribute names used in one source text; empty for languages not read."""
         ...
+
+
+@runtime_checkable
+class GoReader(Protocol):
+    """What the Go check reads from source text and go.mod."""
+
+    def imports(self, text: str) -> list[tuple[int, str]]:
+        """(line, import path) of each import declaration."""
+        ...
+
+    def module(self, go_mod: str) -> str | None:
+        """The module path of a go.mod text, None when it has none."""
+        ...
+
+    def generated(self, text: str) -> bool:
+        """True when a `// Code generated ... DO NOT EDIT.` line comes before `package`."""
+        ...
