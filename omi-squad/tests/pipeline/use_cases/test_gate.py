@@ -264,6 +264,7 @@ class GateBrowser(unittest.TestCase):
         jobs = FakeJobs(job_results=[{"ok": True}, counts,
                                      {"ok": True, "exit": 0, "tail": ""},
                                      {"ok": True, "exit": 0, "tail": ""},
+                                     {"ok": True, "exit": 0, "tail": ""},
                                      {"ok": True, "exit": 0, "tail": ""}])
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
         containers = FakeContainers()
@@ -284,7 +285,18 @@ class GateBrowser(unittest.TestCase):
         self.assertEqual(containers.ensured[0][5], ("browser",))   # extra=
         cmds = [" ".join(call[2]) for call in jobs.job_calls if "verify" in call[2]]
         self.assertTrue(any("page_smoke.browser.mjs" in c and "OMI_GATE_BROWSER=1" in c for c in cmds), cmds)
-        self.assertIn("gate-browser.log", "\n".join(cmds))
+        self.assertIn("gate-browser-omi-board-tests-e2e-web-page_smoke.log", "\n".join(cmds))
+
+    def test_two_browser_files_write_two_logs(self):
+        # Catches: two browser files sharing one gate log, so the engineer text points at the wrong output (F-140).
+        ok, text, jobs, _, _ = self._gate(
+            ["omi-board/scripts/omi_board/web/main.js"],
+            browser_files=["omi-board/tests/e2e/web/page_smoke.browser.mjs",
+                           "omi-board/tests/e2e/web/board_smoke.browser.mjs"])
+        self.assertTrue(ok, text)
+        logs = [call[2][call[2].index("--log") + 1] for call in jobs.job_calls if "verify" in call[2]]
+        self.assertIn("/runs/OMI-2/gate-browser-omi-board-tests-e2e-web-page_smoke.log", logs)
+        self.assertIn("/runs/OMI-2/gate-browser-omi-board-tests-e2e-web-board_smoke.log", logs)
 
     def test_web_task_without_browser_files_still_gets_browser_image(self):
         # Catches: the image gated on the presence of a browser file, so a task adding web code
@@ -329,7 +341,7 @@ class GateBrowser(unittest.TestCase):
         self.assertEqual(containers.ensured[0][5], ("browser",))
         cmds = [" ".join(call[2]) for call in jobs.job_calls if "verify" in call[2]]
         self.assertTrue(any("page_smoke.browser.mjs" in c and "OMI_GATE_BROWSER=1" in c for c in cmds), cmds)
-        self.assertIn("gate-browser.log", "\n".join(cmds))
+        self.assertIn("gate-browser-omi-board-tests-e2e-web-page_smoke.log", "\n".join(cmds))
 
     def test_browser_file_outside_selected_app_is_not_run(self):
         # F-138: only browser files under the selected apps' repo-relative paths run; another app's
