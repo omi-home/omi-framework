@@ -21,10 +21,9 @@ everything deterministic; you read their stop lines and decide.
 
 ## Once per workspace
 
-`<omi-squad> setup`: writes `.claude/AGENTS.md` (main's role) if missing, denies the engineer and
-reviewer skills to this session, adds the `squad` section of `.omi/omi-setting.json` with
-defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment variable (from
-`claude setup-token`); a missing one stops with the command that fixes it.
+`<omi-squad> setup`: writes `.claude/AGENTS.md` (main's role) if missing, denies the engineer and reviewer skills to this
+session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Needs Docker Desktop and the
+`CLAUDE_CODE_OAUTH_TOKEN` environment variable (from `claude setup-token`); a missing one stops with the command that fixes it.
 
 ## Running a plan
 
@@ -61,6 +60,8 @@ defaults. Needs Docker Desktop and the `CLAUDE_CODE_OAUTH_TOKEN` environment var
 
 Gate failures and rebase conflicts reach you only for an item you hand-queued (`queue add`); in a run the engineer gets them. After a `queue add` while a run is live, check `status` for the item: that run drains it without printing its stop.
 
+Agents write framework issues to `runs/OMI-n/framework-issues.md`; after each run its blocks go to the framework board (`field_feedback.workspace`). Info lines, not stops: `OMI-n reported to omi-framework: ...` → relay it to the user in your next message; `OMI-n framework issue refused (too much project detail): <file>` → rewrite that block in framework terms and file it with `framework-feedback`; `framework issue not sent` / `framework issues kept` → tell the user where the file is.
+
 ## Sending work back
 
 Write the answer or the findings to fix in `.omi/squad/runs/OMI-n/fix-<k>.md`, then
@@ -71,8 +72,7 @@ write them in `quick` form to a file and `omi_board.py finding add --item OMI-n 
 
 ## End of plan
 
-When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one `quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`.
-Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`) and run like any task. Then tell the user.
+When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one `quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`. Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`) and run like any task. Then tell the user.
 
 ## Quality control
 

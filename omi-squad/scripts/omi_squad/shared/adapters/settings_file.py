@@ -14,6 +14,24 @@ def _err(message: str) -> ConfigError:
     return ConfigError(f".omi/omi-setting.json: {message}")
 
 
+def _field_feedback(section) -> dict | None:
+    """The `field_feedback` section with its defaults; None when it names no framework workspace."""
+    if section is None:
+        return None
+    if not isinstance(section, dict):
+        raise _err("field_feedback must be an object")
+    workspace = section.get("workspace")
+    if workspace is not None and not isinstance(workspace, str):
+        raise _err("field_feedback.workspace must be a string")
+    label = section.get("project_label", True)
+    if not isinstance(label, bool):
+        raise _err("field_feedback.project_label must be true or false")
+    redact = section.get("redact", [])
+    if not isinstance(redact, list) or not all(isinstance(word, str) for word in redact):
+        raise _err("field_feedback.redact must be a list of words")
+    return {"workspace": workspace, "project_label": label, "redact": list(redact)} if workspace else None
+
+
 def load(root: Path) -> Squad:
     """`skills.apps` from omi-setting.json; settings and profiles from omi-board (it validates them on write)."""
     from .board_client import BoardClient   # board_client imports locate_plugin from this module; lazy breaks the cycle
@@ -28,6 +46,7 @@ def load(root: Path) -> Squad:
     if "squad" in setting:
         raise ConfigError(".omi/omi-setting.json still has a squad section: "
                           "run omi_board.py squad-config import-setting")
+    field_feedback = _field_feedback(setting.get("field_feedback"))
     apps = setting.get("skills", {}).get("apps", []) if isinstance(setting.get("skills"), dict) else []
     config = BoardClient(root).call("squad-config", "show")
     settings = config["settings"]
@@ -35,7 +54,8 @@ def load(root: Path) -> Squad:
                 for p in config["profiles"]}
     return Squad(root=root, base_branch=settings["base_branch"], max_parallel=settings["max_parallel"],
                  max_attempts=settings["max_attempts"],
-                 gate_slots=settings.get("gate_slots", 2), profiles=profiles, apps=list(apps), label=label_of(str(root)))
+                 gate_slots=settings.get("gate_slots", 2), profiles=profiles, apps=list(apps), label=label_of(str(root)),
+                 field_feedback=field_feedback)
 
 
 def repo_of(root: Path, app_path: str) -> str:

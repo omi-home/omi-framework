@@ -98,6 +98,27 @@ class SettingsFile(unittest.TestCase):
             self.assertNotIn("\n", str(ctx.exception))
         self.assertEqual(settings_file.load(root).max_parallel, 2)
 
+    def test_field_feedback_section(self):
+        # Catches: the section not reaching the squad, or a workspace-less one binding a framework board.
+        section = {"workspace": "/fw", "project_label": False, "redact": ["minibox"]}
+        self.assertEqual(settings_file.load(make_root(self.tmp / "a", {**BASE, "field_feedback": section}))
+                         .field_feedback, section)
+        self.assertEqual(settings_file.load(make_root(self.tmp / "b", {**BASE, "field_feedback": {"workspace": "/fw"}}))
+                         .field_feedback, {"workspace": "/fw", "project_label": True, "redact": []})
+        self.assertIsNone(settings_file.load(make_root(self.tmp / "c", {**BASE, "field_feedback": {"redact": []}}))
+                          .field_feedback)
+        self.assertIsNone(settings_file.load(make_root(self.tmp / "d", BASE)).field_feedback)
+
+    def test_field_feedback_bad_types(self):
+        bad = {"not an object": ["x"], "workspace": {"workspace": 1},
+               "project_label": {"workspace": "/fw", "project_label": "no"},
+               "redact list": {"workspace": "/fw", "redact": "minibox"},
+               "redact words": {"workspace": "/fw", "redact": [1]}}
+        for name, section in bad.items():
+            with self.subTest(name), self.assertRaises(ConfigError) as ctx:
+                settings_file.load(make_root(self.tmp / name.replace(" ", "-"), {**BASE, "field_feedback": section}))
+            self.assertTrue(str(ctx.exception).startswith(".omi/omi-setting.json: field_feedback"), str(ctx.exception))
+
     def test_unreadable_setting(self):
         root = make_root(self.tmp, "{not json")
         with self.assertRaises(ConfigError) as ctx:

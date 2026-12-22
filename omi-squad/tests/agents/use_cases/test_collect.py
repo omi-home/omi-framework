@@ -1,10 +1,12 @@
 """Collect with fake ports: no run file is infra; a recorded run is read once (idempotent)."""
+import contextlib
+import io
 import json
 import unittest
 from pathlib import PurePosixPath
 
 import helpers  # noqa: F401
-from fake_ports import FakeBoard, FakeFiles, FakeState, fake_ports
+from fake_ports import FakeBoard, FakeFeedback, FakeFiles, FakeState, fake_ports
 from omi_squad.agents.use_cases.collect import collect
 from omi_squad.shared.domain.squad import Squad
 
@@ -172,6 +174,58 @@ class CollectFakes(unittest.TestCase):
         self.files.write("OMI-2", "report.md", "Status: DONE\nRulings: none\n")
         outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
         self.assertEqual(outcome.kind, "infra")
+
+
+ISSUE = "# omi-squad: gate ignores verify paths\n\n## What happened\n\nIt ran nothing.\n"
+
+
+class CollectForwardsIssues(unittest.TestCase):
+    """collect forwards framework-issues.md after every run, and the outcome never changes."""
+
+    def _files(self, role, report, issues):
+        files = FakeFiles()
+        meta = {"profile": role, "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                "account": "A", "slot": role, "role": role, "run_id": 1}
+        data = {"type": "result", "subtype": "success", "is_error": False, "session_id": "s-1",
+                "total_cost_usd": 0.01, "duration_ms": 5, "num_turns": 1,
+                "usage": {"input_tokens": 1, "output_tokens": 2}}
+        files.write("OMI-2", "run-1.json", json.dumps({"meta": meta, "stdout": json.dumps(data)}))
+        if report is not None:
+            files.write("OMI-2", "report.md", report)
+        if issues:
+            files.write("OMI-2", "framework-issues.md", ISSUE)
+        return files
+
+    def _collect(self, files, feedback):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            outcome = collect(fake_ports(board=FakeBoard(), state=FakeState(), files=files, feedback=feedback),
+                              "OMI-2")
+        return outcome, err.getvalue()
+
+    def test_outcome_same_with_and_without_the_file(self):
+        # Catches: forwarding changing a run's outcome, or skipped on a blocked or reviewer run.
+        cases = {"ok engineer": ("engineer", "Status: DONE\nRulings: none\n"),
+                 "blocked engineer": ("engineer", "Status: BLOCKED\nRulings: none\nQuestion: which?\n"),
+                 "reviewer": ("reviewer", None)}
+        for name, (role, report) in cases.items():
+            with self.subTest(name):
+                plain, _ = self._collect(self._files(role, report, False), FakeFeedback())
+                feedback = FakeFeedback()
+                files = self._files(role, report, True)
+                outcome, err = self._collect(files, feedback)
+                self.assertEqual(outcome, plain)
+                self.assertEqual(err, "omi-squad: OMI-2 reported to omi-framework: OMI-101 (new)\n")
+                self.assertEqual(files.read("OMI-2", "framework-issues-sent-1.md"), ISSUE)
+
+    def test_forwarded_on_infra_and_a_failing_board_never_raises(self):
+        from omi_squad.shared.domain.errors import InfraError
+        files = FakeFiles()
+        files.write("OMI-2", "framework-issues.md", ISSUE)
+        outcome, err = self._collect(files, FakeFeedback([InfraError("busy")]))
+        self.assertEqual(outcome.kind, "infra")
+        self.assertEqual(err, "omi-squad: OMI-2 framework issue not sent (busy): runs/OMI-2/framework-issues.md\n")
+        self.assertEqual(files.read("OMI-2", "framework-issues.md"), ISSUE)
 
 
 if __name__ == "__main__":

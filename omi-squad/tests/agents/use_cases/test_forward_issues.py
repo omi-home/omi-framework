@@ -1,0 +1,84 @@
+"""Forward framework-issues.md: each block to the framework board, sent ones set aside, the rest kept."""
+import unittest
+
+import helpers  # noqa: F401
+from fake_ports import FakeFeedback, FakeFiles, fake_ports
+from omi_squad.agents.use_cases.forward_issues import forward_issues
+from omi_squad.shared.domain.errors import ConfigError, InfraError, SquadError
+
+REFUSAL = "omi-board: field-feedback: too much project detail; rewrite in framework terms"
+FILE = "framework-issues.md"
+ONE = "# omi-squad: gate ignores verify paths\n\n## What happened\n\nIt ran nothing.\n"
+TWO = "# gap: omi-skills: no step for X\n\n## What happened\n\nNone.\n"
+
+
+class ForwardIssues(unittest.TestCase):
+    def forward(self, text, feedback=None, files=None):
+        files = files or FakeFiles()
+        if text is not None:
+            files.write("OMI-2", FILE, text)
+        lines = forward_issues(fake_ports(files=files, feedback=feedback), "OMI-2")
+        return lines, files
+
+    def test_no_file_or_empty_file_gives_no_line(self):
+        for text in (None, "", "\n\n"):
+            with self.subTest(text=text):
+                feedback = FakeFeedback()
+                self.assertEqual(self.forward(text, feedback)[0], [])
+                self.assertEqual(feedback.sent, [])
+
+    def test_without_a_workspace_the_file_is_kept(self):
+        lines, files = self.forward(ONE)
+        self.assertEqual(lines, ["OMI-2 framework issues kept: runs/OMI-2/framework-issues.md"])
+        self.assertEqual(files.runs["OMI-2"], {FILE: ONE})
+
+    def test_sent_new_and_plus_one(self):
+        feedback = FakeFeedback([{"key": "OMI-170", "new": True, "occurrences": 1},
+                                 {"key": "OMI-9", "new": False, "occurrences": 3}])
+        lines, files = self.forward(ONE + TWO, feedback)
+        self.assertEqual(lines, ["OMI-2 reported to omi-framework: OMI-170 (new)",
+                                 "OMI-2 reported to omi-framework: (+1 to OMI-9)"])
+        self.assertEqual(feedback.sent, [("bug", "omi-squad: gate ignores verify paths",
+                                          "\n## What happened\n\nIt ran nothing.\n"),
+                                         ("change", "omi-skills: no step for X", "\n## What happened\n\nNone.\n")])
+        self.assertFalse(files.exists("OMI-2", FILE))
+        self.assertEqual(files.read("OMI-2", "framework-issues-sent-1.md"), ONE + TWO)
+
+    def test_refused_block_stays_and_sent_one_moves(self):
+        feedback = FakeFeedback([{"key": "OMI-170", "new": True, "occurrences": 1}, SquadError(REFUSAL)])
+        lines, files = self.forward(ONE + TWO, feedback)
+        self.assertEqual(lines, ["OMI-2 reported to omi-framework: OMI-170 (new)",
+                                 "OMI-2 framework issue refused (too much project detail): "
+                                 "runs/OMI-2/framework-issues.md"])
+        self.assertEqual(files.read("OMI-2", FILE), TWO)
+        self.assertEqual(files.read("OMI-2", "framework-issues-sent-1.md"), ONE)
+
+    def test_a_second_file_goes_to_the_next_number(self):
+        files = FakeFiles()
+        files.write("OMI-2", "framework-issues-sent-1.md", "old\n")
+        lines, files = self.forward(TWO, FakeFeedback(), files)
+        self.assertEqual(files.read("OMI-2", "framework-issues-sent-1.md"), "old\n")
+        self.assertEqual(files.read("OMI-2", "framework-issues-sent-2.md"), TWO)
+
+    def test_other_errors_keep_the_block(self):
+        # Catches: a missing, broken or busy framework board losing the report.
+        for exc in (InfraError("omi-board: database busy"), ConfigError("omi-board not found"),
+                    SquadError("omi-board: missing section ## Expected")):
+            with self.subTest(exc=exc):
+                lines, files = self.forward(ONE, FakeFeedback([exc]))
+                self.assertEqual(lines, [f"OMI-2 framework issue not sent ({exc}): runs/OMI-2/framework-issues.md"])
+                self.assertEqual(files.runs["OMI-2"], {FILE: ONE})
+
+    def test_text_without_a_title_is_not_sent(self):
+        feedback = FakeFeedback()
+        lines, files = self.forward("loose words\n" + ONE, feedback)
+        self.assertEqual(lines, ["OMI-2 framework issue not sent (no `# <plugin>: <short problem>` title): "
+                                 "runs/OMI-2/framework-issues.md",
+                                 "OMI-2 reported to omi-framework: OMI-101 (new)"])
+        self.assertEqual(len(feedback.sent), 1)
+        self.assertEqual(files.read("OMI-2", FILE), "loose words\n")
+        self.assertEqual(files.read("OMI-2", "framework-issues-sent-1.md"), ONE)
+
+
+if __name__ == "__main__":
+    unittest.main()
