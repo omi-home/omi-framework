@@ -1,10 +1,26 @@
 """write_lint: the linter config of an app from the templates, and its lint command in `verify`."""
-from ..domain.lint_rules import CONFIG_NAMES, IMPORT_LINE, INSTALL_HINTS, LINT_COMMANDS, OMI_ESLINT
+import json
+
+from ..domain.lint_rules import CONFIG_NAMES, IMPORT_LINE, LEGACY_ESLINT, INSTALL_HINTS, LINT_COMMANDS, OMI_ESLINT
 from ..ports import AppFiles, SettingsFile, Templates
 
 
 def _has_command(verify: list, command: str) -> bool:
     return any(e == command or (isinstance(e, dict) and e.get("run") == command) for e in verify)
+
+
+def _legacy_eslint(folder, files) -> str | None:
+    """Name of the app's eslint 8 style config (a file or `eslintConfig` in package.json), or None."""
+    for name in LEGACY_ESLINT:
+        if files.exists(folder / name):
+            return name
+    if files.exists(folder / "package.json"):
+        try:
+            if "eslintConfig" in json.loads(files.read(folder / "package.json")):
+                return "package.json (eslintConfig)"
+        except (ValueError, TypeError):
+            pass
+    return None
 
 
 def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
@@ -25,13 +41,18 @@ def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
 
     folder = root / path
     own = next((n for n in CONFIG_NAMES[stack] if files.exists(folder / n)), None)
+    legacy = None if stack == "go" or own else _legacy_eslint(folder, files)
     lines = []
     for name, text in templates.lint(stack).items():
-        if name == OMI_ESLINT or own is None:
+        if name == OMI_ESLINT or not (own or legacy):
             if not files.exists(folder / name):
                 files.write(folder / name, text)
                 lines.append(f"created {(folder / name).relative_to(root).as_posix()}")
-    if own:
+    if legacy:
+        lines.append(f"kept {legacy} (an eslint 8 style config; eslint 9+ reads only eslint.config.*)")
+        lines.append(f"create eslint.config.* from your rules, then add: {IMPORT_LINE}")
+        lines.append("and spread the array into the exported config, last: ...omi")
+    elif own:
         shown = (folder / own).relative_to(root).as_posix()
         lines.append(f"kept {shown}")
         if stack != "go" and OMI_ESLINT not in files.read(folder / own):

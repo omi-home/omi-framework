@@ -94,6 +94,22 @@ class WriteLint(unittest.TestCase):
         write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
         self.assertEqual(settings.saves, 0)
 
+    def test_legacy_eslint_config_gets_only_the_omi_file(self):
+        # Catches: an eslint.config.mjs written beside an .eslintrc, which eslint 9 would then use alone.
+        for name, text in ((".eslintrc.json", "{}"), ("package.json", '{"eslintConfig": {}}')):
+            with self.subTest(name=name):
+                disk = {f"/p/web/{name}": text}
+                lines = write_lint(ROOT, "web", FakeTemplates(disk), FakeFiles(disk), FakeSettings([{"path": "web", "stack": "nextjs"}]))
+                self.assertEqual(set(disk), {f"/p/web/{name}", "/p/web/eslint.omi.mjs"})
+                self.assertEqual(disk[f"/p/web/{name}"], text)
+                self.assertIn("eslint.config.*", "\n".join(lines))
+                self.assertIn("...omi", "\n".join(lines))
+
+    def test_package_json_without_eslint_config_is_no_config(self):
+        disk = {"/p/web/package.json": "{}"}
+        write_lint(ROOT, "web", FakeTemplates(disk), FakeFiles(disk), FakeSettings([{"path": "web", "stack": "react"}]))
+        self.assertIn("/p/web/eslint.config.mjs", disk)
+
     def test_architecture_off_writes_nothing(self):
         # Catches: layer rules and a failing lint command forced on a project that has them off.
         disk, settings = {}, FakeSettings([{"path": "api", "stack": "go"}], architecture=False)

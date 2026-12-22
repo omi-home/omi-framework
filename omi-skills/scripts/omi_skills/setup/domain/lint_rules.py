@@ -19,5 +19,8 @@ INSTALL_HINTS = {
     "nextjs": "npm install --save-dev eslint @eslint/js typescript-eslint eslint-config-next",
 }
 
+# eslint 8 style configs: eslint 9+ ignores them once an eslint.config.* exists.
+LEGACY_ESLINT = tuple(f".eslintrc{ext}" for ext in ("", ".js", ".cjs", ".yaml", ".yml", ".json"))
+
 OMI_ESLINT = "eslint.omi.mjs"
 IMPORT_LINE = f'import omi from "./{OMI_ESLINT}";'
