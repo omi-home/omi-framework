@@ -25,8 +25,10 @@ def docker_path(path: PurePath | str, platform: str = sys.platform) -> str:
 
 
 def _bind(source: PurePath | str, target: str) -> list[str]:
-    """`--mount`, never `-v`: a missing source must fail, not become an empty folder on the host."""
-    return ["--mount", f"type=bind,source={source},target={target}"]
+    """`--mount`, never `-v`: a missing source must fail, not become an empty folder on the host. Its value is
+    read as CSV, so a field with a comma is quoted."""
+    fields = (f"source={source}", f"target={target}")
+    return ["--mount", ",".join(["type=bind", *(f'"{f}"' if "," in f else f for f in fields)])]
 
 
 def run_args(sq: Squad, owner: str, image: str) -> list[str]:

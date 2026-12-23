@@ -1,4 +1,6 @@
 """The host's Docker for the quality control container: the path Docker knows, the probes, the run arguments."""
+import csv
+import dataclasses
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -61,6 +63,14 @@ class RunArgs(unittest.TestCase):
             [*GID_PROBE, "-c", "%g", "/var/run/docker.sock"],
             ["docker", "run", "--rm", "-u", "node", *args, "img:1",
              "docker", "version", "--format", "{{.Server.Version}}"]])
+
+    def test_a_comma_in_the_workspace_path_stays_in_its_field(self):
+        # Catches: `--mount`, parsed as CSV, splitting the source at the comma, so the socket seems unreachable.
+        self.sq = dataclasses.replace(self.sq, root=Path(self._tmp.name) / "Work, old")
+        self.scratch = self.sq.root / ".omi" / "squad" / "qc-work" / "OMI-9"
+        args = self.run_args({GID_PROBE: (0, "998\n")})
+        self.assertEqual(next(csv.reader([args[3]])), ["type=bind", f"source={self.scratch}",
+                                                        "target=/docker/knows/OMI-9"])
 
     def test_a_failing_probe_names_the_setting(self):
         # Catches: an agent started without the Docker it was promised, or an error that does not say why.
