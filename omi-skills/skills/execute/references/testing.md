@@ -168,6 +168,14 @@ should fail for each realistic mutation:
 A mutation nothing catches marks the behavior as unprotected — or the
 test as tautological.
 
+## Five rules reviewers check
+
+- A test fails when the check it covers is deleted.
+- Each refusal and error branch has a test.
+- Fixtures can expose the bug: a user without rights, names outside ASCII, contents compared and not only length.
+- Concurrency tests wait on an event and end in a failure, not a hang.
+- Set-up is reused, not copied.
+
 ## Quick Reference
 
 | When you... | Do |

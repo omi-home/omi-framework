@@ -178,6 +178,12 @@ class Skill(unittest.TestCase):
         row = next(line for line in body.splitlines() if "framework issue refused" in line)
         self.assertIn("delete that block from `runs/OMI-n/framework-issues.md`", row)
 
+    def test_templates_ask_for_proof(self):
+        # Catches: an engineer never asked for proof, or a reviewer not told what to do with it.
+        for name in ("report.md", "engineer/AGENTS.md", "reviewer/AGENTS.md"):
+            with self.subTest(name):
+                self.assertIn("`Proof:", (PLUGIN / "templates" / name).read_text(encoding="utf-8"))
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):

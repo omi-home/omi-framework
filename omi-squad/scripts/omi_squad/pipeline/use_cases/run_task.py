@@ -77,6 +77,25 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
     return second
 
 
+def _nudge_proof(p: Ports, sq: Squad, key: str) -> Stop | None:
+    """One free resume per task asking a medium or high risk item's engineer for the proof its DONE report lacks.
+    Whatever the second report says, the task goes on: the reviewer sees what is missing."""
+    state = p.state.load(key)
+    report = parse_report(p.runs.read(key, "report.md") or "")
+    if state.get("proof_nudged") or report["status"] != "DONE" or report["proof"] \
+            or p.board.show(key)["risk"] not in ("medium", "high"):
+        return None
+    state["proof_nudged"] = True
+    p.state.save(key, state)
+    message = write(p, key, "proof-nudge.md",
+                    f"Your report has no `Proof:` line. For each new check, limit, permission or error branch of this "
+                    f"task: remove or change it, run the test that covers it, see that test fail, and restore the "
+                    f"code. Where no test fails, write one that does and commit it. Then write /runs/{key}/report.md "
+                    f"again in full, in the format task.md gives, with its `Proof:` lines, or `Proof: none (<reason>)` "
+                    f"when the task adds no such behaviour.\n")
+    return _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message, count=False))
+
+
 def _collect_killed(p: Ports, key: str) -> Stop | None:
     """The outcome of a rescued run. With no result and no report the run was only cut short: `no_report`, so the
     engineer resumes uncounted."""
@@ -193,6 +212,9 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             ok, text, outside, stop = gate_result
             gate_result = None   # the manual gate's result feeds only the first loop iteration
         else:
+            stop = _nudge_proof(p, sq, key)
+            if stop:
+                return done(stop)
             ok, text, outside, stop = gate(p, sq, key)
         gated = False
         if not ok:

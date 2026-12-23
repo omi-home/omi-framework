@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import JOBS, PLUGIN, git, make_repo, make_root
+from omi_squad.agents.domain.report import Outcome
 from omi_squad.pipeline.use_cases import merge, run_task
 from omi_squad.pipeline.use_cases.run import run
 from omi_squad.plan.use_cases.init import init as plan_init
@@ -280,9 +281,10 @@ class FakeSquad:
         return self.root / ".omi" / "squad" / "runs" / key
 
     def agent_writes(self, files, status="DONE", rulings=(), question="", session="s-1", ok=True, also=None,
-                     skills=()):
+                     skills=(), proof=("none (scripted)",)):
         """files: dict, or a function key -> dict. also: a function (key, cwd) run before committing.
-        skills: names of the skills the run calls (stream-json lines before the result)."""
+        skills: names of the skills the run calls (stream-json lines before the result).
+        proof: one `Proof:` line of the report per entry; () writes none."""
         def agent(slot, argv, cwd):
             key = key_of(argv)
             for name, text in (files(key) if callable(files) else files).items():
@@ -294,7 +296,8 @@ class FakeSquad:
             if git(cwd, "status", "--porcelain"):
                 git(cwd, "add", "-A")
                 git(cwd, "commit", "-q", "-m", f"feat: {key}")
-            report = [f"Status: {status}", "Rulings: " + ("\n".join(rulings) if rulings else "none")]
+            report = [f"Status: {status}", "Rulings: " + ("\n".join(rulings) if rulings else "none"),
+                      *(f"Proof: {line}" for line in proof)]
             if question:
                 report.append(f"Question: {question}")
             if status is not None:
@@ -346,6 +349,25 @@ class FakeSquad:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
         git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")
+
+
+class ReviewAgents:
+    """The agents port of a reviewer that writes `review` (None: writes nothing) into the run folder."""
+
+    def __init__(self, runs, review=None):
+        self.runs, self.review, self.runs_called = runs, review, []
+
+    def last_run(self, key, role):
+        return None
+
+    def refresh_packet(self, key):
+        self.refreshed = getattr(self, "refreshed", []) + [key]
+
+    def agent_run(self, key, **kwargs):
+        self.runs_called.append(kwargs)
+        if self.review is not None:
+            self.runs.write(key, "review.md", self.review)
+        return Outcome("ok", "")
 
 
 class PipelineBase(unittest.TestCase):

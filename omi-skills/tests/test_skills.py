@@ -205,6 +205,20 @@ class SkillLint(unittest.TestCase):
         review = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("A module the task's Files mark (no test: <reason>) is exempt.", review)
 
+    def test_engineer_and_reviewer_share_the_five_test_rules(self):
+        # Catches: a rule the reviewer checks that the engineer never read, or the two texts drifting apart.
+        rules = ("- A test fails when the check it covers is deleted.",
+                 "- Each refusal and error branch has a test.",
+                 "- Fixtures can expose the bug: a user without rights, names outside ASCII, contents compared and not "
+                 "only length.",
+                 "- Concurrency tests wait on an event and end in a failure, not a hang.",
+                 "- Set-up is reused, not copied.")
+        for name in ("execute/references/testing.md", "review/SKILL.md"):
+            lines = [line.strip() for line in (SKILLS / name).read_text(encoding="utf-8").splitlines()]
+            for rule in rules:
+                with self.subTest(file=name, rule=rule):
+                    self.assertIn(rule, lines)
+
     def test_review_quick_format_has_no_emoji(self):
         # Catches: severity emoji or a missing file/Verdict in the quick format.
         review = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
