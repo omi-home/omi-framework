@@ -416,6 +416,22 @@ class RescueFirst(PipelineBase):
                     self._run(ports, profile="eng-b")
                 self.assertEqual(profiles, want)
 
+    def test_proof_nudge_of_a_recovered_run_is_on_the_given_profile(self):
+        # Catches: `run --profile P` on a killed run with a DONE report without proof resuming on the last profile.
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        for resumed, want in (("ok", ["eng-b"]), ("no_report", ["eng-b", "eng-b"])):
+            with self.subTest(resumed=resumed):
+                state = RunState(self.sq).load("OMI-2")
+                state.pop("proof_nudged", None)
+                RunState(self.sq).save("OMI-2", state)
+                self.board.move_stage("OMI-2", "running")
+                profiles, outcomes = [], [resumed, "ok"]
+                ports = self._ports("Status: DONE\nRulings: none\n")
+                ports.agents.resume = lambda key, message_file, profile=None: \
+                    profiles.append(profile) or Outcome(outcomes.pop(0), "")
+                self._run(ports, profile="eng-b")
+                self.assertEqual(profiles, want)
+
     def test_dispatch_of_an_interrupted_item_recovers_it(self):
         # Catches: `run` on a killed command's item dispatching again, its branch reset dropping the unpushed commits.
         for stage in ("running", "fixing"):

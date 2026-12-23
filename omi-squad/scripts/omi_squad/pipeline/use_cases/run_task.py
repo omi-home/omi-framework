@@ -84,9 +84,10 @@ def _forget_proof_nudge(p: Ports, key: str) -> None:
     p.state.save(key, state)
 
 
-def _nudge_proof(p: Ports, sq: Squad, key: str) -> Stop | None:
+def _nudge_proof(p: Ports, sq: Squad, key: str, profile: str | None = None) -> Stop | None:
     """One free resume per task asking a medium or high risk item's engineer for the proof its DONE report lacks.
-    Whatever the second report says, the task goes on: the reviewer sees what is missing."""
+    Whatever the second report says, the task goes on: the reviewer sees what is missing. `profile` as in
+    `_nudge_no_report`."""
     state = p.state.load(key)
     report = parse_report(p.runs.read(key, "report.md") or "")
     if state.get("proof_nudged") or report["status"] != "DONE" or report["proof"] \
@@ -101,13 +102,13 @@ def _nudge_proof(p: Ports, sq: Squad, key: str) -> Stop | None:
                     f"again in full, in the format task.md gives, with its `Proof:` lines, or `Proof: none (<reason>)` "
                     f"when the task adds no such behaviour.\n")
     try:
-        stop = fix_round_use.fix_round(p, sq, key, message, count=False)
+        stop = fix_round_use.fix_round(p, sq, key, message, count=False, profile=profile)
     except InfraError:
         _forget_proof_nudge(p, key)
         raise
     if stop and stop.kind in ("quota", "infra"):
         _forget_proof_nudge(p, key)
-    return _nudge_no_report(p, sq, key, stop)
+    return _nudge_no_report(p, sq, key, stop, profile=profile)
 
 
 def _collect_killed(p: Ports, key: str) -> Stop | None:
@@ -226,7 +227,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             ok, text, outside, stop = gate_result
             gate_result = None   # the manual gate's result feeds only the first loop iteration
         else:
-            stop = _nudge_proof(p, sq, key)
+            stop = _nudge_proof(p, sq, key, profile if start == "recover" else None)
             if stop:
                 return done(stop)
             ok, text, outside, stop = gate(p, sq, key)
