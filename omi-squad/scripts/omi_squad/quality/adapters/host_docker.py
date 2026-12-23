@@ -12,7 +12,8 @@ from ...shared.domain.paths import qc_work_dir
 from ...shared.domain.squad import Squad, label_of
 
 # kind -> (list command, `--format` of id and name, remove command), in the order they can be removed.
-KINDS = {"container": (["docker", "ps", "-a"], "{{.ID}} {{.Names}}", ["docker", "rm", "-f"]),
+# `rm -v` takes a container's anonymous volumes along, never a named one.
+KINDS = {"container": (["docker", "ps", "-a"], "{{.ID}} {{.Names}}", ["docker", "rm", "-f", "-v"]),
          "volume": (["docker", "volume", "ls"], "{{.Name}} {{.Name}}", ["docker", "volume", "rm"]),
          "image": (["docker", "image", "ls"], "{{.ID}} {{.Repository}}:{{.Tag}}", ["docker", "rmi"])}
 SQUAD_LABEL = ' {{.Label "omi.squad"}}'
@@ -48,6 +49,7 @@ class HostDocker:
 
     def __init__(self, sq: Squad):
         self.sq = sq
+        self._labels: dict[str, set[str]] = {}   # run key -> the workspace labels its cleans have seen
 
     def snapshot(self) -> dict[str, dict[str, Resource]]:
         """Every container (running or not), volume and image of the host: kind -> id -> resource."""
@@ -59,14 +61,15 @@ class HostDocker:
 
     def clean(self, key: str) -> list[str]:
         """Remove what the throwaway workspaces of the run's scratch folder made, known by their labels, then the
-        folder. Returns a line for each thing that stayed. A failed listing raises and keeps the folder: it is what
-        a later run finds the labels by."""
+        folder. Returns a line for each thing that stayed. A second call tries again what stayed the first time,
+        its folder gone or not. A failed listing raises and keeps the folder: a later run finds the labels by it."""
         scratch = Path(qc_work_dir(self.sq, key))
-        labels = sorted(label_of(docker_path(Path(parent)))
-                        for parent, dirs, _ in os.walk(scratch) if ".omi" in dirs)
+        labels = self._labels.setdefault(key, set())
+        labels.update(label_of(docker_path(Path(parent)))
+                      for parent, dirs, _ in os.walk(scratch) if ".omi" in dirs)
         stayed = []
         for kind, (_, _, remove) in KINDS.items():
-            for squad in labels:
+            for squad in sorted(labels):
                 for id_, name, _ in _listed(kind, squad):
                     # An image goes by its tag, when it has one: by id, one with two tags needs `-f`.
                     target = name if kind == "image" and "<none>" not in name else id_

@@ -1,5 +1,7 @@
 """quality-control <repo>: write the criteria of the features since the last release, run the quality control
 agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows)."""
+import sys
+
 from ..domain.criteria import criteria_for
 from ..domain.docker_changes import Resource, changes
 from ..domain.report import _carried_rows, _render_report, stand_in
@@ -88,32 +90,32 @@ def _stand_in_notes(rows: list[dict]) -> list[str]:
     return [f"not on real Docker: {', '.join(ids)}"] if ids else []
 
 
-def _enter_docker(p: Ports, sq: Squad, key: str) -> tuple[dict[str, dict[str, Resource]], list[str]]:
-    """With the host's Docker: remove what a killed run left; returns what is there then, and a note for each thing
-    that stayed. Without it: nothing."""
-    if not sq.quality_control_docker:
-        return {}, []
-    p.containers.remove_group(key)
-    kept = p.host_docker.clean(key)
-    return p.host_docker.snapshot(), kept
-
-
 def _leave_docker(p: Ports, sq: Squad, key: str, before: dict[str, dict[str, Resource]],
                   kept: list[str]) -> list[str]:
     """Hold no group, so the run's finish never _cleanups this chore (which would delete acceptance.md/criteria.md
     that accept/require_accepted still need). With the host's Docker also remove what the run made there; returns
-    the notes on what else changed and what stayed (`kept`: before the run). A dead daemon never
-    aborts the run (F-70)."""
+    the notes on what else changed and what stayed (`kept`: what the clean before the run left, named only when it
+    could not be tried again). A dead daemon never aborts the run (F-70)."""
     changed, stayed = [], kept
     try:
         p.containers.remove_group(key)
         if sq.quality_control_docker:
-            stayed = [*kept, *p.host_docker.clean(key)]
+            stayed = p.host_docker.clean(key)
             changed = changes(before, p.host_docker.snapshot())
     except InfraError as exc:
         if sq.quality_control_docker:
             stayed = [*stayed, f"Docker cleanup not finished: {exc}"]
     return ([f"Docker changed during the run: {', '.join(changed)}"] if changed else []) + stayed
+
+
+def _carry(repo: str, exc: BaseException, notes: list[str]) -> None:
+    """No Stop will carry the notes: the error's own message does, or stderr when the CLI prints no such message."""
+    if not notes:
+        return
+    if isinstance(exc, (InfraError, SquadError)):
+        exc.args = (_joined(str(exc), notes),)
+    else:
+        print(f"omi-squad: {repo}: {'; '.join(notes)}", file=sys.stderr)
 
 
 def run(p: Ports, sq: Squad, repo: str) -> Stop:
@@ -141,6 +143,19 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
             raise SquadError(f"{repo}: {len(unreleased)} task(s) merged since the last release but no criteria to "
                              f"check: {', '.join(t['key'] for t in unreleased)}. "
                              f"Each needs a done feature with a spec or plan: {', '.join(parents)}")
+    # Held for the whole run: `status` sees the chore as live, not orphaned, and a second command cannot touch this
+    # one's container, scratch folder or run files.
+    handle = p.locks.lock_live(f"live-{key}")
+    if handle is None:
+        raise SquadError(f"{repo}: a quality control of this repo is already running; wait for its stop line")
+    try:
+        return _check(p, sq, repo, key, sha, criteria)
+    finally:
+        p.locks.unlock(handle)
+
+
+def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[dict]) -> Stop:
+    """The run itself, under the chore's live lock."""
     p.reports.make_run_folder(key)
     carried, check_ids = _previous(p, sq, key, criteria, sha)
     p.reports.write_criteria(key, [r for r in criteria if r["id"] in check_ids])
@@ -149,48 +164,53 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
         rows = sorted(carried, key=lambda r: [c["id"] for c in criteria].index(r["id"]))
         p.reports.write_report(key, _render_report(sha, rows))
         return Stop(key, "passed", _joined("", _stand_in_notes(rows)))
-    # Before the report goes and before `review`: it raises when Docker is away.
-    before, kept = _enter_docker(p, sq, key)
-    # F1: the previous report must not survive into this run (carried rows are already read above).
-    p.reports.remove_report(key)
-    # The cited specs and plans (the `source` before its last `:`) and a board snapshot, for the agent to read.
-    cited = sorted({row["source"].rpartition(":")[0] or row["source"]
-                    for row in criteria if row["id"] in check_ids and row.get("source")})
-    p.reports.copy_context(key, cited)
-    p.reports.snapshot_board(key)   # before `review`: a failure here must not strand the chore at review
-
-    handle, rows = None, None
-    # F7: stage review while the agent runs.
-    # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
-    # _chore_key/reports find the chore whatever its stage.
+    before, notes = {}, []
     try:
-        handle = p.locks.lock_live(f"live-{key}")   # so `status` sees the running chore as live, not orphaned
-        p.board.move_stage(key, "review")
-        # The container is created from the browser image, not the base one (F-68); "docker-cli" also gives it the
-        # host's Docker, which only this role may get.
-        extra = ("browser", "docker-cli") if sq.quality_control_docker else ("browser",)
-        outcome = p.agents.agent_run(
-            key, kind="rev", role=ROLE, level="high", finish=False, extra=extra,
-            fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or p.agents.collect(key)
-        if outcome.kind == "ok" and p.reports.has_report(key):
-            rows = _merged_rows(criteria, p.reports.rows(key), carried)
-            p.reports.write_report(key, _render_report(sha, rows))
+        if sq.quality_control_docker:
+            # What a killed run left goes first. Before the report goes: it raises when Docker is away.
+            p.containers.remove_group(key)
+            notes = p.host_docker.clean(key)
+            before = p.host_docker.snapshot()
+        # F1: the previous report must not survive into this run (carried rows are already read above).
+        p.reports.remove_report(key)
+        # The cited specs and plans (the `source` before its last `:`) and a board snapshot, for the agent to read.
+        cited = sorted({row["source"].rpartition(":")[0] or row["source"]
+                        for row in criteria if row["id"] in check_ids and row.get("source")})
+        p.reports.copy_context(key, cited)
+        p.reports.snapshot_board(key)   # before `review`: a failure here must not strand the chore at review
+        rows = None
+        # F7: stage review while the agent runs.
+        # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
+        # _chore_key/reports find the chore whatever its stage.
+        try:
+            p.board.move_stage(key, "review")
+            # The container is created from the browser image, not the base one (F-68); "docker-cli" also gives it
+            # the host's Docker, which only this role may get.
+            extra = ("browser", "docker-cli") if sq.quality_control_docker else ("browser",)
+            outcome = p.agents.agent_run(
+                key, kind="rev", role=ROLE, level="high", finish=False, extra=extra,
+                fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or p.agents.collect(key)
+            if outcome.kind == "ok" and p.reports.has_report(key):
+                rows = _merged_rows(criteria, p.reports.rows(key), carried)
+                p.reports.write_report(key, _render_report(sha, rows))
+        finally:
+            # only after the rewrite: a dead daemon cannot leave the agent's raw file trusted
+            try:
+                notes = _leave_docker(p, sq, key, before, notes)
+            finally:
+                p.board.move_stage(key, "done")
+        if outcome.kind != "ok":
+            return Stop(key, outcome.kind, _joined(outcome.detail, notes))
+        if rows is None:
+            return Stop(key, "blocked", _joined("quality control agent wrote no acceptance.md", notes))
+        return _stop(p, repo, key, rows, _stand_in_notes(rows) + notes)
     except BaseException as exc:
-        notes = _leave_docker(p, sq, key, before, kept)
-        if notes and isinstance(exc, (InfraError, SquadError)):
-            exc.args = (_joined(str(exc), notes),)   # no Stop will carry them
+        _carry(repo, exc, notes)
         raise
-    else:
-        # only after the rewrite: a dead daemon cannot leave the agent's raw file trusted
-        notes = _leave_docker(p, sq, key, before, kept)
-    finally:
-        p.locks.unlock(handle)
-        p.board.move_stage(key, "done")
-    if outcome.kind != "ok":
-        return Stop(key, outcome.kind, _joined(outcome.detail, notes))
-    if rows is None:
-        return Stop(key, "blocked", _joined("quality control agent wrote no acceptance.md", notes))
-    notes = _stand_in_notes(rows) + notes
+
+
+def _stop(p: Ports, repo: str, key: str, rows: list[dict], notes: list[str]) -> Stop:
+    """The Stop of a finished report: a bug for each FAIL row, the notes after what it says already."""
     failed = [r for r in rows if r["result"] == "FAIL"]
     cannot = [r for r in rows if r["result"] == "CANNOT_CHECK" and not r.get("accepted")]
     if failed:

@@ -71,7 +71,7 @@ class Snapshot(HostDockerCase):
 class Clean(HostDockerCase):
     def test_removes_only_what_carries_a_scratch_workspace_label(self):
         # Catches: another project's container removed, a nested workspace missed, or a volume removed before the
-        # container that holds it.
+        # container that holds it, or a container's anonymous volumes left behind (no `-v`).
         one, two = self.workspace("one"), self.workspace("deep/er/Two ws")
         (self.scratch / "plain").mkdir()
         host = self.use({
@@ -81,7 +81,7 @@ class Clean(HostDockerCase):
             LISTS["container"]: (0, "foreign foreign\n")})
         self.assertEqual(host.clean("OMI-9"), [])
         removed = self.removals()
-        self.assertCountEqual(removed[:2], [["docker", "rm", "-f", "c1"], ["docker", "rm", "-f", "c2"]])
+        self.assertCountEqual(removed[:2], [["docker", "rm", "-f", "-v", "c1"], ["docker", "rm", "-f", "-v", "c2"]])
         self.assertEqual(removed[2:], [["docker", "volume", "rm", "v2"], ["docker", "rmi", "img:1"],
                                        ["docker", "rmi", "img:2"], ["docker", "rmi", "i3"], ["docker", "rmi", "i4"]])
         listed = {a for c in self.fake.calls for a in c if a.startswith("label=")}
@@ -106,6 +106,23 @@ class Clean(HostDockerCase):
         self.assertEqual(host.clean("OMI-9"), ["not removed: volume v1: docker volume failed"])
         self.assertIn(["docker", "rmi", "img:1"], self.removals())
         self.assertFalse(self.scratch.exists())
+
+    def test_a_second_clean_tries_again_and_tells_what_is_true_then(self):
+        # Catches: a volume that went the second time still named, or one that stayed forgotten once its workspace
+        # folder (and so its label) is gone.
+        label = self.workspace("one")
+        volumes, refused = self.labelled("volume", label), ("docker", "volume", "rm")
+        host = self.use({volumes: (0, "v1 v1\n"), refused: (1, "")})
+        line = "not removed: volume v1: docker volume failed"
+        self.assertEqual(host.clean("OMI-9"), [line])
+        self.assertFalse(self.scratch.exists())
+        self.assertEqual(host.clean("OMI-9"), [line])
+        del self.fake.answers[refused]
+        self.assertEqual(host.clean("OMI-9"), [])
+        self.fake.answers[volumes] = (0, "")   # gone by itself
+        self.fake.answers[refused] = (1, "")
+        self.assertEqual(host.clean("OMI-9"), [])
+        self.assertEqual(host.clean("OMI-8"), [])   # another run's workspaces are not its business
 
     def test_failed_listing_raises_and_keeps_the_scratch_folder(self):
         # Catches: the folders deleted while Docker is away, so no later run can find what to remove.

@@ -24,7 +24,8 @@ class Containers(Protocol):
 
 
 class HostDocker(Protocol):
-    """The host's whole Docker, for a run that may use it (`quality_control_docker`)."""
+    """The host's whole Docker, for a run that may use it (`quality_control_docker`). `clean` returns what stayed;
+    a second call tries that again, so its answer replaces the first one."""
     def snapshot(self) -> dict[str, dict[str, Resource]]: ...
     def clean(self, key: str) -> list[str]: ...
 

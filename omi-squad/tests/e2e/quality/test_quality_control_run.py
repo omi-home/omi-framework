@@ -1,5 +1,7 @@
 """quality-control end to end on the fake Docker: criteria, the scripted agent, acceptance.md, bugs, accept."""
+import contextlib
 import dataclasses
+import io
 import json
 import tempfile
 import unittest
@@ -92,14 +94,14 @@ class QualityControlRun(unittest.TestCase):
         self.assertTrue(seen["board"])
 
     def test_snapshot_failure_never_stages_review(self):
-        # Catches: a failed context copy leaving the chore at `review` with no lock (orphaned for good).
-        locks = mock.Mock(wraps=self.ports().locks)
-        ports = dataclasses.replace(self.ports(), locks=locks)
+        # Catches: a failed context copy leaving the chore at `review` with no lock (orphaned for good), or the
+        # lock taken for the run still held.
+        ports = self.ports()
         with mock.patch.object(type(ports.reports), "snapshot_board", side_effect=InfraError("disk full")):
             with self.assertRaises(InfraError):
                 run(ports, self.sq, "sandbox/api")
         self.assertNotEqual(self.qc_item()["stage"], "review")
-        locks.lock_live.assert_not_called()
+        self.assertFalse(ports.locks.held(f"live-{self.qc_item()['key']}"))
         self.assertEqual(self.fake.qc_argvs(), [])
 
     def test_live_lock_uses_lock_live(self):
@@ -278,13 +280,15 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(self.qc_item()["stage"], "done")
 
     def test_docker_is_cleaned_when_the_report_cannot_be_rewritten(self):
-        # Catches: cleanup skipped when the run fails after the agent finished.
+        # Catches: cleanup skipped when the run fails after the agent finished, or its notes lost.
         self.fake.docker.add_container("db")
         self.fake.quality_control = self.agent_that(self.throwaway)
         ports, sq = self.docker_on()
         with mock.patch.object(type(ports.reports), "write_report", side_effect=OSError("disk full")), \
-                self.assertRaises(OSError):
+                contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(OSError):
             run(ports, sq, "sandbox/api")
+        self.assertEqual(err.getvalue(),
+                         "omi-squad: sandbox/api: Docker changed during the run: new container stray\n")
         self.assert_only_the_stray_left()
 
     def test_leftovers_of_a_killed_run_go_before_the_agent(self):
@@ -298,6 +302,95 @@ class QualityControlRun(unittest.TestCase):
         stop = run(ports, sq, "sandbox/api")
         self.assertEqual((stop.kind, stop.detail, seen), ("passed", "", [False]))
 
+    def test_a_second_run_touches_nothing_of_the_running_one(self):
+        # Catches: a second `quality-control` removing the live run's container, workspaces, criteria or report.
+        self.fake.quality_control = self.agent_that(lambda: None)
+        first = run(self.ports(), self.sq, "sandbox/api")
+        folder = self.fake.runs(first.key)
+        self.fake.push_to_develop({"a.go": "package a // touched\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.board.move_stage(first.key, "review")
+        (folder / "criteria.md").write_text("of the running one\n", encoding="utf-8")
+        report = (folder / "acceptance.md").read_bytes()
+        self.throwaway()
+        agents = len(self.fake.qc_argvs())
+        running = self.ports().locks.lock_live(f"live-{first.key}")
+        self.assertIsNotNone(running)
+        try:
+            for ports, sq in ((self.ports(), self.sq), self.docker_on()):
+                with self.subTest(docker=sq.quality_control_docker):
+                    self.fake.docker.calls.clear()
+                    with self.assertRaises(SquadError) as ctx:
+                        run(ports, sq, "sandbox/api")
+                    self.assertIn("sandbox/api: a quality control of this repo is already running",
+                                  str(ctx.exception))
+                    self.assertEqual(self.fake.docker.calls, [])
+                    self.assertTrue(Path(qc_work_dir(self.sq, first.key)).exists())
+                    self.assertEqual((folder / "acceptance.md").read_bytes(), report)
+                    self.assertEqual((folder / "criteria.md").read_text(encoding="utf-8"), "of the running one\n")
+                    self.assertEqual(self.board.show(first.key)["stage"], "review")
+                    self.assertEqual(len(self.fake.qc_argvs()), agents)
+                    self.assertTrue(self.ports().locks.held(f"live-{first.key}"))
+        finally:
+            self.ports().locks.unlock(running)
+
+    def test_lock_is_free_after_every_run(self):
+        # Catches: a lock kept by a run that passed, carried everything over or raised, refusing the next one.
+        ports = self.ports()
+        self.fake.quality_control = self.agent_that(lambda: None)
+        key = run(ports, self.sq, "sandbox/api").key
+        self.assertFalse(ports.locks.held(f"live-{key}"))
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        run(ports, self.sq, "sandbox/api")   # everything carries over
+        self.assertFalse(ports.locks.held(f"live-{key}"))
+        with mock.patch.object(agents_agent_run, "agent_run", side_effect=InfraError("boom")), \
+                self.assertRaises(InfraError):
+            run(ports, self.sq, "sandbox/api")
+        self.assertFalse(ports.locks.held(f"live-{key}"))
+
+    def test_docker_away_before_the_agent_keeps_the_previous_report(self):
+        # Catches: the previous report, and every PASS that would carry over, deleted before Docker is known to answer.
+        self.fake.quality_control = self.agent_that(lambda: None)
+        first = run(self.ports(), self.sq, "sandbox/api")
+        report = self.fake.runs(first.key) / "acceptance.md"
+        old = report.read_bytes()
+        self.fake.push_to_develop({"a.go": "package a // touched\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        agents = len(self.fake.qc_argvs())
+        ports, sq = self.docker_on()
+        gone, left = InfraError("docker ps: daemon gone"), "not removed: volume v: in use"
+        for name, clean, snapshot, message in (
+                ("clean", [gone], [], "docker ps: daemon gone"),
+                ("snapshot", [[left]], [gone], f"docker ps: daemon gone; {left}")):
+            with self.subTest(name):
+                host = mock.Mock()
+                host.clean.side_effect, host.snapshot.side_effect = clean, snapshot
+                with self.assertRaises(InfraError) as ctx:
+                    run(dataclasses.replace(ports, host_docker=host), sq, "sandbox/api")
+                self.assertEqual(str(ctx.exception), message)
+                gone.args = ("docker ps: daemon gone",)
+                self.assertEqual(report.read_bytes(), old)
+                self.assertNotEqual(self.qc_item()["stage"], "review")
+                self.assertEqual(len(self.fake.qc_argvs()), agents)
+
+    def test_notes_of_a_run_that_fails_after_the_cleanup(self):
+        # Catches: a stray container never named because filing the bug failed; the next run takes it for an old one.
+        note = "Docker changed during the run: new container stray"
+        self.fake.quality_control = self.agent_that(
+            self.throwaway, "| OMI-1.1 | PASS | ran it |  |  |\n| OMI-1.2 | FAIL | ran it | big | a.go |\n")
+        for error, message, printed in ((SquadError("board: busy"), f"board: busy; {note}", ""),
+                                        (OSError("disk full"), "disk full", f"omi-squad: sandbox/api: {note}\n")):
+            with self.subTest(type(error).__name__):
+                self.fake.docker.running.discard("stray")
+                ports, sq = self.docker_on()
+                err = io.StringIO()
+                with mock.patch("omi_squad.quality.use_cases.quality_control.create_bug", side_effect=error), \
+                        contextlib.redirect_stderr(err), self.assertRaises(type(error)) as ctx:
+                    run(ports, sq, "sandbox/api")
+                self.assertEqual(str(ctx.exception), message)
+                self.assertEqual(err.getvalue(), printed)
+
     def test_failing_cleanup_keeps_the_result_and_the_report(self):
         # Catches: Docker dying after the agent losing a paid run, or its leftovers staying unsaid.
         self.fake.quality_control = self.agent_that(lambda: None)
@@ -307,8 +400,10 @@ class QualityControlRun(unittest.TestCase):
                 ("clean", [[], gone], [{}], "Docker cleanup not finished: docker ps: daemon gone"),
                 ("snapshot", [[], ["not removed: volume v: in use"]], [{}, gone],
                  "not removed: volume v: in use; Docker cleanup not finished: docker ps: daemon gone"),
-                ("a killed run's leftover", [["not removed: volume old: in use"], []], [{}, {}],
-                 "not removed: volume old: in use")):
+                ("not tried again", [["not removed: volume old: in use"], gone], [{}],
+                 "not removed: volume old: in use; Docker cleanup not finished: docker ps: daemon gone"),
+                ("stayed again", [["not removed: folder f: open"]] * 2, [{}, {}], "not removed: folder f: open"),
+                ("went the second time", [["not removed: volume old: in use"], []], [{}, {}], "")):
             with self.subTest(name):
                 host = mock.Mock()
                 host.clean.side_effect, host.snapshot.side_effect = clean, snapshot
