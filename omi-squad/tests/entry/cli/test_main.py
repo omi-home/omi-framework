@@ -118,6 +118,19 @@ class Main(unittest.TestCase):
                 self.assertFalse(called)
                 self.assertIn("live-OMI-2", ports.merge_lock.held)
 
+    def test_a_refused_fix_leaves_the_run_folder_as_it_was(self):
+        # Catches: the message of a refused `fix` left as the highest fix-<n>.md, read by a reviewer as main's answer.
+        folder = self.tmp / ".omi" / "squad" / "runs" / "OMI-2"
+        folder.mkdir(parents=True)
+        (folder / "fix-1.md").write_text("one\n", encoding="utf-8")
+        (self.tmp / "answer.md").write_text("two\n", encoding="utf-8")
+        args = type("A", (), {"key": "OMI-2", "json": False, "profile": None, "retry": False,
+                              "file": str(self.tmp / "answer.md")})()
+        (_, text, _), _, _, called = self._held(task_commands._cmd_fix, args)
+        self.assertEqual(text, "OMI-2 refused: another command is running this item")
+        self.assertFalse(called)
+        self.assertEqual([f.name for f in folder.iterdir()], ["fix-1.md"])
+
     def test_usage_errors_exit_1(self):
         root = make_root(self.tmp / "ws")
         self.assertEqual(run_cli(root)[0:3:2], (1, "omi-squad: no command; see --help\n"))

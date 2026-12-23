@@ -61,16 +61,23 @@ def _cmd_fix(args, root):
     source = source if source.is_absolute() or source.exists() else root / source
     if not source.is_file():
         raise SquadError(f"{args.file}: no such file")
-    folder = runs_dir(sq, args.key)
-    folder.mkdir(parents=True, exist_ok=True)
-    if source.resolve().parent != folder.resolve():
-        n = 1
-        while (folder / f"fix-{n}.md").exists():
-            n += 1
-        target = folder / f"fix-{n}.md"
-        shutil.copy2(source, target)
-        source = target
-    return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="fix", retry=args.retry, profile=args.profile,
+    p = wiring.pipeline_ports(sq, board)
+    handle = p.merge_lock.lock_live(f"live-{args.key}")
+    if handle is None:   # before the copy: a refused `fix` leaves no message for a later review to read
+        return _refused(args.key)
+    try:
+        folder = runs_dir(sq, args.key)
+        folder.mkdir(parents=True, exist_ok=True)
+        if source.resolve().parent != folder.resolve():
+            n = 1
+            while (folder / f"fix-{n}.md").exists():
+                n += 1
+            target = folder / f"fix-{n}.md"
+            shutil.copy2(source, target)
+            source = target
+    finally:
+        p.merge_lock.unlock(handle)   # `run` takes it again
+    return _run_out(args, run_use.run, p, sq, [args.key], start="fix", retry=args.retry, profile=args.profile,
                     message_file=f"/runs/{args.key}/{source.name}")
 
 
