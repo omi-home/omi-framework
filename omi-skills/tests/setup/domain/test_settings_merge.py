@@ -34,11 +34,21 @@ class SettingsMerge(unittest.TestCase):
         self.assertEqual(_with_skills(Path("/w"), new, {"version": 1, "squad": {"x": 1}, "skills": old}),
                          {"version": 1, "squad": {"x": 1}, "skills": {**old, "apps": [app]}})
 
-    def test_with_skills_takes_the_new_verify_and_adds_none_when_neither_has_one(self):
+    def test_with_skills_keeps_a_hand_set_verify_over_the_detected_one(self):
+        # Catches: a hand-set command replaced by the detected one.
+        app = {"path": ".", "stack": "go"}
+        existing = {"skills": {"apps": [], "verify": ["make lint"]}}
+        self.assertEqual(_with_skills(Path("/w"), {"apps": [app], "verify": ["make test"]}, existing)["skills"],
+                         {"apps": [app], "verify": ["make lint"]})
+
+    def test_with_skills_fills_an_empty_or_missing_verify_and_adds_none_when_neither_has_one(self):
         # Catches: detected verify commands dropped; an empty verify key invented.
         app = {"path": ".", "stack": "go"}
         existing = {"skills": {"apps": []}}
         self.assertEqual(_with_skills(Path("/w"), {"apps": [app], "verify": ["make test"]}, existing)["skills"],
+                         {"apps": [app], "verify": ["make test"]})
+        emptied = {"skills": {"apps": [], "verify": []}}
+        self.assertEqual(_with_skills(Path("/w"), {"apps": [app], "verify": ["make test"]}, emptied)["skills"],
                          {"apps": [app], "verify": ["make test"]})
         self.assertEqual(_with_skills(Path("/w"), {"apps": [app]}, existing)["skills"], {"apps": [app]})
 

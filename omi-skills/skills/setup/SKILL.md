@@ -55,7 +55,8 @@ that lists apps. Otherwise write the edited section yourself.
 
 An empty project (no app detected) gets the section with `"apps": []`, and the always-on
 conventions load from then on. Once the first app exists, run `<omi-setup> detect --write`
-again: it fills in `apps` and `verify` and keeps the rest of the section.
+again: it fills in `apps`, fills in `verify` only when the section's list is empty or missing,
+and keeps the rest of the section.
 
 A note `architecture rules are off: the project has features already; ask whether to turn
 them on` means the project is not new: ask. On yes, set `"architecture": true` in the
