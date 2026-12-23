@@ -104,6 +104,18 @@ class MissingTest(unittest.TestCase):
         self.assertEqual(findings(plan(f"- Create: `{mod}` (no test: )"))[0][0], 1)
         self.assertEqual(findings(plan("- Create: `omi-squad/scripts/omi_squad/pipeline/ports.py`")), [])
 
+    def test_plugin_fix_names_the_repo_relative_test(self):
+        # Catches: the fix naming `<repo>/...`, a path that leaves the finding when pasted into the plan.
+        mod = "omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py"
+        want = "omi-squad/tests/pipeline/use_cases/test_dispatch.py"
+        files = {f"fw/{rel}": text for rel, text in BASE.items()}
+        found = findings(plan(f"- Create: `{mod}`"), files=files, repo="fw", app_path="fw")
+        self.assertEqual([f[2] for f in found],
+                         [f"module without its mirrored test (expected {want}): mirror"])
+        self.assertIn(f"- Create: {want} ", found[0][3])
+        self.assertEqual(findings(plan(f"- Create: `{mod}`", f"- Create: `{want}`"),
+                                  files=files, repo="fw", app_path="fw"), [])
+
     def test_module_outside_layer_folders_reports_nothing_new(self):
         found = findings(plan("- Create: `omi-squad/scripts/omi_squad/entry/jobs/slot.py`"))
         self.assertEqual(found, [])

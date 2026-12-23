@@ -255,10 +255,10 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             if si + 1 < len(sp):
                 folder = sp[si + 1]
                 pp = proj.split("/")
-                prefix = "/".join(pp[:pp.index("scripts") + 2])
+                pkg_dir = "/".join(pp[:pp.index("scripts") + 2])
                 direct = len(sp) == si + 3   # scripts/<folder>/<file>: a script run by path
-                if (prefix in pkg_dirs.get((app.path, app.stack), set())
-                        or prefix not in script_dirs.get((app.path, app.stack), set())
+                if (pkg_dir in pkg_dirs.get((app.path, app.stack), set())
+                        or pkg_dir not in script_dirs.get((app.path, app.stack), set())
                         or not direct):
                     known.add(folder)   # plan-created folder: a package for its own files
         if misnamed_test(rel):
