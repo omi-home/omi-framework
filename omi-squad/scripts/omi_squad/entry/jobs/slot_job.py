@@ -19,6 +19,7 @@ def prepare(args) -> dict:
         repo.parent.mkdir(parents=True, exist_ok=True)
         git(repo.parent, "clone", "-q", str(args.hub), repo.name)
     else:
+        (repo / ".git" / "index.lock").unlink(missing_ok=True)   # a git killed with its container; none runs now
         git(repo, "fetch", "-q", "--prune", "origin")
     remote = f"origin/{args.branch}"
     created = not ok(repo, "rev-parse", "--verify", "-q", remote)

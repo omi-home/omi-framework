@@ -19,6 +19,13 @@ class SlotJob(JobRepos):
         self.assertEqual(again["head_sha"], fin["head_sha"])
         self.assertEqual(git(other, "branch", "--show-current"), "task/OMI-1")
 
+    def test_prepare_removes_the_index_lock_of_a_killed_git(self):
+        # Catches: a gate container stopped in the middle of a git command failing every later gate.
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        (path / ".git" / "index.lock").write_text("", encoding="utf-8")
+        code, data = job("slot_job", "prepare", "--repo", path, "--hub", self.hub, "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+
     def test_finish_commits_leftovers(self):
         path, _ = self.clone("OMI-1")
         (path / "new.txt").write_text("x\n", encoding="utf-8")
