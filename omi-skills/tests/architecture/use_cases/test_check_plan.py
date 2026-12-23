@@ -116,6 +116,21 @@ class MissingTest(unittest.TestCase):
         self.assertEqual(findings(plan(f"- Create: `{mod}`", f"- Create: `{want}`"),
                                   files=files, repo="fw", app_path="fw"), [])
 
+    def test_python_module_in_a_subfolder_app(self):
+        # Catches: an app-relative source compared with project-relative paths, so the asked-for test is refused.
+        apps = [{"path": "svc", "stack": "python"}]
+        files = {"svc/src/app/__init__.py": ""}
+        mod = "src/app/features/orders/domain/order.py"
+        want = "tests/orders/domain/test_order.py"
+
+        def found(*bullets):
+            return stack_findings(plan(*bullets), apps, files, repo="svc")
+
+        self.assertEqual([(f[1], f[2]) for f in found(f"- Create: `{mod}`")],
+                         [(mod, f"module without its mirrored test (expected {want}): mirror")])
+        self.assertEqual(found(f"- Create: `{mod}`", f"- Create: `{want}`"), [])
+        self.assertEqual(found(f"- Create: `{mod}` (no test: data only)"), [])
+
     def test_module_outside_layer_folders_reports_nothing_new(self):
         found = findings(plan("- Create: `omi-squad/scripts/omi_squad/entry/jobs/slot.py`"))
         self.assertEqual(found, [])

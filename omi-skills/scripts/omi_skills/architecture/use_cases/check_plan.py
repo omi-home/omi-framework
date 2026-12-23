@@ -281,18 +281,13 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             continue
         probe = proj if app.stack == "plugin" else rel
         expecteds = mirror.expected_sources(probe, app.stack, pkg_map)
+        if app.stack == "python":
+            expecteds = [app.project_path(e) for e in expecteds]
         if not expecteds:
             continue
-        if any(e in created_proj for e in expecteds):
+        if any(e in created_proj or files.exists(cfg.root / e) for e in expecteds):
             continue
-        if app.stack == "plugin":
-            if any(files.exists(cfg.root / e) for e in expecteds):
-                continue
-            expected_proj = ", ".join(expecteds)
-        else:
-            if any(files.exists(cfg.root / app.project_path(e)) for e in expecteds):
-                continue
-            expected_proj = ", ".join(app.project_path(e) for e in expecteds)
+        expected_proj = ", ".join(expecteds)
         stem = test_stem(rel)
         existing = walks.get((app.path, app.stack), [])
         existing_proj = [app.project_path(r) for r in existing]
