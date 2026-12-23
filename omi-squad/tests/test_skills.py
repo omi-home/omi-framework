@@ -205,6 +205,13 @@ class Skill(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn("`Proof:", (PLUGIN / "templates" / name).read_text(encoding="utf-8"))
 
+    def test_reviewer_asks_proof_only_of_requests_that_list_it(self):
+        # Catches: a plan review, whose request has no proof section, raising a risk for the missing proof.
+        text = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in text.splitlines() if "`Proof:`" in line)
+        self.assertIn("When the request lists the engineer's `Proof:` lines", bullet)
+        self.assertIn("A plan review's request has no proof section: there a missing proof is no finding", bullet)
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):
