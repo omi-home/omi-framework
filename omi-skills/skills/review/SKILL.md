@@ -61,7 +61,12 @@ Modes:
    per item, O(n^2) on big input, per-process state that must be shared.
 4. **Missing test:** risky new logic (a branch, a parser, money, security,
    data writes, a bug fix) with no test that fails when it breaks. One good
-   test, not coverage.
+   test, not coverage. Check the change's tests against five rules:
+   - A test fails when the check it covers is deleted.
+   - Each refusal and error branch has a test.
+   - Fixtures can expose the bug: a user without rights, names outside ASCII, contents compared and not only length.
+   - Concurrency tests wait on an event and end in a failure, not a hang.
+   - Set-up is reused, not copied.
 5. **Speed:** big slowdowns are problems. Small wins (work repeated in a hot
    loop) are suggestions; some software counts every millisecond.
 6. **Architecture** (fixed check, every change): SOLID and Clean Architecture, rules

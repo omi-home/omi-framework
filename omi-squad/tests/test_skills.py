@@ -149,11 +149,32 @@ class Skill(unittest.TestCase):
         for text in ("bug", "quality-control accept", "--reason", "Not verified"):
             self.assertIn(text, body)
 
+    def test_quality_control_docker_covered(self):
+        # Catches: main not told what the notes after `passed` ask of it, or the setting offered without its risk.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if line.startswith("| `quality-control <repo> passed`"))
+        for text in ("`not on real Docker: <ids>`", "`### Not verified`"):
+            self.assertIn(text, row)
+        rows = [line for line in body.splitlines() if "`Docker changed during the run: ...`" in line]
+        self.assertEqual(len(rows), 1)
+        for text in ("| any `quality-control` stop", "tell the user", "remove nothing yourself"):
+            self.assertIn(text, rows[0])
+        section = body.partition("\n## Quality control\n")[2].partition("\n## ")[0]
+        self.assertIn("squad-config set quality_control_docker on", section)
+        self.assertIn("host", section)
+
     def test_quality_control_template_names_context(self):
         # Catches: the QC agent not told where the cited plans and the board snapshot are.
         text = (PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("/runs/<key>/context/", text)
         self.assertIn("omi_board.py --root /runs/<key>/context/board", text)
+
+    def test_quality_control_template_covers_docker(self):
+        # Catches: the QC agent with the host's Docker not told its limits, or without it not told to mark a stand-in.
+        text = (PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        section = text.partition("\n## Docker\n")[2].partition("\n## ")[0]
+        for word in ("$OMI_QC_SCRATCH", "docker run --rm", "prune", "privileged", "`not on real Docker:`"):
+            self.assertIn(word, section)
 
     def test_reviewer_runs_architecture_check(self):
         # Catches: the reviewer role template no longer running the review skill's Architecture check.
@@ -177,6 +198,25 @@ class Skill(unittest.TestCase):
         self.assertIn("framework-feedback", body)
         row = next(line for line in body.splitlines() if "framework issue refused" in line)
         self.assertIn("delete that block from `runs/OMI-n/framework-issues.md`", row)
+
+    def test_templates_ask_for_proof(self):
+        # Catches: an engineer never asked for proof, or a reviewer not told what to do with it.
+        for name in ("report.md", "engineer/AGENTS.md", "reviewer/AGENTS.md"):
+            with self.subTest(name):
+                self.assertIn("`Proof:", (PLUGIN / "templates" / name).read_text(encoding="utf-8"))
+
+    def test_reviewer_asks_proof_only_of_requests_that_list_it(self):
+        # Catches: a plan review, whose request has no proof section, raising a risk for the missing proof.
+        text = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in text.splitlines() if "`Proof:`" in line)
+        self.assertIn("When the request lists the engineer's `Proof:` lines", bullet)
+        self.assertIn("A plan review's request has no proof section: there a missing proof is no finding", bullet)
+
+    def test_docker_change_of_own_resources_after_a_merge(self):
+        # Catches: main bothering the user with the group a merged task removed by itself.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "`Docker changed during the run: ...`" in line)
+        self.assertIn("(this workspace's own)` needs no report when a task merged during the run", row)
 
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):

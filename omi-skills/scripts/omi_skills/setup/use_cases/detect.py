@@ -46,7 +46,7 @@ def detect(root, tree: ProjectTree) -> dict:
     code = [a for a in apps if a["stack"] != "database"]
     has_features = any(tree.has_features(a["_here"], a["stack"]) for a in code)
     config_extra = {}
-    if code and not has_features:
+    if not apps or (code and not has_features):
         config_extra["architecture"] = True
     elif code:
         notes.append("architecture rules are off: the project has features already; ask whether to turn them on")

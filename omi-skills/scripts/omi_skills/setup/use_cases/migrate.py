@@ -17,7 +17,11 @@ def migrate(root, files: SettingsFile) -> list[str]:
         skills = json.loads(files.read_text(legacy))
     except json.JSONDecodeError as e:
         raise ValueError(f"{LEGACY_CONFIG}: invalid JSON ({e.msg}, line {e.lineno})") from None
-    files.save(root, _with_skills(root, skills, files.read(root)))
+    existing = files.read(root)
+    # _with_skills fills a section with no apps; here that would drop the legacy file's other keys.
+    if "skills" in (existing or {}):
+        raise ValueError(f"{SETTINGS_PATH} already has a skills section, not overwritten")
+    files.save(root, _with_skills(root, skills, existing))
     done = [f"moved {LEGACY_CONFIG} -> {SETTINGS_PATH} (skills)"]
     old = root / LEGACY_STATE_DIR
     for name in STATE_FILES:

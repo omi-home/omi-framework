@@ -137,7 +137,8 @@ export function squadPanel(s, ctx) {
   const exec = `<section class="sq-panel" aria-label="Execution">${head(ICON.play, "var(--accent)", "Execution", "how tasks run", true)}
     ${srow("Runner", "Where agents run. Only Docker for now.", `<span class="ro">${esc(s.runner)}</span>`)}
     ${srow("Base branch", "Task branches start from it and merge back into it.", `<span class="ro">${esc(s.base_branch)}</span>`)}
-    ${steppers.map(([k, l, h, min, max]) => srow(l, h, stepper(k, s[k], min, max))).join("")}</section>`;
+    ${steppers.map(([k, l, h, min, max]) => srow(l, h, stepper(k, s[k], min, max))).join("")}
+    ${srow("Quality control on host Docker", "Gives the quality control agent this machine's Docker, with all it can reach. Change it with <code>squad-config set quality_control_docker on|off</code>.", `<span class="ro">${esc(s.quality_control_docker)}</span>`)}</section>`;
   const quota = `<section class="sq-panel" aria-label="Quota and accounts">${head(ICON.gauge, "var(--st-progress)", "Quota &amp; accounts", "which account a run takes")}
     ${srow("Account pick", squadHelp("account_pick", s), `<div class="seg" role="group" aria-label="Account pick">${PICK_MODES.map((m) => `<button data-pick="${m[0]}" aria-pressed="${m[0] === pickMode(s).value}">${m[1]}</button>`).join("")}</div>`, "h-account_pick")}
     ${srow("Quota threshold", squadHelp("quota_threshold", s), thresholdSlider(s.quota_threshold), "h-quota_threshold")}

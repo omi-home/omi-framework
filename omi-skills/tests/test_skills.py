@@ -118,6 +118,12 @@ class SkillLint(unittest.TestCase):
         brainstorm = (SKILLS / "brainstorm/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("## Acceptance criteria", brainstorm)
 
+    def test_quality_control_allows_the_role_s_marked_stand_in(self):
+        # Catches: the skill forcing CANNOT_CHECK where the role's rules allow a marked stand-in for a missing tool.
+        skill = (SKILLS / "quality-control/SKILL.md").read_text(encoding="utf-8")
+        bullet = skill.partition("- **CANNOT_CHECK:**")[2].partition("\n\n")[0]
+        self.assertIn("marked stand-in", " ".join(bullet.split()))
+
     def test_framework_feedback_skill(self):
         # Catches: the command missing its parts, --redact sent with an empty list, or --project taking the framework's name.
         text = (SKILLS / "framework-feedback/SKILL.md").read_text(encoding="utf-8")
@@ -204,6 +210,20 @@ class SkillLint(unittest.TestCase):
         self.assertIn("grep its callers", plan)
         review = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("A module the task's Files mark (no test: <reason>) is exempt.", review)
+
+    def test_engineer_and_reviewer_share_the_five_test_rules(self):
+        # Catches: a rule the reviewer checks that the engineer never read, or the two texts drifting apart.
+        rules = ("- A test fails when the check it covers is deleted.",
+                 "- Each refusal and error branch has a test.",
+                 "- Fixtures can expose the bug: a user without rights, names outside ASCII, contents compared and not "
+                 "only length.",
+                 "- Concurrency tests wait on an event and end in a failure, not a hang.",
+                 "- Set-up is reused, not copied.")
+        for name in ("execute/references/testing.md", "review/SKILL.md"):
+            lines = [line.strip() for line in (SKILLS / name).read_text(encoding="utf-8").splitlines()]
+            for rule in rules:
+                with self.subTest(file=name, rule=rule):
+                    self.assertIn(rule, lines)
 
     def test_review_quick_format_has_no_emoji(self):
         # Catches: severity emoji or a missing file/Verdict in the quick format.

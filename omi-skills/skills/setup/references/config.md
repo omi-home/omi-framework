@@ -32,6 +32,7 @@ folder's name as the project. `redact`: words removed from reports (case-insensi
 
 | Field | Meaning |
 |---|---|
+| `apps` | The list of apps (required). It may be empty, for a project with no app yet: omi-check then checks nothing, and once an app exists `detect --write` fills in `apps`, and `verify` only when that list is empty or missing. |
 | `apps[].path` | App folder, relative to the project root, `/` separators. Must exist. `.` when the app is the project root; it then skips the other apps' folders. |
 | `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |

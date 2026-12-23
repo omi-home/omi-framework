@@ -1,12 +1,13 @@
 """run_task: the one free nudge for a missing report; its run-folder files (and review's) through `p.runs`."""
 import dataclasses
 import json
+import re
 import unittest
 from unittest import mock
 from types import SimpleNamespace
 
 from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
-from fake_squad import PipelineBase
+from fake_squad import PipelineBase, ReviewAgents
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import run_task as run_task_use
@@ -178,6 +179,101 @@ class ReportNudge(PipelineBase):
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
 
 
+class ProofNudge(PipelineBase):
+    """A DONE report without proof on a medium or high risk task goes back to the engineer once, uncounted."""
+    NUDGE = "/runs/OMI-2/proof-nudge.md"
+
+    def _run(self, *rounds, risk="medium", **opts):
+        """run_task of OMI-2; engineer run n writes its report with `rounds[n]` (agent_writes options, last repeats)."""
+        self.board.call("edit", "OMI-2", "--risk", risk)
+        agents = [self.fake.agent_writes({"a.go": f"package a // {n}\n"}, **r) for n, r in enumerate(rounds)]
+        self.fake.agent = lambda *args: (agents.pop(0) if len(agents) > 1 else agents[0])(*args)
+        return run_task(self.ports(), self.sq, "OMI-2", **opts)
+
+    def _messages(self):
+        """The message file of every engineer resume, in order."""
+        return [re.search(r"/runs/OMI-2/[\w-]+\.md", " ".join(argv)).group(0) for argv in self.fake.harness_argvs()[1:]]
+
+    def _attempts(self):
+        return RunState(self.sq).load("OMI-2")["attempts"]
+
+    def test_no_proof_is_asked_for_once_then_goes_on(self):
+        # Catches: a report without proof reaching the gate unasked, asked for twice, or counted as an attempt.
+        for risk in ("medium", "high"):
+            with self.subTest(risk=risk):
+                self.tearDown()
+                self.setUp()
+                stop = self._run({"proof": ()}, risk=risk)   # the second report has no proof either
+                self.assertEqual(stop.kind, "merged", stop.detail)
+                self.assertEqual((self._messages(), self._attempts()), ([self.NUDGE], 0))
+                self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+
+    def test_nudge_asks_for_the_whole_report_with_proof(self):
+        # Catches: a nudge that does not say where the report goes or what it must hold.
+        seen = []
+        self._run({"proof": ()}, {"also": lambda key, cwd: seen.append(
+            (self.fake.runs(key) / "proof-nudge.md").read_text(encoding="utf-8"))})
+        self.assertIn("/runs/OMI-2/report.md", seen[0])
+        self.assertIn("`Proof:`", seen[0])
+
+    def test_later_fix_round_is_not_nudged_again(self):
+        # Catches: every fix round without proof costing one more engineer run.
+        self.fake.verify_plan.write_text("1")   # the gate fails once: a fix round runs
+        stop = self._run({"proof": ()})
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual((self._messages(), self._attempts()), ([self.NUDGE, "/runs/OMI-2/gate-fail-1.md"], 1))
+
+    def test_low_risk_or_a_given_reason_is_not_nudged(self):
+        for risk, proof in (("low", ()), ("medium", ("none (docs only)",))):
+            with self.subTest(risk=risk):
+                self.tearDown()
+                self.setUp()
+                stop = self._run({"proof": proof}, risk=risk)
+                self.assertEqual((stop.kind, self._messages()), ("merged", []), stop.detail)
+
+    def test_nudge_run_without_a_report_gets_the_missing_report_resume(self):
+        # Catches: a proof nudge that loses the report going to the gate, or stopping for main at once.
+        stop = self._run({"proof": ()}, {"status": None}, {})
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual((self._messages(), self._attempts()), ([self.NUDGE, "/runs/OMI-2/report-nudge.md"], 0))
+
+    def test_nudge_run_that_stops_ends_the_pipeline(self):
+        # Catches: the stop of the nudge run dropped, so blocked work goes to the gate.
+        stop = self._run({"proof": ()}, {"status": "BLOCKED", "question": "which?"})
+        self.assertEqual((stop.kind, stop.detail), ("blocked", "which?"))
+
+    def test_manual_gate_result_or_an_undone_report_is_not_nudged(self):
+        # Catches: a passed manual gate thrown away by a new engineer run, or proof asked of a blocked report.
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        folder = self.fake.runs("OMI-2")
+        folder.mkdir(parents=True, exist_ok=True)
+        passed, reached = (True, "", [], None), Stop("OMI-2", "findings", "review reached")
+        for status, result in (("DONE", passed), ("BLOCKED", None)):
+            with self.subTest(status=status), mock.patch.object(run_task_use, "gate", return_value=passed), \
+                    mock.patch.object(run_task_use, "review", return_value=reached):
+                (folder / "report.md").write_text(f"Status: {status}\nRulings: none\n", encoding="utf-8")
+                stop = run_task(self.ports(), self.sq, "OMI-2", start="gate", gate_result=result)
+                self.assertEqual((stop.detail, self.fake.harness_argvs()), ("review reached", []))
+
+
+    def test_a_nudge_that_never_ran_is_asked_for_again(self):
+        # Catches: a resume ending at quota or infra before the engineer ran using up the task's one request.
+        for ended in (Stop("OMI-2", "quota", "resting"), Stop("OMI-2", "infra", "down"), InfraError("docker down")):
+            with self.subTest(ended=repr(ended)):
+                self.tearDown()
+                self.setUp()
+                with mock.patch.object(run_task_use.fix_round_use, "fix_round", side_effect=[ended]):
+                    if isinstance(ended, InfraError):
+                        with self.assertRaises(InfraError):
+                            self._run({"proof": ()})
+                    else:
+                        self.assertEqual(self._run({"proof": ()}).kind, ended.kind)
+                self.assertNotIn("proof_nudged", RunState(self.sq).load("OMI-2"))
+                stop = run_task(self.ports(), self.sq, "OMI-2")
+                self.assertEqual(stop.kind, "merged", stop.detail)
+                self.assertEqual(self._messages()[-1], self.NUDGE)
+
+
 ITEM = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high", "stage": "gate",
         "files": [], "parent": None}
 
@@ -229,25 +325,6 @@ class RunFolderInMemory(unittest.TestCase):
         self.runs.write("OMI-2", "context/plan/p.md", "x")
         self.assertEqual(_names(self.p, "OMI-2"), {"summary.md", "gate-fail-1.md", "context"})
         self.assertEqual(_names(self.p, "OMI-9"), set())
-
-
-class ReviewAgents:
-    """The agents port of a reviewer that writes `review` (None: writes nothing) into the run folder."""
-
-    def __init__(self, runs, review=None):
-        self.runs, self.review, self.runs_called = runs, review, []
-
-    def last_run(self, key, role):
-        return None
-
-    def refresh_packet(self, key):
-        self.refreshed = getattr(self, "refreshed", []) + [key]
-
-    def agent_run(self, key, **kwargs):
-        self.runs_called.append(kwargs)
-        if self.review is not None:
-            self.runs.write(key, "review.md", self.review)
-        return Outcome("ok", "")
 
 
 class GateStart(PipelineBase):
@@ -326,6 +403,34 @@ class RescueFirst(PipelineBase):
         stop = self._run(self._ports(resumed=Outcome("ok", "")), start="recover")
         self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "/runs/OMI-2/report-nudge.md", "gate"]))
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
+
+    def test_run_with_a_profile_resumes_a_killed_run_on_it(self):
+        # Catches: `run --profile P` on a killed command's item dropping P, so the last profile resumes (F-223).
+        for killed, outcomes in (("no_report", ["infra"]), ("cut_off", ["no_report", "infra"])):
+            with self.subTest(killed=killed):
+                self.board.move_stage("OMI-2", "running")
+                want, profiles, ports = ["eng-b"] * len(outcomes), [], self._ports()
+                ports.agents.resume = lambda key, message_file, profile=None: \
+                    profiles.append(profile) or Outcome(outcomes.pop(0), "x")
+                with mock.patch.object(run_task_use, "_collect_killed", return_value=Stop("OMI-2", killed, "x")):
+                    self._run(ports, profile="eng-b")
+                self.assertEqual(profiles, want)
+
+    def test_proof_nudge_of_a_recovered_run_is_on_the_given_profile(self):
+        # Catches: `run --profile P` on a killed run with a DONE report without proof resuming on the last profile.
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        for resumed, want in (("ok", ["eng-b"]), ("no_report", ["eng-b", "eng-b"])):
+            with self.subTest(resumed=resumed):
+                state = RunState(self.sq).load("OMI-2")
+                state.pop("proof_nudged", None)
+                RunState(self.sq).save("OMI-2", state)
+                self.board.move_stage("OMI-2", "running")
+                profiles, outcomes = [], [resumed, "ok"]
+                ports = self._ports("Status: DONE\nRulings: none\n")
+                ports.agents.resume = lambda key, message_file, profile=None: \
+                    profiles.append(profile) or Outcome(outcomes.pop(0), "")
+                self._run(ports, profile="eng-b")
+                self.assertEqual(profiles, want)
 
     def test_dispatch_of_an_interrupted_item_recovers_it(self):
         # Catches: `run` on a killed command's item dispatching again, its branch reset dropping the unpushed commits.

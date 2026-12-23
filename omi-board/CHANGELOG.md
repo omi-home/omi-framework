@@ -1,3 +1,18 @@
+## 0.20.0 (2026-12-23)
+
+### Features
+
+- setting quality_control_docker
+
+### Fixes
+
+- keep the board skill within 80 lines
+
+### Not verified
+
+- OMI-517.6: With `quality_control_docker` on, `docker version` inside the quality control container shows the host's server, and a container started from there with a mount from the scratch folder sees its files. (checked by hand on real Docker Desktop (server 29.8.1, Windows) at 8e4b2ac, without a full quality control run by an agent)
+- OMI-517.9: After a quality control run with Docker on, no container, volume or scratch folder of its throwaway workspaces is left, and a container that existed before is still there. (checked by hand on real Docker Desktop (server 29.8.1, Windows) at 8e4b2ac, without a full quality control run by an agent)
+
 ## 0.19.1 (2026-12-23)
 
 ### Fixes

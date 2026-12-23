@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import JOBS, PLUGIN, git, make_repo, make_root
+from omi_squad.agents.domain.report import Outcome
 from omi_squad.pipeline.use_cases import merge, run_task
 from omi_squad.pipeline.use_cases.run import run
 from omi_squad.plan.use_cases.init import init as plan_init
@@ -94,6 +95,8 @@ class FakeHost:
     def __init__(self):
         self.calls, self.running, self.stopped, self.work, self.labels = [], set(), set(), {}, {}
         self.volumes = {}   # volume name -> its --label values
+        self.images = {}    # image name -> its --label values
+        self.socket = True   # False: the host's Docker socket cannot be mounted
 
     def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
         self.calls.append(list(argv))
@@ -118,6 +121,16 @@ class FakeHost:
             elif sub == "rm":
                 for name in rest[1:]:
                     self.volumes.pop(name, None)
+        elif verb == "image" and rest[:1] == ["ls"]:
+            wanted = {rest[i + 1].removeprefix("label=") for i, a in enumerate(rest) if a == "--filter"}
+            out = "\n".join(f"{n} {n}" for n, labels in sorted(self.images.items()) if not wanted - labels)
+        elif verb == "rmi":
+            for name in rest:
+                self.images.pop(name, None)
+        elif verb == "run" and "stat" in rest:   # the quality control probe for the socket's group
+            if not self.socket:
+                raise InfraError("docker run: bind source path does not exist: /var/run/docker.sock")
+            out = "998\n"
         elif verb == "run" and "--name" in rest:
             name = rest[rest.index("--name") + 1]
             self.running.add(name)
@@ -134,8 +147,26 @@ class FakeHost:
             self.stopped.difference_update(rest)
         return subprocess.CompletedProcess(argv, 0, out, "")
 
+    def add_container(self, name, *labels):
+        """A running container somebody else than the squad under test started."""
+        self.running.add(name)
+        self.labels[name] = set(labels)
+
+    @staticmethod
+    def _wide(rest):
+        """`--format` of the quality control listings: id and name (the fake's ids are the names), then the label."""
+        shown = rest[rest.index("--format") + 1] if "--format" in rest else ""
+        return shown.startswith(("{{.ID}} {{.Names}}", "{{.Name}} {{.Name}}"))
+
+    @staticmethod
+    def _wide_row(name, labels):
+        squads = [label.partition("=")[2] for label in labels if label.startswith("omi.squad=")]
+        return " ".join([name, name, *squads[:1]])
+
     def _row(self, name, rest):
         """`--format` naming `omi.task` gets the owner after the name; any other format gets the name."""
+        if self._wide(rest):
+            return self._wide_row(name, self.labels.get(name, ()))
         if "--format" not in rest or "omi.task" not in rest[rest.index("--format") + 1]:
             return name
         owners = [label.partition("=")[2] for label in self.labels.get(name, ()) if label.startswith("omi.task=")]
@@ -144,6 +175,8 @@ class FakeHost:
     def _volume_row(self, name, rest):
         """`volume ls --format` naming `omi.task`: `{{.Name}} {{.Label "omi.task"}}` is name and owner;
         `-q` (or no format) is the name alone."""
+        if self._wide(rest):
+            return self._wide_row(name, self.volumes.get(name, ()))
         if "--format" not in rest or "omi.task" not in rest[rest.index("--format") + 1]:
             return name
         owners = [label.partition("=")[2] for label in self.volumes.get(name, ()) if label.startswith("omi.task=")]
@@ -280,9 +313,10 @@ class FakeSquad:
         return self.root / ".omi" / "squad" / "runs" / key
 
     def agent_writes(self, files, status="DONE", rulings=(), question="", session="s-1", ok=True, also=None,
-                     skills=()):
+                     skills=(), proof=("none (scripted)",)):
         """files: dict, or a function key -> dict. also: a function (key, cwd) run before committing.
-        skills: names of the skills the run calls (stream-json lines before the result)."""
+        skills: names of the skills the run calls (stream-json lines before the result).
+        proof: one `Proof:` line of the report per entry; () writes none."""
         def agent(slot, argv, cwd):
             key = key_of(argv)
             for name, text in (files(key) if callable(files) else files).items():
@@ -294,7 +328,8 @@ class FakeSquad:
             if git(cwd, "status", "--porcelain"):
                 git(cwd, "add", "-A")
                 git(cwd, "commit", "-q", "-m", f"feat: {key}")
-            report = [f"Status: {status}", "Rulings: " + ("\n".join(rulings) if rulings else "none")]
+            report = [f"Status: {status}", "Rulings: " + ("\n".join(rulings) if rulings else "none"),
+                      *(f"Proof: {line}" for line in proof)]
             if question:
                 report.append(f"Question: {question}")
             if status is not None:
@@ -339,13 +374,32 @@ class FakeSquad:
 
     def push_to_develop(self, files, message="feat: elsewhere"):
         """Another change lands on hub develop (as if a task merged meanwhile)."""
-        scratch = self.tmp / f"scratch-{len(self.calls)}"
+        scratch = Path(tempfile.mkdtemp(prefix="scratch-", dir=self.tmp))
         subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.hub()), str(scratch)], check=True)
         for name, text in files.items():
             target = scratch / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
         git(scratch, "add", "-A"); git(scratch, "commit", "-q", "-m", message); git(scratch, "push", "-q")
+
+
+class ReviewAgents:
+    """The agents port of a reviewer that writes `review` (None: writes nothing) into the run folder."""
+
+    def __init__(self, runs, review=None):
+        self.runs, self.review, self.runs_called = runs, review, []
+
+    def last_run(self, key, role):
+        return None
+
+    def refresh_packet(self, key):
+        self.refreshed = getattr(self, "refreshed", []) + [key]
+
+    def agent_run(self, key, **kwargs):
+        self.runs_called.append(kwargs)
+        if self.review is not None:
+            self.runs.write(key, "review.md", self.review)
+        return Outcome("ok", "")
 
 
 class PipelineBase(unittest.TestCase):

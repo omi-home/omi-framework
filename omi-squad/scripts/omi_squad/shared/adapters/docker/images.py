@@ -15,6 +15,7 @@ from ...domain.paths import squad_dir
 from ...domain.squad import Squad
 from ...domain.stacks import ROLE_SKILLS, stacks_of
 from . import cli as docker_cli
+from . import host_access
 
 DOCKER_DIR = PLUGIN_DIR / "docker"
 JOBS_DIR = PLUGIN_DIR / "scripts" / "omi_squad" / "entry" / "jobs"   # copied alone into the image at /opt/omi/jobs
@@ -125,7 +126,7 @@ def _take_lock(lock: Path, image: str) -> bool:
 
 def ensure_image(sq: Squad, harness: str | None = None, extra: tuple[str, ...] = ()) -> str:
     """Build the harness's image if missing; a rebuild removes the workspace's containers on other images and older
-    images (every harness's current image stays, browser variant included). Returns its name.
+    images (every harness's current image stays, quality control's variants included). Returns its name.
     A lock file serialises builds: a command that waited finds the image built and does nothing more."""
     docker_cli.ensure_daemon()
     image = image_name(sq, *versions(sq), harness, extra)
@@ -140,8 +141,8 @@ def ensure_image(sq: Squad, harness: str | None = None, extra: tuple[str, ...] =
             return image
         build_context(sq, context, harness, extra)
         docker_cli.run(["docker", "build", "-t", image, "--label", label(sq), str(context)])
-        current = {image_name(sq, *versions(sq), h) for h in (None, *ADAPTERS)}
-        current |= {image_name(sq, *versions(sq), h, ("browser",)) for h in (None, *ADAPTERS)}
+        current = {image_name(sq, *versions(sq), h, layers) for h in (None, *ADAPTERS)
+                   for layers in ((), ("browser",), ("browser", host_access.LAYER))}
         current.add(image)
         listed = [c.split() for c in docker_cli.lines(docker_cli.run(
             ["docker", "ps", "-a", "--filter", f"label={label(sq)}", "--format", "{{.Names}} {{.Image}}"]))]

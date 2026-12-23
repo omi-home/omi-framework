@@ -25,6 +25,12 @@ def _parse_row(line: str) -> dict | None:
             "files": cells[4] if len(cells) > 4 else "", "accepted": accepted, "text": text}
 
 
+def stand_in(row: dict) -> bool:
+    """A PASS the agent got from a stand-in: its evidence starts with `not on real Docker:`."""
+    return row["result"] == "PASS" and \
+        row.get("evidence", "").lstrip("`* ").lower().startswith("not on real docker:")
+
+
 def parse_report(text: str) -> list[dict]:
     """Parse an acceptance.md body: optional `develop: <sha>` header line, then the table rows."""
     rows = []

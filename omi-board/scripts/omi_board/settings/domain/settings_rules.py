@@ -2,7 +2,8 @@
 from ...shared.domain.errors import BoardError
 
 DEFAULTS = {"runner": "docker", "base_branch": "develop", "max_parallel": 2, "max_attempts": 2, "quota_threshold": 90,
-            "account_pick": "priority", "gate_slots": 2, "quota_refresh_minutes": 10}
+            "account_pick": "priority", "gate_slots": 2, "quota_refresh_minutes": 10,
+            "quality_control_docker": "off"}
 PICK_MODES = ("priority", "least_used", "round_robin")
 INT_SETTINGS = {"max_parallel": (1, None), "max_attempts": (1, None), "quota_threshold": (1, 100), "gate_slots": (1, 8),
                 "quota_refresh_minutes": (0, 1440)}
@@ -21,6 +22,8 @@ def check_setting(key, value) -> str:
         raise BoardError("base_branch cannot be empty")
     if key == "account_pick" and text not in PICK_MODES:
         raise BoardError(f"account_pick '{text}' must be one of {', '.join(PICK_MODES)}")
+    if key == "quality_control_docker" and text not in ("on", "off"):
+        raise BoardError(f"quality_control_docker '{text}' must be on or off")
     if key in INT_SETTINGS:
         low, high = INT_SETTINGS[key]
         if not text.isdecimal() or int(text) < low or (high is not None and int(text) > high):

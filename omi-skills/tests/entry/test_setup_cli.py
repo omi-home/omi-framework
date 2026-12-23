@@ -1,6 +1,7 @@
 """setup_cli entry: detect, migrate, isolation and scaffold commands over a throwaway project."""
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,6 +39,75 @@ class SetupCli(unittest.TestCase):
         written = json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))["skills"]
         self.assertEqual(written["apps"], [{"path": ".", "stack": "go"}])
         self.assertEqual(run(["detect", "--root", str(root), "--write"])[0], 1)
+
+    def test_write_opts_in_an_empty_project_and_fills_it_later(self):
+        # Catches: an empty project refused; hand-set keys lost or a listed app overwritten afterwards.
+        root = make_project(self.tmp, None, {"api/.git/HEAD": "ref: refs/heads/main\n"})
+        argv = ["detect", "--root", str(root), "--write"]
+        settings = root / ".omi/omi-setting.json"
+        hint = "omi-setup: no app found yet; run detect --write again once one exists"
+        code, out = run(argv)
+        self.assertEqual(code, 0)
+        self.assertIn(hint, out)
+        first = settings.read_bytes()
+        skills = json.loads(first)["skills"]
+        self.assertEqual((skills["apps"], skills["architecture"]), ([], True))
+        self.assertEqual(run(argv)[0], 0)
+        self.assertEqual(settings.read_bytes(), first)
+        check = subprocess.run([sys.executable, str(SCRIPTS / "omi-check.py"), "--root", str(root)],
+                               capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+        data = json.loads(first)
+        data["skills"]["mode"] = "warn"
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        (root / "api/go.mod").write_text("module x\n", encoding="utf-8")
+        (root / "api/main.go").write_text("package main\n", encoding="utf-8")
+        code, out = run(argv)
+        self.assertEqual(code, 0)
+        self.assertNotIn(hint, out)
+        skills = json.loads(settings.read_bytes())["skills"]
+        self.assertEqual(skills["apps"], [{"path": "api", "stack": "go"}])
+        self.assertEqual((skills["mode"], skills["architecture"]), ("warn", True))
+        filled = settings.read_bytes()
+        self.assertEqual(run(argv)[0], 1)
+        self.assertEqual(settings.read_bytes(), filled)
+
+    def test_write_prints_the_saved_section_after_filling_it(self):
+        # Catches: the proposal printed for a filled section, so setup asks about rules that are already on.
+        for flags in ([], ["--json"]):
+            with self.subTest(flags=flags):
+                root = make_project(self.tmp / f"p{len(flags)}", None, {})
+                root.mkdir(exist_ok=True)
+                argv = ["detect", "--root", str(root), "--write", *flags]
+                self.assertEqual(run(argv)[0], 0)
+                settings = root / ".omi/omi-setting.json"
+                data = json.loads(settings.read_bytes())
+                data["skills"].update(mode="warn", verify=["make lint"])
+                settings.write_text(json.dumps(data), encoding="utf-8")
+                (root / "api/internal/orders").mkdir(parents=True)
+                (root / "api/internal/orders/service.go").write_text("package orders\n", encoding="utf-8")
+                (root / "api/go.mod").write_text("module x\n", encoding="utf-8")
+                (root / "Makefile").write_text("test:\n\tgo test ./...\n", encoding="utf-8")
+                out = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                    self.assertEqual(setup_cli.main(argv), 0)
+                text = out.getvalue()
+                printed = json.loads(text)["config"] if flags else json.JSONDecoder().raw_decode(text)[0]
+                self.assertEqual(printed, json.loads(settings.read_bytes())["skills"])
+                self.assertEqual((printed["mode"], printed["architecture"], printed["verify"]),
+                                 ("warn", True, ["make lint"]))
+                self.assertNotIn("architecture rules are off", text)
+
+    def test_write_with_json_keeps_the_no_app_hint_off_stdout(self):
+        # Catches: the hint breaking the JSON a caller parses.
+        root = make_project(self.tmp, None, {})
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = setup_cli.main(["detect", "--root", str(root), "--write", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["config"]["apps"], [])
+        self.assertIn("no app found yet", err.getvalue())
 
     def test_write_merges_and_never_overwrites(self):
         # Catches: setup dropping another module's section, or replacing an existing skills section.

@@ -51,9 +51,25 @@ class Report(unittest.TestCase):
         for name, (text, expected) in cases.items():
             with self.subTest(name):
                 self.path.write_text(text, encoding="utf-8")
-                self.assertEqual(report.parse_report(self.path.read_text(encoding="utf-8")), expected)
+                self.assertEqual(report.parse_report(self.path.read_text(encoding="utf-8")), {"proof": [], **expected})
         self.path.unlink()
         self.assertIsNone(report.parse_report("")["status"])
+
+    def test_proof_lines(self):
+        # Catches: proof lines lost, reordered or eating the question, or an empty proof taken for a given one.
+        first, second = "a.py:3 limit removed -> t.py::T::test_limit failed", "b.py:9 refusal removed -> t.py::T::test_no failed"
+        cases = {
+            "two in order": (f"Proof: {first}\nProof:  {second} \n", [first, second]),
+            "none with a reason": ("Proof: none (docs only)\n", ["none (docs only)"]),
+            "bare none": ("Proof: none\n", []),
+            "empty brackets": ("Proof: none ()\n", []),
+            "empty": ("Proof:\n", []),
+            "no line": ("", []),
+        }
+        for name, (lines, proof) in cases.items():
+            with self.subTest(name):
+                got = report.parse_report(f"Status: BLOCKED\nRulings: none\n{lines}Question: which table?\n")
+                self.assertEqual((got["proof"], got["question"]), (proof, "which table?"))
 
     def test_cut_off_outcome_kind(self):
         # Catches: `cut_off` (a run cut off by the output limit, mapped by collect from the adapter's flag)

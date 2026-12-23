@@ -16,6 +16,7 @@ from ..pipeline.ports import Ports as PipelinePorts
 from ..plan.adapters.hub_repos import HubRepos
 from ..plan.ports import Ports as PlanPorts
 from ..plan.use_cases import sync as plan_sync
+from ..quality.adapters.host_docker import HostDocker
 from ..quality.adapters.report_files import ReportFiles
 from ..quality.ports import Ports as QualityPorts
 from ..quality.use_cases import accept as quality_accept
@@ -189,7 +190,7 @@ def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:
     files = ReportFiles(sq, board, Git())
     return QualityPorts(board=board, agents=_Agents(sq, board), containers=DockerContainers(sq), plan=_Plan(sq, board),
                         release=PluginFiles(sq), reports=files, docs=files, git=files, state=files,
-                        locks=MergeLock(sq))
+                        locks=MergeLock(sq), host_docker=HostDocker(sq))
 
 
 class _Quality:

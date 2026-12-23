@@ -32,21 +32,21 @@ def _is_cut_off(stop: Stop | None) -> bool:
 
 
 def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
-                     counted: bool = False) -> Stop | None:
+                     counted: bool = False, profile: str | None = None) -> Stop | None:
     """One free resume asking the engineer to write its missing report. A second miss in the same round is
     the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed.
     A run cut off by the output limit is likewise resumed once in the same session with a smaller-steps
     prompt; a second cut-off stops as `infra` with that error. `counted` says the round that produced
     `stop` spent an attempt (a caller-side counted fix round): when the free resume then ends the round
     as infra/quota (or raises InfraError), the attempt is given back — an infra/quota failure is never
-    an attempt."""
+    an attempt. `profile` is the one main asked for; without it the resume runs on the last one."""
     if _is_cut_off(stop):
         message = write(p, key, "cutoff-resume.md",
                         "Your previous run hit the output limit. Continue the task from where you left "
                         "off, in smaller steps, commit as you go, and keep reasoning short between "
                         "steps.\n")
         try:
-            second = fix_round_use.fix_round(p, sq, key, message, count=False)
+            second = fix_round_use.fix_round(p, sq, key, message, count=False, profile=profile)
         except InfraError:
             if counted:
                 fix_round_use.refund(p, key)
@@ -57,7 +57,7 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
             fix_round_use.refund(p, key)
         if _is_cut_off(second):
             return Stop(key, "infra", second.detail)
-        return _nudge_no_report(p, sq, key, second)
+        return _nudge_no_report(p, sq, key, second, profile=profile)
     if stop is None or stop.kind != "no_report":
         return stop
     message = write(p, key, "report-nudge.md",
@@ -68,13 +68,47 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
     state = p.state.load(key)
     state["report_nudges"] = state.get("report_nudges", 0) + 1
     p.state.save(key, state)
-    second = fix_round_use.fix_round(p, sq, key, message, count=False)
+    second = fix_round_use.fix_round(p, sq, key, message, count=False, profile=profile)
     if second is None:
         return None
     if second.kind == "no_report":
         p.board.move_status(key, "blocked")
         return Stop(key, "blocked", "engineer wrote no valid report.md")
     return second
+
+
+def _forget_proof_nudge(p: Ports, key: str) -> None:
+    """The engineer never ran: the task keeps its one request for proof."""
+    state = p.state.load(key)
+    state.pop("proof_nudged", None)
+    p.state.save(key, state)
+
+
+def _nudge_proof(p: Ports, sq: Squad, key: str, profile: str | None = None) -> Stop | None:
+    """One free resume per task asking a medium or high risk item's engineer for the proof its DONE report lacks.
+    Whatever the second report says, the task goes on: the reviewer sees what is missing. `profile` as in
+    `_nudge_no_report`."""
+    state = p.state.load(key)
+    report = parse_report(p.runs.read(key, "report.md") or "")
+    if state.get("proof_nudged") or report["status"] != "DONE" or report["proof"] \
+            or p.board.show(key)["risk"] not in ("medium", "high"):
+        return None
+    state["proof_nudged"] = True
+    p.state.save(key, state)
+    message = write(p, key, "proof-nudge.md",
+                    f"Your report has no `Proof:` line. For each new check, limit, permission or error branch of this "
+                    f"task: remove or change it, run the test that covers it, see that test fail, and restore the "
+                    f"code. Where no test fails, write one that does and commit it. Then write /runs/{key}/report.md "
+                    f"again in full, in the format task.md gives, with its `Proof:` lines, or `Proof: none (<reason>)` "
+                    f"when the task adds no such behaviour.\n")
+    try:
+        stop = fix_round_use.fix_round(p, sq, key, message, count=False, profile=profile)
+    except InfraError:
+        _forget_proof_nudge(p, key)
+        raise
+    if stop and stop.kind in ("quota", "infra"):
+        _forget_proof_nudge(p, key)
+    return _nudge_no_report(p, sq, key, stop, profile=profile)
 
 
 def _collect_killed(p: Ports, key: str) -> Stop | None:
@@ -168,7 +202,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                                                           profile=profile),
                                 counted=counted)
     elif start == "recover":
-        stop = _nudge_no_report(p, sq, key, _collect_killed(p, key))
+        stop = _nudge_no_report(p, sq, key, _collect_killed(p, key), profile=profile)
     elif start == "dispatch" and p.state.load(key).get("last_stop") == "max_attempts" \
             and p.state.load(key)["attempts"] >= sq.max_attempts:
         attempts = p.state.load(key)["attempts"]
@@ -193,6 +227,9 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             ok, text, outside, stop = gate_result
             gate_result = None   # the manual gate's result feeds only the first loop iteration
         else:
+            stop = _nudge_proof(p, sq, key, profile if start == "recover" else None)
+            if stop:
+                return done(stop)
             ok, text, outside, stop = gate(p, sq, key)
         gated = False
         if not ok:

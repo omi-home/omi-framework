@@ -1,3 +1,28 @@
+## 0.17.0 (2026-12-23)
+
+### Features
+
+- quality control leaves nothing behind on the host's Docker
+- quality control can use the host's Docker
+- engineers prove that tests fail without the code
+
+### Fixes
+
+- leave the run's own throwaway resources out of the Docker changes (F-228)
+- a workspace path with a comma stays one --mount field (F-227)
+- the proof request of a recovered run uses run --profile (F-226)
+- a proof request that never ran is asked again (F-225)
+- mark a gone resource of this workspace in the Docker changes
+- a plan review asks no proof
+- a second quality control cannot touch a running one
+- the squad skill explains Docker changes for every stop
+- run --profile resumes a killed run on that profile (F-223)
+
+### Not verified
+
+- OMI-517.6: With `quality_control_docker` on, `docker version` inside the quality control container shows the host's server, and a container started from there with a mount from the scratch folder sees its files. (checked by hand on real Docker Desktop (server 29.8.1, Windows) at 8e4b2ac, without a full quality control run by an agent)
+- OMI-517.9: After a quality control run with Docker on, no container, volume or scratch folder of its throwaway workspaces is left, and a container that existed before is still there. (checked by hand on real Docker Desktop (server 29.8.1, Windows) at 8e4b2ac, without a full quality control run by an agent)
+
 ## 0.16.1 (2026-12-23)
 
 ### Fixes

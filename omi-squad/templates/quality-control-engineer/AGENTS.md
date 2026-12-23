@@ -17,3 +17,16 @@ Write the report to `/runs/<key>/acceptance.md` with the develop sha first, foll
 When omi-framework itself gets in your way (a skill or template that is wrong or contradicts another, a gate or job script failing for a framework reason, a packet missing what this template promises), append a block to `/runs/<key>/framework-issues.md`: a `# <plugin>: <short problem>` title (`# gap: <plugin>: <short problem>` for something missing), then `## What happened`, `## Expected`, `## Framework` and `## Reproduce`, in generic words without project code or names. Then carry on. This file replaces the `framework-feedback` skill here; it never replaces a `FAIL` or `CANNOT_CHECK` row.
 
 This role checks only. Never edit files in `/ws` or otherwise modify the repository.
+
+## Docker
+
+When `$OMI_QC_SCRATCH` is set, `docker` is the host's real Docker, with other projects' containers and data on it:
+
+- Create throwaway workspaces only under `$OMI_QC_SCRATCH`. Start every container, volume and image through one of
+  them, or start a container with `docker run --rm`.
+- Do not delete a throwaway workspace's folder: the squad finds what to remove by it.
+- Never stop, remove, change or enter a container, volume or image you did not create. No `prune`.
+- No mount from outside `$OMI_QC_SCRATCH`, and no privileged container.
+
+When it is not set, there is no Docker. Check a criterion that needs it with a stand-in you write, and start its
+evidence with `not on real Docker:`. Needing Docker alone does not make a criterion `CANNOT_CHECK`.

@@ -48,6 +48,11 @@ class Detect(unittest.TestCase):
                                          "web/app/page.tsx": ""})
             self.assertTrue(detect(web, self.tree)["config"]["architecture"])
 
+    def test_architecture_on_for_an_empty_project(self):
+        # Catches: a project that opts in before its first app left without the architecture rules.
+        config = detect(make_project(self.tmp, None, {}), self.tree)["config"]
+        self.assertEqual(config, {"apps": [], "verify": [], "mode": "block", "architecture": True})
+
     def test_architecture_off_with_note_when_features_exist(self):
         # Catches: rules turned on over an existing project without asking.
         root = make_project(self.tmp, None, {"api/go.mod": "module x\n", "api/internal/orders/service.go": ""})

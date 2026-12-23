@@ -116,8 +116,8 @@ def parse_skills(root: PurePath, source: str, data: object,
     if not isinstance(data, dict):
         raise ConfigError(f"{top}: must be an object")
     apps = data.get("apps")
-    if not isinstance(apps, list) or not apps:
-        raise ConfigError(f"{top}: 'apps' must be a non-empty list")
+    if not isinstance(apps, list):
+        raise ConfigError(f"{top}: 'apps' must be a list")
     mode = data.get("mode", "block")
     if mode not in MODES:
         raise ConfigError(f"{top}: mode '{mode}' is not one of {', '.join(MODES)}")

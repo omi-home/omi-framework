@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from .domain.docker_changes import Resource
 from ..agents.domain.report import Outcome
 
 
@@ -20,6 +21,13 @@ class Agents(Protocol):
 
 class Containers(Protocol):
     def remove_group(self, owner: str) -> None: ...
+
+
+class HostDocker(Protocol):
+    """The host's whole Docker, for a run that may use it (`quality_control_docker`). `clean` returns what stayed;
+    a second call tries that again, so its answer replaces the first one."""
+    def snapshot(self) -> dict[str, dict[str, Resource]]: ...
+    def clean(self, key: str) -> list[str]: ...
 
 
 class Plan(Protocol):
@@ -85,3 +93,4 @@ class Ports:
     git: GitFacts
     state: RunState
     locks: Locks
+    host_docker: HostDocker

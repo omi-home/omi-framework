@@ -4,6 +4,7 @@ import re
 from ..domain.findings import FINDING, new_findings, unread_verdict
 from ..domain.stops import Stop
 from ..ports import Ports
+from ...agents.domain.report import parse_report
 from ...shared.domain.squad import Squad
 
 
@@ -41,6 +42,8 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     died = state["reviewed_sha"] is None and p.runs.exists(key, "review-previous.md")
     answered = bool(fixes and (unchanged or died))
 
+    proof = parse_report(p.runs.read(key, "report.md") or "")["proof"] or ["none given"]
+
     def text(since: bool) -> str:
         diff = f"git diff {state['reviewed_sha']}..HEAD" if since else f"git diff origin/{sq.base_branch}...HEAD"
         lines = [f"# Review request: {key} {item['title']}", "",
@@ -58,6 +61,8 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
                 lines += [f"Main's answer to them: /runs/{key}/fix-{max(fixes)}.md. A question answered there, or a "
                           "finding main rejects there with a reason, is closed: mark it fixed and do not repeat it.",
                           ""]
+        lines += ["Engineer's proof that tests fail without the code (do not rerun it; a new check, limit, permission "
+                  "or error branch without proof is a `risk`):", *(f"- {line}" for line in proof), ""]
         lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
                   "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
         return "\n".join(lines) + "\n"

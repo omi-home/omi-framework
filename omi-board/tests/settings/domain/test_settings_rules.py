@@ -29,6 +29,15 @@ class SettingsRules(unittest.TestCase):
             check_setting("quota_refresh_minutes", "1441")
         self.assertEqual(str(cm.exception), "quota_refresh_minutes '1441' must be a whole number 0..1440")
 
+    def test_quality_control_docker_is_off_by_default_and_on_or_off(self):
+        # Catches: Docker given without being asked for, or a word other than on/off stored.
+        self.assertEqual(DEFAULTS["quality_control_docker"], "off")
+        self.assertEqual(check_setting("quality_control_docker", "on"), "on")
+        self.assertEqual(check_setting("quality_control_docker", "off"), "off")
+        with self.assertRaises(BoardError) as cm:
+            check_setting("quality_control_docker", "yes")
+        self.assertEqual(str(cm.exception), "quality_control_docker 'yes' must be on or off")
+
     def test_defaults(self):
         self.assertEqual(DEFAULTS["gate_slots"], 2)
         self.assertEqual(DEFAULTS["quota_refresh_minutes"], 10)

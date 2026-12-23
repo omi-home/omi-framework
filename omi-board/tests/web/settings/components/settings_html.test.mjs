@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { historyList, KEYS, PICK_MODES, REFRESH_PRESETS, stepper, refreshSeg, thresholdSlider, squadHelp, levelBadge, TABS, TAB_PANEL_ID, DIALOGS, accountsPanel, harnessesPanel, providersPanel } from "../../../../scripts/omi_board/web/settings/components/settings_html.js";
+import { historyList, KEYS, PICK_MODES, REFRESH_PRESETS, stepper, refreshSeg, thresholdSlider, squadHelp, levelBadge, TABS, TAB_PANEL_ID, DIALOGS, accountsPanel, harnessesPanel, providersPanel, squadPanel } from "../../../../scripts/omi_board/web/settings/components/settings_html.js";
 
 test("historyList keeps the newest 20, escapes, and has an empty state", () => {
   const now = Date.parse("2026-12-09T10:00:00Z");
@@ -113,4 +113,15 @@ test("account dialog has the quota source, minimum balance and quota URL fields"
   assert.match(DIALOGS, /<label for="a-qsrc">Quota source<\/label><select id="a-qsrc">/);
   assert.match(DIALOGS, /Minimum balance/);
   assert.match(DIALOGS, /<label for="a-qurl">Quota URL<\/label>/);
+});
+
+test("squadPanel shows quality_control_docker read-only in Execution", () => {
+  // Catches: the setting missing from the page, shown in another section, or given a control that changes it.
+  const html = squadPanel({ quality_control_docker: "on" }, ctx);
+  const execution = html.slice(html.indexOf('aria-label="Execution"'), html.indexOf('aria-label="Quota and accounts"'));
+  const row = execution.split('<div class="row">').find((r) => r.includes("<b>Quality control on host Docker</b>"));
+  assert.ok(row, "row in the Execution section");
+  assert.ok(row.includes("Gives the quality control agent this machine's Docker, with all it can reach. Change it with <code>squad-config set quality_control_docker on|off</code>."));
+  assert.match(row, /<span class="ro">on<\/span>/);
+  assert.doesNotMatch(row, /<button|<input|<select/);
 });

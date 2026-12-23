@@ -8,6 +8,7 @@ from ...domain.naming import label, container_name, group
 from ...domain.paths import squad_dir
 from ...domain.squad import Squad
 from . import cli as docker_cli
+from . import host_access
 from . import images as images_mod
 from . import volumes as volumes_mod
 
@@ -40,7 +41,8 @@ class DockerContainers:
         """The container `display` of the owner's group, running: reused, restarted, or created. Returns its name.
         `home` ("eng", "rev" or None) mounts the harness's session volume; `work` mounts the owner's work volume at /ws.
         `extra` names image layers a container must carry (e.g. "browser"), built on first need; an existing
-        container on a different image is removed and created from the layered image."""
+        container on a different image is removed and created from the layered image. The "docker-cli" layer comes
+        with access to the host's Docker (`host_access`); no container without it gets any."""
         sq = self.sq
         grp = group(sq, owner)
         name = container_name(sq, owner, display)
@@ -67,11 +69,12 @@ class DockerContainers:
             volumes.append((volume, "/ws"))
         labels = [label(sq), f"omi.task={owner}", f"com.docker.compose.project={grp}",
                   f"com.docker.compose.service={display}"]
+        image = images_mod.ensure_image(sq, harness, extra) if extra else self._image(harness)
+        access = host_access.run_args(sq, owner, image) if host_access.LAYER in extra else []
         docker_cli.run(["docker", "run", "-d", "--name", name, "--init",
                         *[x for entry in labels for x in ("--label", entry)],
                         *self._mounts(), *[x for volume, mount in volumes for x in ("-v", f"{volume}:{mount}")],
-                        images_mod.ensure_image(sq, harness, extra) if extra else self._image(harness),
-                        "sleep", "infinity"])
+                        *access, image, "sleep", "infinity"])
         return name
 
     def work_containers(self, owner: str) -> list[str]:

@@ -62,7 +62,8 @@ Use exactly these three results:
   read while checking). Someone else fixes it; you do not.
 - **CANNOT_CHECK:** you could not run it: a missing tool, no access, an environment that
   will not start. Write the reason. A person must accept this before a release; an
-  unaccepted CANNOT_CHECK blocks it.
+  unaccepted CANNOT_CHECK blocks it. When your role's rules allow a marked stand-in for a
+  missing tool, follow them instead.
 
 Never stretch a result. If you are unsure whether it passed, it is not a PASS.
 

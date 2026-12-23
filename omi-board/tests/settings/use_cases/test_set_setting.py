@@ -61,6 +61,15 @@ def test_quota_refresh_minutes_setting(board):
         assert str(cm.value) == f"quota_refresh_minutes '{value}' must be a whole number 0..1440"
 
 
+def test_quality_control_docker_setting(board):
+    # Catches: the key refused by the table, or `show` not giving the stored word.
+    conn, p = board
+    assert show(p, NOW)["settings"]["quality_control_docker"] == "off"
+    with transaction(conn):
+        set_setting(p, "quality_control_docker", "on", "t")
+    assert show(p, NOW)["settings"]["quality_control_docker"] == "on"
+
+
 def test_account_pick_setting(board):
     conn, p = board
     assert show(p, NOW)["settings"]["account_pick"] == "priority"
