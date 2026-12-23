@@ -473,6 +473,29 @@ class Schema(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_quality_control_docker_migration_keeps_settings_and_takes_the_key(self):
+        # Catches: the key CHECK of an existing board refusing quality_control_docker, or the rebuild dropping or
+        # restamping settings rows.
+        root = make_root(self.tmp)
+        rows = "SELECT id, key, value, created_at, updated_at FROM squad_settings ORDER BY id"
+        add = "INSERT INTO squad_settings(key, value) VALUES ('quality_control_docker', 'on')"
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:14]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO squad_settings(id, key, value, created_at, updated_at)"
+                         " VALUES (7, 'gate_slots', '3', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(add)
+            conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([tuple(r) for r in conn.execute(rows)],
+                             [(7, "gate_slots", "3", "2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z")])
+            conn.execute(add)
+            self.assertEqual(conn.execute("SELECT value FROM squad_settings WHERE key='quality_control_docker'")
+                             .fetchone()[0], "on")
+        finally:
+            conn.close()
+
     def test_migration_4_from_0_3_1_board(self):
         # Catches: the squad settings migration losing items, runs or documents of a board created by omi-board 0.3.1.
         root = make_root(self.tmp)

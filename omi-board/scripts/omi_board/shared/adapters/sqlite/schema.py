@@ -467,6 +467,18 @@ CREATE TABLE account_balance_samples (
 );
 CREATE INDEX account_balance_samples_account_observed ON account_balance_samples(account_id, observed_at);
 """,
+    # 15: squad_settings accepts quality_control_docker (rebuilt: SQLite cannot alter a CHECK); every row is kept.
+    f"""
+CREATE TABLE squad_settings_new (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold','account_pick','gate_slots','quota_refresh_minutes','quality_control_docker')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id, key, value, created_at, updated_at FROM squad_settings;
+DROP TABLE squad_settings;
+ALTER TABLE squad_settings_new RENAME TO squad_settings;
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
