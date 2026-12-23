@@ -166,10 +166,9 @@ class QualityControlRun(unittest.TestCase):
         # Catches: quality-control creating a hub for a never-init'ed repo
         # (push_base clones when the hub is missing) and then passing an empty
         # feature set; it must fail with the old "no hub develop" error instead.
-        import shutil
         hub_dir = self.fake.hub()
         self.assertTrue(hub_dir.exists())
-        shutil.rmtree(hub_dir)
+        hub_dir.rename(Path(self._tmp.name) / "hub-moved")
         with self.assertRaises(SquadError) as ctx:
             run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(str(ctx.exception), "sandbox/api: no hub develop")

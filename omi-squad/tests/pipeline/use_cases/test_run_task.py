@@ -476,7 +476,7 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
         stop = run_task(self.ports(), self.sq, "OMI-2", start="fix", message_file="/runs/OMI-2/fix-2.md", profile="p2")
         self.assertEqual(stop.kind, "locked")
-        self.assertIn(f"rerun `fix OMI-2 {runs_dir(self.sq, 'OMI-2')}/fix-2.md --profile p2` after", stop.detail)
+        self.assertIn(f"rerun `fix OMI-2 {runs_dir(self.sq, 'OMI-2') / 'fix-2.md'} --profile p2` after", stop.detail)
 
     def test_fix_after_locked_is_not_counted(self):
         # Catches: the answer resent after a lock conflict counting as a failed fix round.
