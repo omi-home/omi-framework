@@ -216,6 +216,31 @@ class HighRisk(PipelineBase):
         self.assertIn("git diff origin/develop...HEAD", requests["fresh"])
         self.assertIn(mock.call(reviewer), self.board.pick.call_args_list)
 
+    def _re_review_requests(self, *fixes):
+        """Both request files of a re-review after `fixes` were written to the run folder."""
+        self._findings_stop()
+        for name in fixes:
+            (self.fake.runs("OMI-3") / name).write_text("answer\n", encoding="utf-8")
+        state = RunState(self.sq).load("OMI-3")
+        state["reviewed_sha"] = git(self.fake.hub(), "rev-parse", "develop")   # something changed since
+        state["reviewed_patch_id"] = None
+        RunState(self.sq).save("OMI-3", state)
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(review(wiring.pipeline_ports(self.sq, self.board), self.sq, "OMI-3"))
+        return [(self.fake.runs("OMI-3") / name).read_text(encoding="utf-8")
+                for name in ("review-request.md", "review-request-full.md")]
+
+    def test_re_review_names_the_latest_fix_message(self):
+        # Catches: a reviewer repeating a question main already answered; fix-10 sorting before fix-2 as text.
+        for request in self._re_review_requests("fix-1.md", "fix-2.md", "fix-10.md"):
+            self.assertIn("Main's answer to them: /runs/OMI-3/fix-10.md. A question answered there, or a finding "
+                          "main rejects there with a reason, is closed: mark it fixed and do not repeat it.", request)
+            self.assertNotIn("fix-2.md", request)
+
+    def test_re_review_without_a_fix_message_has_no_answer_line(self):
+        for request in self._re_review_requests():
+            self.assertNotIn("Main's answer", request)
+
     def test_status_shows_waiting_with_the_stop(self):
         self._findings_stop()
         code, out, err = run_cli(self.sq.root, "status")

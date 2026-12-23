@@ -1,4 +1,6 @@
 """The task review: a reviewer of the task's risk on the gated diff, resumed on a re-review."""
+import re
+
 from ..domain.findings import FINDING, new_findings, unread_verdict
 from ..domain.stops import Stop
 from ..ports import Ports
@@ -30,6 +32,7 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     if p.runs.exists(key, "review.md"):
         p.runs.move(key, "review.md", "review-previous.md")
     logs = p.runs.names(key, "gate-*.log")
+    fixes = [int(m.group(1)) for n in p.runs.names(key, "fix-*.md") if (m := re.fullmatch(r"fix-(\d+)\.md", n))]
 
     def text(since: bool) -> str:
         diff = f"git diff {state['reviewed_sha']}..HEAD" if since else f"git diff origin/{sq.base_branch}...HEAD"
@@ -44,6 +47,10 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
                       "in a `## Previous findings` section last in the file, and repeat each still-open one as a "
                       "finding line outside it: inside that section, only lines restating a previous finding are "
                       "ignored.", ""]
+            if fixes:
+                lines += [f"Main's answer to them: /runs/{key}/fix-{max(fixes)}.md. A question answered there, or a "
+                          "finding main rejects there with a reason, is closed: mark it fixed and do not repeat it.",
+                          ""]
         lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
                   "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
         return "\n".join(lines) + "\n"

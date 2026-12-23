@@ -68,7 +68,7 @@ Write the answer or the findings to fix in `.omi/squad/runs/OMI-n/fix-<k>.md`, t
 `<omi-squad> fix OMI-n .omi/squad/runs/OMI-n/fix-<k>.md` in the background. The same engineer
 session resumes (`fix OMI-n <file> --profile P` moves the round to another engineer), then gate, review and merge continue. Findings you defer go to the board:
 write them in `quick` form to a file and `omi_board.py finding add --item OMI-n --from <file>`
-(see the `board` skill); later tasks on those files fix them along the way. A gate refusal about lost comments, docstrings or `shortcut:` markers goes to the engineer like a test-loss refusal: send it back through `fix`.
+(see the `board` skill); later tasks on those files fix them along the way. To accept the remaining findings and merge without another round, defer them to the board, then `omi_board.py queue add OMI-n` and `<omi-squad> merge`. A gate refusal about lost comments, docstrings or `shortcut:` markers goes to the engineer like a test-loss refusal: send it back through `fix`.
 
 ## End of plan
 

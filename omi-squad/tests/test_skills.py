@@ -82,6 +82,13 @@ class Skill(unittest.TestCase):
         self.assertIn("A gate refusal about lost comments, docstrings or `shortcut:` markers goes to the engineer",
                       body)
 
+    def test_skill_documents_accepting_remaining_findings(self):
+        # Catches: main paying another fix round only to get an accepted finding merged.
+        section = SKILL.read_text(encoding="utf-8").split("## Sending work back")[1].split("\n## ")[0]
+        self.assertIn("without another round", section)
+        self.assertIn("`omi_board.py queue add OMI-n`", section)
+        self.assertIn("`<omi-squad> merge`", section)
+
     def test_skill_documents_outside_files_merged(self):
         # Catches: main not told a merged detail naming outside-Files findings needs a task per finding.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
