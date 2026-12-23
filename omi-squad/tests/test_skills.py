@@ -212,6 +212,12 @@ class Skill(unittest.TestCase):
         self.assertIn("When the request lists the engineer's `Proof:` lines", bullet)
         self.assertIn("A plan review's request has no proof section: there a missing proof is no finding", bullet)
 
+    def test_docker_change_of_own_resources_after_a_merge(self):
+        # Catches: main bothering the user with the group a merged task removed by itself.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "`Docker changed during the run: ...`" in line)
+        self.assertIn("(this workspace's own)` needs no report when a task merged during the run", row)
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):

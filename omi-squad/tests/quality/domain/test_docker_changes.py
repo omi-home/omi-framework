@@ -33,7 +33,8 @@ class Changes(unittest.TestCase):
     def test_of_this_workspace_only_a_gone_image_is_left_out(self):
         # Catches: an image replaced by a concurrent build reported, or a lost own container or volume kept quiet.
         before = {kind: {"x": Resource("own", True)} for kind in KINDS}
-        self.assertEqual(changes(before, snapshot()), ["gone container own", "gone volume own"])
+        self.assertEqual(changes(before, snapshot()), ["gone container own (this workspace's own)",
+                                                       "gone volume own (this workspace's own)"])
 
     def test_nothing_changed(self):
         same = snapshot(container={"c1": Resource("db", False)}, volume={"v1": Resource("data", True)})
