@@ -250,6 +250,28 @@ class LowRisk(PipelineBase):
         self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
         self.assertEqual(len(self.fake.harness_argvs()), 1)   # no second dispatch
 
+    def test_manual_gate_holds_the_live_lock_only_while_it_gates(self):
+        # Catches: a second command starting on the item during the manual gate, or the `run` it goes on through
+        # refused by the lock `gate` still holds.
+        self._infra_at_gate()
+        locks, seen, real_gate = self.ports().merge_lock, [], task_commands.gate
+
+        def gate(p, sq, key):
+            seen.append(locks.held(f"live-{key}"))
+            return real_gate(p, sq, key)
+
+        with mock.patch.object(task_commands, "gate", gate):
+            code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, seen), (0, [True]), err + out)
+        self.assertFalse(locks.held("live-OMI-2"))
+
+    def test_manual_gate_that_raises_frees_the_live_lock(self):
+        self._infra_at_gate()
+        with mock.patch.object(task_commands, "gate", side_effect=InfraError("slot gone")):
+            code, _, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 3, err)
+        self.assertFalse(self.ports().merge_lock.held("live-OMI-2"))
+
     def test_manual_gate_on_blocked_item_does_not_merge(self):
         # Catches: `gate` merging an item that waits for main's answer.
         self._infra_at_gate()

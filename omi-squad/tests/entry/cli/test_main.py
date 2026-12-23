@@ -6,6 +6,7 @@ from unittest import mock
 
 import json
 
+from fake_ports import FakeMergeLock
 from helpers import make_repo, make_root, run_cli
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.entry.cli import main
@@ -84,6 +85,38 @@ class Main(unittest.TestCase):
         self.assertEqual(self._gate("running"), ("recover", False))
         self.assertEqual(self._gate("fixing"), ("recover", False))
         self.assertEqual(self._gate("gate"), ("review", True))
+
+    def _held(self, handler, args, stage="gate"):
+        """`handler` on OMI-2 at `stage` while another command holds its live lock: (its result, the board, the
+        ports, whether anything else of the pipeline was called)."""
+        board = mock.Mock()
+        board.queue.return_value = []
+        board.show.return_value = {"key": "OMI-2", "stage": stage, "status": "in_progress"}
+        ports = mock.Mock(merge_lock=FakeMergeLock(held={"live-OMI-2"}))
+        sq = mock.Mock(profiles={}, root=self.tmp)
+        with mock.patch.object(task_commands, "BoardClient", return_value=board), \
+                mock.patch.object(task_commands.settings_file, "load", return_value=sq), \
+                mock.patch.object(task_commands.docker_images, "ensure_image") as image, \
+                mock.patch.object(task_commands.wiring, "pipeline_ports", return_value=ports), \
+                mock.patch.object(task_commands, "gate") as gate, \
+                mock.patch.object(task_commands.run_use, "run") as run, \
+                mock.patch.object(task_commands.run_use, "finish") as finish:
+            result = handler(args, self.tmp)
+        return result, board, ports, any(m.called for m in (image, gate, run, finish))
+
+    def test_gate_on_an_item_a_live_command_runs_is_refused(self):
+        # Catches: `gate` stopping the gate container, or moving the stage, of a live `run`.
+        args = type("A", (), {"key": "OMI-2", "json": False})()
+        for stage in ("gate", "running"):
+            with self.subTest(stage=stage):
+                (data, text, _), board, ports, called = self._held(task_commands._cmd_gate, args, stage)
+                self.assertEqual(text, "OMI-2 refused: another command is running this item")
+                self.assertEqual([s["kind"] for s in data], ["refused"])
+                board.move_stage.assert_not_called()
+                board.move_status.assert_not_called()
+                self.assertEqual(ports.containers.mock_calls, [])
+                self.assertFalse(called)
+                self.assertIn("live-OMI-2", ports.merge_lock.held)
 
     def test_usage_errors_exit_1(self):
         root = make_root(self.tmp / "ws")
