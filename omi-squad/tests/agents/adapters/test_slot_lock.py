@@ -26,18 +26,19 @@ time.sleep(60)
 class SlotLockTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)   # runs last: after a holder's kill and wait
         self.root = Path(self._tmp.name)
         self.sq = SimpleNamespace(root=self.root)   # the lock reads only the workspace root
         self.lock_file = self.root / ".omi" / "squad" / "slots" / "eng-1.lock"
 
     def tearDown(self):
         SlotLock(self.sq).release("eng-1")
-        self._tmp.cleanup()
 
     def holder(self):
         proc = subprocess.Popen([sys.executable, "-c", HOLD, str(SCRIPTS), str(self.root)],
                                 stdout=subprocess.PIPE, text=True)
         self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
         self.addCleanup(proc.stdout.close)
         self.assertEqual(proc.stdout.readline().strip(), "claimed")
         return proc
