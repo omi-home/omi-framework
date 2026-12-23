@@ -60,6 +60,14 @@ class Hooks(unittest.TestCase):
         self.assertIn("framework-feedback", out)
         self.assertLessEqual(len(out), 3200)
 
+    def test_hooks_on_a_project_without_an_app(self):
+        # Catches: conventions not loaded before the first app, or the stop hook talking about nothing.
+        root = make_project(self.tmp, {"apps": [], "architecture": True}, {})
+        code, out = run_hook("session_start.py", root, "SessionStart")
+        self.assertEqual(code, 0)
+        self.assertIn("Project: no app yet", out)
+        self.assertEqual(run_hook("stop.py", root, "Stop"), (0, ""))
+
     def test_session_start_without_verify(self):
         # Catches: telling Claude to run a non-command ("none configured") when verify is empty.
         root = make_project(self.tmp, {"apps": CFG["apps"]}, FILES)

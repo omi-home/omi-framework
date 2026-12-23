@@ -18,6 +18,17 @@ class Config(unittest.TestCase):
                            is_dir=lambda p: True)
         self.assertTrue(cfg.architecture)
 
+    def test_parse_skills_accepts_an_empty_app_list(self):
+        # Catches: a project without an app yet rejected as a config error.
+        cfg = parse_skills(PurePath("/w"), SETTINGS_PATH, {"apps": []}, is_dir=lambda p: True)
+        self.assertEqual(cfg.apps, [])
+
+    def test_parse_skills_rejects_apps_missing_or_not_a_list(self):
+        # Catches: a typo in the apps key read as "no app", so nothing is checked.
+        for data in ({}, {"apps": {}}, {"apps": None}):
+            with self.subTest(data=data), self.assertRaisesRegex(ConfigError, "'apps' must be a list"):
+                parse_skills(PurePath("/w"), SETTINGS_PATH, data, is_dir=lambda p: True)
+
 
 if __name__ == "__main__":
     unittest.main()

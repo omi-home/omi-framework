@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("command", choices=("detect", "migrate", "isolation", "scaffold", "lint", "field-feedback"))
     p.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     p.add_argument("--json", action="store_true")
-    p.add_argument("--write", action="store_true", help=f"detect: add the skills section to {SETTINGS_PATH} if it has none")
+    p.add_argument("--write", action="store_true", help=f"detect: add the skills section to {SETTINGS_PATH}, or fill in one that has no apps")
     p.add_argument("--apply", nargs="+", metavar="ID", help="isolation: plugin ids or skill names to turn off")
     p.add_argument("--app", help="scaffold, lint: app path, relative to the root")
     p.add_argument("--stack", help="scaffold: " + " | ".join(s for s in STACKS if s not in NO_SCAFFOLD))
@@ -127,9 +127,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "detect":
         result = detect(root, tree)
         if args.write:
-            if not result["config"]["apps"]:
-                print("omi-setup: no apps found, nothing written", file=sys.stderr)
-                return 1
             try:
                 write_skills(root, result["config"], settings)
             except ValueError as e:
@@ -137,7 +134,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         print(json.dumps(result, ensure_ascii=False)) if args.json else _print_detect(result)
         if args.write:
-            print(f"omi-setup: wrote {SETTINGS_PATH} (skills)", file=sys.stderr if args.json else sys.stdout)
+            stream = sys.stderr if args.json else sys.stdout
+            print(f"omi-setup: wrote {SETTINGS_PATH} (skills)", file=stream)
+            if not result["config"]["apps"]:
+                print("omi-setup: no app found yet; run detect --write again once one exists", file=stream)
         return 0
 
     if args.apply:

@@ -50,8 +50,12 @@ holds the repos; tell the user to open Claude Code there (the script refuses wit
 Show the proposed `skills` section and the notes, and ask before writing. Resolve each
 note with the user (or by reading the one file it names). When the user accepts the
 proposal unchanged, run `<omi-setup> detect --write`; it adds the section to
-`.omi/omi-setting.json`, keeps other sections, and never overwrites `skills`. Otherwise
-write the edited section yourself.
+`.omi/omi-setting.json`, keeps other sections, and never overwrites a `skills` section
+that lists apps. Otherwise write the edited section yourself.
+
+An empty project (no app detected) gets the section with `"apps": []`, and the always-on
+conventions load from then on. Once the first app exists, run `<omi-setup> detect --write`
+again: it fills in `apps` and `verify` and keeps the rest of the section.
 
 A note `architecture rules are off: the project has features already; ask whether to turn
 them on` means the project is not new: ask. On yes, set `"architecture": true` in the

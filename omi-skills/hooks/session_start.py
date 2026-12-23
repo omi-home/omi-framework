@@ -12,7 +12,7 @@ def describe(cfg) -> str:
     def one(app):
         extra = f", {app.database}" if app.database else ""
         return f"{app.path}/ ({app.stack}{extra})"
-    return ", ".join(one(a) for a in cfg.apps)
+    return ", ".join(one(a) for a in cfg.apps) or "no app yet"
 
 
 def verify_commands(cfg) -> list[str]:
