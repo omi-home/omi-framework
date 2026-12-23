@@ -43,6 +43,84 @@ class SlotJob(JobRepos):
         self.assertEqual(git(path, "status", "--porcelain"), "")
         self.assertNotIn("task/OMI-1", git(path, "branch"))
 
+    def rescue(self, path, branch="task/OMI-1"):
+        code, data = job("slot_job", "rescue", "--repo", path, "--branch", branch, "--base", "develop",
+                         "--message", "chore: left")
+        self.assertEqual(code, 0, data)
+        return data
+
+    def test_rescue_pushes_a_commit_the_hub_has_no_branch_for(self):
+        # Catches: the first run's commits left in the container because no origin/<branch> exists to compare with.
+        path, _ = self.clone("OMI-1")
+        commit(path, {"a.txt": "mine\n"}, "feat: one")
+        data = self.rescue(path)
+        self.assertEqual((data["pushed"], data["committed_leftovers"], data["files"]), (True, False, ["a.txt"]))
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), git(path, "rev-parse", "HEAD"))
+        self.assertEqual(data["head_sha"], git(path, "rev-parse", "HEAD"))
+
+    def test_rescue_pushes_a_commit_newer_than_the_hub_branch(self):
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        commit(path, {"a.txt": "two\n"}, "feat: two")
+        self.assertTrue(self.rescue(path)["pushed"])
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), git(path, "rev-parse", "HEAD"))
+
+    def test_rescue_commits_and_pushes_uncommitted_work(self):
+        # Catches: only commits compared, so an untracked or changed file is dropped by the next prepare.
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        (path / "new.txt").write_text("x\n", encoding="utf-8")
+        data = self.rescue(path)
+        self.assertEqual((data["pushed"], data["committed_leftovers"]), (True, True))
+        self.assertEqual(git(self.hub, "show", "task/OMI-1:new.txt"), "x")
+
+    def test_rescue_removes_the_index_lock_of_a_killed_git(self):
+        # Catches: an agent stopped in the middle of `git add` blocking every later rescue.
+        path, _ = self.clone("OMI-1")
+        (path / "new.txt").write_text("x\n", encoding="utf-8")
+        (path / ".git" / "index.lock").write_text("", encoding="utf-8")
+        self.assertTrue(self.rescue(path)["pushed"])
+
+    def test_rescue_of_a_clean_pushed_branch_pushes_nothing(self):
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        self.assertEqual(self.rescue(path), {"pushed": False})
+
+    def test_rescue_of_an_untouched_new_branch_pushes_nothing(self):
+        path, _ = self.clone("OMI-1")
+        self.assertEqual(self.rescue(path), {"pushed": False})
+        self.assertEqual(git(self.hub, "branch", "--list", "task/OMI-1"), "")
+
+    def _rebase_on_hub(self):
+        """Another clone rewrites the hub's task branch, as the merge's rebase does. Returns its new sha."""
+        other = self.tmp / "rebaser"
+        job("slot_job", "prepare", "--repo", other, "--hub", self.hub, "--branch", "task/OMI-1")
+        git(other, "-c", "user.name=m", "-c", "user.email=m@localhost", "commit", "-q", "--amend", "-m", "feat: rebased")
+        git(other, "push", "-q", "--force", "origin", "HEAD:refs/heads/task/OMI-1")
+        return git(self.hub, "rev-parse", "task/OMI-1")
+
+    def test_rescue_leaves_a_branch_rebased_after_the_last_push(self):
+        # Catches: a fetch before the comparison making the old commits look unpushed, then pushed over the rebase.
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        rebased = self._rebase_on_hub()
+        self.assertEqual(self.rescue(path), {"pushed": False})
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), rebased)
+
+    def test_rescue_never_overwrites_a_hub_branch_that_moved(self):
+        # Catches: new local work forced over a rebased hub branch.
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        commit(path, {"a.txt": "two\n"}, "feat: two")
+        rebased = self._rebase_on_hub()
+        code, data = job("slot_job", "rescue", "--repo", path, "--branch", "task/OMI-1")
+        self.assertEqual(code, 1, data)
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), rebased)
+
+    def test_rescue_without_the_branch_checked_out_pushes_nothing(self):
+        path, _ = self.clone("OMI-1")
+        commit(path, {"a.txt": "mine\n"}, "feat: one")
+        self.assertEqual(self.rescue(path, "task/OMI-2"), {"pushed": False})
+        self.assertEqual(git(self.hub, "branch", "--list", "task/*"), "")
+
+    def test_rescue_of_a_missing_clone_pushes_nothing(self):
+        self.assertEqual(self.rescue(self.tmp / "nowhere"), {"pushed": False})
+
 
 if __name__ == "__main__":
     unittest.main()

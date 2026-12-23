@@ -10,6 +10,7 @@ from ...pipeline.domain.stops import needs_main, stage_before_wait
 from ...pipeline.use_cases import run as run_use
 from ...pipeline.use_cases.gate import gate
 from ...pipeline.use_cases.merge import merge_queued
+from ...pipeline.use_cases.run_task import RESCUE_STAGES
 from ...plan.use_cases.next_tasks import next_tasks as plan_next_tasks
 from ...shared.adapters import settings_file
 from ...shared.adapters.board_client import BoardClient
@@ -74,11 +75,14 @@ def _cmd_fix(args, root):
 
 
 def _cmd_gate(args, root):
-    """Recovery: gate the branch; when it passes and the item was stuck at the gate or review, or parked at needs_decision/blocked/scope, go on like `run`."""
+    """Recovery: an item a killed command left at `running` or `fixing` is rescued and goes on like `run`.
+    Else gate the branch; when it passes and the item was stuck at the gate or review, or parked at needs_decision/blocked/scope, go on like `run`."""
     sq, board = settings_file.load(root), BoardClient(root)
     if any(r["key"] == args.key for r in board.queue("list")):
         raise SquadError(f"{args.key} is in the merge queue: run merge")
     item = board.show(args.key)
+    if item["stage"] in RESCUE_STAGES:
+        return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, [args.key], start="recover")
     # Before gate() moves the stage. An item parked at review findings waits for main and is not stuck;
     # an item at stage `review` whose re-review died is stuck too, whatever `last_stop` still says.
     state = RunState(sq).load(args.key)

@@ -19,6 +19,7 @@ def _dispatch_resumable(*args):
 
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
 AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
+RUNNING_FILE = "running.json"   # the meta of the run whose harness is going; only a killed host command leaves it
 
 
 def _numbered_file(p: Ports, key: str, prefix: str, suffix: str) -> str:
@@ -147,9 +148,13 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                                       "--base", sq.base_branch)
                     p.files.write(key, "finish.json", json.dumps(done))
 
+                p.files.write(key, RUNNING_FILE, json.dumps({**run, "slot": role, "role": role}))
                 try:
-                    result = p.containers.exec_(name, argv, workdir=workdir, check=False, env=env,
-                                          timeout=AGENT_RUN_SECONDS)
+                    try:
+                        result = p.containers.exec_(name, argv, workdir=workdir, check=False, env=env,
+                                              timeout=AGENT_RUN_SECONDS)
+                    finally:
+                        p.files.remove(key, RUNNING_FILE)
                 except DockerTimeout as timed_out:
                     log = _numbered_file(p, key, "stalled", ".log")
                     p.files.write(key, log, (timed_out.stdout or "") + (timed_out.stderr or ""))

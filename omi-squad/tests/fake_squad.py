@@ -99,9 +99,12 @@ class FakeHost:
         self.calls.append(list(argv))
         verb, rest, out = argv[1], argv[2:], ""
         if verb == "ps":
-            wanted = {rest[i + 1].removeprefix("label=") for i, a in enumerate(rest) if a == "--filter"}
+            filters = [rest[i + 1].partition("=") for i, a in enumerate(rest) if a == "--filter"]
+            wanted = {value for kind, _, value in filters if kind == "label"}
+            volumes = {value for kind, _, value in filters if kind == "volume"}
             names = self.running | (self.stopped if "-a" in rest else set())
-            shown = sorted(n for n in names if not wanted - self.labels.get(n, wanted))
+            shown = sorted(n for n in names if not wanted - self.labels.get(n, wanted)
+                           and not volumes - {self.work.get(n)})
             out = "\n".join(self._row(n, rest) for n in shown)
         elif verb == "volume":
             sub = rest[0] if rest else ""

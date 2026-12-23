@@ -2,6 +2,7 @@
 
 python3 slot_job.py prepare --repo DIR --hub HUB.git --branch task/KEY [--base develop]
 python3 slot_job.py finish  --repo DIR --branch task/KEY --message MSG [--base develop]
+python3 slot_job.py rescue  --repo DIR --branch task/KEY --message MSG [--base develop]
 python3 slot_job.py reset   --repo DIR [--base develop] [--delete task/KEY]
 """
 import argparse
@@ -37,6 +38,20 @@ def finish(args) -> dict:
             "files": lines(git(repo, "diff", "--name-only", f"origin/{args.base}...HEAD"))}
 
 
+def rescue(args) -> dict:
+    """`finish` for a slot whose host command was killed, only when it holds work never pushed. Compares with the
+    local tracking ref, before any fetch: the hub's branch may have been rebased since the last push."""
+    repo = Path(args.repo)
+    if not (repo / ".git").exists() or git(repo, "branch", "--show-current") != args.branch:
+        return {"pushed": False}
+    (repo / ".git" / "index.lock").unlink(missing_ok=True)   # a git killed with its container; none runs now
+    remote = f"origin/{args.branch}"
+    known = remote if ok(repo, "rev-parse", "--verify", "-q", remote) else f"origin/{args.base}"
+    if not git(repo, "status", "--porcelain") and git(repo, "rev-list", "--count", f"{known}..HEAD") == "0":
+        return {"pushed": False}
+    return {"pushed": True, **finish(args)}
+
+
 def reset(args) -> dict:
     repo = args.repo
     git(repo, "fetch", "-q", "--prune", "origin")
@@ -50,7 +65,7 @@ def reset(args) -> dict:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="slot_job.py")
-    p.add_argument("command", choices=("prepare", "finish", "reset"))
+    p.add_argument("command", choices=("prepare", "finish", "rescue", "reset"))
     p.add_argument("--repo", required=True)
     p.add_argument("--hub")
     p.add_argument("--branch")
@@ -61,4 +76,4 @@ def parser() -> argparse.ArgumentParser:
 
 
 if __name__ == "__main__":
-    sys.exit(run({"prepare": prepare, "finish": finish, "reset": reset}, parser()))
+    sys.exit(run({"prepare": prepare, "finish": finish, "rescue": rescue, "reset": reset}, parser()))

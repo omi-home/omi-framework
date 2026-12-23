@@ -1,9 +1,11 @@
 """A low-risk task through the whole pipeline on the fake Docker: merge, gate fails, scope, manual gate, fix."""
+import json
 from pathlib import Path
 from unittest import mock
 
 from fake_squad import PipelineBase
-from helpers import HUB_LOG, git, run_cli
+from helpers import HUB_LOG, commit, git, run_cli
+from omi_squad.entry import wiring
 from omi_squad.entry.cli import output, task_commands
 from omi_squad.pipeline.domain.stops import Stop, needs_main
 from omi_squad.pipeline.use_cases import merge
@@ -204,6 +206,27 @@ class LowRisk(PipelineBase):
         self.assertIn("extra.go; engineer's reason: none", stops[0].detail)
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
         self.assertEqual(len(self.fake.harness_argvs()), 1)
+
+    def test_gate_merges_the_unpushed_work_of_a_killed_run(self):
+        # Catches: commits made after the host command was killed never reaching the hub (OMI-494).
+        ports = wiring.agents_ports(self.sq, self.board)
+        self.board.lock("OMI-2")
+        self.board.move_stage("OMI-2", "running")
+        name = ports.containers.ensure("OMI-2", "engineer-x", home="eng", work=True)
+        ports.jobs.prepare_slot(name, "sandbox/api", "OMI-2")
+        run_id = self.board.agent_run_start("OMI-2", slot="engineer", account="A", profile="engineer",
+                                            harness="claudecode", model="sonnet", effort="medium")
+        ports.files.write("OMI-2", "running.json", json.dumps({
+            "profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium", "account": "A",
+            "run_id": run_id, "slot": "engineer", "role": "engineer"}))
+        commit(self.fake.slot_dir(name) / "sandbox" / "api", {"a.go": "package a // killed\n"}, "feat: OMI-2")
+        ports.files.write("OMI-2", "report.md", "Status: DONE\nRulings: none\n")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // killed")
+        self.assertEqual(self.fake.harness_argvs(), [])   # the finished run is not repeated
+        rows = [r for r in self.board.call("agent-run", "list")["runs"] if r["key"] == "OMI-2"]
+        self.assertEqual([r["outcome"] for r in rows], ["error"])
 
     def test_manual_gate_after_infra_continues_to_merge(self):
         # Catches: a passing `gate` leaving the item in stage gate, which no command resumes (OMI-8).

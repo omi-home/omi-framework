@@ -53,6 +53,22 @@ class Containers(unittest.TestCase):
         self.assertNotIn("role text", " ".join(fake.calls[-1]))
         self.assertEqual(fake.calls[-1][:5], ["docker", "exec", "-i", "-u", "node"])
 
+    def test_work_containers_asks_for_the_owners_that_mount_its_work_volume(self):
+        # Catches: a stopped engineer container missed (no -a), or the gate's and reviewer's containers returned.
+        fake = FakeDocker({("docker", "ps"): (0, "omi-7-ws-eng-a\nomi-7-ws-eng-b\n")})
+        with mock.patch.object(docker_cli, "run", fake):
+            names = self.containers().work_containers("OMI-7")
+        self.assertEqual(names, ["omi-7-ws-eng-a", "omi-7-ws-eng-b"])
+        self.assertEqual(fake.calls, [[
+            "docker", "ps", "-a", "--filter", f"label=omi.squad={self.sq.label}", "--filter", "label=omi.task=OMI-7",
+            "--filter", f"volume=omi-{self.sq.label}-omi-7-work", "--format", "{{.Names}}"]])
+
+    def test_start_argv(self):
+        fake = FakeDocker()
+        with mock.patch.object(docker_cli, "run", fake):
+            self.containers().start("omi-7-ws-eng-a")
+        self.assertEqual(fake.calls, [["docker", "start", "omi-7-ws-eng-a"]])
+
     def test_exec_argv(self):
         fake = FakeDocker()
         with mock.patch.object(docker_cli, "run", fake):

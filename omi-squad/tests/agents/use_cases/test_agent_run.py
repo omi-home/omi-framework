@@ -260,6 +260,42 @@ class AgentRunFakes(unittest.TestCase):
         return fake_ports(board=FakeBoard(picks=picks), containers=containers, jobs=jobs,
                           harnesses=FakeHarnesses({"fake": _Adapter(results)}), files=self.files)
 
+    def _running_json_during(self, end):
+        """agent_run whose harness call ends by `end()`; returns running.json as the harness saw it."""
+        picks = [{"profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        containers, seen = FakeContainers(), []
+
+        def exec_(name, argv, **kw):
+            if argv == ["fresh"]:
+                seen.append(self.files.read("OMI-2", "running.json"))
+                return end()
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        containers.exec_ = exec_
+        ports = fake_ports(board=FakeBoard(picks=picks), containers=containers,
+                           harnesses=FakeHarnesses({"fake": _Adapter([_parsed()])}), files=self.files)
+        try:
+            agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                      fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        except InfraError:
+            pass
+        return json.loads(seen[0])
+
+    def test_running_json_lives_only_while_the_harness_runs(self):
+        # Catches: a run this process saw end being recorded a second time by a later rescue, or a killed one
+        # leaving no trace of its run row.
+        def timeout():
+            raise DockerTimeout("timed out", stdout="", stderr="")
+
+        def error():
+            raise InfraError("docker down")
+        for end in (lambda: subprocess.CompletedProcess([], 0, "out", ""), timeout, error):
+            with self.subTest(end=end.__name__):
+                self.assertEqual(self._running_json_during(end), {
+                    "profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                    "account": "A", "run_id": 1, "slot": "engineer", "role": "engineer"})
+                self.assertFalse(self.files.exists("OMI-2", "running.json"))
+
     def test_timeout_with_commit_and_no_report_pushes_and_stalls(self):
         # Catches: a stalled run's commits staying in the slot, lost to collect/gate (OMI-359).
         jobs = FakeJobs()

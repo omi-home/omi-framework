@@ -58,7 +58,7 @@ session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Need
 | `quality-control <repo> cannot_check: <ids>` | list them to the user; on acceptance run `<omi-squad> quality-control accept <repo> [--criterion <id> ...] --reason "<text>"`, then release |
 | `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it |
 
-Gate failures and rebase conflicts reach you only for an item you hand-queued (`queue add`); in a run the engineer gets them. After a `queue add` while a run is live, check `status` for the item: that run drains it without printing its stop.
+Gate failures and rebase conflicts reach you only for an item you hand-queued (`queue add`); in a run the engineer gets them. After a `queue add` while a run is live, check `status` for the item: that run drains it without printing its stop. After a killed command, run what `status` prints under orphaned (`gate OMI-n` or `fix OMI-n <file>`): it pushes the engineer's work first, then goes on from there. `refused: another command is running this item` → that command is still alive; wait for its stop line.
 
 Agents write framework issues to `runs/OMI-n/framework-issues.md`; after each run its blocks go to the framework board (`field_feedback.workspace`). Info lines, not stops: `OMI-n reported to omi-framework: ...` → relay it to the user in your next message; `OMI-n framework issue refused (too much project detail): <file>` → rewrite that block in framework terms, file it with `framework-feedback`, then delete that block from `runs/OMI-n/framework-issues.md` (else the next collect reports it again); `framework issue not sent` / `framework issues kept` → tell the user where the file is.
 

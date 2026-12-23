@@ -62,6 +62,29 @@ class Main(unittest.TestCase):
         self.assertEqual((code, text), (3, f"OMI-2 infra: {detail}"))
         self.assertEqual(json.loads(json.dumps(data)), {"key": "OMI-2", "kind": "infra", "detail": detail})
 
+    def _gate(self, stage):
+        """`gate OMI-2` on an item at `stage`: (the `start` of the run it became, whether gate() itself ran)."""
+        board = mock.Mock()
+        board.queue.return_value = []
+        board.show.return_value = {"key": "OMI-2", "stage": stage, "status": "in_progress"}
+        args = type("A", (), {"key": "OMI-2"})()
+        with mock.patch.object(task_commands, "BoardClient", return_value=board), \
+                mock.patch.object(task_commands.settings_file, "load", return_value=object()), \
+                mock.patch.object(task_commands, "RunState") as state, \
+                mock.patch.object(task_commands.docker_images, "ensure_image"), \
+                mock.patch.object(task_commands.wiring, "pipeline_ports"), \
+                mock.patch.object(task_commands, "gate", return_value=(True, "", [], None)) as gate, \
+                mock.patch.object(task_commands, "_run_out") as run_out:
+            state.return_value.load.return_value = {}
+            task_commands._cmd_gate(args, self.tmp)
+        return run_out.call_args.kwargs["start"], gate.called
+
+    def test_gate_recovers_an_item_a_killed_command_left(self):
+        # Catches: `gate` reading the hub branch before the engineer's unpushed commits are on it.
+        self.assertEqual(self._gate("running"), ("recover", False))
+        self.assertEqual(self._gate("fixing"), ("recover", False))
+        self.assertEqual(self._gate("gate"), ("review", True))
+
     def test_usage_errors_exit_1(self):
         root = make_root(self.tmp / "ws")
         self.assertEqual(run_cli(root)[0:3:2], (1, "omi-squad: no command; see --help\n"))
