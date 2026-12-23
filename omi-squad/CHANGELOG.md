@@ -1,3 +1,32 @@
+## 0.16.1 (2026-12-23)
+
+### Fixes
+
+- quality control comments no longer name slots._stale (F-218)
+- a review after a dead re-review names main's answer (F-221)
+- rescue pushes the task branch when another is checked out
+- the gate stops a killed command's gate job first
+- run recovers a killed command's item instead of dispatching
+- a refused fix leaves no message in the run folder
+- gate refuses an item another live command runs
+- a review of an unchanged head still reads main's answer
+- the engineer's test flags follow the project's stack
+- a re-review puts previous findings before the verdict
+- a re-review reads main's answer to its findings
+- the gate refuses a branch with no changes
+- a rescue on a detached HEAD fails, never "nothing to push"
+- rescue work without a container and mid-rebase
+- recovery pushes the work of a killed command first
+- a failing slot file write or unlink frees the slot
+- a killed command's slot is free at once
+
+### Other
+
+- two tests pass on Windows
+- run recovers an item a refused retry left at fixing
+- numbered_file is public, rescue uses it too
+- a failed slot lock test kills its holder
+
 ## 0.16.0 (2026-12-22)
 
 ### Features

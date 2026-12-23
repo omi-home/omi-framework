@@ -1,3 +1,25 @@
+## 0.16.0 (2026-12-23)
+
+### Features
+
+- a column comment can declare it is not a foreign key
+- check_plan reports a layer module without its mirrored test
+
+### Fixes
+
+- read wrapped and escaped Alembic column comments
+- a comment mark inside a column comment keeps the declaration
+- check_plan accepts the test of a module in a python subfolder app
+- check_plan's missing-test fix names a repo-relative path
+
+### Other
+
+- make two board and skills tests pass on Windows
+- cover the not-a-foreign-key comment on added columns
+- a direct run of test_go_layout runs GoExpectedTestTest
+- go_expected_test does not exempt main.go
+- check_plan asks for the test of a platform module
+
 ## 0.15.0 (2026-12-22)
 
 ### Features
