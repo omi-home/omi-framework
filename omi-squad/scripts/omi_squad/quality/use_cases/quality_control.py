@@ -106,7 +106,7 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
             pass
 
     handle = None
-    # F7: stage review while the rev slot is held, so slots._stale sees the lock as live.
+    # F7: stage review while the agent runs.
     # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
     # _chore_key/reports find the chore whatever its stage.
     try:

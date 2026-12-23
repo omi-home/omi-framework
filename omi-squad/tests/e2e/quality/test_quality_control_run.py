@@ -518,7 +518,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertNotIn("zz-superseded.go", bugs[0].get("body", ""))
 
     def test_chore_stage_is_review_while_agent_runs(self):
-        # F7: slots._stale must see the rev slot lock as live, so the chore sits at stage review during the run.
+        # F7: the chore sits at stage review during the run.
         seen = []
 
         def probe(key_, sha):
