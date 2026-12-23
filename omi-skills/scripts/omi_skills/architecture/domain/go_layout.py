@@ -63,7 +63,7 @@ def go_test_source(rel: str) -> str | None:
 
 
 def go_expected_test(rel: str) -> str | None:
-    """The `_test.go` beside a source; None for a test, a `main`-like, or an exempt file."""
+    """The `_test.go` beside a source; None for a test or an exempt file."""
     parts = _parts(rel)
     name = parts[-1] if parts else ""
     if not name.endswith(".go") or name.endswith("_test.go"):
