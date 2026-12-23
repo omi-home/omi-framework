@@ -117,6 +117,23 @@ COMMENT ON COLUMN audit.d_id IS 'not a foreign key: it''s -- external';"""
     });''')
         self.assertEqual([c.not_fk for c in tables[0].columns], [True, False])
 
+    def test_alembic_comment_wrapped_over_adjacent_literals(self):
+        tables, _ = parse_alembic('''op.create_table("audit",
+    sa.Column("a_id", sa.Text(), comment="not a foreign key: " "any table"),
+    sa.Column("b_id", sa.Text(), comment=(
+        "not a foreign "
+        'key: any table'
+    )),
+    sa.Column("empty_id", sa.Text(), comment="not a foreign key: " ""),
+    sa.Column("other_id", sa.Text(), comment="the owner", doc="not a foreign key: doc"))''')
+        self.assertEqual([c.not_fk for c in tables[0].columns], [True, True, False, False])
+
+    def test_alembic_comment_with_an_escaped_quote(self):
+        for literal in (r"'it\'s not a foreign key: x'", r'"the \"trace\": not a foreign key: x"'):
+            with self.subTest(literal):
+                tables, _ = parse_alembic(f'op.create_table("audit", sa.Column("a_id", sa.Text(), comment={literal}))')
+                self.assertTrue(tables[0].columns[0].not_fk)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -191,7 +191,8 @@ ALEMBIC_CREATE_FK = re.compile(
     r"op\.create_foreign_key\([^,]*,\s*[\"'](\w+)[\"']\s*,\s*[\"'](\w+)[\"']\s*,\s*\[([^\]]*)\]"
 )
 ALEMBIC_TYPE = re.compile(r"\(\s*[\"']\w+[\"']\s*,\s*(?:\w+\.)*([A-Z]\w*)")
-ALEMBIC_COMMENT = re.compile(r"comment\s*=\s*([\"'])(.*?)\1")
+PY_STRING = r""""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'"""
+ALEMBIC_COMMENT = re.compile(rf"comment\s*=\s*(?:\(\s*)?((?:(?:{PY_STRING})\s*)+)")  # adjacent literals are one string
 ALEMBIC_FK_TARGET = re.compile(r"ForeignKey\(\s*[\"']([\w.]+)[\"']")
 
 
@@ -202,7 +203,7 @@ def _alembic_type(span: str) -> str:
 
 def _alembic_not_fk(span: str) -> bool:
     m = ALEMBIC_COMMENT.search(span)
-    return bool(m and says_not_fk(m.group(2)))
+    return bool(m and says_not_fk("".join(lit[1:-1] for lit in re.findall(PY_STRING, m.group(1)))))
 
 
 def _alembic_ref(target: str) -> str | None:
