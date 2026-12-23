@@ -77,6 +77,13 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
     return second
 
 
+def _forget_proof_nudge(p: Ports, key: str) -> None:
+    """The engineer never ran: the task keeps its one request for proof."""
+    state = p.state.load(key)
+    state.pop("proof_nudged", None)
+    p.state.save(key, state)
+
+
 def _nudge_proof(p: Ports, sq: Squad, key: str) -> Stop | None:
     """One free resume per task asking a medium or high risk item's engineer for the proof its DONE report lacks.
     Whatever the second report says, the task goes on: the reviewer sees what is missing."""
@@ -93,7 +100,14 @@ def _nudge_proof(p: Ports, sq: Squad, key: str) -> Stop | None:
                     f"code. Where no test fails, write one that does and commit it. Then write /runs/{key}/report.md "
                     f"again in full, in the format task.md gives, with its `Proof:` lines, or `Proof: none (<reason>)` "
                     f"when the task adds no such behaviour.\n")
-    return _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message, count=False))
+    try:
+        stop = fix_round_use.fix_round(p, sq, key, message, count=False)
+    except InfraError:
+        _forget_proof_nudge(p, key)
+        raise
+    if stop and stop.kind in ("quota", "infra"):
+        _forget_proof_nudge(p, key)
+    return _nudge_no_report(p, sq, key, stop)
 
 
 def _collect_killed(p: Ports, key: str) -> Stop | None:

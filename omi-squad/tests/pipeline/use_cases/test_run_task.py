@@ -256,6 +256,24 @@ class ProofNudge(PipelineBase):
                 self.assertEqual((stop.detail, self.fake.harness_argvs()), ("review reached", []))
 
 
+    def test_a_nudge_that_never_ran_is_asked_for_again(self):
+        # Catches: a resume ending at quota or infra before the engineer ran using up the task's one request.
+        for ended in (Stop("OMI-2", "quota", "resting"), Stop("OMI-2", "infra", "down"), InfraError("docker down")):
+            with self.subTest(ended=repr(ended)):
+                self.tearDown()
+                self.setUp()
+                with mock.patch.object(run_task_use.fix_round_use, "fix_round", side_effect=[ended]):
+                    if isinstance(ended, InfraError):
+                        with self.assertRaises(InfraError):
+                            self._run({"proof": ()})
+                    else:
+                        self.assertEqual(self._run({"proof": ()}).kind, ended.kind)
+                self.assertNotIn("proof_nudged", RunState(self.sq).load("OMI-2"))
+                stop = run_task(self.ports(), self.sq, "OMI-2")
+                self.assertEqual(stop.kind, "merged", stop.detail)
+                self.assertEqual(self._messages()[-1], self.NUDGE)
+
+
 ITEM = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high", "stage": "gate",
         "files": [], "parent": None}
 
