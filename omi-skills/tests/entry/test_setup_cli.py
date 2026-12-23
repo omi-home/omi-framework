@@ -73,6 +73,32 @@ class SetupCli(unittest.TestCase):
         self.assertEqual(run(argv)[0], 1)
         self.assertEqual(settings.read_bytes(), filled)
 
+    def test_write_prints_the_saved_section_after_filling_it(self):
+        # Catches: the proposal printed for a filled section, so setup asks about rules that are already on.
+        for flags in ([], ["--json"]):
+            with self.subTest(flags=flags):
+                root = make_project(self.tmp / f"p{len(flags)}", None, {})
+                root.mkdir(exist_ok=True)
+                argv = ["detect", "--root", str(root), "--write", *flags]
+                self.assertEqual(run(argv)[0], 0)
+                settings = root / ".omi/omi-setting.json"
+                data = json.loads(settings.read_bytes())
+                data["skills"].update(mode="warn", verify=["make lint"])
+                settings.write_text(json.dumps(data), encoding="utf-8")
+                (root / "api/internal/orders").mkdir(parents=True)
+                (root / "api/internal/orders/service.go").write_text("package orders\n", encoding="utf-8")
+                (root / "api/go.mod").write_text("module x\n", encoding="utf-8")
+                (root / "Makefile").write_text("test:\n\tgo test ./...\n", encoding="utf-8")
+                out = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                    self.assertEqual(setup_cli.main(argv), 0)
+                text = out.getvalue()
+                printed = json.loads(text)["config"] if flags else json.JSONDecoder().raw_decode(text)[0]
+                self.assertEqual(printed, json.loads(settings.read_bytes())["skills"])
+                self.assertEqual((printed["mode"], printed["architecture"], printed["verify"]),
+                                 ("warn", True, ["make lint"]))
+                self.assertNotIn("architecture rules are off", text)
+
     def test_write_with_json_keeps_the_no_app_hint_off_stdout(self):
         # Catches: the hint breaking the JSON a caller parses.
         root = make_project(self.tmp, None, {})

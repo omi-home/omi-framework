@@ -132,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as e:
                 print(f"omi-setup: {e}", file=sys.stderr)
                 return 1
+            # A filled section keeps its own keys, so show what was saved, not the proposal.
+            result["config"] = settings.read(root)["skills"]
+            if result["config"].get("architecture"):
+                result["notes"] = [n for n in result["notes"] if not n.startswith("architecture rules are off")]
         print(json.dumps(result, ensure_ascii=False)) if args.json else _print_detect(result)
         if args.write:
             stream = sys.stderr if args.json else sys.stdout
