@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
-from omi_skills.database.domain.sqlparse import parse_alembic, parse_ef, parse_sql
+from omi_skills.database.domain.sqlparse import declared_not_fk, parse_alembic, parse_ef, parse_sql
 
 SQL = '''CREATE TABLE customers (id bigserial PRIMARY KEY, full_name varchar(200) NOT NULL);
 CREATE TABLE orders (id bigserial PRIMARY KEY,
@@ -87,6 +87,28 @@ class SqlParseTypesTest(unittest.TestCase):
         self.assertEqual((c["CustomerId"].sql_type, c["CustomerId"].ref), ("bigint", "Customers"))
         self.assertEqual(c["Note"].sql_type, "string")
         self.assertIn(("Orders", "ShopId", "Shops"), fks)
+
+    def test_declared_not_fk(self):
+        sql = """COMMENT ON COLUMN audit.target_id IS 'Not A Foreign Key: polymorphic';
+COMMENT ON COLUMN public."audit"."trace_id" IS 'it''s not a foreign key: request trace';
+COMMENT ON COLUMN audit.empty_id IS 'not a foreign key:  ';
+-- COMMENT ON COLUMN audit.skipped_id IS 'not a foreign key: x';
+COMMENT ON COLUMN audit.plain_id IS 'something else';"""
+        self.assertEqual(declared_not_fk(sql), {("audit", "target_id"), ("audit", "trace_id")})
+
+    def test_alembic_and_ef_comment(self):
+        tables, _ = parse_alembic('''op.create_table("audit",
+    sa.Column("trace_id", sa.Text(), comment="not a foreign key: trace"),
+    sa.Column("owner_id", sa.Text(), comment="the owner"))''')
+        self.assertEqual([c.not_fk for c in tables[0].columns], [True, False])
+        tables, _ = parse_ef('''migrationBuilder.CreateTable(
+    name: "Audit",
+    columns: table => new
+    {
+        TraceId = table.Column<string>(type: "text", comment: "Not a foreign key: trace"),
+        OwnerId = table.Column<string>(type: "text")
+    });''')
+        self.assertEqual([c.not_fk for c in tables[0].columns], [True, False])
 
 
 if __name__ == "__main__":

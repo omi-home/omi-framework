@@ -140,7 +140,7 @@ and snapshot files skipped). Regex-level, not a full parser.
 | Rule | Checks | PostgreSQL | MSSQL |
 |---|---|---|---|
 | `db-name` | Table and column casing; no `ord`, `flg`, `amt`, `tbl`, `mst` | `order_items`, `customer_id` | `OrderItems`, `CustomerId` |
-| `db-fk` | A column named like a reference has a real foreign key | `customer_id … REFERENCES customers(id)` | `CustomerId` + `FOREIGN KEY` |
+| `db-fk` | A column named like a reference has a real foreign key, or its comment says `not a foreign key: <reason>` | `customer_id … REFERENCES customers(id)` | `CustomerId` + `FOREIGN KEY` |
 | `db-table` | Created tables have a primary key and both timestamps | `id`, `created_at`, `updated_at` | `Id`, `CreatedAt`, `UpdatedAt` |
 | `db-docs` | A changed migration (or table file) comes with a change in `<app>/docs/database/*.md` (`<app>/docs/*.md` for a database project) | | |
 

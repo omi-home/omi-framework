@@ -16,4 +16,12 @@ def test_reference_without_foreign_key():
         Column("customer_id", 2, False), Column("created_at", 1, False), Column("updated_at", 1, False),
     ], has_pk=True)
     violations = check_table(table, "postgres", "m.sql")
-    assert [(v.rule, v.fix) for v in violations] == [("db-fk", "add REFERENCES <table>(id) / a FOREIGN KEY constraint")]
+    assert [(v.rule, v.fix) for v in violations] == [("db-fk", "add REFERENCES <table>(id) / a FOREIGN KEY constraint, "
+                                                              'or say "not a foreign key: <reason>" in the column\'s comment')]
+
+
+def test_not_fk_column_is_skipped():
+    table = Table("orders", 1, [
+        Column("trace_id", 2, False, not_fk=True), Column("created_at", 1, False), Column("updated_at", 1, False),
+    ], has_pk=True)
+    assert check_table(table, "postgres", "m.sql") == []
