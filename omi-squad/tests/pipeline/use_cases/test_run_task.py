@@ -386,6 +386,18 @@ class RescueFirst(PipelineBase):
         self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "/runs/OMI-2/report-nudge.md", "gate"]))
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
 
+    def test_run_with_a_profile_resumes_a_killed_run_on_it(self):
+        # Catches: `run --profile P` on a killed command's item dropping P, so the last profile resumes (F-223).
+        for killed, outcomes in (("no_report", ["infra"]), ("cut_off", ["no_report", "infra"])):
+            with self.subTest(killed=killed):
+                self.board.move_stage("OMI-2", "running")
+                want, profiles, ports = ["eng-b"] * len(outcomes), [], self._ports()
+                ports.agents.resume = lambda key, message_file, profile=None: \
+                    profiles.append(profile) or Outcome(outcomes.pop(0), "x")
+                with mock.patch.object(run_task_use, "_collect_killed", return_value=Stop("OMI-2", killed, "x")):
+                    self._run(ports, profile="eng-b")
+                self.assertEqual(profiles, want)
+
     def test_dispatch_of_an_interrupted_item_recovers_it(self):
         # Catches: `run` on a killed command's item dispatching again, its branch reset dropping the unpushed commits.
         for stage in ("running", "fixing"):

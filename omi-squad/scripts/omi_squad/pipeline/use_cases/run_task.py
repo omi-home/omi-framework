@@ -32,21 +32,21 @@ def _is_cut_off(stop: Stop | None) -> bool:
 
 
 def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
-                     counted: bool = False) -> Stop | None:
+                     counted: bool = False, profile: str | None = None) -> Stop | None:
     """One free resume asking the engineer to write its missing report. A second miss in the same round is
     the blocked stop for main (`engineer wrote no valid report.md`), as before the nudge existed.
     A run cut off by the output limit is likewise resumed once in the same session with a smaller-steps
     prompt; a second cut-off stops as `infra` with that error. `counted` says the round that produced
     `stop` spent an attempt (a caller-side counted fix round): when the free resume then ends the round
     as infra/quota (or raises InfraError), the attempt is given back — an infra/quota failure is never
-    an attempt."""
+    an attempt. `profile` is the one main asked for; without it the resume runs on the last one."""
     if _is_cut_off(stop):
         message = write(p, key, "cutoff-resume.md",
                         "Your previous run hit the output limit. Continue the task from where you left "
                         "off, in smaller steps, commit as you go, and keep reasoning short between "
                         "steps.\n")
         try:
-            second = fix_round_use.fix_round(p, sq, key, message, count=False)
+            second = fix_round_use.fix_round(p, sq, key, message, count=False, profile=profile)
         except InfraError:
             if counted:
                 fix_round_use.refund(p, key)
@@ -57,7 +57,7 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
             fix_round_use.refund(p, key)
         if _is_cut_off(second):
             return Stop(key, "infra", second.detail)
-        return _nudge_no_report(p, sq, key, second)
+        return _nudge_no_report(p, sq, key, second, profile=profile)
     if stop is None or stop.kind != "no_report":
         return stop
     message = write(p, key, "report-nudge.md",
@@ -68,7 +68,7 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
     state = p.state.load(key)
     state["report_nudges"] = state.get("report_nudges", 0) + 1
     p.state.save(key, state)
-    second = fix_round_use.fix_round(p, sq, key, message, count=False)
+    second = fix_round_use.fix_round(p, sq, key, message, count=False, profile=profile)
     if second is None:
         return None
     if second.kind == "no_report":
@@ -187,7 +187,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                                                           profile=profile),
                                 counted=counted)
     elif start == "recover":
-        stop = _nudge_no_report(p, sq, key, _collect_killed(p, key))
+        stop = _nudge_no_report(p, sq, key, _collect_killed(p, key), profile=profile)
     elif start == "dispatch" and p.state.load(key).get("last_stop") == "max_attempts" \
             and p.state.load(key)["attempts"] >= sq.max_attempts:
         attempts = p.state.load(key)["attempts"]
