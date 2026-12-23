@@ -153,9 +153,12 @@ class Skill(unittest.TestCase):
         # Catches: main not told what the notes after `passed` ask of it, or the setting offered without its risk.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         row = next(line for line in body.splitlines() if line.startswith("| `quality-control <repo> passed`"))
-        for text in ("`not on real Docker: <ids>`", "`### Not verified`", "`Docker changed during the run: ...`",
-                     "remove nothing yourself"):
+        for text in ("`not on real Docker: <ids>`", "`### Not verified`"):
             self.assertIn(text, row)
+        rows = [line for line in body.splitlines() if "`Docker changed during the run: ...`" in line]
+        self.assertEqual(len(rows), 1)
+        for text in ("| any `quality-control` stop", "tell the user", "remove nothing yourself"):
+            self.assertIn(text, rows[0])
         section = body.partition("\n## Quality control\n")[2].partition("\n## ")[0]
         self.assertIn("squad-config set quality_control_docker on", section)
         self.assertIn("host", section)
