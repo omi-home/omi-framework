@@ -8,10 +8,10 @@ from omi_skills.shared.domain.config import App
 
 def test_database_stack_matches_tables_folder_case_sensitively(tmp_path):
     app = App("database/shop", "database", "postgres", "*/tables")
-    (tmp_path / "database/shop/public/Tables").mkdir(parents=True)
-    (tmp_path / "database/shop/public/tables").mkdir(parents=True)
-    (tmp_path / "database/shop/public/Tables/x.sql").write_text("", encoding="utf-8")
-    (tmp_path / "database/shop/public/tables/x.sql").write_text("", encoding="utf-8")
+    # Two schema folders: a file system that ignores case cannot hold Tables/ and tables/ side by side.
+    for folder in ("database/shop/legacy/Tables", "database/shop/public/tables"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "x.sql").write_text("", encoding="utf-8")
     files = MigrationFiles()
     assert files.migration_files(tmp_path, app) == ["database/shop/public/tables/x.sql"]
 

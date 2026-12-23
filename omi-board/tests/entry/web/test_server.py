@@ -114,7 +114,7 @@ class Server(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             web_root = Path(tmp) / "web"
             (web_root / "board" / "model").mkdir(parents=True)
-            (web_root / "board" / "model" / "board.js").write_text("// nested\n", encoding="utf-8")
+            (web_root / "board" / "model" / "board.js").write_text("// nested\n", encoding="utf-8", newline="\n")
             with mock.patch.object(server, "WEB", web_root):
                 status, resp, body = self.get("/board/model/board.js")
             self.assertEqual(status, 200)
