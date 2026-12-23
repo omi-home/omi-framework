@@ -112,9 +112,11 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
     try:
         handle = p.locks.lock_live(f"live-{key}")   # so `status` sees the running chore as live, not orphaned
         p.board.move_stage(key, "review")
-        # extra=("browser",): the container is created from the browser image, not the base one (F-68).
+        # The container is created from the browser image, not the base one (F-68); "docker-cli" also gives it the
+        # host's Docker, which only this role may get.
+        extra = ("browser", "docker-cli") if sq.quality_control_docker else ("browser",)
         outcome = p.agents.agent_run(
-            key, kind="rev", role=ROLE, level="high", finish=False, extra=("browser",),
+            key, kind="rev", role=ROLE, level="high", finish=False, extra=extra,
             fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or p.agents.collect(key)
     except BaseException:
         remove_group()   # hold no group even when the run raises, so finish never _cleanups this chore

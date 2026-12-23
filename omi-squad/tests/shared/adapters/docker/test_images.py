@@ -217,6 +217,34 @@ class Images(unittest.TestCase):
         self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-old-ws-gate"]])
         self.assertEqual(fake.named("rmi"), [["docker", "rmi", stale]])
 
+    def test_rebuild_keeps_docker_cli_image_and_its_container(self):
+        # Catches: a concurrent engineer's build removing the quality control container that uses the host's Docker.
+        versions = images_mod.versions(self.sq)
+        extra = ("browser", "docker-cli")
+        qc = images_mod.image_name(self.sq, *versions, "claudecode", extra)
+        oc = images_mod.image_name(self.sq, *versions, "opencode", extra)
+        self.assertRegex(qc, r"^omi-agent-go-postgres-browser-docker-cli:")
+        stale = "omi-agent-go-postgres-browser-docker-cli:old111111111"
+        fake = FakeDocker({("docker", "image", "inspect"): (1, ""),
+                           ("docker", "ps"): (0, f"omi-qc {qc}\nomi-qc2 {oc}\nomi-old {stale}\n"),
+                           ("docker", "image", "ls"): (0, f"{qc}\n{oc}\n{stale}\n")})
+        with mock.patch.object(docker_cli, "run", fake), self._fake_jobs():
+            images_mod.ensure_image(self.sq)
+        self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-old"]])
+        self.assertEqual(fake.named("rmi"), [["docker", "rmi", stale]])
+
+    def test_docker_client_only_in_its_layer(self):
+        # Catches: the Docker client in an image of another role, or one from an image that can change under its tag.
+        text = images_mod.dockerfile(["go"], extra=("browser", "docker-cli"))
+        copies = [line for line in text.splitlines() if line.startswith("COPY --from=docker:")]
+        self.assertEqual([line.split()[-1] for line in copies],
+                         ["/usr/local/bin/docker", "/usr/local/libexec/docker/cli-plugins/docker-buildx"])
+        for line in copies:
+            self.assertRegex(line, r"--from=docker:[\d.]+-cli@sha256:[0-9a-f]{64} ")
+            self.assertLess(text.index(line), text.rindex("USER node"))
+        for extra in ((), ("browser",)):
+            self.assertNotIn("--from=docker", images_mod.dockerfile(["go"], extra=extra))
+
     def test_waiting_command_skips_build_when_image_appears(self):
         # Catches: the late command rebuilding and removing the early one's containers.
         lock = self._lock()

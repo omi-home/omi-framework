@@ -66,6 +66,21 @@ class SettingsFile(unittest.TestCase):
         self.assertEqual(sq.profiles["quick"]["model"], "haiku")
         self.assertIn("engineer", sq.profiles)
 
+    def test_quality_control_docker(self):
+        # Catches: the host's Docker given without being asked for (a non-empty "off" read as true, an older board
+        # without the key), or the setting not reaching the squad.
+        root = make_root(self.tmp, BASE)
+        board = BoardClient(root)
+        self.assertIs(settings_file.load(root).quality_control_docker, False)
+        for value, want in (("on", True), ("off", False)):
+            with self.subTest(value):
+                board.call("squad-config", "set", "quality_control_docker", value)
+                self.assertIs(settings_file.load(root).quality_control_docker, want)
+        config = board.call("squad-config", "show")
+        del config["settings"]["quality_control_docker"]
+        with mock.patch("omi_squad.shared.adapters.board_client.BoardClient.call", return_value=config):
+            self.assertIs(settings_file.load(root).quality_control_docker, False)
+
     def test_leftover_squad_section_refused_before_board(self):
         # Catches: a workspace not yet migrated silently running on board defaults instead of its own settings.
         root = make_root(self.tmp, {**BASE, "squad": {"maxParallel": 3}})

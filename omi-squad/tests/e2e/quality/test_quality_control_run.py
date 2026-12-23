@@ -189,6 +189,33 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn("browser", created[0][-3])   # the image argument of `docker run`
         self.assertEqual(self.fake.ups.count(("browser",)), 1)
 
+    def test_quality_control_docker_picks_the_image_with_the_client(self):
+        # Catches: the setting ignored, or the host's Docker given with the setting off.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
+        for on, extra in ((False, ("browser",)), (True, ("browser", "docker-cli"))):
+            with self.subTest(on=on):
+                self.fake.ups.clear()
+                self.fake.docker.calls.clear()
+                sq = dataclasses.replace(self.sq, quality_control_docker=on)
+                self.assertEqual(run(wiring.quality_ports(sq, self.board), sq, "sandbox/api").kind, "passed")
+                self.assertEqual(self.fake.ups, [extra])
+                created = [c for c in self.fake.docker.named("run") if "--name" in c]
+                self.assertEqual(len(created), 1)
+                self.assertEqual("docker.sock" in " ".join(created[0]), on)
+                (self.fake.runs(self.qc_item()["key"]) / "acceptance.md").unlink()   # else every PASS carries over
+
+    def test_unreachable_docker_stops_before_the_agent(self):
+        # Catches: an agent started (and paid for) without the Docker it was promised, or the chore left at review.
+        self.fake.docker.socket = False
+        sq = dataclasses.replace(self.sq, quality_control_docker=True)
+        with self.assertRaises(InfraError) as ctx:
+            run(wiring.quality_ports(sq, self.board), sq, "sandbox/api")
+        self.assertIn("quality_control_docker is on but the host's Docker socket cannot be reached", str(ctx.exception))
+        self.assertEqual(self.fake.qc_argvs(), [])
+        self.assertEqual([c for c in self.fake.docker.named("run") if "--name" in c], [])
+        self.assertNotEqual(self.qc_item()["stage"], "review")
+
     def test_same_fail_after_bug_closed_opens_a_new_bug(self):
         # F9: an open bug is reused (_open_bug), but an open bug keeps the feature open, so a rerun never
         # sees the feature while the bug is open. After the fix lands the bug is done and a repeat FAIL gets a new one.

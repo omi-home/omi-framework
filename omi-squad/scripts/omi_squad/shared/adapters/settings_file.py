@@ -55,7 +55,8 @@ def load(root: Path) -> Squad:
     return Squad(root=root, base_branch=settings["base_branch"], max_parallel=settings["max_parallel"],
                  max_attempts=settings["max_attempts"],
                  gate_slots=settings.get("gate_slots", 2), profiles=profiles, apps=list(apps), label=label_of(str(root)),
-                 field_feedback=field_feedback)
+                 field_feedback=field_feedback,
+                 quality_control_docker=settings.get("quality_control_docker") == "on")
 
 
 def repo_of(root: Path, app_path: str) -> str:

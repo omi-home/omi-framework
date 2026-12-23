@@ -17,6 +17,7 @@ class Squad:
     apps: list
     label: str
     field_feedback: dict | None = None   # the project's `field_feedback` section; None without a workspace
+    quality_control_docker: bool = False   # quality control gets the host's Docker
 
 
 def label_of(path: str) -> str:

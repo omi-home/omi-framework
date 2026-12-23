@@ -155,6 +155,13 @@ class Skill(unittest.TestCase):
         self.assertIn("/runs/<key>/context/", text)
         self.assertIn("omi_board.py --root /runs/<key>/context/board", text)
 
+    def test_quality_control_template_covers_docker(self):
+        # Catches: the QC agent with the host's Docker not told its limits, or without it not told to mark a stand-in.
+        text = (PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        section = text.partition("\n## Docker\n")[2].partition("\n## ")[0]
+        for word in ("$OMI_QC_SCRATCH", "docker run --rm", "prune", "privileged", "`not on real Docker:`"):
+            self.assertIn(word, section)
+
     def test_reviewer_runs_architecture_check(self):
         # Catches: the reviewer role template no longer running the review skill's Architecture check.
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")

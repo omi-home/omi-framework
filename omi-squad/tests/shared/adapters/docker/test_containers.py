@@ -1,4 +1,5 @@
 """Docker containers: ensure/stop/owners/on_home/exec_/write_file/resources on the adapter."""
+import dataclasses
 import os
 import subprocess
 import tempfile
@@ -254,6 +255,50 @@ class Containers(unittest.TestCase):
         expected = images_mod.image_name(self.sq, *images_mod.versions(self.sq), "claudecode", ("browser",))
         self.assertNotEqual(expected, self.image)
         self.assertEqual(argv[-3:], [expected, "sleep", "infinity"])
+
+    def test_ensure_with_the_docker_layer_gives_the_host_docker(self):
+        # Catches: the client in the image but no socket, group or scratch folder to use it with.
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "run", "--rm", "--mount"): (0, "998\n")})
+        with mock.patch.object(docker_cli, "run", fake):
+            self.containers().ensure("OMI-9", "quality-control-engineer-x", home="rev", work=False,
+                                     extra=("browser", "docker-cli"))
+        argv = next(c for c in fake.named("run") if "--name" in c)
+        image = images_mod.image_name(self.sq, *images_mod.versions(self.sq), "claudecode", ("browser", "docker-cli"))
+        self.assertEqual(argv[-3:], [image, "sleep", "infinity"])
+        self.assertIn("type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock", argv)
+        self.assertEqual(argv[argv.index("--group-add") + 1], "998")
+        scratch = self.root.resolve() / ".omi" / "squad" / "qc-work" / "OMI-9"
+        self.assertTrue(any(a.startswith(f"type=bind,source={scratch},target=") for a in argv), argv)
+        self.assertTrue(argv[argv.index("-e") + 1].startswith("OMI_QC_SCRATCH="))
+
+    def test_ensure_reuses_a_container_with_the_docker_layer_unprobed(self):
+        # Catches: probes (two throwaway containers) run again for a container that already has its access.
+        extra = ("browser", "docker-cli")
+        name = naming.container_name(self.sq, "OMI-9", "qc")
+        image = images_mod.image_name(self.sq, *images_mod.versions(self.sq), "claudecode", extra)
+        fake = FakeDocker({("docker", "ps"): (0, f"{name}\n"), ("docker", "inspect"): (0, f"{image}\n")})
+        with mock.patch.object(docker_cli, "run", fake):
+            self.assertEqual(self.containers().ensure("OMI-9", "qc", home="rev", work=False, extra=extra), name)
+        self.assertEqual((fake.named("run"), fake.named("rm")), ([], []))
+
+    def test_no_other_container_gets_the_host_docker(self):
+        # Catches: the setting itself, or another layer, opening the host to an engineer, reviewer or gate.
+        for on in (False, True):
+            sq = dataclasses.replace(self.sq, quality_control_docker=on)
+            for display, kwargs in (("engineer-x", {"home": "eng", "work": True}),
+                                    ("reviewer-x", {"home": "rev", "work": False}),
+                                    ("gate", {"home": None, "work": False}),
+                                    ("gate", {"home": None, "work": False, "extra": ("browser",)}),
+                                    ("quality-control-engineer-x", {"home": "rev", "work": False,
+                                                                    "extra": ("browser",)})):
+                with self.subTest(on=on, display=display, **kwargs):
+                    fake = FakeDocker({("docker", "ps"): (0, "")})
+                    with mock.patch.object(docker_cli, "run", fake):
+                        DockerContainers(sq).ensure("OMI-9", display, **kwargs)
+                    self.assertEqual(len(fake.named("run")), 1)
+                    text = " ".join(fake.named("run")[0])
+                    for word in ("docker.sock", "OMI_QC_SCRATCH", "docker-cli", "--group-add"):
+                        self.assertNotIn(word, text)
 
     def test_ensure_recreates_gate_container_for_browser_layer(self):
         # Catches: a gate container created from the base image reused for a later web gate, so the

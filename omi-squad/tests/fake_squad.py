@@ -95,6 +95,7 @@ class FakeHost:
     def __init__(self):
         self.calls, self.running, self.stopped, self.work, self.labels = [], set(), set(), {}, {}
         self.volumes = {}   # volume name -> its --label values
+        self.socket = True   # False: the host's Docker socket cannot be mounted
 
     def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
         self.calls.append(list(argv))
@@ -119,6 +120,10 @@ class FakeHost:
             elif sub == "rm":
                 for name in rest[1:]:
                     self.volumes.pop(name, None)
+        elif verb == "run" and "stat" in rest:   # the quality control probe for the socket's group
+            if not self.socket:
+                raise InfraError("docker run: bind source path does not exist: /var/run/docker.sock")
+            out = "998\n"
         elif verb == "run" and "--name" in rest:
             name = rest[rest.index("--name") + 1]
             self.running.add(name)

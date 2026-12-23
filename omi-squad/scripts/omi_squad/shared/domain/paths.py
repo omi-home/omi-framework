@@ -12,5 +12,10 @@ def runs_dir(sq: Squad, key: str | None = None) -> PurePath:
     return squad_dir(sq) / "runs" / key if key else squad_dir(sq) / "runs"
 
 
+def qc_work_dir(sq: Squad, key: str) -> PurePath:
+    """Scratch folder of a quality control run with the host's Docker: its throwaway workspaces live here."""
+    return squad_dir(sq) / "qc-work" / key
+
+
 def hub_path(sq: Squad, repo: str) -> PurePath:
     return squad_dir(sq) / "hub" / f"{repo.replace('/', '--')}.git"
