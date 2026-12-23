@@ -33,7 +33,8 @@ class HighRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
         # Catches: a still-open previous finding hidden in the Previous findings section, so it merges unseen.
         self.assertIn("repeat each still-open one as a finding line outside it", requests[0])
-        self.assertIn("`## Previous findings` section last in the file", requests[0])
+        self.assertIn('`## Previous findings` section after the findings, just before the last line `Verdict: ...`',
+                      requests[0])
         reviews = self.fake.harness_argvs("reviewer")
         self.assertEqual(len(reviews), 2)
         self.assertIn("--resume", reviews[1])
@@ -258,6 +259,14 @@ class HighRisk(PipelineBase):
         self._previous()
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "merged")])
+
+    def test_verdict_after_previous_findings_passes(self):
+        # The order the request asks for: findings, then Previous findings, then the Verdict line.
+        review = "## Previous findings\n\nruns.py:L104-117: risk: fixed.\n\nVerdict: ship"
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes(review)
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "merged")])
 
     def test_bold_label_inside_previous_findings_keeps_the_section(self):

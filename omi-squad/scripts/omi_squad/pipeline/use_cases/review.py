@@ -44,9 +44,9 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
                  + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
         if again:
             lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
-                      "in a `## Previous findings` section last in the file, and repeat each still-open one as a "
-                      "finding line outside it: inside that section, only lines restating a previous finding are "
-                      "ignored.", ""]
+                      "in a `## Previous findings` section after the findings, just before the last line "
+                      "`Verdict: ...`, and repeat each still-open one as a finding line outside it: inside that "
+                      "section, only lines restating a previous finding are ignored.", ""]
             if fixes:
                 lines += [f"Main's answer to them: /runs/{key}/fix-{max(fixes)}.md. A question answered there, or a "
                           "finding main rejects there with a reason, is closed: mark it fixed and do not repeat it.",
