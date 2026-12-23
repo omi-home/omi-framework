@@ -118,6 +118,26 @@ class SlotJob(JobRepos):
         code, data = job("slot_job", "prepare", "--repo", path, "--hub", self.hub, "--branch", "task/OMI-1")
         self.assertEqual((code, data.get("head_sha")), (0, head), data)
 
+    def test_rescue_of_a_rebase_git_cannot_abort_is_an_error_naming_the_file(self):
+        # Catches: a refused abort read as "another branch": `pushed: false`, then the next prepare drops the commits.
+        path, head = self._stopped_mid_rebase(conflict=False)
+        (path / "c.txt").write_text("untracked\n", encoding="utf-8")   # a commit not yet replayed adds this file
+        code, data = job("slot_job", "rescue", "--repo", path, "--branch", "task/OMI-1")
+        self.assertEqual(code, 1, data)
+        self.assertTrue(data["error"].startswith("HEAD is detached: "), data)
+        self.assertIn("c.txt", data["error"])
+        self.assertEqual(git(path, "rev-parse", "task/OMI-1"), head)
+        self.assertEqual((path / "c.txt").read_text(encoding="utf-8"), "untracked\n")
+        (path / "c.txt").unlink()   # what blocked it is gone: the next rescue pushes
+        self.assertTrue(self.rescue(path)["pushed"])
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), head)
+
+    def test_rescue_with_the_base_branch_checked_out_pushes_nothing(self):
+        # Catches: a slot reset to the base branch, before `prepare` ran, stopping as an error.
+        path, _ = self.clone("OMI-1")
+        git(path, "checkout", "-q", "-B", "develop", "origin/develop")
+        self.assertEqual(self.rescue(path), {"pushed": False})
+
     def test_rescue_of_a_clean_pushed_branch_pushes_nothing(self):
         path = self.task_commit("OMI-1", {"a.txt": "one\n"})
         self.assertEqual(self.rescue(path), {"pushed": False})

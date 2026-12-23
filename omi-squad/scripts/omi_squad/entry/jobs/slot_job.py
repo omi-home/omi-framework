@@ -6,10 +6,11 @@ python3 slot_job.py rescue  --repo DIR --branch task/KEY --message MSG [--base d
 python3 slot_job.py reset   --repo DIR [--base develop] [--delete task/KEY]
 """
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
-from jobkit import git, lines, ok, run
+from jobkit import JobError, git, lines, ok, run
 
 
 def prepare(args) -> dict:
@@ -45,8 +46,13 @@ def rescue(args) -> dict:
     if not (repo / ".git").exists():
         return {"pushed": False}
     (repo / ".git" / "index.lock").unlink(missing_ok=True)   # a git killed with its container; none runs now
-    git(repo, "rebase", "--abort", check=False)   # half a rebase detaches HEAD; fails harmlessly when none runs
-    if git(repo, "branch", "--show-current") != args.branch:
+    # Half a rebase detaches HEAD; the abort fails harmlessly when none runs.
+    abort = subprocess.run(["git", "-C", str(repo), "rebase", "--abort"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+    branch = git(repo, "branch", "--show-current")
+    if not branch:   # the task branch may hold unpushed commits: never "nothing to push"
+        raise JobError(f"HEAD is detached: {' '.join(abort.stderr.split()) or 'no branch is checked out'}")
+    if branch != args.branch:
         return {"pushed": False}
     remote = f"origin/{args.branch}"
     known = remote if ok(repo, "rev-parse", "--verify", "-q", remote) else f"origin/{args.base}"
