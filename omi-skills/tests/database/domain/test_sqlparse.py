@@ -134,6 +134,14 @@ COMMENT ON COLUMN audit.d_id IS 'not a foreign key: it''s -- external';"""
                 tables, _ = parse_alembic(f'op.create_table("audit", sa.Column("a_id", sa.Text(), comment={literal}))')
                 self.assertTrue(tables[0].columns[0].not_fk)
 
+    def test_alembic_add_column_and_ef_add_column_comment(self):
+        tables, _ = parse_alembic(
+            'op.add_column("audit", sa.Column("trace_id", sa.Text(), comment="not a foreign key: trace"))')
+        self.assertTrue(tables[0].columns[0].not_fk)
+        tables, _ = parse_ef('migrationBuilder.AddColumn<string>(name: "TraceId", table: "Audit", '
+                             'comment: "not a foreign key: trace");')
+        self.assertTrue(tables[0].columns[0].not_fk)
+
 
 if __name__ == "__main__":
     unittest.main()
