@@ -96,6 +96,13 @@ COMMENT ON COLUMN audit.empty_id IS 'not a foreign key:  ';
 COMMENT ON COLUMN audit.plain_id IS 'something else';"""
         self.assertEqual(declared_not_fk(sql), {("audit", "target_id"), ("audit", "trace_id")})
 
+    def test_declared_not_fk_keeps_comment_marks_inside_strings(self):
+        sql = """COMMENT ON COLUMN audit.a_id IS 'not a foreign key: a -- b';
+COMMENT ON COLUMN audit.b_id IS 'not a foreign key: /* any */ table'; -- it's polymorphic
+/* COMMENT ON COLUMN audit.c_id IS 'not a foreign key: x'; */
+COMMENT ON COLUMN audit.d_id IS 'not a foreign key: it''s -- external';"""
+        self.assertEqual(declared_not_fk(sql), {("audit", "a_id"), ("audit", "b_id"), ("audit", "d_id")})
+
     def test_alembic_and_ef_comment(self):
         tables, _ = parse_alembic('''op.create_table("audit",
     sa.Column("trace_id", sa.Text(), comment="not a foreign key: trace"),

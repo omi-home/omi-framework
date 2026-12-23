@@ -58,6 +58,11 @@ def strip_sql_comments(text: str) -> str:
     return re.sub(r"--[^\n]*|/\*.*?\*/", _blank, text, flags=re.S)
 
 
+def _strip_comments_outside_strings(text: str) -> str:
+    """strip_sql_comments, but `--` and `/*` inside a '...' literal stay."""
+    return re.sub(r"('(?:[^']|'')*')|--[^\n]*|/\*.*?\*/", lambda m: m.group(1) or _blank(m), text, flags=re.S)
+
+
 def unquote(ident: str) -> str:
     return re.sub(r'["`\[\]]', "", ident).split(".")[-1]
 
@@ -93,7 +98,7 @@ def declared_not_fk(text: str) -> set[tuple[str, str]]:
     shortcut: MS_Description in raw SQL is not read, add it when a SQL Server project with .sql migrations needs it.
     """
     out = set()
-    for m in COMMENT_COLUMN.finditer(strip_sql_comments(text)):
+    for m in COMMENT_COLUMN.finditer(_strip_comments_outside_strings(text)):
         if says_not_fk(m.group(2).replace("''", "'")):
             parts = [unquote(p) for p in m.group(1).split(".")]
             out.add((parts[-2], parts[-1]))
