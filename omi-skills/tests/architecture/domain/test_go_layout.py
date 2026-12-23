@@ -57,10 +57,6 @@ class TestSourceTest(unittest.TestCase):
                 self.assertIsNone(go_test_source(rel))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GoExpectedTestTest(unittest.TestCase):
     def test_source_gives_test_beside_it(self):
         self.assertEqual(go_expected_test("internal/orders/usecase/a.go"),
@@ -71,3 +67,7 @@ class GoExpectedTestTest(unittest.TestCase):
                     "x.gen.go", "x_gen.go", "q.sql.go", "m.pb.go", "README.md"):
             with self.subTest(rel=rel):
                 self.assertIsNone(go_expected_test(rel))
+
+
+if __name__ == "__main__":
+    unittest.main()
