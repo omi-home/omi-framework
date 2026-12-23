@@ -16,9 +16,13 @@ from omi_squad.quality.domain.report import parse_report
 from omi_squad.quality.use_cases.accept import accept, require_accepted
 from omi_squad.quality.use_cases.quality_control import run
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
+from omi_squad.shared.adapters.docker.host_access import docker_path
 from omi_squad.shared.domain.errors import InfraError, SquadError
+from omi_squad.shared.domain.paths import qc_work_dir
+from omi_squad.shared.domain.squad import label_of
 
 
+HEAD = "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
 PASS_ROWS = "| OMI-1.1 | PASS | ran the CLI, saw the output |  |  |\n| OMI-1.2 | PASS | ran the check |  |  |\n"
 
 
@@ -215,6 +219,161 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(self.fake.qc_argvs(), [])
         self.assertEqual([c for c in self.fake.docker.named("run") if "--name" in c], [])
         self.assertNotEqual(self.qc_item()["stage"], "review")
+
+    def docker_on(self):
+        """The squad and its quality Ports with `quality_control_docker` on."""
+        sq = dataclasses.replace(self.sq, quality_control_docker=True)
+        return wiring.quality_ports(sq, self.board), sq
+
+    def throwaway(self):
+        """What the agent leaves: a throwaway workspace with a container, a volume and an image, and one container
+        of nobody's workspace."""
+        folder = Path(qc_work_dir(self.sq, self.qc_item()["key"])) / "ws1"
+        (folder / ".omi").mkdir(parents=True)
+        label = f"omi.squad={label_of(docker_path(folder))}"
+        self.fake.docker.add_container("inner", label)
+        self.fake.docker.volumes["inner-work"] = {label}
+        self.fake.docker.images["inner:1"] = {label}
+        self.fake.docker.add_container("stray")
+
+    def assert_only_the_stray_left(self):
+        docker = self.fake.docker
+        self.assertEqual(docker.running, {"db", "stray"})
+        self.assertNotIn("inner-work", docker.volumes)
+        self.assertEqual(docker.images, {})
+        self.assertFalse(Path(qc_work_dir(self.sq, self.qc_item()["key"])).exists())
+
+    def agent_that(self, act, rows=PASS_ROWS):
+        """A quality control agent that calls `act()`, then reports `rows`."""
+        def render(key, sha):
+            act()
+            return HEAD + rows
+        return self.fake.quality_control_writes(render)
+
+    def test_docker_run_leaves_nothing_of_its_workspaces(self):
+        # Catches: leftovers of the agent's workspaces on the host, somebody else's container removed, or a stray
+        # one the user is not told of.
+        self.fake.docker.add_container("db")
+        self.fake.quality_control = self.agent_that(self.throwaway)
+        ports, sq = self.docker_on()
+        stop = run(ports, sq, "sandbox/api")
+        self.assertEqual((stop.kind, stop.detail), ("passed", "Docker changed during the run: new container stray"))
+        self.assert_only_the_stray_left()
+
+    def test_docker_is_cleaned_when_the_run_raises(self):
+        # Catches: cleanup only on the good path, or the strays of a failed run never named.
+        self.fake.docker.add_container("db")
+
+        def boom(*args, **kwargs):
+            self.throwaway()
+            raise InfraError("docker run: boom")
+
+        ports, sq = self.docker_on()
+        with mock.patch.object(agents_agent_run, "agent_run", side_effect=boom), \
+                self.assertRaises(InfraError) as ctx:
+            run(ports, sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception),
+                         "docker run: boom; Docker changed during the run: new container stray")
+        self.assert_only_the_stray_left()
+        self.assertEqual(self.qc_item()["stage"], "done")
+
+    def test_docker_is_cleaned_when_the_report_cannot_be_rewritten(self):
+        # Catches: cleanup skipped when the run fails after the agent finished.
+        self.fake.docker.add_container("db")
+        self.fake.quality_control = self.agent_that(self.throwaway)
+        ports, sq = self.docker_on()
+        with mock.patch.object(type(ports.reports), "write_report", side_effect=OSError("disk full")), \
+                self.assertRaises(OSError):
+            run(ports, sq, "sandbox/api")
+        self.assert_only_the_stray_left()
+
+    def test_leftovers_of_a_killed_run_go_before_the_agent(self):
+        # Catches: a killed run's containers staying for good, or counted as what this run changed.
+        ports, sq = self.docker_on()
+        self.fake.quality_control = self.agent_that(lambda: None)
+        run(ports, sq, "sandbox/api")
+        self.throwaway()
+        seen = []
+        self.fake.quality_control = self.agent_that(lambda: seen.append("inner" in self.fake.docker.running))
+        stop = run(ports, sq, "sandbox/api")
+        self.assertEqual((stop.kind, stop.detail, seen), ("passed", "", [False]))
+
+    def test_failing_cleanup_keeps_the_result_and_the_report(self):
+        # Catches: Docker dying after the agent losing a paid run, or its leftovers staying unsaid.
+        self.fake.quality_control = self.agent_that(lambda: None)
+        ports, sq = self.docker_on()
+        gone = InfraError("docker ps: daemon gone")
+        for name, clean, snapshot, notes in (
+                ("clean", [[], gone], [{}], "Docker cleanup not finished: docker ps: daemon gone"),
+                ("snapshot", [[], ["not removed: volume v: in use"]], [{}, gone],
+                 "not removed: volume v: in use; Docker cleanup not finished: docker ps: daemon gone"),
+                ("a killed run's leftover", [["not removed: volume old: in use"], []], [{}, {}],
+                 "not removed: volume old: in use")):
+            with self.subTest(name):
+                host = mock.Mock()
+                host.clean.side_effect, host.snapshot.side_effect = clean, snapshot
+                stop = run(dataclasses.replace(ports, host_docker=host), sq, "sandbox/api")
+                self.assertEqual((stop.kind, stop.detail), ("passed", notes))
+                self.assertEqual(len(require_accepted(ports, sq, "sandbox/api", self.sha)), 2)
+
+    def test_notes_follow_the_detail_of_a_failed_run(self):
+        # Catches: the notes replacing the failed ids, or left out when the run did not pass.
+        self.fake.quality_control = self.agent_that(
+            lambda: self.fake.docker.add_container("stray"),
+            "| OMI-1.1 | PASS | not on real Docker: fake |  |  |\n| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
+        ports, sq = self.docker_on()
+        stop = run(ports, sq, "sandbox/api")
+        self.assertEqual((stop.kind, stop.detail),
+                         ("cannot_check", "OMI-1.2: no browser; not on real Docker: OMI-1.1; "
+                                          "Docker changed during the run: new container stray"))
+
+    def test_notes_when_the_agent_wrote_no_report(self):
+        # Catches: a blocked run hiding what it left on the host's Docker.
+        from fake_squad import result_json
+
+        def silent(slot, argv, cwd):
+            self.fake.docker.add_container("stray")
+            return result_json(session="qc-1")
+
+        self.fake.quality_control = silent
+        ports, sq = self.docker_on()
+        stop = run(ports, sq, "sandbox/api")
+        self.assertEqual((stop.kind, stop.detail),
+                         ("blocked", "quality control agent wrote no acceptance.md; "
+                                     "Docker changed during the run: new container stray"))
+
+    def test_stand_in_pass_is_named_carried_over_and_checked_again_with_docker(self):
+        # Catches: a stand-in check passing without a word, or keeping its PASS once real Docker is there.
+        self.fake.quality_control = self.agent_that(
+            lambda: None, "| OMI-1.1 | PASS | not on real Docker: fake |  |  |\n| OMI-1.2 | PASS | ran it |  |  |\n")
+        note = "not on real Docker: OMI-1.1"
+        first = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual((first.kind, first.detail), ("passed", note))
+
+        def develop_moves(name):   # at the same sha nothing carries over
+            self.fake.push_to_develop({name: "unrelated\n"})
+            plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+
+        develop_moves("one.txt")
+        before = len(self.fake.qc_argvs())
+        carried = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual((carried.kind, carried.detail), ("passed", note))
+        self.assertEqual(len(self.fake.qc_argvs()), before)
+        develop_moves("two.txt")
+        self.fake.quality_control = self.agent_that(lambda: None, "| OMI-1.1 | PASS | ran it for real |  |  |\n")
+        ports, sq = self.docker_on()
+        again = run(ports, sq, "sandbox/api")
+        self.assertEqual((again.kind, again.detail), ("passed", ""))
+        criteria = (self.fake.runs(first.key) / "criteria.md").read_text(encoding="utf-8")
+        self.assertIn("OMI-1.1", criteria)
+        self.assertNotIn("OMI-1.2", criteria)
+
+    def test_setting_off_never_touches_the_host_docker(self):
+        # Catches: listing or cleaning the user's Docker in a workspace that did not ask for it.
+        self.fake.quality_control = self.agent_that(lambda: None)
+        host = mock.Mock()
+        self.assertEqual(run(dataclasses.replace(self.ports(), host_docker=host), self.sq, "sandbox/api").kind, "passed")
+        self.assertEqual(host.mock_calls, [])
 
     def test_same_fail_after_bug_closed_opens_a_new_bug(self):
         # F9: an open bug is reused (_open_bug), but an open bug keeps the feature open, so a rerun never

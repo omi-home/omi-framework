@@ -149,6 +149,17 @@ class Skill(unittest.TestCase):
         for text in ("bug", "quality-control accept", "--reason", "Not verified"):
             self.assertIn(text, body)
 
+    def test_quality_control_docker_covered(self):
+        # Catches: main not told what the notes after `passed` ask of it, or the setting offered without its risk.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if line.startswith("| `quality-control <repo> passed`"))
+        for text in ("`not on real Docker: <ids>`", "`### Not verified`", "`Docker changed during the run: ...`",
+                     "remove nothing yourself"):
+            self.assertIn(text, row)
+        section = body.partition("\n## Quality control\n")[2].partition("\n## ")[0]
+        self.assertIn("squad-config set quality_control_docker on", section)
+        self.assertIn("host", section)
+
     def test_quality_control_template_names_context(self):
         # Catches: the QC agent not told where the cited plans and the board snapshot are.
         text = (PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(encoding="utf-8")

@@ -1,5 +1,5 @@
 """Accepting CANNOT_CHECK rows by hand, and the release gate on the newest report for a sha."""
-from ..domain.report import _render_report, _with_texts
+from ..domain.report import _render_report, _with_texts, stand_in
 from ..ports import Ports
 from ...shared.domain.errors import SquadError
 from ...shared.domain.squad import Squad
@@ -44,5 +44,6 @@ def require_accepted(p: Ports, sq: Squad, repo: str, sha: str) -> list[dict]:
 
 
 def not_verified(rows: list[dict]) -> list[str]:
-    """Release-notes lines for accepted rows: `- <id>: <text> (<reason>)`."""
-    return [f"- {r['id']}: {r.get('text', '')} ({r['accepted']})" for r in rows if r.get("accepted")]
+    """Release-notes lines `- <id>: <text> (<why>)`: the reason of an accepted row, the evidence of a stand-in one."""
+    return [f"- {r['id']}: {r.get('text', '')} ({r.get('accepted') or r['evidence']})"
+            for r in rows if r.get("accepted") or stand_in(r)]

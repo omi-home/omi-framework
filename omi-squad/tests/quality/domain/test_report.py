@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401  (puts the plugin scripts on sys.path)
-from omi_squad.quality.domain.report import _render_report, parse_report
+from omi_squad.quality.domain.report import _render_report, parse_report, stand_in
 
 
 class ReportRoundTripTests(unittest.TestCase):
@@ -35,6 +35,20 @@ class ReportRoundTripTests(unittest.TestCase):
         row_lines = [line for line in rendered.splitlines() if line.startswith("| OMI-1.1")]
         self.assertEqual(len(row_lines), 1)
         self.assertEqual(" ".join(rows[0]["text"].split()), "first line second line")
+
+
+class StandIn(unittest.TestCase):
+    def test_only_a_pass_marked_as_not_on_real_docker(self):
+        # Catches: a stand-in check that reads as a real one because the agent formatted the mark.
+        for result, evidence, want in (("PASS", "not on real Docker: x", True),
+                                       ("PASS", "`not on real Docker:` x", True),
+                                       ("PASS", " **Not on real docker:** x", True),
+                                       ("FAIL", "not on real Docker: x", False),
+                                       ("CANNOT_CHECK", "not on real Docker: x", False),
+                                       ("PASS", "ran it, not on real Docker: x", False),
+                                       ("PASS", "ran it", False)):
+            with self.subTest(result=result, evidence=evidence):
+                self.assertIs(stand_in({"result": result, "evidence": evidence}), want)
 
 
 if __name__ == "__main__":

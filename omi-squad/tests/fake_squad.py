@@ -95,6 +95,7 @@ class FakeHost:
     def __init__(self):
         self.calls, self.running, self.stopped, self.work, self.labels = [], set(), set(), {}, {}
         self.volumes = {}   # volume name -> its --label values
+        self.images = {}    # image name -> its --label values
         self.socket = True   # False: the host's Docker socket cannot be mounted
 
     def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
@@ -120,6 +121,12 @@ class FakeHost:
             elif sub == "rm":
                 for name in rest[1:]:
                     self.volumes.pop(name, None)
+        elif verb == "image" and rest[:1] == ["ls"]:
+            wanted = {rest[i + 1].removeprefix("label=") for i, a in enumerate(rest) if a == "--filter"}
+            out = "\n".join(f"{n} {n}" for n, labels in sorted(self.images.items()) if not wanted - labels)
+        elif verb == "rmi":
+            for name in rest:
+                self.images.pop(name, None)
         elif verb == "run" and "stat" in rest:   # the quality control probe for the socket's group
             if not self.socket:
                 raise InfraError("docker run: bind source path does not exist: /var/run/docker.sock")
@@ -140,8 +147,26 @@ class FakeHost:
             self.stopped.difference_update(rest)
         return subprocess.CompletedProcess(argv, 0, out, "")
 
+    def add_container(self, name, *labels):
+        """A running container somebody else than the squad under test started."""
+        self.running.add(name)
+        self.labels[name] = set(labels)
+
+    @staticmethod
+    def _wide(rest):
+        """`--format` of the quality control listings: id and name (the fake's ids are the names), then the label."""
+        shown = rest[rest.index("--format") + 1] if "--format" in rest else ""
+        return shown.startswith(("{{.ID}} {{.Names}}", "{{.Name}} {{.Name}}"))
+
+    @staticmethod
+    def _wide_row(name, labels):
+        squads = [label.partition("=")[2] for label in labels if label.startswith("omi.squad=")]
+        return " ".join([name, name, *squads[:1]])
+
     def _row(self, name, rest):
         """`--format` naming `omi.task` gets the owner after the name; any other format gets the name."""
+        if self._wide(rest):
+            return self._wide_row(name, self.labels.get(name, ()))
         if "--format" not in rest or "omi.task" not in rest[rest.index("--format") + 1]:
             return name
         owners = [label.partition("=")[2] for label in self.labels.get(name, ()) if label.startswith("omi.task=")]
@@ -150,6 +175,8 @@ class FakeHost:
     def _volume_row(self, name, rest):
         """`volume ls --format` naming `omi.task`: `{{.Name}} {{.Label "omi.task"}}` is name and owner;
         `-q` (or no format) is the name alone."""
+        if self._wide(rest):
+            return self._wide_row(name, self.volumes.get(name, ()))
         if "--format" not in rest or "omi.task" not in rest[rest.index("--format") + 1]:
             return name
         owners = [label.partition("=")[2] for label in self.volumes.get(name, ()) if label.startswith("omi.task=")]
@@ -347,7 +374,7 @@ class FakeSquad:
 
     def push_to_develop(self, files, message="feat: elsewhere"):
         """Another change lands on hub develop (as if a task merged meanwhile)."""
-        scratch = self.tmp / f"scratch-{len(self.calls)}"
+        scratch = Path(tempfile.mkdtemp(prefix="scratch-", dir=self.tmp))
         subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.hub()), str(scratch)], check=True)
         for name, text in files.items():
             target = scratch / name

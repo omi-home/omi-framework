@@ -53,7 +53,7 @@ session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Need
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
 | `OMI-n conflict: ...` / `gate_fail: ...` | an item you hand-queued (drained by `merge` or a live `run`): send the text to the engineer with `fix` (it counts as an attempt) |
 | `OMI-n suite_fail: ...` | the plan broke a suite the gates skipped: add a plan task with the failing files, run it, then `review-plan` again |
-| `quality-control <repo> passed` | `<omi-squad> release <repo>` (its gate finds the accepted report for HEAD) |
+| `quality-control <repo> passed` | `<omi-squad> release <repo>` (its gate finds the accepted report for HEAD). It may carry `not on real Docker: <ids>`: tell the user, the release writes them under `### Not verified`; and `Docker changed during the run: ...`: tell the user, remove nothing yourself |
 | `quality-control <repo> failed: <ids>` | each FAIL is a `bug` item with Files; run the bugs, then `<omi-squad> quality-control <repo>` again (re-checks only non-PASS criteria) |
 | `quality-control <repo> cannot_check: <ids>` | list them to the user; on acceptance run `<omi-squad> quality-control accept <repo> [--criterion <id> ...] --reason "<text>"`, then release |
 | `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it |
@@ -81,7 +81,7 @@ When the user says release, first `<omi-squad> quality-control <repo>` in the ba
 acceptance criteria and writes `acceptance.md` for the current `develop` sha. `passed` → release below.
 `failed` → the bug items run like any task, then quality-control again (untouched PASS rows carry over).
 `cannot_check` → list them to the user; only their explicit acceptance (`quality-control accept --reason`)
-lets the release go, and the accepted rows land in the CHANGELOG under `### Not verified`.
+lets the release go, and the accepted rows land in the CHANGELOG under `### Not verified`. `omi_board.py squad-config set quality_control_docker on` (default `off`) checks on the host's real Docker; the user decides, as its agent can then reach every container, volume and file of the host.
 
 ## Release (only when the user says so)
 
