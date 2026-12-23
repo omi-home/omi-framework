@@ -280,9 +280,6 @@ class FakeSlotLock:
     def __init__(self):
         self.holders = {}
 
-    def holder(self, slot):
-        return self.holders.get(slot)
-
     def try_claim(self, slot, key):
         if slot in self.holders:
             return False

@@ -95,9 +95,6 @@ class _Agents:
     def release(self, slot: str) -> None:
         agents_slots.release(agents_ports(self.sq, self.board), self.sq, slot)
 
-    def release_held(self, kind: str, key: str) -> None:
-        agents_slots.release_held(agents_ports(self.sq, self.board), self.sq, kind, key)
-
     def last_run(self, key: str, role: str) -> dict | None:
         return agents_dispatch.last_run(agents_ports(self.sq, self.board), key, role)
 

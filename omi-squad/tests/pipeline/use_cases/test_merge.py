@@ -75,9 +75,8 @@ class RunFolderInMemory(unittest.TestCase):
             def call(self, *args):
                 return []   # no item at stage merging without a queue row: nothing ownerless to park
 
-        agents = SimpleNamespace(release_held=lambda kind, key: None)
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123")
-        p = pipeline_fake_ports(board=QueueBoard(), containers=FakeContainers(), runs=self.runs, agents=agents)
+        p = pipeline_fake_ports(board=QueueBoard(), containers=FakeContainers(), runs=self.runs)
         self.assertEqual(merge.drain_queue(p, sq), [])
         self.assertEqual(self.runs.read("OMI-2", "summary.md"), "s\n\nrequeued after an interrupted merge\n")
 
@@ -171,9 +170,8 @@ class Merge(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
 
     def test_interrupted_merge_with_stale_gate_slot_still_merges(self):
-        # Catches: a drainer killed inside merge_one leaving gate-1.lock naming the key at stage merging
-        # (an active stage, so slots._stale never frees it) and the requeued merge_one waiting forever in
-        # slots.claim with gate_slots=1.
+        # Catches: a drainer killed inside merge_one leaving gate-1.lock naming the key at stage merging,
+        # and the requeued merge_one waiting forever in slots.claim with gate_slots=1 (no live holder).
         import dataclasses as _dc
         import threading
         runs_dir = self._queued_at_merging("OMI-2")

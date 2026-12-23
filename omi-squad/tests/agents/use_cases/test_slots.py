@@ -1,4 +1,4 @@
-"""Slot claims between processes: exclusive, stale locks reclaimed (agents/use_cases/slots)."""
+"""Slot claims between processes: exclusive, a lock with no live holder reclaimed (agents/use_cases/slots)."""
 import dataclasses
 import tempfile
 import threading
@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from helpers import PLUGIN, make_root
+from omi_squad.agents.adapters.slot_lock import SlotLock
 from omi_squad.agents.use_cases import slots as slots_use
 from omi_squad.agents.domain.slot_names import _names
 from omi_squad.entry import wiring
@@ -23,6 +24,9 @@ class Slots(unittest.TestCase):
         self.board = BoardClient(self.root, SCRIPT)
 
     def tearDown(self):
+        slots_dir = self.root / ".omi" / "squad" / "slots"
+        for lock in slots_dir.glob("*.lock") if slots_dir.exists() else ():
+            SlotLock(self.sq).release(lock.stem)   # frees this process's OS locks before the folder goes
         self._tmp.cleanup()
 
     def item(self, stage):
@@ -57,30 +61,33 @@ class Slots(unittest.TestCase):
         lock.write_text(self.item("gate"), encoding="utf-8")
         self.assertEqual(slots_use.claim(wiring.agents_ports(self.sq, self.board), self.sq, "gate", self.item("gate"), wait=False), "gate-1")
 
-    def test_claim_reclaims_stale(self):
+    def test_lock_without_live_holder_is_claimed(self):
         one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
-        # Review Focus 1: a lock left by a crashed run (item no longer active) is taken over.
-        stale = self.item("ready")
-        lock = self.root / ".omi" / "squad" / "slots" / "rev-1.lock"
+        # Catches: a killed command's lock kept while its item is still at an active stage like `running`.
+        dead = self.item("running")
+        lock = self.root / ".omi" / "squad" / "slots" / "eng-1.lock"
         lock.parent.mkdir(parents=True)
-        lock.write_text(stale, encoding="utf-8")
-        mine = self.item("review")
-        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "rev", mine, wait=False), "rev-1")
+        lock.write_text(dead, encoding="utf-8")
+        mine = self.item("running")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "eng", mine, wait=False), "eng-1")
         self.assertEqual(lock.read_text(encoding="utf-8"), mine)
 
-    def test_active_lock_kept(self):
+    def test_lock_without_live_holder_is_claimed_by_the_same_item(self):
         one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
-        # Catches: a lock of an item still in an active stage being stolen.
+        # Catches: the next `fix` of the killed command's own item waiting on the slot it left.
+        key = self.item("running")
+        lock = self.root / ".omi" / "squad" / "slots" / "eng-1.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text(key, encoding="utf-8")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "eng", key, wait=False), "eng-1")
+        self.assertEqual(lock.read_text(encoding="utf-8"), key)
+
+    def test_live_lock_kept(self):
+        one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
+        # Catches: a slot held by a live claim being taken by another.
         holder = self.item("gate")
         self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "gate", holder, wait=False), "gate-1")
         self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "gate", self.item("gate"), wait=False), "")
-
-    def test_waiting_holder_keeps_its_slot(self):
-        one = dataclasses.replace(self.sq, max_parallel=1, gate_slots=1)
-        # Catches: the slot of an item waiting for main taken over as stale (its session is kept).
-        holder = self.item("waiting")
-        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "rev", holder, wait=False), "rev-1")
-        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "rev", self.item("review"), wait=False), "")
 
     def test_release(self):
         key = self.item("running")
