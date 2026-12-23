@@ -22,7 +22,7 @@ AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a bo
 RUNNING_FILE = "running.json"   # the meta of the run whose harness is going; only a killed host command leaves it
 
 
-def _numbered_file(p: Ports, key: str, prefix: str, suffix: str) -> str:
+def numbered_file(p: Ports, key: str, prefix: str, suffix: str) -> str:
     """The next free `<prefix>-<n><suffix>` name in the task's run folder."""
     numbers = [int(m.group(1)) for name in p.files.names(key, f"{prefix}-*{suffix}")
                if (m := re.fullmatch(rf"{prefix}-(\d+){re.escape(suffix)}", name))]
@@ -140,7 +140,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                         record["stderr"] = (stderr or "")[-STDERR_KEPT:]
                     if timed_out:   # collect reads a hung engineer's report only from a record it marked
                         record["timed_out"] = True
-                    p.files.write(key, _numbered_file(p, key, "run", ".json"), json.dumps(record))
+                    p.files.write(key, numbered_file(p, key, "run", ".json"), json.dumps(record))
 
                 def push():
                     done = p.jobs.job(name, "slot_job", "finish", "--repo", f"/ws/{repo}",
@@ -156,7 +156,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     finally:
                         p.files.remove(key, RUNNING_FILE)
                 except DockerTimeout as timed_out:
-                    log = _numbered_file(p, key, "stalled", ".log")
+                    log = numbered_file(p, key, "stalled", ".log")
                     p.files.write(key, log, (timed_out.stdout or "") + (timed_out.stderr or ""))
                     push_error = None
                     # shortcut: a hung run keeps its commits, pushed exactly as a finished run's; when the agent
@@ -200,9 +200,9 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     continue
                 if not parsed["ok"] and _usage_limited(p.board, answer["account"], parsed, p.clock.now()):
                     record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
-                                        _numbered_file(p, key, "limited", ".json"), result.stdout)
+                                        numbered_file(p, key, "limited", ".json"), result.stdout)
                     if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
-                        message = _numbered_file(p, key, "usage-limit", ".md")
+                        message = numbered_file(p, key, "usage-limit", ".md")
                         p.files.write(key, message, "Your previous run stopped at a usage limit. Continue the task "
                                                     "where you left off.\n")
                         session = {"id": parsed["session_id"], "message": f"/runs/{key}/{message}",

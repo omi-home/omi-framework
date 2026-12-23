@@ -3,7 +3,7 @@ import json
 
 from ...shared.domain.squad import Squad
 from ..ports import Ports
-from .agent_run import RUNNING_FILE, _numbered_file
+from .agent_run import RUNNING_FILE, numbered_file
 
 
 def rescue(p: Ports, sq: Squad, key: str) -> None:
@@ -24,7 +24,7 @@ def rescue(p: Ports, sq: Squad, key: str) -> None:
         running = p.files.read(key, RUNNING_FILE)
         meta = json.loads(running) if running is not None else {}
         if meta.get("role") == "engineer":
-            p.files.write(key, _numbered_file(p, key, "run", ".json"),
+            p.files.write(key, numbered_file(p, key, "run", ".json"),
                           json.dumps({"meta": meta, "stdout": "", "timed_out": True}))
             p.files.remove(key, RUNNING_FILE)
     finally:
