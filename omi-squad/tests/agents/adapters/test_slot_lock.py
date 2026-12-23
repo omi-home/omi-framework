@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from helpers import SCRIPTS
 from omi_squad.agents.adapters.slot_lock import SlotLock
@@ -63,6 +64,21 @@ class SlotLockTest(unittest.TestCase):
         self.assertFalse(SlotLock(self.sq).try_claim("eng-1", "OMI-4"))
         SlotLock(self.sq).release("eng-1")
         self.assertFalse(self.lock_file.exists())
+        self.assertTrue(SlotLock(self.sq).try_claim("eng-1", "OMI-4"))
+
+    def test_failing_write_leaves_the_slot_claimable(self):
+        # Catches: the OS lock kept by a claim that raised, so nobody releases it while the process lives.
+        with mock.patch.object(Path, "write_text", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                SlotLock(self.sq).try_claim("eng-1", "OMI-3")
+        self.assertTrue(SlotLock(self.sq).try_claim("eng-1", "OMI-4"))
+
+    def test_failing_unlink_still_frees_the_os_lock(self):
+        # Catches: a sharing error on the lock file leaving the slot held by this process.
+        self.assertTrue(SlotLock(self.sq).try_claim("eng-1", "OMI-3"))
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("in use")):
+            with self.assertRaises(PermissionError):
+                SlotLock(self.sq).release("eng-1")
         self.assertTrue(SlotLock(self.sq).try_claim("eng-1", "OMI-4"))
 
 

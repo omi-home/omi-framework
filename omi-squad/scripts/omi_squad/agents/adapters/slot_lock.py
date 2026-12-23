@@ -29,14 +29,20 @@ class SlotLock:
         handle = os_lock.try_lock(live)
         if handle is None:
             return False
+        try:
+            self.path(slot).write_text(key, encoding="utf-8")
+        except BaseException:
+            os_lock.unlock(handle)   # the caller gets no slot name, so nobody would release it
+            raise
         with _HELD_GUARD:
             _HELD[live] = handle
-        self.path(slot).write_text(key, encoding="utf-8")
         return True
 
     def release(self, slot: str) -> None:
         """Remove the slot's lock file, then free its OS lock when this process holds it. The `.live` file stays."""
-        self.path(slot).unlink(missing_ok=True)
-        with _HELD_GUARD:
-            handle = _HELD.pop(self._live(slot), None)
-        os_lock.unlock(handle)
+        try:
+            self.path(slot).unlink(missing_ok=True)
+        finally:
+            with _HELD_GUARD:
+                handle = _HELD.pop(self._live(slot), None)
+            os_lock.unlock(handle)
