@@ -34,10 +34,16 @@ def finish(args) -> dict:
     leftovers = not ok(repo, "diff", "--cached", "--quiet")
     if leftovers:
         git(repo, "commit", "-q", "-m", args.message)
-    git(repo, "push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{args.branch}")
+    return _push(args, "HEAD", leftovers)
+
+
+def _push(args, ref: str, leftovers: bool) -> dict:
+    """Push `ref` to the hub's task branch."""
+    repo = args.repo
+    git(repo, "push", "-q", "--force-with-lease", "origin", f"{ref}:refs/heads/{args.branch}")
     git(repo, "fetch", "-q", "origin")
-    return {"head_sha": git(repo, "rev-parse", "HEAD"), "committed_leftovers": leftovers,
-            "files": lines(git(repo, "diff", "--name-only", f"origin/{args.base}...HEAD"))}
+    return {"head_sha": git(repo, "rev-parse", ref), "committed_leftovers": leftovers,
+            "files": lines(git(repo, "diff", "--name-only", f"origin/{args.base}...{ref}"))}
 
 
 def rescue(args) -> dict:
@@ -53,13 +59,17 @@ def rescue(args) -> dict:
     branch = git(repo, "branch", "--show-current")
     if not branch:   # the task branch may hold unpushed commits: never "nothing to push"
         raise JobError(f"HEAD is detached: {' '.join(abort.stderr.split()) or 'no branch is checked out'}")
-    if branch != args.branch:
+    dirty = bool(git(repo, "status", "--porcelain"))
+    if branch != args.branch and dirty:   # whose changes these are is unknown, and the next `prepare` may drop them
+        raise JobError(f"uncommitted changes on {branch}, not on {args.branch}: commit or remove them first")
+    ref = f"refs/heads/{args.branch}"
+    if branch != args.branch and not ok(repo, "rev-parse", "--verify", "-q", ref):
         return {"pushed": False}
-    remote = f"origin/{args.branch}"
+    remote = f"refs/remotes/origin/{args.branch}"
     known = remote if ok(repo, "rev-parse", "--verify", "-q", remote) else f"origin/{args.base}"
-    if not git(repo, "status", "--porcelain") and git(repo, "rev-list", "--count", f"{known}..HEAD") == "0":
+    if not dirty and git(repo, "rev-list", "--count", f"{known}..{ref}") == "0":
         return {"pushed": False}
-    return {"pushed": True, **finish(args)}
+    return {"pushed": True, **(finish(args) if branch == args.branch else _push(args, ref, False))}
 
 
 def reset(args) -> dict:

@@ -145,6 +145,34 @@ class SlotJob(JobRepos):
         git(path, "checkout", "-q", "-B", "develop", "origin/develop")
         self.assertEqual(self.rescue(path), {"pushed": False})
 
+    def test_rescue_with_the_base_branch_checked_out_pushes_the_task_branch(self):
+        # Catches: an agent stopped while on `develop`: its task commits read as "nothing to push", then dropped.
+        for key, pushed_before in (("OMI-1", False), ("OMI-2", True)):   # without and with a tracking ref
+            with self.subTest(pushed_before=pushed_before):
+                path = self.task_commit(key, {"a.txt": "one\n"}) if pushed_before else self.clone(key)[0]
+                commit(path, {"a.txt": "mine\n"}, "feat: mine")
+                head = git(path, "rev-parse", "HEAD")
+                git(path, "checkout", "-q", "-B", "develop", "origin/develop")
+                commit(path, {"other.txt": "x\n"}, "feat: on develop")
+                data = self.rescue(path, f"task/{key}")
+                self.assertEqual(data, {"pushed": True, "head_sha": head, "committed_leftovers": False,
+                                        "files": ["a.txt"]})
+                self.assertEqual(git(self.hub, "rev-parse", f"task/{key}"), head)
+                self.assertEqual(git(self.hub, "rev-parse", "develop"), self.develop0)
+                self.assertEqual(self.rescue(path, f"task/{key}"), {"pushed": False})   # nothing left
+
+    def test_rescue_with_uncommitted_changes_on_another_branch_is_an_error_naming_it(self):
+        # Catches: work of unknown origin dropped by the next prepare, or committed to the task branch.
+        path, _ = self.clone("OMI-1")
+        commit(path, {"a.txt": "mine\n"}, "feat: one")
+        git(path, "checkout", "-q", "-B", "develop", "origin/develop")
+        (path / "new.txt").write_text("x\n", encoding="utf-8")
+        code, data = job("slot_job", "rescue", "--repo", path, "--branch", "task/OMI-1")
+        self.assertEqual(code, 1, data)
+        self.assertIn("uncommitted changes on develop", data["error"])
+        self.assertEqual((path / "new.txt").read_text(encoding="utf-8"), "x\n")
+        self.assertEqual(git(self.hub, "branch", "--list", "task/*"), "")
+
     def test_rescue_of_a_clean_pushed_branch_pushes_nothing(self):
         path = self.task_commit("OMI-1", {"a.txt": "one\n"})
         self.assertEqual(self.rescue(path), {"pushed": False})
