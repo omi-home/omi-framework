@@ -327,6 +327,15 @@ class RescueFirst(PipelineBase):
         self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "/runs/OMI-2/report-nudge.md", "gate"]))
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
 
+    def test_dispatch_of_an_interrupted_item_recovers_it(self):
+        # Catches: `run` on a killed command's item dispatching again, its branch reset dropping the unpushed commits.
+        for stage in ("running", "fixing"):
+            with self.subTest(stage=stage):
+                self.board.move_stage("OMI-2", stage)
+                stop = self._run(self._ports("Status: DONE\nRulings: none\n"))
+                self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "gate"]))
+        self.assertEqual(self.fake.harness_argvs(), [])
+
     def test_fix_rescues_an_interrupted_item_first(self):
         # Catches: the fix round's branch reset dropping the commits of the killed run.
         for stage in ("running", "fixing"):

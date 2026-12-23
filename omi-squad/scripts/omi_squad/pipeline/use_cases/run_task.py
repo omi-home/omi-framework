@@ -121,6 +121,8 @@ def _scope_stop(p: Ports, key: str, outside: list[str]) -> Stop:
 def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: str | None = None,
              model: str | None = None, effort: str | None = None, message_file: str | None = None,
              retry: bool = False, gate_result: tuple | None = None) -> Stop:
+    if start == "dispatch" and p.board.show(key)["stage"] in RESCUE_STAGES:
+        start = "recover"   # a dispatch resets the branch, dropping what the killed command left unpushed
     reset = None
     nudges_before = p.state.load(key).get("report_nudges", 0)
     if start == "fix" and retry:

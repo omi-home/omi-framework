@@ -242,6 +242,30 @@ class LowRisk(PipelineBase):
         self.fake.docker(["docker", "rm", "-f", self._killed_run()])
         self._gate_merges_killed_run()
 
+    def test_run_merges_the_unpushed_work_of_a_killed_run(self):
+        # Catches: `run` dispatching over an item left at `running`, so its unpushed commit is lost.
+        self._killed_run()
+        self._run_merges_killed_work()
+
+    def test_run_merges_the_unpushed_work_of_a_killed_fix_round(self):
+        self._killed_run()
+        self.board.move_stage("OMI-2", "fixing")
+        self._run_merges_killed_work()
+
+    def _run_merges_killed_work(self):
+        code, out, err = run_cli(self.sq.root, "run", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // killed")
+        self.assertIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(self.fake.harness_argvs(), [])
+
+    def test_run_of_an_item_killed_before_its_engineer_started_merges(self):
+        # Catches: `run` stuck on an item left at `running` with no container, no run file and no session.
+        self.board.lock("OMI-2")
+        self.board.move_stage("OMI-2", "running")
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "merged")])
+        self.assertEqual(len(self.fake.harness_argvs()), 1)
+
     def test_manual_gate_after_infra_continues_to_merge(self):
         # Catches: a passing `gate` leaving the item in stage gate, which no command resumes (OMI-8).
         self._infra_at_gate()
