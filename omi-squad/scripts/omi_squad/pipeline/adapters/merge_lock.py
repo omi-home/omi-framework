@@ -1,7 +1,7 @@
 """Merge locks: named OS locks under `.omi/squad/` (flock, msvcrt.locking on Windows) the OS frees when the holder dies."""
-import os
 import time
 
+from ...shared.adapters import os_lock
 from ...shared.domain.squad import Squad
 
 LIVE_LOCK_TRIES = 5
@@ -16,20 +16,8 @@ class MergeLock:
 
     def lock(self, name: str = "merge"):
         """(handle, acquired) for `.omi/squad/<name>.lock`, non-blocking."""
-        path = self.sq.root / ".omi" / "squad" / f"{name}.lock"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(path, "a+", encoding="utf-8")
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            handle.close()
-            return None, False
-        return handle, True
+        handle = os_lock.try_lock(self.sq.root / ".omi" / "squad" / f"{name}.lock")
+        return handle, handle is not None
 
     def lock_live(self, name: str):
         """The handle of lock `name`, or None: a `status` probe can hold it for an instant, so it retries."""
@@ -49,14 +37,4 @@ class MergeLock:
         return not acquired
 
     def unlock(self, handle) -> None:
-        if handle is None:
-            return
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        finally:
-            handle.close()
+        os_lock.unlock(handle)

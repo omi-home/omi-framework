@@ -1,5 +1,6 @@
 """run_task: the one free nudge for a missing report; its run-folder files (and review's) through `p.runs`."""
 import dataclasses
+import json
 import unittest
 from unittest import mock
 from types import SimpleNamespace
@@ -7,9 +8,12 @@ from types import SimpleNamespace
 from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
 from fake_squad import PipelineBase
 from omi_squad.agents.domain.report import Outcome
+from omi_squad.pipeline.domain.stops import Stop
+from omi_squad.pipeline.use_cases import run_task as run_task_use
 from omi_squad.pipeline.use_cases.review import review
 from omi_squad.pipeline.use_cases.run_task import _log_nudge, _log_retry, _names, _scope_stop, _stop, run_task
 from omi_squad.shared.adapters.run_state import RunState
+from omi_squad.shared.domain.errors import InfraError
 from omi_squad.shared.domain.paths import runs_dir
 
 
@@ -267,6 +271,122 @@ class GateStart(PipelineBase):
         self.assertTrue(any("gate-fail-1.md" in a for a in argv[1]), argv[1])
 
 
+class RescueFirst(PipelineBase):
+    """An item a killed command left at `running` or `fixing`: `recover` and `fix` rescue its work first."""
+
+    def _ports(self, report=None, rescue_error=None, resumed=Outcome("infra", "stop here")):
+        """Real ports; `rescue` records the killed run as the real one does. `self.seen` is the order of calls."""
+        self.seen = seen = []
+        test, ports = self, self.ports()
+
+        class Agents:
+            def __getattr__(self, name):
+                return getattr(ports.agents, name)
+
+            def rescue(self, key):
+                seen.append("rescue")
+                if rescue_error:
+                    raise rescue_error
+                folder = test.fake.runs(key)
+                folder.mkdir(parents=True, exist_ok=True)
+                run_id = test.board.agent_run_start(key, slot="engineer", account="A", profile="engineer",
+                                                    harness="claudecode", model="sonnet", effort="medium")
+                (folder / "run-1.json").write_text(json.dumps({"meta": {
+                    "profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                    "account": "A", "run_id": run_id, "slot": "engineer", "role": "engineer"},
+                    "stdout": "", "timed_out": True}), encoding="utf-8")
+                if report:
+                    (folder / "report.md").write_text(report, encoding="utf-8")
+
+            def resume(self, key, message_file, profile=None):
+                seen.append(message_file)
+                return resumed
+        return dataclasses.replace(ports, agents=Agents())
+
+    def _run(self, ports, **opts):
+        def gate(p, sq, key):
+            self.seen.append("gate")
+            return False, "", [], Stop(key, "uncollected", "gate reached")
+        with mock.patch.object(run_task_use, "gate", gate):
+            return run_task(ports, self.sq, "OMI-2", **opts)
+
+    def test_recover_with_a_done_report_goes_to_the_gate(self):
+        self.board.move_stage("OMI-2", "running")
+        stop = self._run(self._ports("Status: DONE\nRulings: none\n"), start="recover")
+        self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "gate"]))
+
+    def test_recover_with_a_blocked_report_stops_blocked(self):
+        self.board.move_stage("OMI-2", "running")
+        stop = self._run(self._ports("Status: BLOCKED\nRulings: none\nQuestion: which?\n"), start="recover")
+        self.assertEqual((stop.kind, stop.detail, self.seen), ("blocked", "which?", ["rescue"]))
+
+    def test_recover_without_a_report_resumes_the_engineer_uncounted(self):
+        # Catches: a killed run stopping as infra for main, or its resume spending an attempt.
+        self.board.move_stage("OMI-2", "running")
+        stop = self._run(self._ports(resumed=Outcome("ok", "")), start="recover")
+        self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "/runs/OMI-2/report-nudge.md", "gate"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
+
+    def test_dispatch_of_an_interrupted_item_recovers_it(self):
+        # Catches: `run` on a killed command's item dispatching again, its branch reset dropping the unpushed commits.
+        for stage in ("running", "fixing"):
+            with self.subTest(stage=stage):
+                self.board.move_stage("OMI-2", stage)
+                stop = self._run(self._ports("Status: DONE\nRulings: none\n"))
+                self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "gate"]))
+        self.assertEqual(self.fake.harness_argvs(), [])
+
+    def test_fix_rescues_an_interrupted_item_first(self):
+        # Catches: the fix round's branch reset dropping the commits of the killed run.
+        for stage in ("running", "fixing"):
+            with self.subTest(stage=stage):
+                self.board.move_stage("OMI-2", stage)
+                self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
+                self.assertEqual(self.seen, ["rescue", "/runs/OMI-2/fix-1.md"])
+
+    def test_fix_after_a_killed_counted_round_is_not_counted_again(self):
+        # Catches: one killed round costing two attempts, so its rerun stops at max_attempts and never runs.
+        for stage in ("running", "fixing"):
+            with self.subTest(stage=stage):
+                state = RunState(self.sq).load("OMI-2")
+                state.update(attempts=self.sq.max_attempts, last_stop="findings")   # the killed round paid the last one
+                RunState(self.sq).save("OMI-2", state)
+                self.board.move_stage("OMI-2", stage)
+                stop = self._run(self._ports(resumed=Outcome("ok", "")), start="fix",
+                                 message_file="/runs/OMI-2/fix-1.md")
+                self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "/runs/OMI-2/fix-1.md", "gate"]))
+                self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+
+    def test_fix_of_a_waiting_item_does_not_rescue(self):
+        self.board.move_stage("OMI-2", "waiting")
+        self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.seen, ["/runs/OMI-2/fix-1.md"])
+
+    def test_a_failed_rescue_leaves_the_item_where_the_next_command_rescues_it(self):
+        # Catches: the item parked at `waiting` after a failed rescue, where `gate` and `fix` no longer rescue, so
+        # the next one drops the commits.
+        for start in ("recover", "fix"):
+            with self.subTest(start=start):
+                self.board.move_stage("OMI-2", "running")
+                self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+                (self.fake.runs("OMI-2") / "run-1.json").write_text("{}", encoding="utf-8")
+                stop = self._run(self._ports(rescue_error=InfraError("docker down")), start=start,
+                                 message_file="/runs/OMI-2/fix-1.md")
+                self.assertEqual((stop.kind, stop.detail, self.seen), ("infra", "docker down", ["rescue"]))
+                self.assertEqual(self.board.show("OMI-2")["stage"], "running")
+
+    def test_a_lock_conflict_leaves_the_item_where_the_next_command_rescues_it(self):
+        self.board.call("add", "task", "Other", "--repo", "sandbox/api")
+        other = self.board.call("list", "--kind", "task")[-1]["key"]
+        self.board.call("edit", other, "--file", "modify:a.go")
+        self.board.call("lock", other)
+        self.board.move_stage("OMI-2", "running")
+        stop = self._run(self._ports(), start="recover")
+        self.assertEqual((stop.kind, self.seen), ("locked", []))
+        self.assertIn("rerun `gate OMI-2` after", stop.detail)
+        self.assertEqual(self.board.show("OMI-2")["stage"], "running")
+
+
 class OutsideTestOrDocAdds(PipelineBase):
     """A test/doc file outside Files of a listed plugin is added to the task and the gate goes on;
     code outside Files still stops at scope (OMI-313)."""
@@ -356,7 +476,7 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.board.call("edit", "OMI-2", "--file", "modify:omi-board/tests/test_x.py")
         stop = run_task(self.ports(), self.sq, "OMI-2", start="fix", message_file="/runs/OMI-2/fix-2.md", profile="p2")
         self.assertEqual(stop.kind, "locked")
-        self.assertIn(f"rerun `fix OMI-2 {runs_dir(self.sq, 'OMI-2')}/fix-2.md --profile p2` after", stop.detail)
+        self.assertIn(f"rerun `fix OMI-2 {runs_dir(self.sq, 'OMI-2') / 'fix-2.md'} --profile p2` after", stop.detail)
 
     def test_fix_after_locked_is_not_counted(self):
         # Catches: the answer resent after a lock conflict counting as a failed fix round.

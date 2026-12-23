@@ -14,7 +14,15 @@ class PathFinding(unittest.TestCase):
         self.assertIn("orders/", fix)
 
     def test_go_layered_source_accepted(self):
-        self.assertIsNone(path_finding("go", "internal/orders/usecase/create_order.go", NONE))
+        self.assertIsNone(path_finding("go", "internal/orders/usecase/create_order.go",
+                                       lambda p: p.endswith("create_order_test.go")))
+
+    def test_go_module_without_its_test(self):
+        problem, fix = path_finding("go", "internal/orders/usecase/a.go", NONE, "app/")
+        self.assertEqual(problem, "module without its mirrored test (expected app/internal/orders/usecase/a_test.go): mirror")
+        self.assertIn("(no test: <reason>)", fix)
+        self.assertIsNone(path_finding("go", "internal/orders/usecase/a.go", NONE, no_test=True))
+        self.assertIsNone(path_finding("go", "internal/orders/usecase/ports.go", NONE))
 
     def test_go_test_needs_source(self):
         rel = "internal/orders/usecase/create_order_test.go"

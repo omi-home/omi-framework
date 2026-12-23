@@ -1,3 +1,13 @@
+## 0.19.1 (2026-12-23)
+
+### Fixes
+
+- drain a refused body so the 413 answer arrives
+
+### Other
+
+- make two board and skills tests pass on Windows
+
 ## 0.19.0 (2026-12-22)
 
 ### Features

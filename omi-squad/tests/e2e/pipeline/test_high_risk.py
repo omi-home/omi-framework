@@ -33,7 +33,8 @@ class HighRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
         # Catches: a still-open previous finding hidden in the Previous findings section, so it merges unseen.
         self.assertIn("repeat each still-open one as a finding line outside it", requests[0])
-        self.assertIn("`## Previous findings` section last in the file", requests[0])
+        self.assertIn('`## Previous findings` section after the findings, just before the last line `Verdict: ...`',
+                      requests[0])
         reviews = self.fake.harness_argvs("reviewer")
         self.assertEqual(len(reviews), 2)
         self.assertIn("--resume", reviews[1])
@@ -216,6 +217,64 @@ class HighRisk(PipelineBase):
         self.assertIn("git diff origin/develop...HEAD", requests["fresh"])
         self.assertIn(mock.call(reviewer), self.board.pick.call_args_list)
 
+    def _re_review_requests(self, *fixes):
+        """Both request files of a re-review after `fixes` were written to the run folder."""
+        self._findings_stop()
+        for name in fixes:
+            (self.fake.runs("OMI-3") / name).write_text("answer\n", encoding="utf-8")
+        state = RunState(self.sq).load("OMI-3")
+        state["reviewed_sha"] = git(self.fake.hub(), "rev-parse", "develop")   # something changed since
+        state["reviewed_patch_id"] = None
+        RunState(self.sq).save("OMI-3", state)
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(review(wiring.pipeline_ports(self.sq, self.board), self.sq, "OMI-3"))
+        return [(self.fake.runs("OMI-3") / name).read_text(encoding="utf-8")
+                for name in ("review-request.md", "review-request-full.md")]
+
+    def test_re_review_names_the_latest_fix_message(self):
+        # Catches: a reviewer repeating a question main already answered; fix-10 sorting before fix-2 as text.
+        for request in self._re_review_requests("fix-1.md", "fix-2.md", "fix-10.md"):
+            self.assertIn("Main's answer to them: /runs/OMI-3/fix-10.md. A question answered there, or a finding "
+                          "main rejects there with a reason, is closed: mark it fixed and do not repeat it.", request)
+            self.assertNotIn("fix-2.md", request)
+
+    def test_fix_round_without_a_commit_gives_the_fresh_reviewer_mains_answer(self):
+        # Catches: main answering or rejecting a finding, the engineer committing nothing, and a fresh reviewer
+        # that never heard of either raising the same finding again.
+        self._findings_stop()
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("not a defect: the caller checks\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({})
+        requests, write = [], self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: requests.append(
+            (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
+        stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        self.assertNotIn("--resume", self.fake.harness_argvs("reviewer")[-1])
+        self.assertIn("git diff origin/develop...HEAD", requests[0])
+        self.assertIn("Your previous findings: /runs/OMI-3/review-previous.md.", requests[0])
+        self.assertIn("Main's answer to them: /runs/OMI-3/fix-1.md.", requests[0])
+
+    def test_review_after_a_re_review_that_ended_infra_names_mains_answer(self):
+        # Catches: the infra stop clearing reviewed_sha, so the next fresh reviewer never hears of main's answer.
+        self._findings_stop()
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("not a defect: the caller checks\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        self._reviewer_infra()
+        stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "infra")])
+        requests, write = [], self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: requests.append(
+            (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual(code, 0, err + out)
+        self.assertIn("git diff origin/develop...HEAD", requests[0])
+        self.assertIn("Your previous findings: /runs/OMI-3/review-previous.md.", requests[0])
+        self.assertIn("Main's answer to them: /runs/OMI-3/fix-1.md.", requests[0])
+
+    def test_re_review_without_a_fix_message_has_no_answer_line(self):
+        for request in self._re_review_requests():
+            self.assertNotIn("Main's answer", request)
+
     def test_status_shows_waiting_with_the_stop(self):
         self._findings_stop()
         code, out, err = run_cli(self.sq.root, "status")
@@ -233,6 +292,14 @@ class HighRisk(PipelineBase):
         self._previous()
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "merged")])
+
+    def test_verdict_after_previous_findings_passes(self):
+        # The order the request asks for: findings, then Previous findings, then the Verdict line.
+        review = "## Previous findings\n\nruns.py:L104-117: risk: fixed.\n\nVerdict: ship"
+        self._previous()
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes(review)
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "merged")])
 
     def test_bold_label_inside_previous_findings_keeps_the_section(self):

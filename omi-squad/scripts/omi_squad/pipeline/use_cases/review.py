@@ -1,4 +1,6 @@
 """The task review: a reviewer of the task's risk on the gated diff, resumed on a re-review."""
+import re
+
 from ..domain.findings import FINDING, new_findings, unread_verdict
 from ..domain.stops import Stop
 from ..ports import Ports
@@ -25,11 +27,19 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         p.state.save(key, state)
         p.runs.append(key, "summary.md", "\nreview: skipped, patch unchanged since the last passed review\n")
         return None
-    # Nothing committed since the last review (`gate` on an item stopped at findings): review the whole diff again.
+    # Nothing committed since the last review (`gate` on an item stopped at findings, or a fix round that only
+    # answered them): review the whole diff again.
     again = bool(state["reviewer_session"] and state["reviewed_sha"] and state["reviewed_sha"] != state["gated_sha"])
     if p.runs.exists(key, "review.md"):
         p.runs.move(key, "review.md", "review-previous.md")
     logs = p.runs.names(key, "gate-*.log")
+    fixes = [int(m.group(1)) for n in p.runs.names(key, "fix-*.md") if (m := re.fullmatch(r"fix-(\d+)\.md", n))]
+    # A reviewed head with no passed patch is a review that stopped at findings. When main answered them without a
+    # new commit, the fresh reviewer needs those findings and the answer too. So does the one after a re-review that
+    # ended at infra or quota, which cleared the reviewed head.
+    unchanged = state["reviewed_sha"] == state["gated_sha"] and state.get("reviewed_patch_id") is None
+    died = state["reviewed_sha"] is None and p.runs.exists(key, "review-previous.md")
+    answered = bool(fixes and (unchanged or died))
 
     def text(since: bool) -> str:
         diff = f"git diff {state['reviewed_sha']}..HEAD" if since else f"git diff origin/{sq.base_branch}...HEAD"
@@ -39,11 +49,15 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
                  f"Task packet: /runs/{key}/task.md",
                  "Gate logs (tests already ran; do not re-run them): "
                  + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
-        if again:
+        if again or answered:
             lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
-                      "in a `## Previous findings` section last in the file, and repeat each still-open one as a "
-                      "finding line outside it: inside that section, only lines restating a previous finding are "
-                      "ignored.", ""]
+                      "in a `## Previous findings` section after the findings, just before the last line "
+                      "`Verdict: ...`, and repeat each still-open one as a finding line outside it: inside that "
+                      "section, only lines restating a previous finding are ignored.", ""]
+            if fixes:
+                lines += [f"Main's answer to them: /runs/{key}/fix-{max(fixes)}.md. A question answered there, or a "
+                          "finding main rejects there with a reason, is closed: mark it fixed and do not repeat it.",
+                          ""]
         lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
                   "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]
         return "\n".join(lines) + "\n"

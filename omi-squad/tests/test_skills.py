@@ -55,6 +55,9 @@ class Skill(unittest.TestCase):
         self.assertIn("foreground", engineer)
         self.assertIn("test ids", engineer)
         self.assertIn("once at the end", engineer)
+        self.assertIn("for pytest only", engineer)
+        self.assertIn("`go test ./<package>/...`", engineer)
+        self.assertIn("project's test command with the file paths", engineer)
         self.assertIn("timeout", engineer)
         self.assertIn("background", engineer)
         self.assertIn("Ruling: skip F-n already fixed", engineer)
@@ -81,6 +84,13 @@ class Skill(unittest.TestCase):
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         self.assertIn("A gate refusal about lost comments, docstrings or `shortcut:` markers goes to the engineer",
                       body)
+
+    def test_skill_documents_accepting_remaining_findings(self):
+        # Catches: main paying another fix round only to get an accepted finding merged.
+        section = SKILL.read_text(encoding="utf-8").split("## Sending work back")[1].split("\n## ")[0]
+        self.assertIn("without another round", section)
+        self.assertIn("`omi_board.py queue add OMI-n`", section)
+        self.assertIn("`<omi-squad> merge`", section)
 
     def test_skill_documents_outside_files_merged(self):
         # Catches: main not told a merged detail naming outside-Files findings needs a task per finding.

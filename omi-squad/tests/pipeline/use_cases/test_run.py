@@ -94,6 +94,26 @@ class SafeInMemory(unittest.TestCase):
             _safe(p, None, "OMI-2", {})
         self.assertEqual(lock.calls, [("lock_live", "live-OMI-2"), ("lock", "live-OMI-2"), ("unlock", "live-OMI-2")])
 
+    def test_a_held_live_lock_is_refused_and_changes_nothing(self):
+        # Catches: a second command on a live item freeing its locks and stage, or running beside it.
+        from fake_ports import FakeMergeLock
+        lock = FakeMergeLock(held={"live-OMI-2"})
+        p = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs, merge_lock=lock)
+        with mock.patch.object(run_task_use, "run_task", side_effect=AssertionError("must not run")):
+            stop = _safe(p, None, "OMI-2", {"start": "recover"})
+        self.assertEqual((stop.kind, stop.detail), ("refused", "another command is running this item"))
+        self.assertEqual(self.board.calls, [])
+        self.assertIn("live-OMI-2", lock.held)
+
+    def test_an_unrescued_first_run_is_not_freed(self):
+        # Catches: a failed rescue of a first run (no run file yet) putting the item back to ready, so the next
+        # `run` resets the branch over the engineer's commits.
+        self.runs.write("OMI-2", "running.json", "{}")
+        with mock.patch.object(run_task_use, "run_task", lambda p, sq, key, **o: Stop(key, "infra", "docker down")):
+            stop = _safe(self.p, None, "OMI-2", {"start": "recover"})
+        self.assertEqual(stop.kind, "infra")
+        self.assertEqual(self.board.calls, [])
+
     def test_run_returns_infra_stop_when_the_worker_raises(self):
         # Catches: `run` raising KeyError for a key whose `_safe` itself raised (F-151).
         class Parallel:

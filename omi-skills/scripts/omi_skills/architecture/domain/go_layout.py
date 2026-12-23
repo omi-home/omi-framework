@@ -3,6 +3,8 @@ from dataclasses import dataclass
 
 GO_LAYERS = ("domain", "usecase", "adapter")
 _EXEMPT_TESTS = ("main_test.go", "export_test.go", "helpers_test.go")
+_NO_TEST_NAMES = ("ports.go", "doc.go")
+_GENERATED = (".gen.go", "_gen.go", ".sql.go", ".pb.go")
 
 
 @dataclass(frozen=True)
@@ -58,3 +60,14 @@ def go_test_source(rel: str) -> str | None:
     if name.startswith("fake_") or "e2e" in parts[:-1]:
         return None
     return "/".join(parts[:-1] + [name.removesuffix("_test.go") + ".go"])
+
+
+def go_expected_test(rel: str) -> str | None:
+    """The `_test.go` beside a source; None for a test or an exempt file."""
+    parts = _parts(rel)
+    name = parts[-1] if parts else ""
+    if not name.endswith(".go") or name.endswith("_test.go"):
+        return None
+    if name in _NO_TEST_NAMES or name.endswith(_GENERATED):
+        return None
+    return "/".join(parts[:-1] + [name.removesuffix(".go") + "_test.go"])

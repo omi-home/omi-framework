@@ -1,18 +1,19 @@
 """Plan check of one created path of a Go, React or Next.js app (pure)."""
 from typing import Callable
 
-from .go_layout import go_flat_fix, go_test_source
+from .go_layout import GO_LAYERS, go_expected_test, go_flat_fix, go_place, go_test_source
 from .web_layout import web_flat_fix, web_test_sources
 
 PLAN_STACKS = ("go", "react", "nextjs")
 
 
 def path_finding(stack: str, rel: str, exists: Callable[[str], bool],
-                prefix: str = "") -> tuple[str, str] | None:
+                prefix: str = "", no_test: bool = False) -> tuple[str, str] | None:
     """(problem, fix) of an app-relative created path, None when it is well placed.
 
     `exists` is true for an app-relative file on disk or created by the plan. `prefix` is the
-    app's folder relative to the plan's repo (with a trailing `/`), put before named paths."""
+    app's folder relative to the plan's repo (with a trailing `/`), put before named paths.
+    `no_test` is true when the plan's bullet says `(no test: <reason>)`."""
     if stack == "go":
         fix = go_flat_fix(rel)
         sources = [s] if (s := go_test_source(rel)) else []
@@ -28,4 +29,15 @@ def path_finding(stack: str, rel: str, exists: Callable[[str], bool],
     if sources and not any(exists(s) for s in sources):
         return (f"test does not mirror an existing file (expected {' or '.join(prefix + s for s in sources)}): mirror",
                 f"put the test beside its source, or create {prefix + sources[0]} in the plan")
+    # shortcut: no source-to-test check for web, add it when a web plan hits this
+    if stack == "go" and not no_test and (place := go_place(rel)) and place.layer in GO_LAYERS:
+        test = go_expected_test(rel)
+        if test is not None and not exists(test):
+            return missing_test(prefix + test)
     return None
+
+
+def missing_test(expected: str) -> tuple[str, str]:
+    """(problem, fix) of a layer module whose mirrored test is neither created nor on disk."""
+    return (f"module without its mirrored test (expected {expected}): mirror",
+            f"add - Create: {expected} to the task, or write (no test: <reason>) after the module's path")

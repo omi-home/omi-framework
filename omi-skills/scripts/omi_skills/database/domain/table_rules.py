@@ -46,9 +46,10 @@ def check_table(t: Table, db: str, path: str) -> list[Violation]:
         v = _name_violation("column", label, c.name, db, path, c.line)
         if v:
             out.append(v)
-        if _is_reference(c.name, db) and not c.has_fk:
+        if _is_reference(c.name, db) and not c.has_fk and not c.not_fk:
             out.append(Violation("db-fk", path, c.line, f"{label} looks like a reference but has no foreign key",
-                                 "add REFERENCES <table>(id) / a FOREIGN KEY constraint"))
+                                 "add REFERENCES <table>(id) / a FOREIGN KEY constraint, "
+                                 'or say "not a foreign key: <reason>" in the column\'s comment'))
     if t.created:
         rules = DB[db]
         if not t.has_pk:

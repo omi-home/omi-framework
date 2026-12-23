@@ -3,7 +3,7 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_skills.architecture.domain.go_layout import GoPlace, go_flat_fix, go_place, go_test_source
+from omi_skills.architecture.domain.go_layout import GoPlace, go_flat_fix, go_expected_test, go_place, go_test_source
 
 
 class GoPlaceTest(unittest.TestCase):
@@ -55,6 +55,18 @@ class TestSourceTest(unittest.TestCase):
                     "internal/a/domain/fake_repo_test.go", "internal/a/e2e/flow_test.go"):
             with self.subTest(rel):
                 self.assertIsNone(go_test_source(rel))
+
+
+class GoExpectedTestTest(unittest.TestCase):
+    def test_source_gives_test_beside_it(self):
+        self.assertEqual(go_expected_test("internal/orders/usecase/a.go"),
+                         "internal/orders/usecase/a_test.go")
+
+    def test_exempt_and_test_files_give_none(self):
+        for rel in ("a_test.go", "internal/o/domain/ports.go", "internal/o/domain/doc.go",
+                    "x.gen.go", "x_gen.go", "q.sql.go", "m.pb.go", "README.md"):
+            with self.subTest(rel=rel):
+                self.assertIsNone(go_expected_test(rel))
 
 
 if __name__ == "__main__":

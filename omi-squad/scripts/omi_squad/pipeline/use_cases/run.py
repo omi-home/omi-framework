@@ -19,15 +19,19 @@ def _free(p: Ports, key: str, stop: Stop) -> Stop:
 
 
 def _free_unstarted(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
-    """A refused/infra stop before any engineer run started (no run file): release locks, back to ready/todo."""
-    if not p.runs.names(key, "run-*.json"):
+    """A refused/infra stop before any engineer run started (no run file, no `running.json` a killed command left
+    for a rescue): release locks, back to ready/todo."""
+    if not p.runs.names(key, "run-*.json") and not p.runs.exists(key, "running.json"):
         _free(p, key, stop)
     return stop
 
 
 def _safe(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
-    """One task's pipeline under the `live-<key>` lock, so `status` can tell a running stage from an orphaned one."""
+    """One task's pipeline under the `live-<key>` lock, so `status` can tell a running stage from an orphaned one.
+    Refused, changing nothing, while another command holds it."""
     handle = p.merge_lock.lock_live(f"live-{key}")
+    if handle is None:
+        return Stop(key, "refused", "another command is running this item")
     try:
         return _guarded(p, sq, key, opts)
     finally:

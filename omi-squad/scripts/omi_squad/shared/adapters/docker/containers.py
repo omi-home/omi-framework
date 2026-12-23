@@ -74,6 +74,15 @@ class DockerContainers:
                         "sleep", "infinity"])
         return name
 
+    def work_containers(self, owner: str) -> list[str]:
+        """The owner's containers, running or not, that mount its work volume."""
+        return docker_cli.lines(docker_cli.run(
+            ["docker", "ps", "-a", "--filter", f"label={label(self.sq)}", "--filter", f"label=omi.task={owner}",
+             "--filter", f"volume={volumes_mod.work_volume(self.sq, owner)}", "--format", "{{.Names}}"]))
+
+    def start(self, name: str) -> None:
+        docker_cli.run(["docker", "start", name])
+
     def stop(self, name: str) -> None:
         docker_cli.run(["docker", "stop", name], check=False)
 

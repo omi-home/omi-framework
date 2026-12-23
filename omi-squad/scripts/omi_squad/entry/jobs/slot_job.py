@@ -2,13 +2,15 @@
 
 python3 slot_job.py prepare --repo DIR --hub HUB.git --branch task/KEY [--base develop]
 python3 slot_job.py finish  --repo DIR --branch task/KEY --message MSG [--base develop]
+python3 slot_job.py rescue  --repo DIR --branch task/KEY --message MSG [--base develop]
 python3 slot_job.py reset   --repo DIR [--base develop] [--delete task/KEY]
 """
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
-from jobkit import git, lines, ok, run
+from jobkit import JobError, git, lines, ok, run
 
 
 def prepare(args) -> dict:
@@ -17,6 +19,7 @@ def prepare(args) -> dict:
         repo.parent.mkdir(parents=True, exist_ok=True)
         git(repo.parent, "clone", "-q", str(args.hub), repo.name)
     else:
+        (repo / ".git" / "index.lock").unlink(missing_ok=True)   # a git killed with its container; none runs now
         git(repo, "fetch", "-q", "--prune", "origin")
     remote = f"origin/{args.branch}"
     created = not ok(repo, "rev-parse", "--verify", "-q", remote)
@@ -31,10 +34,42 @@ def finish(args) -> dict:
     leftovers = not ok(repo, "diff", "--cached", "--quiet")
     if leftovers:
         git(repo, "commit", "-q", "-m", args.message)
-    git(repo, "push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{args.branch}")
+    return _push(args, "HEAD", leftovers)
+
+
+def _push(args, ref: str, leftovers: bool) -> dict:
+    """Push `ref` to the hub's task branch."""
+    repo = args.repo
+    git(repo, "push", "-q", "--force-with-lease", "origin", f"{ref}:refs/heads/{args.branch}")
     git(repo, "fetch", "-q", "origin")
-    return {"head_sha": git(repo, "rev-parse", "HEAD"), "committed_leftovers": leftovers,
-            "files": lines(git(repo, "diff", "--name-only", f"origin/{args.base}...HEAD"))}
+    return {"head_sha": git(repo, "rev-parse", ref), "committed_leftovers": leftovers,
+            "files": lines(git(repo, "diff", "--name-only", f"origin/{args.base}...{ref}"))}
+
+
+def rescue(args) -> dict:
+    """`finish` for a slot whose host command was killed, only when it holds work never pushed. Compares with the
+    local tracking ref, before any fetch: the hub's branch may have been rebased since the last push."""
+    repo = Path(args.repo)
+    if not (repo / ".git").exists():
+        return {"pushed": False}
+    (repo / ".git" / "index.lock").unlink(missing_ok=True)   # a git killed with its container; none runs now
+    # Half a rebase detaches HEAD; the abort fails harmlessly when none runs.
+    abort = subprocess.run(["git", "-C", str(repo), "rebase", "--abort"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+    branch = git(repo, "branch", "--show-current")
+    if not branch:   # the task branch may hold unpushed commits: never "nothing to push"
+        raise JobError(f"HEAD is detached: {' '.join(abort.stderr.split()) or 'no branch is checked out'}")
+    dirty = bool(git(repo, "status", "--porcelain"))
+    if branch != args.branch and dirty:   # whose changes these are is unknown, and the next `prepare` may drop them
+        raise JobError(f"uncommitted changes on {branch}, not on {args.branch}: commit or remove them first")
+    ref = f"refs/heads/{args.branch}"
+    if branch != args.branch and not ok(repo, "rev-parse", "--verify", "-q", ref):
+        return {"pushed": False}
+    remote = f"refs/remotes/origin/{args.branch}"
+    known = remote if ok(repo, "rev-parse", "--verify", "-q", remote) else f"origin/{args.base}"
+    if not dirty and git(repo, "rev-list", "--count", f"{known}..{ref}") == "0":
+        return {"pushed": False}
+    return {"pushed": True, **(finish(args) if branch == args.branch else _push(args, ref, False))}
 
 
 def reset(args) -> dict:
@@ -50,7 +85,7 @@ def reset(args) -> dict:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="slot_job.py")
-    p.add_argument("command", choices=("prepare", "finish", "reset"))
+    p.add_argument("command", choices=("prepare", "finish", "rescue", "reset"))
     p.add_argument("--repo", required=True)
     p.add_argument("--hub")
     p.add_argument("--branch")
@@ -61,4 +96,4 @@ def parser() -> argparse.ArgumentParser:
 
 
 if __name__ == "__main__":
-    sys.exit(run({"prepare": prepare, "finish": finish, "reset": reset}, parser()))
+    sys.exit(run({"prepare": prepare, "finish": finish, "rescue": rescue, "reset": reset}, parser()))

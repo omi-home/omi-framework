@@ -20,6 +20,9 @@ from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
 
+RESCUE_STAGES = ("running", "fixing")   # an engineer's run was going: a killed command left its work unpushed
+
+
 def _outcome_stop(key: str, outcome: Outcome) -> Stop | None:
     return None if outcome.kind == "ok" else Stop(key, outcome.kind, outcome.detail)
 
@@ -74,6 +77,15 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
     return second
 
 
+def _collect_killed(p: Ports, key: str) -> Stop | None:
+    """The outcome of a rescued run. With no result and no report the run was only cut short: `no_report`, so the
+    engineer resumes uncounted."""
+    outcome = p.agents.collect(key)
+    if outcome.kind == "infra" and parse_report(p.runs.read(key, "report.md") or "")["status"] is None:
+        outcome = Outcome("no_report", outcome.detail)
+    return _outcome_stop(key, outcome)
+
+
 def _max_attempts(key: str, attempts: int, limit: int) -> Stop:
     return Stop(key, "max_attempts",
                 f"attempts {attempts}/{limit}: retry with 'omi_squad.py fix {key} <file> --retry'")
@@ -109,6 +121,8 @@ def _scope_stop(p: Ports, key: str, outside: list[str]) -> Stop:
 def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: str | None = None,
              model: str | None = None, effort: str | None = None, message_file: str | None = None,
              retry: bool = False, gate_result: tuple | None = None) -> Stop:
+    if start == "dispatch" and p.board.show(key)["stage"] in RESCUE_STAGES:
+        start = "recover"   # a dispatch resets the branch, dropping what the killed command left unpushed
     reset = None
     nudges_before = p.state.load(key).get("report_nudges", 0)
     if start == "fix" and retry:
@@ -128,21 +142,33 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
     rerun = f"fix {key} {runs_dir(sq, key) / PurePath(message_file).name}" if start == "fix" and message_file else f"gate {key}"
     if start == "fix" and message_file and profile:
         rerun += f" --profile {profile}"
-    if start in ("gate", "fix", "review"):
+    if start in ("gate", "fix", "review", "recover"):
         # Lock before anything runs (the engineer in `fix` included): an auto-added path left in Files
         # from an earlier run (there is no files remove) must still refuse while another item holds it.
         try:
             p.board.lock(key)
         except SquadError as exc:
             lock_error = exc
+    rescuing = start == "recover" or (start == "fix" and p.board.show(key)["stage"] in RESCUE_STAGES)
+    if rescuing:
+        # Until its work is rescued the item is not parked: at `waiting` no later command would rescue it, and
+        # the next branch reset would drop the commits.
+        if lock_error is not None:
+            return locked_stop(key, str(lock_error), rerun)
+        try:
+            p.agents.rescue(key)
+        except InfraError as exc:
+            return Stop(key, "infra", str(exc))
     if start in ("review", "gate") or lock_error is not None:
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
-        # Answering a question is not a failed round; fixing findings is.
-        counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked", "locked")
+        # Answering a question is not a failed round; fixing findings is. A killed counted round already paid.
+        counted = not rescuing and p.state.load(key).get("last_stop") not in ("needs_decision", "blocked", "locked")
         stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted,
                                                           profile=profile),
                                 counted=counted)
+    elif start == "recover":
+        stop = _nudge_no_report(p, sq, key, _collect_killed(p, key))
     elif start == "dispatch" and p.state.load(key).get("last_stop") == "max_attempts" \
             and p.state.load(key)["attempts"] >= sq.max_attempts:
         attempts = p.state.load(key)["attempts"]

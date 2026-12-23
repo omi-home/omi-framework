@@ -10,6 +10,7 @@ from omi_squad.agents.use_cases.dispatch import dispatch
 from omi_squad.entry import wiring
 from omi_squad.pipeline.domain.dropped_tests import hidden_refusal
 from omi_squad.pipeline.use_cases.gate import gate
+from omi_squad.shared.domain import naming
 
 
 class GateSelectsByFiles(PipelineBase):
@@ -88,6 +89,22 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("tests: ok -0 +1, asserts -0 +2, duplicates 1", runs.read("OMI-2", "summary.md"))
+
+    def test_empty_branch_refuses_with_no_outside_paths(self):
+        # Catches: an empty branch reported as a scope stop for main, or going on to the tests.
+        runs = FakeFiles(runs={"OMI-2": {}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "", "files": [{"path": "a.go"}]})
+        jobs = FakeJobs(job_results=[{"ok": False, "outside": [], "empty": True}])
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
+        ports = pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents)
+        ok, text, outside, stop = gate(ports, sq, "OMI-2")
+        self.assertEqual((ok, outside, stop), (False, [], None))
+        self.assertTrue(text.startswith("The gate refused the change: no changes on the branch."), text)
+        self.assertIn("Commit", text)
+        self.assertIn("BLOCKED", text)
+        self.assertEqual(len(jobs.job_calls), 1)
+        self.assertIn("scope: FAIL no changes on the branch", runs.read("OMI-2", "summary.md"))
 
     def _hidden_counts(self):
         return {"ok": True, "removed": 0, "added": 1,
@@ -185,6 +202,31 @@ class GateIgnoresReviewedSha(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual((text, outside), ("", []))
         self.assertIn("scope: ok", runs.read("OMI-2", "summary.md"))
+
+
+class GateStopsTheOldJob(unittest.TestCase):
+    def test_the_container_is_stopped_between_the_claim_and_ensure(self):
+        # Catches: a killed command's gate job still running in the container beside the new one.
+        events = []
+
+        class Containers(FakeContainers):
+            def ensure(self, *args, **kwargs):
+                events.append("ensure")
+                return super().ensure(*args, **kwargs)
+
+            def stop(self, name):
+                events.append(f"stop {name}")
+                super().stop(name)
+
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "", "files": [{"path": "a.go"}]})
+        agents = SimpleNamespace(claim=lambda kind, key: events.append("claim"),
+                                 release=lambda slot: events.append("release"))
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
+        ports = pipeline_fake_ports(board=board, jobs=FakeJobs(job_results=[{"empty": True}]),
+                                    runs=FakeFiles(runs={"OMI-2": {}}), agents=agents, containers=Containers())
+        gate(ports, sq, "OMI-2")
+        stop = f"stop {naming.container_name(sq, 'OMI-2', 'gate')}"
+        self.assertEqual(events, ["claim", stop, "ensure", stop, "release"])
 
 
 class GateUncollected(unittest.TestCase):

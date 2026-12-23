@@ -138,10 +138,7 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
         requeued = {r["key"] for r in merging}
         for row in merging:
             key = row["key"]
-            # A drainer killed inside merge_one also left its claimed gate slot (and gate container) behind:
-            # stage merging is active, so slots._stale never frees that lock and merge_one would wait on it
-            # forever. Release every gate slot naming this key and stop its gate container first.
-            p.agents.release_held("gate", key)
+            # A drainer killed inside merge_one also left its gate container behind: stop it first.
             stop_gate(p, sq, key)
             p.board.queue("requeue", key)
             p.runs.append(key, "summary.md", "\nrequeued after an interrupted merge\n")

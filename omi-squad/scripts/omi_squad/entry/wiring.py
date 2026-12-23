@@ -9,6 +9,7 @@ from ..agents.use_cases import agent_run as agents_agent_run
 from ..agents.use_cases import build_packet
 from ..agents.use_cases import collect as agents_collect
 from ..agents.use_cases import dispatch as agents_dispatch
+from ..agents.use_cases import rescue as agents_rescue
 from ..agents.use_cases import slots as agents_slots
 from ..pipeline.adapters.merge_lock import MergeLock
 from ..pipeline.ports import Ports as PipelinePorts
@@ -95,9 +96,6 @@ class _Agents:
     def release(self, slot: str) -> None:
         agents_slots.release(agents_ports(self.sq, self.board), self.sq, slot)
 
-    def release_held(self, kind: str, key: str) -> None:
-        agents_slots.release_held(agents_ports(self.sq, self.board), self.sq, kind, key)
-
     def last_run(self, key: str, role: str) -> dict | None:
         return agents_dispatch.last_run(agents_ports(self.sq, self.board), key, role)
 
@@ -106,6 +104,9 @@ class _Agents:
 
     def collect(self, key: str):
         return agents_collect.collect(agents_ports(self.sq, self.board), key)
+
+    def rescue(self, key: str) -> None:
+        agents_rescue.rescue(agents_ports(self.sq, self.board), self.sq, key)
 
     def refresh_packet(self, key: str) -> None:
         build_packet.build(agents_ports(self.sq, self.board), self.sq, key, f"task/{key}")

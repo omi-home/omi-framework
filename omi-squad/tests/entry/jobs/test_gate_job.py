@@ -32,6 +32,14 @@ class GateJob(JobRepos):
         _, empty = self.gate("scope", "--branch", "develop", "--files", "a.txt")
         self.assertIsNone(empty.get("patch_id"))
 
+    def test_scope_branch_equal_to_base_is_empty(self):
+        # Catches: a branch with nothing committed passing the gate, then wasting a review and a merge.
+        self.task_commit("OMI-1", {"a.txt": "1\n"})
+        _, data = self.gate("scope", "--branch", "develop", "--files", "a.txt")
+        self.assertEqual((data["ok"], data["outside"], data["empty"]), (False, [], True))
+        _, changed = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt")
+        self.assertEqual((changed["ok"], changed["empty"]), (True, False))
+
     def test_scope_folder_entry(self):
         self.task_commit("OMI-1", {"a/fixtures/x.jsonl": "1\n", "a/other.py": "2\n"})
         _, data = self.gate("scope", "--branch", "task/OMI-1", "--files", "a/fixtures/")

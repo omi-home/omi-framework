@@ -42,6 +42,8 @@ PING_SECONDS = 15
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 MAX_BODY = 64 * 1024
+DRAIN_BYTES = 1024 * 1024   # how much of a refused body is read and dropped before closing,
+DRAIN_SECONDS = 2           # and for how long in total
 
 
 class _Server(ThreadingHTTPServer):
@@ -155,8 +157,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "bad Content-Length"})
             return
         if int(length) > MAX_BODY:
-            self.close_connection = True   # the body stays unread
-            self._json(413, {"error": f"body over {MAX_BODY} bytes"})
+            self.close_connection = True   # the body is never kept or parsed
+            try:
+                self._json(413, {"error": f"body over {MAX_BODY} bytes"})
+                self._drain(int(length))
+            except OSError:   # the client dropped the connection, or sent nothing until the time limit
+                pass
             return
         try:
             raw = self.rfile.read(int(length))
@@ -196,6 +202,17 @@ class _Handler(BaseHTTPRequestHandler):
             print(f"omi-board web: {self.command} {path}: {type(exc).__name__} at {where.filename}:{where.lineno}",
                   file=sys.stderr, flush=True)
             self._json(500, {"error": "internal error"})
+
+    def _drain(self, length):
+        """Read and drop a refused body: closing with bytes unread resets the connection on Windows, and the client
+        may then never see the answer. Bounded by DRAIN_BYTES and, over all the reads, DRAIN_SECONDS."""
+        left, end = min(length, DRAIN_BYTES), time.monotonic() + DRAIN_SECONDS
+        while left > 0 and (wait := end - time.monotonic()) > 0:
+            self.connection.settimeout(wait)
+            chunk = self.rfile.read1(min(left, 64 * 1024))   # at most one recv, so the timeout bounds it
+            if not chunk:
+                return
+            left -= len(chunk)
 
     def _query(self, name) -> str:
         return parse_qs(urlsplit(self.path).query).get(name, [""])[0]

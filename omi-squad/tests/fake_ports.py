@@ -132,14 +132,21 @@ class FakeBoard:
 class FakeContainers:
     """A containers double: every ensured container exists by name; exec_ is scripted."""
 
-    def __init__(self, results=()):
+    def __init__(self, results=(), work=()):
         self.results = list(results)
-        self.ensured, self.stopped, self.written, self.execs = [], [], [], []
+        self.work = list(work)   # the containers `work_containers` finds
+        self.ensured, self.started, self.stopped, self.written, self.execs = [], [], [], [], []
 
     def ensure(self, owner, display, *, home=None, work=False, harness="claudecode", extra=()):
         name = f"{owner}-{display}"
         self.ensured.append((owner, display, home, work, harness, extra, name))
         return name
+
+    def work_containers(self, owner):
+        return list(self.work)
+
+    def start(self, name):
+        self.started.append(name)
 
     def stop(self, name):
         self.stopped.append(name)
@@ -279,9 +286,6 @@ class FakeTemplates:
 class FakeSlotLock:
     def __init__(self):
         self.holders = {}
-
-    def holder(self, slot):
-        return self.holders.get(slot)
 
     def try_claim(self, slot, key):
         if slot in self.holders:

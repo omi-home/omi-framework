@@ -1,6 +1,7 @@
 """Tests mirror their source module one to one (pure). `packages` is required."""
 DOC_FOLDERS = ("skills", "templates", "core", "hooks")
 _EXEMPT_NAMES = {"helpers.py", "conftest.py", "__init__.py"}
+NO_TEST_SOURCES = {"__init__.py", "ports.py"}   # sources that need no mirrored test
 
 
 def _parts(rel: str) -> list[str]:

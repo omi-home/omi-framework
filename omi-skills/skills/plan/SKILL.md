@@ -28,7 +28,10 @@ Before tasks, list each file to create or modify and its one responsibility; thi
 the decomposition. Small focused files, split by feature outside, layers inside
 (`domain/`, `use_cases/`, `ports.py`, `adapters/`); one responsibility per file. Every
 created path names its layer folder; each created module has its mirrored test as
-`Create:`. In an existing codebase follow its patterns; a split of a file you touch
+`Create:`; `(no test: <reason>)` after the module's path is the only way to leave its
+test out, and no step puts one module's tests in another module's test file. For every
+signature a task changes, generated code included (regenerating a client changes its
+methods), grep its callers and list each one that must change as `Modify:`. In an existing codebase follow its patterns; a split of a file you touch
 that has grown unwieldy is fine.
 
 For each file a task modifies, list every test that uses it (imports the module) as `Test:` in

@@ -15,6 +15,7 @@ class Column:
     has_fk: bool
     sql_type: str = ""
     ref: str | None = None  # referenced table, unquoted, without schema
+    not_fk: bool = False  # the column's comment says "not a foreign key: <reason>"
 
 
 @dataclass
@@ -57,10 +58,16 @@ def strip_sql_comments(text: str) -> str:
     return re.sub(r"--[^\n]*|/\*.*?\*/", _blank, text, flags=re.S)
 
 
+def _strip_comments_outside_strings(text: str) -> str:
+    """strip_sql_comments, but `--` and `/*` inside a '...' literal stay."""
+    return re.sub(r"('(?:[^']|'')*')|--[^\n]*|/\*.*?\*/", lambda m: m.group(1) or _blank(m), text, flags=re.S)
+
+
 def unquote(ident: str) -> str:
     return re.sub(r'["`\[\]]', "", ident).split(".")[-1]
 
 
+IDENT_PART = r'[\w"`\[\]]+'
 IDENT = r'(?:[\w"`\[\]]+\.)?[\w"`\[\]]+'
 CONSTRAINT_WORDS = {"CONSTRAINT", "PRIMARY", "FOREIGN", "UNIQUE", "CHECK", "INDEX", "KEY", "EXCLUDE"}
 CREATE_SQL = re.compile(rf"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?({IDENT})\s*\(", re.I)
@@ -75,6 +82,27 @@ ALTER_FK_SQL = re.compile(
 FK_COLS = re.compile(rf"FOREIGN\s+KEY\s*\(([^)]*)\)(?:\s*REFERENCES\s+({IDENT}))?", re.I)
 REFERENCES = re.compile(rf"REFERENCES\s+({IDENT})", re.I)
 SQL_TYPE = re.compile(r'\s*([\w\[\]"]+(?:\s*\([^)]*\))?)')
+
+
+NOT_FK = re.compile(r"not\s+a\s+foreign\s+key\s*:\s*\S", re.I)
+COMMENT_COLUMN = re.compile(rf"COMMENT\s+ON\s+COLUMN\s+((?:{IDENT_PART}\.){{1,2}}{IDENT_PART})\s+IS\s+'((?:[^']|'')*)'", re.I)
+
+
+def says_not_fk(comment: str) -> bool:
+    return bool(NOT_FK.search(comment))
+
+
+def declared_not_fk(text: str) -> set[tuple[str, str]]:
+    """(table, column) pairs whose COMMENT ON COLUMN says "not a foreign key: <reason>".
+
+    shortcut: MS_Description in raw SQL is not read, add it when a SQL Server project with .sql migrations needs it.
+    """
+    out = set()
+    for m in COMMENT_COLUMN.finditer(_strip_comments_outside_strings(text)):
+        if says_not_fk(m.group(2).replace("''", "'")):
+            parts = [unquote(p) for p in m.group(1).split(".")]
+            out.add((parts[-2], parts[-1]))
+    return out
 
 
 def _sql_type(rest: str) -> str:
@@ -163,12 +191,19 @@ ALEMBIC_CREATE_FK = re.compile(
     r"op\.create_foreign_key\([^,]*,\s*[\"'](\w+)[\"']\s*,\s*[\"'](\w+)[\"']\s*,\s*\[([^\]]*)\]"
 )
 ALEMBIC_TYPE = re.compile(r"\(\s*[\"']\w+[\"']\s*,\s*(?:\w+\.)*([A-Z]\w*)")
+PY_STRING = r""""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'"""
+ALEMBIC_COMMENT = re.compile(rf"comment\s*=\s*(?:\(\s*)?((?:(?:{PY_STRING})\s*)+)")  # adjacent literals are one string
 ALEMBIC_FK_TARGET = re.compile(r"ForeignKey\(\s*[\"']([\w.]+)[\"']")
 
 
 def _alembic_type(span: str) -> str:
     m = ALEMBIC_TYPE.match(span)
     return m.group(1) if m and m.group(1) != "ForeignKey" else ""
+
+
+def _alembic_not_fk(span: str) -> bool:
+    m = ALEMBIC_COMMENT.search(span)
+    return bool(m and says_not_fk("".join(lit[1:-1] for lit in re.findall(PY_STRING, m.group(1)))))
 
 
 def _alembic_ref(target: str) -> str | None:
@@ -204,7 +239,8 @@ def parse_alembic(text: str) -> tuple[list[Table], set[tuple[str, str, str | Non
             target = ALEMBIC_FK_TARGET.search(span)
             ref = _alembic_ref(target.group(1)) if target else fk.get(cm.group(1))
             t.columns.append(Column(cm.group(1), line_of(text, open_idx + cm.start()),
-                                    "ForeignKey(" in span or cm.group(1) in fk, _alembic_type(span), ref))
+                                    "ForeignKey(" in span or cm.group(1) in fk, _alembic_type(span), ref,
+                                    _alembic_not_fk(span)))
         tables.append(t)
     later_fk = {(m.group(1), c, m.group(2)) for m in ALEMBIC_CREATE_FK.finditer(text) for c in _quoted(m.group(3))}
     for m in ALEMBIC_ADD.finditer(text):
@@ -212,7 +248,7 @@ def parse_alembic(text: str) -> tuple[list[Table], set[tuple[str, str, str | Non
         span = text[col_open:_close(text, col_open)]
         target = ALEMBIC_FK_TARGET.search(span)
         col = Column(m.group(2), line_of(text, m.start(2)), "ForeignKey(" in span, _alembic_type(span),
-                     _alembic_ref(target.group(1)) if target else None)
+                     _alembic_ref(target.group(1)) if target else None, _alembic_not_fk(span))
         tables.append(Table(m.group(1), line_of(text, m.start()), [col], created=False))
     return tables, later_fk
 
@@ -225,7 +261,13 @@ EF_ADD = re.compile(
 )
 EF_ADD_FK = re.compile(r"AddForeignKey\(")
 EF_TYPE = re.compile(r"type:\s*\"([^\"]+)\"")
+EF_COMMENT = re.compile(r'comment:\s*"((?:[^"\\]|\\.)*)"')
 EF_PRINCIPAL = re.compile(r"principalTable:\s*\"(\w+)\"")
+
+
+def _ef_not_fk(span: str) -> bool:
+    m = EF_COMMENT.search(span)
+    return bool(m and says_not_fk(m.group(1)))
 
 
 def _ef_type(span: str, generic: str) -> str:
@@ -253,7 +295,7 @@ def parse_ef(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]:
             co = body.index("(", cm.end() - 1)
             span = body[co:_close(body, co)]
             t.columns.append(Column(cm.group(1), line_of(text, open_idx + cm.start()), cm.group(1) in fk,
-                                    _ef_type(span, cm.group(2)), fk.get(cm.group(1))))
+                                    _ef_type(span, cm.group(2)), fk.get(cm.group(1)), _ef_not_fk(span)))
         tables.append(t)
     later_fk = set()
     for fm in EF_ADD_FK.finditer(text):
@@ -267,6 +309,7 @@ def parse_ef(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]:
         ao = text.index("(", m.end(1))
         span = text[ao:_close(text, ao)]
         tables.append(Table(m.group(3), line_of(text, m.start()),
-                            [Column(m.group(2), line_of(text, m.start()), False, _ef_type(span, m.group(1)))],
+                            [Column(m.group(2), line_of(text, m.start()), False, _ef_type(span, m.group(1)),
+                                    not_fk=_ef_not_fk(span))],
                             created=False))
     return tables, later_fk

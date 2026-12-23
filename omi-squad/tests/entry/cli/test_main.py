@@ -6,6 +6,7 @@ from unittest import mock
 
 import json
 
+from fake_ports import FakeMergeLock
 from helpers import make_repo, make_root, run_cli
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.entry.cli import main
@@ -61,6 +62,74 @@ class Main(unittest.TestCase):
             data, text, code = task_commands._cmd_collect(args, self.tmp)
         self.assertEqual((code, text), (3, f"OMI-2 infra: {detail}"))
         self.assertEqual(json.loads(json.dumps(data)), {"key": "OMI-2", "kind": "infra", "detail": detail})
+
+    def _gate(self, stage):
+        """`gate OMI-2` on an item at `stage`: (the `start` of the run it became, whether gate() itself ran)."""
+        board = mock.Mock()
+        board.queue.return_value = []
+        board.show.return_value = {"key": "OMI-2", "stage": stage, "status": "in_progress"}
+        args = type("A", (), {"key": "OMI-2"})()
+        with mock.patch.object(task_commands, "BoardClient", return_value=board), \
+                mock.patch.object(task_commands.settings_file, "load", return_value=object()), \
+                mock.patch.object(task_commands, "RunState") as state, \
+                mock.patch.object(task_commands.docker_images, "ensure_image"), \
+                mock.patch.object(task_commands.wiring, "pipeline_ports"), \
+                mock.patch.object(task_commands, "gate", return_value=(True, "", [], None)) as gate, \
+                mock.patch.object(task_commands, "_run_out") as run_out:
+            state.return_value.load.return_value = {}
+            task_commands._cmd_gate(args, self.tmp)
+        return run_out.call_args.kwargs["start"], gate.called
+
+    def test_gate_recovers_an_item_a_killed_command_left(self):
+        # Catches: `gate` reading the hub branch before the engineer's unpushed commits are on it.
+        self.assertEqual(self._gate("running"), ("recover", False))
+        self.assertEqual(self._gate("fixing"), ("recover", False))
+        self.assertEqual(self._gate("gate"), ("review", True))
+
+    def _held(self, handler, args, stage="gate"):
+        """`handler` on OMI-2 at `stage` while another command holds its live lock: (its result, the board, the
+        ports, whether anything else of the pipeline was called)."""
+        board = mock.Mock()
+        board.queue.return_value = []
+        board.show.return_value = {"key": "OMI-2", "stage": stage, "status": "in_progress"}
+        ports = mock.Mock(merge_lock=FakeMergeLock(held={"live-OMI-2"}))
+        sq = mock.Mock(profiles={}, root=self.tmp)
+        with mock.patch.object(task_commands, "BoardClient", return_value=board), \
+                mock.patch.object(task_commands.settings_file, "load", return_value=sq), \
+                mock.patch.object(task_commands.docker_images, "ensure_image") as image, \
+                mock.patch.object(task_commands.wiring, "pipeline_ports", return_value=ports), \
+                mock.patch.object(task_commands, "gate") as gate, \
+                mock.patch.object(task_commands.run_use, "run") as run, \
+                mock.patch.object(task_commands.run_use, "finish") as finish:
+            result = handler(args, self.tmp)
+        return result, board, ports, any(m.called for m in (image, gate, run, finish))
+
+    def test_gate_on_an_item_a_live_command_runs_is_refused(self):
+        # Catches: `gate` stopping the gate container, or moving the stage, of a live `run`.
+        args = type("A", (), {"key": "OMI-2", "json": False})()
+        for stage in ("gate", "running"):
+            with self.subTest(stage=stage):
+                (data, text, _), board, ports, called = self._held(task_commands._cmd_gate, args, stage)
+                self.assertEqual(text, "OMI-2 refused: another command is running this item")
+                self.assertEqual([s["kind"] for s in data], ["refused"])
+                board.move_stage.assert_not_called()
+                board.move_status.assert_not_called()
+                self.assertEqual(ports.containers.mock_calls, [])
+                self.assertFalse(called)
+                self.assertIn("live-OMI-2", ports.merge_lock.held)
+
+    def test_a_refused_fix_leaves_the_run_folder_as_it_was(self):
+        # Catches: the message of a refused `fix` left as the highest fix-<n>.md, read by a reviewer as main's answer.
+        folder = self.tmp / ".omi" / "squad" / "runs" / "OMI-2"
+        folder.mkdir(parents=True)
+        (folder / "fix-1.md").write_text("one\n", encoding="utf-8")
+        (self.tmp / "answer.md").write_text("two\n", encoding="utf-8")
+        args = type("A", (), {"key": "OMI-2", "json": False, "profile": None, "retry": False,
+                              "file": str(self.tmp / "answer.md")})()
+        (_, text, _), _, _, called = self._held(task_commands._cmd_fix, args)
+        self.assertEqual(text, "OMI-2 refused: another command is running this item")
+        self.assertFalse(called)
+        self.assertEqual([f.name for f in folder.iterdir()], ["fix-1.md"])
 
     def test_usage_errors_exit_1(self):
         root = make_root(self.tmp / "ws")

@@ -4,9 +4,11 @@ import http.client
 import io
 import json
 import re
+import socket
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -218,6 +220,67 @@ class SettingsApi(unittest.TestCase):
                                {"name": "sub", "kind": "subscription", "pad": "x" * 70 * 1024})
         self.assertEqual(status, 413)
         self.assertEqual(self.accounts(), [])
+
+    def oversized(self, length):
+        """A raw client that has sent the headers of a write announcing `length` body bytes, and nothing else."""
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.addCleanup(sock.close)
+        sock.sendall(f"POST /api/settings/account HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                     f"Origin: {self.origin}\r\nX-CSRF-Token: {self.server.csrf}\r\n"
+                     f"Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n".encode("ascii"))
+        return sock
+
+    def until_closed(self, sock):
+        """Everything the server sends until it closes; a reset counts as closed."""
+        got = b""
+        with contextlib.suppress(ConnectionError):
+            while chunk := sock.recv(65536):
+                got += chunk
+        return got
+
+    def test_413_reaches_a_client_that_sends_the_whole_body_first(self):
+        # Catches: closing with the body unread, which resets the connection (Windows) and loses the answer.
+        body = b"x" * 70 * 1024
+        for attempt in range(20):
+            sock = self.oversized(len(body))
+            sock.sendall(body)
+            start = time.monotonic()
+            head, _, answer = self.until_closed(sock).partition(b"\r\n\r\n")
+            self.assertIn(b" 413 ", head.split(b"\r\n")[0], attempt)
+            self.assertEqual(json.loads(answer), {"error": f"body over {server.MAX_BODY} bytes"}, attempt)
+            # The whole announced body is in: no waiting for the time limit.
+            self.assertLess(time.monotonic() - start, server.DRAIN_SECONDS, attempt)
+
+    def test_413_client_that_stops_sending_is_closed(self):
+        # Catches: a silent client holding the thread for ever, or a close with no time to send the body.
+        with mock.patch.object(server, "DRAIN_SECONDS", 0.5):
+            start = time.monotonic()
+            got = self.until_closed(self.oversized(10 * 1024 * 1024))
+            elapsed = time.monotonic() - start
+        self.assertIn(b" 413 ", got)
+        self.assertGreaterEqual(elapsed, 0.4)
+        self.assertLess(elapsed, 3)
+
+    def test_413_slow_client_is_closed(self):
+        # Catches: a time limit per read instead of in total, which a trickle of bytes never reaches.
+        with mock.patch.object(server, "DRAIN_SECONDS", 0.5):
+            sock = self.oversized(10 * 1024 * 1024)
+            start = time.monotonic()
+            with self.assertRaises(ConnectionError):   # the send after the server closed
+                while time.monotonic() - start < 5:
+                    sock.sendall(b"x")
+                    time.sleep(0.05)
+        self.assertGreaterEqual(time.monotonic() - start, 0.4)
+
+    def test_413_drain_stops_at_the_byte_limit(self):
+        # Catches: a client that sends without end being read for as long as the time limit allows.
+        with mock.patch.object(server, "DRAIN_BYTES", 4096), mock.patch.object(server, "DRAIN_SECONDS", 30):
+            sock = self.oversized(10 * 1024 * 1024)
+            start = time.monotonic()
+            with contextlib.suppress(ConnectionError):
+                sock.sendall(b"x" * 8192)
+            self.until_closed(sock)
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_bad_json_is_400(self):
         # Catches: a malformed body raising inside the handler.

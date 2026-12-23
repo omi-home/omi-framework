@@ -78,6 +78,25 @@ class DbRules(unittest.TestCase):
             })
             self.assertEqual(db(root), [])
 
+    def test_not_fk_declaration(self):
+        # Catches: polymorphic/trace ids reported as missing foreign keys, or the declaration skipping real ones.
+        audit = ("CREATE TABLE audit (id bigserial PRIMARY KEY, target_id bigint, trace_id bigint, "
+                 "customer_id bigint, created_at timestamptz, updated_at timestamptz);\n")
+        decl = ("COMMENT ON COLUMN public.audit.target_id IS 'not a foreign key: any table';\n"
+                "COMMENT ON COLUMN \"audit\".\"trace_id\" IS 'NOT A FOREIGN KEY: request trace';\n")
+        cases = {
+            "same file": ({"api/migrations/1.sql": audit + decl}, 1),
+            "later file": ({"api/migrations/1.sql": audit, "api/migrations/2.sql": decl}, 1),
+            "empty reason": ({"api/migrations/1.sql": audit + "COMMENT ON COLUMN audit.customer_id IS 'not a foreign key:';\n" + decl}, 1),
+            "in a sql comment": ({"api/migrations/1.sql": audit + "-- " + decl.replace("\n", "\n-- ")}, 3),
+        }
+        for name, (files, want) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as t:
+                got = [p for r, p in db(make_project(t, PG, files)) if r == "db-fk"]
+                self.assertEqual(len(got), want, got)
+                if want == 1:
+                    self.assertIn("audit.customer_id", got[0])
+
     def test_table_requires_pk_and_timestamps(self):
         # Catches: tables without a primary key or audit timestamps.
         no_pk = "CREATE TABLE notes (body text, created_at timestamptz, updated_at timestamptz);"

@@ -62,6 +62,9 @@ real foreign key and an index (PostgreSQL does not index foreign keys by itself)
 table and column has a description (`COMMENT ON` / `MS_Description`): omi-check does not
 check this, so check it yourself.
 
+A column that references no single table (a polymorphic id, a trace id) says
+`not a foreign key: <reason>` in its comment. Never use it to skip a real reference.
+
 ## 4. Workflow (database project)
 
 1. Edit or add the object file(s). Keep each change to what the task needs.
