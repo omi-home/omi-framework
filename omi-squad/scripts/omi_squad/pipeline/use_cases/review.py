@@ -35,8 +35,11 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     logs = p.runs.names(key, "gate-*.log")
     fixes = [int(m.group(1)) for n in p.runs.names(key, "fix-*.md") if (m := re.fullmatch(r"fix-(\d+)\.md", n))]
     # A reviewed head with no passed patch is a review that stopped at findings. When main answered them without a
-    # new commit, the fresh reviewer needs those findings and the answer too.
-    answered = bool(fixes and state["reviewed_sha"] == state["gated_sha"] and state.get("reviewed_patch_id") is None)
+    # new commit, the fresh reviewer needs those findings and the answer too. So does the one after a re-review that
+    # ended at infra or quota, which cleared the reviewed head.
+    unchanged = state["reviewed_sha"] == state["gated_sha"] and state.get("reviewed_patch_id") is None
+    died = state["reviewed_sha"] is None and p.runs.exists(key, "review-previous.md")
+    answered = bool(fixes and (unchanged or died))
 
     def text(since: bool) -> str:
         diff = f"git diff {state['reviewed_sha']}..HEAD" if since else f"git diff origin/{sq.base_branch}...HEAD"

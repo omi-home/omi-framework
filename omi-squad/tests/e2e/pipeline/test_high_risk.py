@@ -254,6 +254,23 @@ class HighRisk(PipelineBase):
         self.assertIn("Your previous findings: /runs/OMI-3/review-previous.md.", requests[0])
         self.assertIn("Main's answer to them: /runs/OMI-3/fix-1.md.", requests[0])
 
+    def test_review_after_a_re_review_that_ended_infra_names_mains_answer(self):
+        # Catches: the infra stop clearing reviewed_sha, so the next fresh reviewer never hears of main's answer.
+        self._findings_stop()
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("not a defect: the caller checks\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        self._reviewer_infra()
+        stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "infra")])
+        requests, write = [], self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: requests.append(
+            (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-3")
+        self.assertEqual(code, 0, err + out)
+        self.assertIn("git diff origin/develop...HEAD", requests[0])
+        self.assertIn("Your previous findings: /runs/OMI-3/review-previous.md.", requests[0])
+        self.assertIn("Main's answer to them: /runs/OMI-3/fix-1.md.", requests[0])
+
     def test_re_review_without_a_fix_message_has_no_answer_line(self):
         for request in self._re_review_requests():
             self.assertNotIn("Main's answer", request)
