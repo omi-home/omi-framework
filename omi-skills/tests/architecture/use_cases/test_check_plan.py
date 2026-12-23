@@ -131,6 +131,12 @@ class MissingTest(unittest.TestCase):
         self.assertEqual(found(f"- Create: `{mod}`", f"- Create: `{want}`"), [])
         self.assertEqual(found(f"- Create: `{mod}` (no test: data only)"), [])
 
+    def test_go_platform_module_needs_a_test(self):
+        # Catches: internal/platform/ skipped, though review rule 4 applies to every module.
+        found = go_findings("- Create: `internal/platform/postgres/pool.go`")
+        self.assertEqual([f[2] for f in found], [
+            "module without its mirrored test (expected internal/platform/postgres/pool_test.go): mirror"])
+
     def test_module_outside_layer_folders_reports_nothing_new(self):
         found = findings(plan("- Create: `omi-squad/scripts/omi_squad/entry/jobs/slot.py`"))
         self.assertEqual(found, [])
