@@ -42,9 +42,12 @@ def rescue(args) -> dict:
     """`finish` for a slot whose host command was killed, only when it holds work never pushed. Compares with the
     local tracking ref, before any fetch: the hub's branch may have been rebased since the last push."""
     repo = Path(args.repo)
-    if not (repo / ".git").exists() or git(repo, "branch", "--show-current") != args.branch:
+    if not (repo / ".git").exists():
         return {"pushed": False}
     (repo / ".git" / "index.lock").unlink(missing_ok=True)   # a git killed with its container; none runs now
+    git(repo, "rebase", "--abort", check=False)   # half a rebase detaches HEAD; fails harmlessly when none runs
+    if git(repo, "branch", "--show-current") != args.branch:
+        return {"pushed": False}
     remote = f"origin/{args.branch}"
     known = remote if ok(repo, "rev-parse", "--verify", "-q", remote) else f"origin/{args.base}"
     if not git(repo, "status", "--porcelain") and git(repo, "rev-list", "--count", f"{known}..HEAD") == "0":

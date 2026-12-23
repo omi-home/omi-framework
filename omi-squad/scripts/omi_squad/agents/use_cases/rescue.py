@@ -8,10 +8,9 @@ from .agent_run import RUNNING_FILE, numbered_file
 
 def rescue(p: Ports, sq: Squad, key: str) -> None:
     """Push the engineer's unpushed work from the task's work volume, then close the killed run as a hung one, so
-    `collect` ends its row and reads its report. Nothing to do when no container holds the volume."""
-    names = p.containers.work_containers(key)
-    if not names:
-        return
+    `collect` ends its row and reads its report. The work lives on the volume: an image rebuild may have removed
+    every container that mounts it."""
+    names = p.containers.work_containers(key) or [p.containers.ensure(key, "rescue", home=None, work=True)]
     for name in names:   # the agent outlives the host command: it may still be writing
         p.containers.stop(name)
     repo = p.board.show(key)["repo"] or ""

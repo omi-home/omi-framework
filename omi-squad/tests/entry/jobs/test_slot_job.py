@@ -1,4 +1,5 @@
 """slot_job.py on real git repos: the same script runs inside the containers."""
+import subprocess
 import unittest
 
 from helpers import JobRepos, commit, git, job
@@ -78,6 +79,44 @@ class SlotJob(JobRepos):
         (path / "new.txt").write_text("x\n", encoding="utf-8")
         (path / ".git" / "index.lock").write_text("", encoding="utf-8")
         self.assertTrue(self.rescue(path)["pushed"])
+
+    def _stopped_mid_rebase(self, conflict):
+        """A slot whose agent was killed inside `git rebase origin/develop`, its two commits never pushed. Returns
+        (slot path, the task branch's sha)."""
+        path, _ = self.clone("OMI-1")
+        commit(path, {"a.txt": "mine\n"}, "feat: one")
+        commit(path, {"c.txt": "c\n"}, "feat: two")
+        head = git(path, "rev-parse", "HEAD")
+        dev = self.tmp / "dev"
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.hub), str(dev)], check=True)
+        git(dev, "config", "user.name", "dev")
+        git(dev, "config", "user.email", "dev@localhost")
+        commit(dev, {"a.txt" if conflict else "b.txt": "theirs\n"}, "feat: elsewhere")
+        git(dev, "push", "-q")
+        git(path, "fetch", "-q", "origin")
+        # without a conflict: `--exec false` pauses the rebase after the first commit
+        stopped = subprocess.run(["git", "-C", str(path), "rebase", *([] if conflict else ["--exec", "false"]),
+                                  "origin/develop"], capture_output=True)
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertEqual(git(path, "branch", "--show-current"), "")
+        return path, head
+
+    def test_rescue_of_a_slot_stopped_mid_rebase_pushes_the_task_branch(self):
+        # Catches: the detached HEAD of a rebase read as another branch, so the task branch's commits are dropped.
+        path, head = self._stopped_mid_rebase(conflict=False)
+        (path / ".git" / "index.lock").write_text("", encoding="utf-8")   # removed before the abort needs the index
+        self.assertTrue(self.rescue(path)["pushed"])
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), head)
+        self.assertEqual(git(path, "branch", "--show-current"), "task/OMI-1")
+
+    def test_rescue_of_a_slot_stopped_on_a_rebase_conflict_pushes_the_task_branch(self):
+        # Catches: conflict markers committed as leftovers, or the index left unmerged so `prepare` always fails.
+        path, head = self._stopped_mid_rebase(conflict=True)
+        data = self.rescue(path)
+        self.assertEqual((data["pushed"], data["committed_leftovers"]), (True, False))
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), head)
+        code, data = job("slot_job", "prepare", "--repo", path, "--hub", self.hub, "--branch", "task/OMI-1")
+        self.assertEqual((code, data.get("head_sha")), (0, head), data)
 
     def test_rescue_of_a_clean_pushed_branch_pushes_nothing(self):
         path = self.task_commit("OMI-1", {"a.txt": "one\n"})

@@ -335,6 +335,19 @@ class RescueFirst(PipelineBase):
                 self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
                 self.assertEqual(self.seen, ["rescue", "/runs/OMI-2/fix-1.md"])
 
+    def test_fix_after_a_killed_counted_round_is_not_counted_again(self):
+        # Catches: one killed round costing two attempts, so its rerun stops at max_attempts and never runs.
+        for stage in ("running", "fixing"):
+            with self.subTest(stage=stage):
+                state = RunState(self.sq).load("OMI-2")
+                state.update(attempts=self.sq.max_attempts, last_stop="findings")   # the killed round paid the last one
+                RunState(self.sq).save("OMI-2", state)
+                self.board.move_stage("OMI-2", stage)
+                stop = self._run(self._ports(resumed=Outcome("ok", "")), start="fix",
+                                 message_file="/runs/OMI-2/fix-1.md")
+                self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "/runs/OMI-2/fix-1.md", "gate"]))
+                self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+
     def test_fix_of_a_waiting_item_does_not_rescue(self):
         self.board.move_stage("OMI-2", "waiting")
         self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")

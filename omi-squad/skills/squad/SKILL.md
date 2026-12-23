@@ -101,7 +101,7 @@ one PR for all of them.
   resources held; blocked work kept with its branch and session.
 - `run` stops the slots by itself when nothing is left (sessions of waiting tasks are kept).
   `<omi-squad> clean` removes what the squad left in Docker (`--all`: images too).
-- Recovery after an interrupted command: `<omi-squad> collect OMI-n`, `<omi-squad> merge`
-  (also takes back an interrupted merge), `<omi-squad> gate OMI-n` (when it passes it continues
-  to review and merge, with a stop line like `run`). `<omi-squad> sync` fast-forwards the host
+- Recovery after an interrupted command: `<omi-squad> status`, then the command each orphaned line
+  names; `<omi-squad> merge` takes back an interrupted merge. Both go on to a stop line like `run`.
+  `<omi-squad> sync` fast-forwards the host
   repo's `develop` from the hub (after each wave); never edit `develop` by hand while the squad runs.

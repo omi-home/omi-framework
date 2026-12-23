@@ -77,10 +77,15 @@ class Rescue(unittest.TestCase):
         rescue(self.ports({"running.json": json.dumps({**META, "role": "reviewer"})}), self.sq, "OMI-2")
         self.assertEqual(self.files.names("OMI-2", "run-*.json"), [])
 
-    def test_no_container_means_no_calls(self):
-        rescue(self.ports(work=()), self.sq, "OMI-2")
-        self.assertEqual(self.seen, [])
-        self.assertEqual(self.files.runs, {"OMI-2": {}})
+    def test_without_a_container_one_is_created_on_the_work_volume(self):
+        # Catches: "no container" read as "no work", though an image rebuild removes containers and keeps the volume.
+        p = self.ports({"running.json": json.dumps(META)}, work=())
+        rescue(p, self.sq, "OMI-2")
+        (owner, _, _, work, _, _, name), = p.containers.ensured
+        self.assertEqual((owner, work), ("OMI-2", True))
+        self.assertEqual([(call[0], call[1]) for call in self.seen],
+                         [("stop", name), ("start", name), ("job", name), ("stop", name)])
+        self.assertTrue(self.files.exists("OMI-2", "run-1.json"))
 
     def test_a_failed_job_stops_the_container_and_keeps_running_json(self):
         # Catches: a failed push closing the run, so the next recovery no longer knows it.

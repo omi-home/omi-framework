@@ -147,7 +147,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             p.board.lock(key)
         except SquadError as exc:
             lock_error = exc
-    if start == "recover" or (start == "fix" and p.board.show(key)["stage"] in RESCUE_STAGES):
+    rescuing = start == "recover" or (start == "fix" and p.board.show(key)["stage"] in RESCUE_STAGES)
+    if rescuing:
         # Until its work is rescued the item is not parked: at `waiting` no later command would rescue it, and
         # the next branch reset would drop the commits.
         if lock_error is not None:
@@ -159,8 +160,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
     if start in ("review", "gate") or lock_error is not None:
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
-        # Answering a question is not a failed round; fixing findings is.
-        counted = p.state.load(key).get("last_stop") not in ("needs_decision", "blocked", "locked")
+        # Answering a question is not a failed round; fixing findings is. A killed counted round already paid.
+        counted = not rescuing and p.state.load(key).get("last_stop") not in ("needs_decision", "blocked", "locked")
         stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted,
                                                           profile=profile),
                                 counted=counted)

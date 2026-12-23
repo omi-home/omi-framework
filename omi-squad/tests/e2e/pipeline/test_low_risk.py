@@ -207,8 +207,9 @@ class LowRisk(PipelineBase):
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
         self.assertEqual(len(self.fake.harness_argvs()), 1)
 
-    def test_gate_merges_the_unpushed_work_of_a_killed_run(self):
-        # Catches: commits made after the host command was killed never reaching the hub (OMI-494).
+    def _killed_run(self):
+        """OMI-2 as a killed `run` left it: stage `running`, a DONE report, its commit only on the work volume.
+        Returns the engineer container's name."""
         ports = wiring.agents_ports(self.sq, self.board)
         self.board.lock("OMI-2")
         self.board.move_stage("OMI-2", "running")
@@ -221,12 +222,25 @@ class LowRisk(PipelineBase):
             "run_id": run_id, "slot": "engineer", "role": "engineer"}))
         commit(self.fake.slot_dir(name) / "sandbox" / "api", {"a.go": "package a // killed\n"}, "feat: OMI-2")
         ports.files.write("OMI-2", "report.md", "Status: DONE\nRulings: none\n")
+        return name
+
+    def _gate_merges_killed_run(self):
         code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
         self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // killed")
         self.assertEqual(self.fake.harness_argvs(), [])   # the finished run is not repeated
         rows = [r for r in self.board.call("agent-run", "list")["runs"] if r["key"] == "OMI-2"]
         self.assertEqual([r["outcome"] for r in rows], ["error"])
+
+    def test_gate_merges_the_unpushed_work_of_a_killed_run(self):
+        # Catches: commits made after the host command was killed never reaching the hub (OMI-494).
+        self._killed_run()
+        self._gate_merges_killed_run()
+
+    def test_gate_merges_killed_work_whose_container_is_gone(self):
+        # Catches: an image rebuild removing the container before the rescue, and the volume's commits with it.
+        self.fake.docker(["docker", "rm", "-f", self._killed_run()])
+        self._gate_merges_killed_run()
 
     def test_manual_gate_after_infra_continues_to_merge(self):
         # Catches: a passing `gate` leaving the item in stage gate, which no command resumes (OMI-8).
