@@ -87,6 +87,16 @@ class Migrate(unittest.TestCase):
             migrate(self.root, files)
         self.assertEqual(files.saved, [])
 
+    def test_migrate_refuses_a_section_without_apps_before_touching_anything(self):
+        # Catches: the legacy mode and ignore lost when its apps are merged into an empty section.
+        legacy = '{"apps": [{"path": ".", "stack": "go"}], "mode": "warn", "ignore": ["x"]}'
+        files = FakeFiles(self.root, {LEGACY_CONFIG: legacy, ".omi-skills/baseline.json": "{}"},
+                          {"version": 1, "skills": {"apps": []}})
+        with self.assertRaisesRegex(ValueError, "already has a skills section, not overwritten"):
+            migrate(self.root, files)
+        self.assertEqual((files.saved, files.moves, files.unlinked, files.made), ([], [], [], []))
+        self.assertEqual(files.texts[str(self.root / LEGACY_CONFIG)], legacy)
+
     def test_migrate_prints_nothing_about_a_legacy_folder_that_is_absent(self):
         # Catches: "kept .omi-skills/" printed for a folder that never existed.
         files = FakeFiles(self.root, {LEGACY_CONFIG: '{"apps": [{"path": ".", "stack": "go"}]}'}, {})
