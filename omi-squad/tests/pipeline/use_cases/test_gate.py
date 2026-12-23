@@ -89,6 +89,22 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("tests: ok -0 +1, asserts -0 +2, duplicates 1", runs.read("OMI-2", "summary.md"))
 
+    def test_empty_branch_refuses_with_no_outside_paths(self):
+        # Catches: an empty branch reported as a scope stop for main, or going on to the tests.
+        runs = FakeFiles(runs={"OMI-2": {}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "", "files": [{"path": "a.go"}]})
+        jobs = FakeJobs(job_results=[{"ok": False, "outside": [], "empty": True}])
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
+        ports = pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents)
+        ok, text, outside, stop = gate(ports, sq, "OMI-2")
+        self.assertEqual((ok, outside, stop), (False, [], None))
+        self.assertTrue(text.startswith("The gate refused the change: no changes on the branch."), text)
+        self.assertIn("Commit", text)
+        self.assertIn("BLOCKED", text)
+        self.assertEqual(len(jobs.job_calls), 1)
+        self.assertIn("scope: FAIL no changes on the branch", runs.read("OMI-2", "summary.md"))
+
     def _hidden_counts(self):
         return {"ok": True, "removed": 0, "added": 1,
                 "hidden_tests": [{"path": "tests/test_x.py", "test": "test_c", "line": 12}],

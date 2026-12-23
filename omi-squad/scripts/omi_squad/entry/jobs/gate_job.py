@@ -46,7 +46,7 @@ def scope(args) -> dict:
     allowed = args.files or []
     outside = [path for path in changed
                if not any(path == a or (a.endswith("/") and path.startswith(a)) for a in allowed)]
-    return {"ok": not outside, "outside": outside,
+    return {"ok": bool(changed) and not outside, "outside": outside, "empty": not changed,
             "patch_id": _patch_id(args.repo, args.base, args.branch)}
 
 

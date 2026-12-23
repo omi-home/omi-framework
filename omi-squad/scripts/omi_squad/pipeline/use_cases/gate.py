@@ -27,6 +27,10 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         prepared = p.jobs.prepare_slot(name, repo, key)
         scope = p.jobs.job(name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch, "--files", *files)
+        if scope.get("empty"):
+            results.append("scope: FAIL no changes on the branch")
+            return False, ("The gate refused the change: no changes on the branch.\n\nCommit the work; when the "
+                           "task needs no change, report `Status: BLOCKED` and say why."), [], None
         if not scope["ok"]:
             text = ("The gate refused the change: these files are outside the task's Files list:\n"
                     + "\n".join(f"- {path}" for path in scope["outside"])
