@@ -52,12 +52,17 @@ class HostDocker:
         self._labels: dict[str, set[str]] = {}   # run key -> the workspace labels its cleans have seen
 
     def snapshot(self) -> dict[str, dict[str, Resource]]:
-        """Every container (running or not), volume and image of the host: kind -> id -> resource."""
-        found = {kind: {id_: Resource(name, owner == self.sq.label) for id_, name, owner in _listed(kind)}
+        """Every container (running or not), volume and image of the host: kind -> id -> resource. Without what
+        carries a label of the run's throwaway workspaces: `clean` removes that and names what stays."""
+        scratch = set().union(*self._labels.values())
+        found = {kind: {id_: Resource(name, owner == self.sq.label)
+                        for id_, name, owner in _listed(kind) if owner not in scratch}
                  for kind in ("container", "volume")}
         images = _listed("image")
         mine = {id_ for id_, _, _ in _listed("image", self.sq.label)}
-        return {**found, "image": {id_: Resource(name, id_ in mine) for id_, name, _ in images}}
+        left_out = {id_ for label in sorted(scratch) for id_, _, _ in _listed("image", label)}
+        return {**found, "image": {id_: Resource(name, id_ in mine)
+                                   for id_, name, _ in images if id_ not in left_out}}
 
     def clean(self, key: str) -> list[str]:
         """Remove what the throwaway workspaces of the run's scratch folder made, known by their labels, then the

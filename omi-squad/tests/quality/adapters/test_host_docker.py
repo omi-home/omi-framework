@@ -6,7 +6,7 @@ from unittest import mock
 
 from helpers import FakeDocker
 from omi_squad.quality.adapters.host_docker import HostDocker
-from omi_squad.quality.domain.docker_changes import Resource
+from omi_squad.quality.domain.docker_changes import Resource, changes
 from omi_squad.shared.adapters.docker import cli as docker_cli
 from omi_squad.shared.adapters.docker.host_access import docker_path
 from omi_squad.shared.domain.errors import InfraError
@@ -66,6 +66,39 @@ class Snapshot(HostDockerCase):
         # Catches: a dead daemon read as an empty Docker, so every resource looks gone.
         with self.assertRaises(InfraError):
             self.use({LISTS["volume"]: (1, "")}).snapshot()
+
+
+class SnapshotAfterClean(HostDockerCase):
+    """A leftover of the run's throwaway workspaces is `clean`'s to report, never a change on the host."""
+
+    def test_a_leftover_that_went_the_second_time_is_no_change(self):
+        # Catches: the squad's own cleanup reported to the user as `gone volume`.
+        for kind, row in (("container", "v1 v1 {}\n"), ("volume", "v1 v1 {}\n"), ("image", "v1 img:1\n")):
+            with self.subTest(kind):
+                self.tearDown()
+                label = self.workspace(f"{kind}/one")
+                refused = tuple(REMOVALS[list(LISTS).index(kind)])
+                filtered, everything = self.labelled(kind, label), LISTS[kind]
+                host = self.use({self.labelled("image", "own"): (0, ""),
+                                 filtered: (0, row.format(label)), everything: (0, row.format(label)),
+                                 refused: (1, "")})
+                self.assertEqual(len(host.clean("OMI-9")), 1)
+                before = host.snapshot()
+                del self.fake.answers[refused]
+                self.assertEqual(host.clean("OMI-9"), [])
+                self.fake.answers[filtered] = self.fake.answers[everything] = (0, "")
+                self.assertEqual(changes(before, host.snapshot()), [])
+
+    def test_a_leftover_that_stays_is_named_once(self):
+        # Catches: a volume made during the run named as `new volume` and again as `not removed`.
+        label = self.workspace("one")
+        host = self.use({("docker", "volume", "rm"): (1, "")})
+        self.assertEqual(host.clean("OMI-9"), [])
+        before = host.snapshot()
+        self.fake.answers[self.labelled("volume", label)] = (0, f"v1 v1 {label}\n")
+        self.fake.answers[LISTS["volume"]] = (0, f"v1 v1 {label}\nother other\n")
+        self.assertEqual(host.clean("OMI-9"), ["not removed: volume v1: docker volume failed"])
+        self.assertEqual(changes(before, host.snapshot()), ["new volume other"])
 
 
 class Clean(HostDockerCase):
