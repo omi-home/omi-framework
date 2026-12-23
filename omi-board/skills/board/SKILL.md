@@ -63,8 +63,7 @@ Settings, accounts and profiles live on the board, not in files: `<omi-board> sq
 the web Settings tab) lists them; secrets are never shown.
 
 - `squad-config account refresh <name>` reads the account's quota from its quota source now (free for a balance source; a Claude subscription: one `max_tokens: 0` request). An API key's quota is read only when its account has a source: `squad-config account edit <name> --quota-source <id>` (ids in `squad-config show`), optional `--min-balance <n>` in the source's unit.
-- When a subscription runs out, turn it off by hand: `squad-config account edit <name> --disable`,
-  and `--enable` when it is back.
+- When a subscription runs out, turn it off by hand: `squad-config account edit <name> --disable`, and `--enable` when it is back.
 - `quality_control_docker` (`on|off`, default `off`; `squad-config set quality_control_docker on`) gives the quality control agent the host's Docker: it reaches everything Docker can reach, including other containers, volumes and host files.
 - A secret only by stdin: `--secret -` on `account add|edit`, never on the command line.
 - `squad-config account models <name> --fetch` prints the provider's model names (saves nothing).
