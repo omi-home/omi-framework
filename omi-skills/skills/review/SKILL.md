@@ -75,7 +75,7 @@ Modes:
       `use_cases` or `adapters` (only its `domain`/`ports`, or `shared`).
    3. No flat feature files: inside a feature, code lives only in `domain/`,
       `use_cases/`, `adapters/` or `ports.py`.
-   4. Tests mirror modules one to one, at the mirrored path.
+   4. Tests mirror modules one to one, at the mirrored path. A module the task's Files mark (no test: <reason>) is exempt.
    5. No section dividers (`# ---- name`, `// ===== name`, `#region`).
    6. Open/closed, Liskov, interface segregation, dependency inversion: a port has
       only the methods its use cases call; a use case receives its ports, never

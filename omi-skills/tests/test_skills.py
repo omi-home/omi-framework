@@ -197,6 +197,14 @@ class SkillLint(unittest.TestCase):
         self.assertIn("Architecture", text)
         self.assertIn("never nit", text)
 
+    def test_plan_and_review_hold_the_no_test_rules(self):
+        # Catches: a plan the gate refuses for a missing test, because the skills never said the note exists.
+        plan = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("(no test: <reason>)", plan)
+        self.assertIn("grep its callers", plan)
+        review = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("A module the task's Files mark (no test: <reason>) is exempt.", review)
+
     def test_review_quick_format_has_no_emoji(self):
         # Catches: severity emoji or a missing file/Verdict in the quick format.
         review = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")

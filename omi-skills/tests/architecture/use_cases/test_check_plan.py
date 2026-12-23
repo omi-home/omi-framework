@@ -45,6 +45,69 @@ TWO_BASE = {
     "omi-squad/scripts/jobs/gate_job.py": "",
 }
 
+GO_APP = {"apps": [{"path": ".", "stack": "go"}]}
+
+
+def go_findings(*bullets):
+    tmp = tempfile.mkdtemp()
+    root = make_project(tmp, GO_APP, {})
+    cfg = load_config(root)
+    return check_plan(cfg, plan(*bullets), FakeFileSource({}, root))
+
+
+class MissingTest(unittest.TestCase):
+    def test_go_reports_only_the_module_without_a_test(self):
+        found = go_findings(
+            "- Create: `internal/orders/usecase/a.go`",
+            "- Create: `internal/orders/usecase/b.go`",
+            "- Create: `internal/orders/usecase/b_test.go`")
+        self.assertEqual([(f[1], f[2]) for f in found], [(
+            "internal/orders/usecase/a.go",
+            "module without its mirrored test (expected internal/orders/usecase/a_test.go): mirror")])
+        self.assertIn("(no test: <reason>)", found[0][3])
+
+    def test_go_note_and_exempt_names_report_nothing(self):
+        found = go_findings(
+            "- Create: `internal/orders/usecase/a.go` (no test: wiring only)",
+            "- Create: `internal/orders/domain/ports.go`",
+            "- Create: `internal/orders/domain/doc.go`",
+            "- Create: `internal/orders/adapter/postgres/q.sql.go`",
+            "- Create: `internal/orders/adapter/postgres/x.pb.go`",
+            "- Create: `internal/orders/adapter/postgres/y_gen.go`",
+            "- Create: `internal/orders/adapter/postgres/z.gen.go`")
+        self.assertEqual(found, [])
+
+    def test_go_empty_reason_still_reports(self):
+        found = go_findings("- Create: `internal/orders/usecase/a.go` (no test: )")
+        self.assertEqual(len(found), 1)
+
+    def test_note_covers_every_path_of_its_bullet(self):
+        found = go_findings(
+            "- Create: `internal/orders/usecase/a.go`, `internal/orders/usecase/b.go` (no test: glue)")
+        self.assertEqual(found, [])
+
+    def test_go_test_on_disk_is_enough(self):
+        tmp = tempfile.mkdtemp()
+        files = {"internal/orders/usecase/a_test.go": ""}
+        root = make_project(tmp, GO_APP, files)
+        found = check_plan(load_config(root), plan("- Create: `internal/orders/usecase/a.go`"),
+                           FakeFileSource(files, root))
+        self.assertEqual(found, [])
+
+    def test_python_and_plugin_modules(self):
+        mod = "omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py"
+        want = "omi-squad/tests/pipeline/use_cases/test_dispatch.py"
+        found = findings(plan(f"- Create: `{mod}`"))
+        self.assertEqual([f[2] for f in found],
+                         [f"module without its mirrored test (expected {want}): mirror"])
+        self.assertEqual(findings(plan(f"- Create: `{mod}`", f"- Create: `{want}`")), [])
+        self.assertEqual(findings(plan(f"- Create: `{mod}` (no test: )"))[0][0], 1)
+        self.assertEqual(findings(plan("- Create: `omi-squad/scripts/omi_squad/pipeline/ports.py`")), [])
+
+    def test_module_outside_layer_folders_reports_nothing_new(self):
+        found = findings(plan("- Create: `omi-squad/scripts/omi_squad/entry/jobs/slot.py`"))
+        self.assertEqual(found, [])
+
 
 class CheckPlan(unittest.TestCase):
     def test_two_package_pair_is_clean(self):
@@ -125,7 +188,7 @@ class CheckPlan(unittest.TestCase):
 
     def test_task_number_is_reported(self):
         # Catches: a finding in Task 2 blamed on Task 1 (or on no task).
-        text = plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`") + \
+        text = plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` (no test: thin glue)") + \
                plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`", task=2)
         found = findings(text)
         self.assertEqual([f[0] for f in found], [2])
@@ -152,25 +215,25 @@ class CheckPlan(unittest.TestCase):
         # (plan_import skips parenthesised text; the flat pipeline.py must not be flagged).
         found = findings(plan(
             "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` "
-            "(split out of `omi-squad/scripts/omi_squad/pipeline.py`)"))
+            "(no test: thin glue; split out of `omi-squad/scripts/omi_squad/pipeline.py`)"))
         self.assertEqual(found, [])
 
     def test_sentence_prose_after_paths_is_not_read(self):
         # Catches: a backticked path after the first sentence end read as a created file.
         found = findings(plan(
-            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`. "
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` (no test: glue). "
             "It replaces `omi-squad/scripts/omi_squad/pipeline.py` here."))
         self.assertEqual(found, [])
 
     def test_creates_outside_files_block_are_ignored(self):
         # Catches: a Create: example in a step, or outside any Files: block, checked as a file.
-        text = plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`") + \
+        text = plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` (no test: thin glue)") + \
             "\n- [ ] **Step 1:** run `- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py``\n"
         self.assertEqual(findings(text), [])
 
     def test_creates_in_code_fences_are_ignored(self):
         # Catches: a Create: example inside a fenced block checked as a created file.
-        text = (plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py`")
+        text = (plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` (no test: thin glue)")
                 + "\n```\n- Create: `omi-squad/scripts/omi_squad/pipeline/helpers.py`\n```\n")
         self.assertEqual(findings(text), [])
 

@@ -94,6 +94,9 @@ class ExpectedSource(unittest.TestCase):
 
 
 class ExpectedTest(unittest.TestCase):
+    def test_sources_needing_no_test(self):
+        self.assertEqual(mirror.NO_TEST_SOURCES, {"__init__.py", "ports.py"})
+
     def test_plugin_is_inverse_of_expected_sources(self):
         # Catches: expected_test not inverting expected_sources for the plugin stack.
         src = "omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py"

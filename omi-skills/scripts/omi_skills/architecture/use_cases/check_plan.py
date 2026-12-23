@@ -16,12 +16,13 @@ from ..domain import mirror
 from ..domain.layout import (
     CODE_SUFFIXES, MISNAMED_FIX, flat_fix, is_flat, is_test_file, mirror_fix, misnamed_test, packages, test_stem,
 )
-from ..domain.plan_paths import PLAN_STACKS, path_finding
-from ..domain.place import place_of, script_dirs_of
+from ..domain.plan_paths import PLAN_STACKS, missing_test, path_finding
+from ..domain.place import PY_LAYERS, place_of, script_dirs_of
 
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
 _FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):\s*(.*)$")
+_NO_TEST = re.compile(r"\(no test:\s*[^)\s][^)]*\)", re.IGNORECASE)
 _LINE_SUFFIX = re.compile(r":[0-9][0-9,\-–]*$")
 
 
@@ -61,9 +62,10 @@ def _paths(rest: str) -> list[str]:
     return out
 
 
-def _parse_creates(plan_text: str) -> list[tuple[int, str]]:
-    """(task number, created path) for every `- Create:` in a task's **Files:** block."""
-    found: list[tuple[int, str]] = []
+def _parse_creates(plan_text: str) -> list[tuple[int, str, bool]]:
+    """(task number, created path, has a `(no test: <reason>)` note) for every `- Create:`
+    in a task's **Files:** block. The note covers every path of its bullet."""
+    found: list[tuple[int, str, bool]] = []
     task = 0
     in_task = False
     in_files = False
@@ -88,8 +90,9 @@ def _parse_creates(plan_text: str) -> list[tuple[int, str]]:
             continue
         bullet = _FILES_BULLET.match(stripped)
         if bullet and bullet.group(1) == "Create":
+            noted = bool(_NO_TEST.search(bullet.group(2)))
             for path in _paths(bullet.group(2)):
-                found.append((task, path))
+                found.append((task, path, noted))
             continue
         if line[:1].isspace() and not bullet:
             continue   # an indented continuation of a bullet
@@ -192,7 +195,8 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
     """
     creates = _parse_creates(plan_text)
     prefix = f"{repo.rstrip('/')}/" if repo else ""
-    joined = [(task, path, prefix + path) for task, path in creates]
+    joined = [(task, path, prefix + path) for task, path, _ in creates]
+    noted_paths = {prefix + path for _, path, noted in creates if noted}
     created_proj = {proj for _, _, proj in joined}
     created_paths = [proj for _, _, proj in joined]
     # Configured + synthetic apps built once; one file walk per app, hoisted out of the loop.
@@ -236,7 +240,8 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             found = path_finding(stack_app.stack, rel,
                                  lambda r: stack_app.project_path(r) in created_proj
                                  or files.exists(cfg.root / stack_app.project_path(r)),
-                                 "" if app_in_repo in ("", ".") else app_in_repo + "/")
+                                 "" if app_in_repo in ("", ".") else app_in_repo + "/",
+                                 proj in noted_paths)
             if found is not None:
                 out.append((task, path, *found))
             continue
@@ -266,6 +271,13 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
                 out.append((task, path,
                             f"{place.feature or 'package'} file outside a layer folder: flat",
                             flat_fix(rel, place)))
+            elif (rel.endswith(".py") and place.layer in PY_LAYERS and proj not in noted_paths
+                  and rel.rsplit("/", 1)[-1] not in mirror.NO_TEST_SOURCES and not is_test_file(rel)):
+                probe = proj if app.stack == "plugin" else rel
+                want = mirror.expected_test(probe, app.stack, pkg_map)
+                want_proj = want if app.stack == "plugin" else app.project_path(want)
+                if want_proj not in created_proj and not files.exists(cfg.root / want_proj):
+                    out.append((task, path, *missing_test(want_proj.removeprefix(prefix))))
             continue
         probe = proj if app.stack == "plugin" else rel
         expecteds = mirror.expected_sources(probe, app.stack, pkg_map)
