@@ -118,6 +118,12 @@ class SkillLint(unittest.TestCase):
         brainstorm = (SKILLS / "brainstorm/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("## Acceptance criteria", brainstorm)
 
+    def test_quality_control_allows_the_role_s_marked_stand_in(self):
+        # Catches: the skill forcing CANNOT_CHECK where the role's rules allow a marked stand-in for a missing tool.
+        skill = (SKILLS / "quality-control/SKILL.md").read_text(encoding="utf-8")
+        bullet = skill.partition("- **CANNOT_CHECK:**")[2].partition("\n\n")[0]
+        self.assertIn("marked stand-in", " ".join(bullet.split()))
+
     def test_framework_feedback_skill(self):
         # Catches: the command missing its parts, --redact sent with an empty list, or --project taking the framework's name.
         text = (SKILLS / "framework-feedback/SKILL.md").read_text(encoding="utf-8")
