@@ -238,6 +238,22 @@ class HighRisk(PipelineBase):
                           "main rejects there with a reason, is closed: mark it fixed and do not repeat it.", request)
             self.assertNotIn("fix-2.md", request)
 
+    def test_fix_round_without_a_commit_gives_the_fresh_reviewer_mains_answer(self):
+        # Catches: main answering or rejecting a finding, the engineer committing nothing, and a fresh reviewer
+        # that never heard of either raising the same finding again.
+        self._findings_stop()
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("not a defect: the caller checks\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({})
+        requests, write = [], self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: requests.append(
+            (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
+        stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        self.assertNotIn("--resume", self.fake.harness_argvs("reviewer")[-1])
+        self.assertIn("git diff origin/develop...HEAD", requests[0])
+        self.assertIn("Your previous findings: /runs/OMI-3/review-previous.md.", requests[0])
+        self.assertIn("Main's answer to them: /runs/OMI-3/fix-1.md.", requests[0])
+
     def test_re_review_without_a_fix_message_has_no_answer_line(self):
         for request in self._re_review_requests():
             self.assertNotIn("Main's answer", request)
