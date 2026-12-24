@@ -56,9 +56,6 @@ class LintTemplates(unittest.TestCase):
             # depguard matches by string prefix: only "x$" (exact) and "x/" (path) forms, never a bare "x".
             for entry in (*allowed, *denied):
                 self.assertRegex(entry, r"(\$|/)$", f"{name}: {entry} is a bare prefix")
-            for pure in (*GO_PURE_PACKAGES, "net/mail"):
-                for form in (f"{pure}$", f"{pure}/"):
-                    self.assertIn(f'- "{form}"', allow, f"{name}: {form} must be allowed")
             for names, entries in ((set(GO_PURE_PACKAGES), allowed), (set(GO_IO_PACKAGES), denied)):
                 self.assertEqual(set(entries), {f"{n}$" for n in names} | {f"{n}/" for n in names}, name)
 

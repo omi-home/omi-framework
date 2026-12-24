@@ -58,20 +58,19 @@ def run_at(app_path, gomod_at, files, extra=None, gomod_text=None):
     """check_go for an app at `app_path` with the nearest go.mod at `gomod_at` ('.' or a prefix
     of app_path). `files` are app-relative with `{P}` for the app's import path; `extra` holds
     other project-relative files (a go.mod higher up, say), and `gomod_text` replaces the
-    nearest go.mod's text."""
+    nearest go.mod's text. App paths are never "." here."""
     tmp = tempfile.mkdtemp()
     root = make_project(tmp, {"apps": [{"path": app_path, "stack": "go"}], "architecture": True},
-                        {f"{app_path}/.keep": ""} if app_path != "." else {})
+                        {f"{app_path}/.keep": ""})
     below = app_path if gomod_at == "." else app_path[len(gomod_at) + 1:]
-    prefix = MOD if below in ("", ".") else f"{MOD}/{below}"
+    prefix = MOD if below == "" else f"{MOD}/{below}"
     texts = {f"{app_path}/{k}": v.replace("{P}", prefix) for k, v in files.items()}
     gomod = "go.mod" if gomod_at == "." else f"{gomod_at}/go.mod"
     texts[gomod] = gomod_text if gomod_text is not None else f"module {MOD}\n\ngo 1.22\n"
     if extra:
         texts.update(extra)
     vs = check_go(load_config(root), FakeFileSource(texts, root), GoImports())
-    cut = 0 if app_path == "." else len(app_path) + 1
-    return [(v.rule, v.path[cut:], v.line) for v in vs]
+    return [(v.rule, v.path[len(app_path) + 1:], v.line) for v in vs]
 
 
 class CheckGo(unittest.TestCase):
@@ -202,12 +201,14 @@ class CheckGo(unittest.TestCase):
     def test_go_mod_above_the_project_root_is_ignored(self):
         # Catches: the go.mod search walking above the project root.
         tmp = tempfile.mkdtemp()
-        root = make_project(f"{tmp}/proj", {"apps": [{"path": ".", "stack": "go"}], "architecture": True},
-                            {"internal/orders/usecase/create_order.go":
-                             'package usecase\nimport "out.example/root/internal/orders/adapter/postgres"\n'})
         (Path(tmp) / "go.mod").write_text("module out.example/root\n\ngo 1.22\n", encoding="utf-8")
-        vs = check_go(load_config(root), FileSource(), GoImports())
-        self.assertEqual([v.rule for v in vs], [])
+        for imp in ('package usecase\nimport "out.example/root/internal/orders/adapter/postgres"\n',
+                    'package usecase\nimport "out.example/root/proj/internal/orders/adapter/postgres"\n'):
+            with self.subTest(import_=imp.split('"')[1]):
+                root = make_project(f"{tmp}/proj", {"apps": [{"path": ".", "stack": "go"}], "architecture": True},
+                                    {"internal/orders/usecase/create_order.go": imp})
+                vs = check_go(load_config(root), FileSource(), GoImports())
+                self.assertEqual([v.rule for v in vs], [])
 
 
 if __name__ == "__main__":
