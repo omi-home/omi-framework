@@ -60,10 +60,13 @@ def _findings(p: Ports, key: str) -> list[dict]:
 
 
 def _project_constraints(p: Ports, sq: Squad) -> str:
-    """The `## Project Constraints` section, read from the workspace at each build; a file gone or blank since
-    the settings were loaded stops the build instead of a packet without the rules."""
+    """The `## Project Constraints` section, read from the workspace at each build; a file gone, blank or not UTF-8
+    since the settings were loaded stops the build instead of a packet without the rules."""
     rel = sq.constraints or ""
-    text = project_constraints(p.files.read_workspace(rel) or "")
+    try:
+        text = project_constraints(p.files.read_workspace(rel) or "")
+    except UnicodeDecodeError as exc:
+        raise SquadError(f"{rel}: project constraints file not UTF-8 at packet build") from None
     if not text.strip():
         raise SquadError(f"{rel}: project constraints file missing or blank at packet build")
     return text.strip("\n")

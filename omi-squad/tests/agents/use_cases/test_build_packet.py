@@ -198,6 +198,14 @@ class Packet(unittest.TestCase):
                     build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
                 self.assertIn("docs/constraints.md", str(ctx.exception))
 
+    def test_constraints_file_not_utf8_at_build_raises(self):
+        # Catches: a packet built silently without the rules after the file became undecodable.
+        ports = fake_ports(board=self._pc_board(),
+                           files=FakeFiles(workspace={"docs/constraints.md": b"\xff\xfe".decode("utf-8", "surrogateescape")}))
+        with self.assertRaises(SquadError) as ctx:
+            build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
+        self.assertIn("docs/constraints.md", str(ctx.exception))
+
     def test_rebuild_never_matches_new_findings(self):
         # Catches: a rebuild (task.md exists) planning an open finding that matches the item's files.
         build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")

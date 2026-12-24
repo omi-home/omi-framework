@@ -38,10 +38,27 @@ class Skill(unittest.TestCase):
         # Catches: main sending an engineer to settle a contradiction instead of correcting the plan or project file.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         row = next(line for line in body.splitlines() if "needs_decision" in line)
+        self.assertIn("gate OMI-n", row)
         self.assertIn("project constraints", row)
         self.assertIn("doc approve", row)
         self.assertIn("import-plan", row)
         self.assertIn("fix OMI-n <file>", row)
+        findings = next(line for line in body.splitlines() if "OMI-n findings" in line)
+        self.assertIn("project constraint", findings)
+        self.assertIn("user", findings)
+        end = body.split("## End of plan")[1].split("\n## ")[0]
+        self.assertIn("project constraint", end)
+        self.assertIn("user", end)
+
+    def test_templates_start_constraints_bullet_with_the_condition(self):
+        # Catches: a template asserting a section exists when the workspace has no `constraints` key.
+        for role in ("engineer", "reviewer"):
+            with self.subTest(role):
+                text = (PLUGIN / "templates" / role / "AGENTS.md").read_text(encoding="utf-8")
+                bullet = next(line for line in text.splitlines()
+                              if "Project Constraints" in line)
+                self.assertTrue(bullet.startswith("- When the packet has a `## Project Constraints` section,"),
+                                bullet[:80])
 
     def test_skill_documents_retry(self):
         # Catches: main not told a task stopped at max_attempts can be retried when the cause was outside it.

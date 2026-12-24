@@ -22,8 +22,6 @@ bite-sized tasks. DRY, YAGNI, TDD.
 **Scope:** a spec covering several independent subsystems should become one plan per
 subsystem, each producing working, testable software on its own. Suggest the split.
 
-When `.omi/omi-setting.json` has a top-level `constraints` key, read that Markdown file first. Do not repeat its lines in this plan. Before asking for approval, compare the plan with it; if there is a contradiction, ask the user which of the two to correct. Write an exception for one plan in the project file itself.
-
 ## Files first
 
 Before tasks, list each file to create or modify and its one responsibility; this locks
@@ -48,7 +46,7 @@ test missing from both.
   that needs them. Each ends with a testable deliverable.
 - **A step** is one action with a checkable result: write the failing test; run it and
   see it fail; implement the minimal code; run and see it pass; commit (git projects).
-- When `.omi/omi-setting.json` has `constraints`, read that file before writing tasks; do not repeat its lines in Global Constraints, compare the plan with it before asking for approval, and ask the user which text to correct when they contradict. An exception for one plan belongs in the project file.
+- When `.omi/omi-setting.json` has `constraints`, read that file before writing tasks; do not repeat its lines in Global Constraints, compare the plan with it before asking for approval, and ask the user which text to correct on a contradiction. An exception for one plan belongs in the project file.
 - **A step is done** when the implementer can write exactly one reasonable thing from it:
   unambiguous, not complete.
   - test step: the test name and assertions as code, with the spec's exact values;
@@ -89,8 +87,8 @@ argues from the spec, so the spec travels with it; executors read both]
 [The spec's project-wide requirements — version floors, dependency limits,
 naming and copy rules, platform requirements — one line each, with exact
 values copied verbatim from the spec. Every task's requirements implicitly
-include this section. When a project `constraints` file is configured, do not
-repeat its lines here; include only what this plan adds.]
+include this section; when a project `constraints` file is configured, do
+not repeat its lines here, include only what this plan adds.]
 
 ## Acceptance criteria
 

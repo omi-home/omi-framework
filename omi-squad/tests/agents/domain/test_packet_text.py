@@ -44,6 +44,26 @@ class PacketText(unittest.TestCase):
         # Catches: a BOM or CRLF from a Windows editor reaching the packet.
         self.assertEqual(packet_text.project_constraints("﻿# A\r\n\r\ntext\r\n"), "### A\n\ntext\n")
 
+    def test_project_constraints_underlined_headings_are_shifted(self):
+        # Catches: a setext heading in the file staying at level 1 or 2 and ending the packet's section.
+        self.assertEqual(packet_text.project_constraints("Rules\n=====\n\nPart\n---\n"),
+                         "### Rules\n\n#### Part\n")
+
+    def test_project_constraints_thematic_breaks_stay(self):
+        # Catches: a `---` after a blank line or a list item read as an underlined heading and eaten.
+        self.assertEqual(packet_text.project_constraints("Intro\n\n---\n"), "Intro\n\n---\n")
+        self.assertEqual(packet_text.project_constraints("- an item\n---\n"), "- an item\n---\n")
+
+    def test_project_constraints_underlined_heading_in_fence_stays(self):
+        # Catches: a setext heading inside a code block rewritten.
+        text = "```\nRules\n=====\n```\n"
+        self.assertEqual(packet_text.project_constraints(text), text)
+
+    def test_project_constraints_quote_and_table_row_are_not_headings(self):
+        # Catches: a `---` after a quote or table row eating that line as a heading.
+        self.assertEqual(packet_text.project_constraints("> quoted\n---\n"), "> quoted\n---\n")
+        self.assertEqual(packet_text.project_constraints("| a | b |\n---\n"), "| a | b |\n---\n")
+
     def test_finding_line(self):
         f = {"key": "F-1", "repo": "sandbox/api", "file": "a.go", "line_start": 3, "line_end": 5,
              "severity": "nit", "text": "tidy"}

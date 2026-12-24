@@ -144,6 +144,12 @@ class SkillLint(unittest.TestCase):
         self.assertIn("do not repeat its lines", text)
         self.assertIn("before asking for approval", text)
         self.assertIn("contradiction", text)
+        self.assertEqual(text.count("omi-setting.json"), 1)
+
+    def test_plan_states_constraints_guidance_once(self):
+        # Catches: the same guidance duplicated in the body, drifting apart on the next edit.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("constraints"), 2)
 
     def test_config_documents_project_constraints_in_task_packets(self):
         # Catches: the constraints setting being undocumented, so packet authors omit or silently ignore it.
