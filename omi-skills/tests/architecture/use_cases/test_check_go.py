@@ -64,13 +64,9 @@ def by_layer(mod=MOD):
     }
 
 
-def run(app_path, files, layers=None):
+def run(app_path, files):
     tmp = tempfile.mkdtemp()
-    app = {"path": app_path, "stack": "go"}
-    if layers is not None:
-        app["layers"] = layers
-        app["pure_layers"] = ["internal/domain", "internal/app"]
-    root = make_project(tmp, {"apps": [app], "architecture": True},
+    root = make_project(tmp, {"apps": [{"path": app_path, "stack": "go"}], "architecture": True},
                         {f"{app_path}/.keep": ""} if app_path != "." else {})
     cfg = load_config(root)
     base = "" if app_path == "." else app_path + "/"
@@ -246,22 +242,25 @@ class CheckGo(unittest.TestCase):
         self.assertEqual(run_layers("services/api", ".", by_layer("{M}")), [])
 
     def test_by_layer_refusals(self):
-        # Catches: imports a declared table forbids passing, and flat files passing.
+        # Catches: imports a declared table forbids passing, and flat files passing,
+        # with go.mod in the app and two folders above it (fix-1 F4).
         files = by_layer("{M}")
         files["internal/domain/order.go"] = 'package domain\nimport "{M}/internal/store"\n'
         files["internal/helpers/x.go"] = "package helpers\n"
         files["internal/store/orphan_test.go"] = "package store\n"
-        vs = run_layers("services/api", ".", files)
-        self.assertEqual(sorted((r, p) for r, p, _, _, _ in vs),
-                         [("flat", "internal/helpers/x.go"),
-                          ("layers", "internal/domain/order.go"),
-                          ("mirror", "internal/store/orphan_test.go")])
-        (layers_v,) = [v for v in vs if v[0] == "layers"]
-        self.assertIn("internal/domain", layers_v[3])
-        self.assertIn("internal/store", layers_v[3])
-        self.assertIn("internal/domain", layers_v[4])
-        (flat_v,) = [v for v in vs if v[0] == "flat"]
-        self.assertIn("internal/domain", flat_v[4])
+        for app_path, gomod_at in (("api", "api"), ("services/api", ".")):
+            with self.subTest(app_path=app_path, gomod_at=gomod_at):
+                vs = run_layers(app_path, gomod_at, files)
+                self.assertEqual(sorted((r, p) for r, p, _, _, _ in vs),
+                                 [("flat", "internal/helpers/x.go"),
+                                  ("layers", "internal/domain/order.go"),
+                                  ("mirror", "internal/store/orphan_test.go")])
+                (layers_v,) = [v for v in vs if v[0] == "layers"]
+                self.assertIn("internal/domain", layers_v[3])
+                self.assertIn("internal/store", layers_v[3])
+                self.assertIn("internal/domain", layers_v[4])
+                (flat_v,) = [v for v in vs if v[0] == "flat"]
+                self.assertIn("internal/domain", flat_v[4])
 
     def test_by_layer_pure_layers_refuse_io(self):
         files = by_layer("{M}")
