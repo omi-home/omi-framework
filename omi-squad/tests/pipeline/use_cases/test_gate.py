@@ -37,7 +37,7 @@ class GateSelectsByFiles(PipelineBase):
 
 
 class GateRefusesDroppedTests(unittest.TestCase):
-    def _gate(self, body, counts=None, findings=()):
+    def _gate(self, body, counts=None, findings=(), state=None, verify_results=None):
         # Catches: a branch deleting tests passing the gate because the remaining suite is green (OMI-330).
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": body,
@@ -45,10 +45,13 @@ class GateRefusesDroppedTests(unittest.TestCase):
         if counts is None:
             counts = {"ok": True, "removed": 5, "added": 0,
                       "files": [{"path": "a_test.go", "removed": 5, "added": 0}]}
-        jobs = FakeJobs(job_results=[REBASED, {"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""}])
+        if verify_results is None:
+            verify_results = [{"ok": True, "exit": 0, "tail": ""}]
+        jobs = FakeJobs(job_results=[REBASED, {"ok": True}, counts] + verify_results)
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
-        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents),
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
+                                                        state=state or FakeState()),
                                     repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
         ok, text, outside, _stop = gate(ports, sq, "OMI-2")
         return ok, text, outside, jobs, runs
@@ -212,19 +215,6 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertIn("tests: ok -1 +1, asserts -3 +1, duplicates 0, excused by findings: tests/test_a.py",
                       runs.read("OMI-2", "summary.md"))
 
-    def _gate_with(self, findings, counts, verify_results, state=None, runs=None):
-        runs = runs or FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
-        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
-                                "files": [{"path": "a.go"}]}, findings=list(findings))
-        jobs = FakeJobs(job_results=[REBASED, {"ok": True}, counts] + verify_results)
-        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
-        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
-        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
-                                                        state=state or FakeState()),
-                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
-        ok, text, outside, _stop = gate(ports, sq, "OMI-2")
-        return ok, text, outside, jobs, runs
-
     def _comment_counts_a(self):
         return {"ok": True, "removed": 0, "added": 0, "comments_removed": 3, "comments_added": 1,
                 "shortcuts_removed": 0, "shortcuts_added": 0,
@@ -235,8 +225,8 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # next gate (finding no longer planned) refuses the comment deletion it asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, text, _, _, _ = self._gate_with(planned, self._comment_counts_a(),
-                                            [{"ok": False, "exit": 1, "tail": "boom"}], state)
+        ok, text, _, _, _ = self._gate("build it", self._comment_counts_a(), planned,
+                                       state=state, verify_results=[{"ok": False, "exit": 1, "tail": "boom"}])
         self.assertFalse(ok)
         self.assertIn("exited 1", text)
         self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
@@ -246,11 +236,11 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # before a later gate, the next gate refusing the loss the finding asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, _, _, _, _ = self._gate_with(planned, self._comment_counts_a(),
-                                         [{"ok": False, "exit": 1, "tail": "boom"}], state)
+        ok, _, _, _, _ = self._gate("build it", self._comment_counts_a(), planned,
+                                    state=state, verify_results=[{"ok": False, "exit": 1, "tail": "boom"}])
         self.assertFalse(ok)
-        ok, _, _, jobs, runs = self._gate_with([], self._comment_counts_a(),
-                                               [{"ok": True, "exit": 0, "tail": ""}], state)
+        ok, _, _, jobs, runs = self._gate("build it", self._comment_counts_a(), [],
+                                          state=state, verify_results=[{"ok": True, "exit": 0, "tail": ""}])
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("comments: ok -3 +1, shortcuts -0 +0, excused by findings: a.go",
@@ -270,17 +260,54 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # Catches: union losing order or duplicates, or a later planned finding replacing the saved list.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        self._gate_with(planned, self._comment_counts_a(), [{"ok": True, "exit": 0, "tail": ""}], state)
+        self._gate("build it", self._comment_counts_a(), planned, state=state)
         self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
         later = [{"key": "F-2", "status": "planned", "fixed_by": "OMI-2", "file": "b.go"}]
         counts_b = {"ok": True, "removed": 0, "added": 0, "comments_removed": 3, "comments_added": 1,
                     "shortcuts_removed": 0, "shortcuts_added": 0,
                     "comment_files": {"a.go": {"comments_removed": 3, "comments_added": 1},
                                       "b.go": {"comments_removed": 3, "comments_added": 1}}, "files": []}
-        ok, _, _, _, runs = self._gate_with(later, counts_b, [{"ok": True, "exit": 0, "tail": ""}], state)
+        ok, _, _, _, runs = self._gate("build it", counts_b, later, state=state)
         self.assertTrue(ok)
         self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go", "b.go"])
         self.assertIn("excused by findings: a.go, b.go", runs.read("OMI-2", "summary.md"))
+
+    def _gate_direct(self, findings, job_results, state):
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
+                                "files": [{"path": "a.go"}, {"path": "b.go"}]},
+                          findings=list(findings))
+        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        jobs = FakeJobs(job_results=job_results)
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
+                                                        state=state),
+                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
+        return gate(ports, sq, "OMI-2")
+
+    def test_rebase_conflict_saves_excused_files(self):
+        # Catches: a gate stopped on a rebase conflict losing the excuse, so the next gate refuses
+        # the comment deletion the finding asked for.
+        state = FakeState()
+        planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
+        ok, text, outside, _stop = self._gate_direct(
+            planned, [{"ok": False, "noop": False, "head_sha": "head", "conflicts": ["a.go"]}], state)
+        self.assertFalse(ok)
+        self.assertEqual((outside, _stop), ([], None))
+        self.assertIn("- a.go", text)
+        self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
+
+    def test_outside_files_saves_excused_files(self):
+        # Catches: a gate stopped on a file outside Files losing the excuse, so the next gate refuses
+        # the comment deletion the finding asked for.
+        state = FakeState()
+        planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
+        ok, text, outside, _stop = self._gate_direct(
+            planned, [REBASED, {"ok": False, "outside": ["outside.go"]}], state)
+        self.assertFalse(ok)
+        self.assertEqual(outside, ["outside.go"])
+        self.assertIn("outside.go", text)
+        self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
 
 
 class GateIgnoresReviewedSha(unittest.TestCase):

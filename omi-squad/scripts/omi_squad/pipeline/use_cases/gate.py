@@ -29,6 +29,18 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         stop_gate(p, sq, key)   # a killed command's gate job may still run in there
         name = p.containers.ensure(key, "gate", home=None, work=False, extra=extra)
         p.jobs.prepare_slot(name, repo, key)
+        # Remember the excuse upfront: a later gate must still excuse the loss the finding asked for, even
+        # when collect has dismissed it as already fixed or fix_round released it at max_attempts. Saving
+        # before the rebase keeps it when this gate then stops on a conflict, no changes or outside Files.
+        planned_excused = tuple(dict.fromkeys(f["file"] for f in
+                                              p.board.finding("list", "--item", key, "--status", "planned")
+                                              if f.get("fixed_by") == key))
+        state = p.state.load(key)
+        saved_excused = tuple(dict.fromkeys(state.get("excused_files") or ()))
+        excused = tuple(dict.fromkeys((*saved_excused, *planned_excused)))
+        if excused != saved_excused:
+            state["excused_files"] = list(excused)
+            p.state.save(key, state)
         # Rebase first, so scope, tests and verify judge the rebased tree (develop may have moved
         # while the engineer ran); a conflict goes back to the engineer, never a stop for main.
         rebased = p.jobs.job(name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
@@ -55,18 +67,6 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         results.append("scope: ok")
         counts = p.jobs.job(name, "gate_job", "tests", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                             "--base", sq.base_branch)
-        planned_excused = tuple(dict.fromkeys(f["file"] for f in
-                                              p.board.finding("list", "--item", key, "--status", "planned")
-                                              if f.get("fixed_by") == key))
-        state = p.state.load(key)
-        saved_excused = tuple(dict.fromkeys(state.get("excused_files") or ()))
-        excused = tuple(dict.fromkeys((*saved_excused, *planned_excused)))
-        # Remember the excuse now: a later gate must still excuse the loss the finding asked for, even
-        # when collect has dismissed it as already fixed or fix_round released it at max_attempts.
-        # Saving here (not only on success) keeps it when a later check in this gate fails.
-        if excused != saved_excused:
-            state["excused_files"] = list(excused)
-            p.state.save(key, state)
         suffix = f", excused by findings: {', '.join(excused)}" if excused else ""
         removed, added = counts["removed"], counts["added"]
         asserts_removed, asserts_added = counts.get("asserts_removed", 0), counts.get("asserts_added", 0)
@@ -121,7 +121,6 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         state = p.state.load(key)
         state["gated_sha"] = rebased["head_sha"]
         state["gated_patch_id"] = scope.get("patch_id")
-        state["excused_files"] = list(excused)
         p.state.save(key, state)
         return True, "", [], None
     finally:

@@ -1,6 +1,6 @@
 # omi-squad
 
-Runs the tasks of an approved plan with Claude Code agents in Docker: each engineer works in its own container on a `task/<KEY>` branch, a gate that first rebases `task/<KEY>` on the base branch and force-pushes it, then checks scope, tests and omi-check, a reviewer reads medium- and high-risk diffs, and a merge queue fast-forwards `develop` one task at a time. The main Claude session is woken only when it has to decide. State lives in omi-board; `omi_squad.py` only calls its CLI.
+Runs the tasks of an approved plan with Claude Code agents in Docker: each engineer works in its own container on a `task/<KEY>` branch, a gate first rebases `task/<KEY>` on the base branch and force-pushes it, then checks scope, tests and omi-check, a reviewer reads medium- and high-risk diffs, and a merge queue fast-forwards `develop` one task at a time. The main Claude session is woken only when it has to decide. State lives in omi-board; `omi_squad.py` only calls its CLI.
 
 ## Install (project scope)
 
