@@ -14,8 +14,6 @@ class LayerTable:
 
 def _folder(value: str) -> str:
     folder = value.replace("\\", "/")
-    while folder.startswith("./"):
-        folder = folder[2:]
     if folder.startswith("/"):
         return folder
     return "/".join(p for p in folder.split("/") if p and p != ".")
