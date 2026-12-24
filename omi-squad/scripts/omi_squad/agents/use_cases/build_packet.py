@@ -65,7 +65,7 @@ def _project_constraints(p: Ports, sq: Squad) -> str:
     rel = sq.constraints or ""
     try:
         text = project_constraints(p.files.read_workspace(rel) or "")
-    except UnicodeDecodeError as exc:
+    except UnicodeDecodeError:
         raise SquadError(f"{rel}: project constraints file not UTF-8 at packet build") from None
     if not text.strip():
         raise SquadError(f"{rel}: project constraints file missing or blank at packet build")

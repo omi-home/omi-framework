@@ -75,6 +75,23 @@ class PacketText(unittest.TestCase):
         self.assertEqual(packet_text.project_constraints("    code\n---\n"), "    code\n---\n")
         self.assertEqual(packet_text.project_constraints("text\n\t---\n"), "text\n\t---\n")
 
+    def test_project_constraints_wrapped_list_or_quote_underline_stays(self):
+        # Catches: a wrapped list item or quote paragraph read as heading text from its last line.
+        self.assertEqual(packet_text.project_constraints("- a long rule that\n  wraps here\n---\n"),
+                         "- a long rule that\n  wraps here\n---\n")
+        self.assertEqual(packet_text.project_constraints("1. rule\n   wraps\n---\n"), "1. rule\n   wraps\n---\n")
+        self.assertEqual(packet_text.project_constraints("> q\nlazy\n---\n"), "> q\nlazy\n---\n")
+        self.assertEqual(packet_text.project_constraints("Part\n---\n"), "### Part\n")
+
+    def test_project_constraints_underline_after_fence_close_stays(self):
+        # Catches: a `---` after a fence close eating the fence's closing line as heading text.
+        text = "```\ncode\n```\n---\n"
+        self.assertEqual(packet_text.project_constraints(text), text)
+
+    def test_project_constraints_dash_text_is_a_setext_heading(self):
+        # Catches: a paragraph starting with dashes read as an underline-only line blocking the heading.
+        self.assertEqual(packet_text.project_constraints("--flag rules\n===\n"), "### --flag rules\n")
+
     def test_finding_line(self):
         f = {"key": "F-1", "repo": "sandbox/api", "file": "a.go", "line_start": 3, "line_end": 5,
              "severity": "nit", "text": "tidy"}

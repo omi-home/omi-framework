@@ -37,7 +37,21 @@ _HEADING = re.compile(r"^(\s{0,3})(#{1,6})((?:\s+.*)?)$")
 _FENCE = re.compile(r"^(`{3,}(?=[^`]*$)|~{3,})")
 _UNDERLINE = re.compile(r"^([ ]{0,3})(=+|-+)[ ]*$")
 _NOT_SETEXT = re.compile(r"^(?:\s*$|\t|^\s{4,}|\s{0,3}(?:[-*+]|\d+[.)])\s|\s{0,3}>|\s*\|"
-                         r"|#{1,6}(?:\s|$)|=+|-+|(?:\*\*\*+|___+)\s*$)")
+                         r"|#{1,6}(?:\s|$)|(?:=+|-+|(?:\*\*\*+|___+))\s*$)")
+_PARA_START = re.compile(r"^(?:\s{0,3}(?:[-*+]|\d+[.)])\s|\s{0,3}>)")
+
+
+def _paragraph_start(lines: list[str], states: list[bool], found: dict, end: int) -> int | None:
+    """Index of the first line of the paragraph ending at `end` (exclusive), or None when it starts at a
+    blank line, a heading or a fence: a wrapped list item or quote starts such a paragraph, so an
+    underline after it is not a heading."""
+    start = end
+    while start > 0:
+        prev = start - 1
+        if states[prev] or prev in found or not lines[prev].strip():
+            break
+        start = prev
+    return start if start < end else None
 
 
 def _headings(lines: list[str], states: list[bool]) -> dict[int, tuple[int, int, str] | None]:
@@ -50,7 +64,10 @@ def _headings(lines: list[str], states: list[bool]) -> dict[int, tuple[int, int,
         if m:
             indent, marks, rest = m.groups()
             found[i] = (len(indent), len(marks), rest)
-        elif i > 0 and (i - 1) not in found and not states[i - 1] and not _NOT_SETEXT.match(lines[i - 1]):
+        elif (i > 0 and (i - 1) not in found and not states[i - 1]
+              and not _NOT_SETEXT.match(lines[i - 1])
+              and not (start := _paragraph_start(lines, states, found, i)) is None
+              and not _PARA_START.match(lines[start])):
             u = _UNDERLINE.match(line)
             if u:
                 found[i - 1] = (len(u.group(1)), 1 if u.group(2)[0] == "=" else 2,
@@ -59,20 +76,11 @@ def _headings(lines: list[str], states: list[bool]) -> dict[int, tuple[int, int,
     return found
 
 
-def _utf8(text: str) -> str:
-    """Reject lone surrogates from a file that was not UTF-8."""
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        raise UnicodeDecodeError("utf-8", b"", 0, 1, "invalid start byte") from None
-    return text
-
-
 def project_constraints(text: str) -> str:
     """The constraints file's text ready for a level-2 packet section: BOM dropped, CRLF/CR -> LF, and headings
     pushed down so the highest is level 3 (never below 6), the same shift for all. Lines inside a fenced code
     block (three or more backticks or tildes) do not change."""
-    text = _utf8(text.removeprefix("﻿").replace("\r\n", "\n").replace("\r", "\n"))
+    text = text.removeprefix("﻿").replace("\r\n", "\n").replace("\r", "\n")
     lines = text.split("\n")
     # first pass: learn the fence state per line and the highest heading outside a fence
     states: list[bool] = []

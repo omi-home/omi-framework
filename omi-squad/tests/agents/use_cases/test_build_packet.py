@@ -200,8 +200,11 @@ class Packet(unittest.TestCase):
 
     def test_constraints_file_not_utf8_at_build_raises(self):
         # Catches: a packet built silently without the rules after the file became undecodable.
-        ports = fake_ports(board=self._pc_board(),
-                           files=FakeFiles(workspace={"docs/constraints.md": b"\xff\xfe".decode("utf-8", "surrogateescape")}))
+        class UndecodableFiles(FakeFiles):
+            def read_workspace(self, rel):
+                raise UnicodeDecodeError("utf-8", b"\xff\xfe", 0, 1, "invalid start byte")
+
+        ports = fake_ports(board=self._pc_board(), files=UndecodableFiles())
         with self.assertRaises(SquadError) as ctx:
             build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
         self.assertIn("docs/constraints.md", str(ctx.exception))

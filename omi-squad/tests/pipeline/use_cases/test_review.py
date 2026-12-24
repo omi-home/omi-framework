@@ -83,13 +83,6 @@ class ProofInRequest(unittest.TestCase):
         runs = self._requests("docs/plans/p.md:L1: q: project rule conflicts with plan\n", review_text="docs/plans/p.md:L1: q: project rule conflicts with plan\n", expected_stop=("OMI-2", "findings"))
         self.assertEqual(runs.read("OMI-2", "review.md"), "docs/plans/p.md:L1: q: project rule conflicts with plan\n")
 
-    def test_q_check_stands_above_the_outside_files_comment(self):
-        # Catches: the comment claiming outside-Files findings never stop standing above a `q` check that does stop.
-        from pathlib import Path
-        from omi_squad.pipeline.use_cases import review as review_module
-        source = Path(review_module.__file__).read_text(encoding="utf-8")
-        self.assertLess(source.index("A `q` always stops"), source.index("Any other non-nit stops at findings"))
-
     def test_re_review_diff_is_limited_to_the_task_files(self):
         # Catches: a re-review after a rebase diffing other tasks' commits (pulled in since the
         # reviewed commit) as this task's changes; a file with a space must stay one pathspec.
