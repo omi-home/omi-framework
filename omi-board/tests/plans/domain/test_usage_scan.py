@@ -44,12 +44,16 @@ class Uses(unittest.TestCase):
         skill = "omi-skills/skills/plan/SKILL.md"
         t = "omi-skills/tests/test_skills.py"
         self.assertTrue(uses(t, 'folder / "plan" / "SKILL.md"\n', skill))
+        self.assertTrue(uses(t, 'ROOT / "skills/plan" / "SKILL.md"\n', skill))
         self.assertFalse(uses(t, 'folder / "tdd" / "SKILL.md"\n', skill))
+        self.assertFalse(uses(t, '"tdd" / "SKILL.md"\n', skill))
 
     def test_noncode_name_joined_to_quoted_file(self):
         skill = "omi-skills/skills/plan/SKILL.md"
         t = "omi-skills/tests/test_skills.py"
         self.assertTrue(uses(t, '(d / "SKILL.md").read_text()\n', skill))
+        self.assertTrue(uses(t, 'Path(d) / "SKILL.md"\n', skill))
+        self.assertTrue(uses(t, 'Path(__file__).parents[2] / "SKILL.md"\n', skill))
 
     def test_noncode_needs_whole_parent_segment_and_a_path(self):
         skill = "omi-skills/skills/plan/SKILL.md"
@@ -71,6 +75,7 @@ class Uses(unittest.TestCase):
         t = "tests/test_readme.py"
         self.assertTrue(uses(t, '(d / "README.md").read_text()\n', "README.md"))
         self.assertFalse(uses(t, '"docs/README.md"\n', "README.md"))
+        self.assertFalse(uses(t, 'f"{d}/README.md"\n', "README.md"))
         self.assertFalse(uses(t, "README.md missing\n", "README.md"))
 
 

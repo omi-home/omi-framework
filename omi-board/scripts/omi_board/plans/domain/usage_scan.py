@@ -33,17 +33,17 @@ def _python_uses(text: str, package: str, module: str) -> bool:
 def _noncode_uses(text: str, module_path: str) -> bool:
     parts = module_path.split("/")
     folder, name = (parts[-2], parts[-1]) if len(parts) > 1 else ("", parts[-1])
-    # A name joined to the quoted file: d / "SKILL.md" (the folder may come from a loop variable).
-    if re.search(rf"""[\w.]+\s*/\s*(["']){re.escape(name)}\1""", text):
+    # A value joined to the quoted file: d / "SKILL.md", Path(d) / "SKILL.md", parents[2] / "SKILL.md".
+    # A closing quote before the `/` is not in the class: a quoted folder decides by its name below.
+    if re.search(rf"""[\w.)\]]+\s*/\s*(["']){re.escape(name)}\1""", text):
         return True
     if not folder:
         return False
+    # Quoted path parts joined with `/` read as one path: "plan" / "SKILL.md" is plan/SKILL.md.
+    collapsed = re.sub(r"""["']\s*/\s*["']""", "/", text)
     esc = re.escape
-    # Quoted parts joined with `/`: "plan" / "SKILL.md", folder / "plan" / "SKILL.md".
-    if re.search(rf"""(["']){esc(folder)}\1\s*/\s*(["']){esc(name)}\2""", text):
-        return True
-    # <parent>/<file> as whole segments: "plan/SKILL.md", plan/SKILL.md (not myplan/SKILL.md).
-    return re.search(rf"(?<![\w.-]){esc(folder)}/{esc(name)}(?![\w.-])", text) is not None
+    # <parent>/<file> as whole path segments: "plan/SKILL.md", plan/SKILL.md (not myplan/SKILL.md).
+    return re.search(rf"(?<![\w.-]){esc(folder)}/{esc(name)}(?![\w.-])", collapsed) is not None
 
 
 def uses(test_path: str, text: str, module_path: str) -> bool:
