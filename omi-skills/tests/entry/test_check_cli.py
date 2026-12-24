@@ -13,6 +13,82 @@ def baseline_keys(root):
     return json.loads((Path(root) / ".omi/state/baseline.json").read_text(encoding="utf-8"))["violations"]
 
 
+MOD = "example.com/shop"
+LAYERS = {
+    "internal/domain": [],
+    "internal/store": ["internal/domain"],
+}
+MIX_APPS = [
+    {"path": "declared", "stack": "go", "layers": LAYERS, "pure_layers": ["internal/domain"]},
+    {"path": "plain", "stack": "go"},
+    {"path": "web", "stack": "react"},
+]
+
+
+def mix_files():
+    return {
+        "declared/go.mod": f"module {MOD}\n",
+        "declared/internal/store/repo.go": f'package store\nimport "{MOD}/internal/domain"\n',
+        "declared/internal/domain/order.go": 'package domain\nimport "net/http"\n',
+        "plain/go.mod": f"module {MOD}\n",
+        "plain/internal/orders/domain/order.go": 'package domain\nimport "net/http"\n',
+        "web/src/features/orders/OrderList.tsx": "export const x = 1\n",
+    }
+
+
+class DeclaredLayers(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_architecture_off_checks_only_the_declared_app(self):
+        # Catches: with skills.architecture false, no Go rule at all, or rules for every app.
+        root = make_project(self.tmp, {"apps": MIX_APPS, "architecture": False}, mix_files())
+        code, out = run_main(["--root", str(root)])
+        self.assertEqual(code, 1)
+        self.assertIn("declared/internal/domain/order.go:2: [layers]", out)
+        self.assertNotIn("plain/internal/orders/domain/order.go", out)
+        self.assertNotIn("[flat]", out)
+
+    def test_plan_with_architecture_off_checks_only_the_declared_app(self):
+        root = make_project(self.tmp, {"apps": MIX_APPS, "architecture": False}, mix_files())
+        plan_file = Path(self.tmp) / "plan.md"
+        plan_file.write_text(
+            "# Plan\n\n### Task 1: Alpha\n\n**Files:**\n"
+            "- Create: `declared/internal/helpers/x.go`\n"
+            "- Create: `plain/internal/orders/service.go`\n"
+            "- Create: `web/src/features/orders/OrderList.tsx`\n"
+            "- Create: `declared/internal/domain/a.go`\n", encoding="utf-8")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 1, out)
+        self.assertIn("declared/internal/helpers/x.go", out)
+        self.assertIn("declared/internal/domain/a.go", out)
+        self.assertNotIn("plain/internal/orders/service.go", out)
+        self.assertNotIn("architecture rules off", out)
+
+    def test_plan_prints_architecture_rules_off_when_nothing_is_on(self):
+        root = make_project(self.tmp, {"apps": [{"path": "plain", "stack": "go"}], "architecture": False},
+                            {"plain/go.mod": f"module {MOD}\n"})
+        plan_file = Path(self.tmp) / "plan.md"
+        plan_file.write_text("# Plan\n\n### Task 1: Alpha\n\n**Files:**\n"
+                             "- Create: `plain/internal/orders/service.go`\n", encoding="utf-8")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "architecture rules off")
+
+    def test_broken_table_exits_2_and_names_the_layer(self):
+        # Catches: a table naming an unknown layer silently checking nothing.
+        apps = [{"path": "api", "stack": "go",
+                 "layers": {"internal/domain": ["internal/store"]}}]
+        root = make_project(self.tmp, {"apps": apps}, {"api/.keep": ""})
+        code, out = run_main(["--root", str(root)])
+        self.assertEqual(code, 2)
+        self.assertIn("internal/store", out)
+
+
 class Baseline(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

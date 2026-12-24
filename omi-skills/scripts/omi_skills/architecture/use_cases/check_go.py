@@ -4,6 +4,7 @@ from omi_skills.shared.ports import FileSource
 from ..domain import divider
 from ..domain.go_dependency import go_fix, go_problem
 from ..domain.go_layout import go_flat_fix, go_place, go_test_source
+from ..domain.go_layers import flat_fix, layer_of, problem
 from ..ports import GoReader
 
 
@@ -41,10 +42,12 @@ def _app_path(base: str, package: str) -> str | None:
     return package[len(base) + 1:] if package.startswith(base + "/") else None
 
 
-def check_go(cfg, files: FileSource, reader: GoReader) -> list[Violation]:
+def check_go(cfg, files: FileSource, reader: GoReader, declared_only: bool = False) -> list[Violation]:
     out: list[Violation] = []
     for app in cfg.apps:
         if app.stack != "go":
+            continue
+        if declared_only and app.layers is None:
             continue
         rels = files.files(cfg, app, (".go",))
         rel_set = set(rels)
@@ -69,6 +72,26 @@ def check_go(cfg, files: FileSource, reader: GoReader) -> list[Violation]:
                                          f"test does not mirror an existing file (expected {source})",
                                          f"put the test beside its source, or add {source}"))
                 continue
+            if app.layers is not None:
+                fix = flat_fix(app.layers, rel)
+                if fix is not None:
+                    out.append(Violation("flat", prel, None,
+                                         "Go file outside a declared layer folder", fix))
+                src_layer = layer_of(app.layers, rel)
+                is_cmd = rel.startswith("cmd/")
+                if src_layer is None and not is_cmd:
+                    continue
+                seen: set[tuple[int, str]] = set()
+                for line, package in reader.imports(text):
+                    folder = _app_path(module, package) if module is not None else None
+                    if is_cmd:
+                        continue
+                    found = problem(app.layers, src_layer, package, folder)
+                    if found is None or (line, package) in seen:
+                        continue
+                    seen.add((line, package))
+                    out.append(Violation("layers", prel, line, found[0], found[1]))
+                continue
             fix = go_flat_fix(rel)
             if fix is not None:
                 out.append(Violation("flat", prel, None, "Go file outside a layer folder", fix))
@@ -81,9 +104,9 @@ def check_go(cfg, files: FileSource, reader: GoReader) -> list[Violation]:
                 dst = go_place(folder) if folder is not None else None
                 if folder is not None and dst is None:
                     continue  # this module, outside cmd/ and internal/
-                problem = go_problem(src, package, dst)
-                if problem is None or (line, package) in seen:
+                problem_text = go_problem(src, package, dst)
+                if problem_text is None or (line, package) in seen:
                     continue
                 seen.add((line, package))
-                out.append(Violation("layers", prel, line, problem, go_fix(src, dst)))
+                out.append(Violation("layers", prel, line, problem_text, go_fix(src, dst)))
     return out

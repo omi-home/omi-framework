@@ -185,7 +185,8 @@ def _app_rel(app, proj_path: str) -> str:
 
 
 def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
-               tasks: set[int] | None = None) -> list[tuple[int, str, str, str]]:
+               tasks: set[int] | None = None,
+               declared_only: bool = False) -> list[tuple[int, str, str, str]]:
     """(task number, path, problem, fix) per `Create:` path outside the layout.
 
     `repo` is the plan's repo folder (workspace-relative); created paths are
@@ -232,6 +233,10 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
         # A Python file never goes to a stack app: a plugin's scripts/ or tests/ inside a Go
         # or web repo is still checked as a plugin. Otherwise a longer path, or a synthetic
         # app of the same path, loses to the stack app.
+        if declared_only and (stack_app is None or stack_app.layers is None):
+            # architecture is off: only an app that declared its layers is checked by its
+            # table; a python/plugin path in such an app goes to no rule here either.
+            continue
         if (stack_app is not None and not proj.endswith(".py")
                 and (app is None or app not in cfg.apps or len(stack_app.path) > len(app.path))):
             rel = _app_rel(stack_app, proj)
@@ -240,8 +245,8 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             found = path_finding(stack_app.stack, rel,
                                  lambda r: stack_app.project_path(r) in created_proj
                                  or files.exists(cfg.root / stack_app.project_path(r)),
-                                 "" if app_in_repo in ("", ".") else app_in_repo + "/",
-                                 proj in noted_paths)
+                                  "" if app_in_repo in ("", ".") else app_in_repo + "/",
+                                  proj in noted_paths, getattr(stack_app, "layers", None))
             if found is not None:
                 out.append((task, path, *found))
             continue

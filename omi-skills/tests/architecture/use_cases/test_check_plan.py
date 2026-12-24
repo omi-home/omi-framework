@@ -137,6 +137,28 @@ class MissingTest(unittest.TestCase):
         self.assertEqual([f[2] for f in found], [
             "module without its mirrored test (expected internal/platform/postgres/pool_test.go): mirror"])
 
+    def test_go_declared_layers(self):
+        # Catches: a plan placing files by the feature folders in an app with its own table.
+        apps = [{"path": ".", "stack": "go",
+                 "layers": {"internal/domain": [], "internal/app": ["internal/domain"]},
+                 "pure_layers": ["internal/domain"]}]
+        tmp = tempfile.mkdtemp()
+        root = make_project(tmp, {"apps": apps, "architecture": True}, {})
+        cfg = load_config(root)
+
+        def found(*bullets):
+            return check_plan(cfg, plan(*bullets), FakeFileSource({}, root))
+
+        self.assertEqual(found("- Create: `internal/domain/a.go`",
+                               "- Create: `internal/domain/a_test.go`"), [])
+        self.assertEqual([(f[1], f[2].rsplit(": ", 1)[-1]) for f in
+                          found("- Create: `internal/helpers/b.go`")],
+                         [("internal/helpers/b.go", "flat")])
+        self.assertEqual([(f[1], f[2]) for f in found("- Create: `internal/app/a.go`")],
+                         [("internal/app/a.go",
+                           "module without its mirrored test (expected internal/app/a_test.go): mirror")])
+        self.assertEqual(found("- Create: `internal/app/a.go` (no test: glue)"), [])
+
     def test_module_outside_layer_folders_reports_nothing_new(self):
         found = findings(plan("- Create: `omi-squad/scripts/omi_squad/entry/jobs/slot.py`"))
         self.assertEqual(found, [])

@@ -42,6 +42,8 @@ stops every squad command that loads the settings; keep it short, since each pac
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |
 | `apps[].migrations` | Backends only. Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. |
 | `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. An entry may be `{"run": "<cmd>", "paths": [...]}`: paths are relative to the app; the squad gate runs it only when a changed file is under one of them; omitted = always. |
+| `apps[].layers` | Go only. The app's own layer folders and the layers each may import (a layer may always import itself; `cmd/` is the entry, is not listed and may import every layer). Declaring it turns the Go architecture rules on for this app alone, even with `skills.architecture` false, and replaces the feature layout there: a `.go` file under `internal/` in no listed folder is `flat`, an import the table does not allow is `layers`. A broken table is a config error (exit 2), never a silent skip. Example: `{"internal/domain": [], "internal/app": ["internal/domain"], "internal/store": ["internal/app", "internal/domain"], "internal/api": ["internal/app", "internal/domain"]}`. |
+| `apps[].pure_layers` | Go only, optional; needs `layers`. Layers that may not import an I/O package (for example `internal/domain`). |
 | `verify` | Commands run from the project root (a root `make test`). Shown to Claude in the always-on conventions. |
 | `ignore` | Globs relative to the project root that omi-check skips (generated code, legacy folders). |
 | `architecture` | `true` turns on the architecture rules of each stack (below). `detect` proposes it for a new project (a code app, no feature folder with a file yet); on a project with features it leaves it out and notes it, and `setup` asks. Off, the output is as before. |
@@ -104,7 +106,8 @@ still name-checked.
 
 ## Architecture rules (`architecture`)
 
-Run only with `skills.architecture` true. Feature folders, per stack: `go` `internal/<feature>`
+Run only with `skills.architecture` true, except a Go app with `apps[].layers`: declaring the
+table turns the Go rules on for that app alone. Feature folders, per stack: `go` `internal/<feature>`
 (not `platform`); `python` `src/<pkg>/features/<feature>`; `react` `src/features/<feature>`;
 `nextjs` `features/<feature>` or `src/features/<feature>`; `dotnet` `src/<App>/Features/<Feature>` or `Features/<Feature>`.
 Rules `layers`, `flat`, `mirror` and `sections` apply per stack inside them; each violation

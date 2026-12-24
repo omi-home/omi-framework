@@ -31,9 +31,10 @@ def make_project(tmp, config, files, legacy=False):
 
 
 def run_main(argv):
-    """Run omi_skills.entry.check_cli.main, return (exit code, stdout)."""
+    """Run omi_skills.entry.check_cli.main, return (exit code, stdout+stderr)."""
     import omi_skills.entry.check_cli as cli
+    from contextlib import redirect_stderr
     buf = io.StringIO()
-    with redirect_stdout(buf):
+    with redirect_stdout(buf), redirect_stderr(buf):
         code = cli.main(argv)
     return code, buf.getvalue()

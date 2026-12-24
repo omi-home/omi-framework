@@ -13,6 +13,12 @@ from omi_skills.shared.adapters.file_source import FileSource
 from omi_skills.shared.adapters.settings_file import load_config
 
 MOD = "example.com/shop"
+LAYERS = {
+    "internal/domain": [],
+    "internal/app": ["internal/domain"],
+    "internal/store": ["internal/app", "internal/domain"],
+    "internal/api": ["internal/app", "internal/domain"],
+}
 
 
 def clean(base, mod=MOD):
@@ -44,14 +50,50 @@ def bad_imports():
     return files
 
 
-def run(app_path, files):
+def by_layer(mod=MOD):
+    return {
+        f"cmd/api/main.go": f'package main\nimport "{mod}/internal/store"\n',
+        "internal/domain/order.go": 'package domain\nimport (\n\t"net/mail"\n\t"time"\n)\n',
+        "internal/domain/order_test.go": "package domain\n",
+        "internal/app/create.go": f'package app\nimport "{mod}/internal/domain"\n',
+        "internal/app/create_test.go": "package app\n",
+        "internal/store/repo.go": f'package store\nimport (\n\t"os"\n\t"{mod}/internal/app"\n\t"{mod}/internal/domain"\n)\n',
+        "internal/store/repo_test.go": "package store\n",
+        "internal/api/handler.go": f'package api\nimport "{mod}/internal/app"\n',
+        "internal/api/handler_test.go": "package api\n",
+    }
+
+
+def run(app_path, files, layers=None):
     tmp = tempfile.mkdtemp()
-    root = make_project(tmp, {"apps": [{"path": app_path, "stack": "go"}], "architecture": True},
+    app = {"path": app_path, "stack": "go"}
+    if layers is not None:
+        app["layers"] = layers
+        app["pure_layers"] = ["internal/domain", "internal/app"]
+    root = make_project(tmp, {"apps": [app], "architecture": True},
                         {f"{app_path}/.keep": ""} if app_path != "." else {})
     cfg = load_config(root)
     base = "" if app_path == "." else app_path + "/"
     texts = {base + k: v for k, v in files.items()}
     return check_go(cfg, FakeFileSource(texts, root), GoImports())
+
+
+def run_layers(app_path, gomod_at, files, extra=None):
+    """check_go for a by-layer app (`layers` in its settings) with the nearest go.mod at
+    `gomod_at`; `files` are app-relative with `{M}` for the app's import path."""
+    tmp = tempfile.mkdtemp()
+    app = {"path": app_path, "stack": "go", "layers": LAYERS,
+           "pure_layers": ["internal/domain", "internal/app"]}
+    root = make_project(tmp, {"apps": [app], "architecture": True}, {f"{app_path}/.keep": ""})
+    below = app_path if gomod_at == "." else app_path[len(gomod_at) + 1:]
+    prefix = MOD if below == "" else f"{MOD}/{below}"
+    texts = {f"{app_path}/{k}": v.replace("{M}", prefix) for k, v in files.items()}
+    gomod = "go.mod" if gomod_at == "." else f"{gomod_at}/go.mod"
+    texts[gomod] = f"module {MOD}\n\ngo 1.22\n"
+    if extra:
+        texts.update(extra)
+    vs = check_go(load_config(root), FakeFileSource(texts, root), GoImports())
+    return [(v.rule, v.path[len(app_path) + 1:], v.line, v.problem, v.fix) for v in vs]
 
 
 def run_at(app_path, gomod_at, files, extra=None, gomod_text=None):
@@ -197,6 +239,53 @@ class CheckGo(unittest.TestCase):
             'package usecase\nimport "{P}/internal/orders/adapter/postgres"\n')
         self.assertIn(("layers", "internal/orders/usecase/create_order.go", 2),
                       run_at("services/api", ".", files))
+
+    def test_by_layer_app_is_clean(self):
+        # Catches: a declared layers table ignored, so a by-layer app is read as feature folders.
+        self.assertEqual(run_layers("api", "api", by_layer("{M}")), [])
+        self.assertEqual(run_layers("services/api", ".", by_layer("{M}")), [])
+
+    def test_by_layer_refusals(self):
+        # Catches: imports a declared table forbids passing, and flat files passing.
+        files = by_layer("{M}")
+        files["internal/domain/order.go"] = 'package domain\nimport "{M}/internal/store"\n'
+        files["internal/helpers/x.go"] = "package helpers\n"
+        files["internal/store/orphan_test.go"] = "package store\n"
+        vs = run_layers("services/api", ".", files)
+        self.assertEqual(sorted((r, p) for r, p, _, _, _ in vs),
+                         [("flat", "internal/helpers/x.go"),
+                          ("layers", "internal/domain/order.go"),
+                          ("mirror", "internal/store/orphan_test.go")])
+        (layers_v,) = [v for v in vs if v[0] == "layers"]
+        self.assertIn("internal/domain", layers_v[3])
+        self.assertIn("internal/store", layers_v[3])
+        self.assertIn("internal/domain", layers_v[4])
+        (flat_v,) = [v for v in vs if v[0] == "flat"]
+        self.assertIn("internal/domain", flat_v[4])
+
+    def test_by_layer_pure_layers_refuse_io(self):
+        files = by_layer("{M}")
+        files["internal/app/create.go"] = 'package app\nimport "os"\n'
+        vs = run_layers("api", "api", files)
+        self.assertEqual([(r, p) for r, p, _, _, _ in vs], [("layers", "internal/app/create.go")])
+
+    def test_by_layer_declared_only_skips_other_go_apps(self):
+        # Catches: architecture-off runs also checking a Go app without layers.
+        tmp = tempfile.mkdtemp()
+        apps = [{"path": "declared", "stack": "go", "layers": LAYERS,
+                 "pure_layers": ["internal/domain"]},
+                {"path": "plain", "stack": "go"}]
+        root = make_project(tmp, {"apps": apps, "architecture": False},
+                            {"declared/.keep": "", "plain/.keep": ""})
+        texts = {
+            f"declared/go.mod": f"module {MOD}\n",
+            f"declared/internal/domain/order.go": f'package domain\nimport "{MOD}/internal/store"\n',
+            "plain/go.mod": f"module {MOD}\n",
+            "plain/internal/domain/order.go": 'package domain\nimport "os"\n',
+        }
+        vs = check_go(load_config(root), FakeFileSource(texts, root), GoImports(), declared_only=True)
+        self.assertEqual([(v.rule, v.path) for v in vs],
+                         [("layers", "declared/internal/domain/order.go")])
 
     def test_go_mod_above_the_project_root_is_ignored(self):
         # Catches: the go.mod search walking above the project root.
