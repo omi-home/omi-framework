@@ -1,4 +1,5 @@
 """A high-risk task: review findings, fix rounds and re-reviews."""
+import re
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -225,6 +226,7 @@ class HighRisk(PipelineBase):
         state = RunState(self.sq).load("OMI-3")
         state["reviewed_sha"] = git(self.fake.hub(), "rev-parse", "develop")   # something changed since
         state["reviewed_patch_id"] = None
+        state["reviewed_read_patch_id"] = "patch-before"   # the patch read, changed since: a re-review
         RunState(self.sq).save("OMI-3", state)
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")
         self.assertIsNone(review(wiring.pipeline_ports(self.sq, self.board), self.sq, "OMI-3"))
@@ -251,6 +253,25 @@ class HighRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
         self.assertNotIn("--resume", self.fake.harness_argvs("reviewer")[-1])
         self.assertIn("git diff origin/develop...HEAD", requests[0])
+        self.assertIn("Your previous findings: /runs/OMI-3/review-previous.md.", requests[0])
+        self.assertIn("Main's answer to them: /runs/OMI-3/fix-1.md.", requests[0])
+
+    def test_fix_round_without_a_commit_after_develop_moves_gives_mains_answer(self):
+        # Catches: a rebase alone (develop moved, engineer committed nothing) making the fix round
+        # look like a changed patch, so the fresh reviewer resumes on the since-last-review diff
+        # without main's answer and raises the answered finding again.
+        self._findings_stop()
+        self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("not a defect: the caller checks\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({})
+        requests, write = [], self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: requests.append(
+            (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")) or write(slot, argv, cwd)
+        stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        self.assertNotIn("--resume", self.fake.harness_argvs("reviewer")[-1])
+        self.assertIn("git diff origin/develop...HEAD", requests[0])
+        self.assertNotIn("changes since your last review", requests[0])
         self.assertIn("Your previous findings: /runs/OMI-3/review-previous.md.", requests[0])
         self.assertIn("Main's answer to them: /runs/OMI-3/fix-1.md.", requests[0])
 
@@ -349,7 +370,6 @@ class HighRisk(PipelineBase):
 
         def reviewer(slot, argv, cwd):
             if "--resume" in argv:
-                seen["slot"] = slot
                 seen["cwd"] = cwd
                 seen["request"] = (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")
             return write(slot, argv, cwd)
@@ -362,8 +382,7 @@ class HighRisk(PipelineBase):
         clone = seen["cwd"]   # the reviewer's clone root (/ws/sandbox/api on the host)
         # Run the request's own command in the reviewer's clone (with --name-only): only the
         # task's file may list, never the other.go commit that landed meanwhile.
-        import re as _re
-        cmd = _re.search(r"git diff [^\n`]+", seen["request"]).group(0)
+        cmd = re.search(r"git diff [^\n`]+", seen["request"]).group(0)
         listed = git(clone, "diff", "--name-only", *cmd.split()[2:]).splitlines()
         self.assertEqual(listed, ["shared.go"])
         # The merged develop carries both the engineer's first and second change.

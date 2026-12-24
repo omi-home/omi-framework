@@ -71,11 +71,6 @@ def merge_one(p: Ports, sq: Squad, key: str) -> Stop | None:
     finally:
         stop_gate(p, sq, key)
         p.agents.release(slot)
-    # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
-    # range, not just the tip commit). Read it on the host hub before the ff moves develop (the gate
-    # container is already stopped above, so no exec_ there).
-    before_sha = p.git.run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
-    before_sha = before_sha if len(before_sha) == 40 else None
     if not (rebased["noop"] and state["gated_sha"] == rebased["head_sha"]):
         ok, text, _, _ = gate(p, sq, key)
         p.board.move_stage(key, "merging")
@@ -83,6 +78,11 @@ def merge_one(p: Ports, sq: Squad, key: str) -> Stop | None:
             p.board.queue("done", key)
             _set_result(p, key, "gate_fail", text)
             return Stop(key, "gate_fail", text)
+    # Develop before this ff: the whole rebased task is `<before>..<develop_sha>` (quality diffs the
+    # range, not just the tip commit). Read it on the host hub after the re-gate, just before the ff
+    # moves develop, so a commit that landed during the re-gate is not counted as this task's.
+    before_sha = p.git.run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}", check=False)
+    before_sha = before_sha if len(before_sha) == 40 else None
     slot = p.agents.claim("gate", key)
     try:
         name = p.containers.ensure(key, "gate", home=None, work=False)

@@ -45,7 +45,7 @@ class ProofInRequest(unittest.TestCase):
 
     def test_re_review_diff_is_limited_to_the_task_files(self):
         # Catches: a re-review after a rebase diffing other tasks' commits (pulled in since the
-        # reviewed commit) as this task's changes; a15 file with a space must stay one pathspec.
+        # reviewed commit) as this task's changes; a file with a space must stay one pathspec.
         runs = self._requests(f"Status: DONE\nRulings: none\nProof: {PROOF[0]}\n",
                               {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode", "reviewed_sha": "g1"},
                               files=("a.go", "my file.go"))

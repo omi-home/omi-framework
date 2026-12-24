@@ -356,6 +356,47 @@ class Merge(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
         self.assertEqual(RunState(self.sq).load("OMI-3")["attempts"], attempts + 1)
 
+    def test_real_merge_conflict_parks_with_path_and_develop_log(self):
+        # Catches: the real rebase-conflict branch of merge_one (only scripted conflicts elsewhere)
+        # parking without the conflicting path or develop's new commits named for the engineer.
+        self._findings_stop()   # OMI-3's branch changes shared.go
+        self.fake.push_to_develop({"shared.go": "package a // elsewhere\n"})   # same file: conflict
+        self.board.queue("add", "OMI-3")
+        code, out, err = run_cli(self.sq.root, "merge")
+        self.assertEqual(code, 10, err + out)
+        self.assertTrue(out.strip().startswith("OMI-3 conflict:"), out)
+        self.assertIn("shared.go", out)
+        self.assertIn("feat: elsewhere", out)
+        self.assertEqual(self.board.show("OMI-3")["stage"], "waiting")
+        state = RunState(self.sq).load("OMI-3")
+        self.assertEqual(state["merge_result"]["kind"], "conflict")
+        self.assertIn("shared.go", state["merge_result"]["detail"])
+        self.assertEqual((state.get("stage_before_wait"), state.get("last_stop")), ("merging", "conflict"))
+        self.assertEqual(self.board.queue("list"), [])
+        self.assertNotIn("feat: OMI-3", git(self.fake.hub(), *HUB_LOG))
+
+    def test_before_sha_read_after_the_re_gate_excludes_develops_new_commit(self):
+        # Catches: before_sha read before the re-gate, so develop's commit that landed during it
+        # sits inside <before>..<develop_sha> as if this task had made it (quality diffs the range).
+        self._findings_stop()
+        self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})   # merge_one re-gates
+        seen = {}
+        real_gate = merge.gate
+
+        def gate(p, sq, key):
+            # Develop moves while this re-gate runs (another task merges): the range read after
+            # the re-gate must start at the new tip, not at the tip before it.
+            self.fake.push_to_develop({"third.go": "package a // third\n"})
+            seen["after"] = git(self.fake.hub(), "rev-parse", "develop")
+            return real_gate(p, sq, key)
+
+        with mock.patch.object(merge, "gate", gate):
+            self.board.queue("add", "OMI-3")
+            code, out, err = run_cli(self.sq.root, "merge")
+        self.assertEqual(code, 0, err + out)
+        before = RunState(self.sq).load("OMI-3")["merge_result"]["before_sha"]
+        self.assertEqual(before, seen["after"])
+
     def test_live_run_parks_a_hand_queued_item_it_drains(self):
         # Catches: a hand-queued waiting item drained by a live run's `_merge` left at stage merging, no stop recorded.
         self._findings_stop()

@@ -26,8 +26,14 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         p.runs.append(key, "summary.md", "\nreview: skipped, patch unchanged since the last passed review\n")
         return None
     # Nothing committed since the last review (`gate` on an item stopped at findings, or a fix round that only
-    # answered them): review the whole diff again.
-    again = bool(state["reviewer_session"] and state["reviewed_sha"] and state["reviewed_sha"] != state["gated_sha"])
+    # answered them): review the whole diff again. Compare patches, not shas: a rebase alone changes
+    # gated_sha. A state written before `reviewed_read_patch_id` existed falls back to the sha comparison.
+    read_patch = state.get("reviewed_read_patch_id", state.get("reviewed_patch_id"))
+    if read_patch is not None:
+        changed = read_patch != state.get("gated_patch_id")
+    else:
+        changed = state["reviewed_sha"] != state["gated_sha"]
+    again = bool(state["reviewer_session"] and state["reviewed_sha"] and changed)
     if p.runs.exists(key, "review.md"):
         p.runs.move(key, "review.md", "review-previous.md")
     logs = p.runs.names(key, "gate-*.log")
@@ -35,7 +41,9 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     # A reviewed head with no passed patch is a review that stopped at findings. When main answered them without a
     # new commit, the fresh reviewer needs those findings and the answer too. So does the one after a re-review that
     # ended at infra or quota, which cleared the reviewed head.
-    unchanged = state["reviewed_sha"] == state["gated_sha"] and state.get("reviewed_patch_id") is None
+    unchanged = ((read_patch is None and state["reviewed_sha"] == state["gated_sha"])
+                 or (read_patch is not None and read_patch == state.get("gated_patch_id"))) \
+        and state.get("reviewed_patch_id") is None
     died = state["reviewed_sha"] is None and p.runs.exists(key, "review-previous.md")
     answered = bool(fixes and (unchanged or died))
 
@@ -82,8 +90,12 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     state = p.state.load(key)
     if p.runs.exists(key, "review.md"):
         state["reviewed_sha"] = state["gated_sha"]
+        # The patch the reviewer read, kept beside reviewed_sha (also on a findings stop): the next
+        # review tells a rebase alone from a real change by patch, not by sha.
+        state["reviewed_read_patch_id"] = state.get("gated_patch_id")
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
         state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
+        state["reviewed_read_patch_id"] = None
     # A passed review stamps the gated patch; any stop unstamps it so the next review runs fresh.
     # Fresh findings only partly recorded (state['nits_pending']) must retry next review, not be skipped.
     if stop is None and not state.get("nits_pending"):

@@ -1,4 +1,5 @@
-"""The gate: scope, no lost tests, each app's verify and omi-check, in the task's gate container."""
+"""The gate: rebase the task branch on the base branch and force-push it, then scope, no lost tests,
+each app's verify and omi-check, in the task's gate container."""
 from ..domain.findings import _slug
 from ..domain.collected import uncollected
 from ..domain.rebase_conflict import conflict_text
@@ -12,9 +13,10 @@ from ...shared.domain.squad import Squad
 
 
 def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | None]:
-    """Scope, no lost tests, each app's verify, omi-check, in the task's gate container. Returns (ok, text for
-    the engineer when not ok, paths outside Files — empty when scope passed, a stop an `uncollected` refusal
-    already shaped for main — None otherwise)."""
+    """Rebase the task branch on the base branch and force-push it, then scope, no lost tests, each app's
+    verify, omi-check, in the task's gate container. Returns (ok, text for the engineer when not ok, paths
+    outside Files — empty when scope passed, a stop an `uncollected` refusal already shaped for main — None
+    otherwise)."""
     p.board.move_stage(key, "gate")
     item = p.board.show(key)
     repo = item["repo"] or ""
