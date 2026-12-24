@@ -1,6 +1,6 @@
 # omi-squad
 
-Runs the tasks of an approved plan with Claude Code agents in Docker: each engineer works in its own container on a `task/<KEY>` branch, a gate checks scope, tests and omi-check, a reviewer reads medium- and high-risk diffs, and a merge queue fast-forwards `develop` one task at a time. The main Claude session is woken only when it has to decide. State lives in omi-board; `omi_squad.py` only calls its CLI.
+Runs the tasks of an approved plan with Claude Code agents in Docker: each engineer works in its own container on a `task/<KEY>` branch, a gate that first rebases `task/<KEY>` on the base branch and force-pushes it, then checks scope, tests and omi-check, a reviewer reads medium- and high-risk diffs, and a merge queue fast-forwards `develop` one task at a time. The main Claude session is woken only when it has to decide. State lives in omi-board; `omi_squad.py` only calls its CLI.
 
 ## Install (project scope)
 
@@ -41,7 +41,7 @@ Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every
 | `status` | every started task with stage, slot, attempts, tokens and cost; totals; Docker resources; kept work |
 | `up` / `down` | build the image if needed and start the containers / `down` only stops them; groups and volumes stay until `clean` |
 | `clean [--all]` | remove everything labelled for this workspace in Docker (`--all`: images and build cache too) |
-| `collect <KEY>` / `gate <KEY>` / `merge` / `sync [<repo>]` | recovery steps of `run`, one at a time |
+| `collect <KEY>` / `gate <KEY>` / `merge` / `sync [<repo>]` | recovery steps of `run`, one at a time (`gate <KEY>` first rebases `task/<KEY>` on the base branch and force-pushes it) |
 
 `run`, `fix` and `review-plan` print one line per stop: `merged`, `needs_decision`, `blocked`, `findings`, `max_attempts`, `infra`, `refused` or `sync`.
 

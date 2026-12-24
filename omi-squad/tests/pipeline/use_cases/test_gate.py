@@ -212,6 +212,76 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertIn("tests: ok -1 +1, asserts -3 +1, duplicates 0, excused by findings: tests/test_a.py",
                       runs.read("OMI-2", "summary.md"))
 
+    def _gate_with(self, findings, counts, verify_results, state=None, runs=None):
+        runs = runs or FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
+                                "files": [{"path": "a.go"}]}, findings=list(findings))
+        jobs = FakeJobs(job_results=[REBASED, {"ok": True}, counts] + verify_results)
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
+                                                        state=state or FakeState()),
+                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
+        ok, text, outside, _stop = gate(ports, sq, "OMI-2")
+        return ok, text, outside, jobs, runs
+
+    def _comment_counts_a(self):
+        return {"ok": True, "removed": 0, "added": 0, "comments_removed": 3, "comments_added": 1,
+                "shortcuts_removed": 0, "shortcuts_added": 0,
+                "comment_files": {"a.go": {"comments_removed": 3, "comments_added": 1}}, "files": []}
+
+    def test_gate_that_fails_verify_saves_excused_files(self):
+        # Catches: a gate the finding's fix round reached but verify failed losing the excuse, so the
+        # next gate (finding no longer planned) refuses the comment deletion it asked for.
+        state = FakeState()
+        planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
+        ok, text, _, _, _ = self._gate_with(planned, self._comment_counts_a(),
+                                            [{"ok": False, "exit": 1, "tail": "boom"}], state)
+        self.assertFalse(ok)
+        self.assertIn("exited 1", text)
+        self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
+
+    def test_second_gate_without_planned_finding_lets_saved_loss_pass(self):
+        # Catches: collect dismissing the fixed finding (or fix_round releasing it at max_attempts)
+        # before a later gate, the next gate refusing the loss the finding asked for.
+        state = FakeState()
+        planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
+        ok, _, _, _, _ = self._gate_with(planned, self._comment_counts_a(),
+                                         [{"ok": False, "exit": 1, "tail": "boom"}], state)
+        self.assertFalse(ok)
+        ok, _, _, jobs, runs = self._gate_with([], self._comment_counts_a(),
+                                               [{"ok": True, "exit": 0, "tail": ""}], state)
+        self.assertTrue(ok)
+        self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("comments: ok -3 +1, shortcuts -0 +0, excused by findings: a.go",
+                      runs.read("OMI-2", "summary.md"))
+        self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
+
+    def test_no_planned_finding_and_no_saved_list_refuses(self):
+        # Catches: any saved/absent excuse passing a loss no finding ever asked for (a finding
+        # skipped or released before the first gate is never excused).
+        ok, text, _, jobs, runs = self._gate("build it", self._comment_counts_a(), [])
+        self.assertFalse(ok)
+        self.assertTrue(text.startswith("The gate refused the change: it removes 3 comment or docstring lines"))
+        self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("comments: FAIL -3 +1, shortcuts -0 +0", runs.read("OMI-2", "summary.md"))
+
+    def test_later_finding_on_b_go_joins_saved_a_go_in_order(self):
+        # Catches: union losing order or duplicates, or a later planned finding replacing the saved list.
+        state = FakeState()
+        planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
+        self._gate_with(planned, self._comment_counts_a(), [{"ok": True, "exit": 0, "tail": ""}], state)
+        self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
+        later = [{"key": "F-2", "status": "planned", "fixed_by": "OMI-2", "file": "b.go"}]
+        counts_b = {"ok": True, "removed": 0, "added": 0, "comments_removed": 3, "comments_added": 1,
+                    "shortcuts_removed": 0, "shortcuts_added": 0,
+                    "comment_files": {"a.go": {"comments_removed": 3, "comments_added": 1},
+                                      "b.go": {"comments_removed": 3, "comments_added": 1}}, "files": []}
+        ok, _, _, _, runs = self._gate_with(later, counts_b, [{"ok": True, "exit": 0, "tail": ""}], state)
+        self.assertTrue(ok)
+        self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go", "b.go"])
+        self.assertIn("excused by findings: a.go, b.go", runs.read("OMI-2", "summary.md"))
+
 
 class GateIgnoresReviewedSha(unittest.TestCase):
     def _gate(self, reviewed_sha):

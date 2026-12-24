@@ -142,8 +142,9 @@ class Refusal(unittest.TestCase):
         self.assertIn("- tests/test_a.py: -2 +1", text)
 
     def test_assert_net_gain_in_excused_still_counts_for_others(self):
-        # Catches: a net gain in an excused file excusing an assertion loss in another file: its added lines
-        # still count in the total (here a net gain, so nothing refuses), and its own net contribution is 0.
+        # Catches: a net gain in an excused file no longer counting for an assertion loss in another file:
+        # its added lines still count in the total (here a net gain, so nothing refuses), and its own net
+        # contribution is 0.
         self.assertIsNone(refusal({"removed": 2, "added": 2, "asserts_removed": 4, "asserts_added": 5,
                                    "files": [{"path": "tests/test_a.py", "removed": 1, "added": 1,
                                               "asserts_removed": 2, "asserts_added": 5},
