@@ -1,3 +1,15 @@
+## 0.20.1 (2026-12-24)
+
+### Fixes
+
+- drop the value-joined files-check form
+- collapse joined quoted paths in files-check
+- files-check finds tests that read a non-code file
+
+### Not verified
+
+- OMI-545.1: With the two tables above in a copy of minibox's settings, omi-check reports no `flat` and no `layers` violation for `identity` and `bff/admin`. (Accepted by the user: the agent cannot reach the real project. Checked by hand on a copy of its backend: 0 flat and 0 layers findings, and a planted forbidden import was reported. One of the two layer tables was written from the existing imports, because the spec does not give it.)
+
 ## 0.20.0 (2026-12-23)
 
 ### Features
