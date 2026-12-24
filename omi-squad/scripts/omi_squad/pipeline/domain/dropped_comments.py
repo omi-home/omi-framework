@@ -16,7 +16,7 @@ def refusal(counts: dict, excused: frozenset[str] = frozenset()) -> str | None:
     # others. `shortcut:` markers are never excused.
     excused_loss = sum(max(0, comment_files.get(x, {}).get("comments_removed", 0)
                            - comment_files.get(x, {}).get("comments_added", 0)) for x in excused)
-    removed = max(added, removed - excused_loss)
+    removed -= excused_loss
     if removed <= added and shortcuts_removed <= shortcuts_added:
         return None
     lines = ["The gate refused the change:"]

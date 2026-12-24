@@ -18,7 +18,7 @@ def refusal(counts: dict, excused: frozenset[str] = frozenset()) -> str | None:
     by_path = {f["path"]: f for f in files}
     excused_loss = sum(max(0, by_path.get(x, {}).get("asserts_removed", 0)
                            - by_path.get(x, {}).get("asserts_added", 0)) for x in excused)
-    asserts_removed = max(asserts_added, asserts_removed - excused_loss)
+    asserts_removed -= excused_loss
     if removed <= added and asserts_removed <= asserts_added and not duplicates:
         return None
     if removed > added:
