@@ -7,7 +7,7 @@ from pathlib import PurePath
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
-from ..domain.packet_text import _finding_line, _links, design_feature, design_paths, plan_sections, project_constraints
+from ..domain.packet_text import _finding_line, _links, design_feature, design_paths, layout, plan_sections, project_constraints
 from ..ports import Ports
 
 
@@ -89,6 +89,9 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     if item.get("files"):
         out += ["## Files", "", "The gate checks this list; it wins over a Files block in the task text above.", "",
                 *[f"- {f['action']}: {f['path']}" for f in item["files"]], ""]
+    declared = layout(sq.apps, item.get("repo"))
+    if declared:
+        out += ["## Layout", "", declared, ""]
     if sq.constraints:
         out += ["## Project Constraints", "",
                 "These hold for every task. When one contradicts the task or the Global Constraints, "

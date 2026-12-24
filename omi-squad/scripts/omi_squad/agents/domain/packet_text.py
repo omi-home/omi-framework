@@ -112,6 +112,56 @@ def project_constraints(text: str) -> str:
     return "\n".join(l for l in out if l is not None)
 
 
+def _folder(value: str) -> str:
+    folder = value.replace("\\", "/")
+    if folder.startswith("/"):
+        return folder
+    return "/".join(p for p in folder.split("/") if p and p != ".")
+
+
+def _in_repo(path: str, repo: str) -> bool:
+    return path == repo or path.startswith(repo + "/")
+
+
+def layout(apps: list[dict], repo: str | None) -> str:
+    """The `## Layout` text of one repo's apps with declared layers, in the wording of the session start
+    conventions; `""` when none declares any. A `layers`/`pure_layers` that is no non-empty object of
+    string lists raises `SquadError` naming the app — a table that cannot be used is never a silent skip."""
+    lines: list[str] = []
+    for app in apps:
+        if "layers" not in app:
+            continue
+        path = app.get("path", "")
+        if repo and not _in_repo(path, repo):
+            continue
+        where = path or "?"
+        layers = app["layers"]
+        if not isinstance(layers, dict) or not layers:
+            raise SquadError(f"{where}: 'layers' must be a non-empty object")
+        table: dict[str, tuple[str, ...]] = {}
+        for key, value in layers.items():
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise SquadError(f"{where}: imports of '{key}' must be a list of strings")
+            table[_folder(key)] = tuple(_folder(v) for v in value)
+        pure_raw = app.get("pure_layers", [])
+        if not isinstance(pure_raw, list) or not all(isinstance(v, str) for v in pure_raw):
+            raise SquadError(f"{where}: 'pure_layers' must be a list of strings")
+        pure = {_folder(v) for v in pure_raw}
+
+        def one(layer: str, allowed: tuple[str, ...]) -> str:
+            others = [a for a in allowed if a != layer]
+            text = ("imports no other layer" if not others
+                    else "may import " + ", ".join(f"`{a}`" for a in others))
+            if layer in pure:
+                text += "; no I/O packages"
+            return f"  - `{layer}`: {text}"
+
+        lines.append(f"- `{path}`: laid out by layer; this replaces the feature layout there. "
+                     "`cmd/` may import every layer.")
+        lines += [one(layer, allowed) for layer, allowed in table.items()]
+    return "\n".join(lines)
+
+
 def _finding_line(f: dict) -> str:
     lines = f"L{f['line_start']}" + (f"-{f['line_end']}" if f["line_end"] else "")
     where = "/".join(p for p in (f["repo"], f["file"]) if p)

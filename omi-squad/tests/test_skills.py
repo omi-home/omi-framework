@@ -258,6 +258,21 @@ class Skill(unittest.TestCase):
                       if "Project Constraints" in line and "NEEDS_DECISION" in line)
         self.assertIn("Global Constraints", bullet)
 
+    def test_engineer_template_layout_wins_over_feature_folders(self):
+        # Catches: the engineer following the backend skill's feature folders over the packet's Layout.
+        engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in engineer.splitlines() if "Layout" in line)
+        self.assertTrue(bullet.startswith("- When the packet has a `## Layout` section,"), bullet[:80])
+        self.assertIn("feature folders", bullet)
+        self.assertIn("`backend` skill", bullet)
+
+    def test_reviewer_template_judges_by_the_layout_table(self):
+        # Catches: the reviewer holding an app with declared layers to the feature folders.
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in reviewer.splitlines() if "Layout" in line)
+        self.assertTrue(bullet.startswith("- When the packet has a `## Layout` section,"), bullet[:80])
+        self.assertIn("by that table", bullet)
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):

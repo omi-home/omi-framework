@@ -209,6 +209,59 @@ class Packet(unittest.TestCase):
             build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
         self.assertIn("docs/constraints.md", str(ctx.exception))
 
+    _LAYOUT_APP = {"path": "sandbox/api/services/identity", "stack": "go",
+                   "layers": {"internal/domain": [], "internal/app": ["internal/domain"]},
+                   "pure_layers": ["internal/domain"]}
+
+    def _layout_sq(self, apps, constraints=None):
+        return Squad(root=PurePosixPath("ws"), base_branch="develop", max_parallel=1, max_attempts=3,
+                     gate_slots=1, profiles={}, apps=apps, label="x", constraints=constraints)
+
+    def test_layout_section_before_global_constraints(self):
+        # Catches: the engineer's declared layout missing from the packet, or after the constraints.
+        files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n"})
+        ports = fake_ports(board=self._pc_board(), files=files)
+        build_packet.build(ports, self._layout_sq([self._LAYOUT_APP]), "OMI-2", "task/OMI-2")
+        text = files.read("OMI-2", "task.md")
+        self.assertLess(text.index("## Layout\n"), text.index("## Global Constraints\n"))
+        self.assertIn("## Layout\n\n"
+                      "- `sandbox/api/services/identity`: laid out by layer; this replaces the feature layout "
+                      "there. `cmd/` may import every layer.\n"
+                      "  - `internal/domain`: imports no other layer; no I/O packages\n"
+                      "  - `internal/app`: may import `internal/domain`\n\n"
+                      "## Global Constraints", text)
+
+    def test_layout_section_before_project_constraints(self):
+        # Catches: Layout after Project Constraints, where the packet reads Global before Layout.
+        files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n",
+                                     "docs/constraints.md": "- Every test names the bug it catches.\n"})
+        ports = fake_ports(board=self._pc_board(), files=files)
+        build_packet.build(ports, self._layout_sq([self._LAYOUT_APP], constraints="docs/constraints.md"),
+                           "OMI-2", "task/OMI-2")
+        text = files.read("OMI-2", "task.md")
+        self.assertLess(text.index("## Layout\n"), text.index("## Project Constraints\n"))
+        self.assertLess(text.index("## Project Constraints\n"), text.index("## Global Constraints\n"))
+
+    def test_no_table_no_layout_section(self):
+        # Catches: an empty `## Layout` section in every packet without a declared table.
+        files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n"})
+        ports = fake_ports(board=self._pc_board(), files=files)
+        plain = {"path": "sandbox/api/services/identity", "stack": "go"}
+        other = {**self._LAYOUT_APP, "path": "sandbox/other"}
+        for apps in ([], [plain], [other]):
+            with self.subTest(apps=apps):
+                build_packet.build(ports, self._layout_sq(apps), "OMI-2", "task/OMI-2")
+                self.assertNotIn("## Layout", files.read("OMI-2", "task.md"))
+
+    def test_broken_layers_at_build_raises(self):
+        # Catches: a packet built silently without the layout after its table became unusable.
+        files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n"})
+        ports = fake_ports(board=self._pc_board(), files=files)
+        broken = {**self._LAYOUT_APP, "layers": {}}
+        with self.assertRaises(SquadError) as ctx:
+            build_packet.build(ports, self._layout_sq([broken]), "OMI-2", "task/OMI-2")
+        self.assertIn("sandbox/api/services/identity", str(ctx.exception))
+
     def test_rebuild_never_matches_new_findings(self):
         # Catches: a rebuild (task.md exists) planning an open finding that matches the item's files.
         build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")

@@ -118,6 +118,77 @@ class PacketText(unittest.TestCase):
         f["line_end"] = None
         self.assertEqual(packet_text._finding_line(f), "- F-1 sandbox/api/a.go:L3 nit: tidy")
 
+    SPEC_APP = {
+        "path": "minibox/src/backend/services/identity",
+        "stack": "go",
+        "layers": {
+            "internal/domain": [],
+            "internal/app": ["internal/domain"],
+            "internal/store": ["internal/app", "internal/domain"],
+            "internal/api": ["internal/app", "internal/domain"],
+        },
+        "pure_layers": ["internal/domain", "internal/app"],
+    }
+    SPEC_TEXT = (
+        "- `minibox/src/backend/services/identity`: laid out by layer; this replaces the feature layout "
+        "there. `cmd/` may import every layer.\n"
+        "  - `internal/domain`: imports no other layer; no I/O packages\n"
+        "  - `internal/app`: may import `internal/domain`; no I/O packages\n"
+        "  - `internal/store`: may import `internal/app`, `internal/domain`\n"
+        "  - `internal/api`: may import `internal/app`, `internal/domain`"
+    )
+
+    def test_layout_exact_text_for_the_spec_example(self):
+        # Catches: the packet's Layout naming the app's layers differently from the session start text.
+        self.assertEqual(packet_text.layout([self.SPEC_APP], "minibox"), self.SPEC_TEXT)
+        self.assertEqual(packet_text.layout([self.SPEC_APP], None), self.SPEC_TEXT)
+        self.assertEqual(packet_text.layout([self.SPEC_APP], ""), self.SPEC_TEXT)
+
+    def test_layout_leaves_out_another_repos_app(self):
+        # Catches: `minibox` matching `minibox-web` by string prefix, or a repo-root app left out.
+        other = {**self.SPEC_APP, "path": "minibox-web/src/api"}
+        root = {**self.SPEC_APP, "path": "minibox"}
+        inside = {**self.SPEC_APP, "path": "minibox/src/backend/services/bff/admin"}
+        text = packet_text.layout([other, root, inside], "minibox")
+        self.assertNotIn("minibox-web", text)
+        self.assertIn("`minibox`: laid out by layer", text)
+        self.assertIn("`minibox/src/backend/services/bff/admin`: laid out by layer", text)
+        self.assertEqual(packet_text.layout([other, root, inside], "minibox-web").count("laid out by layer"), 1)
+
+    def test_layout_no_table_gives_empty_text(self):
+        # Catches: an empty `## Layout` section, or a table-less app named as laid out by layer.
+        self.assertEqual(packet_text.layout([], "minibox"), "")
+        self.assertEqual(packet_text.layout([{"path": "minibox/api", "stack": "go"}], "minibox"), "")
+        self.assertEqual(packet_text.layout([self.SPEC_APP], "elsewhere"), "")
+
+    def test_layout_normalises_folders_and_drops_self_imports(self):
+        # Catches: `./internal/domain/` printed as its own folder, or a layer described as importing itself.
+        app = {"path": "api", "stack": "go",
+               "layers": {"./internal/domain/": ["internal/domain"], "internal/store": []}}
+        self.assertEqual(packet_text.layout([app], None),
+                         "- `api`: laid out by layer; this replaces the feature layout there. "
+                         "`cmd/` may import every layer.\n"
+                         "  - `internal/domain`: imports no other layer\n"
+                         "  - `internal/store`: imports no other layer")
+
+    def test_layout_broken_layers_raises_naming_the_app(self):
+        # Catches: a table that cannot be used silently skipped, leaving the packet without the layout.
+        for layers in (None, {}, [], "internal/domain", {"internal/domain": "internal/app"},
+                       {"internal/domain": [1]}):
+            with self.subTest(layers=layers):
+                app = {"path": "minibox/api", "stack": "go", "layers": layers}
+                with self.assertRaises(SquadError) as ctx:
+                    packet_text.layout([app], "minibox")
+                self.assertIn("minibox/api", str(ctx.exception))
+        app = {"path": "minibox/api", "stack": "go",
+               "layers": {"internal/domain": []}, "pure_layers": "internal/domain"}
+        with self.assertRaises(SquadError) as ctx:
+            packet_text.layout([app], "minibox")
+        self.assertIn("minibox/api", str(ctx.exception))
+        # A broken table outside this repo is not this packet's business.
+        app = {"path": "elsewhere/api", "stack": "go", "layers": {}}
+        self.assertEqual(packet_text.layout([app], "minibox"), "")
+
 
 if __name__ == "__main__":
     unittest.main()
