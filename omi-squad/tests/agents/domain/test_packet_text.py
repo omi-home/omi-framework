@@ -237,7 +237,7 @@ class PacketText(unittest.TestCase):
                     packet_text.layout([app], "minibox")
                 self.assertIn("minibox/api", str(ctx.exception))
         # `pure_layers` must be a list of strings; a string or a non-string entry is a broken table, not a set
-        # of one-letter pure layers (fix-1 #2's unknown-pure check must not mask this one's refusal).
+        # of one-letter pure layers (the unknown-pure-layer check must not mask this one's refusal).
         for pure in ("internal/domain", [1], None):
             with self.subTest(pure_layers=pure):
                 app = {"path": "minibox/api", "stack": "go",
