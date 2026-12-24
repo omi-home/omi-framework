@@ -64,6 +64,17 @@ class PacketText(unittest.TestCase):
         self.assertEqual(packet_text.project_constraints("> quoted\n---\n"), "> quoted\n---\n")
         self.assertEqual(packet_text.project_constraints("| a | b |\n---\n"), "| a | b |\n---\n")
 
+    def test_project_constraints_heading_line_is_not_a_setext_heading(self):
+        # Catches: an ATX heading or an underline line eaten as the text of a following underline.
+        self.assertEqual(packet_text.project_constraints("# H\n===\n"), "### H\n===\n")
+        # The consumed underline line still in the output must not be re-read as a heading by the next line.
+        self.assertEqual(packet_text.project_constraints("Rules\n=====\n---\n"), "### Rules\n---\n")
+
+    def test_project_constraints_indented_line_is_not_a_setext_heading(self):
+        # Catches: an indented code line rewritten as a heading, losing its indent.
+        self.assertEqual(packet_text.project_constraints("    code\n---\n"), "    code\n---\n")
+        self.assertEqual(packet_text.project_constraints("text\n\t---\n"), "text\n\t---\n")
+
     def test_finding_line(self):
         f = {"key": "F-1", "repo": "sandbox/api", "file": "a.go", "line_start": 3, "line_end": 5,
              "severity": "nit", "text": "tidy"}

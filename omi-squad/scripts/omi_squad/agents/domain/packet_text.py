@@ -35,8 +35,9 @@ def design_feature(path: str) -> PurePosixPath:
 
 _HEADING = re.compile(r"^(\s{0,3})(#{1,6})((?:\s+.*)?)$")
 _FENCE = re.compile(r"^(`{3,}(?=[^`]*$)|~{3,})")
-_UNDERLINE = re.compile(r"^(\s{0,3})(=+|-+)\s*$")
-_NOT_SETEXT = re.compile(r"^(?:\s*$|\s{0,3}(?:[-*+]|\d+[.)])\s|>|\s*\|)")
+_UNDERLINE = re.compile(r"^([ ]{0,3})(=+|-+)[ ]*$")
+_NOT_SETEXT = re.compile(r"^(?:\s*$|\t|^\s{4,}|\s{0,3}(?:[-*+]|\d+[.)])\s|\s{0,3}>|\s*\|"
+                         r"|#{1,6}(?:\s|$)|=+|-+|(?:\*\*\*+|___+)\s*$)")
 
 
 def _headings(lines: list[str], states: list[bool]) -> dict[int, tuple[int, int, str] | None]:
@@ -49,7 +50,7 @@ def _headings(lines: list[str], states: list[bool]) -> dict[int, tuple[int, int,
         if m:
             indent, marks, rest = m.groups()
             found[i] = (len(indent), len(marks), rest)
-        elif i > 0 and not states[i - 1] and not _NOT_SETEXT.match(lines[i - 1]):
+        elif i > 0 and (i - 1) not in found and not states[i - 1] and not _NOT_SETEXT.match(lines[i - 1]):
             u = _UNDERLINE.match(line)
             if u:
                 found[i - 1] = (len(u.group(1)), 1 if u.group(2)[0] == "=" else 2,
