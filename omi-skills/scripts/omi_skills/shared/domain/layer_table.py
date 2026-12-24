@@ -16,7 +16,9 @@ def _folder(value: str) -> str:
     folder = value.replace("\\", "/")
     while folder.startswith("./"):
         folder = folder[2:]
-    return folder.rstrip("/")
+    if folder.startswith("/"):
+        return folder
+    return "/".join(p for p in folder.split("/") if p and p != ".")
 
 
 def parse(raw: dict, where: str) -> LayerTable | None:

@@ -43,6 +43,25 @@ class LayerTableParse(unittest.TestCase):
         })
         self.assertEqual(table.pure, ())
 
+    def test_folders_drop_empty_and_dot_parts(self):
+        # Catches: `internal//domain`, `internal/./domain` and a trailing `/.` kept,
+        # so the layer never matches a file (fix-1 F2).
+        table = parse({
+            "stack": "go",
+            "layers": {
+                "internal//domain": [],
+                "internal/./app": ["internal//domain"],
+                "internal/store/.": ["internal//app", "./internal/domain/."],
+            },
+            "pure_layers": ["internal/./domain"],
+        }, WHERE)
+        self.assertEqual(table.imports, {
+            "internal/domain": (),
+            "internal/app": ("internal/domain",),
+            "internal/store": ("internal/app", "internal/domain"),
+        })
+        self.assertEqual(table.pure, ("internal/domain",))
+
     def test_no_layers_key_gives_none(self):
         self.assertIsNone(parse({"stack": "go"}, WHERE))
         self.assertIsNone(parse({"stack": "react"}, WHERE))
@@ -75,6 +94,16 @@ class LayerTableParse(unittest.TestCase):
     def test_rejects_duplicate_after_normalisation(self):
         with self.assertRaisesRegex(ConfigError, r"^apps\[0\]"):
             parse({"stack": "go", "layers": {"internal/domain": [], "./internal/domain/": []}}, WHERE)
+        # Catches: two keys collapsing to one folder when empty/dot parts drop (fix-1 F2).
+        with self.assertRaisesRegex(ConfigError, r"^apps\[0\]"):
+            parse({"stack": "go", "layers": {"internal/domain": [], "internal//domain": []}}, WHERE)
+        with self.assertRaisesRegex(ConfigError, r"^apps\[0\]"):
+            parse({"stack": "go", "layers": {"internal/./domain": [], "internal/domain/.": []}}, WHERE)
+
+    def test_rejects_leading_slash(self):
+        # Catches: a leading `/` dropped as an empty part, so `/internal/domain` is accepted.
+        with self.assertRaisesRegex(ConfigError, r"^apps\[0\]"):
+            parse({"stack": "go", "layers": {"/internal/domain": []}}, WHERE)
 
     def test_rejects_value_not_a_list_of_strings(self):
         for value in ("internal/domain", [1], None, {"x": []}):
