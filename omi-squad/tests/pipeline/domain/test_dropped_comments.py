@@ -60,13 +60,15 @@ class DroppedComments(unittest.TestCase):
         self.assertIsNone(refusal(counts, frozenset({"b.py"})))
 
     def test_shortcut_loss_in_excused_file_still_refuses(self):
-        # Catches: a finding excusing the removal of a `shortcut:` marker.
-        counts = {"comments_removed": 1, "comments_added": 1, "shortcuts_removed": 1, "shortcuts_added": 0,
-                  "comment_files": {"a.py": {"comments_removed": 1, "comments_added": 1,
+        # Catches: a finding excusing the removal of a `shortcut:` marker (the file has a net comment loss,
+        # so its excused loss is positive and a mutation excusing shortcuts by it would hide the marker).
+        counts = {"comments_removed": 1, "comments_added": 0, "shortcuts_removed": 1, "shortcuts_added": 0,
+                  "comment_files": {"a.py": {"comments_removed": 1, "comments_added": 0,
                                              "shortcuts_removed": 1, "shortcuts_added": 0}}}
         text = refusal(counts, frozenset({"a.py"}))
         self.assertTrue(text.startswith("The gate refused the change:"), text)
         self.assertIn("It removes 1 shortcut: marker and adds 0.", text)
+        self.assertNotIn("comment or docstring lines", text)
 
     def test_net_gain_in_excused_file_does_not_offset(self):
         # Catches: a net gain in an excused file hiding a real loss in another file: the gain still counts in
