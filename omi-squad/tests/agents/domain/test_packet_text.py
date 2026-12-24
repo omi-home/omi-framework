@@ -96,6 +96,12 @@ class PacketText(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(packet_text.project_constraints(text), text)
 
+    def test_project_constraints_spaced_break_is_not_a_list_item(self):
+        # Catches (F-236): `* * *`/`- - -` read as a list item, so `Part` stays an underlined heading.
+        self.assertEqual(packet_text.project_constraints("* * *\nPart\n---\n"), "* * *\n### Part\n")
+        self.assertEqual(packet_text.project_constraints("- - -\nPart\n---\n"), "- - -\n### Part\n")
+        self.assertEqual(packet_text.project_constraints("_ _ _\nPart\n---\n"), "_ _ _\n### Part\n")
+
     def test_project_constraints_heading_after_list_break_stays_heading(self):
         # Catches: the walk-back carrying a list item past the `---` that follows it into the next paragraph.
         self.assertEqual(packet_text.project_constraints("- a\n---\nPart\n---\n"), "- a\n---\n### Part\n")

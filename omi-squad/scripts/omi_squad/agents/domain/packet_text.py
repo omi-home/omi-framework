@@ -39,7 +39,7 @@ _UNDERLINE = re.compile(r"^([ ]{0,3})(=+|-+)[ ]*$")
 _NOT_SETEXT = re.compile(r"^(?:\s*$|\t|^\s{4,}|\s{0,3}(?:[-*+]|\d+[.)])\s|\s{0,3}>|\s*\|"
                          r"|#{1,6}(?:\s|$)|(?:=+|-+|(?:\*\*\*+|___+))\s*$)")
 _PARA_START = re.compile(r"^(?:\s{0,3}(?:[-*+]|\d+[.)])\s|\s{0,3}>)")
-_BREAK = re.compile(r"^\s{0,3}(?:=+|-+|\*{3,}|_{3,})\s*$")
+_BREAK = re.compile(r"^\s{0,3}(?:=+|-+|(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})\s*$")
 
 
 def _in_list_or_quote(lines: list[str], states: list[bool], found: dict, end: int) -> bool:
@@ -47,9 +47,11 @@ def _in_list_or_quote(lines: list[str], states: list[bool], found: dict, end: in
     the line above, one line at a time — a list item or quote line decides True at once, a blank, fenced,
     heading or break-only line decides False, anything else keeps walking to the start of the file."""
     for i in range(end - 1, -1, -1):
+        if _BREAK.match(lines[i]):
+            return False
         if _PARA_START.match(lines[i]):
             return True
-        if states[i] or i in found or not lines[i].strip() or _BREAK.match(lines[i]):
+        if states[i] or i in found or not lines[i].strip():
             return False
     return False
 
