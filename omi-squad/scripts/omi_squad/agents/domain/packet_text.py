@@ -41,17 +41,16 @@ _NOT_SETEXT = re.compile(r"^(?:\s*$|\t|^\s{4,}|\s{0,3}(?:[-*+]|\d+[.)])\s|\s{0,3
 _PARA_START = re.compile(r"^(?:\s{0,3}(?:[-*+]|\d+[.)])\s|\s{0,3}>)")
 
 
-def _paragraph_start(lines: list[str], states: list[bool], found: dict, end: int) -> int | None:
-    """Index of the first line of the paragraph ending at `end` (exclusive), or None when it starts at a
-    blank line, a heading or a fence: a wrapped list item or quote starts such a paragraph, so an
-    underline after it is not a heading."""
-    start = end
-    while start > 0:
-        prev = start - 1
-        if states[prev] or prev in found or not lines[prev].strip():
-            break
-        start = prev
-    return start if start < end else None
+def _in_list_or_quote(lines: list[str], states: list[bool], found: dict, end: int) -> bool:
+    """Whether the paragraph ending at `end` (exclusive) sits in a list item or a quote: walk back from
+    the line above, one line at a time — a list item or quote line decides True at once, a blank, fenced,
+    heading or break-only line decides False, anything else keeps walking to the start of the file."""
+    for i in range(end - 1, -1, -1):
+        if _PARA_START.match(lines[i]):
+            return True
+        if states[i] or i in found or not lines[i].strip() or _NOT_SETEXT.match(lines[i]):
+            return False
+    return False
 
 
 def _headings(lines: list[str], states: list[bool]) -> dict[int, tuple[int, int, str] | None]:
@@ -66,8 +65,7 @@ def _headings(lines: list[str], states: list[bool]) -> dict[int, tuple[int, int,
             found[i] = (len(indent), len(marks), rest)
         elif (i > 0 and (i - 1) not in found and not states[i - 1]
               and not _NOT_SETEXT.match(lines[i - 1])
-              and not (start := _paragraph_start(lines, states, found, i)) is None
-              and not _PARA_START.match(lines[start])):
+              and not _in_list_or_quote(lines, states, found, i)):
             u = _UNDERLINE.match(line)
             if u:
                 found[i - 1] = (len(u.group(1)), 1 if u.group(2)[0] == "=" else 2,

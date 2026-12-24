@@ -83,6 +83,17 @@ class PacketText(unittest.TestCase):
         self.assertEqual(packet_text.project_constraints("> q\nlazy\n---\n"), "> q\nlazy\n---\n")
         self.assertEqual(packet_text.project_constraints("Part\n---\n"), "### Part\n")
 
+    def test_project_constraints_list_after_plain_lines_underline_stays(self):
+        # Catches: a list item after plain paragraph lines stopping the check at the paragraph start.
+        text = "Rules:\n- a long rule that\n  wraps here\n---\n"
+        self.assertEqual(packet_text.project_constraints(text), text)
+
+    def test_project_constraints_heading_after_list_break_stays_heading(self):
+        # Catches: the walk-back carrying a list item past the `---` that follows it into the next paragraph.
+        self.assertEqual(packet_text.project_constraints("- a\n---\nPart\n---\n"), "- a\n---\n### Part\n")
+        self.assertEqual(packet_text.project_constraints("- a\n***\nPart\n---\n"), "- a\n***\n### Part\n")
+        self.assertEqual(packet_text.project_constraints("- a\n\nPart\n---\n"), "- a\n\n### Part\n")
+
     def test_project_constraints_underline_after_fence_close_stays(self):
         # Catches: a `---` after a fence close eating the fence's closing line as heading text.
         text = "```\ncode\n```\n---\n"
