@@ -199,7 +199,7 @@ class AgentRunFakes(unittest.TestCase):
         return board, ports
 
     def _locked_failure(self):
-        return {**_parsed(ok=False, session=None), "error": "opencode run did not finish: opencode run did not finish: "}
+        return {**_parsed(ok=False, session=None), "error": "opencode run did not finish: "}
 
     def test_start_locked_retries_the_same_pick(self):
         # Catches: a locked-database start failing the run as infra instead of retrying the same pick
