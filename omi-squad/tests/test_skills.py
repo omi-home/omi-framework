@@ -34,6 +34,15 @@ class Skill(unittest.TestCase):
         for used in re.findall(r"<omi-squad> ([a-z-]+)", body):
             self.assertIn(used, known)
 
+    def test_skill_documents_project_constraint_decision(self):
+        # Catches: main sending an engineer to settle a contradiction instead of correcting the plan or project file.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "needs_decision" in line)
+        self.assertIn("project constraints", row)
+        self.assertIn("doc approve", row)
+        self.assertIn("import-plan", row)
+        self.assertIn("fix OMI-n <file>", row)
+
     def test_skill_documents_retry(self):
         # Catches: main not told a task stopped at max_attempts can be retried when the cause was outside it.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
@@ -223,7 +232,7 @@ class Skill(unittest.TestCase):
         bullet = next(line for line in reviewer.splitlines()
                       if "Project Constraints" in line and "Global Constraints" in line)
         self.assertIn("risk", bullet)
-        self.assertIn("q", bullet)
+        self.assertIn("`q`", bullet)
 
     def test_engineer_template_project_constraints(self):
         # Catches: an engineer settling a contradiction with the project constraints on its own.
