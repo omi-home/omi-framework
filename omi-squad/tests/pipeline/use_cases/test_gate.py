@@ -37,11 +37,11 @@ class GateSelectsByFiles(PipelineBase):
 
 
 class GateRefusesDroppedTests(unittest.TestCase):
-    def _gate(self, body, counts=None):
+    def _gate(self, body, counts=None, findings=()):
         # Catches: a branch deleting tests passing the gate because the remaining suite is green (OMI-330).
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": body,
-                                "files": [{"path": "a.go"}]})
+                                "files": [{"path": "a.go"}]}, findings=list(findings))
         if counts is None:
             counts = {"ok": True, "removed": 5, "added": 0,
                       "files": [{"path": "a_test.go", "removed": 5, "added": 0}]}
@@ -163,6 +163,41 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertTrue(text.startswith("The gate refused the change:\n"), text)
         self.assertIn("It removes 3 assertion lines and adds 1.", text)
         self.assertIn("tests: FAIL -1 +1, asserts -3 +1, duplicates 0", runs.read("OMI-2", "summary.md"))
+
+    def _assert_counts(self, path):
+        return {"ok": True, "removed": 1, "added": 1, "asserts_removed": 3, "asserts_added": 1,
+                "duplicates": [],
+                "files": [{"path": path, "removed": 1, "added": 1,
+                           "asserts_removed": 3, "asserts_added": 1}]}
+
+    def test_planned_finding_excuses_comment_loss(self):
+        # Catches: a task told to fix a finding by deleting a comment refused at the gate (OMI-532).
+        planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
+        counts = {"ok": True, "removed": 0, "added": 0, "comments_removed": 3, "comments_added": 1,
+                  "shortcuts_removed": 0, "shortcuts_added": 0,
+                  "comment_files": {"a.go": {"comments_removed": 3, "comments_added": 1}}, "files": []}
+        ok, _, _, jobs, runs = self._gate("build it", counts, planned)
+        self.assertTrue(ok)
+        self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("comments: ok -3 +1, shortcuts -0 +0, excused by findings: a.go",
+                      runs.read("OMI-2", "summary.md"))
+
+    def test_finding_for_another_item_does_not_excuse(self):
+        # Catches: any planned finding's file excusing a loss, without fixed_by this task.
+        planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-9", "file": "a.go"}]
+        ok, text, _, jobs, runs = self._gate("build it", self._comment_counts(), planned)
+        self.assertFalse(ok)
+        self.assertTrue(text.startswith("The gate refused the change: it removes 3 comment or docstring lines"))
+        self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("comments: FAIL -3 +1, shortcuts -1 +0", runs.read("OMI-2", "summary.md"))
+
+    def test_planned_finding_excuses_assertion_loss(self):
+        planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "tests/test_a.py"}]
+        ok, _, _, jobs, runs = self._gate("build it", self._assert_counts("tests/test_a.py"), planned)
+        self.assertTrue(ok)
+        self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("tests: ok -1 +1, asserts -3 +1, duplicates 0, excused by findings: tests/test_a.py",
+                      runs.read("OMI-2", "summary.md"))
 
 
 class GateIgnoresReviewedSha(unittest.TestCase):

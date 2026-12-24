@@ -55,19 +55,22 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         results.append("scope: ok")
         counts = p.jobs.job(name, "gate_job", "tests", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                             "--base", sq.base_branch)
+        excused = tuple(f["file"] for f in p.board.finding("list", "--item", key, "--status", "planned")
+                        if f.get("fixed_by") == key)
+        suffix = f", excused by findings: {', '.join(excused)}" if excused else ""
         removed, added = counts["removed"], counts["added"]
         asserts_removed, asserts_added = counts.get("asserts_removed", 0), counts.get("asserts_added", 0)
         duplicates = len(counts.get("duplicates") or [])
-        detail = f"-{removed} +{added}, asserts -{asserts_removed} +{asserts_added}, duplicates {duplicates}"
-        text = refusal(counts)
+        detail = f"-{removed} +{added}, asserts -{asserts_removed} +{asserts_added}, duplicates {duplicates}{suffix}"
+        text = refusal(counts, frozenset(excused))
         if text is not None and not allows_drop(item.get("body")):
             results.append(f"tests: FAIL {detail}")
             return False, text, [], None
         results.append(f"tests: ok {detail}")
         c_removed, c_added = counts.get("comments_removed", 0), counts.get("comments_added", 0)
         detail = (f"-{c_removed} +{c_added}, shortcuts -{counts.get('shortcuts_removed', 0)} "
-                  f"+{counts.get('shortcuts_added', 0)}")
-        text = dropped_comments.refusal(counts)
+                  f"+{counts.get('shortcuts_added', 0)}{suffix}")
+        text = dropped_comments.refusal(counts, frozenset(excused))
         if text is not None and not dropped_comments.allows_drop(item.get("body")):
             results.append(f"comments: FAIL {detail}")
             return False, text, [], None

@@ -101,6 +101,56 @@ class Refusal(unittest.TestCase):
                                        {"path": "tests/test_b.py", "removed": 0, "added": 2,
                                         "asserts_removed": 0, "asserts_added": 3}]}))
 
+    def test_assert_loss_only_in_excused_file_is_none(self):
+        # Catches: a task told to fix a finding by deleting an assertion refused by the gate (OMI-532).
+        self.assertIsNone(refusal({"removed": 1, "added": 1, "asserts_removed": 3, "asserts_added": 1,
+                                   "files": [{"path": "tests/test_a.py", "removed": 1, "added": 1,
+                                              "asserts_removed": 3, "asserts_added": 1}]},
+                                  frozenset({"tests/test_a.py"})))
+
+    def test_assert_loss_in_other_file_still_refuses_with_less_removed(self):
+        # Catches: the excused file's loss excusing an assertion loss elsewhere, or the file still listed.
+        text = refusal({"removed": 2, "added": 2, "asserts_removed": 5, "asserts_added": 1,
+                        "files": [{"path": "tests/test_a.py", "removed": 1, "added": 1,
+                                   "asserts_removed": 3, "asserts_added": 1},
+                                  {"path": "tests/test_b.py", "removed": 1, "added": 1,
+                                   "asserts_removed": 2, "asserts_added": 0}]},
+                       frozenset({"tests/test_a.py"}))
+        self.assertTrue(text.startswith(
+            "The gate refused the change:\nIt removes 3 assertion lines and adds 1."), text)
+        self.assertIn("- tests/test_b.py: -2 +0", text)
+        self.assertNotIn("tests/test_a.py", text)
+
+    def test_assert_moved_into_excused_file_is_none(self):
+        # Catches: an assertion moved from a file without a finding into one with a finding counted as lost.
+        self.assertIsNone(refusal({"removed": 2, "added": 2, "asserts_removed": 2, "asserts_added": 2,
+                                   "files": [
+                                       {"path": "tests/test_a.py", "removed": 1, "added": 0,
+                                        "asserts_removed": 2, "asserts_added": 0},
+                                       {"path": "tests/test_b.py", "removed": 1, "added": 2,
+                                        "asserts_removed": 0, "asserts_added": 2}]},
+                                  frozenset({"tests/test_b.py"})))
+
+    def test_test_def_loss_in_excused_file_still_refuses(self):
+        # Catches: a finding excusing the deletion of a test definition.
+        text = refusal({"removed": 2, "added": 1, "asserts_removed": 0, "asserts_added": 0,
+                        "files": [{"path": "tests/test_a.py", "removed": 2, "added": 1,
+                                   "asserts_removed": 0, "asserts_added": 0}]},
+                       frozenset({"tests/test_a.py"}))
+        self.assertTrue(text.startswith("The gate refused the change: it removes 2 test definitions and adds 1."),
+                        text)
+        self.assertIn("- tests/test_a.py: -2 +1", text)
+
+    def test_assert_net_gain_in_excused_does_not_offset(self):
+        # Catches: a net gain in an excused file hiding an assertion loss in another file: the gain counts in
+        # the added total and the excused loss floors at added, so a net-gain total refuses nothing.
+        self.assertIsNone(refusal({"removed": 2, "added": 2, "asserts_removed": 4, "asserts_added": 5,
+                                   "files": [{"path": "tests/test_a.py", "removed": 1, "added": 1,
+                                              "asserts_removed": 2, "asserts_added": 5},
+                                             {"path": "tests/test_b.py", "removed": 1, "added": 1,
+                                              "asserts_removed": 2, "asserts_added": 0}]},
+                                  frozenset({"tests/test_a.py"})))
+
     def test_old_shape_counts_still_work(self):
         # Catches: a counts dict without the new keys (older gate_job) crashing or falsely refusing.
         self.assertIsNone(refusal({"removed": 1, "added": 1, "files": []}))
