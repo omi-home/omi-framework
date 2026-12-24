@@ -92,10 +92,36 @@ class Problem(unittest.TestCase):
     def test_non_pure_layer_io_allowed(self):
         self.assertIsNone(problem(TABLE, "internal/store", "os", None))
 
-    def test_folder_in_no_layer_is_no_finding(self):
-        # flat reports the files there; the import rule stays out of it.
-        self.assertIsNone(problem(TABLE, "internal/domain", "example.com/x/internal/helpers", "internal/helpers"))
+    def test_unlisted_internal_import_is_refused(self):
+        # Catches: flat never sees an imported generated file, so an unlisted internal/ import slipped past.
+        found = problem(TABLE, "internal/domain", "example.com/x/internal/db", "internal/db")
+        self.assertIsNotNone(found)
+        text, fix = found
+        self.assertEqual(text, "internal/domain imports example.com/x/internal/db, which is in no declared layer")
+        self.assertIn("no other layer", fix)
+        self.assertIn("layers", fix)
+        found = problem(TABLE, "internal/store", "example.com/x/internal/db", "internal/db")
+        self.assertIsNotNone(found)
+        text, fix = found
+        self.assertEqual(text, "internal/store imports example.com/x/internal/db, which is in no declared layer")
+        self.assertIn("internal/app", fix)
+        self.assertIn("internal/domain", fix)
+        self.assertIn("layers", fix)
+
+    def test_unlisted_cmd_is_refused(self):
+        # Catches: cmd/ imports from a layer other than the move-out hint naming the allowed layers.
+        found = problem(TABLE, "internal/domain", "example.com/x/cmd/api", "cmd/api")
+        self.assertIsNotNone(found)
+        self.assertEqual(found[1], "move the shared code out of cmd/: internal/domain may import no other layer")
+
+    def test_pkg_import_is_no_finding(self):
+        # Catches: a folder outside internal/ and cmd/ (pkg/) refused as if it were an unlisted layer.
+        self.assertIsNone(problem(TABLE, "internal/domain", "example.com/x/pkg/db", "pkg/db"))
+        self.assertIsNone(problem(TABLE, "internal/domain", "example.com/x/pkg", "pkg"))
+
+    def test_source_in_no_layer_is_no_finding(self):
         self.assertIsNone(problem(TABLE, "internal/helpers", "example.com/x/internal/domain", "internal/domain"))
+        self.assertIsNone(problem(TABLE, "internal/helpers", "example.com/x/internal/db", "internal/db"))
 
 
 if __name__ == "__main__":

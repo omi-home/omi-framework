@@ -46,9 +46,15 @@ def main() -> None:
         core = core.replace("`{verify}` and ", "")
     layer_lines = [line for app in cfg.apps if app.layers for line in describe_layers(app.path, app.layers)]
     if layer_lines:
-        core = core.replace("{layers}", "\n".join(layer_lines))
-    else:
-        core = core.replace("{layers}\n", "")
+        lines = core.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if line.startswith("- **Feature-based layout.**"):
+                block = [text + "\n" for text in layer_lines]
+                if not block[-1].endswith("\n"):
+                    block[-1] += "\n"
+                lines[i + 1:i + 1] = block
+                break
+        core = "".join(lines)
     print(core.replace("{stack}", describe(cfg))
               .replace("{verify}", "; ".join(verify))
               .replace("{check}", check), end="")

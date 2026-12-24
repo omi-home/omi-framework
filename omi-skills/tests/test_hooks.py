@@ -89,6 +89,11 @@ class Hooks(unittest.TestCase):
         self.assertIn(feature_tail + expected, out)
         self.assertNotIn("{layers}", out)
 
+    def test_core_file_has_no_layers_placeholder(self):
+        # Catches: the opencode harness reading core.md as it is, with a literal {layers} line.
+        core = (PLUGIN / "core" / "core.md").read_text(encoding="utf-8")
+        self.assertNotIn("{layers}", core)
+
     def test_session_start_without_layers_leaves_no_empty_line(self):
         # Catches: a blank placeholder line after the feature-layout bullet when no app declares layers.
         root = make_project(self.tmp, CFG, FILES)

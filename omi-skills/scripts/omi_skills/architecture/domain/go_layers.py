@@ -36,26 +36,27 @@ def problem(table: LayerTable, src: str, package: str, folder: str | None) -> tu
     """(problem, fix) of one import, or None when the table allows it.
 
     `src` and `folder` are app-relative folders; `folder` None means another module.
-    A folder in no listed layer is no finding here: `flat` reports its files."""
+    An import of a folder under `internal/` in no listed layer is refused: `flat` never
+    sees a generated file, so nothing else would report it."""
     if src not in table.imports:
         return None
-    allowed = table.imports[src]
+    allowed = tuple(dict.fromkeys(a for a in table.imports[src] if a != src))
+    may = ", ".join(allowed) if allowed else "no other layer"
     if folder is not None:
         parts = _parts(folder)
         if parts[:1] == ["cmd"]:
-            names = ", ".join(allowed + (src,)) if allowed else src
             return (f"{src} imports {package} (cmd/)",
-                    f"move the shared code out of cmd/: {src} may import {names}")
-        dst = layer_of(table, folder)
-        if dst is None:
-            return None
-        if dst == src:
-            return None
-        if dst in allowed:
-            return None
-        may = ", ".join(allowed) if allowed else "no other layer"
-        return (f"{src} imports {dst} ({package})",
-                f"{src} may import {may}")
+                    f"move the shared code out of cmd/: {src} may import {may}")
+        if parts[:1] == ["internal"]:
+            dst = layer_of(table, folder)
+            if dst is None:
+                return (f"{src} imports {package}, which is in no declared layer",
+                        f"{src} may import {may}; add the folder to layers to import it")
+            if dst == src or dst in table.imports[src]:
+                return None
+            return (f"{src} imports {dst} ({package})",
+                    f"{src} may import {may}")
+        return None
     if src in table.pure and is_go_io(package):
         return (f"{src} imports {package} (I/O)",
                 "move the I/O behind a port in a non-pure layer")

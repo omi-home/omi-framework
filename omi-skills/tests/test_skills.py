@@ -315,6 +315,7 @@ class SkillLint(unittest.TestCase):
         self.assertIn("`layers`", review)
         self.assertIn("in place of rules 2 and 3", review)
         self.assertIn("rules 1, 4, 5 and 6", review)
+        self.assertIn("An app with `layers` in `.omi/omi-setting.json` (`skills.apps[]`)", review)
         setup = (SKILLS / "setup/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("`layers`", setup)
         self.assertIn("offer to write its `layers` table", setup)

@@ -227,6 +227,30 @@ class PacketText(unittest.TestCase):
         self.assertIn("minibox/api", str(ctx.exception))
         self.assertIn("internal/store", str(ctx.exception))
 
+    def test_layout_non_go_stack_with_layers_raises_naming_the_app(self):
+        # Catches: a react app's "layers" printed as a declared table instead of refused like parse refuses it.
+        app = {"path": "minibox/api", "stack": "react", "layers": {"internal/domain": []}}
+        with self.assertRaises(SquadError) as ctx:
+            packet_text.layout([app], "minibox")
+        self.assertIn("minibox/api", str(ctx.exception))
+        self.assertIn("'layers' needs stack 'go'", str(ctx.exception))
+
+    def test_layout_key_outside_internal_raises_naming_the_app(self):
+        # Catches: a key outside internal/ (or with a .. part) described as a layer instead of refused.
+        for key in ("cmd/api", "domain", "internal/../domain"):
+            with self.subTest(key=key):
+                app = {"path": "minibox/api", "stack": "go", "layers": {key: []}}
+                with self.assertRaises(SquadError) as ctx:
+                    packet_text.layout([app], "minibox")
+                self.assertIn("minibox/api", str(ctx.exception))
+
+    def test_layout_pure_layers_without_layers_raises_naming_the_app(self):
+        # Catches: pure_layers alone silently dropped, leaving the packet without the layout it was promised.
+        app = {"path": "minibox/api", "stack": "go", "pure_layers": ["internal/domain"]}
+        with self.assertRaises(SquadError) as ctx:
+            packet_text.layout([app], "minibox")
+        self.assertIn("minibox/api", str(ctx.exception))
+
     def test_layout_broken_layers_raises_naming_the_app(self):
         # Catches: a table that cannot be used silently skipped, leaving the packet without the layout.
         for layers in (None, {}, [], "internal/domain", {"internal/domain": "internal/app"},

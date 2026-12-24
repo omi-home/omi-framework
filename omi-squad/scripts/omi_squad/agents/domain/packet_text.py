@@ -127,26 +127,39 @@ def _in_repo(path: str, repo: str) -> bool:
 
 def layout(apps: list[dict], repo: str | None) -> str:
     """The `## Layout` text of one repo's apps with declared layers, in the wording of the session start
-    conventions; `""` when none declares any. A `layers`/`pure_layers` that is no non-empty object of
-    string lists raises `SquadError` naming the app — a table that cannot be used is never a silent skip."""
+    conventions; `""` when none declares any. Refuses every table `layer_table.parse` refuses, with
+    `SquadError` naming the app — a table that cannot be used is never a silent skip."""
     lines: list[str] = []
     for app in apps:
         if "layers" not in app:
+            if "pure_layers" in app:
+                path = _folder(app.get("path", ""))
+                if repo and not _in_repo(path, repo):
+                    continue
+                where = path or "."
+                raise SquadError(f"{where}: 'pure_layers' without 'layers'")
             continue
         path = _folder(app.get("path", ""))
         if repo and not _in_repo(path, repo):
             continue
         where = path or "."
+        stack = app.get("stack")
+        if stack != "go":
+            raise SquadError(f"{where}: 'layers' needs stack 'go', got '{stack}'")
         layers = app["layers"]
         if not isinstance(layers, dict) or not layers:
             raise SquadError(f"{where}: 'layers' must be a non-empty object")
         table: dict[str, tuple[str, ...]] = {}
         for key, value in layers.items():
-            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-                raise SquadError(f"{where}: imports of '{key}' must be a list of strings")
             folder = _folder(key)
+            if not folder.startswith("internal/"):
+                raise SquadError(f"{where}: layer '{folder}' is not below 'internal/'")
+            if ".." in folder.split("/"):
+                raise SquadError(f"{where}: layer '{folder}' must not contain '..'")
             if folder in table:
                 raise SquadError(f"{where}: layer '{key}' duplicates '{folder}'")
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise SquadError(f"{where}: imports of '{folder}' must be a list of strings")
             table[folder] = tuple(_folder(v) for v in value)
         for folder, allowed in table.items():
             for target in allowed:
