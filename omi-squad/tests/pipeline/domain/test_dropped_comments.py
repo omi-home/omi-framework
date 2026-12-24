@@ -70,10 +70,9 @@ class DroppedComments(unittest.TestCase):
         self.assertIn("It removes 1 shortcut: marker and adds 0.", text)
         self.assertNotIn("comment or docstring lines", text)
 
-    def test_net_gain_in_excused_file_does_not_offset(self):
-        # Catches: a net gain in an excused file hiding a real loss in another file: the gain still counts in
-        # the added total, but the excused loss is floored at added, so the other file's loss is named only
-        # when the total still exceeds -- here the total is a net gain, so nothing refuses (spec: gain counts).
+    def test_net_gain_in_excused_file_still_counts_for_others(self):
+        # Catches: a net gain in an excused file excusing a loss in another file: its added lines still count
+        # in the total (here the total is a net gain, so nothing refuses), and its own net contribution is 0.
         counts = {"comments_removed": 4, "comments_added": 5, "shortcuts_removed": 0, "shortcuts_added": 0,
                   "comment_files": {"a.py": {"comments_removed": 2, "comments_added": 5},
                                     "b.py": {"comments_removed": 2, "comments_added": 0}}}
