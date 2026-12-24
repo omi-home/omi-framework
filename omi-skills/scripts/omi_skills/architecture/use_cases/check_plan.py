@@ -250,7 +250,7 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             if found is not None:
                 out.append((task, path, *found))
             continue
-        if app is None:
+        if app is None or declared_only:
             continue
         rel = _app_rel(app, proj)
         known: set[str] = set()

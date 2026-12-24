@@ -22,6 +22,7 @@ MIX_APPS = [
     {"path": "declared", "stack": "go", "layers": LAYERS, "pure_layers": ["internal/domain"]},
     {"path": "plain", "stack": "go"},
     {"path": "web", "stack": "react"},
+    {"path": "declared/plugin", "stack": "plugin"},
 ]
 
 
@@ -33,6 +34,8 @@ def mix_files():
         "plain/go.mod": f"module {MOD}\n",
         "plain/internal/orders/domain/order.go": 'package domain\nimport "net/http"\n',
         "web/src/features/orders/OrderList.tsx": "export const x = 1\n",
+        "declared/plugin/scripts/pkg/__init__.py": "",
+        "declared/plugin/scripts/pkg/helpers.py": "",
     }
 
 
@@ -51,9 +54,12 @@ class DeclaredLayers(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("declared/internal/domain/order.go:2: [layers]", out)
         self.assertNotIn("plain/internal/orders/domain/order.go", out)
+        self.assertNotIn("declared/plugin/scripts/pkg/helpers.py", out)
         self.assertNotIn("[flat]", out)
 
     def test_plan_with_architecture_off_checks_only_the_declared_app(self):
+        # Catches: with architecture off, a .py of a plugin inside the declared Go app
+        # reaching the plugin rules (fix-1 F1/F3).
         root = make_project(self.tmp, {"apps": MIX_APPS, "architecture": False}, mix_files())
         plan_file = Path(self.tmp) / "plan.md"
         plan_file.write_text(
@@ -61,12 +67,14 @@ class DeclaredLayers(unittest.TestCase):
             "- Create: `declared/internal/helpers/x.go`\n"
             "- Create: `plain/internal/orders/service.go`\n"
             "- Create: `web/src/features/orders/OrderList.tsx`\n"
-            "- Create: `declared/internal/domain/a.go`\n", encoding="utf-8")
+            "- Create: `declared/internal/domain/a.go`\n"
+            "- Create: `declared/plugin/scripts/pkg/helpers.py`\n", encoding="utf-8")
         code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
         self.assertEqual(code, 1, out)
         self.assertIn("declared/internal/helpers/x.go", out)
         self.assertIn("declared/internal/domain/a.go", out)
         self.assertNotIn("plain/internal/orders/service.go", out)
+        self.assertNotIn("declared/plugin/scripts/pkg/helpers.py", out)
         self.assertNotIn("architecture rules off", out)
 
     def test_plan_prints_architecture_rules_off_when_nothing_is_on(self):
