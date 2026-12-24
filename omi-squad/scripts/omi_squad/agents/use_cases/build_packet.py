@@ -63,10 +63,7 @@ def _project_constraints(p: Ports, sq: Squad) -> str:
     """The `## Project Constraints` section, read from the workspace at each build; a file gone or blank since
     the settings were loaded stops the build instead of a packet without the rules."""
     rel = sq.constraints or ""
-    text = p.files.read_workspace(rel)
-    if text is None:
-        raise SquadError(f"{rel}: project constraints file missing or blank at packet build")
-    text = project_constraints(text)
+    text = project_constraints(p.files.read_workspace(rel) or "")
     if not text.strip():
         raise SquadError(f"{rel}: project constraints file missing or blank at packet build")
     return text.strip("\n")
