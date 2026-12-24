@@ -41,7 +41,7 @@ def _glob_re(glob: str) -> re.Pattern:
 
 class LintTemplates(unittest.TestCase):
     def test_go_depguard_denies_io_packages_and_allows_pure_ones(self):
-        # Catches: GO_IO_PACKAGES growing without .golangci.yml following.
+        # Catches: GO_IO_PACKAGES or GO_PURE_PACKAGES growing without .golangci.yml following.
         text = (LINT / "go/.golangci.yml").read_text(encoding="utf-8")
         self.assertIn('version: "2"', text)
         self.assertIn("- depguard", text)
@@ -56,6 +56,9 @@ class LintTemplates(unittest.TestCase):
             # depguard matches by string prefix: only "x$" (exact) and "x/" (path) forms, never a bare "x".
             for entry in (*allowed, *denied):
                 self.assertRegex(entry, r"(\$|/)$", f"{name}: {entry} is a bare prefix")
+            for pure in (*GO_PURE_PACKAGES, "net/mail"):
+                for form in (f"{pure}$", f"{pure}/"):
+                    self.assertIn(f'- "{form}"', allow, f"{name}: {form} must be allowed")
             for names, entries in ((set(GO_PURE_PACKAGES), allowed), (set(GO_IO_PACKAGES), denied)):
                 self.assertEqual(set(entries), {f"{n}$" for n in names} | {f"{n}/" for n in names}, name)
 

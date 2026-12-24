@@ -7,18 +7,38 @@ from ..domain.go_layout import go_flat_fix, go_place, go_test_source
 from ..ports import GoReader
 
 
+def _folders(app_path: str):
+    """The app's folder and its ancestors up to the project root, nearest first."""
+    folder = app_path
+    while True:
+        yield folder
+        if folder == ".":
+            return
+        folder = folder.rsplit("/", 1)[0] if "/" in folder else "."
+
+
 def _module(cfg, app, files: FileSource, reader: GoReader) -> str | None:
-    try:
-        return reader.module(files.read(cfg.root / app.project_path("go.mod")))
-    except OSError:
-        return None
+    """Import path of the app's folder: the module of the nearest go.mod up to the project root,
+    plus the app's path below that go.mod's folder. The nearest file decides: no module there,
+    no import is resolved. None when there is no go.mod in that range."""
+    for folder in _folders(app.path):
+        rel = "go.mod" if folder == "." else f"{folder}/go.mod"
+        try:
+            module = reader.module(files.read(cfg.root / rel))
+        except OSError:
+            continue
+        below = app.path if folder == "." else app.path[len(folder) + 1:]
+        if module is None:
+            return None
+        return module if below in ("", ".") else f"{module}/{below}"
+    return None
 
 
-def _app_path(module: str, package: str) -> str | None:
-    """App-relative folder of a package of this module, None for any other package."""
-    if package == module:
+def _app_path(base: str, package: str) -> str | None:
+    """App-relative folder of a package under the app's import path, None for any other package."""
+    if package == base:
         return ""
-    return package[len(module) + 1:] if package.startswith(module + "/") else None
+    return package[len(base) + 1:] if package.startswith(base + "/") else None
 
 
 def check_go(cfg, files: FileSource, reader: GoReader) -> list[Violation]:
