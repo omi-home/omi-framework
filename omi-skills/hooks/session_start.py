@@ -50,8 +50,6 @@ def main() -> None:
         for i, line in enumerate(lines):
             if line.startswith("- **Feature-based layout.**"):
                 block = [text + "\n" for text in layer_lines]
-                if not block[-1].endswith("\n"):
-                    block[-1] += "\n"
                 lines[i + 1:i + 1] = block
                 break
         core = "".join(lines)

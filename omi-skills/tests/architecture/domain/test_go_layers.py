@@ -75,6 +75,17 @@ class Problem(unittest.TestCase):
     def test_layer_importing_itself_is_allowed(self):
         self.assertIsNone(problem(TABLE, "internal/domain", "example.com/x/internal/domain/sub", "internal/domain/sub"))
 
+    def test_self_import_never_listed_in_the_may_wording(self):
+        # Catches: a table listing the source itself making the refusal fix name the source as importable.
+        table = LayerTable({
+            "internal/domain": (),
+            "internal/app": ("internal/app", "internal/domain"),
+            "internal/store": (),
+        }, ())
+        found = problem(table, "internal/app", "example.com/x/internal/store", "internal/store")
+        self.assertIsNotNone(found)
+        self.assertEqual(found[1], "internal/app may import internal/domain")
+
     def test_cmd_import_refused_for_a_layer(self):
         found = problem(TABLE, "internal/app", "example.com/x/cmd/api", "cmd/api")
         self.assertIsNotNone(found)

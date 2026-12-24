@@ -131,18 +131,14 @@ def layout(apps: list[dict], repo: str | None) -> str:
     `SquadError` naming the app — a table that cannot be used is never a silent skip."""
     lines: list[str] = []
     for app in apps:
-        if "layers" not in app:
-            if "pure_layers" in app:
-                path = _folder(app.get("path", ""))
-                if repo and not _in_repo(path, repo):
-                    continue
-                where = path or "."
-                raise SquadError(f"{where}: 'pure_layers' without 'layers'")
+        if "layers" not in app and "pure_layers" not in app:
             continue
         path = _folder(app.get("path", ""))
         if repo and not _in_repo(path, repo):
             continue
         where = path or "."
+        if "layers" not in app:
+            raise SquadError(f"{where}: 'pure_layers' without 'layers'")
         stack = app.get("stack")
         if stack != "go":
             raise SquadError(f"{where}: 'layers' needs stack 'go', got '{stack}'")

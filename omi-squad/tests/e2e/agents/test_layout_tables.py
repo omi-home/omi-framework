@@ -26,10 +26,9 @@ GOOD_APPS = [
         "layers": {"./internal/domain/": ["internal/domain"], "internal/store": []},
     },
     {
-        "path": "minibox/a",
+        "path": "./minibox/a",
         "stack": "go",
         "layers": {"internal/domain": [], "internal/app": ["internal/domain"]},
-        "normalize_path": "./minibox/a",
     },
     {
         "path": ".",
@@ -68,13 +67,9 @@ class LayoutTables(unittest.TestCase):
 
         from omi_squad.agents.domain.packet_text import layout
 
-        for good in GOOD_APPS:
-            app = {k: v for k, v in good.items() if k != "normalize_path"}
-            path_arg = good.get("normalize_path", good["path"])
-            app = {**app, "path": path_arg}
-            with self.subTest(path=good["path"]):
-                shown = path_arg.replace("\\", "/").removeprefix("./")
-                shown = "/".join(p for p in shown.split("/") if p and p != ".") or "."
+        for app in GOOD_APPS:
+            with self.subTest(path=app["path"]):
+                shown = "/".join(p for p in app["path"].replace("\\", "/").split("/") if p and p != ".") or "."
                 expected = "\n".join(describe(shown, parse(app, "apps[0]")))
                 self.assertEqual(layout([app], None), expected)
 

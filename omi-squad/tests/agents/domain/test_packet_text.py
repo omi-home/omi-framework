@@ -250,6 +250,9 @@ class PacketText(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             packet_text.layout([app], "minibox")
         self.assertIn("minibox/api", str(ctx.exception))
+        # Matches parse: pure_layers without layers is refused here but not in another repo.
+        elsewhere = {"path": "elsewhere/api", "stack": "go", "pure_layers": ["internal/domain"]}
+        self.assertEqual(packet_text.layout([elsewhere], "minibox"), "")
 
     def test_layout_broken_layers_raises_naming_the_app(self):
         # Catches: a table that cannot be used silently skipped, leaving the packet without the layout.
