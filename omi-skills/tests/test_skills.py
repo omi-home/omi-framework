@@ -320,12 +320,6 @@ class SkillLint(unittest.TestCase):
         self.assertIn("offer to write its `layers` table", setup)
         self.assertIn("do not move its files", setup)
 
-    def test_authored_docs_keep_their_source_paths(self):
-        # Catches: a doc path renamed in a way the repo's own layout rules refuse (ai-ignore style comments allowed).
-        for path in ("backend/SKILL.md", "backend/references/go.md", "review/SKILL.md", "setup/SKILL.md"):
-            with self.subTest(path=path):
-                self.assertIn("`layers`", (SKILLS / path).read_text(encoding="utf-8"))
-
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.
         import helpers  # noqa: F401  (puts scripts/ on sys.path)

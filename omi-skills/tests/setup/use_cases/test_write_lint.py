@@ -138,13 +138,15 @@ class WriteLint(unittest.TestCase):
         self.assertEqual((disk, settings.saves), ({}, 0))
 
     def test_app_with_layers_is_refused_before_any_write(self):
-        # Catches: the feature-layout linter template written into an app that declares its own layers.
-        disk, settings = {}, FakeSettings([{"path": "api", "stack": "go",
-                                             "layers": {"internal/domain": []}}])
-        with self.assertRaisesRegex(
-                ValueError, r"^app 'api' declares its own layers; the template is for the feature layout$"):
-            write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
-        self.assertEqual((disk, settings.saves), ({}, 0))
+        # Catches: the feature-layout linter template written into an app that declares its own layers,
+        # including a broken empty/null table that only a presence check refuses.
+        for layers in ({"internal/domain": []}, {}, None):
+            with self.subTest(layers=layers):
+                disk, settings = {}, FakeSettings([{"path": "api", "stack": "go", "layers": layers}])
+                with self.assertRaisesRegex(
+                        ValueError, r"^app 'api' declares its own layers; the template is for the feature layout$"):
+                    write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
+                self.assertEqual((disk, settings.saves), ({}, 0))
 
     def test_stack_without_linter_and_unknown_app_are_errors(self):
         settings = FakeSettings([{"path": "api", "stack": "python"}])

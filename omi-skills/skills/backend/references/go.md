@@ -24,7 +24,7 @@ api/
   internal/platform/domain/rules.go    pure rules shared by features
 ```
 
-An app with `layers` follows its table, not the feature folders below; ports stay beside the layer that uses them. Files snake_case, package folders lowercase without `_`. A feature folder holds only
+An app with `layers` follows its table, not the feature layout in this file; ports stay beside the layer that uses them. Files snake_case, package folders lowercase without `_`. A feature folder holds only
 `domain/`, `usecase/` and `adapter/`: a file directly in `internal/<feature>/` or in
 `adapter/` is flat and refused. A Go adapter folder is named by its technology
 (`httpapi`, `postgres`, `redis`), and a handler cannot reach the database: one

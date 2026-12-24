@@ -74,13 +74,15 @@ class Scaffold(unittest.TestCase):
         self.assertFalse((root / "app/src/cmd").exists())
 
     def test_scaffold_refuses_an_app_with_layers_before_writing(self):
-        # Catches: the feature-layout skeleton copied into an app that declares its own layers.
-        settings = {"skills": {"apps": [{"path": "app", "stack": "go",
-                                          "layers": {"internal/domain": []}}]}}
-        with self.assertRaisesRegex(
-                ValueError, r"^app 'app' declares its own layers; the template is for the feature layout$"):
-            scaffold(self.tmp / "app", "app", "go", self.templates, settings=settings)
-        self.assertFalse((self.tmp / "app/app").exists())
+        # Catches: the feature-layout skeleton copied into an app that declares its own layers,
+        # including a broken empty/null table that only a presence check refuses.
+        for layers in ({"internal/domain": []}, {}, None):
+            with self.subTest(layers=layers):
+                settings = {"skills": {"apps": [{"path": "app", "stack": "go", "layers": layers}]}}
+                with self.assertRaisesRegex(
+                        ValueError, r"^app 'app' declares its own layers; the template is for the feature layout$"):
+                    scaffold(self.tmp / "app", "app", "go", self.templates, settings=settings)
+                self.assertFalse((self.tmp / "app/app").exists())
 
     def test_scaffold_database_needs_engine(self):
         for db in (None, "mssql"):

@@ -13,7 +13,7 @@ def scaffold(root, app_path: str, stack: str, templates: Templates, name: str | 
     app_path = app_path.replace("\\", "/").removeprefix("./").strip("/") or "."
     for app in ((settings or {}).get("skills") or {}).get("apps") or []:
         entry = str(app.get("path", "")).replace("\\", "/").removeprefix("./").strip("/") or "."
-        if entry == app_path and app.get("layers"):
+        if entry == app_path and "layers" in app:
             raise ValueError(f"app '{app_path}' declares its own layers; the template is for the feature layout")
     source = templates.directory(stack, database)
     app_dir = root / app_path

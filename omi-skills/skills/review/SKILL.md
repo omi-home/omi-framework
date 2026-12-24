@@ -78,8 +78,9 @@ Modes:
       imports `domain` and ports, never `adapters`/`entry` or any I/O module;
       `adapters` never import `entry`; a feature never imports another feature's
       `use_cases` or `adapters` (only its `domain`/`ports`, or `shared`).
-    3. No flat feature files: inside a feature, code lives only in `domain/`,
-       `use_cases/`, `adapters/` or `ports.py`. An app with `layers` is judged by its table in place of rules 2 and 3; rules 1, 4, 5 and 6 stay.
+   3. No flat feature files: inside a feature, code lives only in `domain/`,
+      `use_cases/`, `adapters/` or `ports.py`. An app with `layers` is judged
+      by its table in place of rules 2 and 3; rules 1, 4, 5 and 6 stay.
    4. Tests mirror modules one to one, at the mirrored path. A module the task's Files mark (no test: <reason>) is exempt.
    5. No section dividers (`# ---- name`, `// ===== name`, `#region`).
    6. Open/closed, Liskov, interface segregation, dependency inversion: a port has

@@ -74,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"omi-setup: stack {args.stack} has no scaffold", file=sys.stderr)
             return 1
         try:
+            # shortcut: reads .omi/omi-setting.json only, a legacy .omi-skills.json with layers is not refused; drop with the legacy file
             created = scaffold(root, args.app, args.stack, templates, args.name, args.database,
                                settings.read(root))
         except ValueError as e:
