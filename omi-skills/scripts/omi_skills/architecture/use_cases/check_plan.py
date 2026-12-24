@@ -243,10 +243,10 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
             repo_dir = repo.rstrip("/") if repo else ""
             app_in_repo = stack_app.path.removeprefix(repo_dir).strip("/") if repo_dir else stack_app.path
             found = path_finding(stack_app.stack, rel,
-                                 lambda r: stack_app.project_path(r) in created_proj
-                                 or files.exists(cfg.root / stack_app.project_path(r)),
+                                  lambda r: stack_app.project_path(r) in created_proj
+                                  or files.exists(cfg.root / stack_app.project_path(r)),
                                   "" if app_in_repo in ("", ".") else app_in_repo + "/",
-                                  proj in noted_paths, getattr(stack_app, "layers", None))
+                                  proj in noted_paths, stack_app.layers)
             if found is not None:
                 out.append((task, path, *found))
             continue

@@ -32,10 +32,6 @@ def flat_fix(table: LayerTable, rel: str) -> str | None:
     return f"move into one of the declared layers: {listed}"
 
 
-def _allowed(table: LayerTable, src: str) -> tuple[str, ...]:
-    return table.imports.get(src, ())
-
-
 def problem(table: LayerTable, src: str, package: str, folder: str | None) -> tuple[str, str] | None:
     """(problem, fix) of one import, or None when the table allows it.
 
@@ -43,10 +39,10 @@ def problem(table: LayerTable, src: str, package: str, folder: str | None) -> tu
     A folder in no listed layer is no finding here: `flat` reports its files."""
     if src not in table.imports:
         return None
+    allowed = table.imports[src]
     if folder is not None:
         parts = _parts(folder)
         if parts[:1] == ["cmd"]:
-            allowed = _allowed(table, src)
             names = ", ".join(allowed + (src,)) if allowed else src
             return (f"{src} imports {package} (cmd/)",
                     f"move the shared code out of cmd/: {src} may import {names}")
@@ -55,9 +51,8 @@ def problem(table: LayerTable, src: str, package: str, folder: str | None) -> tu
             return None
         if dst == src:
             return None
-        if dst in _allowed(table, src):
+        if dst in allowed:
             return None
-        allowed = _allowed(table, src)
         may = ", ".join(allowed) if allowed else "no other layer"
         return (f"{src} imports {dst} ({package})",
                 f"{src} may import {may}")
