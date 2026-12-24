@@ -37,7 +37,7 @@ _HEADING = re.compile(r"^(\s{0,3})(#{1,6})((?:\s+.*)?)$")
 _FENCE = re.compile(r"^(`{3,}(?=[^`]*$)|~{3,})")
 _UNDERLINE = re.compile(r"^([ ]{0,3})(=+|-+)[ ]*$")
 _NOT_SETEXT = re.compile(r"^(?:\s*$|\t|^\s{4,}|\s{0,3}(?:[-*+]|\d+[.)])\s|\s{0,3}>|\s*\|"
-                         r"|#{1,6}(?:\s|$)|(?:=+|-+|(?:\*\*\*+|___+))\s*$)")
+                         r"|#{1,6}(?:\s|$)|(?:=+|-+|(?:\*\*\*+|(?:_\s*){3,}))\s*$)")
 _PARA_START = re.compile(r"^(?:\s{0,3}(?:[-*+]|\d+[.)])\s|\s{0,3}>)")
 _BREAK = re.compile(r"^\s{0,3}(?:=+|-+|(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})\s*$")
 
@@ -133,10 +133,10 @@ def layout(apps: list[dict], repo: str | None) -> str:
     for app in apps:
         if "layers" not in app:
             continue
-        path = app.get("path", "")
+        path = _folder(app.get("path", ""))
         if repo and not _in_repo(path, repo):
             continue
-        where = path or "?"
+        where = path or "."
         layers = app["layers"]
         if not isinstance(layers, dict) or not layers:
             raise SquadError(f"{where}: 'layers' must be a non-empty object")
@@ -144,11 +144,21 @@ def layout(apps: list[dict], repo: str | None) -> str:
         for key, value in layers.items():
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise SquadError(f"{where}: imports of '{key}' must be a list of strings")
-            table[_folder(key)] = tuple(_folder(v) for v in value)
+            folder = _folder(key)
+            if folder in table:
+                raise SquadError(f"{where}: layer '{key}' duplicates '{folder}'")
+            table[folder] = tuple(_folder(v) for v in value)
+        for folder, allowed in table.items():
+            for target in allowed:
+                if target not in table:
+                    raise SquadError(f"{where}: '{folder}' may import '{target}', which is no layer")
         pure_raw = app.get("pure_layers", [])
         if not isinstance(pure_raw, list) or not all(isinstance(v, str) for v in pure_raw):
             raise SquadError(f"{where}: 'pure_layers' must be a list of strings")
         pure = {_folder(v) for v in pure_raw}
+        for layer in pure:
+            if layer not in table:
+                raise SquadError(f"{where}: pure layer '{layer}' is no layer")
 
         def one(layer: str, allowed: tuple[str, ...]) -> str:
             others = [a for a in allowed if a != layer]
@@ -158,7 +168,7 @@ def layout(apps: list[dict], repo: str | None) -> str:
                 text += "; no I/O packages"
             return f"  - `{layer}`: {text}"
 
-        lines.append(f"- `{path}`: laid out by layer; this replaces the feature layout there. "
+        lines.append(f"- `{where}`: laid out by layer; this replaces the feature layout there. "
                      "`cmd/` may import every layer.")
         lines += [one(layer, allowed) for layer, allowed in table.items()]
     return "\n".join(lines)

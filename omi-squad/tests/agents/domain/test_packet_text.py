@@ -113,6 +113,10 @@ class PacketText(unittest.TestCase):
         text = "```\ncode\n```\n---\n"
         self.assertEqual(packet_text.project_constraints(text), text)
 
+    def test_project_constraints_spaced_underscore_break_is_not_setext_text(self):
+        # Catches: `_ _ _` read as paragraph text, so the `---` after it eats it as a heading.
+        self.assertEqual(packet_text.project_constraints("_ _ _\n---\n"), "_ _ _\n---\n")
+
     def test_project_constraints_dash_text_is_a_setext_heading(self):
         # Catches: a paragraph starting with dashes read as an underline-only line blocking the heading.
         self.assertEqual(packet_text.project_constraints("--flag rules\n===\n"), "### --flag rules\n")
@@ -177,6 +181,52 @@ class PacketText(unittest.TestCase):
                          "  - `internal/domain`: imports no other layer\n"
                          "  - `internal/store`: imports no other layer")
 
+    def test_layout_app_path_is_normalised_before_matching_and_printing(self):
+        # Catches: `./minibox/a`, `minibox\a` or `minibox/a/` failing the repo match or printed unnormalised,
+        # and a root app (`.`) printed as an empty back-quoted name.
+        table = {"internal/domain": [], "internal/app": ["internal/domain"]}
+        tail = ("  - `internal/domain`: imports no other layer\n"
+                "  - `internal/app`: may import `internal/domain`")
+        for raw in ("./minibox/a", "minibox\\a", "minibox/a/"):
+            with self.subTest(raw=raw):
+                app = {"path": raw, "stack": "go", "layers": table}
+                self.assertEqual(packet_text.layout([app], "minibox"),
+                                 "- `minibox/a`: laid out by layer; this replaces the feature layout there. "
+                                 "`cmd/` may import every layer.\n" + tail)
+        root = {"path": ".", "stack": "go", "layers": table}
+        self.assertEqual(packet_text.layout([root], None),
+                         "- `.`: laid out by layer; this replaces the feature layout there. "
+                         "`cmd/` may import every layer.\n" + tail)
+        self.assertEqual(packet_text.layout([root], ""), packet_text.layout([root], None))
+
+    def test_layout_duplicate_layer_folder_raises_naming_the_app(self):
+        # Catches: `./internal/domain` and `internal/domain` collapsing into one printed layer.
+        app = {"path": "minibox/api", "stack": "go",
+               "layers": {"./internal/domain": [], "internal/domain": ["internal/domain"]}}
+        with self.assertRaises(SquadError) as ctx:
+            packet_text.layout([app], "minibox")
+        self.assertIn("minibox/api", str(ctx.exception))
+
+    def test_layout_unknown_import_raises_naming_the_app(self):
+        # Catches: a layer described as importing a folder that is no key of the table (order must not matter).
+        for layers in ({"internal/domain": [], "internal/app": ["internal/store"]},
+                       {"internal/app": ["internal/store"], "internal/domain": []}):
+            with self.subTest(layers=layers):
+                app = {"path": "minibox/api", "stack": "go", "layers": layers}
+                with self.assertRaises(SquadError) as ctx:
+                    packet_text.layout([app], "minibox")
+                self.assertIn("minibox/api", str(ctx.exception))
+                self.assertIn("internal/store", str(ctx.exception))
+
+    def test_layout_unknown_pure_layer_raises_naming_the_app(self):
+        # Catches: a pure layer named outside the table silently ignored in the printed text.
+        app = {"path": "minibox/api", "stack": "go", "layers": {"internal/domain": []},
+               "pure_layers": ["internal/store"]}
+        with self.assertRaises(SquadError) as ctx:
+            packet_text.layout([app], "minibox")
+        self.assertIn("minibox/api", str(ctx.exception))
+        self.assertIn("internal/store", str(ctx.exception))
+
     def test_layout_broken_layers_raises_naming_the_app(self):
         # Catches: a table that cannot be used silently skipped, leaving the packet without the layout.
         for layers in (None, {}, [], "internal/domain", {"internal/domain": "internal/app"},
@@ -186,11 +236,16 @@ class PacketText(unittest.TestCase):
                 with self.assertRaises(SquadError) as ctx:
                     packet_text.layout([app], "minibox")
                 self.assertIn("minibox/api", str(ctx.exception))
-        app = {"path": "minibox/api", "stack": "go",
-               "layers": {"internal/domain": []}, "pure_layers": "internal/domain"}
-        with self.assertRaises(SquadError) as ctx:
-            packet_text.layout([app], "minibox")
-        self.assertIn("minibox/api", str(ctx.exception))
+        # `pure_layers` must be a list of strings; a string or a non-string entry is a broken table, not a set
+        # of one-letter pure layers (fix-1 #2's unknown-pure check must not mask this one's refusal).
+        for pure in ("internal/domain", [1], None):
+            with self.subTest(pure_layers=pure):
+                app = {"path": "minibox/api", "stack": "go",
+                       "layers": {"internal/domain": []}, "pure_layers": pure}
+                with self.assertRaises(SquadError) as ctx:
+                    packet_text.layout([app], "minibox")
+                self.assertIn("minibox/api", str(ctx.exception))
+                self.assertIn("'pure_layers' must be a list of strings", str(ctx.exception))
         # A broken table outside this repo is not this packet's business.
         app = {"path": "elsewhere/api", "stack": "go", "layers": {}}
         self.assertEqual(packet_text.layout([app], "minibox"), "")
