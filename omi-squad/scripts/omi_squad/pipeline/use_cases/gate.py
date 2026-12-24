@@ -55,8 +55,9 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         results.append("scope: ok")
         counts = p.jobs.job(name, "gate_job", "tests", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                             "--base", sq.base_branch)
-        excused = tuple(f["file"] for f in p.board.finding("list", "--item", key, "--status", "planned")
-                        if f.get("fixed_by") == key)
+        excused = tuple(dict.fromkeys(f["file"] for f in
+                                      p.board.finding("list", "--item", key, "--status", "planned")
+                                      if f.get("fixed_by") == key))
         suffix = f", excused by findings: {', '.join(excused)}" if excused else ""
         removed, added = counts["removed"], counts["added"]
         asserts_removed, asserts_added = counts.get("asserts_removed", 0), counts.get("asserts_added", 0)

@@ -182,6 +182,19 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertIn("comments: ok -3 +1, shortcuts -0 +0, excused by findings: a.go",
                       runs.read("OMI-2", "summary.md"))
 
+    def test_two_findings_on_one_file_name_it_once(self):
+        # Catches: two findings on one file naming it twice in the excused suffix.
+        planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"},
+                   {"key": "F-2", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
+        counts = {"ok": True, "removed": 0, "added": 0, "comments_removed": 3, "comments_added": 1,
+                  "shortcuts_removed": 0, "shortcuts_added": 0,
+                  "comment_files": {"a.go": {"comments_removed": 3, "comments_added": 1}}, "files": []}
+        ok, _, _, _, runs = self._gate("build it", counts, planned)
+        self.assertTrue(ok)
+        summary = runs.read("OMI-2", "summary.md")
+        self.assertEqual(summary.count("excused by findings: a.go"), 2)   # tests: and comments: lines
+        self.assertNotIn("a.go, a.go", summary)
+
     def test_finding_for_another_item_does_not_excuse(self):
         # Catches: any planned finding's file excusing a loss, without fixed_by this task.
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-9", "file": "a.go"}]
