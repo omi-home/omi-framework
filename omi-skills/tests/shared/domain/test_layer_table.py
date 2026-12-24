@@ -3,7 +3,7 @@ import unittest
 
 import helpers  # noqa: F401
 from omi_skills.shared.domain.config import ConfigError
-from omi_skills.shared.domain.layer_table import LayerTable, parse
+from omi_skills.shared.domain.layer_table import LayerTable, describe, parse
 
 WHERE = "apps[0]"
 SPEC_RAW = {
@@ -128,6 +128,28 @@ class LayerTableParse(unittest.TestCase):
         for pure in ("internal/domain", [1], None):
             with self.subTest(pure=pure), self.assertRaisesRegex(ConfigError, r"^apps\[0\]"):
                 parse({"stack": "go", "layers": {"internal/domain": []}, "pure_layers": pure}, WHERE)
+
+
+class LayerTableDescribe(unittest.TestCase):
+    def test_spec_example_exact_text(self):
+        # Catches: the conventions not naming an app's layers, their order, imports or purity.
+        self.assertEqual(describe("minibox/src/backend/services/identity", parse(SPEC_RAW, WHERE)), [
+            "- `minibox/src/backend/services/identity`: laid out by layer; this replaces the feature layout "
+            "there. `cmd/` may import every layer.",
+            "  - `internal/domain`: imports no other layer; no I/O packages",
+            "  - `internal/app`: may import `internal/domain`; no I/O packages",
+            "  - `internal/store`: may import `internal/app`, `internal/domain`",
+            "  - `internal/api`: may import `internal/app`, `internal/domain`",
+        ])
+
+    def test_non_pure_and_self_import_get_no_extra_words(self):
+        # Catches: `; no I/O packages` on a non-pure layer, or a pure layer importing itself described as a second layer.
+        table = LayerTable({"internal/domain": ("internal/domain",), "internal/store": ()}, ("internal/domain",))
+        self.assertEqual(describe("api", table), [
+            "- `api`: laid out by layer; this replaces the feature layout there. `cmd/` may import every layer.",
+            "  - `internal/domain`: imports no other layer; no I/O packages",
+            "  - `internal/store`: imports no other layer",
+        ])
 
 
 if __name__ == "__main__":

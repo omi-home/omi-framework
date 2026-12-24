@@ -225,6 +225,28 @@ class SetupCli(unittest.TestCase):
         self.assertIn("depguard", out)
         self.assertEqual((root / "api/.golangci.yml").read_text(encoding="utf-8"), "version: \"2\"\n")
 
+    def test_lint_refuses_an_app_with_layers_and_writes_nothing(self):
+        # Catches: lint exiting 0 (or writing) for an app whose table the template would contradict.
+        config = {"apps": [{"path": "api", "stack": "go", "layers": {"internal/domain": []}}],
+                  "architecture": True}
+        root = make_project(self.tmp, config, {"api/go.mod": "module x\n"})
+        before = (root / ".omi/omi-setting.json").read_bytes()
+        code, out = run(["lint", "--root", str(root), "--app", "api"])
+        self.assertEqual(code, 1)
+        self.assertIn("app 'api' declares its own layers; the template is for the feature layout", out)
+        self.assertFalse((root / "api/.golangci.yml").exists())
+        self.assertEqual((root / ".omi/omi-setting.json").read_bytes(), before)
+
+    def test_scaffold_refuses_an_app_with_layers_and_writes_nothing(self):
+        # Catches: scaffold exiting 0 (or copying the feature skeleton) into a by-layer app.
+        config = {"apps": [{"path": "api", "stack": "go", "layers": {"internal/domain": []}}]}
+        root = make_project(self.tmp, config, {"api/go.mod": "module x\n"})
+        code, out = run(["scaffold", "--root", str(root), "--app", "api", "--stack", "go"])
+        self.assertEqual(code, 2)
+        self.assertIn("app 'api' declares its own layers; the template is for the feature layout", out)
+        self.assertFalse((root / "api/cmd").exists())
+        self.assertFalse((root / "api/internal").exists())
+
     def test_lint_writes_config_and_verify_on_a_real_project(self):
         # Catches: lint not wired to the CLI; the command added twice; an unsupported stack accepted.
         config = {"apps": [{"path": "web", "stack": "react", "verify": ["npm test"]},

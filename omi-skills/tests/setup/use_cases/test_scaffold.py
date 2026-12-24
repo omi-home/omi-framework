@@ -73,6 +73,15 @@ class Scaffold(unittest.TestCase):
         self.assertIn("app/cmd/api/main.go", created)
         self.assertFalse((root / "app/src/cmd").exists())
 
+    def test_scaffold_refuses_an_app_with_layers_before_writing(self):
+        # Catches: the feature-layout skeleton copied into an app that declares its own layers.
+        settings = {"skills": {"apps": [{"path": "app", "stack": "go",
+                                          "layers": {"internal/domain": []}}]}}
+        with self.assertRaisesRegex(
+                ValueError, r"^app 'app' declares its own layers; the template is for the feature layout$"):
+            scaffold(self.tmp / "app", "app", "go", self.templates, settings=settings)
+        self.assertFalse((self.tmp / "app/app").exists())
+
     def test_scaffold_database_needs_engine(self):
         for db in (None, "mssql"):
             with self.subTest(db=db), self.assertRaises(ValueError):

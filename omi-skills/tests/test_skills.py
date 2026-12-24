@@ -303,6 +303,29 @@ class SkillLint(unittest.TestCase):
         self.assertIn("adapter/postgres/db/", (SKILLS / "backend/references/go.md").read_text(encoding="utf-8"))
         self.assertIn("named by its", (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8"))
 
+    def test_declared_layers_followed_by_backend_go_review_and_setup(self):
+        # Catches: an engineer, reviewer or setup telling a by-layer app to use feature folders the table replaces.
+        backend = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`layers`", backend)
+        self.assertIn("ports stay beside the layer that uses them", backend)
+        go = (SKILLS / "backend/references/go.md").read_text(encoding="utf-8")
+        self.assertIn("`layers`", go)
+        self.assertIn("ports stay beside the layer that uses them", go)
+        review = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`layers`", review)
+        self.assertIn("in place of rules 2 and 3", review)
+        self.assertIn("rules 1, 4, 5 and 6", review)
+        setup = (SKILLS / "setup/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`layers`", setup)
+        self.assertIn("offer to write its `layers` table", setup)
+        self.assertIn("do not move its files", setup)
+
+    def test_authored_docs_keep_their_source_paths(self):
+        # Catches: a doc path renamed in a way the repo's own layout rules refuse (ai-ignore style comments allowed).
+        for path in ("backend/SKILL.md", "backend/references/go.md", "review/SKILL.md", "setup/SKILL.md"):
+            with self.subTest(path=path):
+                self.assertIn("`layers`", (SKILLS / path).read_text(encoding="utf-8"))
+
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.
         import helpers  # noqa: F401  (puts scripts/ on sys.path)

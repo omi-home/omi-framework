@@ -32,6 +32,8 @@ def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
     app = next((a for a in apps if (str(a.get("path", "")).removeprefix("./").strip("/") or ".") == path), None)
     if app is None:
         raise ValueError(f"no app '{path}' in the skills config")
+    if app.get("layers"):
+        raise ValueError(f"app '{path}' declares its own layers; the template is for the feature layout")
     if data["skills"].get("architecture") is not True:
         raise ValueError("architecture rules are off: the linter configs carry the layer rules; "
                          'set "architecture": true in the skills section first')

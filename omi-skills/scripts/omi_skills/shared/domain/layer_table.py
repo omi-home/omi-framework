@@ -57,3 +57,20 @@ def parse(raw: dict, where: str) -> LayerTable | None:
         if layer not in imports:
             raise ConfigError(f"{where}: pure layer '{layer}' is no layer")
     return LayerTable(imports, pure)
+
+
+def describe(path: str, table: LayerTable) -> list[str]:
+    """The conventions lines naming one app's declared layers, in table order."""
+
+    def one(layer: str, allowed: tuple[str, ...]) -> str:
+        others = [a for a in allowed if a != layer]
+        text = (f"imports no other layer" if not others
+                else "may import " + ", ".join(f"`{a}`" for a in others))
+        if layer in table.pure:
+            text += "; no I/O packages"
+        return f"  - `{layer}`: {text}"
+
+    lines = [f"- `{path}`: laid out by layer; this replaces the feature layout there. "
+             f"`cmd/` may import every layer."]
+    lines += [one(layer, allowed) for layer, allowed in table.imports.items()]
+    return lines
