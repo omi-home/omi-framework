@@ -90,7 +90,17 @@ def session_gone(stdout: str, stderr: str) -> bool:
     return bool(SESSION_MISSING.search(f"{stdout or ''}\n{stderr or ''}"))
 
 
+DATABASE_LOCKED = re.compile(r"database is locked", re.I)
+
 PROVIDER_UNAVAILABLE = re.compile(r"no active credentials for provider|provider .*(unavailable|not available)", re.I)
+
+
+def start_locked(stdout: str, stderr: str) -> bool:
+    """The start died on the shared home volume's SQLite lock before any event: the run may be retried
+    (OMI-531). With an event the agent already ran -- even one quoting the text -- so never."""
+    if _events(stdout):
+        return False
+    return bool(DATABASE_LOCKED.search(f"{stdout or ''}\n{stderr or ''}"))
 
 
 def _error_message(event: dict) -> str:

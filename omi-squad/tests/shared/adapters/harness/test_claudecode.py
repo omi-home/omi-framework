@@ -157,6 +157,11 @@ class ClaudeCode(unittest.TestCase):
         # Catches: a Claude Code run failing over to another profile on an error only a gateway gives.
         self.assertFalse(claudecode.provider_unavailable("", "No active credentials for provider: x"))
 
+    def test_start_locked_is_false(self):
+        # Catches: a Claude Code run retried on the opencode-only locked-database message.
+        self.assertFalse(claudecode.start_locked("", "Error: Unexpected error database is locked"))
+        self.assertFalse(claudecode.start_locked("database is locked", ""))
+
     def test_claudecode_interface(self):
         self.assertEqual(claudecode.files_for("engineer", {"kind": "subscription"}, "rules", "sonnet", "high"),
                          {"/ws/.claude/AGENTS.md": "rules"})

@@ -116,6 +116,25 @@ class OpenCode(unittest.TestCase):
         self.assertFalse(opencode.provider_unavailable("", "Error: connect ECONNREFUSED 10.0.0.1:443"))
         self.assertFalse(opencode.provider_unavailable(FIXTURE.read_text(encoding="utf-8"), ""))
 
+    def test_start_locked_on_a_database_lock_at_startup(self):
+        # Catches: opencode engineers sharing the home volume failing on the SQLite lock at startup
+        # instead of the start being retried (OMI-531).
+        self.assertTrue(opencode.start_locked("", "Error: Unexpected error database is locked"))
+        self.assertTrue(opencode.start_locked("Database Is Locked\n", ""))   # any case, either stream
+
+    def test_start_locked_needs_no_event(self):
+        # Catches: a run that already produced events being retried -- including a tool's output
+        # quoting the lock text -- so the agent would run twice.
+        stdout = json.dumps({"type": "tool_use", "part": {"tool": "bash", "state": {
+            "output": "database is locked"}}}) + "\n"
+        self.assertFalse(opencode.start_locked(stdout, ""))
+        self.assertFalse(opencode.start_locked(FIXTURE.read_text(encoding="utf-8"),
+                                                "Error: Unexpected error database is locked"))
+
+    def test_start_locked_false_for_another_error(self):
+        self.assertFalse(opencode.start_locked("", "Error: connect ECONNREFUSED 10.0.0.1:443"))
+        self.assertFalse(opencode.start_locked("", ""))
+
     def test_cmds(self):
         self.assertEqual(opencode.build_cmd("/runs/K/task.md", "engineer", "vendor/m1", "high")[:6],
                          ["opencode", "run", "--format", "json", "-m", "omi/vendor/m1"])
