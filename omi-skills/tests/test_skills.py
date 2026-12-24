@@ -137,6 +137,21 @@ class SkillLint(unittest.TestCase):
                 lines = (d / "SKILL.md").read_text(encoding="utf-8").splitlines()
                 self.assertLessEqual(len(lines), 500)
 
+    def test_plan_reads_project_constraints_before_approval(self):
+        # Catches: a plan repeating or contradicting the constraints in omi-setting.json instead of raising it.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(".omi/omi-setting.json", text)
+        self.assertIn("do not repeat its lines", text)
+        self.assertIn("before asking for approval", text)
+        self.assertIn("contradiction", text)
+
+    def test_config_documents_project_constraints_in_task_packets(self):
+        # Catches: the constraints setting being undocumented, so packet authors omit or silently ignore it.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        self.assertIn("`constraints`", text)
+        self.assertIn("task packet", text)
+        self.assertIn("missing or blank", text)
+
     def test_plan_template_has_squad_lines(self):
         # Catches: plans that omi_board.py import-plan cannot read dependencies, risk or designs from.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")

@@ -43,7 +43,7 @@ session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Need
 | Stop line | Do |
 |---|---|
 | `OMI-n merged: <sha>` / `merged: ... (M outside-Files finding(s) recorded: ...)` | next `run --wave`; when `next` is empty, the end-of-plan review; a detail naming outside-Files findings: plan a task for each (Files must list the path), `finding plan F-n --item OMI-m` |
-| `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design; when the answer changes only Files, `doc approve`, `import-plan`, then `gate OMI-n` |
+| `OMI-n needs_decision: <q>` / `blocked: <q>` | a contradiction with the project constraints goes to the user; correct the plan (`doc approve`, `import-plan`) or the project file, then `fix OMI-n <file>` |
 | `OMI-n findings: runs/OMI-n/review.md` | only a new `bug`, `risk` or `q` finding stops; nit-only reviews merge and their lines become board findings `F-n` |
 | `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
 | `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently, or `fix OMI-n <file> --profile P` to move the round to another engineer; reviewer stalled: `gate OMI-n` to run the review again |

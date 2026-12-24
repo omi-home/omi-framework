@@ -28,6 +28,10 @@ without it nothing is reported. `project_label` (default `true`): reports carry 
 folder's name as the project. `redact`: words removed from reports (case-insensitive, whole word).
 `omi_setup.py field-feedback --workspace W [--no-project-label] [--redact WORD ...]` writes it once.
 
+`constraints` (top level, optional) is a Markdown file path relative to the workspace. Its text
+is copied into every task packet as the Project Constraints section. A missing or blank file
+stops every squad command that loads the settings; keep it short, since each packet carries it.
+
 `version` is `1` (or absent). A file without `skills` means omi-skills is not opted in.
 
 | Field | Meaning |
