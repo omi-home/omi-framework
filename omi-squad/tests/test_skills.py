@@ -220,9 +220,10 @@ class Skill(unittest.TestCase):
 
     def test_reviewer_template_project_constraints(self):
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("Project Constraints", reviewer)
-        self.assertIn("Global Constraints", reviewer)
-        self.assertIn("risk", reviewer)
+        bullet = next(line for line in reviewer.splitlines()
+                      if "Project Constraints" in line and "Global Constraints" in line)
+        self.assertIn("risk", bullet)
+        self.assertIn("q", bullet)
 
     def test_engineer_template_project_constraints(self):
         # Catches: an engineer settling a contradiction with the project constraints on its own.

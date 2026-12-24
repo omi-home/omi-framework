@@ -60,8 +60,24 @@ class ProofInRequest(unittest.TestCase):
                 self.assertIn("Task packet: /runs/OMI-2/task.md\n" + CONSTRAINT_RULE, request)
 
     def test_request_does_not_name_project_constraints_without_key(self):
-        runs = self._requests("Status: DONE\nRulings: none\n")
-        self.assertNotIn("Project Constraints", runs.read("OMI-2", "review-request.md"))
+        state = {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode", "reviewed_sha": "g1"}
+        runs = self._requests("Status: DONE\nRulings: none\n", state)
+        for name in ("review-request.md", "review-request-full.md"):
+            with self.subTest(name):
+                self.assertNotIn("Project Constraints", runs.read("OMI-2", name))
+
+    def test_q_finding_stops_review_even_outside_files(self):
+        runs = self._requests("docs/plans/p.md:L1: q: project rule conflicts with plan outside Files: x.md\n",
+                              review_text="docs/plans/p.md:L1: q: project rule conflicts with plan outside Files: x.md\n",
+                              expected_stop=("OMI-2", "findings"))
+        self.assertEqual(runs.read("OMI-2", "review.md"),
+                         "docs/plans/p.md:L1: q: project rule conflicts with plan outside Files: x.md\n")
+
+    def test_risk_outside_files_still_passes(self):
+        runs = self._requests("docs/plans/p.md:L1: risk: project issue outside Files: x.md\n",
+                              review_text="docs/plans/p.md:L1: risk: project issue outside Files: x.md\n")
+        self.assertEqual(runs.read("OMI-2", "review.md"),
+                         "docs/plans/p.md:L1: risk: project issue outside Files: x.md\n")
 
     def test_q_finding_stops_review(self):
         runs = self._requests("docs/plans/p.md:L1: q: project rule conflicts with plan\n", review_text="docs/plans/p.md:L1: q: project rule conflicts with plan\n", expected_stop=("OMI-2", "findings"))

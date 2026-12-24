@@ -21,7 +21,7 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
     if plan is None:
         raise SquadError(f"{plan_rel}: no such plan file")
     constraints = None
-    if getattr(sq, "constraints", None):
+    if sq.constraints:
         constraints = p.runs.read_workspace(sq.constraints)
         if constraints is None:
             raise SquadError(f"{sq.constraints}: no such constraints file")
@@ -38,7 +38,8 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
         request_lines += [
             "The project's constraints: /runs/{}/constraints.md.".format(key),
             "The Project Constraints and Global Constraints bind this plan: a break of one is a `risk`; "
-            "where the two contradict each other, write a `q` that quotes both lines.",
+            "where the two contradict each other, write a `q` that quotes both lines. A `q` never carries the "
+            "`outside Files:` marker.",
         ]
     request_lines += [
         f"Every task passed its gate and the full suite passes on {sq.base_branch}: look for what crosses tasks.", "",

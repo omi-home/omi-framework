@@ -67,9 +67,10 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
                  f"Task packet: /runs/{key}/task.md",
                  "Gate logs (tests already ran; do not re-run them): "
                   + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
-        if getattr(sq, "constraints", None):
+        if sq.constraints:
             lines.insert(5, "The packet's Project Constraints and Global Constraints bind this diff: a break of one is a `risk`; "
-                         "where the two contradict each other, write a `q` that quotes both lines.")
+                         "where the two contradict each other, write a `q` that quotes both lines. A `q` never carries "
+                         "the `outside Files:` marker.")
         if again or answered:
             lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
                       "in a `## Previous findings` section after the findings, just before the last line "
@@ -135,6 +136,8 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     # A finding whose line says `outside Files:` is work beyond this task's Files: record it like a
     # nit (verbatim, dedup) and never stop (OMI-283). Any other non-nit stops at findings.
     # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
+    if any(severity == "q" for severity, _ in findings):
+        return Stop(key, "findings", f"runs/{key}/review.md")
     if any(severity == "nit" or "outside Files:" in line
            for severity, line in findings
            if (m := FINDING.match(line)) and not m.group(1)):

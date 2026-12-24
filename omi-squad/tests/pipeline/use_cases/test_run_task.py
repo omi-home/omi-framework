@@ -840,7 +840,7 @@ class NitRecordingGating(unittest.TestCase):
     def setUp(self):
         self.runs = FakeFiles(runs={"OMI-2": {"summary.md": ""}})
         self.state = FakeState({"OMI-2": {"gated_sha": "g1", "nits_recorded": []}})
-        self.sq = SimpleNamespace(base_branch="develop")
+        self.sq = SimpleNamespace(base_branch="develop", constraints=None)
         self.item = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high",
                      "stage": "gate", "files": [], "parent": None}
 
