@@ -1,5 +1,6 @@
 """The task review: a reviewer of the task's risk on the gated diff, resumed on a re-review."""
 import re
+import shlex
 
 from ..domain.findings import FINDING, new_findings, unread_verdict
 from ..domain.stops import Stop
@@ -22,10 +23,6 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     state = p.state.load(key)
     # An unchanged patch keeps its last passed review verdict (e.g. after a rebase); no patch id never skips.
     if state.get("reviewed_patch_id") is not None and state.get("reviewed_patch_id") == state.get("gated_patch_id"):
-        # Move reviewed_sha to the rebased gated head, so a later re-review diffs from it,
-        # not from the pre-rebase commit (which pulls in unrelated develop commits).
-        state["reviewed_sha"] = state.get("gated_sha")
-        p.state.save(key, state)
         p.runs.append(key, "summary.md", "\nreview: skipped, patch unchanged since the last passed review\n")
         return None
     # Nothing committed since the last review (`gate` on an item stopped at findings, or a fix round that only
@@ -45,10 +42,20 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     proof = parse_report(p.runs.read(key, "report.md") or "")["proof"] or ["none given"]
 
     def text(since: bool) -> str:
-        diff = f"git diff {state['reviewed_sha']}..HEAD" if since else f"git diff origin/{sq.base_branch}...HEAD"
+        if since:
+            # Limit the re-review diff to the task's Files: reviewed_sha..HEAD also holds other
+            # tasks' commits that landed on the base since (a running task holds its Files' locks,
+            # so no other task changes them and the limit stays exact).
+            quoted = [shlex.quote(f["path"]) for f in item.get("files") or []]
+            diff = f"git diff {state['reviewed_sha']}..HEAD" + (f" -- {' '.join(quoted)}" if quoted else "")
+            suffix = (f" (changes since your last review in this task's Files; when that commit is unknown here, "
+                      f"read the whole diff: `git diff origin/{sq.base_branch}...HEAD`)")
+        else:
+            diff = f"git diff origin/{sq.base_branch}...HEAD"
+            suffix = ""
         lines = [f"# Review request: {key} {item['title']}", "",
                  f"Repository: /ws/{item['repo']} (branch task/{key} checked out)",
-                 f"Diff to review: `{diff}`" + (" (changes since your last review)" if since else ""),
+                 f"Diff to review: `{diff}`" + suffix,
                  f"Task packet: /runs/{key}/task.md",
                  "Gate logs (tests already ran; do not re-run them): "
                  + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]

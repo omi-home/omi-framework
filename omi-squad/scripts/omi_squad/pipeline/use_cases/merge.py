@@ -9,6 +9,7 @@ from . import run as run_use
 from . import run_task as run_task_use
 from .gate import stop_gate, gate
 from ..domain.findings import KEEP
+from ..domain.rebase_conflict import conflict_text
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.errors import InfraError, SquadError
@@ -63,10 +64,7 @@ def merge_one(p: Ports, sq: Squad, key: str) -> Stop | None:
         if not rebased["ok"]:
             log = p.containers.exec_(name, ["git", "log", "--oneline", f"{state['base_sha']}..origin/{sq.base_branch}"],
                                      workdir=f"/ws/{repo}", check=False).stdout.strip()
-            text = ("Rebasing your branch on the latest develop conflicts in:\n"
-                    + "\n".join(f"- {path}" for path in rebased["conflicts"])
-                    + f"\n\nNew commits on develop since your branch started:\n```\n{log or '(see git log)'}\n```\n\n"
-                    f"Fetch, rebase task/{key} on origin/{sq.base_branch}, resolve the conflicts and commit.")
+            text = conflict_text(key, sq.base_branch, rebased["conflicts"], log)
             p.board.queue("done", key)
             _set_result(p, key, "conflict", text)
             return Stop(key, "conflict", text)

@@ -13,11 +13,11 @@ PROOF = ("a.go:3 limit removed -> TestLimit failed", "a.go:9 refusal removed -> 
 
 
 class ProofInRequest(unittest.TestCase):
-    def _requests(self, report, state=None):
+    def _requests(self, report, state=None, files=()):
         """The run folder after a review of OMI-2 whose engineer wrote `report` (None: no report.md)."""
         runs = FakeFiles(runs={"OMI-2": {} if report is None else {"report.md": report}})
         item = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "medium", "stage": "gate",
-                "files": [], "parent": None}
+                "files": [{"path": p} for p in files], "parent": None}
         p = pipeline_fake_ports(board=FakeBoard(item=item), state=FakeState({"OMI-2": {"gated_sha": "g2", **(state or {})}}),
                                 runs=runs, agents=ReviewAgents(runs, "No findings.\n"))
         self.assertIsNone(review(p, SimpleNamespace(base_branch="develop"), "OMI-2"))
@@ -42,6 +42,25 @@ class ProofInRequest(unittest.TestCase):
         for name in ("review-request.md", "review-request-full.md"):
             with self.subTest(name):
                 self.assertIn(f"{HEADER}- {PROOF[0]}\n{ASK}", runs.read("OMI-2", name))
+
+    def test_re_review_diff_is_limited_to_the_task_files(self):
+        # Catches: a re-review after a rebase diffing other tasks' commits (pulled in since the
+        # reviewed commit) as this task's changes; a15 file with a space must stay one pathspec.
+        runs = self._requests(f"Status: DONE\nRulings: none\nProof: {PROOF[0]}\n",
+                              {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode", "reviewed_sha": "g1"},
+                              files=("a.go", "my file.go"))
+        self.assertIn("git diff g1..HEAD -- a.go 'my file.go'", runs.read("OMI-2", "review-request.md"))
+        self.assertIn(" (changes since your last review in this task's Files; when that commit is unknown here, "
+                      "read the whole diff: `git diff origin/develop...HEAD`)", runs.read("OMI-2", "review-request.md"))
+        self.assertIn("git diff origin/develop...HEAD", runs.read("OMI-2", "review-request-full.md"))
+
+    def test_re_review_without_files_has_no_pathspec(self):
+        # Catches: a bare ` -- ` with no pathspec after it breaking the re-review diff command.
+        runs = self._requests(f"Status: DONE\nRulings: none\nProof: {PROOF[0]}\n",
+                              {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode", "reviewed_sha": "g1"})
+        request = runs.read("OMI-2", "review-request.md")
+        self.assertIn("Diff to review: `git diff g1..HEAD`", request)
+        self.assertNotIn("git diff g1..HEAD -- ", request)
 
 
 if __name__ == "__main__":

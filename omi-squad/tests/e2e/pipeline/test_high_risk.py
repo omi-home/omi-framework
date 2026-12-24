@@ -337,6 +337,39 @@ class HighRisk(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "merged")])
 
+    def test_re_review_diff_lists_only_the_tasks_files_after_develop_moves(self):
+        # Catches: a re-review diffing <reviewed>..HEAD unconstrained and showing the reviewer
+        # another task's commit that landed on develop between the rounds.
+        self._findings_stop()
+        self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})
+        (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        seen = {}
+        write = self.fake.reviewer_writes("No findings.")
+
+        def reviewer(slot, argv, cwd):
+            if "--resume" in argv:
+                seen["slot"] = slot
+                seen["cwd"] = cwd
+                seen["request"] = (self.fake.runs("OMI-3") / "review-request.md").read_text(encoding="utf-8")
+            return write(slot, argv, cwd)
+
+        self.fake.reviewer = reviewer
+        stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        self.assertIn("git diff ", seen["request"])
+        self.assertIn("-- shared.go", seen["request"])
+        clone = seen["cwd"]   # the reviewer's clone root (/ws/sandbox/api on the host)
+        # Run the request's own command in the reviewer's clone (with --name-only): only the
+        # task's file may list, never the other.go commit that landed meanwhile.
+        import re as _re
+        cmd = _re.search(r"git diff [^\n`]+", seen["request"]).group(0)
+        listed = git(clone, "diff", "--name-only", *cmd.split()[2:]).splitlines()
+        self.assertEqual(listed, ["shared.go"])
+        # The merged develop carries both the engineer's first and second change.
+        self.assertIn("beta, checked", git(self.fake.hub(), "show", "develop:shared.go"))
+        self.assertIn("other.go", git(self.fake.hub(), "ls-tree", "-r", "--name-only", "develop"))
+
     def test_new_finding_appended_inside_previous_findings_stops(self):
         # Catches: a new finding written after the previous list, with no heading, hidden as a previous one.
         review = "## Previous findings\n\nruns.py:L104-117: risk: fixed.\nshared.go:L1: bug: wrong value\n"

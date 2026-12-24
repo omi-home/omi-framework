@@ -1,5 +1,7 @@
 """A low-risk task through the whole pipeline on the fake Docker: merge, gate fails, scope, manual gate, fix."""
+import dataclasses
 import json
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -486,6 +488,28 @@ class LowRisk(PipelineBase):
         self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # a stalled fix round counts
         self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+
+    def test_first_gate_sees_develop_commit_that_landed_while_it_ran(self):
+        # Catches: the first gate comparing the pre-rebase tree with the current base, failing a
+        # verify that needs develop's new file and costing the engineer a round for nothing.
+        landed = self.fake.tmp / "landed.txt"
+
+        def elsewhere(key, cwd):
+            if not landed.exists():
+                landed.parent.mkdir(parents=True, exist_ok=True)
+                landed.write_text("1", encoding="utf-8")
+                self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})
+
+        check = self.fake.tmp / "check_landed.py"
+        check.write_text("import pathlib, sys\n"
+                         "sys.exit(0 if pathlib.Path('other.go').exists() else 1)\n", encoding="utf-8")
+        cmd = f'"{sys.executable}" "{check.as_posix()}"'
+        sq = dataclasses.replace(self.sq, apps=[dict(self.sq.apps[0], verify=[cmd])])
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"}, also=elsewhere)
+        stops = run(wiring.pipeline_ports(sq, self.board), sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # no round spent
+        self.assertIn("other.go", git(self.fake.hub(), "ls-tree", "-r", "--name-only", "develop"))
 
     def test_conflict_goes_back_to_engineer(self):
         # The first run's change to a.go meets another a.go change that lands on develop meanwhile.

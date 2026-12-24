@@ -43,7 +43,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         if counts is None:
             counts = {"ok": True, "removed": 5, "added": 0,
                       "files": [{"path": "a_test.go", "removed": 5, "added": 0}]}
-        jobs = FakeJobs(job_results=[{"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""}])
+        jobs = FakeJobs(job_results=[{"ok": True, "noop": True, "head_sha": "head", "conflicts": []}, {"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""}])
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
         ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents),
@@ -94,7 +94,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # Catches: an empty branch reported as a scope stop for main, or going on to the tests.
         runs = FakeFiles(runs={"OMI-2": {}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "", "files": [{"path": "a.go"}]})
-        jobs = FakeJobs(job_results=[{"ok": False, "outside": [], "empty": True}])
+        jobs = FakeJobs(job_results=[{"ok": True, "noop": True, "head_sha": "head", "conflicts": []}, {"ok": False, "outside": [], "empty": True}])
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
         ports = pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents)
@@ -103,7 +103,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertTrue(text.startswith("The gate refused the change: no changes on the branch."), text)
         self.assertIn("Commit", text)
         self.assertIn("BLOCKED", text)
-        self.assertEqual(len(jobs.job_calls), 1)
+        self.assertEqual(len(jobs.job_calls), 2)
         self.assertIn("scope: FAIL no changes on the branch", runs.read("OMI-2", "summary.md"))
 
     def _hidden_counts(self):
@@ -170,7 +170,8 @@ class GateIgnoresReviewedSha(unittest.TestCase):
                                 "files": [{"path": "a.go"}]})
         head = "abcdef1234567890"
         jobs = FakeJobs(prepared={"base_sha": "base", "head_sha": head},
-                        job_results=[{"ok": True},
+                        job_results=[{"ok": True, "noop": True, "head_sha": "head", "conflicts": []},
+                                     {"ok": True},
                                      {"ok": True, "removed": 0, "added": 0, "files": []},
                                      {"ok": True, "exit": 0, "tail": ""}])
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
@@ -222,7 +223,7 @@ class GateStopsTheOldJob(unittest.TestCase):
         agents = SimpleNamespace(claim=lambda kind, key: events.append("claim"),
                                  release=lambda slot: events.append("release"))
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
-        ports = pipeline_fake_ports(board=board, jobs=FakeJobs(job_results=[{"empty": True}]),
+        ports = pipeline_fake_ports(board=board, jobs=FakeJobs(job_results=[{"ok": True, "noop": True, "head_sha": "head", "conflicts": []}, {"empty": True}]),
                                     runs=FakeFiles(runs={"OMI-2": {}}), agents=agents, containers=Containers())
         gate(ports, sq, "OMI-2")
         stop = f"stop {naming.container_name(sq, 'OMI-2', 'gate')}"
@@ -236,7 +237,7 @@ class GateUncollected(unittest.TestCase):
         board = FakeBoard(item={"key": "OMI-2", "repo": repo, "body": "build it",
                                 "files": [{"path": "a.go"}]})
         counts = {"ok": True, "removed": 0, "added": 1, "files": [], "added_test_files": added}
-        jobs = FakeJobs(job_results=[{"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""},
+        jobs = FakeJobs(job_results=[{"ok": True, "noop": True, "head_sha": "head", "conflicts": []}, {"ok": True}, counts, {"ok": True, "exit": 0, "tail": ""},
                                      {"ok": True, "exit": 0, "tail": ""}])
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
         if apps is None:
@@ -286,12 +287,12 @@ class GateSummaryInMemory(unittest.TestCase):
         # Catches: the gate's result written anywhere but runs/<KEY>/summary.md, or replacing what is there.
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "files": [{"path": "a.go"}]})
-        jobs = FakeJobs(job_results=[{"ok": False, "outside": ["b.go"]}])
+        jobs = FakeJobs(job_results=[{"ok": True, "noop": True, "head_sha": "head", "conflicts": []}, {"ok": False, "outside": ["b.go"]}])
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop")
         ok, _, outside, _ = gate(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents), sq, "OMI-2")
         self.assertEqual((ok, outside), (False, ["b.go"]))
-        self.assertEqual(runs.read("OMI-2", "summary.md"), "# OMI-2 summary\n\n## Gate\n\nscope: FAIL b.go\n")
+        self.assertEqual(runs.read("OMI-2", "summary.md"), "# OMI-2 summary\n\n## Gate\n\nrebase: ok\nscope: FAIL b.go\n")
 
 
 class GateBrowser(unittest.TestCase):
@@ -303,7 +304,7 @@ class GateBrowser(unittest.TestCase):
                                 "files": [{"path": p} for p in files]})
         counts = {"ok": True, "removed": 0, "added": 0, "files": [], "added_test_files": [],
                   "browser_files": list(browser_files)}
-        jobs = FakeJobs(job_results=[{"ok": True}, counts,
+        jobs = FakeJobs(job_results=[{"ok": True, "noop": True, "head_sha": "head", "conflicts": []}, {"ok": True}, counts,
                                      {"ok": True, "exit": 0, "tail": ""},
                                      {"ok": True, "exit": 0, "tail": ""},
                                      {"ok": True, "exit": 0, "tail": ""},
@@ -367,7 +368,7 @@ class GateBrowser(unittest.TestCase):
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "omi-framework", "body": "build it",
                                 "files": [{"path": "omi-board/scripts/omi_board/web/main.js"}]})
-        jobs = FakeJobs(job_results=[{"ok": True}, counts,
+        jobs = FakeJobs(job_results=[{"ok": True, "noop": True, "head_sha": "head", "conflicts": []}, {"ok": True}, counts,
                                      {"ok": True, "exit": 0, "tail": ""},
                                      {"ok": True, "exit": 0, "tail": ""},
                                      {"ok": True, "exit": 0, "tail": ""}])
@@ -405,6 +406,69 @@ class GateBrowser(unittest.TestCase):
         cmds = [" ".join(call[2]) for call in jobs.job_calls if "verify" in call[2]]
         self.assertTrue(any("echo test-board" in c for c in cmds), cmds)
         self.assertTrue(any("omi-check" in c for c in cmds), cmds)
+
+
+class GateRebasesFirst(unittest.TestCase):
+    def _gate(self, job_results, prepared=None, state=None):
+        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
+                                "files": [{"path": "a.go"}]})
+        jobs = FakeJobs(prepared=prepared, job_results=job_results)
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
+                                                        state=state or FakeState()),
+                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
+        ok, text, outside, stop = gate(ports, sq, "OMI-2")
+        return ok, text, outside, stop, jobs, runs
+
+    def test_first_job_call_is_rebase(self):
+        # Catches: scope/tests/verify running on the pre-rebase tree, so a check comparing with the
+        # current base fails for a task that did nothing wrong.
+        _, _, _, _, jobs, _ = self._gate([
+            {"ok": True, "noop": True, "head_sha": "head", "conflicts": []},
+            {"ok": True}, {"ok": True, "removed": 0, "added": 0, "files": []},
+            {"ok": True, "exit": 0, "tail": ""}])
+        self.assertEqual(jobs.job_calls[0][1], "gate_job")
+        self.assertIn("rebase", jobs.job_calls[0][2])
+        self.assertEqual(jobs.job_calls[0][2][jobs.job_calls[0][2].index("--repo") + 1], "/ws/sandbox/api")
+        self.assertEqual(jobs.job_calls[0][2][jobs.job_calls[0][2].index("--branch") + 1], "task/OMI-2")
+        self.assertEqual(jobs.job_calls[0][2][jobs.job_calls[0][2].index("--base") + 1], "develop")
+
+    def test_rebase_conflict_returns_not_ok_without_outside_or_stop(self):
+        # Catches: a gate rebase conflict reported as a scope stop for main (or stopping other tasks),
+        # or going on to scope/verify on a half-rebased tree.
+        containers = FakeContainers(results=[])
+        state = FakeState(states={"OMI-2": {"base_sha": "base"}})
+        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
+                                "files": [{"path": "a.go"}]})
+        jobs = FakeJobs(job_results=[{"ok": False, "noop": False, "head_sha": "head", "conflicts": ["a.go"]}])
+        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
+        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
+        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
+                                                        state=state, containers=containers),
+                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
+        ok, text, outside, stop = gate(ports, sq, "OMI-2")
+        self.assertFalse(ok)
+        self.assertEqual(outside, [])
+        self.assertIsNone(stop)
+        self.assertIn("- a.go", text)
+        self.assertIn("task/OMI-2", text)
+        self.assertFalse(any("scope" in call[2] or "verify" in call[2] for call in jobs.job_calls))
+        self.assertIn("rebase: FAIL a.go", runs.read("OMI-2", "summary.md"))
+
+    def test_gated_sha_is_the_rebase_heads_not_prepare_slots(self):
+        # Catches: gated_sha staying the pre-rebase head, so the merge skip-check and later diffs
+        # compare against a commit the rebase rewrote.
+        state = FakeState()
+        ok, _, _, _, _, _ = self._gate([
+            {"ok": True, "noop": False, "head_sha": "rebased-head", "conflicts": []},
+            {"ok": True}, {"ok": True, "removed": 0, "added": 0, "files": []},
+            {"ok": True, "exit": 0, "tail": ""}],
+            prepared={"base_sha": "base", "head_sha": "prepared-head"}, state=state)
+        self.assertTrue(ok)
+        self.assertEqual(state.load("OMI-2")["gated_sha"], "rebased-head")
 
 
 if __name__ == "__main__":

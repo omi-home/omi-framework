@@ -1,6 +1,7 @@
 """The gate: scope, no lost tests, each app's verify and omi-check, in the task's gate container."""
 from ..domain.findings import _slug
 from ..domain.collected import uncollected
+from ..domain.rebase_conflict import conflict_text
 from ..domain import dropped_comments
 from ..domain.dropped_tests import allows_drop, hidden_refusal, refusal
 from ..domain.stops import Stop, uncollected_stop
@@ -25,7 +26,18 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         extra = ("browser",) if touches_web(files) else ()
         stop_gate(p, sq, key)   # a killed command's gate job may still run in there
         name = p.containers.ensure(key, "gate", home=None, work=False, extra=extra)
-        prepared = p.jobs.prepare_slot(name, repo, key)
+        p.jobs.prepare_slot(name, repo, key)
+        # Rebase first, so scope, tests and verify judge the rebased tree (develop may have moved
+        # while the engineer ran); a conflict goes back to the engineer, never a stop for main.
+        rebased = p.jobs.job(name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                             "--base", sq.base_branch)
+        if not rebased["ok"]:
+            base_sha = p.state.load(key).get("base_sha")
+            log = p.containers.exec_(name, ["git", "log", "--oneline", f"{base_sha}..origin/{sq.base_branch}"],
+                                     workdir=f"/ws/{repo}", check=False).stdout.strip()
+            results.append("rebase: FAIL " + ", ".join(rebased["conflicts"]))
+            return False, conflict_text(key, sq.base_branch, rebased["conflicts"], log), [], None
+        results.append("rebase: ok")
         scope = p.jobs.job(name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch, "--files", *files)
         if scope.get("empty"):
@@ -92,7 +104,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                 return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
                                f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), [], None
         state = p.state.load(key)
-        state["gated_sha"] = prepared["head_sha"]
+        state["gated_sha"] = rebased["head_sha"]
         state["gated_patch_id"] = scope.get("patch_id")
         p.state.save(key, state)
         return True, "", [], None
