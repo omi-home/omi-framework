@@ -31,10 +31,14 @@ class PacketText(unittest.TestCase):
         self.assertEqual(packet_text.project_constraints("- no headings\n"), "- no headings\n")
 
     def test_project_constraints_fenced_lines_unchanged(self):
-        # Catches: a `# comment` in a code block rewritten as a heading.
-        text = "# A\n\n```\n# x\n```\n\n~~~\n## y\n~~~\n"
-        self.assertEqual(packet_text.project_constraints(text), "### A\n\n```\n# x\n```\n\n~~~\n## y\n~~~\n")
+        # Catches: a `# comment` in a code block rewritten as a heading, or a fence-like line closing early.
+        text = "# A\n\n```md\n```bash\n## B\n```\n\n~~~\n## y\n~~~\n"
+        self.assertEqual(packet_text.project_constraints(text), "### A\n\n```md\n```bash\n## B\n```\n\n~~~\n## y\n~~~\n")
 
+    def test_project_constraints_inline_backticks_do_not_open_fence(self):
+        # Catches: inline backticks swallowing a following heading as fenced content.
+        text = "# A\n```x``` is inline\n## B\n"
+        self.assertEqual(packet_text.project_constraints(text), "### A\n```x``` is inline\n#### B\n")
     def test_project_constraints_bom_and_crlf_gone(self):
         # Catches: a BOM or CRLF from a Windows editor reaching the packet.
         self.assertEqual(packet_text.project_constraints("﻿# A\r\n\r\ntext\r\n"), "### A\n\ntext\n")

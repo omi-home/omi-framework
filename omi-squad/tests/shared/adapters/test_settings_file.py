@@ -138,7 +138,7 @@ class SettingsFile(unittest.TestCase):
         # Catches: the `constraints` path not reaching the squad, or "null"/absent turning into a path.
         root = make_root(self.tmp, {**BASE, "constraints": "docs/constraints.md"})
         (root / "docs").mkdir()
-        (root / "docs" / "constraints.md").write_text("- Rule.\n", encoding="utf-8")
+        (root / "docs" / "constraints.md").write_text("﻿- Rule.\n", encoding="utf-8")
         self.assertEqual(settings_file.load(root).constraints, "docs/constraints.md")
         self.assertIsNone(settings_file.load(make_root(self.tmp / "null", {**BASE, "constraints": None})).constraints)
         self.assertIsNone(settings_file.load(make_root(self.tmp / "none", BASE)).constraints)
@@ -153,27 +153,32 @@ class SettingsFile(unittest.TestCase):
             return root
 
         cases = [
-            ("number", 42, None, "42"),
-            ("empty", "", None, "''"),
-            ("absolute", None, None, "docs/constraints.md"),   # replaced below with the host absolute path
-            ("outside", "../x.md", None, "../x.md"),
-            ("missing", "docs/missing.md", None, "docs/missing.md"),
-            ("folder", "docs", None, "docs"),
+            ("number", 42, None, "42", None),
+            ("empty", "", None, "''", None),
+            ("absolute", None, "absolute", "constraints.md", "relative to the workspace"),
+            ("outside", "../x.md", lambda r: (r.parent / "x.md").write_text("- outside\n", encoding="utf-8"),
+             "../x.md", "outside the workspace"),
+            ("missing", "docs/missing.md", None, "docs/missing.md", None),
+            ("folder", "docs", None, "docs", None),
             ("blank", "docs/blank.md",
-             lambda r: (r / "docs" / "blank.md").write_text("  \n", encoding="utf-8"), "docs/blank.md"),
+             lambda r: (r / "docs" / "blank.md").write_text("  \n", encoding="utf-8"), "docs/blank.md", None),
+            ("bom-only", "docs/bom.md",
+             lambda r: (r / "docs" / "bom.md").write_text("﻿\n\n", encoding="utf-8"), "docs/bom.md", None),
             ("not-utf8", "docs/bad.md",
-             lambda r: (r / "docs" / "bad.md").write_bytes(b"\xff\xfe not utf-8"), "docs/bad.md"),
+             lambda r: (r / "docs" / "bad.md").write_bytes(b"\xff\xfe not utf-8"), "docs/bad.md", None),
         ]
-        for name, value, setup, named in cases:
+        for name, value, setup, named, reason in cases:
             if name == "absolute":
                 root = self.tmp / name
-                value = str(root / "docs" / "constraints.md")
-                named = value
+                value = str((root / "docs" / "constraints.md").resolve())
+                setup = lambda r: (r / "docs" / "constraints.md").write_text("- rule\n", encoding="utf-8")
             with self.subTest(name), self.assertRaises(ConfigError) as ctx:
-                settings_file.load(root_of(name, value, setup))
+                settings_file.load(root_of(name, value, setup if callable(setup) else None))
             message = str(ctx.exception)
             self.assertTrue(message.startswith(".omi/omi-setting.json: constraints"), message)
             self.assertIn(named, message)
+            if reason:
+                self.assertIn(reason, message)
 
     def test_unreadable_setting(self):
         root = make_root(self.tmp, "{not json")

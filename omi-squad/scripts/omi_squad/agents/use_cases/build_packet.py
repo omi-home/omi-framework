@@ -64,9 +64,12 @@ def _project_constraints(p: Ports, sq: Squad) -> str:
     the settings were loaded stops the build instead of a packet without the rules."""
     rel = sq.constraints or ""
     text = p.files.read_workspace(rel)
-    if text is None or not text.strip():
+    if text is None:
         raise SquadError(f"{rel}: project constraints file missing or blank at packet build")
-    return project_constraints(text).strip("\n")
+    text = project_constraints(text)
+    if not text.strip():
+        raise SquadError(f"{rel}: project constraints file missing or blank at packet build")
+    return text.strip("\n")
 
 
 def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:

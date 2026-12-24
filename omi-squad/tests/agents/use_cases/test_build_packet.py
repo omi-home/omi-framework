@@ -189,11 +189,14 @@ class Packet(unittest.TestCase):
         self.assertNotIn("## Project Constraints", self._packet())
 
     def test_constraints_file_gone_at_build_raises(self):
-        # Catches: a packet built silently without the rules after the file disappeared.
-        ports = fake_ports(board=self._pc_board(), files=FakeFiles())
-        with self.assertRaises(SquadError) as ctx:
-            build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
-        self.assertIn("docs/constraints.md", str(ctx.exception))
+        # Catches: a packet built silently without the rules after the file disappeared or became BOM-only.
+        for content in (None, " \n", "﻿\n\n"):
+            with self.subTest(content=content):
+                workspace = {} if content is None else {"docs/constraints.md": content}
+                ports = fake_ports(board=self._pc_board(), files=FakeFiles(workspace=workspace))
+                with self.assertRaises(SquadError) as ctx:
+                    build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
+                self.assertIn("docs/constraints.md", str(ctx.exception))
 
     def test_rebuild_never_matches_new_findings(self):
         # Catches: a rebuild (task.md exists) planning an open finding that matches the item's files.

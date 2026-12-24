@@ -34,7 +34,7 @@ def design_feature(path: str) -> PurePosixPath:
 
 
 _HEADING = re.compile(r"^(\s{0,3})(#{1,6})((?:\s+.*)?)$")
-_FENCE = re.compile(r"^([`~]{3,})")
+_FENCE = re.compile(r"^(`{3,}(?=[^`]*$)|~{3,})")
 
 
 def project_constraints(text: str) -> str:
@@ -62,7 +62,8 @@ def project_constraints(text: str) -> str:
                 highest = level if highest is None else min(highest, level)
         else:
             states.append(True)
-            if stripped.startswith(fence):
+            close = re.fullmatch(re.escape(fence[0]) + "{" + str(len(fence)) + ",}\\s*", stripped)
+            if close:
                 fence = None
     shift = 0 if highest is None or highest >= 3 else 3 - highest
     out = []

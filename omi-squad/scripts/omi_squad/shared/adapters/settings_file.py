@@ -52,7 +52,7 @@ def _constraints(value, root: Path) -> str | None:
     if not target.is_file():
         raise bad("file not found")
     try:
-        text = target.read_text(encoding="utf-8")
+        text = target.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise bad(f"not readable as UTF-8: {exc}") from exc
     if not text.strip():
