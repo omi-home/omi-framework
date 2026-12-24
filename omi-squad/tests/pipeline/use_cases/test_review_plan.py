@@ -59,6 +59,34 @@ class PlanReview(PipelineBase):
         code, out, err = run_cli(self.sq.root, "review-plan", "docs/plans/p.md")
         self.assertEqual((code, out.strip()), (0, "no blocking findings (nits, if any, are findings on the board)"), err)
 
+    def test_review_plan_writes_and_names_constraints(self):
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.sq = dataclasses.replace(self.sq, constraints="docs/constraints.md")
+        (self.fake.root / "docs" / "constraints.md").write_text("- Keep tests focused.\n", encoding="utf-8")
+        self.assertIsNone(review_plan(self.ports(), self.sq, "docs/plans/p.md"))
+        runs = self.fake.runs("OMI-1")
+        self.assertEqual((runs / "constraints.md").read_text(encoding="utf-8"), "- Keep tests focused.\n")
+        request = (runs / "review-request.md").read_text(encoding="utf-8")
+        self.assertIn("/runs/OMI-1/constraints.md", request)
+        self.assertIn("Project Constraints and Global Constraints", request)
+
+    def test_review_plan_removes_stale_constraints_without_key(self):
+        run(self.ports(), self.sq, ["OMI-2"])
+        runs = self.fake.runs("OMI-1")
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "constraints.md").write_text("stale\n", encoding="utf-8")
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(review_plan(self.ports(), self.sq, "docs/plans/p.md"))
+        self.assertFalse((runs / "constraints.md").exists())
+        self.assertNotIn("Project Constraints", (runs / "review-request.md").read_text(encoding="utf-8"))
+
+    def test_review_plan_missing_constraints_raises(self):
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.sq = dataclasses.replace(self.sq, constraints="docs/constraints.md")
+        with self.assertRaisesRegex(SquadError, "constraints"):
+            review_plan(self.ports(), self.sq, "docs/plans/p.md")
+
     def test_review_plan_nit_only_does_not_stop(self):
         # Catches: review-plan stopping at findings for a nit-only review instead of recording and clearing.
         run(self.ports(), self.sq, ["OMI-2"])
@@ -118,7 +146,7 @@ class PlanCopyInMemory(unittest.TestCase):
         p = pipeline_fake_ports(board=PlanBoard(), state=FakeState({"OMI-1": {"base_sha": "b0"}}), runs=runs,
                                 containers=SimpleNamespace(remove_group=lambda owner: None),
                                 release_suite=SimpleNamespace(full_suite=lambda sq, repo, owner: (False, "red")))
-        stop = review_plan(p, SimpleNamespace(base_branch="develop"), "docs/plans/p.md")
+        stop = review_plan(p, SimpleNamespace(base_branch="develop", constraints=None), "docs/plans/p.md")
         self.assertEqual((stop.kind, stop.detail), ("suite_fail", "OMI-1: full suite fails on develop:\nred"))
         self.assertEqual(runs.read("OMI-1", "plan.md"), "# Plan\n")
         self.assertIsNone(runs.read("OMI-1", "review.md"))
@@ -133,7 +161,7 @@ class PlanCopyInMemory(unittest.TestCase):
                                 containers=SimpleNamespace(remove_group=lambda owner: None),
                                 release_suite=SimpleNamespace(full_suite=lambda sq, repo, owner: (False, "red")))
         with self.assertRaises(SquadError) as raised:
-            review_plan(p, SimpleNamespace(base_branch="develop"), "docs/plans/p.md")
+            review_plan(p, SimpleNamespace(base_branch="develop", constraints=None), "docs/plans/p.md")
         self.assertIn("no such plan file", str(raised.exception))
         self.assertIsNone(runs.read("OMI-1", "plan.md"))
 

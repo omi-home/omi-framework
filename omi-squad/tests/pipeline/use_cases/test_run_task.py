@@ -889,7 +889,7 @@ class ReviewInMemory(unittest.TestCase):
         self.runs = FakeFiles(runs={"OMI-2": {"review.md": "a.go:L1: bug: old\n", "gate-omi-check.log": "",
                                               "gate-api-1.log": "", "summary.md": ""}})
         self.state = FakeState({"OMI-2": {"gated_sha": "g1"}})
-        self.sq = SimpleNamespace(base_branch="develop")
+        self.sq = SimpleNamespace(base_branch="develop", constraints=None)
 
     def ports(self, review_text):
         self.agents = ReviewAgents(self.runs, review_text)

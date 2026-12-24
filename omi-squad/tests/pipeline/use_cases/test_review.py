@@ -9,18 +9,24 @@ from omi_squad.pipeline.use_cases.review import review
 HEADER = ("Engineer's proof that tests fail without the code (do not rerun it; a new check, limit, permission or "
           "error branch without proof is a `risk`):\n")
 ASK = "\nWrite /runs/OMI-2/review.md"
+CONSTRAINT_RULE = ("The packet's Project Constraints and Global Constraints bind this diff: a break of one is a `risk`; "
+                  "where the two contradict each other, write a `q` that quotes both lines.")
 PROOF = ("a.go:3 limit removed -> TestLimit failed", "a.go:9 refusal removed -> TestRefused failed")
 
 
 class ProofInRequest(unittest.TestCase):
-    def _requests(self, report, state=None, files=()):
+    def _requests(self, report, state=None, files=(), constraints=None, review_text="No findings.", expected_stop=None):
         """The run folder after a review of OMI-2 whose engineer wrote `report` (None: no report.md)."""
         runs = FakeFiles(runs={"OMI-2": {} if report is None else {"report.md": report}})
         item = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "medium", "stage": "gate",
                 "files": [{"path": p} for p in files], "parent": None}
         p = pipeline_fake_ports(board=FakeBoard(item=item), state=FakeState({"OMI-2": {"gated_sha": "g2", **(state or {})}}),
-                                runs=runs, agents=ReviewAgents(runs, "No findings.\n"))
-        self.assertIsNone(review(p, SimpleNamespace(base_branch="develop"), "OMI-2"))
+                                runs=runs, agents=ReviewAgents(runs, review_text))
+        stop = review(p, SimpleNamespace(base_branch="develop", constraints=constraints), "OMI-2")
+        if expected_stop is None:
+            self.assertIsNone(stop)
+        else:
+            self.assertEqual((stop.key, stop.kind), expected_stop)
         return runs
 
     def test_request_lists_the_proof_lines(self):
@@ -42,6 +48,24 @@ class ProofInRequest(unittest.TestCase):
         for name in ("review-request.md", "review-request-full.md"):
             with self.subTest(name):
                 self.assertIn(f"{HEADER}- {PROOF[0]}\n{ASK}", runs.read("OMI-2", name))
+
+    def test_request_names_project_constraints_on_re_review(self):
+        runs = self._requests(f"Status: DONE\nRulings: none\nProof: {PROOF[0]}\n",
+                              {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode", "reviewed_sha": "g1"},
+                              constraints="docs/constraints.md")
+        for name in ("review-request.md", "review-request-full.md"):
+            with self.subTest(name):
+                request = runs.read("OMI-2", name)
+                self.assertIn(CONSTRAINT_RULE, request)
+                self.assertIn("Task packet: /runs/OMI-2/task.md\n" + CONSTRAINT_RULE, request)
+
+    def test_request_does_not_name_project_constraints_without_key(self):
+        runs = self._requests("Status: DONE\nRulings: none\n")
+        self.assertNotIn("Project Constraints", runs.read("OMI-2", "review-request.md"))
+
+    def test_q_finding_stops_review(self):
+        runs = self._requests("docs/plans/p.md:L1: q: project rule conflicts with plan\n", review_text="docs/plans/p.md:L1: q: project rule conflicts with plan\n", expected_stop=("OMI-2", "findings"))
+        self.assertEqual(runs.read("OMI-2", "review.md"), "docs/plans/p.md:L1: q: project rule conflicts with plan\n")
 
     def test_re_review_diff_is_limited_to_the_task_files(self):
         # Catches: a re-review after a rebase diffing other tasks' commits (pulled in since the

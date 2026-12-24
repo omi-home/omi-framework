@@ -20,14 +20,32 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
     plan = p.runs.read_workspace(plan_rel)   # the plan lives in the workspace
     if plan is None:
         raise SquadError(f"{plan_rel}: no such plan file")
+    constraints = None
+    if getattr(sq, "constraints", None):
+        constraints = p.runs.read_workspace(sq.constraints)
+        if constraints is None:
+            raise SquadError(f"{sq.constraints}: no such constraints file")
+        p.runs.write(key, "constraints.md", constraints)
+    else:
+        p.runs.remove(key, "constraints.md")
     p.runs.write(key, "plan.md", plan)
-    request = write(p, key, "review-request.md", "\n".join([
+    request_lines = [
         f"# Plan review: {plan_rel}", "",
         f"Repository: /ws/{repo}. Review the whole plan's change: `git diff {start}..origin/{sq.base_branch}`.",
         f"The plan: /runs/{key}/plan.md.",
+    ]
+    if constraints is not None:
+        request_lines += [
+            "The project's constraints: /runs/{}/constraints.md.".format(key),
+            "The Project Constraints and Global Constraints bind this plan: a break of one is a `risk`; "
+            "where the two contradict each other, write a `q` that quotes both lines.",
+        ]
+    request_lines += [
         f"Every task passed its gate and the full suite passes on {sq.base_branch}: look for what crosses tasks.", "",
         f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",
-        "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`"]) + "\n")
+        "`<file>:L<a>[-<b>]: <bug|risk|nit|q>: <text>`, or `No findings.`",
+    ]
+    request = write(p, key, "review-request.md", "\n".join(request_lines) + "\n")
     try:
         # the gates ran only the commands their tasks touched
         ok, suite = p.release_suite.full_suite(sq, repo, owner=key)
