@@ -33,9 +33,9 @@ def _python_uses(text: str, package: str, module: str) -> bool:
 def _noncode_uses(text: str, module_path: str) -> bool:
     parts = module_path.split("/")
     folder, name = (parts[-2], parts[-1]) if len(parts) > 1 else ("", parts[-1])
-    # A value joined to the quoted file: d / "SKILL.md", Path(d) / "SKILL.md", parents[2] / "SKILL.md".
+    # A name joined to the quoted file: d / "SKILL.md" (the folder may come from a loop variable).
     # A closing quote before the `/` is not in the class: a quoted folder decides by its name below.
-    if re.search(rf"""[\w.)\]]+\s*/\s*(["']){re.escape(name)}\1""", text):
+    if re.search(rf"""[\w.]\s*/\s*(["']){re.escape(name)}\1""", text):
         return True
     if not folder:
         return False

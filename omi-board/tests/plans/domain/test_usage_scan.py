@@ -52,8 +52,6 @@ class Uses(unittest.TestCase):
         skill = "omi-skills/skills/plan/SKILL.md"
         t = "omi-skills/tests/test_skills.py"
         self.assertTrue(uses(t, '(d / "SKILL.md").read_text()\n', skill))
-        self.assertTrue(uses(t, 'Path(d) / "SKILL.md"\n', skill))
-        self.assertTrue(uses(t, 'Path(__file__).parents[2] / "SKILL.md"\n', skill))
 
     def test_noncode_needs_whole_parent_segment_and_a_path(self):
         skill = "omi-skills/skills/plan/SKILL.md"
