@@ -18,6 +18,7 @@ class Squad:
     label: str
     field_feedback: dict | None = None   # the project's `field_feedback` section; None without a workspace
     quality_control_docker: bool = False   # quality control gets the host's Docker
+    constraints: str | None = None   # the project constraints file, relative to the workspace, with `/` separators
 
 
 def label_of(path: str) -> str:

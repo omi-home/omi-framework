@@ -23,6 +23,22 @@ class PacketText(unittest.TestCase):
         with self.assertRaises(SquadError):
             packet_text.design_feature("docs/design")
 
+    def test_project_constraints_headings_go_below_level_2(self):
+        # Catches: a `#`/`##` heading in the file ending the packet's `## Project Constraints` section.
+        self.assertEqual(packet_text.project_constraints("# A\n\n## B\n"), "### A\n\n#### B\n")
+        self.assertEqual(packet_text.project_constraints("### A\n"), "### A\n")
+        self.assertEqual(packet_text.project_constraints("# A\n###### B\n"), "### A\n###### B\n")
+        self.assertEqual(packet_text.project_constraints("- no headings\n"), "- no headings\n")
+
+    def test_project_constraints_fenced_lines_unchanged(self):
+        # Catches: a `# comment` in a code block rewritten as a heading.
+        text = "# A\n\n```\n# x\n```\n\n~~~\n## y\n~~~\n"
+        self.assertEqual(packet_text.project_constraints(text), "### A\n\n```\n# x\n```\n\n~~~\n## y\n~~~\n")
+
+    def test_project_constraints_bom_and_crlf_gone(self):
+        # Catches: a BOM or CRLF from a Windows editor reaching the packet.
+        self.assertEqual(packet_text.project_constraints("﻿# A\r\n\r\ntext\r\n"), "### A\n\ntext\n")
+
     def test_finding_line(self):
         f = {"key": "F-1", "repo": "sandbox/api", "file": "a.go", "line_start": 3, "line_end": 5,
              "severity": "nit", "text": "tidy"}

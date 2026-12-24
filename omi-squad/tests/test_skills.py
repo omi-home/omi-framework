@@ -218,6 +218,13 @@ class Skill(unittest.TestCase):
         row = next(line for line in body.splitlines() if "`Docker changed during the run: ...`" in line)
         self.assertIn("(this workspace's own)` needs no report when a task merged during the run", row)
 
+    def test_engineer_template_project_constraints(self):
+        # Catches: an engineer settling a contradiction with the project constraints on its own.
+        engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in engineer.splitlines()
+                      if "Project Constraints" in line and "NEEDS_DECISION" in line)
+        self.assertIn("Global Constraints", bullet)
+
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):
             with self.subTest(role):

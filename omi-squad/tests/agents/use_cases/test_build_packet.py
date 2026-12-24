@@ -150,6 +150,51 @@ class Packet(unittest.TestCase):
         self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
         self.assertEqual(self.board.finding("show", f1)["fixed_by"], "OMI-2")
 
+    def _pc_board(self):
+        return FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "body": "build it",
+                               "parent": None, "effective_level": "medium", "files": [], "links": []})
+
+    def _pc_sq(self):
+        return Squad(root=PurePosixPath("ws"), base_branch="develop", max_parallel=1, max_attempts=3,
+                     gate_slots=1, profiles={}, apps=[], label="x", constraints="docs/constraints.md")
+
+    def test_project_constraints_section_before_global(self):
+        # Catches: the rules living only in the plan (copied by hand, forgotten), or after Global Constraints.
+        fake_board = self._pc_board()
+        fake_files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n",
+                                          "docs/constraints.md": "- Every test names the bug it catches.\n"})
+        fake_board.item["links"] = [{"kind": "plan", "target": "docs/plans/shop.md"}]
+        build_packet.build(fake_ports(board=fake_board, files=fake_files), self._pc_sq(), "OMI-2", "task/OMI-2")
+        text = fake_files.read("OMI-2", "task.md")
+        self.assertLess(text.index("## Project Constraints\n"), text.index("## Global Constraints\n"))
+        self.assertIn("These hold for every task. When one contradicts the task or the Global Constraints, "
+                      "do not choose: finish with `Status: NEEDS_DECISION` and quote both lines, "
+                      "with your recommended answer.\n\n- Every test names the bug it catches.\n\n"
+                      "## Global Constraints", text)
+
+    def test_project_constraints_rebuilt_from_changed_file(self):
+        # Catches: the packet cached at dispatch (stale rules after the file is edited mid-run).
+        fake_files = FakeFiles(workspace={"docs/constraints.md": "- Old rule.\n"})
+        ports = fake_ports(board=self._pc_board(), files=fake_files)
+        build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
+        self.assertIn("- Old rule.", fake_files.read("OMI-2", "task.md"))
+        fake_files.workspace["docs/constraints.md"] = "- New rule.\n"
+        build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
+        text = fake_files.read("OMI-2", "task.md")
+        self.assertIn("- New rule.", text)
+        self.assertNotIn("- Old rule.", text)
+
+    def test_no_constraints_key_no_project_section(self):
+        # Catches: an empty `## Project Constraints` section in every packet without the key.
+        self.assertNotIn("## Project Constraints", self._packet())
+
+    def test_constraints_file_gone_at_build_raises(self):
+        # Catches: a packet built silently without the rules after the file disappeared.
+        ports = fake_ports(board=self._pc_board(), files=FakeFiles())
+        with self.assertRaises(SquadError) as ctx:
+            build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
+        self.assertIn("docs/constraints.md", str(ctx.exception))
+
     def test_rebuild_never_matches_new_findings(self):
         # Catches: a rebuild (task.md exists) planning an open finding that matches the item's files.
         build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")
