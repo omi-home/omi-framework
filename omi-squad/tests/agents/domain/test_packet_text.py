@@ -88,6 +88,14 @@ class PacketText(unittest.TestCase):
         text = "Rules:\n- a long rule that\n  wraps here\n---\n"
         self.assertEqual(packet_text.project_constraints(text), text)
 
+    def test_project_constraints_nested_or_deep_list_underline_stays(self):
+        # Catches: the walk-back stopping at an indented or table line before reaching the list item.
+        for text in ("- a rule\n    - nested\n  goes on\n---\n",
+                     "- a rule\n    wraps deep\n  wraps here\n---\n",
+                     "- a rule\n  | x\n  goes on\n---\n"):
+            with self.subTest(text=text):
+                self.assertEqual(packet_text.project_constraints(text), text)
+
     def test_project_constraints_heading_after_list_break_stays_heading(self):
         # Catches: the walk-back carrying a list item past the `---` that follows it into the next paragraph.
         self.assertEqual(packet_text.project_constraints("- a\n---\nPart\n---\n"), "- a\n---\n### Part\n")
