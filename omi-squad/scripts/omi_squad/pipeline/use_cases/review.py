@@ -66,7 +66,7 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
                  f"Diff to review: `{diff}`" + suffix,
                  f"Task packet: /runs/{key}/task.md",
                  "Gate logs (tests already ran; do not re-run them): "
-                + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
+                  + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
         if sq.constraints:
             lines.insert(5, "The packet's Project Constraints and Global Constraints bind this diff: a break of one is a `risk`; "
                          "where the two contradict each other, write a `q` that quotes both lines. A `q` never carries "
