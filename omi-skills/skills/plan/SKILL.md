@@ -34,7 +34,7 @@ signature a task changes, generated code included (regenerating a client changes
 methods), grep its callers and list each one that must change as `Modify:`. In an existing codebase follow its patterns; a split of a file you touch
 that has grown unwieldy is fine.
 
-For each file a task modifies, list every test that uses it (imports the module) as `Test:` in
+For each file a task modifies, list every test that uses it (imports the module, or reads the file when it is not code) as `Test:` in
 that task. A test you judge unaffected by the change goes on the task's Unaffected line instead,
 with the reason: `- Unaffected: \`path/to/test.py\` (fixtures only)`. `init` refuses a plan with a
 test missing from both.
