@@ -22,7 +22,14 @@ function paintHistory() {
   if (el && data) el.innerHTML = historyList(data.history, Date.now());
 }
 async function applyShow(show) { if (!show?.accounts) return; data = { ...show, csrf: data?.csrf }; draw(); }
-async function load() { data = await loadShow(); draw(); }
+async function load() {
+  const show = await loadShow();
+  // Unchanged payload: leave the DOM alone (the refresh runs on every board beat now;
+  // repainting would drop scroll and focus the user is not using on a field right then).
+  const same = data && JSON.stringify({ ...show, csrf: data.csrf }) === JSON.stringify(data);
+  if (same) return;
+  data = show; draw();
+}
 
 function draw() {
   if (!host || !data) return;

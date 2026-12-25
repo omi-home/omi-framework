@@ -275,9 +275,16 @@ function render() {
 }
 
 function onBoard(next) {
-  // Only signs moved: keep the snapshot (clocks keep ticking on it) and render nothing,
-  // so scroll positions and card nodes stay put between beats.
-  if (onlySignsChanged(snap, next, Date.now())) { snap = next; return; }
+  // Only signs moved: keep the snapshot (clocks keep ticking on it) and skip the board
+  // render, so scroll positions and card nodes stay put between beats. The rail and the
+  // open Settings page still refresh: their data is not in the snapshot, and a quota
+  // poll or a settings write from elsewhere also pushes an unchanged snapshot.
+  if (onlySignsChanged(snap, next, Date.now())) {
+    snap = next;
+    if (state.view === "settings") showSettings($("#content"), true);
+    refreshRail();
+    return;
+  }
   const d = diffSnapshots(snap, next);
   flash = new Set([...d.added, ...d.moved, ...d.changed]);
   const known = snap ? new Set(snap.events.map((e) => `${e.key}|${e.at}|${e.field}|${e.new}`)) : null;

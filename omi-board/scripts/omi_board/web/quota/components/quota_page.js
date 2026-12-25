@@ -19,7 +19,7 @@ function cardHtml(c, subscription, probing, error) {
     ${bars ? `<div class="bars">${bars}</div>` : ""}<div class="used">${esc(c.note)}</div>${error || c.error ? `<div class="error" style="color:var(--st-blocked)">${esc(error || c.error)}</div>` : ""}</li>`;
 }
 
-let seq = 0;
+let seq = 0, lastShown = null;
 const probing = new Set(), errors = new Map();
 
 export async function showQuota(el, onData) {
@@ -27,6 +27,11 @@ export async function showQuota(el, onData) {
   try {
     const data = await loadQuota(), now = Date.now();
     if (mine !== seq) return null; // a newer fetch owns the rail
+    // Same payload as last paint: leave the DOM alone (a beat-driven refresh every 30s
+    // must not flicker the rail or re-enable a probe button while its probe runs).
+    const shown = JSON.stringify(data);
+    if (shown === lastShown && el.innerHTML) return data;   // unchanged: no repaint, no history repaint
+    lastShown = shown;
     el.innerHTML = data.accounts.map((a) => cardHtml(quotaCard(a, now), !!a.quota_source, probing.has(a.name), errors.get(a.name))).join("") || `<li class="faint qmsg">No accounts.</li>`;
     el.onclick = async (e) => {
       const b = e.target.closest("[data-probe]"); if (!b || b.disabled) return;
@@ -35,6 +40,7 @@ export async function showQuota(el, onData) {
       const r = await probeAccount(name, data.csrf);
       if (!r.ok) errors.set(name, r.error);
       probing.delete(name);
+      lastShown = null;   // the probe changed the payload: force the next paint
       await showQuota(el, onData);
     };
     onData?.(data);

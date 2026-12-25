@@ -156,7 +156,10 @@ test("board page smoke",
     }
   });
 
-test("a new sign alone does not re-render the page, a real change does", async () => {
+test("a new sign alone does not re-render the page, a real change does",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+  assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
   // Catches: a 30s sign beat re-rendering the board (scroll jumps) although nothing visible
   // changed, and the inverse: the no-render shortcut swallowing a real change, leaving a
   // stale page. The node identity proves no render happened; the title change proves the
@@ -165,9 +168,7 @@ test("a new sign alone does not re-render the page, a real change does", async (
   let server, browser, page;
   const errors = [];
   try {
-    const { task } = seedBoard(root);
-    cli(root, ["move", "--stage", "running", task]);
-    cli(root, ["live", "beat", `${task}=working`]);
+    const { task } = seedStoppedBoard(root);
     server = await startServer(root);
     browser = await chromium.launch();
     page = await browser.newPage();
