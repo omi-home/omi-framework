@@ -192,6 +192,57 @@ test("a new sign alone does not re-render the page, a real change does",
   }
 });
 
+test("settings refresh keeps its nodes until the data changes, and a failed save redraws",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+    assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
+    // The draw/skip logic needs a real DOM, which settings_page.test.mjs cannot give it
+    // (no jsdom in this repo), so these checks live here (fix-2 #3).
+    // Catches: a beat refresh (every 30s) redrawing Settings with unchanged data (scroll
+    // and focus lost), staying stale when the data does change, and a failed save leaving
+    // the control showing the value that was not saved.
+    const root = mkdtempSync(join(tmpdir(), "omi-board-settings-"));
+    let server, browser, page;
+    const errors = [];
+    try {
+      const { task } = seedStoppedBoard(root);
+      server = await startServer(root);
+      browser = await chromium.launch();
+      page = await browser.newPage();
+      page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForSelector(`[data-key="${task}"]`);
+      await page.click('a[data-view="settings"]');
+      await page.waitForSelector('[data-range="quota_threshold"]');
+      const slider = page.locator('[data-range="quota_threshold"]');
+      const node = await slider.evaluateHandle((n) => n);
+      // A sign beat pushes an unchanged snapshot: the refresh must leave Settings alone.
+      cli(root, ["live", "beat", `${task}=working`]);
+      await page.waitForTimeout(3000);
+      assert.equal(await node.evaluate((n) => n.isConnected), true);
+      // Changed setting: the next beat redraws with the new value.
+      cli(root, ["squad-config", "set", "quota_threshold", "70"]);
+      await page.waitForFunction(() => document.querySelector('[data-range="quota_threshold"]')?.value === "70");
+      assert.equal(await node.evaluate((n) => n.isConnected), false);
+      // Failed save: the control goes back to the saved value.
+      await page.route("**/api/settings/setting/quota_threshold", async (route) => {
+        if (route.request().method() === "PUT") await route.abort();
+        else await route.continue();
+      });
+      const slider2 = page.locator('[data-range="quota_threshold"]');
+      await slider2.fill("55");
+      await slider2.dispatchEvent("change");
+      await page.waitForFunction(() => document.querySelector('[data-range="quota_threshold"]')?.value === "70");
+      assert.deepEqual(errors, []);
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      if (server) { server.child.kill("SIGTERM"); }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
 test("a stale sign turns the strip and the open panel stopped with no new data",
   { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
   async () => {

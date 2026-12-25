@@ -22,12 +22,13 @@ function paintHistory() {
   if (el && data) el.innerHTML = historyList(data.history, Date.now());
 }
 async function applyShow(show) { if (!show?.accounts) return; data = { ...show, csrf: data?.csrf }; draw(); }
-async function load() {
+async function load(refresh = false) {
   const show = await loadShow();
-  // Unchanged payload: leave the DOM alone (the refresh runs on every board beat now;
-  // repainting would drop scroll and focus the user is not using on a field right then).
-  const same = data && JSON.stringify({ ...show, csrf: data.csrf }) === JSON.stringify(data);
-  if (same) return;
+  // A refresh (`showSettings(el, true)`, on every board beat) with an unchanged payload
+  // leaves the DOM alone: repainting would drop scroll and focus. A first load and the
+  // load after a failed save (`load()`) always draw, so a control keeps its saved value.
+  const same = refresh && data && JSON.stringify({ ...show, csrf: data.csrf }) === JSON.stringify(data);
+  if (same) { data = { ...data, csrf: show.csrf }; return; }   // keep the new load's CSRF token
   data = show; draw();
 }
 
@@ -352,6 +353,6 @@ export function showSettings(el, refresh) {
   if (data && fresh) draw();
   // do not redraw under a field being typed in or a dialog being filled
   if ((fresh || refresh) && !el.contains(document.activeElement?.closest("input")) && !document.querySelector("dialog[open]")) {
-    load().catch((e) => { if (!data) el.innerHTML = `<p class="muted" style="padding:20px">Could not load settings: ${esc(e.message)}</p>`; });
+    load(refresh).catch((e) => { if (!data) el.innerHTML = `<p class="muted" style="padding:20px">Could not load settings: ${esc(e.message)}</p>`; });
   }
 }
