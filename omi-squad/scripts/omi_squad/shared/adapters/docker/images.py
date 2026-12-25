@@ -59,7 +59,7 @@ def content_digest(paths: tuple[Path, ...]) -> str:
     for entry in paths:
         if entry.is_dir():
             pairs += [(path.relative_to(entry).as_posix().encode("utf-8"), path.read_bytes())
-                      for path in sorted(entry.rglob("*"))
+                      for path in entry.rglob("*")
                       if path.is_file() and not _ignored(path, entry)]
         elif entry.is_file():
             pairs.append((entry.name.encode("utf-8"), entry.read_bytes()))
