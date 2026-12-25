@@ -317,7 +317,7 @@ class LowRisk(PipelineBase):
         path = re.search(r"`([^`]+)`", stops[0].detail).group(1).split()[-1]
         self.assertTrue(path.endswith("gate-fail-1.md"), path)
         self.fake.agent = self.fake.agent_writes({"a.go": "package a // fixed\n"})
-        code, out, err = run_cli(self.sq.root, "fix", "OMI-2", str(self.fake.runs("OMI-2") / Path(path).name))
+        code, out, err = run_cli(self.sq.root, "fix", "OMI-2", path)
         self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
         self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // fixed")
         self.assertIn("gate-fail-1.md", " ".join(self.fake.harness_argvs()[-1]))
