@@ -238,7 +238,7 @@ class SettingsFile(unittest.TestCase):
     def test_locate_plugin_override_missing(self):
         # Catches: a plugin folder variable naming a missing folder (or a file) returning that path
         # unchecked, so the failure comes later as a traceback instead of one line naming the variable;
-        # also heard a sibling existing: a bad override never falls back to the sibling or install.
+        # also when a sibling exists: a bad override never falls back to the sibling or install.
         missing = self.tmp / "does-not-exist"
         sibling = self.tmp / "checkout" / "omi-lint"
         sibling.mkdir(parents=True)
