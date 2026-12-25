@@ -19,7 +19,7 @@ export function flow(item, nowMs) {
     if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked && steps[cur].state !== "wait" ? "now" : "done") : ""}"></span>`;
     const liveStep = s.state === "now" || s.state === "fail" || s.state === "wait";
     const sent = s.sentBack ? `<span class="rwn" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
-    const icon = s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : s.state === "wait" ? "‖" : STEP_ICON[s.id];
+    const icon = s.state === "skipped" ? "–" : s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : s.state === "wait" ? "‖" : STEP_ICON[s.id];
     let extra = "";
     if (liveStep) {
       const h = stepDetail(s).harness;
@@ -27,7 +27,9 @@ export function flow(item, nowMs) {
       extra = `<span class="meta"><span class="slot">${esc(s.agent)}</span> <span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since)}</span></span>` +
         (chip ? `<span class="hdot" style="--hc:${chip.color}" aria-hidden="true">${esc(chip.mono)}</span>` : "");
     }
-    html += `<span class="step ${s.state === "todo" ? "" : s.state}" ${liveStep ? `${TIP} data-tip="${esc(item.key)}"` : ""}><span class="n">${icon}${sent}</span><span class="lbl">${esc(s.label + (s.state === "fail" ? " · blocked" : ""))}</span>${extra}</span>`;
+    if (s.state === "skipped") extra = '<span class="meta">not needed</span>';
+    const titleAttr = s.state === "skipped" ? ' title="low risk: no review"' : "";
+    html += `<span class="step ${s.state === "todo" ? "" : s.state}"${titleAttr} ${liveStep ? `${TIP} data-tip="${esc(item.key)}"` : ""}><span class="n">${icon}${sent}</span><span class="lbl">${esc(s.label + (s.state === "fail" ? " · blocked" : ""))}</span>${extra}</span>`;
   });
   const color = blocked ? "var(--st-blocked)" : steps[cur]?.state === "wait" ? "var(--st-waiting)" : STEP_COLOR[steps[cur]?.id] || "var(--accent)";
   return `<div class="flow" style="--c:${color}">${html}</div>`;

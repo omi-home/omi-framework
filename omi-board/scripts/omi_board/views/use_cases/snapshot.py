@@ -5,25 +5,58 @@ from ..domain.agent_view import EVENT_LIMIT, agent
 from ..ports import Ports
 
 
+def _before_wait(events, idx):
+    """(index, event) of the first entry to the wait ending at idx (always a waiting event),
+    skipping waiting -> gate -> waiting round trips."""
+    while (idx >= 2 and events[idx - 1]["old_value"] == "waiting" and events[idx - 1]["new_value"] == "gate"
+           and events[idx - 2]["new_value"] == "waiting" and events[idx]["old_value"] == events[idx - 1]["new_value"]):
+        idx -= 2
+    return idx, events[idx]
+
+
+def _is_recheck(events, idx) -> bool:
+    return events[idx]["new_value"] == "gate" and events[idx]["old_value"] == "merging"
+
+
 def _item_extra(p: Ports, row, stage_events) -> dict:
     key, item_id = row["key"], row["id"]
     data = p.items.item_dict(row)
     events = stage_events.get(item_id, [])
     trail, reworks = {}, {}
-    for e in events:
-        trail[e["new_value"]] = e["created_at"]
-        if e["new_value"] == "fixing":
-            reworks[e["old_value"]] = reworks.get(e["old_value"], 0) + 1
+    for i, e in enumerate(events):
+        entering_recheck = _is_recheck(events, i)
+        # The stage before a gate entered from merging is the merge itself.
+        if e["new_value"] == "fixing" and i > 0 and _is_recheck(events, i - 1):
+            reworks["merging"] = reworks.get("merging", 0) + 1
+        elif e["new_value"] == "fixing":
+            under = e["old_value"]
+            if under == "waiting" and i > 0:
+                under = _before_wait(events, i - 1)[1]["old_value"]
+            reworks[under] = reworks.get(under, 0) + 1
+        leaving_recheck = e["old_value"] == "gate" and i > 0 and _is_recheck(events, i - 1)
+        if not entering_recheck and not leaving_recheck:
+            trail[e["new_value"]] = e["created_at"]
     entry = len(events) - 1   # the event that first entered this wait: skip waiting -> gate -> waiting round trips
-    if data.get("stage") == "waiting":
-        while (entry >= 2 and events[entry - 1]["old_value"] == "waiting" and events[entry - 1]["new_value"] == "gate" and events[entry - 2]["new_value"] == "waiting"
-               and events[entry]["old_value"] == events[entry - 1]["new_value"]):
-            entry -= 2
-    first = events[entry] if events else None
+    if data.get("stage") == "waiting" and events:
+        entry, first_event = _before_wait(events, entry)
+        first = first_event
+    else:
+        first = events[entry] if events else None
+    rechecking = False
+    if events:
+        if data.get("stage") == "gate" and _is_recheck(events, len(events) - 1):
+            rechecking = True
+        elif data.get("stage") == "waiting" and first is not None and first["old_value"] == "gate":
+            # The wait starts at a gate; that gate was a re-check if entered from merging.
+            gate_idx = entry - 1
+            if gate_idx >= 0 and _is_recheck(events, gate_idx):
+                rechecking = True
+    queued = any(q["key"] == key and q["state"] == "queued" for q in p.coordination.queue_list())
     runs = p.runs.list_runs(key)
     t = p.runs.totals(key)
     last = runs[-1] if runs else None
     data.update(
+        rechecking=rechecking, queued=queued,
         stage_since=first["created_at"] if first else None,
         stage_before=first["old_value"] if first and data.get("stage") == "waiting" else None,
         cost_usd=t["cost_usd"], runs=t["runs"],

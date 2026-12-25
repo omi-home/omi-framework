@@ -155,6 +155,8 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .step .rwn { position: absolute; top: -7px; right: -9px; font: 600 9.5px var(--font); padding: 0 3px; border-radius: 99px; background: var(--surface); color: var(--st-progress); border: 1px solid color-mix(in srgb, var(--st-progress) 50%, transparent); line-height: 1.3; }
 .step.done { color: var(--text-muted); }
 .step.done .n { border-color: var(--st-done); color: var(--st-done); background: color-mix(in srgb, var(--st-done) 18%, var(--surface-2)); }
+.step.skipped { color: var(--text-faint); }
+.step.skipped .n { border-style: dashed; border-color: var(--text-faint); background: transparent; color: var(--text-faint); animation: none; }
 .step.now { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--c) 12%, transparent); cursor: help; }
 .step.now .n { border-color: var(--c); color: var(--c); background: color-mix(in srgb, var(--c) 22%, var(--surface-2)); animation: ring 1.8s var(--ease) infinite; }
 .step.wait { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--st-waiting) 12%, transparent); cursor: help; }
