@@ -540,6 +540,35 @@ class Schema(unittest.TestCase):
         self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
         conn.close()
 
+    def test_live_signs_migration_keeps_rows_and_takes_one_sign_per_item(self):
+        # Catches: migration 16 losing items of a v15 board, or two signs for one item being kept.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:15]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title, priority)"
+                         " VALUES (1, 1, 'OMI-1', 'task', 'T', 'p2')")
+            before = [tuple(r) for r in conn.execute("SELECT id, key, title FROM items ORDER BY id")]
+            conn.commit()
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, 16)))
+            conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT id, key, title FROM items ORDER BY id")],
+                             before)
+            item_id = conn.execute("SELECT id FROM items WHERE key='OMI-1'").fetchone()[0]
+            conn.execute("INSERT INTO live_signs(item_id, state, signed_at) VALUES (?, 'working', 't1')", (item_id,))
+            with self.assertRaises(sqlite3.IntegrityError):   # one sign per item
+                conn.execute("INSERT INTO live_signs(item_id, state, signed_at) VALUES (?, 'waiting_slot', 't2')",
+                             (item_id,))
+            with self.assertRaises(sqlite3.IntegrityError):   # state CHECK
+                conn.execute("INSERT INTO live_signs(item_id, state, signed_at) VALUES (999, 'idle', 't3')")
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        finally:
+            conn.close()
+
     def test_older_board_migrates_on_open(self):
         # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
         root = make_root(self.tmp)

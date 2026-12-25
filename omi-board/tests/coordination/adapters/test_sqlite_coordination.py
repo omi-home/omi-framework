@@ -40,3 +40,11 @@ def test_sqlite_coordination_locks_queue_and_files(board):
         assert repo.merging_exists() is True
         assert repo.queue_list() == [{"position": 1, "key": "OMI-1", "state": "merging"}]
         assert repo.delete_queue(repo.queued_row(item_id)["id"]) == 1
+
+        # signs of life: upsert per item, read by key, delete by item id
+        repo.upsert_live_sign(item_id, "working", "2026-12-25T10:00:00.000Z")
+        repo.upsert_live_sign(item_id, "waiting_slot", "2026-12-25T10:00:30.000Z")   # replaces, never a second row
+        assert repo.live_signs() == [{"key": "OMI-1", "state": "waiting_slot", "at": "2026-12-25T10:00:30.000Z"}]
+        assert repo.delete_live_sign(item_id) == 1
+        assert repo.delete_live_sign(item_id) == 0   # already gone: no error
+        assert repo.live_signs() == []

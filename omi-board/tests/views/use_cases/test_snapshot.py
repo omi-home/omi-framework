@@ -248,6 +248,19 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(set(cli), set(got))
         for key, expected in cli.items():
             self.assertEqual({k: got[key][k] for k in expected}, expected)
+
+    def test_live_sign(self):
+        # Catches: an item's sign of life (or its absence) missing from the snapshot.
+        self.assertIsNone(self.items()[self.t1]["live"])
+        run_cli(self.root, "live", "beat", self.t1 + "=working", self.t3 + "=waiting_slot")
+        items = self.items()
+        self.assertEqual(items[self.t1]["live"]["state"], "working")
+        self.assertTrue(items[self.t1]["live"]["at"])
+        self.assertEqual(items[self.t3]["live"]["state"], "waiting_slot")
+        self.assertIsNone(items[self.t2]["live"])
+        run_cli(self.root, "live", "clear", self.t1)
+        self.assertIsNone(self.items()[self.t1]["live"])
+
     def test_first_fixing_is_not_a_rework_from_the_newest_event(self):
         # Catches: a first hand-placed `fixing` reading the newest event as its predecessor, so an item
         # now at a re-check gate shows a false "sent back 1x" at Merge (F-250).
@@ -305,6 +318,7 @@ class SnapshotWholeDict(unittest.TestCase):
                  "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
                  "estimate": None, "repo": None, "plan_task_number": None, "parent": None, "milestone": None,
                  "labels": [], "files": [], "depends_on": [], "links": [], "rechecking": False, "queued": False,
+                 "live": None,
                  "stage_since": None, "stage_before": None, "cost_usd": 0, "runs": 0, "last_run": None,
                  "open_findings": 0, "trail": {}, "reworks": {},
                  "agents": {"engineer": None, "review": None}},
@@ -312,6 +326,7 @@ class SnapshotWholeDict(unittest.TestCase):
                  "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
                  "estimate": None, "repo": None, "plan_task_number": None, "parent": "OMI-1", "milestone": None,
                  "labels": [], "files": [], "depends_on": [], "links": [], "rechecking": False, "queued": False,
+                 "live": None,
                  "stage_since": None, "stage_before": None, "cost_usd": 0.31, "runs": 1,
                  "last_run": {"slot": "eng-1", "outcome": "pass", "model": "opus", "at": "T"},
                  "open_findings": 1, "trail": {}, "reworks": {},

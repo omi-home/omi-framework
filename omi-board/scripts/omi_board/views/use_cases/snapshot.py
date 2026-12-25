@@ -31,7 +31,7 @@ def _rework_stage(events, i) -> str:
     return events[i]["old_value"]
 
 
-def _item_extra(p: Ports, row, stage_events, queued_keys) -> dict:
+def _item_extra(p: Ports, row, stage_events, queued_keys, signs) -> dict:
     key, item_id = row["key"], row["id"]
     data = p.items.item_dict(row)
     events = stage_events.get(item_id, [])
@@ -59,7 +59,7 @@ def _item_extra(p: Ports, row, stage_events, queued_keys) -> dict:
     t = p.runs.totals(key)
     last = runs[-1] if runs else None
     data.update(
-        rechecking=rechecking, queued=queued,
+        rechecking=rechecking, queued=queued, live=signs.get(key),
         stage_since=first["created_at"] if first else None,
         stage_before=first["old_value"] if first and data.get("stage") == "waiting" else None,
         cost_usd=t["cost_usd"], runs=t["runs"],
@@ -80,6 +80,7 @@ def _unhandled_findings(p: Ports) -> list[dict]:
 
 def snapshot(p: Ports) -> dict:
     stage_events = p.views.stage_events()
+    signs = p.coordination.live_signs()
     queue = p.coordination.queue_list()
     queued_keys = {q["key"] for q in queue if q["state"] == "queued"}
     now = datetime.now(timezone.utc)
@@ -88,7 +89,7 @@ def snapshot(p: Ports) -> dict:
         "project": p.views.project_name(),
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "milestones": p.milestones.list_milestones(),
-        "items": [_item_extra(p, r, stage_events, queued_keys) for r in p.items.list_items()],
+        "items": [_item_extra(p, r, stage_events, queued_keys, signs) for r in p.items.list_items()],
         "locks": p.coordination.locks(),
         "queue": queue,
         "findings": _unhandled_findings(p),

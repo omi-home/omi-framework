@@ -14,6 +14,7 @@ erDiagram
     items ||--o{ item_dependencies : "is depended on (depends_on_item_id)"
     items ||--o{ item_links : has
     items ||--o{ file_locks : holds
+    items ||--o| live_signs : "sign of life"
     items ||--o| merge_queue : "queued in"
     items ||--o{ agent_runs : "run for"
     items ||--o{ item_events : "history of"
@@ -87,6 +88,11 @@ erDiagram
     merge_queue {
         integer item_id FK
         text state
+    }
+    live_signs {
+        integer item_id FK
+        text state "working|waiting_slot"
+        text signed_at
     }
     agent_runs {
         integer item_id FK
@@ -229,6 +235,7 @@ erDiagram
 - `item_dependencies`: item depends on another item; no self-dependency, no cycles (checked by the CLI).
 - `item_links`: `spec|plan|design|branch|pr` targets.
 - `file_locks`: files held by an item, unique per `(repo_path, path)`; `repo_path` is `''` when the item has no repo.
+- `live_signs`: one sign of life per item the squad works on (v16): `working|waiting_slot` and `signed_at`, rewritten every 30 seconds while the command holds the item and removed when it lets go; no item event is written.
 - `merge_queue`: one row per queued item, `queued|merging`; order = row id (requeue re-inserts at the end).
 - `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome, and (v4) the name of the account it used (`account`, kept as history, not a foreign key: accounts may be deleted), and (v4) the skills it used (`skills`, a JSON object of skill name → count such as `{"omi-skills:execute": 1}`, null when unknown).
 - `item_events`: history of every item field change (actor, field, old → new).

@@ -55,6 +55,24 @@ class Coordination(unittest.TestCase):
         self.assertEqual(code, 1); self.assertIn("merge queue empty or busy", err)
         self.assertIn("queue", [e["field"] for e in run_cli_json(self.root, "history", "OMI-2")])
 
+    def test_live_beat_list_clear(self):
+        # Catches: a beat (or a clear/list of signs) going missing, or a bad batch half-writing.
+        code, out, _ = run_cli(self.root, "live", "beat", "OMI-2=working", "OMI-3=waiting_slot")
+        self.assertEqual(code, 0)
+        signs = run_cli_json(self.root, "live", "list")
+        self.assertEqual({k: v["state"] for k, v in signs.items()}, {"OMI-2": "working", "OMI-3": "waiting_slot"})
+        self.assertTrue(all(open_sign["at"] for open_sign in signs.values()))
+        code, _, err = run_cli(self.root, "live", "beat", "OMI-2")
+        self.assertEqual(code, 1)   # no state after the key
+        self.assertEqual(run_cli(self.root, "live", "beat", "OMI-2=idle")[0], 1)   # unknown state
+        self.assertEqual(run_cli(self.root, "live", "beat", "OMI-9=working")[0], 1)   # unknown item
+        signs = run_cli_json(self.root, "live", "list")   # the bad beats changed nothing
+        self.assertEqual({k: v["state"] for k, v in signs.items()}, {"OMI-2": "working", "OMI-3": "waiting_slot"})
+        code, _, _ = run_cli(self.root, "live", "clear", "OMI-2", "OMI-3")
+        self.assertEqual(code, 0)
+        self.assertEqual(run_cli_json(self.root, "live", "list"), {})
+        self.assertEqual(run_cli(self.root, "live", "clear", "OMI-2")[0], 0)   # no sign to clear: fine
+
     def test_concurrent_lock_one_winner(self):
         # Catches: two dispatches both locking shared.py because each checked before the other wrote.
         tasks = "".join(f"### Task {n}: T{n}\n\n**Files:**\n- Modify: `shared.py`\n\n" for n in range(1, 7))
