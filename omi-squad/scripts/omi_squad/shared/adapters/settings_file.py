@@ -109,7 +109,10 @@ def locate_plugin(name: str, root: Path, env_var: str, home: Path = Path.home())
     omi-squad has none in the plugin cache), else this workspace's install."""
     override = os.environ.get(env_var)
     if override:
-        return Path(override)
+        folder = Path(override)
+        if not folder.is_dir():
+            raise ConfigError(f"{env_var} names a folder that does not exist: {override}")
+        return folder
     sibling = PLUGIN_DIR.parent / name
     if sibling.is_dir():
         return sibling

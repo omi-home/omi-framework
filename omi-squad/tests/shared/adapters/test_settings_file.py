@@ -235,6 +235,25 @@ class SettingsFile(unittest.TestCase):
                 settings_file.locate_plugin("omi-board", self.tmp, "X_DIR", self.tmp)
         self.assertIn("omi-board", str(ctx.exception))
 
+    def test_locate_plugin_override_missing(self):
+        # Catches: a plugin folder variable naming a missing folder (or a file) returning that path
+        # unchecked, so the failure comes later as a traceback instead of one line naming the variable;
+        # also heard a sibling existing: a bad override never falls back to the sibling or install.
+        missing = self.tmp / "does-not-exist"
+        sibling = self.tmp / "checkout" / "omi-lint"
+        sibling.mkdir(parents=True)
+        a_file = sibling.parent / "a-file"
+        a_file.write_text("not a folder\n", encoding="utf-8")
+        root = make_root(self.tmp / "ws", BASE)
+        for value in (missing, a_file):
+            with self.subTest(value=str(value)):
+                with mock.patch.dict(os.environ, {"OMI_LINT_DIR": str(value)}), \
+                        mock.patch.object(settings_file, "PLUGIN_DIR", self.tmp / "checkout" / "omi-squad"):
+                    with self.assertRaises(ConfigError) as ctx:
+                        settings_file.locate_plugin("omi-lint", root, "OMI_LINT_DIR", self.tmp / "home")
+                self.assertEqual(str(ctx.exception),
+                                 f"OMI_LINT_DIR names a folder that does not exist: {value}")
+
 
 if __name__ == "__main__":
     unittest.main()
