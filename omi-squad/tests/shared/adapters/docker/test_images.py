@@ -384,6 +384,13 @@ class Images(unittest.TestCase):
                             "chown" in line and "/ms-playwright" in line
                             for line in text.splitlines()), text)
 
+    def test_browser_layer_names_the_installed_browser(self):
+        # Catches: `playwright-cli open` asking for Google Chrome, which the image does not hold,
+        # so it fails instead of opening the Chromium the image installs.
+        self.assertIn("ENV PLAYWRIGHT_MCP_BROWSER=chromium",
+                      images_mod.dockerfile([], extra=("browser",)))
+        self.assertNotIn("PLAYWRIGHT_MCP_BROWSER", images_mod.dockerfile([]))
+
     def test_rebuild_removes_old_images_and_containers(self):
         # Catches: an image rebuild leaving the old multi-GB image behind, or pruning outside our label.
         h = self.sq.label
