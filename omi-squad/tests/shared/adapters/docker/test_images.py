@@ -203,17 +203,14 @@ class Images(unittest.TestCase):
         # image, or silently), instead of stopping with the install command (exit 2).
         with mock.patch.object(settings_file, "PLUGIN_DIR", self.tmp / "lonely-squad"), \
                 mock.patch.dict(os.environ, {"OMI_LINT_DIR": ""}):
-            with self.assertRaises(ConfigError) as ctx:
-                settings_file.locate_plugin("omi-lint", self.root, "OMI_LINT_DIR", self.tmp / "nohome")
-            self.assertIn("omi-lint not found", str(ctx.exception))
-            self.assertIn("claude plugin install omi-lint@omi-framework --scope project",
-                          str(ctx.exception))
             with mock.patch.object(images_mod, "locate_plugin",
                                    lambda name, root, var, home=Path.home():
                                    settings_file.locate_plugin(name, root, var, self.tmp / "nohome")):
                 with self.assertRaises(ConfigError) as ctx:
                     images_mod.versions(self.sq)
                 self.assertIn("omi-lint not found", str(ctx.exception))
+                self.assertIn("claude plugin install omi-lint@omi-framework --scope project",
+                              str(ctx.exception))
 
     def test_image_name(self):
         name = images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0")
@@ -351,6 +348,8 @@ class Images(unittest.TestCase):
         self.assertEqual(images_mod.JOBS_DIR, PLUGIN / "scripts" / "omi_squad" / "entry" / "jobs")
 
     def test_browser_variant(self):
+        self.assertEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0"),
+                         "omi-agent-go-postgres:11fd4223f2f4")
         self.assertNotEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0"),
                             images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0", extra=("browser",)))
         text = images_mod.dockerfile([], extra=("browser",))
