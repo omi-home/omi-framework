@@ -279,6 +279,19 @@ class LowRisk(PipelineBase):
         self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
         self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
 
+    def test_gate_on_a_task_parked_conflict_from_merging_does_not_go_on(self):
+        # Catches: `gate` merging a task parked from merging whose last stop was conflict (a hand-queued
+        # task's merge stopped for main, not an infra stop `gate` continues): the limit
+        # last_stop == "infra" after the gate in `_gate_locked` keeps it waiting.
+        self._parked_infra("merging")
+        state = RunState(self.sq).load("OMI-2")
+        state["last_stop"] = "conflict"
+        RunState(self.sq).save("OMI-2", state)
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+
     def test_infra_stop_at_a_gate_fail_round_names_that_round_and_resuming_it_merges(self):
         # Catches: an infra stop at the gate-fail round naming `fix` with an older message than the gate
         # failure (or none), so the engineer never sees the failure and main cannot resume the round.
