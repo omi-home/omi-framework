@@ -48,8 +48,7 @@ def _item_extra(p: Ports, row, stage_events, queued_keys) -> dict:
         trail[e["new_value"]] = e["created_at"]
     entry = len(events) - 1   # the event that first entered this wait: skip waiting -> gate -> waiting round trips
     if data.get("stage") == "waiting" and events:
-        entry, first_event = _before_wait(events, entry)
-        first = first_event
+        entry, first = _before_wait(events, entry)
     else:
         first = events[entry] if events else None
     rechecking = bool(events) and (
