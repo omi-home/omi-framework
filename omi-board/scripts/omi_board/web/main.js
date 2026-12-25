@@ -1,4 +1,4 @@
-import { COLUMNS, columns, diffSnapshots, exactKey, filterItems, findingCounts, railTab as pickRailTab } from "./board/model/board.js";
+import { COLUMNS, columns, diffSnapshots, exactKey, filterItems, findingCounts, railTab as pickRailTab, stoppedKeys } from "./board/model/board.js";
 import { isLeaf } from "./board/model/labels.js";
 import { FILTER_VIEWS, emptyFilter } from "./filters/model/filters.js";
 import { filterBarHtml, onFilterEvent } from "./filters/components/filter_bar.js";
@@ -24,6 +24,7 @@ const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matche
 
 let snap = null;
 let flash = new Set();
+let renderedStopped = [];
 const choice = new Map();
 const shown = new Map();
 let openKey = null;
@@ -210,6 +211,7 @@ async function refreshPanel() {
 
 function render() {
   if (!snap) return;
+  renderedStopped = stoppedKeys(snap?.items || [], Date.now());
   const reduce = reduceMotion();
   document.body.classList.toggle("v-docs", state.view === "docs" || state.view === "findings" || state.view === "settings");
   document.body.classList.toggle("v-settings", state.view === "settings");
@@ -292,6 +294,8 @@ function connect() {
 }
 
 function tickClocks() {
+  const nowStopped = stoppedKeys(snap?.items || [], Date.now());
+  if (nowStopped.join("|") !== renderedStopped.join("|")) { render(); return; }
   for (const el of document.querySelectorAll("[data-since]")) {
     const t = clock(el.dataset.since);
     if (el.lastChild) el.lastChild.textContent = el.children.length ? " " + t : t;

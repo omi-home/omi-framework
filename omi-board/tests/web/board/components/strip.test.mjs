@@ -45,6 +45,48 @@ test("a rechecking item renders Merge · re-check", () => {
   assert.doesNotMatch(body, /Merge · in queue/);
 });
 
+const STOPPED = { status: "in_review", stage: "gate", risk: "medium", stage_since: "2026-12-24T14:08:00Z",
+  live: { state: "working", at: "2026-12-24T14:14:00Z" } };
+const WORKING = { status: "in_progress", stage: "running", stage_since: "2026-12-24T14:10:00Z",
+  agents: { engineer: { slot: "eng-1", model: "sonnet", effort: "medium", outcome: "running" }, review: null },
+  live: { state: "working", at: "2026-12-24T14:19:45Z" } };
+const SLOTWAIT = { status: "in_review", stage: "gate", stage_since: "2026-12-24T14:05:00Z",
+  live: { state: "waiting_slot", at: "2026-12-24T14:19:45Z" } };
+const NOW = Date.parse("2026-12-24T14:20:00Z");
+const withItems = (...xs) => ({ ...snap, items: [it("OMI-1", { kind: "epic", title: "Epic one" }), ...xs] });
+
+test("a stopped step is ■ dashed, reads after 6m and its clock carries no data-since", () => {
+  // Catches: the frozen clock being ticked by main.js again.
+  const { body } = renderStripHtml(withItems(it("OMI-Stopped", STOPPED)), { nowMs: NOW });
+  const seg = body.slice(body.indexOf('class="step stopped"'));
+  assert.match(seg, /class="step stopped"/);
+  assert.match(seg, /■/);
+  assert.match(seg, /after 6m/);
+  assert.doesNotMatch(seg.split("</span>")[0] + seg.slice(0, 400), /data-since/);
+  assert.doesNotMatch(seg.slice(0, 500), /data-since/);
+});
+
+test("the header counts stopped apart from the in-flight count and the chips", () => {
+  const { hinfo } = renderStripHtml(withItems(it("OMI-Work", WORKING), it("OMI-Stopped", STOPPED)), { nowMs: NOW });
+  assert.match(hinfo, /Squad · 1 in flight/);
+  assert.match(hinfo, /<span class="stopcount">1 stopped<\/span>/);
+  assert.match(hinfo, /eng-1/);
+  assert.doesNotMatch(hinfo, /OMI-Stopped/);
+});
+
+test("no stopcount chip without stopped tasks", () => {
+  const { hinfo } = renderStripHtml(withItems(it("OMI-Work", WORKING)), { nowMs: NOW });
+  assert.match(hinfo, /Squad · 1 in flight/);
+  assert.doesNotMatch(hinfo, /stopcount/);
+});
+
+test("a slot wait has no slot chip in its step meta", () => {
+  const { body } = renderStripHtml(withItems(it("OMI-Slot", SLOTWAIT)), { nowMs: NOW });
+  const seg = body.slice(body.indexOf('class="step wait"'));
+  assert.match(seg, /Gate · waiting for a slot/);
+  assert.doesNotMatch(seg.slice(0, 500), /class="slot">script/);
+});
+
 test("stripShellHtml is the squad bar shell with the chevron toggle", () => {
   const html = stripShellHtml();
   assert.match(html, /id="squad-tog"/);

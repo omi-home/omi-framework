@@ -90,6 +90,22 @@ export function pipelineItems(items) {
 export const isWaiting = (item) => item.stage === "waiting";
 export const isClosed = (item) => item.status === "done" || item.status === "cancelled";
 
+// A sign is stale after 90s with no write (30s cadence, three misses). No sign at all means
+// an older squad: the item reads as today and is never stopped or waiting for a slot.
+export const STALE_MS = 90000;
+const liveAt = (item) => (item.live?.at ? Date.parse(item.live.at) : NaN);
+export function isStopped(item, nowMs = Date.now()) {
+  if (!item.live || item.status === "blocked" || !ACTIVE_STAGES.includes(item.stage)) return false;
+  const at = liveAt(item);
+  return Number.isFinite(at) && nowMs - at > STALE_MS;
+}
+export function waitsForSlot(item, nowMs = Date.now()) {
+  return Boolean(item.live?.state === "waiting_slot" && item.status !== "blocked" && ACTIVE_STAGES.includes(item.stage) && !isStopped(item, nowMs));
+}
+export function stoppedKeys(items, nowMs = Date.now()) {
+  return (items || []).filter((x) => isStopped(x, nowMs)).map((x) => x.key);
+}
+
 // The text of the amber pill: an item stopped where main must act, with the time since it stopped.
 export function waitingLabel(item, nowMs) {
   const t = elapsed(item.stage_since, nowMs);
@@ -114,10 +130,10 @@ export function harnessChip(name) {
   return HARNESS_CHIPS[name] || { mono: name.slice(0, 2).toUpperCase(), color: "var(--text-muted)" };
 }
 
-export function agentRows(items) {
+export function agentRows(items, nowMs = Date.now()) {
   const rows = [];
   for (const x of pipelineItems(items)) {
-    if (x.status === "blocked" || x.queued) continue;
+    if (x.status === "blocked" || x.queued || isStopped(x, nowMs) || waitsForSlot(x, nowMs)) continue;
     const ag = x.agents || {};
     let agent, model;
     if (x.stage === "running" || x.stage === "fixing") [agent, model] = [ag.engineer?.slot, modelOf(ag.engineer)];
@@ -159,11 +175,15 @@ export function flowSteps(item, nowMs) {
     const id = STEPS[i][0];
     return id === "running" ? trail.running || trail.fixing : trail[id];
   };
+  const stopped = isStopped(item, nowMs);
+  const slotWait = waitsForSlot(item, nowMs);
   return STEPS.map(([id, label], i) => {
     const skipped = id === "review" && reviewSkipped(item);
     const isCur = i === cur;
     const baseState = skipped ? "skipped" : i < cur ? "done" : i > cur ? "todo"
+      : isCur && stopped ? "stopped"
       : item.queued && id === "merging" ? "wait"
+      : isCur && slotWait ? "wait"
       : item.status === "blocked" ? "fail" : isWaiting(item) ? "wait" : "now";
     const step = {
       id, label, agent: "", profile: "", model: "", harness: "", account: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
@@ -171,10 +191,12 @@ export function flowSteps(item, nowMs) {
     };
     if (skipped) step.sentBack = 0;
     if (id === "running" && item.stage === "fixing") step.label = "Fixing";
-    if (id === "merging" && isCur) {
+    if (id === "merging" && isCur && !stopped) {
       if (item.rechecking) step.label = "Merge · re-check";
       else if (item.queued) step.label = "Merge · in queue";
     }
+    if (isCur && stopped) step.label = `${id === "merging" ? "Merge" : step.label} · stopped`;
+    else if (isCur && slotWait) step.label = `${step.label} · waiting for a slot`;
     const a = skipped ? null : id === "running" ? ag.engineer : id === "review" ? ag.review : null;
     if (a) {
       step.agent = a.slot;
@@ -187,6 +209,7 @@ export function flowSteps(item, nowMs) {
       step.agent = "script";
       step.model = "script";
     }
+    if (isCur && slotWait) { step.agent = ""; step.model = ""; step.profile = ""; step.harness = ""; step.account = ""; }
     if (step.state === "done" && entered(i)) {
       let next = i + 1;
       while (next < STEPS.length && STEPS[next][0] === "review" && reviewSkipped(item)) next += 1;
@@ -198,7 +221,7 @@ export function flowSteps(item, nowMs) {
 
 // The model, harness and account shown under a step: only while it runs or has failed, and never the script's "model".
 export function stepDetail(step) {
-  if (!["now", "fail", "wait"].includes(step.state)) return { model: "", harness: "", account: "" };
+  if (!["now", "fail", "wait"].includes(step.state) || (step.state === "wait" && !step.agent)) return { model: "", harness: "", account: "" };
   return {
     model: step.model && step.model !== "script" ? step.model : "",
     harness: step.harness || "",
@@ -206,20 +229,35 @@ export function stepDetail(step) {
   };
 }
 
+const pad2 = (n) => String(n).padStart(2, "0");
+// The last sign in local time: `14:02`, with the date before it when it is not from today.
+function liveTime(iso, nowMs) {
+  const d = new Date(iso);
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const n = new Date(nowMs ?? Date.now());
+  return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()
+    ? time : `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${time}`;
+}
+
 // The tooltip of a step: heading, task title, label/value rows (empty ones left out) and the rework breakdown.
 export function stepTip(item, step, nowMs) {
   const script = step.model === "script";
   const isMergeTip = step.id === "merging";
-  const reason = isMergeTip && item.queued ? "waits for its turn to merge"
+  const stopped = step.state === "stopped";
+  const slotWait = step.state === "wait" && waitsForSlot(item, nowMs);
+  const reason = stopped ? `no live squad command since ${liveTime(item.live.at, nowMs)}`
+    : isMergeTip && item.queued ? "waits for its turn to merge"
+    : slotWait ? "waits for a free gate slot"
     : isMergeTip && item.rechecking ? "develop moved: the gate runs again on the rebased branch"
     : isWaiting(item) ? "waiting for main" : "";
   const rows = [
     ["Agent", script ? "script (no model)" : step.agent],
     ...(script ? [] : [["Profile", step.profile], ["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),
-    ["Elapsed", elapsed(item.stage_since, nowMs)],
+    stopped ? ["Worked", elapsed(item.stage_since, Date.parse(item.live.at))] : ["Elapsed", elapsed(item.stage_since, nowMs)],
     ["Reason", reason],
+    ...(stopped ? [["Hint", "omi_squad.py status shows how to resume"]] : []),
   ].filter((r) => r[1]);
-  const suffix = step.state === "fail" ? " · blocked" : step.state === "wait" ? " · waiting" : "";
+  const suffix = step.state === "fail" ? " · blocked" : step.state === "wait" && !slotWait ? " · waiting" : "";
   return {
     heading: `${item.key} · ${step.label}${suffix}`,
     title: item.title,
@@ -247,12 +285,14 @@ export function diffSnapshots(prev, next) {
   const out = { added: [], moved: [], changed: [] };
   if (!prev) return out;
   const list = (s) => (Array.isArray(s) ? s : s.items);
+  // `live` ticks every 30s; leaving it out keeps a new sign from flashing every card.
+  const withoutLive = (x) => { const { live, ...rest } = x || {}; return rest; };
   const old = new Map(list(prev).map((x) => [x.key, x]));
   for (const x of list(next)) {
     const o = old.get(x.key);
     if (!o) out.added.push(x.key);
     else if (o.status !== x.status) out.moved.push(x.key);
-    else if (JSON.stringify(o) !== JSON.stringify(x)) out.changed.push(x.key);
+    else if (JSON.stringify(withoutLive(o)) !== JSON.stringify(withoutLive(x))) out.changed.push(x.key);
   }
   return out;
 }

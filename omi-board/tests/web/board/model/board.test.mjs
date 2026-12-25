@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   columns, filterItems, agentRows, diffSnapshots, elapsed, money, runCost, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
+  STALE_MS, isStopped, waitsForSlot, stoppedKeys,
 } from "../../../../scripts/omi_board/web/board/model/board.js";
 
 
@@ -439,6 +440,130 @@ test("the Settings tab bar is pinned to the top of the content area", async () =
   const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
   assert.match(css, /\.set-wrap \.tabs\s*\{[^}]*position:\s*sticky/);
 });
+
+const LIVE_NOW = Date.parse("2026-12-24T14:20:00Z");
+const liveItem = (stage, o = {}) => it(`L-${stage}`, {
+  status: "in_progress", stage, stage_since: "2026-12-24T14:00:00Z",
+  agents: { engineer: { slot: "eng-1", profile: "p1", model: "claude-sonnet-5-5", effort: "medium", harness: "claudecode", account: "acc", outcome: "running" }, review: { slot: "rev-1", profile: "p2", model: "claude-opus-5-5", effort: "high", harness: "claudecode", account: "acc", outcome: "running" } },
+  live: { state: "working", at: "2026-12-24T14:19:00Z" }, ...o,
+});
+
+test("the stale boundary is 90s: a sign of 90s is alive, 91s is stopped", () => {
+  // Catches: a task still shown running past the stale window.
+  assert.equal(STALE_MS, 90000);
+  const at = (ageS) => liveItem("running", { live: { state: "working", at: new Date(LIVE_NOW - ageS * 1000).toISOString() } });
+  assert.equal(isStopped(at(90), LIVE_NOW), false);
+  assert.equal(isStopped(at(91), LIVE_NOW), true);
+  assert.equal(isStopped(at(89), LIVE_NOW), false);
+});
+
+test("isStopped and waitsForSlot need a fresh active, unblocked sign only in the matching state", () => {
+  // Catches: tasks with no sign, blocked tasks and trailing stages painted stopped.
+  const old = "2026-12-24T13:00:00Z";
+  const variants = [
+    liveItem("running", { live: null }),
+    liveItem("running", { status: "blocked", live: { state: "working", at: old } }),
+    liveItem("waiting", { live: { state: "working", at: old } }),
+    liveItem("ready", { live: { state: "working", at: old } }),
+    liveItem("done", { status: "done", live: { state: "working", at: old } }),
+  ];
+  for (const x of variants) {
+    assert.equal(isStopped(x, LIVE_NOW), false, x.key);
+    assert.equal(waitsForSlot(x, LIVE_NOW), false, x.key);
+  }
+  const slot = liveItem("gate", { live: { state: "waiting_slot", at: "2026-12-24T14:19:30Z" } });
+  assert.equal(waitsForSlot(slot, LIVE_NOW), true);
+  assert.equal(isStopped(slot, LIVE_NOW), false);
+  const slotOld = liveItem("gate", { live: { state: "waiting_slot", at: old } });
+  assert.equal(waitsForSlot(slotOld, LIVE_NOW), false);
+  assert.equal(isStopped(slotOld, LIVE_NOW), true);
+  assert.deepEqual(stoppedKeys([slot, slotOld], LIVE_NOW), ["L-gate"]);
+});
+
+test("a stopped item's current step is stopped at every stage, and its tooltip explains", () => {
+  const stale = { state: "working", at: "2026-12-24T14:14:00Z" };
+  const cases = [
+    ["running", 1, "Engineer · stopped"],
+    ["fixing", 1, "Fixing · stopped"],
+    ["gate", 2, "Gate · stopped"],
+    ["review", 3, "Review · stopped"],
+    ["merging", 4, "Merge · stopped"],
+  ];
+  for (const [stage, idx, label] of cases) {
+    const x = liveItem(stage, { live: stale });
+    const s = flowSteps(x, LIVE_NOW)[idx];
+    assert.equal(s.state, "stopped", stage);
+    assert.equal(s.label, label, stage);
+    assert.equal(agentRows([x]).length, 0, stage);
+    const t = stepTip(x, s, LIVE_NOW);
+    assert.equal(t.heading, `${x.key} · ${label}`, stage);
+    assert.deepEqual(t.rows.find((r) => r[0] === "Worked"), ["Worked", "14m"], stage);
+    assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", `no live squad command since ${localTipTime(stale.at)}`], stage);
+    assert.deepEqual(t.rows.find((r) => r[0] === "Hint"), ["Hint", "omi_squad.py status shows how to resume"], stage);
+    assert.equal(t.rows.some((r) => r[0] === "Elapsed"), false, stage);
+    if (stage === "running") assert.deepEqual(t.rows.find((r) => r[0] === "Agent"), ["Agent", "eng-1"], stage);
+  }
+  for (const extra of [{ queued: true, stage: "merging" }, { rechecking: true, stage: "gate" }]) {
+    const x = liveItem(extra.stage, { live: stale, ...extra });
+    const s = flowSteps(x, LIVE_NOW)[4];
+    assert.equal(s.state, "stopped");
+    assert.equal(s.label, "Merge · stopped");
+    assert.equal(agentRows([x]).length, 0);
+  }
+});
+
+test("a slot wait's current step is wait with no agent at gate and merging", () => {
+  for (const [stage, idx, label] of [["gate", 2, "Gate · waiting for a slot"], ["merging", 4, "Merge · waiting for a slot"]]) {
+    const x = liveItem(stage, { live: { state: "waiting_slot", at: "2026-12-24T14:19:30Z" } });
+    const s = flowSteps(x, LIVE_NOW)[idx];
+    assert.equal(s.state, "wait", stage);
+    assert.equal(s.label, label, stage);
+    assert.equal(s.agent, "", stage);
+    assert.equal(agentRows([x]).length, 0, stage);
+    const t = stepTip(x, s, LIVE_NOW);
+    assert.equal(t.heading, `${x.key} · ${label}`, stage);
+    assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", "waits for a free gate slot"], stage);
+    assert.deepEqual(t.rows.find((r) => r[0] === "Elapsed"), ["Elapsed", "20m"], stage);
+    assert.equal(t.rows.some((r) => r[0] === "Hint"), false, stage);
+  }
+});
+
+test("the stopped tooltip time is local, with the date before it when not from today", () => {
+  const today = liveItem("gate", { live: { state: "working", at: "2026-12-24T14:02:00Z" } });
+  const nowToday = Date.parse("2026-12-24T15:00:00Z");
+  const stepToday = flowSteps(today, nowToday)[2];
+  assert.match(stepTip(today, stepToday, nowToday).rows.find((r) => r[0] === "Reason")[1], /14:02$/);
+  assert.equal(stepTip(today, stepToday, nowToday).rows.find((r) => r[0] === "Reason")[1].includes("2026-12-24"), false);
+  const other = liveItem("gate", { live: { state: "working", at: "2026-12-23T14:02:00Z" }, stage_since: "2026-12-23T13:00:00Z" });
+  const nowOther = Date.parse("2026-12-24T15:00:00Z");
+  const stepOther = flowSteps(other, nowOther)[2];
+  const reason = stepTip(other, stepOther, nowOther).rows.find((r) => r[0] === "Reason")[1];
+  assert.equal(reason, `no live squad command since ${localTipDateTime("2026-12-23T14:02:00Z")}`);
+  assert.match(reason, /^no live squad command since 2026-12-2\d 14:02$/);
+});
+
+test("Worked is 0s when the last sign is before stage_since", () => {
+  const x = liveItem("gate", { live: { state: "working", at: "2026-12-24T13:50:00Z" }, stage_since: "2026-12-24T14:00:00Z" });
+  const t = stepTip(x, flowSteps(x, LIVE_NOW)[2], LIVE_NOW);
+  assert.deepEqual(t.rows.find((r) => r[0] === "Worked"), ["Worked", "0s"]);
+});
+
+test("stepDetail shows no model, harness or account for a stopped step", () => {
+  assert.deepEqual(stepDetail({ state: "stopped", model: "Opus 5.5 · high", harness: "claudecode", account: "acc" }), { model: "", harness: "", account: "" });
+});
+
+test("diffSnapshots leaves live out of the compare", () => {
+  // Catches: a fresh sign every 30s flashing every card.
+  const a = liveItem("running");
+  const b = { ...a, live: { state: "working", at: "2026-12-24T14:19:45Z" } };
+  assert.deepEqual(diffSnapshots({ items: [a] }, { items: [b] }), { added: [], moved: [], changed: [] });
+  const c = { ...a, live: null };
+  assert.deepEqual(diffSnapshots({ items: [a] }, { items: [c] }).changed, []);
+});
+
+const pad2 = (n) => String(n).padStart(2, "0");
+const localTipTime = (iso) => { const d = new Date(iso); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+const localTipDateTime = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${localTipTime(iso)}`; };
 
 test("the detail panel layers above sticky headers and its toast above the panel", async () => {
   const { readFile } = await import("node:fs/promises");
