@@ -49,6 +49,27 @@ def db_project(tmp):
                         {DB + "public/tables/customers.sql": CUSTOMERS, DB + "docs/shared.md": "x"})
 
 
+def install_fake(tmp, names, home, root):
+    """(fake_scripts, home): copies of the omi-skills wrappers + lint_plugin in a fake plugin
+    cache (no sibling omi-lint), with an installed_plugins.json mapping `root` to the real
+    omi-lint; tests run the copies against that fake home."""
+    fake = tmp / "fake"
+    (fake / "scripts").mkdir(parents=True)
+    for name in names:
+        shutil.copy(SKILLS_SCRIPTS / name, fake / "scripts" / name)
+    pkg = fake / "scripts" / "omi_skills" / "shared" / "adapters"
+    pkg.mkdir(parents=True)
+    for folder in ("", "shared", "shared/adapters"):
+        (fake / "scripts" / "omi_skills" / folder / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copy(SKILLS_SCRIPTS / "omi_skills" / "shared" / "adapters" / "lint_plugin.py", pkg / "lint_plugin.py")
+    installed = home / ".claude" / "plugins" / "installed_plugins.json"
+    installed.parent.mkdir(parents=True)
+    installed.write_text(json.dumps({"version": 2, "plugins": {"omi-lint@omi-framework": [
+        {"scope": "project", "projectPath": str(root), "installPath": str(LINT_SCRIPTS.parent)}]}}),
+        encoding="utf-8")
+    return fake / "scripts", home
+
+
 class Wrappers(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -121,23 +142,10 @@ class Wrappers(unittest.TestCase):
         # Catches: `--root=X` (and CLAUDE_PROJECT_DIR) ignored when locating the installed
         # plugin, e.g. from the plugin cache where there is no sibling omi-lint folder.
         root = go_project(self.tmp / "cache ws")
-        fake = self.tmp / "fri"
-        (fake / "scripts").mkdir(parents=True)
-        shutil.copy(SKILLS_SCRIPTS / "omi-check.py", fake / "scripts" / "omi-check.py")
-        pkg = fake / "scripts" / "omi_skills" / "shared" / "adapters"
-        pkg.mkdir(parents=True)
-        for folder in ("", "shared", "shared/adapters"):
-            (fake / "scripts" / "omi_skills" / folder / "__init__.py").write_text("", encoding="utf-8")
-        shutil.copy(SKILLS_SCRIPTS / "omi_skills" / "shared" / "adapters" / "lint_plugin.py", pkg / "lint_plugin.py")
-        home = self.tmp / "home2"
-        installed = home / ".claude" / "plugins" / "installed_plugins.json"
-        installed.parent.mkdir(parents=True)
-        installed.write_text(json.dumps({"version": 2, "plugins": {"omi-lint@omi-framework": [
-            {"scope": "project", "projectPath": str(root), "installPath": str(LINT_SCRIPTS.parent)}]}}),
-            encoding="utf-8")
+        fake_scripts, home = install_fake(self.tmp / "fri", ["omi-check.py"], self.tmp / "home2", root)
         for args, extra in (([f"--root={root}"], {}), ([], {"CLAUDE_PROJECT_DIR": str(root)})):
             with self.subTest(args=args):
-                got = subprocess.run([sys.executable, str(fake / "scripts" / "omi-check.py"), *args],
+                got = subprocess.run([sys.executable, str(fake_scripts / "omi-check.py"), *args],
                                      capture_output=True, text=True, encoding="utf-8", timeout=30,
                                      env=dict(os.environ, OMI_LINT_DIR="", HOME=str(home), USERPROFILE=str(home), **extra))
                 self.assertEqual(got.returncode, 1, got.stderr)
@@ -149,33 +157,15 @@ class Wrappers(unittest.TestCase):
         # wrapper is a fake copy in the plugin cache, with no sibling omi-lint.
         root = self.tmp / "ws-sub"
         (root / "a" / "b").mkdir(parents=True)
-        fake = self.tmp / "fri-sub"
-        (fake / "scripts").mkdir(parents=True)
-        for name in ("omi_db_plan_check.py", "omi-check.py"):
-            shutil.copy(SKILLS_SCRIPTS / name, fake / "scripts" / name)
-        for name in (SKILLS_SCRIPTS / "omi_db_plan_check.py",):
-            pass
-        # The fake wrapper script calls lint_plugin.run; copy the wrapper and its adapter
-        # so locate() runs against the fake home below, not the checkout's sibling omi-lint.
-        pkg = fake / "scripts" / "omi_skills" / "shared" / "adapters"
-        pkg.mkdir(parents=True)
-        for folder in ("", "shared", "shared/adapters"):
-            (fake / "scripts" / "omi_skills" / folder / "__init__.py").write_text("", encoding="utf-8")
-        shutil.copy(SKILLS_SCRIPTS / "omi_skills" / "shared" / "adapters" / "lint_plugin.py", pkg / "lint_plugin.py")
-        home = self.tmp / "home-sub"
-        installed = home / ".claude" / "plugins" / "installed_plugins.json"
-        installed.parent.mkdir(parents=True)
-        installed.write_text(json.dumps({"version": 2, "plugins": {"omi-lint@omi-framework": [
-            {"scope": "project", "projectPath": str(root), "installPath": str(LINT_SCRIPTS.parent)}]}}),
-            encoding="utf-8")
+        fake_scripts, home = install_fake(self.tmp / "fri-sub", ["omi_db_plan_check.py"], self.tmp / "home-sub", root)
         plan = root / "plan.sql"
         plan.write_text("ALTER TABLE orders DROP COLUMN note;\n", encoding="utf-8")
         env = dict(os.environ, OMI_LINT_DIR="", HOME=str(home), USERPROFILE=str(home))
         env.pop("CLAUDE_PROJECT_DIR", None)
-        from_root = subprocess.run([sys.executable, str(fake / "scripts" / "omi_db_plan_check.py"), str(plan)],
+        from_root = subprocess.run([sys.executable, str(fake_scripts / "omi_db_plan_check.py"), str(plan)],
                                    capture_output=True, text=True, encoding="utf-8", timeout=30,
                                    env=env, cwd=str(root))
-        from_sub = subprocess.run([sys.executable, str(fake / "scripts" / "omi_db_plan_check.py"), str(plan)],
+        from_sub = subprocess.run([sys.executable, str(fake_scripts / "omi_db_plan_check.py"), str(plan)],
                                   capture_output=True, text=True, encoding="utf-8", timeout=30,
                                   env=env, cwd=str(root / "a" / "b"))
         self.assertEqual(from_sub.returncode, 1, from_sub.stderr)
@@ -188,27 +178,14 @@ class Wrappers(unittest.TestCase):
         # workspace omi-lint runs instead of the missing-plugin error.
         root = self.tmp / "ws-given"
         (root / "a").mkdir(parents=True)
-        fake = self.tmp / "fri-given"
-        (fake / "scripts").mkdir(parents=True)
-        shutil.copy(SKILLS_SCRIPTS / "omi_db_plan_check.py", fake / "scripts" / "omi_db_plan_check.py")
-        pkg = fake / "scripts" / "omi_skills" / "shared" / "adapters"
-        pkg.mkdir(parents=True)
-        for folder in ("", "shared", "shared/adapters"):
-            (fake / "scripts" / "omi_skills" / folder / "__init__.py").write_text("", encoding="utf-8")
-        shutil.copy(SKILLS_SCRIPTS / "omi_skills" / "shared" / "adapters" / "lint_plugin.py", pkg / "lint_plugin.py")
-        home = self.tmp / "home-given"
-        installed = home / ".claude" / "plugins" / "installed_plugins.json"
-        installed.parent.mkdir(parents=True)
-        installed.write_text(json.dumps({"version": 2, "plugins": {"omi-lint@omi-framework": [
-            {"scope": "project", "projectPath": str(root), "installPath": str(LINT_SCRIPTS.parent)}]}}),
-            encoding="utf-8")
+        fake_scripts, home = install_fake(self.tmp / "fri-given", ["omi_db_plan_check.py"], self.tmp / "home-given", root)
         plan = root / "plan.sql"
         plan.write_text("ALTER TABLE orders DROP COLUMN note;\n", encoding="utf-8")
         other = self.tmp / "elsewhere"
         other.mkdir()
         env = dict(os.environ, OMI_LINT_DIR="", HOME=str(home), USERPROFILE=str(home))
         env.pop("CLAUDE_PROJECT_DIR", None)
-        got = subprocess.run([sys.executable, str(fake / "scripts" / "omi_db_plan_check.py"),
+        got = subprocess.run([sys.executable, str(fake_scripts / "omi_db_plan_check.py"),
                               "--root", str(other), str(plan)],
                              capture_output=True, text=True, encoding="utf-8", timeout=30,
                              env=env, cwd=str(root / "a"))

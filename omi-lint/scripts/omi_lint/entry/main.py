@@ -112,8 +112,4 @@ def main(argv: list[str] | None = None) -> int:
         # argparse exits 0 for -h/--help and 2 for a bad command or arguments;
         # either way the exit code is the verdict.
         return int(e.code or 0)
-    run = getattr(args, "run", None)
-    if run is None:  # defensive: build_parser sets a help run for a bare call and a bare `db`
-        parser.print_help(sys.stderr)
-        return 2
-    return run(args)
+    return args.run(args)
