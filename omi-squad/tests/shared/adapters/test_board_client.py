@@ -126,6 +126,62 @@ class BoardClientTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {"OMI_BOARD_DIR": str(SCRIPT.parent.parent)}):
             self.assertEqual(BoardClient(self.root).script, SCRIPT)
 
+    def test_live_beat_argv(self):
+        # Catches: the beat argv missing a state, or the states going anywhere but `live beat KEY=STATE`.
+        ok = subprocess.CompletedProcess([], 0, '{"states": {}}', "")
+        with mock.patch.object(board_mod.subprocess, "run", return_value=ok) as run:
+            self.board.live_beat({"OMI-1": "working", "OMI-2": "waiting_slot"})
+        argv = run.call_args.args[0]
+        pos = argv.index("live")
+        self.assertEqual(argv[pos:pos + 4], ["live", "beat", "OMI-1=working", "OMI-2=waiting_slot"])
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 10)
+
+    def test_live_clear_argv(self):
+        # Catches: the clear argv naming the wrong key or action.
+        ok = subprocess.CompletedProcess([], 0, '{"keys": ["OMI-1"]}', "")
+        with mock.patch.object(board_mod.subprocess, "run", return_value=ok) as run:
+            self.board.live_clear("OMI-1")
+        argv = run.call_args.args[0]
+        pos = argv.index("live")
+        self.assertEqual(argv[pos:pos + 3], ["live", "clear", "OMI-1"])
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 10)
+
+    def test_live_beat_one_try_on_exit_3(self):
+        # Catches: a sign write busy-retrying (the board busy for a moment slowing the task).
+        busy = subprocess.CompletedProcess([], 3, "", "omi-board: database busy, retry")
+        with mock.patch.object(board_mod.subprocess, "run", return_value=busy) as run, \
+                mock.patch.object(board_mod.time, "sleep") as sleep:
+            with self.assertRaises(InfraError):
+                self.board.live_beat({"OMI-1": "working"})
+        self.assertEqual(run.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_live_clear_one_try_on_exit_3(self):
+        busy = subprocess.CompletedProcess([], 3, "", "omi-board: database busy, retry")
+        with mock.patch.object(board_mod.subprocess, "run", return_value=busy) as run, \
+                mock.patch.object(board_mod.time, "sleep") as sleep:
+            with self.assertRaises(InfraError):
+                self.board.live_clear("OMI-1")
+        self.assertEqual(run.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_live_beat_timeout_is_infra(self):
+        # Catches: a hung board hanging the sign thread forever instead of dropping the write.
+        with mock.patch.object(board_mod.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired(["live"], 10)) as run:
+            with self.assertRaises(InfraError):
+                self.board.live_beat({"OMI-1": "working"})
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 10)
+
+    def test_live_clear_timeout_is_infra(self):
+        with mock.patch.object(board_mod.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired(["live"], 10)) as run:
+            with self.assertRaises(InfraError):
+                self.board.live_clear("OMI-1")
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 10)
+
 
 if __name__ == "__main__":
     unittest.main()

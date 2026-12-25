@@ -39,6 +39,25 @@ class BoardClient:
             raise ConfigError(message)
         raise InfraError(message)
 
+    def _live_call(self, *args: str) -> None:
+        """One try, no busy retry, at most 10 seconds: a sign write must never slow the task."""
+        argv = [sys.executable, str(self.script), "--root", str(self.root), *map(str, args), "--json",
+                "--actor", "squad"]
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+        try:
+            result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=env, timeout=10)
+        except subprocess.TimeoutExpired:
+            raise InfraError("omi-board live: timed out after 10 seconds") from None
+        if result.returncode != 0:
+            message = (result.stderr.strip().splitlines() or [f"omi-board exited {result.returncode}"])[-1]
+            raise InfraError(message)
+
+    def live_beat(self, states: dict[str, str]) -> None:
+        self._live_call("live", "beat", *(f"{key}={state}" for key, state in states.items()))
+
+    def live_clear(self, key: str) -> None:
+        self._live_call("live", "clear", key)
+
     def show(self, key: str) -> dict:
         return self.call("show", key)
 

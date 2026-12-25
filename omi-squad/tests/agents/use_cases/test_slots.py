@@ -98,6 +98,80 @@ class Slots(unittest.TestCase):
         slots_use.release(wiring.agents_ports(self.sq, self.board), self.sq, slot)
         self.assertEqual(slots_use.claim(wiring.agents_ports(self.sq, self.board), self.sq, "eng", self.item("running"), wait=False), slot)
 
+    def test_gate_claim_signals_waiting_then_working(self):
+        # Catches: a gate still waiting for a slot looking like a running gate on the board.
+        import dataclasses as dc
+        from unittest import mock
+        one = dc.replace(self.sq, gate_slots=1, max_parallel=1)
+        holder = self.item("gate")
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "gate", holder, wait=False), "gate-1")
+        signs = mock.Mock()
+        ports = dc.replace(wiring.agents_ports(one, self.board), signs=signs)
+        key = self.item("gate")
+        released = []
+
+        def free_slot():
+            slots_use.release(wiring.agents_ports(one, self.board), one, "gate-1")
+            released.append(True)
+
+        timer = threading.Timer(0.2, free_slot)
+        with mock.patch.object(slots_use, "POLL_SECONDS", 0.05):
+            timer.start()
+            try:
+                slot = slots_use.claim(ports, one, "gate", key)
+            finally:
+                timer.cancel()
+        self.assertEqual(slot, "gate-1")
+        self.assertEqual(signs.method_calls, [mock.call.waiting(key), mock.call.working(key)])
+
+    def test_gate_claim_signals_nothing_when_the_slot_is_free_at_once(self):
+        # Catches: `working` written for a gate that never waited (a spurious state change).
+        import dataclasses as dc
+        from unittest import mock
+        one = dc.replace(self.sq, gate_slots=1, max_parallel=1)
+        signs = mock.Mock()
+        ports = dc.replace(wiring.agents_ports(one, self.board), signs=signs)
+        key = self.item("gate")
+        self.assertEqual(slots_use.claim(ports, one, "gate", key), "gate-1")
+        signs.waiting.assert_not_called()
+        signs.working.assert_not_called()
+
+    def test_gate_claim_signals_nothing_when_not_waiting(self):
+        # Catches: `waiting` written for a claim that does not wait (`wait=False`).
+        import dataclasses as dc
+        from unittest import mock
+        one = dc.replace(self.sq, gate_slots=1, max_parallel=1)
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "gate", self.item("gate"), wait=False), "gate-1")
+        signs = mock.Mock()
+        ports = dc.replace(wiring.agents_ports(one, self.board), signs=signs)
+        self.assertEqual(slots_use.claim(ports, one, "gate", self.item("gate"), wait=False), "")
+        signs.waiting.assert_not_called()
+        signs.working.assert_not_called()
+
+    def test_eng_claim_never_signals(self):
+        # Catches: an engineer slot wait flipping the item to `waiting_slot`, which the page reads as a gate wait.
+        import dataclasses as dc
+        from unittest import mock
+        one = dc.replace(self.sq, max_parallel=1, gate_slots=1)
+        self.assertEqual(slots_use.claim(wiring.agents_ports(one, self.board), one, "eng", self.item("running"), wait=False), "eng-1")
+        signs = mock.Mock()
+        ports = dc.replace(wiring.agents_ports(one, self.board), signs=signs)
+        key = self.item("running")
+
+        def free_slot():
+            slots_use.release(wiring.agents_ports(one, self.board), one, "eng-1")
+
+        timer = threading.Timer(0.2, free_slot)
+        with mock.patch.object(slots_use, "POLL_SECONDS", 0.05):
+            timer.start()
+            try:
+                slot = slots_use.claim(ports, one, "eng", key)
+            finally:
+                timer.cancel()
+        self.assertEqual(slot, "eng-1")
+        signs.waiting.assert_not_called()
+        signs.working.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

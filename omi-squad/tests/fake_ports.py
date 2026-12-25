@@ -323,14 +323,27 @@ class FakeFeedback:
         return result
 
 
+class FakeSigns:
+    """The live-sign port: records each state change."""
+
+    def __init__(self):
+        self.calls = []
+
+    def waiting(self, key):
+        self.calls.append(("waiting", key))
+
+    def working(self, key):
+        self.calls.append(("working", key))
+
+
 def fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=None, clock=None,
-               files=None, slot_lock=None, templates=None, feedback=None) -> Ports:
+               files=None, slot_lock=None, templates=None, feedback=None, signs=None) -> Ports:
     """A Ports bundle of fakes; arguments replace the matching fake. No `feedback`: no framework workspace."""
     return Ports(board=board or FakeBoard(), containers=containers or FakeContainers(),
                  jobs=jobs or FakeJobs(), state=state or FakeState(),
                  harnesses=harnesses or FakeHarnesses(), clock=clock or FakeClock(),
                  files=files or FakeFiles(), slot_lock=slot_lock or FakeSlotLock(),
-                 templates=templates or FakeTemplates(), feedback=feedback)
+                 templates=templates or FakeTemplates(), feedback=feedback, signs=signs)
 
 
 class PlanFakeBoard:
@@ -421,7 +434,7 @@ class FakeMergeLock:
     def lock_live(self, name):
         self.calls.append(("lock_live", name))
         handle, _ = self.lock(name)
-        return handle
+        return handle   # in memory a taken lock has no handle: the caller merges anyway
 
     def unlock(self, handle):
         self.calls.append(("unlock", handle))

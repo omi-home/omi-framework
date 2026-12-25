@@ -157,6 +157,10 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
                 if taken:
                     p.merge_lock.unlock(owner)
                     parks = True
+            # A key no live run owns merges under its `live-<key>` lock, so its start signs it and its
+            # unlock (after the merge and its stop are handled below) clears it: its old sign never reads
+            # stopped while it merges. When the lock is taken the merge goes on as today.
+            live = p.merge_lock.lock_live(f"live-{key}") if parks else None
             try:
                 stop = merge_one(p, sq, key)
             except (InfraError, SquadError) as exc:
@@ -173,6 +177,8 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
             if stop and (parks or (key in requeued and stop.kind == "merged")
                          or (all_merged and stop.kind == "merged")):
                 stops.append(stop)
+            if live is not None:
+                p.merge_lock.unlock(live)   # the merge and its stop handled: free the sign and the lock
         return stops + _park_ownerless(p, sq)
     finally:
         p.merge_lock.unlock(handle)

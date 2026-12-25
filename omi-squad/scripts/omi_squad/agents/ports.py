@@ -70,6 +70,12 @@ class SlotLockPort(Protocol):
     def release(self, slot: str) -> None: ...
 
 
+class Signs(Protocol):
+    """The item's live sign: `waiting` while it waits for a gate slot, `working` once it has one."""
+    def waiting(self, key: str) -> None: ...
+    def working(self, key: str) -> None: ...
+
+
 class Feedback(Protocol):
     """The framework workspace's board: one framework issue filed as a `field-feedback` report."""
     def send(self, kind: str, title: str, body: str) -> dict: ...
@@ -91,3 +97,4 @@ class Ports:
     slot_lock: SlotLockPort
     templates: Templates
     feedback: Feedback | None = None   # None: the project names no framework workspace
+    signs: Signs | None = None   # the live signs of this command; None: nothing is signed
