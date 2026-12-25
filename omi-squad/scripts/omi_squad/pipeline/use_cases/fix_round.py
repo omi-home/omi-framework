@@ -24,6 +24,7 @@ def fix_round(p: Ports, sq: Squad, key: str, message_file: str, count: bool = Tr
         p.board.finding("release", "--item", key)
         return run_task_use._max_attempts(key, state["attempts"], sq.max_attempts)
     state["round_file"] = PurePath(message_file).name
+    state["round_counted"] = count
     if count:
         state["attempts"] += 1
     p.state.save(key, state)

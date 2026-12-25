@@ -93,7 +93,7 @@ class Stops(unittest.TestCase):
 
     def test_infra_resume_running_runs_the_task(self):
         # Catches: main told to re-gate a task whose engineer never finished, dropping its findings path.
-        self.assertEqual(infra_resume("OMI-2", "running", []), "omi_squad.py run OMI-2")
+        self.assertEqual(infra_resume("OMI-2", "running", "fix-1.md"), "omi_squad.py run OMI-2")
 
     def test_infra_resume_fixing_resumes_the_round_file(self):
         # Catches: a parked fixing stop resending the numbered fix message of an old round, so the engineer

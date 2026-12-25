@@ -112,8 +112,8 @@ def _nudge_proof(p: Ports, sq: Squad, key: str, profile: str | None = None) -> S
 
 
 def _collect_killed(p: Ports, key: str) -> Stop | None:
-    """The outcome of a rescued run. A killed run's result is only ever a failure (the command died): an
-    `infra` outcome means the run was cut short, whatever report survived it, so `no_report` and the
+    """The outcome of a rescued run. The run's own outcome is never read back as a stop: an `infra`
+    outcome means the killed run was cut short, whatever report survived it, so `no_report` and the
     engineer resumes uncounted. A new infra failure of that resume stops as `infra` as usual."""
     outcome = p.agents.collect(key)
     if outcome.kind == "infra":
@@ -191,9 +191,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             lock_error = exc
     rescuing = start == "recover" or (start == "fix" and p.board.show(key)["stage"] in RESCUE_STAGES)
     if rescuing:
-        # An item not at `waiting` is not parked until its work is rescued: at `waiting` no later
-        # command would rescue it, and the next branch reset would drop the commits. An item
-        # already parked keeps its place and the stop names its resume command through _stop.
+        # A `waiting` item is already parked, so a failed rescue keeps it there and _stop names its
+        # resume command again; an active one stays put, so the next command still rescues it.
         if lock_error is not None:
             return locked_stop(key, str(lock_error), rerun)
         try:
@@ -207,7 +206,13 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is. A killed counted round already paid.
-        counted = not rescuing and p.state.load(key).get("last_stop") not in ("needs_decision", "blocked", "locked")
+        # An infra stop's named `fix` reruns the same round: use the count it was parked with, so an
+        # answered (free) round costs no attempt and a counted round is not charged twice.
+        state = p.state.load(key)
+        counted = not rescuing and state.get("last_stop") not in ("needs_decision", "blocked", "locked")
+        if state.get("last_stop") == "infra" and message_file \
+                and PurePath(message_file).name == state.get("round_file"):
+            counted = state.get("round_counted", counted)
         stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted,
                                                           profile=profile),
                                 counted=counted)
