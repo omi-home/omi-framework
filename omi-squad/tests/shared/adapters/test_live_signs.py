@@ -20,13 +20,10 @@ class FakeBoard:
         self.release = threading.Event()   # the test releases a slow beat
         if slow:
             self.release.set()
-        self.first = True
 
     def live_beat(self, states):
         if self.fail:
             raise RuntimeError("board down")
-        with self.lock:
-            self.first = False
         if self.slow:
             self.started.set()
             self.release.wait(timeout=10)
@@ -56,9 +53,7 @@ def wait_for(predicate, timeout=5):
 class LiveSignsTest(unittest.TestCase):
     def make(self, board=None, interval=0.05):
         board = board or FakeBoard()
-        signs = LiveSigns(board, interval=interval)
-        self.addCleanup(signs.stop_all if hasattr(signs, "stop_all") else lambda: None)
-        return board, signs
+        return board, LiveSigns(board, interval=interval)
 
     def test_first_write_comes_at_once(self):
         # Catches: the sign only after the first interval, so a short command never shows alive.
@@ -137,14 +132,44 @@ class LiveSignsTest(unittest.TestCase):
         self.assertEqual(len(board.snapshot()[0]), count)   # no beat with the key follows
 
     def test_second_start_after_the_last_stop_writes_again(self):
-        # Catches: the thread ending with the last key and never restarting for a later start.
+        # Catches: the thread ending with the last key and never restarting for a later start — here the
+        # start lands while the ended thread is still unwinding, before it could be seen dead: `_run`
+        # frees the thread reference under the condition before returning, so the start spawns a new one.
         board, signs = self.make(interval=30)
         signs.start("OMI-1")
         self.assertTrue(wait_for(lambda: board.snapshot()[0] == [{"OMI-1": "working"}]))
         signs.stop("OMI-1")
         self.assertTrue(wait_for(lambda: board.snapshot()[1] == ["OMI-1"]))
         signs.start("OMI-2")
-        self.assertTrue(wait_for(lambda: board.snapshot()[0][-1:] == [{"OMI-2": "working"}]))
+        self.assertTrue(wait_for(lambda: board.snapshot()[0][-1:] == [{"OMI-2": "working"}]), board.snapshot())
+        signs.stop("OMI-2")
+
+    def test_stop_of_one_of_two_keys_during_a_slow_beat_waits_for_one_write(self):
+        # Catches: `stop` marking the states dirty, so with another key still signed the writer starts
+        # a second slow write before the waiting stop wakes: the task blocked for two writes.
+        board = FakeBoard(slow=True)
+        board.release.clear()
+        _, signs = self.make(board=board, interval=0.5)
+        signs.start("OMI-1")
+        signs.start("OMI-2")
+        self.assertTrue(board.started.wait(timeout=5))
+        stopped = threading.Event()
+
+        def stop_one():
+            signs.stop("OMI-1")
+            stopped.set()
+
+        thread = threading.Thread(target=stop_one, daemon=True)
+        thread.start()
+        # Let the stop cut in while the beat is on its way (it must now wait on the condition).
+        time.sleep(0.3)
+        self.assertFalse(stopped.is_set())
+        board.release.set()
+        self.assertTrue(stopped.wait(timeout=5))
+        thread.join(timeout=5)
+        # The clear came right after the one write on its way, not after a second beat.
+        self.assertEqual(board.snapshot()[1], ["OMI-1"])
+        self.assertEqual(len(board.snapshot()[0]), 1)
         signs.stop("OMI-2")
 
     def test_board_that_raises_on_each_call_raises_nowhere_and_the_next_write_still_comes(self):

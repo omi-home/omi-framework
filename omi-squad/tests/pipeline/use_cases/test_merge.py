@@ -92,6 +92,37 @@ class DrainLiveSign(unittest.TestCase):
         self.assertIn(("lock_live", "live-OMI-2"), seen[0][2])
         self.assertEqual(lock.calls.count(("unlock", "live-OMI-2")), 0)
 
+    def test_live_lock_is_freed_when_the_queue_done_after_an_infra_merge_raises(self):
+        # Catches: the `live-<key>` unlock skipped when the board is down, so the key keeps signing
+        # `working` for as long as any task runs though nobody works on it.
+        class DownBoard(FakeBoard):
+            def queue(self, action, key=None):
+                self.calls.append(("queue", action, key))
+                if action == "done":
+                    raise InfraError("board down")
+                if action == "list":
+                    return []
+                if action == "next":
+                    return {"key": "OMI-2"}
+                return None
+
+            def call(self, *args):
+                self.calls.append(("call", args, None))
+                return []
+
+        board = DownBoard(item={"key": "OMI-2", "repo": "sandbox/api", "stage": "waiting", "files": []})
+        lock = FakeMergeLock()
+        p = pipeline_fake_ports(board=board, merge_lock=lock, state=FakeState())
+
+        def infra_merge_one(p, sq, key):
+            raise InfraError("board down")
+
+        with mock.patch.object(merge, "merge_one", infra_merge_one):
+            with self.assertRaises(InfraError):
+                merge.drain_queue(p, SimpleNamespace(root=Path("/w")))
+        self.assertIn(("lock_live", "live-OMI-2"), lock.calls)
+        self.assertIn(("unlock", "live-OMI-2"), lock.calls)
+
 
 class RunFolderInMemory(unittest.TestCase):
     """Cleanup and the requeue note reach the run folder only through `p.runs` (and `p.files` for removal)."""

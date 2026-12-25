@@ -19,8 +19,6 @@ class LiveSigns:
         self._writing = False
         self._dirty = False
 
-    # -- state changes (return at once; the thread writes) --
-
     def start(self, key: str) -> None:
         try:
             with self._cond:
@@ -28,8 +26,6 @@ class LiveSigns:
                     return
                 self._states[key] = WORKING
                 self._dirty = True
-                if self._thread is not None and not self._thread.is_alive():
-                    self._thread = None
                 if self._thread is None:
                     self._thread = threading.Thread(target=self._run, name="live-signs", daemon=True)
                     self._thread.start()
@@ -62,23 +58,18 @@ class LiveSigns:
                 if key not in self._states:
                     return
                 del self._states[key]
-                self._dirty = True
                 self._cond.notify_all()
-                while self._writing:
-                    self._cond.wait(timeout=1)
-            try:
+                if self._writing:
+                    self._cond.wait(timeout=10)
                 self.board.live_clear(key)
-            except Exception:   # noqa: BLE001 - dropped: the next run's sign replaces it
-                pass
-        except Exception:   # noqa: BLE001
+        except Exception:   # noqa: BLE001 - dropped: the next run's sign replaces it
             pass
-
-    # -- the writer thread --
 
     def _run(self) -> None:
         while True:
             with self._cond:
-                while not self._states:
+                if not self._states:
+                    self._thread = None
                     return
                 if not self._dirty:
                     self._cond.wait(timeout=self.interval)

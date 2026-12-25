@@ -158,26 +158,27 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
                     p.merge_lock.unlock(owner)
                     parks = True
             # A key no live run owns merges under its `live-<key>` lock, so its start signs it and its
-            # unlock (after the merge and its stop are handled below) clears it: its old sign never reads
-            # stopped while it merges. When the lock is taken the merge goes on as today.
+            # unlock (after the merge and its stop are handled, in the finally) clears it: its old sign
+            # never reads stopped while it merges. When the lock is taken the merge goes on as today.
             live = p.merge_lock.lock_live(f"live-{key}") if parks else None
             try:
-                stop = merge_one(p, sq, key)
-            except (InfraError, SquadError) as exc:
-                p.board.queue("done", key)   # never leave the queue blocked behind a broken item
-                _set_result(p, key, "infra", str(exc))
-                stop = Stop(key, "infra", str(exc))
-            if stop and stop.kind != "merged" and parks:
-                stop = run_task_use._stop(p, sq, key, stop)
-            elif stop and hand_queued:
-                _clear_hand_queued(p, key)
-            # Reported: hand-queued and parked stops, a requeued key's merged stop (its recovery reports
-            # it), and every merged stop under `all_merged`. A live owner's failed requeued merge is not
-            # reported: the owner reads it from state.json and handles it.
-            if stop and (parks or (key in requeued and stop.kind == "merged")
-                         or (all_merged and stop.kind == "merged")):
-                stops.append(stop)
-            if live is not None:
+                try:
+                    stop = merge_one(p, sq, key)
+                except (InfraError, SquadError) as exc:
+                    p.board.queue("done", key)   # never leave the queue blocked behind a broken item
+                    _set_result(p, key, "infra", str(exc))
+                    stop = Stop(key, "infra", str(exc))
+                if stop and stop.kind != "merged" and parks:
+                    stop = run_task_use._stop(p, sq, key, stop)
+                elif stop and hand_queued:
+                    _clear_hand_queued(p, key)
+                # Reported: hand-queued and parked stops, a requeued key's merged stop (its recovery reports
+                # it), and every merged stop under `all_merged`. A live owner's failed requeued merge is not
+                # reported: the owner reads it from state.json and handles it.
+                if stop and (parks or (key in requeued and stop.kind == "merged")
+                             or (all_merged and stop.kind == "merged")):
+                    stops.append(stop)
+            finally:
                 p.merge_lock.unlock(live)   # the merge and its stop handled: free the sign and the lock
         return stops + _park_ownerless(p, sq)
     finally:

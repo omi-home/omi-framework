@@ -108,11 +108,9 @@ class Slots(unittest.TestCase):
         signs = mock.Mock()
         ports = dc.replace(wiring.agents_ports(one, self.board), signs=signs)
         key = self.item("gate")
-        released = []
 
         def free_slot():
             slots_use.release(wiring.agents_ports(one, self.board), one, "gate-1")
-            released.append(True)
 
         timer = threading.Timer(0.2, free_slot)
         with mock.patch.object(slots_use, "POLL_SECONDS", 0.05):
