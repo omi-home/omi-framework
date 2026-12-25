@@ -36,6 +36,12 @@ class ParsePlan(unittest.TestCase):
         self.assertEqual(parse_plan(text)["tasks"][0]["files"],
                          [("modify", "docs/my file.md"), ("modify", "b.py"), ("modify", "c d/e.py")])
 
+    def test_first_spaced_span_after_leading_prose_is_a_path(self):
+        # Catches: the bullet's first span dropped because prose before it ("new") is not separators-only.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: new `my file.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("modify", "my file.py")])
+
     def test_spaced_path_after_and(self):
         text = ("### Task 1: A\n\n**Files:**\n"
                 "- Modify: `a.py` and `my file.py`\n")

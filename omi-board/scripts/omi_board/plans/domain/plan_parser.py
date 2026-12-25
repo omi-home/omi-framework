@@ -47,10 +47,10 @@ def _paths(rest: str) -> list[str]:
             if depth == 0:
                 if span and (" " not in span or first or _separators_only(seen)):
                     out.append(_LINE_SUFFIX.sub("", span))
-                    seen, first = "", False
+                    seen = ""
                 else:
                     seen += "x"   # a skipped span is prose: the gap is not separators-only any more
-            first = first and depth > 0
+                first = False
             i = end + 1
             continue
         if ch == "(":
