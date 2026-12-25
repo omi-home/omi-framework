@@ -200,6 +200,13 @@ class SkillLint(unittest.TestCase):
         self.assertIn("## Acceptance criteria", text)
         self.assertIn("process rules never go there", text)
 
+    def test_criteria_are_checkable_in_the_workspace(self):
+        # Catches: a criterion quality-control cannot check, because it points outside this workspace.
+        for name in ("brainstorm", "plan"):
+            with self.subTest(skill=name):
+                text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("checkable with this workspace alone", " ".join(text.split()))
+
     def test_plan_level_below_risk_needs_a_reason(self):
         # Catches: a plan handing a risky task to a low engineer with no written reason.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
