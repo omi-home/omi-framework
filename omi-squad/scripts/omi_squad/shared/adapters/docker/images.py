@@ -13,6 +13,7 @@ from ...domain.errors import InfraError
 from ...domain.naming import label
 from ...domain.paths import squad_dir
 from ...domain.squad import Squad
+from ...domain.squad_core import squad_core
 from ...domain.stacks import ROLE_SKILLS, stacks_of
 from . import cli as docker_cli
 from . import host_access
@@ -66,6 +67,10 @@ def build_context(sq: Squad, dest: Path, harness: str | None = None, extra: tupl
         for role, keep in ROLE_SKILLS.items():
             role_dir = Path(tmp) / role
             shutil.copytree(skills, role_dir, ignore=ignore)
+            # The role's own core.md copy gets the squad's verify rule; omi/skills stays as the source has it.
+            core_path = role_dir / "core" / "core.md"
+            core_path.write_text(squad_core(core_path.read_text(encoding="utf-8"), role),
+                                 encoding="utf-8", newline="\n")
             for skill in (role_dir / "skills").iterdir():
                 if skill.name not in keep:
                     shutil.rmtree(skill)

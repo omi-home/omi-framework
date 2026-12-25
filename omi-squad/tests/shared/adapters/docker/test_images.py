@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,9 @@ from omi_squad.shared.domain.errors import ConfigError, InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
 LAYER = "RUN echo other-harness-layer"
+ENGINEER_VERIFY_LINE = ("- **Verify before claiming done.** Run the test files of your own task and "
+                        "`python3 /opt/omi/skills/scripts/omi-check.py --root /ws`, read the output, and only "
+                        "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
 
 
 def other_harness(case):
@@ -99,6 +103,48 @@ class Images(unittest.TestCase):
         self.assertTrue((dest / "omi/jobs/gate_job.py").exists())
         self.assertTrue((dest / "Dockerfile").exists())
         self.assertFalse(any("__pycache__" in str(p) or "/tests/" in p.as_posix() for p in dest.rglob("*")))
+
+    def test_build_context_gives_each_role_its_own_core(self):
+        # Catches: a container agent reading the host's verify line (the project's full suites, with
+        # literal `{verify}` / `{check}` under OpenCode) instead of the squad's rule, or its role's
+        # copy rewriting omi/skills/core/core.md, which must stay as the source has it.
+        jobs = self.tmp / "jobs"
+        jobs.mkdir()
+        (jobs / "gate_job.py").write_text("", encoding="utf-8")
+        dest = self.root / ".omi" / "squad" / "build"
+        with mock.patch.object(images_mod, "JOBS_DIR", jobs):
+            images_mod.build_context(self.sq, dest)
+        engineer_core = (dest / "omi" / "engineer" / "core" / "core.md").read_text(encoding="utf-8")
+        self.assertIn(ENGINEER_VERIFY_LINE, engineer_core.splitlines())
+        self.assertNotIn("{verify}", engineer_core)
+        self.assertNotIn("{check}", engineer_core)
+        for role in ("reviewer", "quality-control-engineer"):
+            with self.subTest(role=role):
+                core = (dest / "omi" / role / "core" / "core.md").read_text(encoding="utf-8")
+                self.assertNotIn("**Verify before claiming done.**", core)
+                self.assertNotIn("{verify}", core)
+                self.assertNotIn("{check}", core)
+        source = (SKILLS / "core" / "core.md").read_text(encoding="utf-8")
+        self.assertEqual((dest / "omi" / "skills" / "core" / "core.md").read_text(encoding="utf-8"), source)
+
+    def test_session_start_of_the_packed_engineer_prints_the_squads_line(self):
+        # Catches: the SessionStart hook filling the packed engineer's `{verify}` with the project's
+        # full suites, so a Claude Code engineer is told to run them itself instead of the gate.
+        jobs = self.tmp / "jobs"
+        jobs.mkdir()
+        (jobs / "gate_job.py").write_text("", encoding="utf-8")
+        dest = self.root / ".omi" / "squad" / "build"
+        with mock.patch.object(images_mod, "JOBS_DIR", jobs):
+            images_mod.build_context(self.sq, dest)
+        project = make_root(self.tmp / "project", {"version": 1, "skills": {
+            "apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."]}]}})
+        (project / "api").mkdir(exist_ok=True)
+        result = subprocess.run([sys.executable, str(dest / "omi" / "engineer" / "hooks" / "session_start.py")],
+                                capture_output=True, text=True,
+                                env={**os.environ, "CLAUDE_PROJECT_DIR": str(project)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(ENGINEER_VERIFY_LINE, result.stdout.splitlines())
+        self.assertNotIn("go test ./...", result.stdout)
 
     def test_build_context_copies_entry_jobs(self):
         # Catches: the image losing a container job, or the CLI riding along into /opt/omi/jobs.

@@ -48,7 +48,7 @@ def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
 
 def files_for(role: str, account: dict, rules: str, model: str, effort: str) -> dict[str, str]:
     config = {"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled",
-              "instructions": ["/opt/omi/skills/core/core.md"],
+              "instructions": [f"{CONFIG}/{role}/opencode/core.md"],
               "permission": {"edit": "allow", "bash": "allow", "external_directory": "allow", "webfetch": "deny"},
               "provider": {"omi": {"npm": "@ai-sdk/openai-compatible", "name": "omi",
                                    "options": {"baseURL": account["base_url"], "apiKey": "{env:" + KEY_ENV + "}"},
@@ -62,6 +62,18 @@ def pack_skills(role_dir: Path, role: str, dest: Path) -> None:
     for skill in sorted((role_dir / "skills").iterdir()):
         if skill.is_dir():
             shutil.copytree(skill, dest / "omi" / "opencode" / role / "opencode" / "skills" / skill.name)
+    # The role's core.md, without the `Project: {stack}` line (and the blank line after it): nothing
+    # renders it there, so the placeholder would reach the agent as literal text.
+    core_path = role_dir / "core" / "core.md"
+    if core_path.exists():
+        lines = core_path.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith("Project:"):
+                del lines[i:i + 2]   # the line and the blank line after it
+                break
+        target = dest / "omi" / "opencode" / role / "opencode" / "core.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def can_resume(account: dict) -> bool:
