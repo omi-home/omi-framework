@@ -183,7 +183,7 @@ class LowRisk(PipelineBase):
         self.assertTrue(any("gate-fail-1.md" in a for a in argv[1]), argv[1])
         self.assertNotEqual(RunState(self.sq).load("OMI-2")["last_stop"], "scope")
 
-    def _parked_infra(self, stage, fix_file=False):
+    def _parked_infra(self, stage):
         """OMI-2 gated with its change pushed, then parked at `waiting` for an infra stop taken at `stage`:
         `gate` passing must go on to review/merge unless the stage was `running` (half-done work)."""
         self.fake.agent = self.fake.agent_writes({"a.go": "package a // done\n"})
@@ -197,8 +197,6 @@ class LowRisk(PipelineBase):
         state["stage_before_wait"] = stage
         state["last_stop"] = "infra"
         RunState(self.sq).save("OMI-2", state)
-        if fix_file:
-            (self.fake.runs("OMI-2") / "fix-1.md").write_text("answer\n", encoding="utf-8")
         self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
 
     def test_gate_on_a_task_parked_infra_from_merging_goes_on_to_merge(self):
