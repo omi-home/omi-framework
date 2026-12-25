@@ -1,0 +1,161 @@
+"""sqlparse: column types and foreign-key targets, read for omi_db_docs and the Postgres entry order."""
+import unittest
+
+import helpers  # noqa: F401  (puts scripts/ on sys.path)
+from omi_lint.database.domain.sqlparse import declared_not_fk, parse_alembic, parse_ef, parse_sql
+
+SQL = '''CREATE TABLE customers (id bigserial PRIMARY KEY, full_name varchar(200) NOT NULL);
+CREATE TABLE orders (id bigserial PRIMARY KEY,
+  customer_id bigint NOT NULL REFERENCES customers(id), total numeric(12,2));
+ALTER TABLE orders ADD CONSTRAINT fk_x FOREIGN KEY (shop_id) REFERENCES public.shops(id);'''
+
+MSSQL = '''CREATE TABLE [dbo].[Orders] (
+    [Id] BIGINT IDENTITY NOT NULL PRIMARY KEY,
+    [CustomerId] BIGINT NOT NULL,
+    [Note] NVARCHAR(MAX) NULL,
+    CONSTRAINT [FK_Orders_Customers] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers] ([Id])
+);'''
+
+ALEMBIC = '''def upgrade():
+    op.create_table(
+        "orders",
+        sa.Column("id", sa.BigInteger(), primary_key=True),
+        sa.Column("customer_id", sa.BigInteger(), sa.ForeignKey("customers.id"), nullable=False),
+        sa.Column("note", sa.Text()),
+    )
+    op.create_foreign_key("fk", "orders", "shops", ["shop_id"], ["id"])
+'''
+
+EF = '''migrationBuilder.CreateTable(
+    name: "Orders",
+    columns: table => new
+    {
+        Id = table.Column<long>(type: "bigint", nullable: false),
+        CustomerId = table.Column<long>(type: "bigint", nullable: false),
+        Note = table.Column<string>(nullable: true)
+    },
+    constraints: table =>
+    {
+        table.PrimaryKey("PK_Orders", x => x.Id);
+        table.ForeignKey(
+            name: "FK_Orders_Customers_CustomerId",
+            column: x => x.CustomerId,
+            principalTable: "Customers",
+            principalColumn: "Id");
+    });
+migrationBuilder.AddForeignKey(
+    name: "FK",
+    table: "Orders",
+    column: "ShopId",
+    principalTable: "Shops",
+    principalColumn: "Id");
+'''
+
+
+def cols(table):
+    return {c.name: c for c in table.columns}
+
+
+class SqlParseTypesTest(unittest.TestCase):
+    def test_sql_types_and_refs(self):
+        tables, fks = parse_sql(SQL)
+        orders = cols(tables[1])
+        self.assertEqual((orders["customer_id"].sql_type, orders["customer_id"].ref), ("bigint", "customers"))
+        self.assertEqual(orders["total"].sql_type, "numeric(12,2)")
+        self.assertIsNone(orders["total"].ref)
+        self.assertEqual(cols(tables[0])["full_name"].sql_type, "varchar(200)")
+        self.assertIn(("orders", "shop_id", "shops"), fks)
+
+    def test_mssql_bracketed_refs(self):
+        tables, _ = parse_sql(MSSQL)
+        self.assertEqual(tables[0].name, "Orders")
+        c = cols(tables[0])
+        self.assertEqual((c["CustomerId"].sql_type, c["CustomerId"].ref, c["CustomerId"].has_fk),
+                         ("BIGINT", "Customers", True))
+        self.assertEqual(c["Note"].sql_type, "NVARCHAR(MAX)")
+
+    def test_alembic_types_and_refs(self):
+        tables, fks = parse_alembic(ALEMBIC)
+        c = cols(tables[0])
+        self.assertEqual((c["customer_id"].sql_type, c["customer_id"].ref), ("BigInteger", "customers"))
+        self.assertEqual(c["note"].sql_type, "Text")
+        self.assertIn(("orders", "shop_id", "shops"), fks)
+
+    def test_ef_types_and_refs(self):
+        tables, fks = parse_ef(EF)
+        c = cols(tables[0])
+        self.assertEqual((c["CustomerId"].sql_type, c["CustomerId"].ref), ("bigint", "Customers"))
+        self.assertEqual(c["Note"].sql_type, "string")
+        self.assertIn(("Orders", "ShopId", "Shops"), fks)
+
+    def test_declared_not_fk(self):
+        sql = """COMMENT ON COLUMN audit.target_id IS 'Not A Foreign Key: polymorphic';
+COMMENT ON COLUMN public."audit"."trace_id" IS 'it''s not a foreign key: request trace';
+COMMENT ON COLUMN audit.empty_id IS 'not a foreign key:  ';
+-- COMMENT ON COLUMN audit.skipped_id IS 'not a foreign key: x';
+COMMENT ON COLUMN audit.plain_id IS 'something else';"""
+        self.assertEqual(declared_not_fk(sql), {("audit", "target_id"), ("audit", "trace_id")})
+
+    def test_declared_not_fk_keeps_comment_marks_inside_strings(self):
+        sql = """COMMENT ON COLUMN audit.a_id IS 'not a foreign key: a -- b';
+COMMENT ON COLUMN audit.b_id IS 'not a foreign key: /* any */ table'; -- it's polymorphic
+/* COMMENT ON COLUMN audit.c_id IS 'not a foreign key: x'; */
+COMMENT ON COLUMN audit.d_id IS 'not a foreign key: it''s -- external';"""
+        self.assertEqual(declared_not_fk(sql), {("audit", "a_id"), ("audit", "b_id"), ("audit", "d_id")})
+
+    def test_alembic_and_ef_comment(self):
+        tables, _ = parse_alembic('''op.create_table("audit",
+    sa.Column("trace_id", sa.Text(), comment="not a foreign key: trace"),
+    sa.Column("owner_id", sa.Text(), comment="the owner"))''')
+        self.assertEqual([c.not_fk for c in tables[0].columns], [True, False])
+        tables, _ = parse_ef('''migrationBuilder.CreateTable(
+    name: "Audit",
+    columns: table => new
+    {
+        TraceId = table.Column<string>(type: "text", comment: "Not a foreign key: trace"),
+        OwnerId = table.Column<string>(type: "text")
+    });''')
+        self.assertEqual([c.not_fk for c in tables[0].columns], [True, False])
+
+    def test_alembic_comment_wrapped_over_adjacent_literals(self):
+        tables, _ = parse_alembic('''op.create_table("audit",
+    sa.Column("a_id", sa.Text(), comment="not a foreign key: " "any table"),
+    sa.Column("b_id", sa.Text(), comment=(
+        "not a foreign "
+        'key: any table'
+    )),
+    sa.Column("empty_id", sa.Text(), comment="not a foreign key: " ""),
+    sa.Column("other_id", sa.Text(), comment="the owner", doc="not a foreign key: doc"))''')
+        self.assertEqual([c.not_fk for c in tables[0].columns], [True, True, False, False])
+
+    def test_alembic_comment_with_an_escaped_quote(self):
+        for literal in (r"'it\'s not a foreign key: x'", r'"the \"trace\": not a foreign key: x"'):
+            with self.subTest(literal):
+                tables, _ = parse_alembic(f'op.create_table("audit", sa.Column("a_id", sa.Text(), comment={literal}))')
+                self.assertTrue(tables[0].columns[0].not_fk)
+
+    def test_alembic_escaped_quote_does_not_leak_into_the_next_column(self):
+        # Catches (F-220): an escaped quote in one column's string letting the next column's
+        # comment (or ForeignKey) be read as this column's, hiding a real db-fk.
+        tables, _ = parse_alembic('''op.create_table("audit",
+            sa.Column("customer_id", sa.Text(), server_default="a\\"b"),
+            sa.Column("trace_id", sa.Text(), comment="not a foreign key: trace"))''')
+        self.assertEqual([(c.name, c.not_fk) for c in tables[0].columns],
+                         [("customer_id", False), ("trace_id", True)])
+        tables, _ = parse_alembic('''op.create_table("audit",
+            sa.Column("customer_id", sa.Text(), comment='the customer\\'s id'),
+            sa.Column("other_id", sa.BigInteger(), sa.ForeignKey("customers.id")))''')
+        self.assertEqual([(c.name, c.has_fk) for c in tables[0].columns],
+                         [("customer_id", False), ("other_id", True)])
+
+    def test_alembic_add_column_and_ef_add_column_comment(self):
+        tables, _ = parse_alembic(
+            'op.add_column("audit", sa.Column("trace_id", sa.Text(), comment="not a foreign key: trace"))')
+        self.assertTrue(tables[0].columns[0].not_fk)
+        tables, _ = parse_ef('migrationBuilder.AddColumn<string>(name: "TraceId", table: "Audit", '
+                             'comment: "not a foreign key: trace");')
+        self.assertTrue(tables[0].columns[0].not_fk)
+
+
+if __name__ == "__main__":
+    unittest.main()
