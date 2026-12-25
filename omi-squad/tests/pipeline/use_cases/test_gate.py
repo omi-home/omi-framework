@@ -278,11 +278,11 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # the comment deletion the finding asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, text, outside, _stop, _jobs, _runs = self._gate(
+        ok, text, outside, _jobs, _runs = self._gate(
             "build it", findings=planned, state=state,
             job_results=[{"ok": False, "noop": False, "head_sha": "head", "conflicts": ["a.go"]}])
         self.assertFalse(ok)
-        self.assertEqual((outside, _stop), ([], None))
+        self.assertEqual(outside, [])
         self.assertIn("- a.go", text)
         self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
 
@@ -291,7 +291,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # the comment deletion the finding asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, text, outside, _stop, _jobs, _runs = self._gate(
+        ok, text, outside, _jobs, _runs = self._gate(
             "build it", findings=planned, state=state,
             job_results=[REBASED, {"ok": False, "outside": ["outside.go"]}])
         self.assertFalse(ok)
