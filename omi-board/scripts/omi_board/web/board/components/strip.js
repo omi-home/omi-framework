@@ -1,4 +1,4 @@
-import { agentRows, elapsed, flowSteps, isStopped, money, pipelineItems, reworkSummary, stepDetail, stoppedKeys, harnessChip, stripChips, waitsForSlot, isWaiting } from "../model/board.js";
+import { agentRows, flowSteps, isStopped, money, pipelineItems, reworkSummary, stepDetail, stoppedKeys, harnessChip, stripChips, waitsForSlot, isWaiting } from "../model/board.js";
 import { STEP_COLOR, STEP_ICON, STATUS_LABEL, isLeaf } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
 import { clock, costOf, stoppedClock } from "./fragments.js";
