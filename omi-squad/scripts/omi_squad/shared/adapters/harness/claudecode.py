@@ -8,6 +8,8 @@ import re
 import shutil
 from pathlib import Path
 
+from ...domain.errors import ConfigError
+
 NAME = "claudecode"
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 HOME = "/home/node/.claude"
@@ -60,8 +62,20 @@ def files_for(role: str, account: dict, rules: str, model: str, effort: str) -> 
 
 
 def pack_skills(role_dir: Path, role: str, dest: Path) -> None:
-    """The role's plugin copy, loaded with `--plugin-dir /opt/omi/<role>`."""
+    """The role's plugin copy, loaded with `--plugin-dir /opt/omi/<role>`. In a container Claude Code gives the
+    SessionStart hook CLAUDE_PROJECT_DIR=/ws/<repo>, but `.omi/omi-setting.json` is in /ws: the packed
+    SessionStart commands force CLAUDE_PROJECT_DIR=/ws (a shell assignment for that one command), so the hook
+    finds the settings. The source stays as it is; a hooks file without SessionStart fails the build."""
     shutil.copytree(role_dir, dest / "omi" / role)
+    hooks_path = dest / "omi" / role / "hooks" / "hooks.json"
+    data = json.loads(hooks_path.read_text(encoding="utf-8"))
+    commands = [hook for group in (data.get("hooks") or {}).get("SessionStart") or []
+                for hook in group.get("hooks") or [] if isinstance(hook.get("command"), str)]
+    if not commands:
+        raise ConfigError(f"{hooks_path}: no SessionStart command in hooks/hooks.json")
+    for hook in commands:
+        hook["command"] = "CLAUDE_PROJECT_DIR=/ws " + hook["command"]
+    hooks_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def can_resume(account: dict) -> bool:

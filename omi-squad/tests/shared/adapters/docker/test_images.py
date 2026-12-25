@@ -244,6 +244,38 @@ class Images(unittest.TestCase):
         self.assertIn(ENGINEER_VERIFY_LINE, result.stdout.splitlines())
         self.assertNotIn("go test ./...", result.stdout)
 
+    def test_packed_session_start_prints_conventions_for_every_role(self):
+        # Catches: in a container Claude Code gives the hook CLAUDE_PROJECT_DIR=/ws/<repo> but the
+        # settings are in /ws, so the hook is silent and a Claude Code agent reads no conventions at
+        # all; the packed command must force CLAUDE_PROJECT_DIR=/ws and print them for every role,
+        # the engineer's with the squad's verify line, the others without one, none with a placeholder.
+        dest = self.root / ".omi" / "squad" / "build"
+        with self._fake_jobs():
+            images_mod.build_context(self.sq, dest)
+        project = make_root(self.tmp / "ws-project", {"version": 1, "skills": {
+            "apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."]}]}})
+        (project / "api").mkdir(exist_ok=True)
+        for role in ("engineer", "reviewer", "quality-control-engineer"):
+            with self.subTest(role=role):
+                packed = json.loads((dest / "omi" / role / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+                commands = [hook["command"] for group in packed["hooks"]["SessionStart"] for hook in group["hooks"]]
+                self.assertTrue(commands)
+                for command in commands:
+                    self.assertTrue(command.startswith("CLAUDE_PROJECT_DIR=/ws "), command)
+                command = commands[0].replace("/ws", str(project), 1)   # /ws -> the temp project root
+                env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(dest / "omi" / role),
+                       "CLAUDE_PROJECT_DIR": str(project / "api")}
+                result = subprocess.run(["sh", "-c", command], capture_output=True, text=True,
+                                        cwd=project / "api", env=env)
+                self.assertEqual(result.returncode, 0, (command, result.stderr))
+                self.assertIn("project conventions", result.stdout)
+                self.assertNotIn("{", result.stdout)
+                if role == "engineer":
+                    self.assertIn(ENGINEER_VERIFY_LINE, result.stdout.splitlines())
+                    self.assertNotIn("go test ./...", result.stdout)
+                else:
+                    self.assertNotIn("**Verify before claiming done.**", result.stdout)
+
     def test_build_context_copies_entry_jobs(self):
         # Catches: the image losing a container job, or the CLI riding along into /opt/omi/jobs.
         dest = self.root / ".omi" / "squad" / "build"

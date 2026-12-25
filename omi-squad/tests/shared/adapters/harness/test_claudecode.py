@@ -1,11 +1,14 @@
 """Claude Code adapter: argv it builds, and how it reads (or survives) the harness's JSON output."""
 import json
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
-from helpers import STREAM_LIMIT
+from helpers import PLUGIN, STREAM_LIMIT
 from omi_squad.shared.adapters.harness import claudecode
+from omi_squad.shared.domain.errors import ConfigError
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures"
 # stream-json captures (shape observed 2026-12-07): init, rate_limit_event, ..., result.
@@ -161,6 +164,47 @@ class ClaudeCode(unittest.TestCase):
         # Catches: a Claude Code run retried on the opencode-only locked-database message.
         self.assertFalse(claudecode.start_locked("", "Error: Unexpected error database is locked"))
         self.assertFalse(claudecode.start_locked("database is locked", ""))
+
+    def test_pack_skills_prefixes_session_start(self):
+        # Catches: in a container Claude Code gives the hook CLAUDE_PROJECT_DIR=/ws/<repo> but the settings
+        # are in /ws, so the packed SessionStart must force CLAUDE_PROJECT_DIR=/ws; the source file and
+        # everything else (Stop, matcher) stay equal.
+        skills = PLUGIN.parent / "omi-skills"
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            role_dir = tmp / "role"
+            shutil.copytree(skills, role_dir, ignore=shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc"))
+            source_path = role_dir / "hooks" / "hooks.json"
+            source_before = source_path.read_bytes()
+            dest = tmp / "dest"
+            claudecode.pack_skills(role_dir, "engineer", dest)
+            packed_path = dest / "omi" / "engineer" / "hooks" / "hooks.json"
+            packed = json.loads(packed_path.read_text(encoding="utf-8"))
+            source = json.loads(source_before.decode("utf-8"))
+            self.assertEqual(source_path.read_bytes(), source_before)
+            # SessionStart: prefix on every command, and nothing else changes.
+            for group, want in zip(packed["hooks"]["SessionStart"], source["hooks"]["SessionStart"]):
+                self.assertEqual(group.get("matcher"), want.get("matcher"))
+                self.assertEqual(len(group["hooks"]), len(want["hooks"]))
+                for hook, origin in zip(group["hooks"], want["hooks"]):
+                    self.assertEqual(hook.get("type"), origin.get("type"))
+                    self.assertEqual(hook["command"], "CLAUDE_PROJECT_DIR=/ws " + origin["command"])
+                    self.assertEqual({k: v for k, v in hook.items() if k != "command"},
+                                     {k: v for k, v in origin.items() if k != "command"})
+            self.assertEqual(packed["hooks"]["Stop"], source["hooks"]["Stop"])
+
+    def test_pack_skills_without_session_start_fails(self):
+        # Catches: a hooks.json that loses its SessionStart silently shipping an image whose Claude Code
+        # agents read no conventions.
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            role_dir = tmp / "role"
+            (role_dir / "hooks").mkdir(parents=True)
+            (role_dir / "hooks" / "hooks.json").write_text(json.dumps({"hooks": {"Stop": []}}),
+                                                             encoding="utf-8")
+            with self.assertRaises(ConfigError) as ctx:
+                claudecode.pack_skills(role_dir, "engineer", tmp / "dest")
+            self.assertIn("hooks/hooks.json", str(ctx.exception))
 
     def test_claudecode_interface(self):
         self.assertEqual(claudecode.files_for("engineer", {"kind": "subscription"}, "rules", "sonnet", "high"),
