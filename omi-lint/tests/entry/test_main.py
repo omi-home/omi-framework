@@ -168,6 +168,14 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("print the erDiagram", out)
 
+    def test_build_parser_uses_no_private_argparse_fields(self):
+        # Catches: build_parser/main reading parser._subparsers._group_actions, which a
+        # Python release may rename; the bare help then breaks instead of printing.
+        text = Path(lint_main.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("._subparsers", text)
+        self.assertNotIn("._group_actions", text)
+        self.assertNotIn(".choices[", text)
+
     def test_unknown_command_returns_2(self):
         # Catches: an unknown command being ignored or treated as a clean result.
         code, out = call(lint_main.main, ["nonsense"])

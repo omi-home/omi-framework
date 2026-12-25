@@ -44,6 +44,13 @@ def _run_db_plan_check(args) -> int:
     return db_plan_check_cli.main([args.path] if args.path else [])
 
 
+def _help_run(parser):
+    def run(args) -> int:
+        parser.print_help(sys.stderr)
+        return 2
+    return run
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="omi-lint.py",
                                   description="omi-lint: layout, architecture and database rules.")
@@ -63,6 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
     baseline_p.set_defaults(run=_run_baseline)
 
     db_p = sub.add_parser("db", help="database tools: docs, entry, plan-check")
+    db_p.set_defaults(run=_help_run(db_p))
     db_sub = db_p.add_subparsers(dest="db_command")
     db_sub.add_parser("docs", help="print the erDiagram of the project's database")
     db_sub.add_parser("entry", help="write a PostgreSQL database project's schema.sql in load order")
@@ -71,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan_check_p.add_argument("path", metavar="PATH", nargs="?")
     plan_check_p.set_defaults(run=_run_db_plan_check)
 
+    p.set_defaults(run=_help_run(p))
     return p
 
 
@@ -104,10 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         # either way the exit code is the verdict.
         return int(e.code or 0)
     run = getattr(args, "run", None)
-    if run is None:  # no command, or a bare `db`: print that parser's full help and exit 2
-        if getattr(args, "command", None) == "db":
-            parser._subparsers._group_actions[0].choices["db"].print_help(sys.stderr)
-        else:
-            parser.print_help(sys.stderr)
+    if run is None:  # defensive: build_parser sets a help run for a bare call and a bare `db`
+        parser.print_help(sys.stderr)
         return 2
     return run(args)
