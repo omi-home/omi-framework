@@ -1,0 +1,120 @@
+"""The Stop hook, run as Claude Code runs it: a subprocess with JSON on stdin."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import PLUGIN, make_project
+
+HOOKS = PLUGIN / "hooks"
+CFG = {
+    "apps": [{"path": "api", "stack": "go", "database": "postgres"}, {"path": "web", "stack": "nextjs"}],
+    "verify": ["go test ./..."],
+}
+FILES = {"api/cmd/api/main.go": "", "web/app/page.tsx": ""}
+
+
+def run_hook(name, root, event):
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(root), CLAUDE_PLUGIN_ROOT=str(PLUGIN))
+    payload = json.dumps({"hook_event_name": event, "cwd": str(root), "stop_hook_active": False})
+    p = subprocess.run([sys.executable, str(HOOKS / name)], input=payload, capture_output=True,
+                       text=True, encoding="utf-8", env=env, timeout=30)
+    return p.returncode, p.stdout
+
+
+def stop(root):
+    code, out = run_hook("stop.py", root, "Stop")
+    return code, (json.loads(out) if out.strip() else None)
+
+
+class StopHook(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_hooks_json_has_only_the_stop_hook(self):
+        # Catches: SessionStart registered here too, so a turn is checked twice.
+        hooks = json.loads((HOOKS / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.assertEqual(list(hooks), ["Stop"])
+
+    def test_hooks_silent_without_config(self):
+        # Catches: the plugin talking (or blocking) in projects that never opted in.
+        root = make_project(self.tmp, None, {"main.go": ""})
+        self.assertEqual(run_hook("stop.py", root, "Stop"), (0, ""))
+
+    def test_hooks_on_a_project_without_an_app(self):
+        # Catches: the stop hook talking about nothing.
+        root = make_project(self.tmp, {"apps": [], "architecture": True}, {})
+        self.assertEqual(run_hook("stop.py", root, "Stop"), (0, ""))
+
+    def test_hooks_silent_with_other_modules_only(self):
+        # Catches: a squad/board-only settings file making omi-lint block.
+        root = make_project(self.tmp, '{"version": 1, "squad": {}}', {"main.go": ""})
+        self.assertEqual(run_hook("stop.py", root, "Stop"), (0, ""))
+
+    def test_stop_passes_clean_project(self):
+        # Catches: a clean project being blocked or nagged.
+        root = make_project(self.tmp, CFG, FILES)
+        self.assertEqual(stop(root), (0, None))
+
+    def test_stop_blocks_once_per_fingerprint(self):
+        # Catches: an endless block loop when a violation cannot be fixed, and new ones slipping by.
+        root = make_project(self.tmp, CFG, FILES)
+        (root / "api/helpers.go").write_text("", encoding="utf-8")
+        code, out = stop(root)
+        self.assertEqual(code, 0)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("api/helpers.go: [layout]", out["reason"])
+        code, out = stop(root)
+        self.assertNotIn("decision", out)
+        self.assertIn("systemMessage", out)
+        (root / "api/more.go").write_text("", encoding="utf-8")
+        self.assertEqual(stop(root)[1]["decision"], "block")
+        (root / "api/helpers.go").unlink()
+        (root / "api/more.go").unlink()
+        self.assertEqual(stop(root), (0, None))
+        self.assertFalse((root / ".omi/state/stop-guard").exists())
+
+    def test_stop_warn_mode(self):
+        # Catches: warn mode still blocking legacy projects mid-migration.
+        root = make_project(self.tmp, dict(CFG, mode="warn"), dict(FILES, **{"api/helpers.go": ""}))
+        code, out = stop(root)
+        self.assertNotIn("decision", out)
+        self.assertIn("1 warning", out["systemMessage"])
+
+    def test_stop_config_error_does_not_block(self):
+        # Catches: a typo in .omi/omi-setting.json locking every turn.
+        root = make_project(self.tmp, "{broken", FILES)
+        code, out = stop(root)
+        self.assertEqual(code, 0)
+        self.assertNotIn("decision", out)
+        self.assertIn(".omi/omi-setting.json", out["systemMessage"])
+
+    def test_hooks_json_commands_run_with_only_python3(self):
+        # Catches: hooks that call `python`, which macOS and most Linux lack, failing silently.
+        sh = shutil.which("sh")
+        if not sh:
+            self.skipTest("no sh")
+        root = make_project(self.tmp, CFG, FILES)
+        bin_dir = Path(self.tmp, "bin")
+        bin_dir.mkdir()
+        shim = bin_dir / "python3"
+        shim.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
+        env = dict(os.environ, PATH=str(bin_dir), CLAUDE_PROJECT_DIR=str(root), CLAUDE_PLUGIN_ROOT=str(PLUGIN))
+        hooks = json.loads((HOOKS / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        command = {event: groups[0]["hooks"][0]["command"] for event, groups in hooks.items()}
+        p = subprocess.run([sh, "-c", command["Stop"]], input=json.dumps({"hook_event_name": "Stop", "cwd": str(root)}),
+                           capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

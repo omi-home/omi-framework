@@ -3,8 +3,8 @@ import re
 import unittest
 
 from helpers import PLUGIN, SCRIPTS  # noqa: F401
-from omi_skills.architecture.domain.web_layout import WebPlace, web_place
-from omi_skills.architecture.domain.library_rules import (
+from omi_lint.architecture.domain.web_layout import WebPlace, web_place
+from omi_lint.architecture.domain.library_rules import (
     GO_IO_PACKAGES, GO_PURE_PACKAGES, NODE_IO_MODULES, WEB_HTTP_CLIENTS, WEB_UI_LIBRARIES,
 )
 

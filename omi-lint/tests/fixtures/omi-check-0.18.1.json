@@ -1,0 +1,327 @@
+{
+  "new": [
+    {
+      "rule": "layout",
+      "path": "api/BadName.go",
+      "line": null,
+      "problem": "outside the feature layout",
+      "fix": "move into internal/<feature>/ or internal/platform/"
+    },
+    {
+      "rule": "naming",
+      "path": "api/BadName.go",
+      "line": null,
+      "problem": "'BadName.go' is not snake_case (Go file)",
+      "fix": "rename to bad_name.go"
+    },
+    {
+      "rule": "layout",
+      "path": "api/handlers.go",
+      "line": null,
+      "problem": "outside the feature layout",
+      "fix": "move into internal/<feature>/ or internal/platform/"
+    },
+    {
+      "rule": "layers",
+      "path": "api/internal/orders/domain/order.go",
+      "line": 2,
+      "problem": "orders/domain imports net/http (I/O)",
+      "fix": "move the I/O into an adapter/<technology>/ folder behind a port in usecase/ports.go"
+    },
+    {
+      "rule": "sections",
+      "path": "api/internal/orders/domain/order.go",
+      "line": 3,
+      "problem": "section divider in a single-responsibility file",
+      "fix": "split the file at each divider"
+    },
+    {
+      "rule": "mirror",
+      "path": "api/internal/orders/domain/orphan_test.go",
+      "line": null,
+      "problem": "test does not mirror an existing file (expected internal/orders/domain/orphan.go)",
+      "fix": "put the test beside its source, or add internal/orders/domain/orphan.go"
+    },
+    {
+      "rule": "flat",
+      "path": "api/internal/orders/service.go",
+      "line": null,
+      "problem": "Go file outside a layer folder",
+      "fix": "move into orders/{domain,usecase,adapter/<technology>}/"
+    },
+    {
+      "rule": "layers",
+      "path": "api/internal/orders/usecase/create_order.go",
+      "line": 2,
+      "problem": "orders/usecase imports orders/adapter/postgres",
+      "fix": "define an interface in usecase/ports.go and implement it in adapter/<technology>/"
+    },
+    {
+      "rule": "db-docs",
+      "path": "api/migrations/0001_init.sql",
+      "line": null,
+      "problem": "schema migration without a docs/database update",
+      "fix": "update api/docs/database/<feature>.md (erDiagram + one line per table)"
+    },
+    {
+      "rule": "db-name",
+      "path": "api/migrations/0001_init.sql",
+      "line": 1,
+      "problem": "table 'OrderItems' is not snake_case",
+      "fix": "rename to order_items"
+    },
+    {
+      "rule": "db-table",
+      "path": "api/migrations/0001_init.sql",
+      "line": 1,
+      "problem": "table 'OrderItems' has no primary key",
+      "fix": "add a primary key (id)"
+    },
+    {
+      "rule": "db-table",
+      "path": "api/migrations/0001_init.sql",
+      "line": 1,
+      "problem": "table 'OrderItems' lacks updated_at",
+      "fix": "add updated_at"
+    },
+    {
+      "rule": "db-name",
+      "path": "api/migrations/0001_init.sql",
+      "line": 2,
+      "problem": "column 'OrderItems.Id' is not snake_case",
+      "fix": "rename to id"
+    },
+    {
+      "rule": "db-name",
+      "path": "api/migrations/0001_init.sql",
+      "line": 3,
+      "problem": "column 'OrderItems.ord_amt' uses an abbreviation (ord, amt)",
+      "fix": "use full words"
+    },
+    {
+      "rule": "db-fk",
+      "path": "api/migrations/0001_init.sql",
+      "line": 4,
+      "problem": "OrderItems.customer_id looks like a reference but has no foreign key",
+      "fix": "add REFERENCES <table>(id) / a FOREIGN KEY constraint, or say \"not a foreign key: <reason>\" in the column's comment"
+    },
+    {
+      "rule": "db-docs",
+      "path": "database/shop_db/public/tables/OrderItems.sql",
+      "line": null,
+      "problem": "table change without a docs update",
+      "fix": "update database/shop_db/docs/<feature>.md (erDiagram + one line per table)"
+    },
+    {
+      "rule": "naming",
+      "path": "database/shop_db/public/tables/OrderItems.sql",
+      "line": null,
+      "problem": "'OrderItems' is not snake_case",
+      "fix": "rename to order_items.sql"
+    },
+    {
+      "rule": "db-fk",
+      "path": "database/shop_db/public/tables/OrderItems.sql",
+      "line": 1,
+      "problem": "OrderItems.customer_id looks like a reference but has no foreign key",
+      "fix": "add REFERENCES <table>(id) / a FOREIGN KEY constraint, or say \"not a foreign key: <reason>\" in the column's comment"
+    },
+    {
+      "rule": "db-name",
+      "path": "database/shop_db/public/tables/OrderItems.sql",
+      "line": 1,
+      "problem": "column 'OrderItems.Id' is not snake_case",
+      "fix": "rename to id"
+    },
+    {
+      "rule": "db-name",
+      "path": "database/shop_db/public/tables/OrderItems.sql",
+      "line": 1,
+      "problem": "column 'OrderItems.ord_amt' uses an abbreviation (ord, amt)",
+      "fix": "use full words"
+    },
+    {
+      "rule": "db-name",
+      "path": "database/shop_db/public/tables/OrderItems.sql",
+      "line": 1,
+      "problem": "table 'OrderItems' is not snake_case",
+      "fix": "rename to order_items"
+    },
+    {
+      "rule": "db-table",
+      "path": "database/shop_db/public/tables/OrderItems.sql",
+      "line": 1,
+      "problem": "table 'OrderItems' has no primary key",
+      "fix": "add a primary key (id)"
+    },
+    {
+      "rule": "db-docs",
+      "path": "database/shop_db/public/tables/orders.sql",
+      "line": null,
+      "problem": "table change without a docs update",
+      "fix": "update database/shop_db/docs/<feature>.md (erDiagram + one line per table)"
+    },
+    {
+      "rule": "db-fk",
+      "path": "database/shop_db/public/tables/orders.sql",
+      "line": 1,
+      "problem": "orders.customer_id looks like a reference but has no foreign key",
+      "fix": "add REFERENCES <table>(id) / a FOREIGN KEY constraint, or say \"not a foreign key: <reason>\" in the column's comment"
+    },
+    {
+      "rule": "db-entry",
+      "path": "database/shop_db/schema.sql",
+      "line": null,
+      "problem": "schema.sql is missing",
+      "fix": "run omi_db_entry.py"
+    },
+    {
+      "rule": "flat",
+      "path": "plug/scripts/pkg/pipeline.py",
+      "line": null,
+      "problem": "pipeline file outside a layer folder",
+      "fix": "move into pipeline/{domain,use_cases,adapters}/"
+    },
+    {
+      "rule": "layers",
+      "path": "plug/scripts/pkg/pipeline/domain/findings.py",
+      "line": 1,
+      "problem": "domain imports subprocess (I/O)",
+      "fix": "move I/O (subprocess) behind a port in ports.py, implemented in adapters/"
+    },
+    {
+      "rule": "ports",
+      "path": "plug/scripts/pkg/pipeline/ports.py",
+      "line": 3,
+      "problem": "Gate.check is called by no use case of pipeline",
+      "fix": "remove it from the Protocol; keep it on the adapter"
+    },
+    {
+      "rule": "flat",
+      "path": "plug/scripts/tool.py",
+      "line": 4,
+      "problem": "script in scripts/ holds code: helper",
+      "fix": "move it into an entry/ module and call that module's main"
+    },
+    {
+      "rule": "naming",
+      "path": "plug/scripts/webData.py",
+      "line": null,
+      "problem": "'webData.py' is not snake_case (PEP 8)",
+      "fix": "rename to web_data.py"
+    },
+    {
+      "rule": "mirror",
+      "path": "plug/tests/test_misc.py",
+      "line": null,
+      "problem": "test does not mirror an existing module (expected plug/scripts/pkg/misc.py, plug/scripts/misc.py)",
+      "fix": "test one module per file"
+    },
+    {
+      "rule": "layout",
+      "path": "pyapp/badName.py",
+      "line": null,
+      "problem": "outside the feature layout",
+      "fix": "move into src/<pkg>/features/<feature>/, src/<pkg>/shared/ or src/<pkg>/entry/"
+    },
+    {
+      "rule": "naming",
+      "path": "pyapp/badName.py",
+      "line": null,
+      "problem": "'badName.py' is not snake_case (PEP 8)",
+      "fix": "rename to bad_name.py"
+    },
+    {
+      "rule": "layers",
+      "path": "pyapp/src/shop_api/features/orders/domain/order.py",
+      "line": 1,
+      "problem": "domain imports subprocess (I/O)",
+      "fix": "move I/O (subprocess) behind a port in ports.py, implemented in adapters/"
+    },
+    {
+      "rule": "flat",
+      "path": "pyapp/src/shop_api/features/orders/flatfile.py",
+      "line": null,
+      "problem": "orders file outside a layer folder",
+      "fix": "move into orders/{domain,use_cases,adapters}/"
+    },
+    {
+      "rule": "ports",
+      "path": "pyapp/src/shop_api/features/orders/ports.py",
+      "line": 3,
+      "problem": "Repo.find is called by no use case of orders",
+      "fix": "remove it from the Protocol; keep it on the adapter"
+    },
+    {
+      "rule": "layers",
+      "path": "pyapp/src/shop_api/features/orders/use_cases/place_order.py",
+      "line": 1,
+      "problem": "use_cases imports adapters",
+      "fix": "depend on use_cases's allowed layers (domain/ports), not adapters"
+    },
+    {
+      "rule": "mirror",
+      "path": "pyapp/tests/test_misc.py",
+      "line": null,
+      "problem": "test does not mirror an existing module (expected src/shop_api/features/misc.py)",
+      "fix": "test one module per file"
+    },
+    {
+      "rule": "layers",
+      "path": "svc/internal/app/create.go",
+      "line": 2,
+      "problem": "internal/app imports internal/store (example.com/svc/internal/store)",
+      "fix": "internal/app may import internal/domain"
+    },
+    {
+      "rule": "layout",
+      "path": "web/BadFile.ts",
+      "line": null,
+      "problem": "outside the feature layout",
+      "fix": "move into features/<feature>/ or shared/"
+    },
+    {
+      "rule": "naming",
+      "path": "web/BadFile.ts",
+      "line": null,
+      "problem": "'BadFile.ts' is not camelCase or kebab-case",
+      "fix": "rename to bad-file.ts"
+    },
+    {
+      "rule": "layers",
+      "path": "web/features/orders/components/OrderList.tsx",
+      "line": 1,
+      "problem": "orders/components imports orders/api",
+      "fix": "call a use-cases/ function (or hook) instead; use-cases calls api/"
+    },
+    {
+      "rule": "sections",
+      "path": "web/features/orders/model/bad.ts",
+      "line": 1,
+      "problem": "section divider in a single-responsibility file",
+      "fix": "split the file at each divider"
+    },
+    {
+      "rule": "mirror",
+      "path": "web/features/orders/model/ghost.test.ts",
+      "line": null,
+      "problem": "test does not mirror an existing file (expected one of features/orders/model/ghost.ts, features/orders/model/ghost.tsx, features/orders/model/ghost.js, features/orders/model/ghost.jsx)",
+      "fix": "put the test beside its source, or add features/orders/model/ghost.ts(x)"
+    },
+    {
+      "rule": "flat",
+      "path": "web/features/orders/usecase/list.ts",
+      "line": null,
+      "problem": "file outside a layer folder",
+      "fix": "move into orders/{model,use-cases,api,components}/"
+    },
+    {
+      "rule": "layers",
+      "path": "web/src/app/orders/page.tsx",
+      "line": 1,
+      "problem": "entry imports orders/api",
+      "fix": "call a use-cases/ function instead; use-cases calls api/"
+    }
+  ],
+  "baselined": 0
+}

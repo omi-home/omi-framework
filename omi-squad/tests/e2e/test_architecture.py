@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[2]
-SKILLS_SCRIPTS = PLUGIN.parent / "omi-skills" / "scripts"
+SKILLS_SCRIPTS = PLUGIN.parent / "omi-lint" / "scripts"
 if str(SKILLS_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SKILLS_SCRIPTS))
 
@@ -14,11 +14,11 @@ MIGRATED: tuple[str, ...] = ("omi-squad/",)
 class Architecture(unittest.TestCase):
     def test_moved_code_follows_the_layout(self):
         # Catches: a moved module breaking the dependency, flat-file, mirror or divider rules.
-        from omi_skills.shared.adapters.file_source import FileSource
-        from omi_skills.architecture.adapters.js_imports import JsImports
-        from omi_skills.architecture.adapters.python_imports import PythonImports
-        from omi_skills.architecture.use_cases.check_tree import check_tree
-        from omi_skills.shared.domain.config import App, Config
+        from omi_lint.shared.adapters.file_source import FileSource
+        from omi_lint.architecture.adapters.js_imports import JsImports
+        from omi_lint.architecture.adapters.python_imports import PythonImports
+        from omi_lint.architecture.use_cases.check_tree import check_tree
+        from omi_lint.shared.domain.config import App, Config
 
         cfg = Config(root=PLUGIN.parent, apps=[App(path="omi-squad", stack="plugin")], architecture=True)
         violations = check_tree(cfg, FileSource(), PythonImports(), JsImports())

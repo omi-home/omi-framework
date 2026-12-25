@@ -298,7 +298,7 @@ class Skill(unittest.TestCase):
 
     def test_every_plugin_limits_a_test(self):
         # Catches: a plugin's pytest.ini missing the per-test timeout that stops a hung test.
-        for name in ("omi-board", "omi-squad", "omi-skills"):
+        for name in ("omi-board", "omi-squad", "omi-skills", "omi-lint"):
             with self.subTest(name):
                 text = (PLUGIN.parent / name / "pytest.ini").read_text(encoding="utf-8")
                 collapsed = " ".join(text.split())
