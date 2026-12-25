@@ -119,6 +119,7 @@ Lint the skills and test omi-check and the hooks (from `omi-framework/`):
 
 ```bash
 python -m unittest discover -s omi-skills/tests -v
+python -m unittest discover -s omi-lint/tests -v
 ```
 
 Credits and licenses of the source projects: see `NOTICE`.

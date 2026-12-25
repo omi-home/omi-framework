@@ -1,13 +1,11 @@
-"""Read the workspace settings and choose the active state directory."""
+"""Read the workspace settings."""
 import json
 from pathlib import Path
 
 from ..domain.config import (
     LEGACY_CONFIG,
-    LEGACY_STATE_DIR,
     SETTINGS_PATH,
     SETTINGS_VERSION,
-    STATE_DIR,
     Config,
     ConfigError,
     parse_skills,
@@ -45,14 +43,6 @@ def _source(root: Path) -> tuple[str, dict] | None:
     if legacy.is_file():
         return LEGACY_CONFIG, _read_json(legacy, LEGACY_CONFIG)
     return None
-
-
-def state_dir(root: Path) -> Path:
-    """Folder for baseline/state/stop-guard: legacy folder only while the legacy config is the one read."""
-    root = Path(root)
-    if "skills" not in (read_settings(root) or {}) and (root / LEGACY_CONFIG).is_file():
-        return root / LEGACY_STATE_DIR
-    return root / STATE_DIR
 
 
 def load_config(root: Path) -> Config | None:

@@ -36,6 +36,7 @@ To install from GitHub:
 ```bash
 claude plugin marketplace add omi-home/omi-framework
 claude plugin install omi-skills@omi-framework --scope project
+claude plugin install omi-lint@omi-framework --scope project
 ```
 
 To install from a local clone, give the path to the clone instead:
@@ -43,6 +44,7 @@ To install from a local clone, give the path to the clone instead:
 ```bash
 claude plugin marketplace add ./omi-framework
 claude plugin install omi-skills@omi-framework --scope project
+claude plugin install omi-lint@omi-framework --scope project
 ```
 
 Start a new session to load the skills. Then run `/omi-skills:setup` to opt the project in.
@@ -84,6 +86,7 @@ Run the tests from the repository root:
 
 ```bash
 python -m unittest discover -s omi-skills/tests -v
+python -m unittest discover -s omi-lint/tests -v
 python -m unittest discover -s omi-board/tests -v
 ```
 

@@ -22,7 +22,7 @@ files against the live database, a person reviews that plan, then it is applied.
 `OMI_LINT_DIR` when set, else the `omi-lint` folder beside this omi-skills checkout, else the
 `installPath` of `omi-lint@omi-framework` in `~/.claude/plugins/installed_plugins.json` whose
 `projectPath` is `<project-root>`; the first two take `--root "<project-root>"`. The old
-`omi_db_entry.py`, `omi_db_docs.py` and `omi_db_plan_check.py` wrappers still work.
+The old `omi_db_entry.py`, `omi_db_docs.py` and `omi_db_plan_check.py` wrappers still work.
 
 ## 1. Read what applies
 

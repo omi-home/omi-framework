@@ -1,13 +1,15 @@
 """lint_plugin.locate: env override, checkout sibling, installed plugin, then None."""
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-import helpers  # noqa: F401
-from omi_skills.shared.adapters import lint_plugin
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import helpers  # noqa: F401,E402
+from omi_skills.shared.adapters import lint_plugin  # noqa: E402
 
 
 class LocateLint(unittest.TestCase):
@@ -62,6 +64,40 @@ class LocateLint(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OMI_LINT_DIR": ""}), \
                 mock.patch.object(lint_plugin, "PLUGIN_DIR", self.tmp / "nowhere" / "omi-skills"):
             self.assertIsNone(lint_plugin.locate(self.root, self.tmp / "nohome"))
+
+    def test_workspace_is_the_nearest_folder_above_that_has_omi_lint(self):
+        # Catches: a wrapper started in a subfolder not finding the workspace's installed omi-lint,
+        # or finding a farther ancestor's instead of the nearest one.
+        inner = self.root / "a" / "b"
+        inner.mkdir(parents=True)
+        home = self.tmp / "home-near"
+        installed = home / ".claude" / "plugins" / "installed_plugins.json"
+        installed.parent.mkdir(parents=True)
+        installed.write_text(json.dumps({"version": 2, "plugins": {"omi-lint@omi-framework": [
+            {"scope": "project", "projectPath": str(self.root.resolve()), "installPath": str(self.mine)},
+            {"scope": "project", "projectPath": str((self.root / "a").resolve()), "installPath": str(self.other)},
+        ]}}), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"OMI_LINT_DIR": ""}), \
+                mock.patch.object(lint_plugin, "PLUGIN_DIR", self.tmp / "nowhere" / "omi-skills"):
+            self.assertEqual(lint_plugin._workspace([], home=home, cwd=inner), self.root / "a")
+            self.assertEqual(lint_plugin._workspace([], home=home, cwd=self.root), self.root)
+
+    def test_workspace_is_none_when_no_folder_above_has_omi_lint(self):
+        # Catches: a subfolder of a workspace without omi-lint reading as that workspace's.
+        with mock.patch.dict(os.environ, {"OMI_LINT_DIR": ""}), \
+                mock.patch.object(lint_plugin, "PLUGIN_DIR", self.tmp / "nowhere" / "omi-skills"):
+            self.assertIsNone(lint_plugin._workspace([], home=self.tmp / "nohome", cwd=self.root))
+
+    def test_workspace_takes_a_given_root_as_it_is(self):
+        # Catches: a given --root or CLAUDE_PROJECT_DIR falling back to a parent folder, so the
+        # wrapper runs another workspace's omi-lint (or finds none where the given root has one).
+        given = self.tmp / "given"
+        env_root = self.tmp / "env-root"
+        with mock.patch.dict(os.environ, {"OMI_LINT_DIR": "", "CLAUDE_PROJECT_DIR": str(env_root)}), \
+                mock.patch.object(lint_plugin, "PLUGIN_DIR", self.tmp / "nowhere" / "omi-skills"):
+            self.assertEqual(lint_plugin._workspace(["--root", str(given)], home=self.home, cwd=self.root), given)
+            self.assertEqual(lint_plugin._workspace([f"--root={given}"], home=self.home, cwd=self.root), given)
+            self.assertEqual(lint_plugin._workspace([], home=self.home, cwd=self.root), env_root)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ import unittest
 
 from helpers import make_project
 from omi_skills.shared.domain.config import ConfigError
-from omi_skills.shared.adapters.settings_file import load_config, state_dir
+from omi_skills.shared.adapters.settings_file import load_config
 
 
 class Config(unittest.TestCase):
@@ -21,19 +21,16 @@ class Config(unittest.TestCase):
         cfg = load_config(root)
         self.assertEqual(cfg.source, ".omi/omi-setting.json")
         self.assertEqual(cfg.apps[0].verify, ["go test ./..."])
-        self.assertEqual(state_dir(root), root / ".omi" / "state")
 
     def test_legacy_file_still_read(self):
         root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}]}, {"api/go.mod": ""}, legacy=True)
         self.assertEqual(load_config(root).source, ".omi-skills.json")
-        self.assertEqual(state_dir(root), root / ".omi-skills")
 
     def test_new_file_wins_over_legacy(self):
         # Catches: a half-migrated workspace reading the old file and writing old state.
         root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}]}, {"api/go.mod": "", "web/x": ""})
         (root / ".omi-skills.json").write_text('{"apps": [{"path": "web", "stack": "react"}]}', encoding="utf-8")
         self.assertEqual(load_config(root).apps[0].path, "api")
-        self.assertEqual(state_dir(root), root / ".omi" / "state")
 
     def test_settings_without_skills_is_not_opted_in(self):
         # Catches: a squad/board-only workspace treated as an invalid omi-skills config.

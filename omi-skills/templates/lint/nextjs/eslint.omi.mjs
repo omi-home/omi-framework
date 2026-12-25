@@ -1,6 +1,6 @@
 // omi-skills: the library and direction rules of the Clean layout, with eslint's own rules only.
 // omi-check enforces folders and flat files; this file checks parsed imports and calls.
-// Keep the lists in step with omi_skills/architecture/domain/library_rules.py (a test compares them).
+// Keep the lists in step with omi_lint/architecture/domain/library_rules.py (a test compares them).
 const NODE_IO = ["child_process", "fs", "http", "https", "net", "os"];
 const HTTP_CLIENTS = ["axios", "ky", "got"];
 const UI_LIBRARIES = ["react", "react-dom", "next"];
