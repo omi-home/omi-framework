@@ -91,17 +91,13 @@ class LiveSignsTest(unittest.TestCase):
     def make(self, board=None, interval=0.05):
         board = board or FakeBoard()
         signs = LiveSigns(board, interval=interval)
-        self.addCleanup(lambda: setattr(board, "release", None) or None)
         return board, signs
 
     def open_gates(self, board, *ns):
         """Every gate a test closed is opened before it ends, also when it fails."""
-        if isinstance(board, GatedBoard):
-            for n in ns:
-                board.gate(n).set()
-            board.clear_gate.set()
-        if isinstance(board, FakeBoard):
-            board.release.set()
+        for n in ns:
+            board.gate(n).set()
+        board.clear_gate.set()
 
     def test_first_write_comes_at_once(self):
         # Catches: the sign only after the first interval, so a short command never shows alive.
@@ -155,6 +151,7 @@ class LiveSignsTest(unittest.TestCase):
         # Catches: a write still on its way bringing the sign back after it stopped (the clear before the beat).
         board = FakeBoard(slow=True)
         board.release.clear()
+        self.addCleanup(board.release.set)
         _, signs = self.make(board=board, interval=0.5)
         signs.start("OMI-1")
         self.assertTrue(board.started.wait(timeout=5))
@@ -380,6 +377,7 @@ class LiveSignsTest(unittest.TestCase):
         # Catches: a state change blocking on a write on its way, slowing the task.
         board = FakeBoard(slow=True)
         board.release.clear()
+        self.addCleanup(board.release.set)
         _, signs = self.make(board=board, interval=30)
         signs.start("OMI-1")
         self.assertTrue(board.started.wait(timeout=5))
