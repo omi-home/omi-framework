@@ -156,6 +156,44 @@ class Snapshot(unittest.TestCase):
             run_cli(self.root, "move", self.t1, "--stage", stage)
         self.assertEqual(self.items()[self.t1]["reworks"], {"review": 1})
 
+    def test_rework_via_waiting_from_recheck_gate_counts_under_merging(self):
+        # Catches: merging -> gate (re-check) -> waiting -> fixing counted at gate instead of Merge.
+        for stage in ("running", "gate", "review", "merging", "gate", "waiting", "fixing"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        self.assertEqual(self.items()[self.t3]["reworks"], {"merging": 1})
+
+    def test_rework_via_waiting_from_recheck_with_round_trip(self):
+        # Catches: merging -> gate -> waiting -> gate -> waiting -> fixing counted at gate instead of Merge.
+        for stage in ("running", "gate", "review", "merging", "gate", "waiting", "gate", "waiting", "fixing"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        self.assertEqual(self.items()[self.t3]["reworks"], {"merging": 1})
+
+    def test_trail_keeps_exits_from_recheck_gate(self):
+        # Catches: done, fixing and waiting entered from a re-check's gate being left out of the trail.
+        for stage in ("running", "gate", "review", "merging", "gate", "done"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t3) if h["field"] == "stage"]
+        done_at = [h for h in stages if h["new"] == "done"][0]["at"]
+        first_gate = [h for h in stages if h["new"] == "gate"][0]["at"]
+        first_merging = [h for h in stages if h["new"] == "merging"][0]["at"]
+        t3 = self.items()[self.t3]
+        self.assertEqual(t3["trail"]["done"], done_at)
+        self.assertEqual(t3["trail"]["gate"], first_gate)
+        self.assertEqual(t3["trail"]["merging"], first_merging)
+
+    def test_trail_keeps_fixing_and_waiting_from_recheck_gate(self):
+        # Catches: fixing and waiting entered from a re-check's gate being left out of the trail.
+        for stage in ("running", "gate", "review", "merging", "gate", "fixing"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t3) if h["field"] == "stage"]
+        fixing_at = [h for h in stages if h["new"] == "fixing"][0]["at"]
+        self.assertEqual(self.items()[self.t3]["trail"]["fixing"], fixing_at)
+        for stage in ("running", "gate", "review", "merging", "gate", "waiting"):
+            run_cli(self.root, "move", self.t2, "--stage", stage)
+        stages2 = [h for h in run_cli_json(self.root, "history", self.t2) if h["field"] == "stage"]
+        waiting_at = [h for h in stages2 if h["new"] == "waiting"][0]["at"]
+        self.assertEqual(self.items()[self.t2]["trail"]["waiting"], waiting_at)
+
     def test_rework_from_waiting_entered_from_running(self):
         # Catches: running -> waiting -> fixing counted at waiting instead of the running step.
         for stage in ("running", "waiting", "fixing"):
