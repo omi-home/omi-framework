@@ -87,6 +87,22 @@ test("a slot wait has no slot chip in its step meta", () => {
   assert.doesNotMatch(seg.slice(0, 500), /class="slot"/);
 });
 
+test("a queued item with a waiting_slot sign keeps its slot chip", () => {
+  // Catches: F-262 — the queue label but no `script` chip, unlike other queued items.
+  const queued = it("OMI-Queued");
+  const snap2 = {
+    ...snap,
+    items: [it("OMI-1", { kind: "epic", title: "Epic one" }),
+      { ...queued, status: "in_review", stage: "gate", queued: true, risk: "medium",
+        stage_since: "2026-12-24T14:05:00Z",
+        live: { state: "waiting_slot", at: "2026-12-24T14:19:45Z" } }],
+  };
+  const { body } = renderStripHtml(snap2, { nowMs: NOW });
+  const seg = body.slice(body.indexOf('class="step wait"'));
+  assert.match(seg, /Merge · in queue/);
+  assert.match(seg.slice(0, 600), /class="slot">script<\/span>/);
+});
+
 test("stripShellHtml is the squad bar shell with the chevron toggle", () => {
   const html = stripShellHtml();
   assert.match(html, /id="squad-tog"/);

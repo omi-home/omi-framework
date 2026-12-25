@@ -33,7 +33,7 @@ export function itemPanelHtml(d, snap, nowMs = Date.now()) {
     <header><div class="k">${kindIcon(d.kind)}<span class="mono">${esc(d.key)}</span>${d.parent ? `<span class="faint">in ${esc(d.parent)}</span>` : ""}
       <button class="close" id="close" aria-label="Close">${ICON.close}</button></div>
       <h3>${titled(d)}</h3>
-      <div class="tags">${pill(item, stopped ? null : item.stage_since, nowMs)}${d.risk === "high" || d.risk === "medium" ? `<span class="badge ${d.risk}">${d.risk} risk</span>` : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
+      <div class="tags">${pill(item, item.stage_since, nowMs)}${d.risk === "high" || d.risk === "medium" ? `<span class="badge ${d.risk}">${d.risk} risk</span>` : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
     <div class="scroll">
       <section><dl class="kv">${kv("Milestone", esc(d.milestone || "—"))}${kv("Repo", `<span class="mono">${esc(d.repo || "—")}</span>`)}
         ${kv("In stage for", inStage)}${kv("Cost", money(d.totals?.cost_usd))}

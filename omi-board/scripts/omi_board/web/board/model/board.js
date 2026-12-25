@@ -105,6 +105,25 @@ export function waitsForSlot(item, nowMs = Date.now()) {
 export function stoppedKeys(items, nowMs = Date.now()) {
   return (items || []).filter((x) => isStopped(x, nowMs)).map((x) => x.key);
 }
+export function slotWaitKeys(items, nowMs = Date.now()) {
+  return (items || []).filter((x) => waitsForSlot(x, nowMs)).map((x) => x.key);
+}
+
+// True when prev and next are the same snapshot but for `generated_at` and the items'
+// `live` signs, and the stopped and slot-waiting keys are the same at `nowMs`: a beat
+// every 30s must not re-render the page (scroll jumps), but a task that turns stopped,
+// resumes, or starts waiting for a slot must. False without prev.
+export function onlySignsChanged(prev, next, nowMs = Date.now()) {
+  if (!prev || !next) return false;
+  const { generated_at: _p, items: _pi, ...prevRest } = prev;
+  const { generated_at: _n, items: _ni, ...nextRest } = next;
+  if (JSON.stringify(prevRest) !== JSON.stringify(nextRest)) return false;
+  const withoutLive = (x) => { const { live, ...rest } = x || {}; return rest; };
+  if (JSON.stringify((prev.items || []).map(withoutLive)) !== JSON.stringify((next.items || []).map(withoutLive))) return false;
+  const sameKeys = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
+  return sameKeys(stoppedKeys(prev.items, nowMs), stoppedKeys(next.items, nowMs))
+    && sameKeys(slotWaitKeys(prev.items, nowMs), slotWaitKeys(next.items, nowMs));
+}
 
 // The text of the amber pill: an item stopped where main must act, with the time since it stopped.
 export function waitingLabel(item, nowMs) {
@@ -257,7 +276,9 @@ export function stepTip(item, step, nowMs) {
     ...(script ? [] : [["Profile", step.profile], ["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),
     stopped ? ["Worked", elapsed(item.stage_since, Date.parse(item.live.at))] : ["Elapsed", elapsed(item.stage_since, nowMs)],
     ["Reason", reason],
-    ...(stopped ? [["Hint", "omi_squad.py status shows how to resume"]] : []),
+    ...(stopped ? [["Hint", item.stage === "merging" || item.queued
+      ? "omi_squad.py merge takes back an interrupted merge"
+      : "omi_squad.py status shows how to resume"]] : []),
   ].filter((r) => r[1]);
   const suffix = step.state === "fail" ? " · blocked" : step.state === "wait" && !slotWait ? " · waiting" : "";
   return {

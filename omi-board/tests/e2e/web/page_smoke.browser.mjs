@@ -156,6 +156,41 @@ test("board page smoke",
     }
   });
 
+test("a new sign alone does not re-render the page, a real change does", async () => {
+  // Catches: a 30s sign beat re-rendering the board (scroll jumps) although nothing visible
+  // changed, and the inverse: the no-render shortcut swallowing a real change, leaving a
+  // stale page. The node identity proves no render happened; the title change proves the
+  // stream was alive and the shortcut did not stick.
+  const root = mkdtempSync(join(tmpdir(), "omi-board-signs-"));
+  let server, browser, page;
+  const errors = [];
+  try {
+    const { task } = seedBoard(root);
+    cli(root, ["move", "--stage", "running", task]);
+    cli(root, ["live", "beat", `${task}=working`]);
+    server = await startServer(root);
+    browser = await chromium.launch();
+    page = await browser.newPage();
+    page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    await page.goto(server.url, { waitUntil: "load" });
+    await page.waitForSelector(`#content .card[data-key="${task}"]`);
+    const node = await page.evaluateHandle((k) => document.querySelector(`#content .card[data-key="${k}"]`), task);
+    cli(root, ["live", "beat", `${task}=working`]);
+    await page.waitForTimeout(3000);
+    assert.equal(await node.evaluate((n) => n.isConnected), true);   // the same node: no render
+    cli(root, ["edit", task, "--title", "Smoke task renamed"]);
+    await page.waitForFunction((k) => document.querySelector(`#content .card[data-key="${k}"]`)?.textContent.includes("renamed"), task);
+    assert.equal(await node.evaluate((n) => n.isConnected), false);   // replaced: the stream was alive
+    assert.deepEqual(errors, []);
+  } finally {
+    if (page) await page.close().catch(() => {});
+    if (browser) await browser.close().catch(() => {});
+    if (server) { server.child.kill("SIGTERM"); }
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a stale sign turns the strip and the open panel stopped with no new data",
   { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
   async () => {

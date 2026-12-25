@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   columns, filterItems, agentRows, diffSnapshots, elapsed, money, runCost, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
-  STALE_MS, isStopped, waitsForSlot, stoppedKeys,
+  STALE_MS, isStopped, waitsForSlot, stoppedKeys, onlySignsChanged,
 } from "../../../../scripts/omi_board/web/board/model/board.js";
 
 
@@ -499,7 +499,9 @@ test("a stopped item's current step is stopped at every stage, and its tooltip e
     assert.equal(t.heading, `${x.key} · ${label}`, stage);
     assert.deepEqual(t.rows.find((r) => r[0] === "Worked"), ["Worked", "14m"], stage);
     assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", `no live squad command since ${localTipTime(stale.at)}`], stage);
-    assert.deepEqual(t.rows.find((r) => r[0] === "Hint"), ["Hint", "omi_squad.py status shows how to resume"], stage);
+    assert.deepEqual(t.rows.find((r) => r[0] === "Hint"), ["Hint", stage === "merging"
+      ? "omi_squad.py merge takes back an interrupted merge"
+      : "omi_squad.py status shows how to resume"], stage);
     assert.equal(t.rows.some((r) => r[0] === "Elapsed"), false, stage);
     if (stage === "running") assert.deepEqual(t.rows.find((r) => r[0] === "Agent"), ["Agent", "eng-1"], stage);
   }
@@ -562,6 +564,20 @@ test("the stopped tooltip time is local, with the date before it when not from t
   assert.equal(reason, "no live squad command since 2026-12-23 14:02");
 });
 
+test("a stopped tooltip points at merge while merging or queued, at status otherwise", () => {
+  // Catches: telling main to run `status` for a merging or queued task, where `merge` is the resume.
+  const stale = { state: "working", at: "2026-12-24T14:14:00Z" };
+  const atMerging = liveItem("merging", { live: stale });
+  const t1 = stepTip(atMerging, flowSteps(atMerging, LIVE_NOW)[4], LIVE_NOW);
+  assert.deepEqual(t1.rows.find((r) => r[0] === "Hint"), ["Hint", "omi_squad.py merge takes back an interrupted merge"]);
+  const queuedReview = liveItem("review", { live: stale, queued: true });
+  const t2 = stepTip(queuedReview, flowSteps(queuedReview, LIVE_NOW)[4], LIVE_NOW);
+  assert.deepEqual(t2.rows.find((r) => r[0] === "Hint"), ["Hint", "omi_squad.py merge takes back an interrupted merge"]);
+  const atRunning = liveItem("running", { live: stale });
+  const t3 = stepTip(atRunning, flowSteps(atRunning, LIVE_NOW)[1], LIVE_NOW);
+  assert.deepEqual(t3.rows.find((r) => r[0] === "Hint"), ["Hint", "omi_squad.py status shows how to resume"]);
+});
+
 test("Worked is 0s when the last sign is before stage_since", () => {
   const x = liveItem("gate", { live: { state: "working", at: "2026-12-24T13:50:00Z" }, stage_since: "2026-12-24T14:00:00Z" });
   const t = stepTip(x, flowSteps(x, LIVE_NOW)[2], LIVE_NOW);
@@ -570,6 +586,40 @@ test("Worked is 0s when the last sign is before stage_since", () => {
 
 test("stepDetail shows no model, harness or account for a stopped step", () => {
   assert.deepEqual(stepDetail({ state: "stopped", model: "Opus 5.5 · high", harness: "claudecode", account: "acc" }), { model: "", harness: "", account: "" });
+});
+
+test("onlySignsChanged: a fresh sign time alone, nothing else moving", () => {
+  // Catches: every 30s beat re-rendering the page (scroll jumps) although nothing visible changed.
+  const a = liveItem("running");
+  const b = { ...a, live: { state: "working", at: "2026-12-24T14:19:45Z" } };
+  const prev = { generated_at: "2026-12-24T14:19:30Z", totals: { cost_usd: 1 }, items: [a] };
+  const next = { generated_at: "2026-12-24T14:20:00Z", totals: { cost_usd: 1 }, items: [b] };
+  assert.equal(onlySignsChanged(prev, next, LIVE_NOW), true);
+  assert.equal(onlySignsChanged(null, next, LIVE_NOW), false);
+  assert.equal(onlySignsChanged(undefined, next, LIVE_NOW), false);
+});
+
+test("onlySignsChanged is false when the stopped or slot-wait set moves", () => {
+  // Catches: a task turning stopped (or resuming, or starting to wait) hidden by the no-render shortcut.
+  const base = liveItem("running");
+  const prev = { generated_at: "t0", totals: { cost_usd: 1 }, items: [base] };
+  const turnedStopped = { ...base, live: { state: "working", at: "2026-12-24T14:16:00Z" } };
+  assert.equal(onlySignsChanged(prev, { ...prev, generated_at: "t1", items: [turnedStopped] }, LIVE_NOW), false);
+  const resumedPrev = { ...prev, items: [turnedStopped] };
+  assert.equal(onlySignsChanged(resumedPrev, { ...prev, generated_at: "t1", items: [base] }, LIVE_NOW), false);
+  const slotPrev = { ...prev, items: [{ ...base, live: { state: "working", at: "2026-12-24T14:19:00Z" } }] };
+  const slotNext = { ...prev, generated_at: "t1", items: [{ ...base, live: { state: "waiting_slot", at: "2026-12-24T14:19:45Z" } }] };
+  assert.equal(onlySignsChanged(slotPrev, slotNext, LIVE_NOW), false);
+});
+
+test("onlySignsChanged is false when anything but the signs changed", () => {
+  // Catches: a status or total change swallowed by the shortcut, leaving a stale board.
+  const a = liveItem("running");
+  const prev = { generated_at: "t0", totals: { cost_usd: 1 }, items: [a] };
+  const moved = { ...a, status: "in_review", live: { state: "working", at: "2026-12-24T14:19:45Z" } };
+  assert.equal(onlySignsChanged(prev, { ...prev, generated_at: "t1", items: [moved] }, LIVE_NOW), false);
+  const retotals = { ...prev, generated_at: "t1", totals: { cost_usd: 2 }, items: [{ ...a, live: { state: "working", at: "2026-12-24T14:19:45Z" } }] };
+  assert.equal(onlySignsChanged(prev, retotals, LIVE_NOW), false);
 });
 
 test("diffSnapshots leaves live out of the compare", () => {

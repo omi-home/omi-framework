@@ -1,4 +1,4 @@
-import { COLUMNS, columns, diffSnapshots, exactKey, filterItems, findingCounts, railTab as pickRailTab, stoppedKeys } from "./board/model/board.js";
+import { COLUMNS, columns, diffSnapshots, exactKey, filterItems, findingCounts, onlySignsChanged, railTab as pickRailTab, stoppedKeys } from "./board/model/board.js";
 import { isLeaf } from "./board/model/labels.js";
 import { FILTER_VIEWS, emptyFilter } from "./filters/model/filters.js";
 import { filterBarHtml, onFilterEvent } from "./filters/components/filter_bar.js";
@@ -275,6 +275,9 @@ function render() {
 }
 
 function onBoard(next) {
+  // Only signs moved: keep the snapshot (clocks keep ticking on it) and render nothing,
+  // so scroll positions and card nodes stay put between beats.
+  if (onlySignsChanged(snap, next, Date.now())) { snap = next; return; }
   const d = diffSnapshots(snap, next);
   flash = new Set([...d.added, ...d.moved, ...d.changed]);
   const known = snap ? new Set(snap.events.map((e) => `${e.key}|${e.at}|${e.field}|${e.new}`)) : null;
