@@ -375,10 +375,15 @@ class CheckPlan(unittest.TestCase):
         self.assertIn("flat", problem)
 
     def test_spaced_prose_phrase_after_a_path_is_not_reported(self):
-        # Catches: a spaced code phrase in the prose after a Create: path read as a created file.
+        # Catches: a spaced flat path in the prose after a Create: path read as a created file (it would be
+        # reported flat if read), and a spaced path after a skipped prose span read as a created file.
         found = findings(plan(
             "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` "
-            "(no test: glue) L12-14, swap the `border: 1px solid` here"))
+            "(no test: glue) swap the `omi-squad/scripts/omi_squad/pipeline/helper file.py` here"))
+        self.assertEqual(found, [])
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` "
+            "(no test: glow), ``, `omi-squad/scripts/omi_squad/pipeline/helper file.py` here"))
         self.assertEqual(found, [])
 
     def test_plan_created_folder_counts_as_package(self):
