@@ -335,7 +335,7 @@ test("a rechecking item sits at Merge", () => {
   const t = stepTip(item, s[4], Date.parse("2026-12-05T10:26:00Z"));
   assert.equal(t.heading, "A · Merge · re-check");
   assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", "develop moved: the gate runs again on the rebased branch"]);
-  assert.equal(agentRows([item]).some((r) => r.key === "A"), false);
+  assert.deepEqual(agentRows([item]), [{ agent: "gate", key: "A", stage: "gate", model: "script" }]);
 });
 
 test("a rechecking item parked at waiting shows Merge waiting", () => {

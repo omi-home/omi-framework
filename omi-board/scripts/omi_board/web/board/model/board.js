@@ -117,7 +117,7 @@ export function harnessChip(name) {
 export function agentRows(items) {
   const rows = [];
   for (const x of pipelineItems(items)) {
-    if (x.status === "blocked" || x.rechecking || x.queued) continue;
+    if (x.status === "blocked" || x.queued) continue;
     const ag = x.agents || {};
     let agent, model;
     if (x.stage === "running" || x.stage === "fixing") [agent, model] = [ag.engineer?.slot, modelOf(ag.engineer)];
@@ -183,7 +183,7 @@ export function flowSteps(item, nowMs) {
       step.harness = a.harness || "";
       step.account = a.account || "";
       if (a.outcome === "running" && !active) step.interrupted = true;
-    } else if (!skipped && (id === "gate" || id === "merging")) {
+    } else if (id === "gate" || id === "merging") {
       step.agent = "script";
       step.model = "script";
     }
