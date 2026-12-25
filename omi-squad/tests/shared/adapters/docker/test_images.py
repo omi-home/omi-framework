@@ -95,6 +95,16 @@ class Images(unittest.TestCase):
                                      "nested/junk.pyc": b"z", ".git/HEAD": b"z"})
         self.assertEqual(images_mod.content_digest((a,)), images_mod.content_digest((ignored,)))
         self.assertEqual(images_mod.content_digest((self._folder("empty", {}),)), EMPTY_SHA1)
+        # The same file name in two entries is two pairs, not one: changing either one changes the digest.
+        first = self._folder("first", {"same.txt": b"1"})
+        second = self._folder("second", {"same.txt": b"2"})
+        both = images_mod.content_digest((first, second))
+        first_changed = self._folder("first2", {"same.txt": b"X"})
+        second_changed = self._folder("second2", {"same.txt": b"Y"})
+        self.assertNotEqual(both, images_mod.content_digest((first_changed, second)))
+        self.assertNotEqual(both, images_mod.content_digest((first, second_changed)))
+        self.assertNotEqual(both, images_mod.content_digest((first,)))
+        self.assertNotEqual(both, images_mod.content_digest((second,)))
         single = self._folder("single", {"only.txt": b"one"})
         self.assertEqual(images_mod.content_digest((single,)),
                          images_mod.content_digest((single / "only.txt",)))   # a file entry hashes like its folder
@@ -126,6 +136,21 @@ class Images(unittest.TestCase):
         (jobs / "gate_job.py").write_text("x", encoding="utf-8")
         with mock.patch.object(images_mod, "JOBS_DIR", jobs):
             self.assertNotEqual(images_mod.versions(self.sq)[1], before[1])
+        # Each other part of the second digest on its own copy: stacks.py, squad_core.py, harness/.
+        shared = images_mod.SHARED_DIR
+        for part in ("domain/stacks.py", "domain/squad_core.py", "adapters/harness"):
+            with self.subTest(part=part):
+                copy_dir = self.tmp / ("shared-" + part.replace("/", "-"))
+                shutil.copytree(shared, copy_dir,
+                                ignore=shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc"))
+                target = copy_dir / part
+                if target.is_dir():
+                    any_file = next(p for p in target.rglob("*") if p.is_file())
+                    any_file.write_bytes(any_file.read_bytes() + b"\nchanged\n")
+                else:
+                    target.write_bytes(target.read_bytes() + b"\nchanged\n")
+                with mock.patch.object(images_mod, "SHARED_DIR", copy_dir):
+                    self.assertNotEqual(images_mod.versions(self.sq)[1], before[1])
 
     def test_image_name(self):
         name = images_mod.image_name(self.sq, "0.5.0", "0.1.0")

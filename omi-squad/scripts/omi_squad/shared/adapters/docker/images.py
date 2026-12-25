@@ -46,32 +46,33 @@ def _version(plugin: Path) -> str:
 
 
 def _ignored(path: Path, entry: Path) -> bool:
-    return any(part == pattern if "*" not in pattern else fnmatch.fnmatch(part, pattern)
+    return any(fnmatch.fnmatch(part, pattern)
                for part in path.relative_to(entry).parts for pattern in IGNORED)
 
 
 @functools.lru_cache(maxsize=None)
 def content_digest(paths: tuple[Path, ...]) -> str:
-    """Sha1 hex over each file's path relative to its entry (posix) and its bytes, in sorted order,
-    skipping what build_context ignores. An entry is a file or a folder; a file entry itself is
-    always hashed. Cached per process: one command keeps one tag even when a file changes mid-run."""
-    entries: dict[Path, Path] = {}
+    """Sha1 hex over (path relative to its entry as posix, bytes) pairs sorted by path, skipping
+    what build_context ignores. An entry is a file (hashed under its own name) or a folder. Cached
+    per process: one command keeps one tag even when a file changes mid-run."""
+    pairs: list[tuple[bytes, bytes]] = []
     for entry in paths:
         if entry.is_dir():
-            for path in entry.rglob("*"):
-                if path.is_file() and not _ignored(path, entry):
-                    entries[path.relative_to(entry)] = path
-    for entry in paths:
-        if entry.is_file():
-            entries.setdefault(Path(entry.name), entry)
-    return hashlib.sha1(b"".join(
-        name.as_posix().encode("utf-8") + b"\0" + entries[name].read_bytes() + b"\0"
-        for name in sorted(entries))).hexdigest()
+            pairs += [(path.relative_to(entry).as_posix().encode("utf-8"), path.read_bytes())
+                      for path in sorted(entry.rglob("*"))
+                      if path.is_file() and not _ignored(path, entry)]
+        elif entry.is_file():
+            pairs.append((entry.name.encode("utf-8"), entry.read_bytes()))
+    return hashlib.sha1(b"".join(name + b"\0" + str(len(data)).encode("ascii") + b"\0" + data
+                                   for name, data in sorted(pairs))).hexdigest()
 
 
 def versions(sq: Squad) -> tuple[str, str]:
     """(omi-skills version, omi-squad version): both go into the image tag, each with a digest of the
-    content it names -- the skills folder, and what shapes the build context on this side."""
+    content it names -- the skills folder, and what shapes the build context on this side.
+    shortcut: editing a source checkout during a run gives a second command another tag, and its
+    rebuild removes the first run's containers; upgrade when a squad is run from a checkout that
+    is being edited."""
     skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
     squad_paths = (JOBS_DIR, SHARED_DIR / "domain" / "stacks.py", SHARED_DIR / "domain" / "squad_core.py",
                    SHARED_DIR / "adapters" / "harness")
