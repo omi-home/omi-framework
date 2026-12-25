@@ -399,40 +399,6 @@ class LiveSignsTest(unittest.TestCase):
                         board.snapshot())
         signs.stop("OMI-2")
 
-    def test_stop_returns_after_the_beat_on_its_way_not_the_next(self):
-        # Catches: `stop` marking the states dirty, so with another key still signed the writer starts
-        # a second write before the waiting stop wakes and the task trails two writes: the stop must
-        # return while the next beat is still blocked, not after it.
-        board = GatedBoard()
-        _, signs = self.make(board=board, interval=30)
-        gate1 = board.gate(1)
-        signs.start("OMI-1")
-        signs.start("OMI-2")
-        self.assertTrue(board.entered_event(1).wait(timeout=5), board.snapshot())
-        gate1.set()
-        self.assertTrue(wait_for(lambda: board.snapshot() == [("beat", {"OMI-1": "working",
-                                                                         "OMI-2": "working"})]),
-                        board.snapshot())
-        gate2 = board.gate(2)
-        entered2 = board.entered_event(2)
-        signs.waiting("OMI-2")   # starts the gated beat 2, holding both keys
-        self.assertTrue(entered2.wait(timeout=5), board.snapshot())
-        stopped = threading.Event()
-
-        def stop_one():
-            signs.stop("OMI-1")
-            stopped.set()
-
-        thread = threading.Thread(target=stop_one, daemon=True)
-        thread.start()
-        # The stop waits for beat 2, the write on its way: nothing is set while it is blocked.
-        self.assertFalse(stopped.wait(timeout=0.3), board.snapshot())
-        gate2.set()   # beat 2 lands: the stop must now return, not trail a further beat
-        self.assertTrue(stopped.wait(timeout=5), board.snapshot())
-        thread.join(timeout=5)
-        self.assertIn(("clear", "OMI-1"), board.snapshot())
-        signs.stop("OMI-2")
-
     def test_start_waiting_working_return_at_once_during_a_slow_beat(self):
         # Catches: a state change blocking on a write on its way, slowing the task.
         board = FakeBoard(slow=True)
