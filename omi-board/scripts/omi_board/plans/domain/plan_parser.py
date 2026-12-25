@@ -32,9 +32,12 @@ def _unfenced(lines):
 
 
 def _paths(rest: str) -> list[str]:
-    """Backticked paths of a Files bullet up to its first sentence end, skipping text inside (...) and spans with
-    spaces, and dropping a `:12,40` line suffix."""
-    out, depth, i = [], 0, 0
+    """Backticked paths of a Files bullet up to its first sentence end, skipping text inside (...), and dropping a
+    `:12,40` line suffix. A span with a space is a path only when it stands in the path list: it is the bullet's
+    first span, or only whitespace, commas, the word `and` and `(...)` groups stand between it and the previous
+    path; after any other text it is prose and is skipped, while a span without a space keeps today's rule."""
+    out, depth, i, prev_end = [], 0, 0, None
+    first = True
     while i < len(rest):
         ch = rest[i]
         if ch == "`":
@@ -42,8 +45,14 @@ def _paths(rest: str) -> list[str]:
             if end < 0:
                 break
             span = rest[i + 1:end].strip()
-            if depth == 0 and span and " " not in span:
-                out.append(_LINE_SUFFIX.sub("", span))
+            if depth == 0:
+                if span and " " not in span:
+                    out.append(_LINE_SUFFIX.sub("", span))
+                    prev_end = end + 1
+                elif span and (first or (prev_end is not None and _in_path_list_gap(rest, prev_end, i))):
+                    out.append(_LINE_SUFFIX.sub("", span))
+                    prev_end = end + 1
+                first = False
             i = end + 1
             continue
         if ch == "(":
@@ -54,6 +63,13 @@ def _paths(rest: str) -> list[str]:
             break   # the path list ended; what follows is prose, whose `code` is not a file
         i += 1
     return out
+
+
+def _in_path_list_gap(rest: str, start: int, end: int) -> bool:
+    # `(...)` groups in the gap (which may hold code spans) drop out whole; what is left must be only separators.
+    gap = re.sub(r"\([^()]*\)", "", rest[start:end])
+    gap = re.sub(r"\band\b", " ", gap)
+    return not gap.strip(" ,\t")
 
 
 def _depends(text: str) -> list[int]:

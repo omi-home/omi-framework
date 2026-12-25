@@ -29,6 +29,26 @@ class ParsePlan(unittest.TestCase):
         self.assertEqual(parse_plan(text)["tasks"][0]["files"],
                          [("create", "a/x.py"), ("create", "Dockerfile"), ("modify", "b.py"), ("modify", "c/y.py")])
 
+    def test_spaced_path_in_path_list(self):
+        # Catches (OMI-556): a Files path containing a space dropped at import, and a `(...)` note read as a path.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `docs/my file.md:3-9`, `b.py` (keep `run all`), `c d/e.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                         [("modify", "docs/my file.md"), ("modify", "b.py"), ("modify", "c d/e.py")])
+
+    def test_spaced_path_after_and(self):
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py` and `my file.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                         [("modify", "a.py"), ("modify", "my file.py")])
+
+    def test_spaced_phrase_after_prose_is_not_a_path(self):
+        # Catches: a code phrase in the prose after a path stored as a file, while a later plain path still counts.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py` L12-14, new `border: 1px solid`; `x.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                         [("modify", "a.py"), ("modify", "x.py")])
+
     def test_parse_plan_on_real_plan(self):
         plan = parse_plan((FIXTURES / "real-plan.md").read_text(encoding="utf-8"))
         self.assertEqual(len(plan["tasks"]), 7)
@@ -48,6 +68,10 @@ class Unaffected(unittest.TestCase):
     def test_unaffected_is_not_a_file(self):
         task = parse_plan(self.TASK.format(extra="- Unaffected: `a/t.py` (fixtures only)"))["tasks"][0]
         self.assertEqual((task["files"], task["unaffected"]), ([("modify", "a/m.py")], ["a/t.py"]))
+
+    def test_unaffected_path_may_contain_a_space(self):
+        task = parse_plan(self.TASK.format(extra="- Unaffected: `t/my test.py` (fixtures only)"))["tasks"][0]
+        self.assertEqual(task["unaffected"], ["t/my test.py"])
 
     def test_unaffected_needs_a_reason(self):
         with self.assertRaisesRegex(BoardError, r"plan: Task 1: Unaffected needs a reason in \(\.\.\.\)"):
