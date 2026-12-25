@@ -182,16 +182,10 @@ class ClaudeCode(unittest.TestCase):
             packed = json.loads(packed_path.read_text(encoding="utf-8"))
             source = json.loads(source_before.decode("utf-8"))
             self.assertEqual(source_path.read_bytes(), source_before)
-            # SessionStart: prefix on every command, and nothing else changes.
-            for group, want in zip(packed["hooks"]["SessionStart"], source["hooks"]["SessionStart"]):
-                self.assertEqual(group.get("matcher"), want.get("matcher"))
-                self.assertEqual(len(group["hooks"]), len(want["hooks"]))
-                for hook, origin in zip(group["hooks"], want["hooks"]):
-                    self.assertEqual(hook.get("type"), origin.get("type"))
-                    self.assertEqual(hook["command"], "CLAUDE_PROJECT_DIR=/ws " + origin["command"])
-                    self.assertEqual({k: v for k, v in hook.items() if k != "command"},
-                                     {k: v for k, v in origin.items() if k != "command"})
-            self.assertEqual(packed["hooks"]["Stop"], source["hooks"]["Stop"])
+            for group in source["hooks"]["SessionStart"]:
+                for hook in group["hooks"]:
+                    hook["command"] = "CLAUDE_PROJECT_DIR=/ws " + hook["command"]
+            self.assertEqual(packed, source)
 
     def test_pack_skills_without_session_start_fails(self):
         # Catches: a hooks.json that loses its SessionStart silently shipping an image whose Claude Code

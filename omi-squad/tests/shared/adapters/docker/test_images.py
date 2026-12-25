@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -252,7 +253,7 @@ class Images(unittest.TestCase):
         dest = self.root / ".omi" / "squad" / "build"
         with self._fake_jobs():
             images_mod.build_context(self.sq, dest)
-        project = make_root(self.tmp / "ws-project", {"version": 1, "skills": {
+        project = make_root(self.tmp / "ws project", {"version": 1, "skills": {
             "apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."]}]}})
         (project / "api").mkdir(exist_ok=True)
         for role in ("engineer", "reviewer", "quality-control-engineer"):
@@ -262,9 +263,9 @@ class Images(unittest.TestCase):
                 self.assertTrue(commands)
                 for command in commands:
                     self.assertTrue(command.startswith("CLAUDE_PROJECT_DIR=/ws "), command)
-                command = commands[0].replace("/ws", str(project), 1)   # /ws -> the temp project root
-                env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(dest / "omi" / role),
-                       "CLAUDE_PROJECT_DIR": str(project / "api")}
+                command = commands[0].replace("/ws", shlex.quote(project.as_posix()), 1)
+                env = {**os.environ, "CLAUDE_PLUGIN_ROOT": (dest / "omi" / role).as_posix(),
+                       "CLAUDE_PROJECT_DIR": (project / "api").as_posix()}
                 result = subprocess.run(["sh", "-c", command], capture_output=True, text=True,
                                         cwd=project / "api", env=env)
                 self.assertEqual(result.returncode, 0, (command, result.stderr))
