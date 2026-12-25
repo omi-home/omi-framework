@@ -254,9 +254,32 @@ class LowRisk(PipelineBase):
         self.board.move_status("OMI-2", "blocked")
         code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
-        self.assertNotIn("finished", git(self.fake.hub(), "log", "--oneline", "develop"))
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
         self.assertEqual((self.board.show("OMI-2")["stage"], self.board.show("OMI-2")["status"]),
                          ("waiting", "blocked"))
+
+    def test_gate_on_a_blocked_task_parked_infra_from_merging_does_not_go_on(self):
+        # Catches: `gate` merging a blocked item parked for infra from merging, overriding main's
+        # open question (fix-3: the status guard at task_commands L154).
+        self._parked_infra("merging")
+        self.board.move_status("OMI-2", "blocked")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual((self.board.show("OMI-2")["stage"], self.board.show("OMI-2")["status"]),
+                         ("waiting", "blocked"))
+
+    def test_gate_on_a_task_parked_stalled_from_fixing_does_not_go_on(self):
+        # Catches: `gate` recovering a task parked from fixing whose last stop was not infra (a stalled
+        # round is resumed with `fix`, never recovered by a gate) (fix-3: the last-stop guard at L131).
+        self._parked_infra("fixing")
+        state = RunState(self.sq).load("OMI-2")
+        state["last_stop"] = "stalled"
+        RunState(self.sq).save("OMI-2", state)
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
 
     def test_gate_on_a_task_parked_infra_from_running_does_not_go_to_review(self):
         # Catches: `infra` added wholesale to the gate's go-on stops, sending half-done running work to
