@@ -9,7 +9,7 @@ ARG CLAUDE_CODE_VERSION=2.1.337
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
 
 # pytest-xdist >= 3.2 for `--dist worksteal`; bookworm's apt packages are older, so pip.
-RUN pip3 install --no-cache-dir --break-system-packages "pytest>=8" "pytest-xdist>=3.2"
+RUN pip3 install --no-cache-dir --break-system-packages "pytest>=9" "pytest-xdist>=3.2"
 
 COPY omi/ /opt/omi/
 

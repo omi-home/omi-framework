@@ -1,4 +1,6 @@
 """Docker images: the workspace image, its build context and the build lock that serialises builds."""
+import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -20,6 +22,8 @@ from . import host_access
 
 DOCKER_DIR = PLUGIN_DIR / "docker"
 JOBS_DIR = PLUGIN_DIR / "scripts" / "omi_squad" / "entry" / "jobs"   # copied alone into the image at /opt/omi/jobs
+SHARED_DIR = PLUGIN_DIR / "scripts" / "omi_squad" / "shared"
+IGNORED = ("__pycache__", "tests", ".git", "*.pyc")   # what build_context leaves out of the image
 LOCK_WAIT = 15 * 60    # seconds a command waits for another build before giving up
 LOCK_STALE = 30 * 60   # a lock file older than this is abandoned
 
@@ -41,9 +45,38 @@ def _version(plugin: Path) -> str:
     return json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
 
 
+def _ignored(path: Path, entry: Path) -> bool:
+    return any(part == pattern if "*" not in pattern else fnmatch.fnmatch(part, pattern)
+               for part in path.relative_to(entry).parts for pattern in IGNORED)
+
+
+@functools.lru_cache(maxsize=None)
+def content_digest(paths: tuple[Path, ...]) -> str:
+    """Sha1 hex over each file's path relative to its entry (posix) and its bytes, in sorted order,
+    skipping what build_context ignores. An entry is a file or a folder; a file entry itself is
+    always hashed. Cached per process: one command keeps one tag even when a file changes mid-run."""
+    entries: dict[Path, Path] = {}
+    for entry in paths:
+        if entry.is_dir():
+            for path in entry.rglob("*"):
+                if path.is_file() and not _ignored(path, entry):
+                    entries[path.relative_to(entry)] = path
+    for entry in paths:
+        if entry.is_file():
+            entries.setdefault(Path(entry.name), entry)
+    return hashlib.sha1(b"".join(
+        name.as_posix().encode("utf-8") + b"\0" + entries[name].read_bytes() + b"\0"
+        for name in sorted(entries))).hexdigest()
+
+
 def versions(sq: Squad) -> tuple[str, str]:
-    """(omi-skills version, omi-squad version): both go into the image tag."""
-    return _version(locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")), _version(PLUGIN_DIR)
+    """(omi-skills version, omi-squad version): both go into the image tag, each with a digest of the
+    content it names -- the skills folder, and what shapes the build context on this side."""
+    skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
+    squad_paths = (JOBS_DIR, SHARED_DIR / "domain" / "stacks.py", SHARED_DIR / "domain" / "squad_core.py",
+                   SHARED_DIR / "adapters" / "harness")
+    return (f"{_version(skills)}+{content_digest((skills,))}",
+            f"{_version(PLUGIN_DIR)}+{content_digest(squad_paths)}")
 
 
 def image_name(sq: Squad, skills_version: str, squad_version: str, harness: str | None = None,
@@ -61,7 +94,7 @@ def build_context(sq: Squad, dest: Path, harness: str | None = None, extra: tupl
     skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
     if dest.exists():
         shutil.rmtree(dest)
-    ignore = shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc")
+    ignore = shutil.ignore_patterns(*IGNORED)
     shutil.copytree(skills, dest / "omi" / "skills", ignore=ignore)
     with tempfile.TemporaryDirectory() as tmp:
         for role, keep in ROLE_SKILLS.items():
