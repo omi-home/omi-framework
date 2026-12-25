@@ -1,3 +1,26 @@
+## 0.19.0 (2026-12-25)
+
+### Features
+
+- one command for the rules
+- the gate runs omi-lint
+- the rules of omi-check in their own plugin
+
+### Fixes
+
+- find omi-lint from a subfolder
+- bare command exits 2 and forwards check argv
+- delete the test that cannot fail (F-248)
+- return the gate stop in the saved-excuse tests (F-232)
+- reuse _gate's setup in the saved-excuse tests (F-232)
+- drop the unused sort in content_digest (F-246)
+
+### Other
+
+- pin the image tag and assert the install command
+- assert no stop on a rebase conflict
+- plan_check without omi-lint raises ConfigError
+
 ## 0.18.1 (2026-12-25)
 
 ### Fixes

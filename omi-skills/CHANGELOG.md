@@ -1,3 +1,18 @@
+## 0.19.0 (2026-12-25)
+
+### Features
+
+- one command for the rules
+- the rules of omi-check in their own plugin
+
+### Fixes
+
+- bare commands run their help default directly
+- find omi-lint from a subfolder
+- bare command prints the full help
+- bare command exits 2 and forwards check argv
+- address review round 1 (F-220 revert follow-up, USERPROFILE, hook prefix, templates, paths)
+
 ## 0.18.1 (2026-12-25)
 
 ### Fixes

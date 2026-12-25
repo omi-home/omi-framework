@@ -1,3 +1,19 @@
+## 0.21.0 (2026-12-25)
+
+### Features
+
+- the rules of omi-check in their own plugin
+
+### Fixes
+
+- count re-check rounds sent back through waiting
+- show the gate row for a re-check
+- show the steps a task really takes
+
+### Other
+
+- drop the stray strip assertion
+
 ## 0.20.2 (2026-12-25)
 
 ### Fixes
