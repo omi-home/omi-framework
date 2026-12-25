@@ -6,6 +6,17 @@ from pathlib import Path
 
 from helpers import make_project, run_main
 
+
+def run_lint(argv):
+    """Run the omi-lint command (the `check` form reports the off line)."""
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    from omi_lint.entry.main import main as lint_main
+    buf = io.StringIO()
+    with redirect_stdout(buf), redirect_stderr(buf):
+        code = lint_main(["check", *argv])
+    return code, buf.getvalue()
+
 CFG = {"apps": [{"path": "api", "stack": "go"}]}
 
 
@@ -172,6 +183,45 @@ class Baseline(unittest.TestCase):
         self.assertEqual(lines[0], "layout: 4")
         self.assertEqual(sum(1 for line in lines if line.startswith("  ")), 3)
         self.assertEqual(lines[-1], "omi-check: 4 new violation(s) (0 in baseline)")
+
+    def test_architecture_off_line_in_text(self):
+        # Catches: `check` in text form not ending with the off line when skills.architecture is false.
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}], "architecture": False},
+                            {"api/a.go": ""})
+        code, out = run_lint(["--root", str(root)])
+        self.assertEqual(code, 1)
+        self.assertEqual(out.rstrip().splitlines()[-1], "architecture: off (skills.architecture)")
+
+    def test_architecture_off_line_in_text_when_clean(self):
+        # Catches: the off line being dropped on a clean run, so the reader cannot tell the group is off.
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}], "architecture": False},
+                            {"api/internal/orders/domain/order.go": "package domain\n",
+                             "api/go.mod": "module example.com/shop\n"})
+        code, out = run_lint(["--root", str(root)])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.rstrip().splitlines()[-1], "architecture: off (skills.architecture)")
+
+    def test_architecture_off_in_json(self):
+        # Catches: --json not carrying "off": ["architecture"], or carrying it while the group is on.
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}], "architecture": False},
+                            {"api/a.go": ""})
+        code, out = run_lint(["--root", str(root), "--json"])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["off"], ["architecture"])
+        other = make_project(self.tmp + "/on", {"apps": [{"path": "api", "stack": "go"}], "architecture": True},
+                             {"api/a.go": ""})
+        code, out = run_lint(["--root", str(other), "--json"])
+        self.assertNotIn("off", json.loads(out))
+        code, out = run_lint(["--root", str(other)])
+        self.assertNotIn("architecture: off", out)
+
+    def test_architecture_off_line_in_summary(self):
+        # Catches: --summary dropping the off line, so a summary reader cannot see the group is off.
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}], "architecture": False},
+                            {"api/a.go": "", "api/b.go": ""})
+        code, out = run_lint(["--root", str(root), "--summary", "--warn"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.rstrip().splitlines()[-1], "architecture: off (skills.architecture)")
 
 
 if __name__ == "__main__":

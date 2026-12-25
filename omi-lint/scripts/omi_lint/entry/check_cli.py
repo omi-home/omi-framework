@@ -36,6 +36,7 @@ class CheckResult:
     new: list[Violation] = field(default_factory=list)
     baselined: int = 0
     mode: str = "block"
+    off: list[str] = field(default_factory=list)
 
 
 def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
@@ -56,7 +57,8 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
         found += check_go(cfg, FileSource(), GoImports(), declared_only=True)
     found = sorted(found, key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
     new, baselined = store.filter_new(cfg.root, found)
-    return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode)
+    off = [] if cfg.architecture else ["architecture"]
+    return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode, off=off)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -72,7 +74,7 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _print_summary(result: CheckResult, examples: int = 3) -> None:
+def _print_summary(result: CheckResult, examples: int = 3, report_off: bool = False) -> None:
     by_rule: dict[str, list[Violation]] = {}
     for v in result.new:
         by_rule.setdefault(v.rule, []).append(v)
@@ -81,6 +83,9 @@ def _print_summary(result: CheckResult, examples: int = 3) -> None:
         for v in found[:examples]:
             print(f"  {v.format()}")
     print(f"omi-check: {len(result.new)} new violation(s) ({result.baselined} in baseline)")
+    if report_off:
+        for name in result.off:
+            print(f"{name}: off (skills.{name})")
 
 
 def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[int] | None = None) -> int:
@@ -105,7 +110,7 @@ def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[in
     return 1 if findings else 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, report_off: bool = False) -> int:
     args = _parser().parse_args(argv)
     if args.plan:
         try:
@@ -129,9 +134,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"omi-check: baseline written ({len(keys)}); migrations and docs accepted as in step")
         return 0
     if args.json:
-        print(json.dumps({"new": [v.as_dict() for v in result.new], "baselined": result.baselined}, ensure_ascii=False))
+        payload: dict = {"new": [v.as_dict() for v in result.new], "baselined": result.baselined}
+        if report_off and result.off:
+            payload["off"] = result.off
+        print(json.dumps(payload, ensure_ascii=False))
     elif args.summary:
-        _print_summary(result)
+        _print_summary(result, report_off=report_off)
     else:
         for v in result.new:
             print(v.format())
@@ -139,5 +147,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"omi-check: {len(result.new)} new violation(s) ({result.baselined} in baseline)")
         else:
             print(f"omi-check: OK ({result.baselined} in baseline)")
+        if report_off:
+            for name in result.off:
+                print(f"{name}: off (skills.{name})")
     blocking = result.new and result.mode == "block" and not args.warn
     return 1 if blocking else 0

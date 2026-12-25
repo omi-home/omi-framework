@@ -1,4 +1,4 @@
-# `.omi/omi-setting.json` (`skills`) and omi-check rules
+# `.omi/omi-setting.json` (`skills`) and omi-lint rules
 
 ## The file
 
@@ -36,7 +36,7 @@ stops every squad command that loads the settings; keep it short, since each pac
 
 | Field | Meaning |
 |---|---|
-| `apps` | The list of apps (required). It may be empty, for a project with no app yet: omi-check then checks nothing, and once an app exists `detect --write` fills in `apps`, and `verify` only when that list is empty or missing. |
+| `apps` | The list of apps (required). It may be empty, for a project with no app yet: omi-lint then checks nothing, and once an app exists `detect --write` fills in `apps`, and `verify` only when that list is empty or missing. |
 | `apps[].path` | App folder, relative to the project root, `/` separators. Must exist. `.` when the app is the project root; it then skips the other apps' folders. |
 | `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |
@@ -45,7 +45,7 @@ stops every squad command that loads the settings; keep it short, since each pac
 | `apps[].layers` | Go only. The app's own layer folders and the layers each may import (a layer may always import itself; `cmd/` is the entry, is not listed and may import every layer). Declaring it turns the Go architecture rules on for this app alone, even with `skills.architecture` false, and replaces the feature layout there: a `.go` file under `internal/` in no listed folder is `flat`, an import the table does not allow is `layers`. A broken table is a config error (exit 2), never a silent skip. Example: `{"internal/domain": [], "internal/app": ["internal/domain"], "internal/store": ["internal/app", "internal/domain"], "internal/api": ["internal/app", "internal/domain"]}`. |
 | `apps[].pure_layers` | Go only, optional; needs `layers`. Layers that may not import an I/O package (for example `internal/domain`). |
 | `verify` | Commands run from the project root (a root `make test`). Shown to Claude in the always-on conventions. |
-| `ignore` | Globs relative to the project root that omi-check skips (generated code, legacy folders). |
+| `ignore` | Globs relative to the project root that omi-lint skips (generated code, legacy folders). |
 | `architecture` | `true` turns on the architecture rules of each stack (below). `detect` proposes it for a new project (a code app, no feature folder with a file yet); on a project with features it leaves it out and notes it, and `setup` asks. Off, the output is as before. |
 | `mode` | `block` (default): the Stop hook blocks a turn with new violations. `warn`: report only. |
 
@@ -132,7 +132,7 @@ migrations. One object per file, file name = object name, deployed with pgschema
 | Objects | `<schema>/{tables,views,functions,procedures,types,sequences}/<name>.sql` |
 | Free folders (any `.sql`) | `security/`, `scripts/` |
 | Schema folders, file names | snake_case |
-| Entry file | `schema.sql`: `\i` lines written by `omi_db_entry.py` |
+| Entry file | `schema.sql`: `\i` lines written by `omi-lint.py db entry` |
 | Docs | `docs/<feature>.md`, `docs/shared.md` |
 
 Rules: `layout` (a `.sql` file elsewhere; two `CREATE TABLE|VIEW|PROCEDURE|FUNCTION|TYPE|SEQUENCE`

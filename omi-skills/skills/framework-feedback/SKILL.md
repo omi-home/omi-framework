@@ -2,12 +2,12 @@
 name: framework-feedback
 description: >
   Use when omi-framework itself gets in the way: a skill's guidance is wrong, missing or
-  contradicts another, a squad or board stop was caused by the framework, omi-check reports
+  contradicts another, a squad or board stop was caused by the framework, omi-lint reports
   a false positive, or a step had to be done by hand because a script lacked it. Files a
   sanitized report on the framework's board.
   Not for: the project's own bugs, anything the user caused, or a case where you are unsure
   (do not file).
-  Từ khoá: phản hồi framework, báo lỗi omi-framework, góp ý framework, omi-check báo sai.
+  Từ khoá: phản hồi framework, báo lỗi omi-framework, góp ý framework, omi-lint báo sai.
 ---
 
 # Framework feedback
@@ -18,7 +18,7 @@ Report a gap in omi-framework, never in the project. File without asking, then t
 
 - A skill's guidance is wrong, missing, or contradicts another skill.
 - A squad or board stop was caused by the framework.
-- An omi-check false positive.
+- An omi-lint false positive.
 - A step was done by hand because a script lacked it.
 
 Never file the project's own bugs, nor anything the user caused. When unsure, do not file.

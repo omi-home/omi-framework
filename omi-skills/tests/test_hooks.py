@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import PLUGIN, make_project
 
@@ -18,10 +19,13 @@ CFG = {
     "verify": ["go test ./..."],
 }
 FILES = {"api/cmd/api/main.go": "", "web/app/page.tsx": ""}
+INSTALL = "claude plugin install omi-lint@omi-framework --scope project"
 
 
-def run_hook(name, root, event):
+def run_hook(name, root, event, env_extra=None):
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(root), CLAUDE_PLUGIN_ROOT=str(PLUGIN))
+    if env_extra:
+        env.update(env_extra)
     payload = json.dumps({"hook_event_name": event, "cwd": str(root), "stop_hook_active": False})
     p = subprocess.run([sys.executable, str(HOOKS / name)], input=payload, capture_output=True,
                        text=True, encoding="utf-8", env=env, timeout=30)
@@ -54,13 +58,33 @@ class Hooks(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("api/ (go, postgres), web/ (nextjs)", out)
         self.assertIn("go test ./...", out)
-        # Catches: a check command without --root, which passes as "nothing to check" after a cd.
-        self.assertIn(f'omi-check.py" --root "{Path(root).as_posix()}"', out)
+        # Catches: a check command without --root, which passes as "nothing to check" after a cd,
+        # or one still naming the wrapper script instead of the located omi-lint's command.
+        self.assertIn(f'omi-lint.py" check --root "{Path(root).as_posix()}"', out)
+        self.assertNotIn("omi-check.py", out)
         self.assertNotRegex(out, r"\{(stack|verify|check)\}")
         # Catches: the SOLID/Clean line dropped from every session's always-on core.
         self.assertIn("SOLID and Clean Architecture", out)
         self.assertIn("framework-feedback", out)
         self.assertLessEqual(len(out), 3200)
+
+    def test_session_start_without_omi_lint_still_prints_conventions_with_notice(self):
+        # Catches: a missing omi-lint hiding the conventions, or being passed off as a clean check.
+        root = make_project(self.tmp, CFG, FILES)
+        lonely_skills = Path(self.tmp) / "lonely" / "omi-skills"
+        shutil.copytree(PLUGIN, lonely_skills,
+                        ignore=shutil.ignore_patterns("__pycache__", ".git", "*.pyc"))
+        lonely_hooks = lonely_skills / "hooks"
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=str(root), CLAUDE_PLUGIN_ROOT=str(lonely_skills),
+                   OMI_LINT_DIR="")
+        payload = json.dumps({"hook_event_name": "SessionStart", "cwd": str(root)})
+        p = subprocess.run([sys.executable, str(lonely_hooks / "session_start.py")], input=payload,
+                           capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        notice = f"omi-skills: omi-lint is not installed, nothing checks the conventions: {INSTALL}"
+        self.assertIn(notice, p.stdout)
+        self.assertLess(p.stdout.index(notice), p.stdout.index("# omi-skills: project conventions"))
+        self.assertIn("api/ (go, postgres), web/ (nextjs)", p.stdout)
 
     def test_hooks_on_a_project_without_an_app(self):
         # Catches: conventions not loaded before the first app.
@@ -106,7 +130,7 @@ class Hooks(unittest.TestCase):
         # Catches: telling Claude to run a non-command ("none configured") when verify is empty.
         root = make_project(self.tmp, {"apps": CFG["apps"]}, FILES)
         _, out = run_hook("session_start.py", root, "SessionStart")
-        self.assertRegex(out, r"Run `python3? [^`]*omi-check\.py\" --root \"[^`]+\"`, read the output")
+        self.assertRegex(out, r"Run `python3? [^`]*omi-lint\.py\" check --root \"[^`]+\"`, read the output")
         self.assertNotIn("none configured", out)
 
     def test_session_start_per_app_verify(self):
@@ -146,7 +170,8 @@ class Hooks(unittest.TestCase):
         p = subprocess.run([sh, "-c", command["SessionStart"]], input=payload, capture_output=True,
                            text=True, encoding="utf-8", env=env, timeout=30)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertIn("omi-check.py", p.stdout)
+        self.assertIn("omi-lint.py", p.stdout)
+        self.assertNotIn("omi-check.py", p.stdout)
 
 
 if __name__ == "__main__":

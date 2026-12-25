@@ -17,9 +17,12 @@ A PostgreSQL database is its own app: `database/<db_name>/`, one `CREATE` per fi
 files are the only source of truth. Nobody writes migrations by hand; pgschema diffs the
 files against the live database, a person reviews that plan, then it is applied.
 
-`<db-entry>`, `<db-docs>` and `<plan-check>` below mean `python "<skill-dir>/../../scripts/<name>"`
-for `omi_db_entry.py`, `omi_db_docs.py` and `omi_db_plan_check.py`; the first two take
-`--root "<project-root>"`.
+`<db-entry>`, `<db-docs>` and `<plan-check>` below mean `python "<omi-lint-dir>/scripts/omi-lint.py" db entry`,
+`db docs` and `db plan-check` of the located omi-lint plugin (the path session start prints, else
+the `installPath` of `omi-lint@omi-framework` in `~/.claude/plugins/installed_plugins.json` whose
+`projectPath` is `<project-root>`, else `OMI_LINT_DIR` or the `omi-lint` folder beside this
+omi-skills checkout); the first two take `--root "<project-root>"`. The old
+`omi_db_entry.py`, `omi_db_docs.py` and `omi_db_plan_check.py` wrappers still work.
 
 ## 1. Read what applies
 
@@ -46,7 +49,7 @@ database/shop_db/
 
 A table's indexes, constraints, comments and triggers stay in its file.
 
-## 3. Naming (omi-check enforces most of it)
+## 3. Naming (omi-lint enforces most of it)
 
 | | PostgreSQL | SQL Server (migrations) |
 |---|---|---|
@@ -59,7 +62,7 @@ A table's indexes, constraints, comments and triggers stay in its file.
 
 No cryptic abbreviations (`ord`, `flg`, `amt`, `tbl_`, `_mst`). Every reference column has a
 real foreign key and an index (PostgreSQL does not index foreign keys by itself). Every
-table and column has a description (`COMMENT ON` / `MS_Description`): omi-check does not
+table and column has a description (`COMMENT ON` / `MS_Description`): omi-lint does not
 check this, so check it yourself.
 
 A column that references no single table (a polymorphic id, a trace id) says
@@ -75,7 +78,7 @@ A column that references no single table (a polymorphic id, a trace id) says
 4. Docs: `<db-docs> --tables <changed,related>` prints the erDiagram. Put it in
    `docs/<feature>.md` (or `shared.md` for tables several features use), with one line
    per table saying what a row is.
-5. Run omi-check and fix what it reports.
+5. Run omi-lint and fix what it reports.
 6. Deploy: plan against the target (deploy.md), run `<plan-check> plan.sql`, and show the
    user the plan and every flagged line. Apply only after they approve it. Never apply
    to a shared or production database yourself.

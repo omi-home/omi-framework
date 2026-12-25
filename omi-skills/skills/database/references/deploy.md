@@ -1,20 +1,20 @@
 # Plan, review, apply (pgschema)
 
-The object files are the desired state. A deploy is always: `omi_db_entry.py` → `pgschema
-plan` against the target → `omi_db_plan_check.py` on the plan → a person reads it → apply
+The object files are the desired state. A deploy is always: `omi-lint.py db entry` → `pgschema
+plan` against the target → `omi-lint.py db plan-check` on the plan → a person reads it → apply
 that plan. Never apply to a shared or production database yourself; hand the user the
-reviewed plan and the command. `<scripts>` below is the plugin's `scripts/` folder
-(`<skill-dir>/../../scripts`).
+reviewed plan and the command. `<scripts>` below is the located omi-lint plugin's `scripts/` folder
+(`<omi-lint-dir>/scripts`, as session start names it).
 
 Once per machine: `go install github.com/pgplex/pgschema@latest` (checked with 1.15).
 Credentials come from `PGPASSWORD` (or `--password`), never written into a file.
 
 ```bash
-python <scripts>/omi_db_entry.py --root .
+python <scripts>/omi-lint.py db entry --root .
 cd database/shop_db
 pgschema plan --host <host> --db <db> --user <user> --schema public --file schema.sql \
   --output-sql plan.sql --output-json plan.json
-python <scripts>/omi_db_plan_check.py plan.sql
+python <scripts>/omi-lint.py db plan-check plan.sql
 pgschema apply --host <host> --db <db> --user <user> --schema public --plan plan.json --lock-timeout 10s
 ```
 
@@ -24,12 +24,12 @@ pgschema apply --host <host> --db <db> --user <user> --schema public --plan plan
 - pgschema plans one schema per run (`--schema`); keep a project to `public` unless the
   user needs more (several schemas are not verified yet).
 - pgschema has no data-loss guard: a removed column is planned as `DROP COLUMN` even when
-  it holds data. `omi_db_plan_check.py` flags drops, type changes and primary-key drops;
+  it holds data. `omi-lint.py db plan-check` flags drops, type changes and primary-key drops;
   each flagged line needs the user's explicit yes.
 - Apply the reviewed `plan.json`, not a fresh plan. If pgschema reports that the database
   changed since the plan, plan and review again.
-- A file missing from `schema.sql` is planned as a `DROP`: omi-check's `db-entry` rule
-  and `omi_db_entry.py` prevent that; never hand-edit `schema.sql`.
+- A file missing from `schema.sql` is planned as a `DROP`: omi-lint's `db-entry` rule
+  and `omi-lint.py db entry` prevent that; never hand-edit `schema.sql`.
 - Renames: pgschema's rename detection is not verified. Treat a rename as risky and do
   it by expand/contract below, unless the plan shows a plain `RENAME`.
 

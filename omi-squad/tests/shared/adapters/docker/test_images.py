@@ -288,6 +288,13 @@ class Images(unittest.TestCase):
             with self.subTest(role=role):
                 packed = (dest / "omi" / "opencode" / role / "opencode" / "core.md").read_text(encoding="utf-8")
                 self.assertNotIn("{", packed)
+        # In a container /opt/omi/omi-lint sits beside each role's own copy, so the session
+        # start names the located plugin's command and prints no install notice.
+        core_src = (SKILLS / "core" / "core.md").read_text(encoding="utf-8")
+        self.assertEqual(core_src.count("- **Verify before claiming done.**"), 1)
+        verify_lines = [line for line in core_src.splitlines()
+                          if line.startswith("- **Verify before claiming done.**")]
+        self.assertEqual(len(verify_lines), 1, verify_lines)
         source = (SKILLS / "core" / "core.md").read_text(encoding="utf-8")
         self.assertEqual((dest / "omi" / "skills" / "core" / "core.md").read_text(encoding="utf-8"), source)
 
