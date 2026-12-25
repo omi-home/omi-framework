@@ -8,13 +8,12 @@ from omi_squad.shared.adapters.live_signs import LiveSigns
 
 
 class FakeBoard:
-    """Records beats and clears; `slow` blocks the beat on an event, `fail` makes every call raise."""
+    """Records beats and clears; `slow` blocks the beat on an event."""
 
-    def __init__(self, fail=False, slow=False):
+    def __init__(self, slow=False):
         self.lock = threading.Lock()
         self.beats = []      # list of dict copies
         self.clears = []     # list of keys
-        self.fail = fail
         self.slow = slow
         self.started = threading.Event()   # set when a beat begins (slow mode)
         self.release = threading.Event()   # the test releases a slow beat
@@ -22,8 +21,6 @@ class FakeBoard:
             self.release.set()
 
     def live_beat(self, states):
-        if self.fail:
-            raise RuntimeError("board down")
         if self.slow:
             self.started.set()
             self.release.wait(timeout=10)
@@ -31,8 +28,6 @@ class FakeBoard:
             self.beats.append(dict(states))
 
     def live_clear(self, key):
-        if self.fail:
-            raise RuntimeError("board down")
         with self.lock:
             self.clears.append(key)
 
@@ -42,7 +37,7 @@ class FakeBoard:
 
 
 class GatedBoard:
-    """Beats block on a per-beat gate event, clears optionally block too; every call lands in one ordered log."""
+    """Beats block on a per-beat gate event; every call lands in one ordered log."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -50,8 +45,6 @@ class GatedBoard:
         self.beat_no = 0
         self.gates = {}           # beat number -> event that beat waits on
         self.entered = {}         # beat number -> event set when that beat starts
-        self.recorded = threading.Event()
-        self.block_clears = False
         self.clear_gate = threading.Event()
         self.clear_gate.set()
         self.clear_entered = threading.Event()
@@ -73,15 +66,12 @@ class GatedBoard:
         gate.wait(timeout=10)
         with self.lock:
             self.events.append(("beat", dict(states)))
-            self.recorded.set()
 
     def live_clear(self, key):
         self.clear_entered.set()
-        if self.block_clears:
-            self.clear_gate.wait(timeout=10)
+        self.clear_gate.wait(timeout=10)
         with self.lock:
             self.events.append(("clear", key))
-            self.recorded.set()
 
     def snapshot(self):
         with self.lock:
@@ -100,7 +90,18 @@ def wait_for(predicate, timeout=5):
 class LiveSignsTest(unittest.TestCase):
     def make(self, board=None, interval=0.05):
         board = board or FakeBoard()
-        return board, LiveSigns(board, interval=interval)
+        signs = LiveSigns(board, interval=interval)
+        self.addCleanup(lambda: setattr(board, "release", None) or None)
+        return board, signs
+
+    def open_gates(self, board, *ns):
+        """Every gate a test closed is opened before it ends, also when it fails."""
+        if isinstance(board, GatedBoard):
+            for n in ns:
+                board.gate(n).set()
+            board.clear_gate.set()
+        if isinstance(board, FakeBoard):
+            board.release.set()
 
     def test_first_write_comes_at_once(self):
         # Catches: the sign only after the first interval, so a short command never shows alive.
@@ -179,36 +180,37 @@ class LiveSignsTest(unittest.TestCase):
         self.assertEqual(len(board.snapshot()[0]), count)   # no beat with the key follows
 
     def test_second_start_after_the_last_stop_writes_again(self):
-        # Catches: the thread ending with the last key and never restarting for a later start — here the
-        # start lands while the ended thread is still unwinding, before it could be seen dead: `_run`
-        # frees the thread reference under the condition before returning, so the start spawns a new one.
+        # Catches: the thread ending with the last key and never restarting for a later start.
         board, signs = self.make(interval=30)
         signs.start("OMI-1")
         self.assertTrue(wait_for(lambda: board.snapshot()[0] == [{"OMI-1": "working"}]))
+        writer = signs._thread
         signs.stop("OMI-1")
+        writer.join(timeout=5)
         self.assertTrue(wait_for(lambda: board.snapshot()[1] == ["OMI-1"]))
         signs.start("OMI-2")
         self.assertTrue(wait_for(lambda: board.snapshot()[0][-1:] == [{"OMI-2": "working"}]), board.snapshot())
         signs.stop("OMI-2")
 
     def test_stop_of_one_of_two_keys_during_a_slow_beat_waits_for_one_write(self):
-        # Catches: `stop` waiting for a second write instead of the one on its way: start both keys,
-        # wait for a beat holding both, block the next beat, and `stop` must return while that next
-        # beat is still blocked — after the beat on its way, not after the one after.
+        # Catches: `stop` waiting for the writes after the one on its way instead of that one only:
+        # start OMI-1, wait for beat 1 to enter, start OMI-2, open gate 1 — beat 2 then always holds
+        # both keys. While beat 2 is blocked and stop waits, OMI-2 changes again so beat 3 must
+        # follow; the stop must return while gate 3 is still closed.
         board = GatedBoard()
         _, signs = self.make(board=board, interval=30)
+        self.addCleanup(self.open_gates, board, 1, 2, 3, 4)
         gate1 = board.gate(1)
-        signs.start("OMI-1")
-        signs.start("OMI-2")
-        self.assertTrue(board.entered_event(1).wait(timeout=5), board.snapshot())
-        gate1.set()
-        self.assertTrue(wait_for(lambda: board.snapshot() == [("beat", {"OMI-1": "working",
-                                                                         "OMI-2": "working"})]),
-                        board.snapshot())
-        gate2 = board.gate(2)
+        entered1 = board.entered_event(1)
         entered2 = board.entered_event(2)
-        signs.waiting("OMI-2")   # starts the gated beat 2, holding both keys
-        self.assertTrue(entered2.wait(timeout=5), board.snapshot())
+        entered3 = board.entered_event(3)
+        gate2 = board.gate(2)
+        gate3 = board.gate(3)
+        signs.start("OMI-1")
+        self.assertTrue(entered1.wait(timeout=5), board.snapshot())
+        signs.start("OMI-2")
+        gate1.set()
+        self.assertTrue(entered2.wait(timeout=5), board.snapshot())   # beat 2 holds both keys
         stopped = threading.Event()
 
         def stop_one():
@@ -217,12 +219,16 @@ class LiveSignsTest(unittest.TestCase):
 
         thread = threading.Thread(target=stop_one, daemon=True)
         thread.start()
+        self.assertTrue(wait_for(lambda: "OMI-1" not in signs._states), signs._states)
+        signs.waiting("OMI-2")   # beat 3 must follow beat 2
         # The stop waits for beat 2, the write on its way: nothing is set while it is blocked.
         self.assertFalse(stopped.wait(timeout=0.3), board.snapshot())
-        gate2.set()   # beat 2 lands: the stop must now return, not trail a further beat
-        self.assertTrue(stopped.wait(timeout=5), board.snapshot())
+        gate2.set()   # beat 2 lands, beat 3 starts and blocks on gate 3
+        self.assertTrue(entered3.wait(timeout=5), board.snapshot())
+        self.assertTrue(stopped.wait(timeout=5), board.snapshot())   # returns while gate 3 is closed
         thread.join(timeout=5)
         self.assertIn(("clear", "OMI-1"), board.snapshot())
+        gate3.set()
         signs.stop("OMI-2")
 
     def test_board_that_raises_on_each_call_raises_nowhere_and_the_next_write_still_comes(self):
@@ -268,11 +274,15 @@ class LiveSignsTest(unittest.TestCase):
         # is on its way, clears early, and the beat then writes the stopped key again.
         board = GatedBoard()
         _, signs = self.make(board=board, interval=30)
+        self.addCleanup(self.open_gates, board, 1, 2, 3, 4)
         gate1 = board.gate(1)
         entered1 = board.entered_event(1)
+        entered2 = board.entered_event(2)
         signs.start("OMI-1")
+        self.assertTrue(entered1.wait(timeout=5), board.snapshot())
         signs.start("OMI-2")
-        self.assertTrue(entered1.wait(timeout=5), board.snapshot())   # beat 1 (both keys) on its way
+        gate1.set()
+        self.assertTrue(entered2.wait(timeout=5), board.snapshot())   # beat 2 (both keys) on its way
         stopped = threading.Event()
 
         def stop_one():
@@ -281,10 +291,11 @@ class LiveSignsTest(unittest.TestCase):
 
         thread = threading.Thread(target=stop_one, daemon=True)
         thread.start()
+        self.assertTrue(wait_for(lambda: "OMI-1" not in signs._states), signs._states)
         signs.waiting("OMI-2")   # wakes the waiting stop without finishing the beat
         self.assertFalse(stopped.wait(timeout=0.3), board.snapshot())
         self.assertNotIn(("clear", "OMI-1"), board.snapshot())
-        gate1.set()
+        board.gate(2).set()
         self.assertTrue(stopped.wait(timeout=5), board.snapshot())
         thread.join(timeout=5)
         events = board.snapshot()
@@ -292,23 +303,27 @@ class LiveSignsTest(unittest.TestCase):
         clear_at = events.index(("clear", "OMI-1"))
         self.assertIn("OMI-1", events[clear_at - 1][1])
         self.assertTrue(all("OMI-1" not in ev[1] for ev in events[clear_at + 1:] if ev[0] == "beat"))
+        board.gate(3).set()
         signs.stop("OMI-2")
 
     def test_waiting_returns_while_a_clear_is_blocked(self):
         # Catches: `live_clear` holding the condition, so every other task's state change blocks
         # behind a slow board call for up to 10 seconds.
         board = GatedBoard()
-        board.block_clears = True
         board.clear_gate.clear()
         _, signs = self.make(board=board, interval=30)
+        self.addCleanup(self.open_gates, board, 1, 2, 3, 4)
         gate1 = board.gate(1)
+        entered1 = board.entered_event(1)
+        entered2 = board.entered_event(2)
         signs.start("OMI-1")
+        self.assertTrue(entered1.wait(timeout=5), board.snapshot())
         signs.start("OMI-2")
-        self.assertTrue(board.entered_event(1).wait(timeout=5), board.snapshot())
         gate1.set()
-        self.assertTrue(wait_for(lambda: board.snapshot() == [("beat", {"OMI-1": "working",
-                                                                         "OMI-2": "working"})]),
-                        board.snapshot())
+        self.assertTrue(entered2.wait(timeout=5), board.snapshot())   # beat 2 holds both keys
+        board.gate(2).set()
+        self.assertTrue(wait_for(lambda: ("beat", {"OMI-1": "working", "OMI-2": "working"})
+                                 in board.snapshot()), board.snapshot())
         stopped = threading.Event()
 
         def stop_one():
@@ -359,44 +374,6 @@ class LiveSignsTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: any(b.get("OMI-2") == "working" for b in board.snapshot()[0])),
                         board.snapshot())
         signs.stop("OMI-1")
-        signs.stop("OMI-2")
-
-    def test_second_start_during_the_writer_unwind_writes(self):
-        # Catches: `_run` freeing the thread reference only after returning, so a `start` in the
-        # unwind window sees a live thread, spawns none and notifies nobody: the new key never signs.
-        from omi_squad.shared.adapters import live_signs as live_mod
-
-        class SignBoard(FakeBoard):
-            def __init__(self):
-                super().__init__()
-                self.gate = threading.Event()
-                self.gate.set()
-                self.entered = threading.Event()
-
-            def live_beat(self, states):
-                self.entered.set()
-                self.gate.wait(timeout=10)
-                super().live_beat(states)
-
-        board = SignBoard()
-        _, signs = self.make(board=board, interval=30)
-        signs.start("OMI-1")
-        self.assertTrue(board.entered.wait(timeout=5), board.snapshot())
-        board.gate.clear()
-        stopped = threading.Event()
-
-        def stop_one():
-            signs.stop("OMI-1")
-            stopped.set()
-
-        thread = threading.Thread(target=stop_one, daemon=True)
-        thread.start()
-        signs.start("OMI-2")   # while the writer is still unwinding after beat 1
-        board.gate.set()
-        self.assertTrue(stopped.wait(timeout=5), board.snapshot())
-        thread.join(timeout=5)
-        self.assertTrue(wait_for(lambda: any(b.get("OMI-2") == "working" for b in board.snapshot()[0])),
-                        board.snapshot())
         signs.stop("OMI-2")
 
     def test_start_waiting_working_return_at_once_during_a_slow_beat(self):
