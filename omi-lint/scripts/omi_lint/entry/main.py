@@ -47,7 +47,7 @@ def _run_db_plan_check(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="omi-lint.py",
                                   description="omi-lint: layout, architecture and database rules.")
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command")
 
     sub.add_parser("check", help="check conventions (--json, --summary, --warn)")
 
@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     baseline_p.set_defaults(run=_run_baseline)
 
     db_p = sub.add_parser("db", help="database tools: docs, entry, plan-check")
-    db_sub = db_p.add_subparsers(dest="db_command", required=True)
+    db_sub = db_p.add_subparsers(dest="db_command")
     db_sub.add_parser("docs", help="print the erDiagram of the project's database")
     db_sub.add_parser("entry", help="write a PostgreSQL database project's schema.sql in load order")
 
@@ -97,12 +97,17 @@ def main(argv: list[str] | None = None) -> int:
             cli_main, rest = forwarded
             kwargs = {"report_off": True} if cli_main is check_cli.main else {}
             return cli_main(rest, **kwargs)
-        args = build_parser().parse_args(argv)
+        parser = build_parser()
+        args = parser.parse_args(argv)
     except SystemExit as e:
-        # argparse exits 0 for -h/--help and 2 for a missing or bad command or arguments;
-        # either way the exit code is the verdict, and a bare command has just printed the help.
+        # argparse exits 0 for -h/--help and 2 for a bad command or arguments;
+        # either way the exit code is the verdict.
         return int(e.code or 0)
     run = getattr(args, "run", None)
-    if run is None:  # `check`/`db docs`/`db entry` never reach here (forwarded above)
+    if run is None:  # no command, or a bare `db`: print that parser's full help and exit 2
+        if getattr(args, "command", None) == "db":
+            parser._subparsers._group_actions[0].choices["db"].print_help(sys.stderr)
+        else:
+            parser.print_help(sys.stderr)
         return 2
     return run(args)

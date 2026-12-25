@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from helpers import SCRIPTS, make_project, run_main as _old_check_run
+from helpers import make_project, run_main as _old_check_run
 from omi_lint.entry import main as lint_main
 from omi_lint.entry.db_docs_cli import main as db_docs_main
 from omi_lint.entry.db_entry_cli import main as db_entry_main
@@ -159,13 +159,14 @@ class Main(unittest.TestCase):
         self.assertEqual((code2, out2), (old_code2, old_out2))
 
     def test_bare_command_prints_help_and_returns_2(self):
-        # Catches: a bare `omi-lint.py` (or a lost subcommand) reading as a clean check.
+        # Catches: a bare `omi-lint.py` (or a lost subcommand) reading as a clean check,
+        # or printing only argparse's one-line usage instead of the full help.
         code, out = call(lint_main.main, [])
         self.assertEqual(code, 2)
-        self.assertIn("usage:", out)
+        self.assertIn("accept all current violations", out)
         code, out = call(lint_main.main, ["db"])
         self.assertEqual(code, 2)
-        self.assertIn("usage:", out)
+        self.assertIn("print the erDiagram", out)
 
     def test_unknown_command_returns_2(self):
         # Catches: an unknown command being ignored or treated as a clean result.
