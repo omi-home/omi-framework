@@ -19,6 +19,7 @@ from omi_squad.plan.use_cases.sync import sync
 from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
+from omi_squad.shared.adapters.git import Git
 from fake_ports import PlanFakeDaemon
 from omi_squad.shared.domain.errors import ConfigError, SquadError
 from omi_squad.shared.domain.squad import Squad
@@ -131,14 +132,13 @@ class HubReposAdapter(unittest.TestCase):
         # raw git output, when the plan says its error is its own SquadError.
         self._init()
         git(self.host, "tag", "rel")
-        from omi_squad.plan.adapters.hub_repos import Git as _Git
-        original = _Git.run
+        original = Git.run
 
         def patched(self, host, *args, **kwargs):
             if any("refs/tags" in a for a in args):
                 raise SquadError("tag push boom")
             return original(self, host, *args, **kwargs)
-        with mock.patch.object(_Git, "run", patched):
+        with mock.patch.object(Git, "run", patched):
             with self.assertRaises(SquadError) as ctx:
                 HubRepos(self.sq).push_base("sandbox/api")
         msg = str(ctx.exception)
