@@ -366,6 +366,21 @@ class CheckPlan(unittest.TestCase):
             "- Create: `omi-skills/tests/test_omi_new.py`"), files=files)
         self.assertEqual(found, [])
 
+    def test_created_path_with_a_space_is_reported(self):
+        # Catches (OMI-556): a Create: of a flat path with a space skipped, so the bad layout passes unchecked.
+        found = findings(plan("- Create: `omi-squad/scripts/omi_squad/pipeline/helper file.py`"))
+        self.assertEqual(len(found), 1)
+        task, path, problem, fix = found[0]
+        self.assertEqual((task, path), (1, "omi-squad/scripts/omi_squad/pipeline/helper file.py"))
+        self.assertIn("flat", problem)
+
+    def test_spaced_prose_phrase_after_a_path_is_not_reported(self):
+        # Catches: a spaced code phrase in the prose after a Create: path read as a created file.
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` "
+            "(no test: glue) L12-14, swap the `border: 1px solid` here"))
+        self.assertEqual(found, [])
+
     def test_plan_created_folder_counts_as_package(self):
         # Catches (fix-1 #3): a folder the plan creates under scripts/ is a package even
         # with no __init__.py line, so a flat file in it is refused as flat.
