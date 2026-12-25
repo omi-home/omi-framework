@@ -45,10 +45,7 @@ def _paths(rest: str) -> list[str]:
                 break
             span = rest[i + 1:end].strip()
             if depth == 0:
-                if span and " " not in span:
-                    out.append(_LINE_SUFFIX.sub("", span))
-                    seen, first = "", False
-                elif span and (first or _separators_only(seen)):
+                if span and (" " not in span or first or _separators_only(seen)):
                     out.append(_LINE_SUFFIX.sub("", span))
                     seen, first = "", False
                 else:
@@ -71,7 +68,7 @@ def _paths(rest: str) -> list[str]:
 def _separators_only(text: str) -> bool:
     """Only whitespace, commas and the word `and` — the text at depth 0 between the previous path and a span;
     `(...)` groups never reach it, as the loop only collects text at depth 0."""
-    return bool(text) and not re.sub(r"\band\b", " ", text).strip(" ,\t")
+    return not re.sub(r"\band\b", " ", text).strip(" ,\t")
 
 
 def _depends(text: str) -> list[int]:

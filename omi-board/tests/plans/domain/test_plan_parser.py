@@ -58,6 +58,13 @@ class ParsePlan(unittest.TestCase):
                 "- Modify: `a.py` L12-14, new `border: 1px solid`, `also spaced.py`\n")
         self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("modify", "a.py")])
 
+    def test_spaced_path_after_a_paren_note_without_gap(self):
+        # Catches: a spaced path right after a `(...)` note (empty gap) dropped because the gap must be non-empty.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py`(new)`c d.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                         [("modify", "a.py"), ("modify", "c d.py")])
+
     def test_spaced_path_after_an_empty_span_is_not_a_path(self):
         # Catches: an empty span at depth 0 skipped silently, leaving the gap separators-only, so the spaced
         # span after it is taken as a path (the skipped span must itself break the gap).
