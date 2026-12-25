@@ -374,6 +374,33 @@ class CheckPlan(unittest.TestCase):
         self.assertEqual((task, path), (1, "omi-squad/scripts/omi_squad/pipeline/helper file.py"))
         self.assertIn("flat", problem)
 
+    def test_created_path_with_a_space_after_leading_prose_is_reported(self):
+        # Catches: a Create:'s first span with a space dropped because leading prose ("new") is not separators.
+        found = findings(plan(
+            "- Create: new `omi-squad/scripts/omi_squad/pipeline/helper file.py`"))
+        self.assertEqual(len(found), 1)
+        task, path, problem, fix = found[0]
+        self.assertEqual((task, path), (1, "omi-squad/scripts/omi_squad/pipeline/helper file.py"))
+        self.assertIn("flat", problem)
+
+    def test_plain_path_after_prose_is_reported(self):
+        # Catches: a Create: path without a space after prose dropped (spans without a space keep today's rule).
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` "
+            "(no test: glue) then also create `omi-squad/scripts/omi_squad/pipeline/helper.py`"))
+        self.assertEqual([(f[1], f[2]) for f in found],
+                         [("omi-squad/scripts/omi_squad/pipeline/helper.py",
+                           "pipeline file outside a layer folder: flat")])
+
+    def test_spaced_path_after_a_comma_is_reported(self):
+        # Catches: a Create: path with a space after a comma (in the path list) not reported as flat.
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` (no test: glue), "
+            "`omi-squad/scripts/omi_squad/pipeline/helper file.py`"))
+        self.assertEqual([(f[1], f[2]) for f in found],
+                         [("omi-squad/scripts/omi_squad/pipeline/helper file.py",
+                           "pipeline file outside a layer folder: flat")])
+
     def test_spaced_prose_phrase_after_a_path_is_not_reported(self):
         # Catches: a spaced flat path in the prose after a Create: path read as a created file (it would be
         # reported flat if read), and a spaced path after a skipped prose span read as a created file.
