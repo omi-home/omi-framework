@@ -38,6 +38,13 @@ function cli(root, args, input = "") {
     { input, encoding: "utf8" });
 }
 
+function seedStoppedBoard(root) {
+  const { task } = seedBoard(root);
+  cli(root, ["move", "--stage", "running", task]);
+  cli(root, ["live", "beat", `${task}=working`]);
+  return { task };
+}
+
 function seedBoard(root) {
   const epic = JSON.parse(cli(root, ["add", "epic", "Smoke epic"])).key;
   const feat = JSON.parse(cli(root, ["add", "feature", "Smoke feature", "--parent", epic])).key;
@@ -140,6 +147,41 @@ test("board page smoke",
        }, moved);
 
 
+      assert.deepEqual(errors, []);
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      if (server) { server.child.kill("SIGTERM"); }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+test("a stale sign turns the strip and the open panel stopped with no new data",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+    assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
+
+    const root = mkdtempSync(join(tmpdir(), "omi-board-stale-"));
+    let server, browser, page;
+    const errors = [];
+    try {
+      const { task } = seedStoppedBoard(root);
+      server = await startServer(root);
+      browser = await chromium.launch();
+      page = await browser.newPage();
+      page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+
+      // Fix the page's clock at the sign's age, then move it past 90 s with no new snapshot:
+      // tickClocks must re-render the strip and the open panel to stopped on its own.
+      await page.clock.install({ time: new Date(Date.now() - 1000) });
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForSelector(`[data-key="${task}"]`);
+      await page.click(`[data-key="${task}"]`);
+      await page.waitForSelector("#panel header");
+      await page.clock.fastForward(95000);
+      await page.waitForFunction((k) => document.querySelector(`.pipe[data-key="${k}"] .step.stopped`), task);
+      await page.waitForFunction(() => document.querySelector("#panel .pill")?.textContent.includes("· stopped"));
       assert.deepEqual(errors, []);
     } finally {
       if (page) await page.close().catch(() => {});

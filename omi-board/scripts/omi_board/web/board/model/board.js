@@ -176,7 +176,9 @@ export function flowSteps(item, nowMs) {
     return id === "running" ? trail.running || trail.fixing : trail[id];
   };
   const stopped = isStopped(item, nowMs);
-  const slotWait = waitsForSlot(item, nowMs);
+  // Order stopped, then queued, then slot, then re-check: a queued item never reads as a slot
+  // wait, and a re-check that waits for a slot reads as the slot wait.
+  const slotWait = !stopped && !item.queued && waitsForSlot(item, nowMs);
   return STEPS.map(([id, label], i) => {
     const skipped = id === "review" && reviewSkipped(item);
     const isCur = i === cur;
@@ -191,12 +193,12 @@ export function flowSteps(item, nowMs) {
     };
     if (skipped) step.sentBack = 0;
     if (id === "running" && item.stage === "fixing") step.label = "Fixing";
-    if (id === "merging" && isCur && !stopped) {
+    if (id === "merging" && isCur && !stopped && !slotWait) {
       if (item.rechecking) step.label = "Merge · re-check";
       else if (item.queued) step.label = "Merge · in queue";
     }
     if (isCur && stopped) step.label = `${id === "merging" ? "Merge" : step.label} · stopped`;
-    else if (isCur && slotWait) step.label = `${step.label} · waiting for a slot`;
+    else if (isCur && slotWait) step.label = `${id === "merging" ? "Merge" : step.label} · waiting for a slot`;
     const a = skipped ? null : id === "running" ? ag.engineer : id === "review" ? ag.review : null;
     if (a) {
       step.agent = a.slot;
@@ -221,7 +223,7 @@ export function flowSteps(item, nowMs) {
 
 // The model, harness and account shown under a step: only while it runs or has failed, and never the script's "model".
 export function stepDetail(step) {
-  if (!["now", "fail", "wait"].includes(step.state) || (step.state === "wait" && !step.agent)) return { model: "", harness: "", account: "" };
+  if (!["now", "fail", "wait"].includes(step.state)) return { model: "", harness: "", account: "" };
   return {
     model: step.model && step.model !== "script" ? step.model : "",
     harness: step.harness || "",
@@ -244,7 +246,7 @@ export function stepTip(item, step, nowMs) {
   const script = step.model === "script";
   const isMergeTip = step.id === "merging";
   const stopped = step.state === "stopped";
-  const slotWait = step.state === "wait" && waitsForSlot(item, nowMs);
+  const slotWait = step.state === "wait" && !item.queued && waitsForSlot(item, nowMs);
   const reason = stopped ? `no live squad command since ${liveTime(item.live.at, nowMs)}`
     : isMergeTip && item.queued ? "waits for its turn to merge"
     : slotWait ? "waits for a free gate slot"

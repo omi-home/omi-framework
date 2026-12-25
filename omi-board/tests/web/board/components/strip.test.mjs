@@ -84,7 +84,7 @@ test("a slot wait has no slot chip in its step meta", () => {
   const { body } = renderStripHtml(withItems(it("OMI-Slot", SLOTWAIT)), { nowMs: NOW });
   const seg = body.slice(body.indexOf('class="step wait"'));
   assert.match(seg, /Gate · waiting for a slot/);
-  assert.doesNotMatch(seg.slice(0, 500), /class="slot">script/);
+  assert.doesNotMatch(seg.slice(0, 500), /class="slot"/);
 });
 
 test("stripShellHtml is the squad bar shell with the chevron toggle", () => {

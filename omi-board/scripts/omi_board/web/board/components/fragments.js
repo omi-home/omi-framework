@@ -3,7 +3,6 @@ import { ICON, KIND_TAG, STATUS_LABEL } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
 
 export const clock = (iso) => elapsed(iso, Date.now());
-export const clockAt = (iso, nowMs) => elapsed(iso, nowMs);
 export const stoppedClock = (item) => elapsed(item.stage_since, Date.parse(item.live.at));
 export const costOf = (x) => x.cost_usd || 0;
 export const kindIcon = (k) => `<span class="kind ${k}" title="${esc(k)}">${ICON[k] || ICON.task}</span>`;

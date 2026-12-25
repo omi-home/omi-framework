@@ -18,15 +18,18 @@ const state = { view: "hierarchy", repo: null, text: "", doc: null, ver: null, d
 
 test("a stopped card has no active class, the pill ends with stopped and its clock stands still", () => {
   // Catches: a dead task keeping the running glow and a ticking clock.
-  const item = it("OMI-Stop", { status: "in_progress", stage: "running", stage_since: "2026-12-24T14:00:00Z", live: { state: "working", at: "2026-12-24T14:14:00Z" } });
+  const item = it("OMI-Stop", { status: "in_progress", stage: "running", assignee: "eng-9", stage_since: "2026-12-24T14:00:00Z", live: { state: "working", at: "2026-12-24T14:14:00Z" } });
   const s = { ...snap, items: [it("OMI-1", { kind: "epic", title: "Epic one" }), item] };
-  const html = renderKanban(s.items, s, { view: "kanban", repo: null, text: "", doc: null, ver: null, diff: false, dkind: null, dstatus: null, frepo: null, fsev: null });
+  const nowMs = Date.parse("2026-12-24T14:20:00Z");
+  const html = renderKanban(s.items, s, { view: "kanban", repo: null, text: "", doc: null, ver: null, diff: false, dkind: null, dstatus: null, frepo: null, fsev: null }, nowMs);
   const seg = html.slice(html.indexOf('data-key="OMI-Stop"') - 60);
   assert.match(seg, /class="card "/);
   assert.doesNotMatch(seg, /class="card active"/);
   assert.match(seg, /· stopped/);
+  assert.match(seg, /eng-9/);
   assert.doesNotMatch(seg.slice(0, 1200), /data-since/);
-  const liveHtml = renderKanban([it("OMI-Live", { status: "in_progress", stage: "running", stage_since: "2026-12-24T14:00:00Z", live: { state: "working", at: new Date().toISOString() } })], { items: [it("OMI-Live", { status: "in_progress", stage: "running", stage_since: "2026-12-24T14:00:00Z", live: { state: "working", at: new Date().toISOString() } })] }, {});
+  const liveItem = it("OMI-Live", { status: "in_progress", stage: "running", stage_since: "2026-12-24T14:00:00Z", live: { state: "working", at: "2026-12-24T14:19:45Z" } });
+  const liveHtml = renderKanban([liveItem], { items: [liveItem] }, {}, nowMs);
   assert.match(liveHtml, /class="card active"/);
 });
 

@@ -1,7 +1,7 @@
 import { agentRows, elapsed, flowSteps, isStopped, money, pipelineItems, reworkSummary, stepDetail, stoppedKeys, harnessChip, stripChips, waitsForSlot, isWaiting } from "../model/board.js";
 import { STEP_COLOR, STEP_ICON, STATUS_LABEL, isLeaf } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
-import { clock, costOf } from "./fragments.js";
+import { clock, costOf, stoppedClock } from "./fragments.js";
 
 export const CHEVRON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 export const TIP = 'tabindex="0" aria-describedby="tip"';
@@ -24,7 +24,7 @@ export function flow(item, nowMs) {
     let extra = "";
     if (liveStep) {
       if (s.state === "stopped") {
-        extra = `<span class="meta">after ${elapsed(item.stage_since, Date.parse(item.live.at))}</span>`;
+        extra = `<span class="meta">after ${stoppedClock(item)}</span>`;
       } else if (slotWait) {
         extra = `<span class="meta"><span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since)}</span></span>`;
       } else {

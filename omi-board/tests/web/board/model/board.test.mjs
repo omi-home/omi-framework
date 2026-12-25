@@ -494,7 +494,7 @@ test("a stopped item's current step is stopped at every stage, and its tooltip e
     const s = flowSteps(x, LIVE_NOW)[idx];
     assert.equal(s.state, "stopped", stage);
     assert.equal(s.label, label, stage);
-    assert.equal(agentRows([x]).length, 0, stage);
+    assert.equal(agentRows([x], LIVE_NOW).length, 0, stage);
     const t = stepTip(x, s, LIVE_NOW);
     assert.equal(t.heading, `${x.key} · ${label}`, stage);
     assert.deepEqual(t.rows.find((r) => r[0] === "Worked"), ["Worked", "14m"], stage);
@@ -508,7 +508,7 @@ test("a stopped item's current step is stopped at every stage, and its tooltip e
     const s = flowSteps(x, LIVE_NOW)[4];
     assert.equal(s.state, "stopped");
     assert.equal(s.label, "Merge · stopped");
-    assert.equal(agentRows([x]).length, 0);
+    assert.equal(agentRows([x], LIVE_NOW).length, 0);
   }
 });
 
@@ -519,7 +519,7 @@ test("a slot wait's current step is wait with no agent at gate and merging", () 
     assert.equal(s.state, "wait", stage);
     assert.equal(s.label, label, stage);
     assert.equal(s.agent, "", stage);
-    assert.equal(agentRows([x]).length, 0, stage);
+    assert.equal(agentRows([x], LIVE_NOW).length, 0, stage);
     const t = stepTip(x, s, LIVE_NOW);
     assert.equal(t.heading, `${x.key} · ${label}`, stage);
     assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", "waits for a free gate slot"], stage);
@@ -528,18 +528,38 @@ test("a slot wait's current step is wait with no agent at gate and merging", () 
   }
 });
 
+test("a slot wait outranks re-check, and queued outranks a slot wait", () => {
+  // Catches: a re-check waiting for a slot reading `Merge · re-check · waiting for a slot`,
+  // and a queued item with a waiting_slot sign losing its queue label.
+  const freshSlot = { state: "waiting_slot", at: "2026-12-24T14:19:30Z" };
+  const recheck = liveItem("gate", { rechecking: true, live: freshSlot, risk: "medium" });
+  const s1 = flowSteps(recheck, LIVE_NOW)[4];
+  assert.equal(s1.state, "wait");
+  assert.equal(s1.label, "Merge · waiting for a slot");
+  assert.equal(s1.agent, "");
+  const q = liveItem("gate", { queued: true, live: freshSlot, risk: "medium" });
+  const s2 = flowSteps(q, LIVE_NOW)[4];
+  assert.equal(s2.state, "wait");
+  assert.equal(s2.label, "Merge · in queue");
+  const t2 = stepTip(q, s2, LIVE_NOW);
+  assert.deepEqual(t2.rows.find((r) => r[0] === "Reason"), ["Reason", "waits for its turn to merge"]);
+  assert.equal(t2.heading, `${q.key} · Merge · in queue · waiting`);
+});
+
 test("the stopped tooltip time is local, with the date before it when not from today", () => {
-  const today = liveItem("gate", { live: { state: "working", at: "2026-12-24T14:02:00Z" } });
-  const nowToday = Date.parse("2026-12-24T15:00:00Z");
+  // Catches: the tooltip printing UTC wall time (or the date check using UTC) on a non-UTC box.
+  // Fixtures are built from local components, so the literal 14:02 holds in any time zone.
+  const localIso = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).toISOString();
+  const todayAt = localIso(2026, 12, 24, 14, 2);
+  const nowToday = new Date(2026, 11, 24, 15, 0).getTime();
+  const today = liveItem("gate", { live: { state: "working", at: todayAt } });
   const stepToday = flowSteps(today, nowToday)[2];
-  assert.match(stepTip(today, stepToday, nowToday).rows.find((r) => r[0] === "Reason")[1], /14:02$/);
-  assert.equal(stepTip(today, stepToday, nowToday).rows.find((r) => r[0] === "Reason")[1].includes("2026-12-24"), false);
-  const other = liveItem("gate", { live: { state: "working", at: "2026-12-23T14:02:00Z" }, stage_since: "2026-12-23T13:00:00Z" });
-  const nowOther = Date.parse("2026-12-24T15:00:00Z");
-  const stepOther = flowSteps(other, nowOther)[2];
-  const reason = stepTip(other, stepOther, nowOther).rows.find((r) => r[0] === "Reason")[1];
-  assert.equal(reason, `no live squad command since ${localTipDateTime("2026-12-23T14:02:00Z")}`);
-  assert.match(reason, /^no live squad command since 2026-12-2\d 14:02$/);
+  assert.equal(stepTip(today, stepToday, nowToday).rows.find((r) => r[0] === "Reason")[1], "no live squad command since 14:02");
+  const otherAt = localIso(2026, 12, 23, 14, 2);
+  const other = liveItem("gate", { live: { state: "working", at: otherAt }, stage_since: localIso(2026, 12, 23, 13, 0) });
+  const stepOther = flowSteps(other, nowToday)[2];
+  const reason = stepTip(other, stepOther, nowToday).rows.find((r) => r[0] === "Reason")[1];
+  assert.equal(reason, "no live squad command since 2026-12-23 14:02");
 });
 
 test("Worked is 0s when the last sign is before stage_since", () => {

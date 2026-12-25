@@ -295,7 +295,7 @@ function connect() {
 
 function tickClocks() {
   const nowStopped = stoppedKeys(snap?.items || [], Date.now());
-  if (nowStopped.join("|") !== renderedStopped.join("|")) { render(); return; }
+  if (nowStopped.join("|") !== renderedStopped.join("|")) { render(); if (openKey) refreshPanel(); return; }
   for (const el of document.querySelectorAll("[data-since]")) {
     const t = clock(el.dataset.since);
     if (el.lastChild) el.lastChild.textContent = el.children.length ? " " + t : t;
