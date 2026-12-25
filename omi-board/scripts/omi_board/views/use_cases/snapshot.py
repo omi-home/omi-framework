@@ -20,7 +20,7 @@ def _is_recheck(events, idx) -> bool:
 
 def _rework_stage(events, i) -> str:
     """The stage a `fixing` event at index i is sent back from."""
-    if _is_recheck(events, i - 1):
+    if i > 0 and _is_recheck(events, i - 1):
         return "merging"
     if events[i]["old_value"] == "waiting":
         wait_idx, first_wait = _before_wait(events, i - 1)

@@ -248,6 +248,14 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(set(cli), set(got))
         for key, expected in cli.items():
             self.assertEqual({k: got[key][k] for k in expected}, expected)
+    def test_first_fixing_is_not_a_rework_from_the_newest_event(self):
+        # Catches: a first hand-placed `fixing` reading the newest event as its predecessor, so an item
+        # now at a re-check gate shows a false "sent back 1x" at Merge (F-250).
+        for stage in ("fixing", "gate", "review", "merging", "gate"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        t3 = self.items()[self.t3]
+        self.assertTrue(t3["rechecking"])
+        self.assertNotIn("merging", t3["reworks"])
 
     def test_items_carry_level(self):
         run_cli(self.root, "edit", self.t1, "--level", "low", "--risk", "high")
