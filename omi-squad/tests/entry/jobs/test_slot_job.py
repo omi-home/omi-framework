@@ -203,6 +203,59 @@ class SlotJob(JobRepos):
         self.assertTrue(self.rescue(path)["pushed"])
         self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), head)
 
+    def _detached_after_finish(self):
+        """A finished slot, its HEAD then detached at the pushed commit: (path, the pushed sha)."""
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        head = git(path, "rev-parse", "HEAD")
+        git(path, "checkout", "-q", "--detach", "HEAD")
+        self.assertEqual(git(path, "branch", "--show-current"), "")
+        return path, head
+
+    def test_prepare_keep_work_on_a_detached_head_after_finish(self):
+        # Catches: a slot finish detached (a timed-out run's push leaves it so) failing the next prepare's
+        # rescue, so the rerun never starts though nothing is unpushed (fix-1).
+        path, head = self._detached_after_finish()
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["rescued"], data["created"]), (False, False))
+        self.assertEqual(data["head_sha"], head)
+
+    def test_rescue_of_a_detached_head_with_nothing_unpushed_pushes_nothing(self):
+        # Catches: a clean detached HEAD known to the hub read as work to protect, erroring every later rescue.
+        path, _ = self._detached_after_finish()
+        self.assertEqual(self.rescue(path), {"pushed": False})
+
+    def test_prepare_keep_work_fails_on_a_detached_head_with_an_unpushed_commit(self):
+        # Catches: a detached HEAD holding a commit the hub does not know dropped by prepare's checkout.
+        path, _ = self._detached_after_finish()
+        commit(path, {"a.txt": "two\n"}, "feat: two")
+        head = git(path, "rev-parse", "HEAD")
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 1, data)
+        self.assertTrue(data["error"].startswith("HEAD is detached: "), data)
+        self.assertEqual(git(path, "rev-parse", "HEAD"), head)
+
+    def test_prepare_keep_work_fails_on_a_detached_head_with_only_the_task_branch_ahead(self):
+        # Catches: HEAD known to the hub but the local task branch ahead, read as nothing to push and dropped.
+        path, _ = self._detached_after_finish()
+        git(path, "checkout", "-q", "task/OMI-1")
+        commit(path, {"a.txt": "two\n"}, "feat: on the task branch")
+        task_head = git(path, "rev-parse", "task/OMI-1")
+        git(path, "checkout", "-q", "--detach", "origin/task/OMI-1")
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 1, data)
+        self.assertTrue(data["error"].startswith("HEAD is detached: "), data)
+        self.assertEqual(git(path, "rev-parse", "task/OMI-1"), task_head)
+
+    def test_prepare_keep_work_on_a_detached_head_with_a_dirty_tree_fails(self):
+        # Catches: uncommitted work on a detached HEAD committed nowhere, dropped by prepare's checkout.
+        path, _ = self._detached_after_finish()
+        (path / "new.txt").write_text("x\n", encoding="utf-8")
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 1, data)
+        self.assertTrue(data["error"].startswith("HEAD is detached: "), data)
+        self.assertEqual((path / "new.txt").read_text(encoding="utf-8"), "x\n")
+
     def test_rescue_with_the_base_branch_checked_out_pushes_nothing(self):
         # Catches: a slot reset to the base branch, before `prepare` ran, stopping as an error.
         path, _ = self.clone("OMI-1")

@@ -60,16 +60,22 @@ def rescue(args) -> dict:
     abort = subprocess.run(["git", "-C", str(repo), "rebase", "--abort"], capture_output=True, text=True,
                            encoding="utf-8", errors="replace")
     branch = git(repo, "branch", "--show-current")
-    if not branch:   # the task branch may hold unpushed commits: never "nothing to push"
-        raise JobError(f"HEAD is detached: {' '.join(abort.stderr.split()) or 'no branch is checked out'}")
-    dirty = bool(git(repo, "status", "--porcelain"))
-    if branch != args.branch and dirty:   # whose changes these are is unknown, and the next `prepare` may drop them
-        raise JobError(f"uncommitted changes on {branch}, not on {args.branch}: commit or remove them first")
     ref = f"refs/heads/{args.branch}"
-    if branch != args.branch and not ok(repo, "rev-parse", "--verify", "-q", ref):
-        return {"pushed": False}
     remote = f"refs/remotes/origin/{args.branch}"
     known = remote if ok(repo, "rev-parse", "--verify", "-q", remote) else f"origin/{args.base}"
+    dirty = bool(git(repo, "status", "--porcelain"))
+    if not branch:
+        # A slot a finished run left detached (its push done) holds nothing new: clean, and neither HEAD nor
+        # the task branch ahead of what the hub knows. Anything else detached stays an error, never dropped.
+        if not dirty and git(repo, "rev-list", "--count", f"{known}..HEAD") == "0" and \
+                (not ok(repo, "rev-parse", "--verify", "-q", ref) or
+                 git(repo, "rev-list", "--count", f"{known}..{ref}") == "0"):
+            return {"pushed": False}
+        raise JobError(f"HEAD is detached: {' '.join(abort.stderr.split()) or 'no branch is checked out'}")
+    if branch != args.branch and dirty:   # whose changes these are is unknown, and the next `prepare` may drop them
+        raise JobError(f"uncommitted changes on {branch}, not on {args.branch}: commit or remove them first")
+    if branch != args.branch and not ok(repo, "rev-parse", "--verify", "-q", ref):
+        return {"pushed": False}
     if not dirty and git(repo, "rev-list", "--count", f"{known}..{ref}") == "0":
         return {"pushed": False}
     return {"pushed": True, **(finish(args) if branch == args.branch else _push(args, ref, False))}

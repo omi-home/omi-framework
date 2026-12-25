@@ -142,7 +142,8 @@ def _gate_locked(p, sq, board, key):
         raise
     ok, _text, outside, gate_stop = result
     if ok and item["status"] in ("blocked", "in_progress", "in_review") and \
-            (stuck or last_stop in ("needs_decision", "blocked", "scope")):
+            (stuck or last_stop in ("needs_decision", "blocked", "scope") or
+             (last_stop == "infra" and stage != "running" and item["status"] != "blocked")):
         board.move_status(key, "in_progress")
         return {"start": "review"}, None
     if not ok and item["status"] in ("in_progress", "in_review") and not outside \

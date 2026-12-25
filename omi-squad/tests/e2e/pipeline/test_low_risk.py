@@ -183,6 +183,50 @@ class LowRisk(PipelineBase):
         self.assertTrue(any("gate-fail-1.md" in a for a in argv[1]), argv[1])
         self.assertNotEqual(RunState(self.sq).load("OMI-2")["last_stop"], "scope")
 
+    def _parked_infra(self, stage, fix_file=False):
+        """OMI-2 gated with its change pushed, then parked at `waiting` for an infra stop taken at `stage`:
+        `gate` passing must go on to review/merge unless the stage was `running` (half-done work)."""
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // done\n"})
+        from omi_squad.agents.use_cases.dispatch import dispatch
+        from omi_squad.pipeline.use_cases.gate import gate as gate_use
+        dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", None, None, None)
+        ok, text, _, _ = gate_use(self.ports(), self.sq, "OMI-2")
+        self.assertTrue(ok, text)
+        self.board.move_stage("OMI-2", "waiting")
+        state = RunState(self.sq).load("OMI-2")
+        state["stage_before_wait"] = stage
+        state["last_stop"] = "infra"
+        RunState(self.sq).save("OMI-2", state)
+        if fix_file:
+            (self.fake.runs("OMI-2") / "fix-1.md").write_text("answer\n", encoding="utf-8")
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+
+    def test_gate_on_a_task_parked_infra_from_merging_goes_on_to_merge(self):
+        # Catches: `gate` on a task parked from merging only re-gating and stopping, so main's resume
+        # command (`gate`) after an infra stop never merges it.
+        self._parked_infra("merging")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+
+    def test_gate_on_a_task_parked_infra_from_fixing_without_a_fix_file_goes_on(self):
+        # Catches: a task parked from fixing (no fix message to resume with) stranded at `gate` printing
+        # ok, so `gate` never reviews or merges it.
+        self._parked_infra("fixing")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+
+    def test_gate_on_a_task_parked_infra_from_running_does_not_go_to_review(self):
+        # Catches: `infra` added wholesale to the gate's go-on stops, sending half-done running work to
+        # review instead of resuming it with `run`.
+        self._parked_infra("running")
+        calls = len(self.fake.harness_argvs())
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        self.assertEqual(len(self.fake.harness_argvs()), calls)   # no reviewer, no engineer resume
+        self.assertNotEqual(self.board.show("OMI-2")["stage"], "done")
+
     def test_manual_gate_failure_on_todo_item_does_not_run_the_engineer(self):
         # Catches: a failed `gate` on a never-dispatched `todo` item resuming an engineer (or freeing
         # it back to ready) instead of printing FAIL and restoring the item, as before.

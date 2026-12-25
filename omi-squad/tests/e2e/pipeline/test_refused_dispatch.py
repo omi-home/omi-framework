@@ -77,13 +77,7 @@ class RefusedDispatch(PipelineBase):
         # Catches: the push failing after the engineer committed (its container work kept on the volume),
         # then the next run's prepare resetting the branch and dropping that commit (OMI-553).
         from helpers import git
-        first = self.fake.agent_writes({"a.go": "package a // first\n"})
-        seen = []
-
-        def agent(slot, argv, cwd):
-            seen.append(argv)
-            return first(slot, argv, cwd)
-        self.fake.agent = agent
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // first\n"})
         fake_exec = DockerContainers.exec_
 
         def exec_(_c, slot, argv, **kwargs):
