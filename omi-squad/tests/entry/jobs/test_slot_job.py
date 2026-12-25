@@ -220,6 +220,16 @@ class SlotJob(JobRepos):
         self.assertEqual((data["rescued"], data["created"]), (False, False))
         self.assertEqual(data["head_sha"], head)
 
+    def test_prepare_keep_work_on_a_detached_head_after_finish_and_branch_deleted(self):
+        # Catches: a finished slot whose local task branch was deleted while HEAD stays detached at the
+        # pushed commit, so rescue's `known..ref` compare has no ref and prepare fails (fix-2).
+        path, head = self._detached_after_finish()
+        git(path, "branch", "-D", "task/OMI-1")
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["rescued"], data["created"]), (False, False))
+        self.assertEqual(data["head_sha"], head)
+
     def test_rescue_of_a_detached_head_with_nothing_unpushed_pushes_nothing(self):
         # Catches: a clean detached HEAD known to the hub read as work to protect, erroring every later rescue.
         path, _ = self._detached_after_finish()

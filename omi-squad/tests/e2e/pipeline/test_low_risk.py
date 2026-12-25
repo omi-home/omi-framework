@@ -211,11 +211,52 @@ class LowRisk(PipelineBase):
 
     def test_gate_on_a_task_parked_infra_from_fixing_without_a_fix_file_goes_on(self):
         # Catches: a task parked from fixing (no fix message to resume with) stranded at `gate` printing
-        # ok, so `gate` never reviews or merges it.
+        # ok, so `gate` never reviews or merges it. Recovered first (its work pushed), then gated.
         self._parked_infra("fixing")
         code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
         self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+
+    def test_gate_rescues_a_fixing_infra_task_whose_last_push_failed(self):
+        # Catches: `gate` on a task parked from fixing by an infra stop at the push gating the branch
+        # the hub already has, so the finished fix (only in the slot) never merges (fix-2).
+        from omi_squad.shared.adapters.docker.containers import DockerContainers
+        agents = [self.fake.agent_writes({"a.go": "package a // half-done\n"}, status=None),
+                  self.fake.agent_writes({"a.go": "package a // finished\n"})]
+        seen = []
+
+        def agent(slot, argv, cwd):
+            seen.append(argv)
+            return (agents.pop(0) if len(agents) > 1 else agents[0])(slot, argv, cwd)
+        self.fake.agent = agent
+        fake_exec = DockerContainers.exec_
+
+        def exec_(_c, slot, argv, **kwargs):
+            if len(seen) >= 2 and any(a.endswith("slot_job.py") for a in argv) and "finish" in argv:
+                raise InfraError("docker push failed")
+            return fake_exec(_c, slot, argv, **kwargs)
+        with mock.patch.object(DockerContainers, "exec_", exec_):
+            stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "infra")], stops)
+        self.assertTrue(stops[0].detail.endswith("resume with `omi_squad.py gate OMI-2`"), stops[0].detail)
+        state = RunState(self.sq).load("OMI-2")
+        self.assertEqual((state["last_stop"], state["stage_before_wait"]), ("infra", "fixing"))
+        self.assertEqual(git(self.fake.hub(), "show", "task/OMI-2:a.go"), "package a // half-done")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // finished")
+        self.assertEqual(self.board.show("OMI-2")["stage"], "done")
+
+    def test_gate_on_a_blocked_task_parked_infra_from_fixing_does_not_go_on(self):
+        # Catches: `gate` recovering/merging a blocked item parked for infra from fixing, overriding
+        # main's open question (a blocked item never goes on by itself).
+        self._parked_infra("fixing")
+        self.board.move_status("OMI-2", "blocked")
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual((code, out.strip()), (0, "OMI-2 gate ok"), err)
+        self.assertNotIn("finished", git(self.fake.hub(), "log", "--oneline", "develop"))
+        self.assertEqual((self.board.show("OMI-2")["stage"], self.board.show("OMI-2")["status"]),
+                         ("waiting", "blocked"))
 
     def test_gate_on_a_task_parked_infra_from_running_does_not_go_to_review(self):
         # Catches: `infra` added wholesale to the gate's go-on stops, sending half-done running work to

@@ -89,6 +89,9 @@ def _refused(key):
 def _cmd_gate(args, root):
     """Recovery: an item a killed command left at `running` or `fixing` is rescued and goes on like `run`.
     Else gate the branch; when it passes and the item was stuck at the gate or review, or parked at needs_decision/blocked/scope, go on like `run`.
+    Parked for `infra` (not `blocked`): from `fixing` it is recovered first (the slot's unpushed work pushed,
+    before any gate), from `merging` a passing gate goes on to the review, from `running` the gate only
+    reports (half-done work is resumed with `run`, never sent to review); a `blocked` item never goes on.
     Refused, changing nothing, while another command holds the item's live lock."""
     sq, board = settings_file.load(root), BoardClient(root)
     if any(r["key"] == args.key for r in board.queue("list")):
@@ -125,6 +128,11 @@ def _gate_locked(p, sq, board, key):
     state = RunState(sq).load(key)
     stage = stage_before_wait(item, state)
     last_stop = state.get("last_stop")
+    if item["stage"] == "waiting" and stage == "fixing" and last_stop == "infra" \
+            and item["status"] != "blocked":
+        # Parked for infra from fixing: its slot may hold work the hub never got (the push that failed);
+        # recover pushes it first, before any gate would read/reset the hub branch.
+        return {"start": "recover"}, None
     stuck = item["status"] != "blocked" and (
         stage == "gate" or (stage == "review" and not (item["stage"] == "waiting" and last_stop == "findings")))
     docker_images.ensure_image(sq)
@@ -143,7 +151,7 @@ def _gate_locked(p, sq, board, key):
     ok, _text, outside, gate_stop = result
     if ok and item["status"] in ("blocked", "in_progress", "in_review") and \
             (stuck or last_stop in ("needs_decision", "blocked", "scope") or
-             (last_stop == "infra" and stage != "running" and item["status"] != "blocked")):
+             (last_stop == "infra" and stage == "merging" and item["status"] != "blocked")):
         board.move_status(key, "in_progress")
         return {"start": "review"}, None
     if not ok and item["status"] in ("in_progress", "in_review") and not outside \
