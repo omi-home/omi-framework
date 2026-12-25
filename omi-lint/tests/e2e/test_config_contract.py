@@ -1,13 +1,13 @@
 """The two config readers (omi_skills, omi_lint) accept and refuse the same settings."""
 import json
+import sys
 import tempfile
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 
 from helpers import SCRIPTS, make_project
 
-import sys
-sys.path.insert(0, str(SCRIPTS.parent / "scripts" if False else SCRIPTS))
 # omi_lint is already on sys.path via helpers (omi-lint/scripts); omi_skills lives beside it.
 _SKILLS_SCRIPTS = SCRIPTS.parent.parent / "omi-skills" / "scripts"
 if str(_SKILLS_SCRIPTS) not in sys.path:
@@ -24,17 +24,25 @@ STACK_DIRS = {
 }
 
 
-def apps_of(cfg):
+def full_of(cfg):
+    """Every parsed field but the root path, so a reader dropping layers/verify cannot hide."""
     if cfg is None:
         return None
-    return [(a.path, a.stack, a.database, a.migrations) for a in cfg.apps]
+    return {
+        "apps": [asdict(a) for a in cfg.apps],
+        "verify": list(cfg.verify),
+        "ignore": list(cfg.ignore),
+        "mode": cfg.mode,
+        "architecture": cfg.architecture,
+        "source": cfg.source,
+    }
 
 
-def read_with(fn, root):
+def read_with(loader, error_type, root):
     try:
-        return ("ok", apps_of(fn(root)))
-    except Exception as e:  # ConfigError from either reader
-        return ("err", type(e).__name__, str(e))
+        return ("ok", full_of(loader(root)))
+    except error_type as e:
+        return ("err", str(e))
 
 
 class ConfigContract(unittest.TestCase):
@@ -47,27 +55,32 @@ class ConfigContract(unittest.TestCase):
 
     def both(self, root):
         from omi_lint.shared.adapters.settings_file import load_config as load_lint
+        from omi_lint.shared.domain.config import ConfigError as LintError
         from omi_skills.shared.adapters.settings_file import load_config as load_skills
-        a = read_with(load_skills, root)
-        b = read_with(load_lint, root)
+        from omi_skills.shared.domain.config import ConfigError as SkillsError
+        a = read_with(load_skills, SkillsError, root)
+        b = read_with(load_lint, LintError, root)
         return a, b
 
     def assert_same(self, root, label):
         a, b = self.both(root)
         with self.subTest(sample=label):
             if a[0] == "ok":
-                self.assertEqual(b[0], "ok", f"lint refused what skills accepted: {b}")
-                self.assertEqual(a[1], b[1])
+                self.assertEqual(b[0], "ok",
+                                 f"skills accepted but lint refused ({label}):\n skills={a}\n lint={b}")
+                self.assertEqual(a[1], b[1],
+                                 f"parsed settings differ ({label}):\n skills={a[1]}\n lint={b[1]}")
             else:
-                self.assertEqual(b[0], "err", f"lint accepted what skills refused: {b}")
-                self.assertEqual(a[1:], b[1:], f"error text differs: {a} vs {b}")
+                self.assertEqual(b[0], "err",
+                                 f"skills refused but lint accepted ({label}):\n skills={a}\n lint={b}")
+                self.assertEqual(a[1], b[1],
+                                 f"error text differs ({label}):\n skills={a[1]}\n lint={b[1]}")
 
     def test_every_stack(self):
         # Catches: one reader knowing a stack the other does not, or defaulting its migrations differently.
         apps, files = [], {}
         for i, stack in enumerate(STACK_DIRS):
             path = f"app{i}"
-            extra = {"apps": []}
             rel, text = STACK_DIRS[stack]
             files[f"{path}/{rel}"] = text
             app = {"path": path, "stack": stack}
@@ -78,6 +91,20 @@ class ConfigContract(unittest.TestCase):
             apps.append(app)
         root = make_project(self.tmp, {"apps": apps}, files)
         self.assert_same(root, "every stack")
+
+    def test_layers_pure_layers_and_both_verify_forms(self):
+        # Catches: one reader dropping or parsing `layers`, `pure_layers` or a verify entry
+        # (plain string or {"run", "paths"}) differently from the other.
+        cfg = {
+            "apps": [{"path": "api", "stack": "go", "database": "postgres",
+                      "layers": {"internal/domain": [], "internal/app": ["internal/domain"],
+                                 "internal/store": ["internal/app", "internal/domain"]},
+                      "pure_layers": ["internal/domain"],
+                      "verify": ["go test ./...", {"run": "go test ./legacy/...", "paths": ["legacy"]}]}],
+            "verify": ["make lint", {"run": "make slow", "paths": ["slow"]}],
+        }
+        root = make_project(self.tmp, cfg, {"api/go.mod": "module example.com/x\n"})
+        self.assert_same(root, "layers, pure_layers, both verify forms")
 
     def test_empty_apps(self):
         # Catches: an empty `apps` list loading in one reader and refusing in the other.
@@ -92,7 +119,6 @@ class ConfigContract(unittest.TestCase):
 
     def test_invalid_values(self):
         # Catches: an invalid value passing in one reader, or the two errors naming different things.
-        (d1, f1) = STACK_DIRS["go"]
         samples = {
             "apps not a list": ({"apps": "api"}, {"api/go.mod": "module x\n"}),
             "unknown stack": ({"apps": [{"path": "api", "stack": "rust"}]}, {"api/x": ""}),
@@ -107,6 +133,14 @@ class ConfigContract(unittest.TestCase):
                                    {"api/go.mod": "module x\n"}),
             "verify not list": ({"apps": [{"path": "api", "stack": "go", "verify": "go test ./..."}]},
                                      {"api/go.mod": "module x\n"}),
+            "ignore not list": ({"apps": [{"path": "api", "stack": "go"}], "ignore": "api/**"},
+                                     {"api/go.mod": "module x\n"}),
+            "verify object without run": ({"apps": [{"path": "api", "stack": "go"}],
+                                            "verify": [{"paths": ["api"]}]},
+                                           {"api/go.mod": "module x\n"}),
+            "verify object with dotdot path": ({"apps": [{"path": "api", "stack": "go"}],
+                                                 "verify": [{"run": "make x", "paths": ["../evil"]}]},
+                                                {"api/go.mod": "module x\n"}),
             "broken layers": ({"apps": [{"path": "api", "stack": "go",
                                           "layers": {"internal/domain": ["internal/store"]}}]},
                                {"api/go.mod": "module x\n"}),
@@ -118,7 +152,6 @@ class ConfigContract(unittest.TestCase):
                                             {"api/go.mod": "module x\n"}),
             "skills not object": ({"apps": []}, {"api/x": ""}),
         }
-        # skills-not-object needs the whole file as the skills section being a list.
         for label, (cfg, files) in samples.items():
             with self.subTest(sample=label):
                 sub = Path(self.tmp) / label.replace(" ", "_").replace("/", "_")
@@ -127,6 +160,20 @@ class ConfigContract(unittest.TestCase):
                     (root / ".omi/omi-setting.json").write_text(
                         json.dumps({"version": 1, "skills": [1]}), encoding="utf-8")
                 self.assert_same(root, label)
+
+    def test_invalid_json_and_unsupported_version(self):
+        # Catches: broken JSON or a future version loading (or erroring differently) in one reader.
+        broken = Path(self.tmp) / "broken"
+        broken.mkdir(parents=True)
+        root = make_project(str(broken), {"apps": []}, {})
+        (root / ".omi/omi-setting.json").write_text("{not json", encoding="utf-8")
+        self.assert_same(root, "invalid json")
+        future = Path(self.tmp) / "future"
+        future.mkdir(parents=True)
+        root = make_project(str(future), {"apps": []}, {})
+        (root / ".omi/omi-setting.json").write_text(
+            json.dumps({"version": 99, "skills": {"apps": []}}), encoding="utf-8")
+        self.assert_same(root, "unsupported version")
 
     def test_no_config_is_none_in_both(self):
         # Catches: no config being an error in one reader and silence in the other.

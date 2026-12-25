@@ -158,10 +158,33 @@ class Main(unittest.TestCase):
                                                    "--repo", "app", "--tasks", "2"])
         self.assertEqual((code2, out2), (old_code2, old_out2))
 
-    def test_never_prints_help_and_exits_2(self):
-        # Catches: a bare command printing the help and exiting 2 instead of doing its job.
-        # (Exit 2 here means a usage error, never the help text; a rule verdict of 2 from a
-        # subcommand keeps its own one-line message, as the old script's does.)
+    def test_bare_command_prints_help_and_returns_2(self):
+        # Catches: a bare `omi-lint.py` (or a lost subcommand) reading as a clean check.
+        code, out = call(lint_main.main, [])
+        self.assertEqual(code, 2)
+        self.assertIn("usage:", out)
+        code, out = call(lint_main.main, ["db"])
+        self.assertEqual(code, 2)
+        self.assertIn("usage:", out)
+
+    def test_unknown_command_returns_2(self):
+        # Catches: an unknown command being ignored or treated as a clean result.
+        code, out = call(lint_main.main, ["nonsense"])
+        self.assertEqual(code, 2)
+        self.assertIn("usage:", out)
+
+    def test_bad_arguments_return_2(self):
+        # Catches: bad arguments being ignored, or a rule verdict replacing the usage error.
+        root = make_project(self.tmp, CFG, {"api/a.go": ""})
+        code, out = call(lint_main.main, ["check", "--root", str(root), "--bogus"])
+        self.assertEqual(code, 2)
+        self.assertIn("usage:", out)
+        code, out = call(lint_main.main, ["baseline", "--root", str(root), "--bogus"])
+        self.assertEqual(code, 2)
+        self.assertIn("usage:", out)
+
+    def test_valid_commands_do_their_job(self):
+        # Catches: a valid command printing the help instead of doing its job.
         root = make_project(self.tmp, CFG, {"api/a.go": ""})
         pg_root = make_project(Path(self.tmp) / "pg", PG_CFG, {
             "database/shop_db/public/tables/customers.sql": PG_CUSTOMERS,
@@ -175,9 +198,8 @@ class Main(unittest.TestCase):
         for argv in cases:
             with self.subTest(argv=argv[0]):
                 code, out = call(lint_main.main, argv)
+                self.assertNotEqual(code, 2, out)
                 self.assertNotIn("usage:", out)
-                if code == 2:
-                    self.fail(f"help-and-exit-2 on {argv}: {out}")
 
     def test_db_docs_matches_old(self):
         # Catches: `db docs` drifting from omi_db_docs.py's diagram or exit code.
@@ -227,13 +249,14 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_help_is_not_a_failure(self):
-        # Catches: `--help` being needed to do work, or a bare command being treated as usage error 2.
+        # Catches: `--help` being treated as a failure, or `check --help` losing its options
+        # (the forwarded argv must reach the old script's own parser).
         code, out = call(lint_main.main, ["--help"])
         self.assertEqual(code, 0)
         self.assertIn("usage:", out)
-        code, out = call(lint_main.main, [])
+        code, out = call(lint_main.main, ["check", "--help"])
         self.assertEqual(code, 0)
-        self.assertIn("usage:", out)
+        self.assertIn("--summary", out)
 
 
 if __name__ == "__main__":

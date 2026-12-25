@@ -34,6 +34,7 @@ From the workspace root (the folder that contains `omi-framework/`):
 ```bash
 claude plugin marketplace add ./omi-framework
 claude plugin install omi-skills@omi-framework --scope project
+claude plugin install omi-lint@omi-framework --scope project
 ```
 
 This writes `enabledPlugins["omi-skills@omi-framework"] = true` into the project's `.claude/settings.json`. Start a new session to load the skills.

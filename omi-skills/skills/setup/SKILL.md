@@ -2,7 +2,7 @@
 name: setup
 description: >
   Use to opt a project into omi-skills or change how it is set up: detect its apps and
-  stacks,   write `.omi/omi-setting.json`, create the folder skeleton (including a database
+  stacks, write `.omi/omi-setting.json`, create the folder skeleton (including a database
   project), accept existing violations as the omi-lint baseline, and check which skills from other sources are still visible (`isolation`). Also when
   the user asks why omi-lint or the always-on conventions are not running.
   Not for: writing feature code (use `lean` or `execute`), reviewing a change (`review`),
@@ -18,10 +18,10 @@ Opt this project into omi-skills, or adjust it. With the argument `isolation`, r
 only the isolation check (step 6).
 
 `<omi-lint>` below means `python "<omi-lint-dir>/scripts/omi-lint.py" check --root "<project-root>"`,
-where `<omi-lint-dir>` is the located omi-lint plugin: the path session start prints, else the
-`installPath` of `omi-lint@omi-framework` in `~/.claude/plugins/installed_plugins.json` whose
-`projectPath` is `<project-root>`, else `OMI_LINT_DIR` or the `omi-lint` folder beside this
-omi-skills checkout. Without omi-lint nothing checks the conventions; install it with
+where `<omi-lint-dir>` is the located omi-lint plugin (the path session start prints): `OMI_LINT_DIR`
+when set, else the `omi-lint` folder beside this omi-skills checkout, else the `installPath` of
+`omi-lint@omi-framework` in `~/.claude/plugins/installed_plugins.json` whose `projectPath` is
+`<project-root>`. Without omi-lint nothing checks the conventions; install it with
 `claude plugin install omi-lint@omi-framework --scope project`.
 `<omi-setup>` means `python "<skill-dir>/../../scripts/omi_setup.py"` with `--root "<project-root>"`
 after its command. The project root is the folder Claude Code was opened in.

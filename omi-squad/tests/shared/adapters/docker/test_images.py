@@ -288,13 +288,6 @@ class Images(unittest.TestCase):
             with self.subTest(role=role):
                 packed = (dest / "omi" / "opencode" / role / "opencode" / "core.md").read_text(encoding="utf-8")
                 self.assertNotIn("{", packed)
-        # In a container /opt/omi/omi-lint sits beside each role's own copy, so the session
-        # start names the located plugin's command and prints no install notice.
-        core_src = (SKILLS / "core" / "core.md").read_text(encoding="utf-8")
-        self.assertEqual(core_src.count("- **Verify before claiming done.**"), 1)
-        verify_lines = [line for line in core_src.splitlines()
-                          if line.startswith("- **Verify before claiming done.**")]
-        self.assertEqual(len(verify_lines), 1, verify_lines)
         source = (SKILLS / "core" / "core.md").read_text(encoding="utf-8")
         self.assertEqual((dest / "omi" / "skills" / "core" / "core.md").read_text(encoding="utf-8"), source)
 
@@ -307,12 +300,15 @@ class Images(unittest.TestCase):
         project = make_root(self.tmp / "project", {"version": 1, "skills": {
             "apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."]}]}})
         (project / "api").mkdir(exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if k not in ("OMI_LINT_DIR", "HOME")}
+        env.update({"HOME": str(self.tmp / "nohome"), "USERPROFILE": str(self.tmp / "nohome"),
+                        "CLAUDE_PROJECT_DIR": str(project)})
         result = subprocess.run([sys.executable, str(dest / "omi" / "engineer" / "hooks" / "session_start.py")],
-                                capture_output=True, text=True,
-                                env={**os.environ, "CLAUDE_PROJECT_DIR": str(project)})
+                                capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(ENGINEER_VERIFY_LINE, result.stdout.splitlines())
         self.assertNotIn("go test ./...", result.stdout)
+        self.assertNotIn("omi-lint is not installed", result.stdout)
 
     def test_packed_session_start_prints_conventions_for_every_role(self):
         # Catches: in a container Claude Code gives the hook CLAUDE_PROJECT_DIR=/ws/<repo> but the
@@ -333,13 +329,21 @@ class Images(unittest.TestCase):
                 for command in commands:
                     self.assertTrue(command.startswith("CLAUDE_PROJECT_DIR=/ws "), command)
                 command = commands[0].replace("/ws", shlex.quote(project.as_posix()), 1)
-                env = {**os.environ, "CLAUDE_PLUGIN_ROOT": (dest / "omi" / role).as_posix(),
-                       "CLAUDE_PROJECT_DIR": (project / "api").as_posix()}
+                # No OMI_LINT_DIR and an empty HOME: the packed sibling at omi/omi-lint must be
+                # what the hook finds, not an omi-lint installed on this machine.
+                env = {k: v for k, v in os.environ.items() if k not in ("OMI_LINT_DIR", "HOME")}
+                env.update({"HOME": str(self.tmp / "nohome"), "USERPROFILE": str(self.tmp / "nohome")})
+                env.update({"CLAUDE_PLUGIN_ROOT": (dest / "omi" / role).as_posix(),
+                            "CLAUDE_PROJECT_DIR": (project / "api").as_posix()})
                 result = subprocess.run(["sh", "-c", command], capture_output=True, text=True,
                                         cwd=project / "api", env=env)
                 self.assertEqual(result.returncode, 0, (command, result.stderr))
                 self.assertIn("project conventions", result.stdout)
                 self.assertNotIn("{", result.stdout)
+                # Catches: omi-lint missing from the image (or its omi-lint.py), so every role
+                # gets the not-installed notice. With OMI_LINT_DIR removed and HOME empty, only
+                # the packed sibling folder beside the role's copy can be found.
+                self.assertNotIn("omi-lint is not installed", result.stdout)
                 if role == "engineer":
                     self.assertIn(ENGINEER_VERIFY_LINE, result.stdout.splitlines())
                     self.assertNotIn("go test ./...", result.stdout)

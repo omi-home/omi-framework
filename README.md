@@ -1,6 +1,6 @@
 # omi-framework
 
-A Claude Code plugin marketplace with three plugins: [`omi-skills`](omi-skills/README.md), [`omi-lint`](omi-lint/README.md) and [`omi-board`](omi-board/README.md).
+A Claude Code plugin marketplace with four plugins: [`omi-skills`](omi-skills/README.md), [`omi-lint`](omi-lint/README.md), [`omi-board`](omi-board/README.md) and [`omi-squad`](omi-squad/README.md).
 
 ## omi-skills
 

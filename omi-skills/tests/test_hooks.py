@@ -86,6 +86,19 @@ class Hooks(unittest.TestCase):
         self.assertLess(p.stdout.index(notice), p.stdout.index("# omi-skills: project conventions"))
         self.assertIn("api/ (go, postgres), web/ (nextjs)", p.stdout)
 
+    def test_session_start_with_empty_omi_lint_dir_shows_notice(self):
+        # Catches: a located folder without scripts/omi-lint.py being named as the check
+        # command (a command that does not exist), instead of the not-installed notice.
+        root = make_project(self.tmp, CFG, FILES)
+        empty_lint = Path(self.tmp) / "empty-lint"
+        empty_lint.mkdir()
+        code, out = run_hook("session_start.py", root, "SessionStart",
+                             env_extra={"OMI_LINT_DIR": str(empty_lint)})
+        self.assertEqual(code, 0)
+        notice = f"omi-skills: omi-lint is not installed, nothing checks the conventions: {INSTALL}"
+        self.assertIn(notice, out)
+        self.assertNotIn("empty-lint", out)
+
     def test_hooks_on_a_project_without_an_app(self):
         # Catches: conventions not loaded before the first app.
         root = make_project(self.tmp, {"apps": [], "architecture": True}, {})
