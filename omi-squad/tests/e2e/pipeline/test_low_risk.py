@@ -1,6 +1,7 @@
 """A low-risk task through the whole pipeline on the fake Docker: merge, gate fails, scope, manual gate, fix."""
 import dataclasses
 import json
+import re
 import sys
 from pathlib import Path
 from unittest import mock
@@ -313,11 +314,10 @@ class LowRisk(PipelineBase):
         self.assertIn("gate-fail-1.md", stops[0].detail, stops[0].detail)
         self.assertEqual(RunState(self.sq).load("OMI-2")["round_file"], "gate-fail-1.md")
         # Running the command the stop names sends the engineer the gate failure.
-        import re
         path = re.search(r"`([^`]+)`", stops[0].detail).group(1).split()[-1]
         self.assertTrue(path.endswith("gate-fail-1.md"), path)
         self.fake.agent = self.fake.agent_writes({"a.go": "package a // fixed\n"})
-        code, out, err = run_cli(self.sq.root, "fix", "OMI-2", str(self.fake.runs("OMI-2") / "gate-fail-1.md"))
+        code, out, err = run_cli(self.sq.root, "fix", "OMI-2", str(self.fake.runs("OMI-2") / Path(path).name))
         self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
         self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // fixed")
         self.assertIn("gate-fail-1.md", " ".join(self.fake.harness_argvs()[-1]))

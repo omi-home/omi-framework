@@ -82,6 +82,7 @@ class FixRoundInfra(PipelineBase):
         fix_round(dataclasses.replace(self.ports(), agents=agents), self.sq, "OMI-2", "/runs/OMI-2/gate-fail-1.md")
         self.assertEqual(seen, [("gate-fail-1.md", True)])
         self.assertEqual(RunState(self.sq).load("OMI-2")["round_file"], "gate-fail-1.md")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["round_counted"], True)
 
     def test_round_file_named_in_state_when_the_resume_raises_infra(self):
         # Catches: the round's file saved only after a successful resume, so an InfraError at the resume
@@ -91,113 +92,7 @@ class FixRoundInfra(PipelineBase):
         with self.assertRaises(InfraError):
             fix_round(p, self.sq, "OMI-2", "/runs/OMI-2/gate-fail-1.md")
         self.assertEqual(RunState(self.sq).load("OMI-2")["round_file"], "gate-fail-1.md")
-
-    def _infra_rerun(self, counted, attempts, message, outcome):
-        """A waiting item parked at infra by the round saved in state, rerun with its named fix command."""
-        from omi_squad.pipeline.use_cases import run_task as run_task_use
-        from omi_squad.pipeline.domain.stops import Stop
-        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
-        (self.fake.runs("OMI-2") / "fix-1.md").write_text(message, encoding="utf-8")
-        state = RunState(self.sq).load("OMI-2")
-        state.update(attempts=attempts, last_stop="infra",
-                     round_file="fix-1.md", round_counted=counted)
-        RunState(self.sq).save("OMI-2", state)
-        self.board.move_stage("OMI-2", "waiting")
-        seen = []
-
-        def resume(key, message_file, profile=None):
-            seen.append(message_file)
-            return outcome
-
-        agents = FakeAgents(outcome=outcome)
-        agents.resume = resume
-        ports = dataclasses.replace(self.ports(), agents=agents)
-
-        def gate(p, sq, key):
-            return False, "", [], Stop(key, "uncollected", "gate reached")
-
-        with unittest.mock.patch.object(run_task_use, "gate", gate):
-            stop = run_task_use.run_task(ports, self.sq, "OMI-2", start="fix",
-                                         message_file="/runs/OMI-2/fix-1.md")
-        return stop, seen
-
-    def test_free_answer_rerun_after_infra_costs_no_attempt(self):
-        # Catches (fix-1 1a): an answer to needs_decision parked at infra, rerun with its named fix command
-        # at the attempt limit, spending an attempt or hitting max_attempts so the engineer never runs.
-        stop, seen = self._infra_rerun(False, self.sq.max_attempts, "use orders\n",
-                                       Outcome("infra", "docker down"))
-        self.assertEqual(seen, ["/runs/OMI-2/fix-1.md"])
-        self.assertEqual((stop.kind, RunState(self.sq).load("OMI-2")["attempts"]),
-                         ("infra", self.sq.max_attempts))
-
-    def test_counted_rerun_after_killed_round_costs_no_second_attempt(self):
-        # Catches (fix-1 1b): a counted round already charged and refunded by its infra stop, rerun with
-        # fix hitting infra again, spending a second attempt net so the counter reaches the limit.
-        stop, seen = self._infra_rerun(True, self.sq.max_attempts - 1, "try again\n",
-                                       Outcome("infra", "docker down"))
-        self.assertEqual(seen, ["/runs/OMI-2/fix-1.md"])
-        self.assertEqual((stop.kind, RunState(self.sq).load("OMI-2")["attempts"]),
-                         ("infra", self.sq.max_attempts - 1))
-
-    def test_saved_count_is_used_only_for_an_infra_stop(self):
-        # Catches (fix-1 proof): a rerun whose last stop is not infra taking the parked round's saved
-        # count, so a free answer rerun after findings spends no attempt.
-        from omi_squad.pipeline.use_cases import run_task as run_task_use
-        from omi_squad.pipeline.domain.stops import Stop
-        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
-        (self.fake.runs("OMI-2") / "fix-1.md").write_text("use orders\n", encoding="utf-8")
-        state = RunState(self.sq).load("OMI-2")
-        state.update(attempts=self.sq.max_attempts - 1, last_stop="findings",
-                     round_file="fix-1.md", round_counted=False)
-        RunState(self.sq).save("OMI-2", state)
-        self.board.move_stage("OMI-2", "waiting")
-        seen = []
-        agents = FakeAgents(outcome=Outcome("ok", ""))
-        agents.resume = lambda key, message_file, profile=None: seen.append(message_file) or Outcome("ok", "")
-        ports = dataclasses.replace(self.ports(), agents=agents)
-
-        def gate(p, sq, key):
-            return False, "", [], Stop(key, "uncollected", "gate reached")
-
-        with unittest.mock.patch.object(run_task_use, "gate", gate):
-            run_task_use.run_task(ports, self.sq, "OMI-2", start="fix",
-                                  message_file="/runs/OMI-2/fix-1.md")
-        self.assertEqual(seen, ["/runs/OMI-2/fix-1.md"])
-        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
-
-    def test_saved_count_is_used_only_for_the_parked_file(self):
-        # Catches (fix-1 proof): a rerun with a different message than the parked round taking the saved
-        # count, so its own round is free.
-        from omi_squad.pipeline.use_cases import run_task as run_task_use
-        from omi_squad.pipeline.domain.stops import Stop
-        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
-        (self.fake.runs("OMI-2") / "fix-2.md").write_text("again\n", encoding="utf-8")
-        state = RunState(self.sq).load("OMI-2")
-        state.update(attempts=self.sq.max_attempts - 1, last_stop="infra",
-                     round_file="fix-1.md", round_counted=False)
-        RunState(self.sq).save("OMI-2", state)
-        self.board.move_stage("OMI-2", "waiting")
-        seen = []
-        agents = FakeAgents(outcome=Outcome("ok", ""))
-        agents.resume = lambda key, message_file, profile=None: seen.append(message_file) or Outcome("ok", "")
-        ports = dataclasses.replace(self.ports(), agents=agents)
-
-        def gate(p, sq, key):
-            return False, "", [], Stop(key, "uncollected", "gate reached")
-
-        with unittest.mock.patch.object(run_task_use, "gate", gate):
-            run_task_use.run_task(ports, self.sq, "OMI-2", start="fix",
-                                  message_file="/runs/OMI-2/fix-2.md")
-        self.assertEqual(seen, ["/runs/OMI-2/fix-2.md"])
-        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
-
-    def test_counted_round_refunded_by_infra_is_counted_once_when_it_succeeds(self):
-        # Catches (fix-1 1c): a counted round that hit infra and was refunded, whose named fix command
-        # succeeds without counting it, so the round the engineer did run costs nothing.
-        stop, seen = self._infra_rerun(True, self.sq.max_attempts - 1, "try again\n",
-                                       Outcome("ok", ""))
-        self.assertEqual(seen, ["/runs/OMI-2/fix-1.md"])
-        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["round_counted"], True)
 
     CUT_OFF = "output limit: 32000 reasoning + 2 output tokens in one step"
 

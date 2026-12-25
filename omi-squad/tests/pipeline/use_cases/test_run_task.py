@@ -509,6 +509,106 @@ class RescueFirst(PipelineBase):
         self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
         self.assertEqual(self.seen, ["/runs/OMI-2/fix-1.md"])
 
+    def _parked_infra_round(self, counted, attempts, file="fix-1.md", text="try again\n"):
+        """OMI-2 waiting, parked at infra by the round saved in state (round_file/round_counted)."""
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / file).write_text(text, encoding="utf-8")
+        state = RunState(self.sq).load("OMI-2")
+        state.update(attempts=attempts, last_stop="infra",
+                     round_file=file, round_counted=counted)
+        RunState(self.sq).save("OMI-2", state)
+        self.board.move_stage("OMI-2", "waiting")
+
+    def test_free_answer_rerun_after_infra_costs_no_attempt(self):
+        # Catches (fix-1 1a): an answer to needs_decision parked at infra, rerun with its named fix command
+        # at the attempt limit, spending an attempt or hitting max_attempts so the engineer never runs.
+        self._parked_infra_round(False, self.sq.max_attempts, text="use orders\n")
+        stop = self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual((stop.kind, self.seen), ("infra", ["/runs/OMI-2/fix-1.md"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+
+    def test_counted_rerun_after_killed_round_costs_no_second_attempt(self):
+        # Catches (fix-2 2): a counted round at fixing with attempts at the limit; its fix hits infra
+        # (charged, then refunded), and the next fix from that state runs the engineer costing nothing more.
+        state = RunState(self.sq).load("OMI-2")
+        state.update(attempts=self.sq.max_attempts, round_file="fix-1.md", round_counted=True)
+        RunState(self.sq).save("OMI-2", state)
+        self.board.move_stage("OMI-2", "fixing")
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
+        stop = self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual((stop.kind, self.seen), ("infra", ["rescue", "/runs/OMI-2/fix-1.md"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+        # The infra stop parked it at waiting; fix again from that state: the engineer runs (saved
+        # count of the rescued round is free) and attempts stay at the limit.
+        self.seen = []
+        stop = self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual((stop.kind, self.seen), ("infra", ["/runs/OMI-2/fix-1.md"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+
+    def test_rescued_round_is_never_counted_even_when_the_parked_round_was(self):
+        # Catches (fix-2 1): a counted fix-1.md round parked at infra, then the item left at fixing by a
+        # killed command; its fix rescues first and must not spend the parked round's count again.
+        self._parked_infra_round(True, self.sq.max_attempts - 1)
+        self.board.move_stage("OMI-2", "fixing")
+        stop = self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual((stop.kind, self.seen), ("infra", ["rescue", "/runs/OMI-2/fix-1.md"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts - 1)
+
+    def test_saved_count_is_used_only_for_an_infra_stop(self):
+        # Catches (fix-1 proof): a rerun whose last stop is not infra taking the parked round's saved
+        # count, so a free answer rerun after findings spends no attempt.
+        self._parked_infra_round(False, self.sq.max_attempts - 1, text="use orders\n")
+        state = RunState(self.sq).load("OMI-2")
+        state["last_stop"] = "findings"
+        RunState(self.sq).save("OMI-2", state)
+        stop = self._run(self._ports(resumed=Outcome("ok", "")), start="fix",
+                         message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual((stop.kind, self.seen), ("uncollected", ["/runs/OMI-2/fix-1.md", "gate"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+
+    def test_saved_count_is_used_only_for_the_parked_file(self):
+        # Catches (fix-1 proof): a rerun with a different message than the parked round taking the saved
+        # count, so its own round is free.
+        self._parked_infra_round(False, self.sq.max_attempts - 1)
+        (self.fake.runs("OMI-2") / "fix-2.md").write_text("again\n", encoding="utf-8")
+        stop = self._run(self._ports(resumed=Outcome("ok", "")), start="fix",
+                         message_file="/runs/OMI-2/fix-2.md")
+        self.assertEqual((stop.kind, self.seen), ("uncollected", ["/runs/OMI-2/fix-2.md", "gate"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+
+    def test_counted_round_refunded_by_infra_is_counted_once_when_it_succeeds(self):
+        # Catches (fix-1 1c): a counted round that hit infra and was refunded, whose named fix command
+        # succeeds without counting it, so the round the engineer did run costs nothing.
+        self._parked_infra_round(True, self.sq.max_attempts - 1)
+        stop = self._run(self._ports(resumed=Outcome("ok", "")), start="fix",
+                         message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual((stop.kind, self.seen), ("uncollected", ["/runs/OMI-2/fix-1.md", "gate"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+
+    def test_counted_infra_round_charged_once_then_killed_then_rerun_free(self):
+        # Catches (fix-2 1): counted fix-1.md hits infra and is refunded; its named command charges the
+        # attempt and is killed at fixing; the next fix runs the engineer and costs nothing more.
+        state = RunState(self.sq).load("OMI-2")
+        state.update(attempts=self.sq.max_attempts - 1, last_stop="findings")
+        RunState(self.sq).save("OMI-2", state)
+        self.board.move_stage("OMI-2", "waiting")
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
+        # 1. counted fix-1.md hits infra: charged, then refunded (round_file/round_counted saved).
+        stop = self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual((stop.kind, self.seen), ("infra", ["/runs/OMI-2/fix-1.md"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts - 1)
+        # 2. its named command charges the attempt once, then the command is killed at fixing: the
+        #    charge stays (no outcome, no refund), stage fixing, last_stop still infra from step 1.
+        self._parked_infra_round(True, self.sq.max_attempts)
+        self.board.move_stage("OMI-2", "fixing")
+        # 3. the next fix rescues first, runs the engineer and costs nothing more, at the limit.
+        self.seen = []
+        stop = self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual((stop.kind, self.seen), ("infra", ["rescue", "/runs/OMI-2/fix-1.md"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
+
     def test_a_failed_rescue_leaves_the_item_where_the_next_command_rescues_it(self):
         # Catches: the item parked at `waiting` after a failed rescue, where `gate` and `fix` no longer rescue, so
         # the next one drops the commits.

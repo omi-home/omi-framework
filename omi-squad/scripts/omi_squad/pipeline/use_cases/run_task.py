@@ -112,9 +112,9 @@ def _nudge_proof(p: Ports, sq: Squad, key: str, profile: str | None = None) -> S
 
 
 def _collect_killed(p: Ports, key: str) -> Stop | None:
-    """The outcome of a rescued run. The run's own outcome is never read back as a stop: an `infra`
-    outcome means the killed run was cut short, whatever report survived it, so `no_report` and the
-    engineer resumes uncounted. A new infra failure of that resume stops as `infra` as usual."""
+    """The outcome of a rescued run. An `infra` outcome means the killed run was cut short, whatever
+    report survived it, so `no_report` and the engineer resumes uncounted. A new infra failure of that
+    resume stops as `infra` as usual."""
     outcome = p.agents.collect(key)
     if outcome.kind == "infra":
         outcome = Outcome("no_report", outcome.detail)
@@ -207,10 +207,11 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is. A killed counted round already paid.
         # An infra stop's named `fix` reruns the same round: use the count it was parked with, so an
-        # answered (free) round costs no attempt and a counted round is not charged twice.
+        # answered (free) round costs no attempt and a counted round is not charged twice. A rescued
+        # round is never counted, whatever the parked round was.
         state = p.state.load(key)
         counted = not rescuing and state.get("last_stop") not in ("needs_decision", "blocked", "locked")
-        if state.get("last_stop") == "infra" and message_file \
+        if not rescuing and state.get("last_stop") == "infra" and message_file \
                 and PurePath(message_file).name == state.get("round_file"):
             counted = state.get("round_counted", counted)
         stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted,
