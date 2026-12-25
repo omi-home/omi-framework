@@ -214,6 +214,8 @@ test("settings refresh keeps its nodes until the data changes, and a failed save
       await page.goto(server.url, { waitUntil: "load" });
       await page.waitForSelector(`[data-key="${task}"]`);
       await page.click('a[data-view="settings"]');
+      await page.waitForSelector(".set-wrap");
+      await page.click('[data-tab="squad"]');   // the slider's panel is hidden until its tab opens
       await page.waitForSelector('[data-range="quota_threshold"]');
       const slider = page.locator('[data-range="quota_threshold"]');
       const node = await slider.evaluateHandle((n) => n);
@@ -227,14 +229,14 @@ test("settings refresh keeps its nodes until the data changes, and a failed save
       assert.equal(await node.evaluate((n) => n.isConnected), false);
       // Failed save: the control goes back to the saved value.
       await page.route("**/api/settings/setting/quota_threshold", async (route) => {
-        if (route.request().method() === "PUT") await route.abort();
+        if (route.request().method() === "PUT") await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) });
         else await route.continue();
       });
       const slider2 = page.locator('[data-range="quota_threshold"]');
       await slider2.fill("55");
       await slider2.dispatchEvent("change");
       await page.waitForFunction(() => document.querySelector('[data-range="quota_threshold"]')?.value === "70");
-      assert.deepEqual(errors, []);
+      assert.deepEqual(errors.filter((e) => !e.includes("Failed to load resource")), []);   // the forced 500 logs one
     } finally {
       if (page) await page.close().catch(() => {});
       if (browser) await browser.close().catch(() => {});
