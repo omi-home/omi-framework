@@ -18,7 +18,7 @@ export function flow(item, nowMs) {
   steps.forEach((s, i) => {
     if (i) html += `<span class="link ${i <= cur ? (i === cur && !blocked && steps[cur].state !== "wait" && steps[cur].state !== "stopped" ? "now" : "done") : ""}"></span>`;
     const liveStep = s.state === "now" || s.state === "fail" || s.state === "wait" || s.state === "stopped";
-    const slotWait = s.state === "wait" && waitsForSlot(item, nowMs);
+    const slotWait = s.state === "wait" && !item.queued && waitsForSlot(item, nowMs);
     const sent = s.sentBack ? `<span class="rwn" title="sent back ${s.sentBack}×">↺${s.sentBack}</span>` : "";
     const icon = s.state === "skipped" ? "–" : s.state === "done" ? STEP_ICON.done : s.state === "fail" ? "!" : s.state === "stopped" ? "■" : s.state === "wait" ? "‖" : STEP_ICON[s.id];
     let extra = "";
