@@ -152,16 +152,19 @@ def drain_queue(p: Ports, sq: Squad, all_merged: bool = False) -> list[Stop]:
             # holding `owner-<key>.lock` at this point; after the write it may release the lock and start
             # its fix round before this drainer looks, which would park a key the owner is handling.
             parks = hand_queued
+            signs = hand_queued
             if not parks:
                 owner, taken = p.merge_lock.lock(f"owner-{key}")
                 if taken:
                     p.merge_lock.unlock(owner)
-                    parks = True
-            # A key no live run owns merges under its `live-<key>` lock, so its start signs it and its
-            # unlock (after the merge and its stop are handled, in the finally) clears it: its old sign
-            # never reads stopped while it merges. When the lock is taken the merge goes on as today.
-            # The owner probe above doubles as the sign lease: `parks` true always takes the live lock.
-            live = p.merge_lock.lock_live(f"live-{key}") if parks else None
+                    signs = True
+                    if key in requeued:
+                        parks = True
+            # A key no live run owns (`parks`, or a free owner lock) merges under its `live-<key>` lock,
+            # so its start signs it and its unlock (after the merge and its stop are handled, in the
+            # finally) clears it: its old sign never reads stopped while it merges. A live owner's key
+            # merges unsigned, as before: its owner signs it. When the lock is taken the merge goes on.
+            live = p.merge_lock.lock_live(f"live-{key}") if signs else None
             try:
                 try:
                     stop = merge_one(p, sq, key)
