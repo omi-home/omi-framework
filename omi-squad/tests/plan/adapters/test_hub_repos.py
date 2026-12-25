@@ -71,6 +71,79 @@ class HubReposAdapter(unittest.TestCase):
         self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
                          git(self.host, "rev-parse", "develop"))
 
+    def test_push_base_pushes_a_new_tag_without_a_new_commit(self):
+        # Catches: push_base pushing only the base branch, so a release tag made on the
+        # host after init never reaching the hub until the hub is recreated.
+        self._init()
+        host_sha = git(self.host, "rev-parse", "develop")
+        git(self.host, "tag", "v1")
+        HubRepos(self.sq).push_base("sandbox/api")
+        hub = hub_path(self.sq, "sandbox/api")
+        self.assertEqual(git(hub, "rev-parse", "v1"), git(self.host, "rev-parse", "v1"))
+        self.assertEqual(git(hub, "rev-parse", "develop"), host_sha)
+
+    def test_push_base_pushes_a_moved_tag(self):
+        # Catches: a tag moved on the host keeping its old sha in the hub (a non-forced
+        # tags push would be rejected instead of taking the host's version).
+        self._init()
+        (self.host / "a.go").write_text("package a // release v1\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: release change")
+        git(self.host, "tag", "v1")
+        HubRepos(self.sq).push_base("sandbox/api")
+        hub = hub_path(self.sq, "sandbox/api")
+        self.assertEqual(git(hub, "rev-parse", "v1"), git(self.host, "rev-parse", "v1"))
+        # Move the host's tag back and check the hub takes the host's sha.
+        git(self.host, "tag", "-f", "v1", "HEAD~1")
+        HubRepos(self.sq).push_base("sandbox/api")
+        self.assertEqual(git(hub, "rev-parse", "v1"), git(self.host, "rev-parse", "v1"))
+
+    def test_push_base_keeps_a_hub_only_tag(self):
+        # Catches: a tags push deleting hub-only tags; the plan's `+refs/tags/*` push has
+        # no --delete, so a tag that exists only in the hub must stay.
+        self._init()
+        hub = hub_path(self.sq, "sandbox/api")
+        git(hub, "tag", "hub-only")
+        git(self.host, "tag", "v2")
+        HubRepos(self.sq).push_base("sandbox/api")
+        self.assertEqual(git(hub, "tag", "-l", "hub-only"), "hub-only")
+        self.assertEqual(git(hub, "rev-parse", "v2"), git(self.host, "rev-parse", "v2"))
+
+    def test_push_base_without_tags(self):
+        # Catches: a host repo without any tag breaking on an empty tags push.
+        self._init()
+        HubRepos(self.sq).push_base("sandbox/api")
+        self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
+                         git(self.host, "rev-parse", "develop"))
+
+    def test_push_base_hub_ahead_still_raises_sync_advice(self):
+        # Catches: a hub ahead of the host misreported as a tag error, or raw git output,
+        # instead of the advice to run sync first.
+        self._init()
+        self.hub_commit({"x.go": "package a\n"})
+        git(self.host, "tag", "v3")
+        with self.assertRaises(SquadError) as ctx:
+            HubRepos(self.sq).push_base("sandbox/api")
+        self.assertIn("sandbox/api: hub develop is ahead of the host", str(ctx.exception))
+        self.assertIn("run 'omi_squad.py sync' first", str(ctx.exception))
+
+    def test_push_base_tags_error_names_the_tags(self):
+        # Catches: a failed tags push turned into the hub-ahead message, or hidden behind
+        # raw git output, when the plan says its error is its own SquadError.
+        self._init()
+        git(self.host, "tag", "rel")
+        from omi_squad.plan.adapters.hub_repos import Git as _Git
+        original = _Git.run
+
+        def patched(self, host, *args, **kwargs):
+            if any("refs/tags" in a for a in args):
+                raise SquadError("tag push boom")
+            return original(self, host, *args, **kwargs)
+        with mock.patch.object(_Git, "run", patched):
+            with self.assertRaises(SquadError) as ctx:
+                HubRepos(self.sq).push_base("sandbox/api")
+        msg = str(ctx.exception)
+        self.assertTrue(msg.startswith("sandbox/api: cannot push the tags to the hub: "), msg)
+
     def test_sync_fast_forward(self):
         self._init()
         sha = self.hub_commit({"x.go": "package a\n"})
