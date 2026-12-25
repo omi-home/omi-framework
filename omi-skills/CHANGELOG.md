@@ -1,3 +1,16 @@
+## 0.18.1 (2026-12-25)
+
+### Fixes
+
+- check a created path that contains a space
+- check a created path that contains a space
+- check a created path that contains a space
+
+### Other
+
+- stop a hung test by name after its own limit
+- ask for acceptance criteria the workspace can check
+
 ## 0.18.0 (2026-12-24)
 
 ### Features
