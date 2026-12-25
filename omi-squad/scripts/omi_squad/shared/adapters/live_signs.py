@@ -18,6 +18,7 @@ class LiveSigns:
         self._thread: threading.Thread | None = None
         self._writing = False
         self._dirty = False
+        self._writes = 0
 
     def start(self, key: str) -> None:
         try:
@@ -27,8 +28,9 @@ class LiveSigns:
                 self._states[key] = WORKING
                 self._dirty = True
                 if self._thread is None:
-                    self._thread = threading.Thread(target=self._run, name="live-signs", daemon=True)
-                    self._thread.start()
+                    thread = threading.Thread(target=self._run, name="live-signs", daemon=True)
+                    thread.start()
+                    self._thread = thread
                 self._cond.notify_all()
         except Exception:   # noqa: BLE001 - a sign never stops the task
             pass
@@ -51,17 +53,18 @@ class LiveSigns:
             pass
 
     def stop(self, key: str) -> None:
-        """Take `key` out, wait for a write on its way, then clear it: after this returns no sign of
-        `key` is written, and the clear cannot land before a beat still in flight."""
+        """Take `key` out, wait for the write on its way (if any) to finish, then clear it: after this
+        returns no sign of `key` is written, and the clear cannot land before that beat."""
         try:
             with self._cond:
                 if key not in self._states:
                     return
                 del self._states[key]
                 self._cond.notify_all()
-                if self._writing:
-                    self._cond.wait(timeout=10)
-                self.board.live_clear(key)
+                n = self._writes
+                while self._writing and self._writes == n:
+                    self._cond.wait()
+            self.board.live_clear(key)
         except Exception:   # noqa: BLE001 - dropped: the next run's sign replaces it
             pass
 
@@ -84,4 +87,5 @@ class LiveSigns:
                 pass
             with self._cond:
                 self._writing = False
+                self._writes += 1
                 self._cond.notify_all()
