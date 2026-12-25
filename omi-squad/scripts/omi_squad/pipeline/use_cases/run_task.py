@@ -12,7 +12,7 @@ from . import merge
 from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
-from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope, locked_stop
+from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope, infra_resume, locked_stop
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
 from ...shared.domain.errors import InfraError, SquadError
@@ -112,10 +112,11 @@ def _nudge_proof(p: Ports, sq: Squad, key: str, profile: str | None = None) -> S
 
 
 def _collect_killed(p: Ports, key: str) -> Stop | None:
-    """The outcome of a rescued run. With no result and no report the run was only cut short: `no_report`, so the
-    engineer resumes uncounted."""
+    """The outcome of a rescued run. An `infra` outcome means the killed run was cut short, whatever
+    report survived it, so `no_report` and the engineer resumes uncounted. A new infra failure of that
+    resume stops as `infra` as usual."""
     outcome = p.agents.collect(key)
-    if outcome.kind == "infra" and parse_report(p.runs.read(key, "report.md") or "")["status"] is None:
+    if outcome.kind == "infra":
         outcome = Outcome("no_report", outcome.detail)
     return _outcome_stop(key, outcome)
 
@@ -126,7 +127,8 @@ def _max_attempts(key: str, attempts: int, limit: int) -> Stop:
 
 
 def _stop(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
-    """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was."""
+    """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was.
+    A parked `infra` stop names the command that resumes the task once its cause is fixed."""
     state = p.state.load(key)
     state["last_stop"] = stop.kind
     state.pop("hand_queued", None)   # parked again: a later hand `queue add` sets it anew
@@ -139,6 +141,10 @@ def _stop(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
     p.state.save(key, state)
     if stage and stage != "waiting":
         p.board.move_stage(key, "waiting")
+    if stop.kind == "infra" and parks:
+        stop = Stop(stop.key, stop.kind,
+                    f"{stop.detail}; resume with `{infra_resume(key, state.get('stage_before_wait'), state.get('round_file'))}`",
+                    sync=stop.sync)
     return stop
 
 
@@ -185,19 +191,29 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             lock_error = exc
     rescuing = start == "recover" or (start == "fix" and p.board.show(key)["stage"] in RESCUE_STAGES)
     if rescuing:
-        # Until its work is rescued the item is not parked: at `waiting` no later command would rescue it, and
-        # the next branch reset would drop the commits.
+        # A `waiting` item is already parked, so a failed rescue keeps it there and _stop names its
+        # resume command again; an active one stays put, so the next command still rescues it.
         if lock_error is not None:
             return locked_stop(key, str(lock_error), rerun)
         try:
             p.agents.rescue(key)
         except InfraError as exc:
-            return Stop(key, "infra", str(exc))
+            stop = Stop(key, "infra", str(exc))
+            if p.board.show(key)["stage"] == "waiting":
+                return _stop(p, sq, key, stop)
+            return stop
     if start in ("review", "gate") or lock_error is not None:
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is. A killed counted round already paid.
-        counted = not rescuing and p.state.load(key).get("last_stop") not in ("needs_decision", "blocked", "locked")
+        # An infra stop's named `fix` reruns the same round: use the count it was parked with, so an
+        # answered (free) round costs no attempt and a counted round is not charged twice. A rescued
+        # round is never counted, whatever the parked round was.
+        state = p.state.load(key)
+        counted = not rescuing and state.get("last_stop") not in ("needs_decision", "blocked", "locked")
+        if not rescuing and state.get("last_stop") == "infra" and message_file \
+                and PurePath(message_file).name == state.get("round_file"):
+            counted = state.get("round_counted", counted)
         stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted,
                                                           profile=profile),
                                 counted=counted)

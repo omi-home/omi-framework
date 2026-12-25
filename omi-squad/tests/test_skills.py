@@ -1,6 +1,10 @@
 """The `squad` skill and role templates: frontmatter, short bodies, and every command named exists."""
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import PLUGIN
 from omi_squad.entry.cli import main
@@ -272,6 +276,39 @@ class Skill(unittest.TestCase):
         bullet = next(line for line in reviewer.splitlines() if "Layout" in line)
         self.assertTrue(bullet.startswith("- When the packet has a `## Layout` section,"), bullet[:80])
         self.assertIn("by that table", bullet)
+
+    def test_a_hung_test_is_stopped_by_name(self):
+        # Catches: a hung test killing the whole run without naming which one (OP: OMI-561 lost ~28 min).
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = Path(tmp) / "test_hung_probe.py"
+            probe.write_text(
+                "import time\n\n\ndef test_hangs_forever():\n    while True:\n        time.sleep(0.05)\n\n\n"
+                "def test_passes_quickly():\n    assert True\n",
+                encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-m", "pytest", "-c", str(PLUGIN / "pytest.ini"), "-n", "2",
+                 "-p", "no:cacheprovider", "-o", "faulthandler_timeout=2",
+                 str(probe)],
+                capture_output=True, text=True, timeout=60, cwd=tmp)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, output[-3000:])
+        self.assertIn("FAILED", output)
+        self.assertIn("test_hangs_forever", output)
+        self.assertIn("1 passed", output)
+
+    def test_every_plugin_limits_a_test(self):
+        # Catches: a plugin's pytest.ini missing the per-test timeout that stops a hung test.
+        for name in ("omi-board", "omi-squad", "omi-skills"):
+            with self.subTest(name):
+                text = (PLUGIN.parent / name / "pytest.ini").read_text(encoding="utf-8")
+                collapsed = " ".join(text.split())
+                self.assertIn("faulthandler_timeout = 300", collapsed)
+                self.assertIn("faulthandler_exit_on_timeout = true", collapsed)
+
+    def test_engineer_template_says_what_to_do_after_a_timeout(self):
+        # Catches: an engineer repeating the same hung run unchanged after a shell timeout killed it.
+        text = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("never repeat it as it was", " ".join(text.split()))
 
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):

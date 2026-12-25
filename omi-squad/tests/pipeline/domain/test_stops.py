@@ -3,7 +3,7 @@ import unittest
 
 import helpers  # noqa: F401
 from omi_squad.shared.domain.errors import SquadError
-from omi_squad.pipeline.domain.stops import Stop, WAIT_FOR_MAIN, auto_scope, locked_stop, needs_main, stage_before_wait, waits_for_main
+from omi_squad.pipeline.domain.stops import Stop, WAIT_FOR_MAIN, auto_scope, infra_resume, locked_stop, needs_main, stage_before_wait, waits_for_main
 
 
 class Stops(unittest.TestCase):
@@ -90,6 +90,31 @@ class Stops(unittest.TestCase):
         self.assertFalse(auto_scope("omi-board/scripts/omi_board/docs/x.py", files))
         self.assertFalse(auto_scope("omi-board/scripts/omi_board/tests/test_x.py", files))
         self.assertFalse(auto_scope("omi-board/scripts/README.md", files))
+
+    def test_infra_resume_running_runs_the_task(self):
+        # Catches: main told to re-gate a task whose engineer never finished, dropping its findings path.
+        self.assertEqual(infra_resume("OMI-2", "running", "fix-1.md"), "omi_squad.py run OMI-2")
+
+    def test_infra_resume_fixing_resumes_the_round_file(self):
+        # Catches: a parked fixing stop resending the numbered fix message of an old round, so the engineer
+        # never sees its latest message (a gate failure or conflict mid-round) and stops the same way forever.
+        for name in ("fix-2.md", "gate-fail-1.md", "conflict-3.md"):
+            with self.subTest(round_file=name):
+                self.assertEqual(infra_resume("OMI-2", "fixing", name),
+                                 f"omi_squad.py fix OMI-2 .omi/squad/runs/OMI-2/{name}")
+
+    def test_infra_resume_fixing_with_a_nudge_round_falls_back_to_gate(self):
+        # Catches: `fix` resending a nudge that already went out, so the recovered work is never gated and
+        # the engineer finishes the same round again; `gate` recovers the work and resumes the engineer.
+        for name in ("report-nudge.md", "cutoff-resume.md", "proof-nudge.md", None):
+            with self.subTest(round_file=name):
+                self.assertEqual(infra_resume("OMI-2", "fixing", name), "omi_squad.py gate OMI-2")
+
+    def test_infra_resume_falls_back_to_gate(self):
+        # Catches: a task stopped before/at the gate told to run again instead of re-gating it.
+        self.assertEqual(infra_resume("OMI-2", "gate", "fix-1.md"), "omi_squad.py gate OMI-2")
+        self.assertEqual(infra_resume("OMI-2", None, None), "omi_squad.py gate OMI-2")
+        self.assertEqual(infra_resume("OMI-2", "fixing", None), "omi_squad.py gate OMI-2")
 
     def test_stage_before_wait(self):
         state = {"stage_before_wait": "review"}

@@ -1,7 +1,11 @@
 """Docker images: dockerfile, image names, build context, ensure_image and its lock."""
+import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +21,12 @@ from omi_squad.shared.domain.errors import ConfigError, InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
 LAYER = "RUN echo other-harness-layer"
+# The digest is a sha1 hex over a folder's content: 40 hex chars, or the empty hash for a folder
+# that has nothing to hash (all ignored) -- used to tell versions() apart from a bare version.
+EMPTY_SHA1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+ENGINEER_VERIFY_LINE = ("- **Verify before claiming done.** Run the test files of your own task and "
+                        "`python3 /opt/omi/skills/scripts/omi-check.py --root /ws`, read the output, and only "
+                        "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
 
 
 def other_harness(case):
@@ -47,8 +57,101 @@ class Images(unittest.TestCase):
         jobs.mkdir(exist_ok=True)
         return mock.patch.object(images_mod, "JOBS_DIR", jobs)
 
+    STABLE_DIGEST = "x"   # versions() inside a patched ensure_image sees one digest, whatever JOBS_DIR is
+
+    def _same_tag(self, fn):
+        with mock.patch.object(images_mod, "content_digest", lambda p: self.STABLE_DIGEST):
+            return fn()
+
     def _lock(self):
         return self.sq.root / ".omi" / "squad" / "build.lock"
+
+    def _folder(self, name, files):
+        folder = self.tmp / name
+        folder.mkdir(parents=True, exist_ok=True)
+        for rel, text in files.items():
+            path = folder / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text)
+        return folder
+
+    def test_content_digest_follows_content(self):
+        # Catches: a stale image reused after a skill file changed under the same plugin version,
+        # a rename or an added file not changing the tag, an ignored folder leaking in (builds
+        # rebuilt for nothing) or a real file leaking out (a changed image reused) -- the digest
+        # names each file by its path relative to its entry, sorted, and skips what build_context
+        # ignores: `__pycache__`, `tests`, `.git`, `*.pyc`.
+        a = self._folder("a", {"skill.md": b"hello", "nested/x.py": b"x"})
+        b = self._folder("b", {"skill.md": b"hello", "nested/x.py": b"x"})
+        self.assertEqual(images_mod.content_digest((a,)), images_mod.content_digest((b,)))
+        self.assertNotEqual(images_mod.content_digest((a,)), EMPTY_SHA1)
+        changed = self._folder("c", {"skill.md": b"hellp", "nested/x.py": b"x"})
+        self.assertNotEqual(images_mod.content_digest((a,)), images_mod.content_digest((changed,)))
+        renamed = self._folder("d", {"other.md": b"hello", "nested/x.py": b"x"})
+        self.assertNotEqual(images_mod.content_digest((a,)), images_mod.content_digest((renamed,)))
+        added = self._folder("e", {"skill.md": b"hello", "nested/x.py": b"x", "extra.txt": b"y"})
+        self.assertNotEqual(images_mod.content_digest((a,)), images_mod.content_digest((added,)))
+        ignored = self._folder("f", {"skill.md": b"hello", "nested/x.py": b"x",
+                                     "tests/t.md": b"changed", "__pycache__/x.pyc": b"z",
+                                     "nested/junk.pyc": b"z", ".git/HEAD": b"z"})
+        self.assertEqual(images_mod.content_digest((a,)), images_mod.content_digest((ignored,)))
+        self.assertEqual(images_mod.content_digest((self._folder("empty", {}),)), EMPTY_SHA1)
+        # The same file name in two entries is two pairs, not one: changing either one changes the digest.
+        first = self._folder("first", {"same.txt": b"1"})
+        second = self._folder("second", {"same.txt": b"2"})
+        both = images_mod.content_digest((first, second))
+        first_changed = self._folder("first2", {"same.txt": b"X"})
+        second_changed = self._folder("second2", {"same.txt": b"Y"})
+        self.assertNotEqual(both, images_mod.content_digest((first_changed, second)))
+        self.assertNotEqual(both, images_mod.content_digest((first, second_changed)))
+        self.assertNotEqual(both, images_mod.content_digest((first,)))
+        self.assertNotEqual(both, images_mod.content_digest((second,)))
+        single = self._folder("single", {"only.txt": b"one"})
+        self.assertEqual(images_mod.content_digest((single,)),
+                         images_mod.content_digest((single / "only.txt",)))   # a file entry hashes like its folder
+        self.assertNotEqual(images_mod.content_digest((a, single)), images_mod.content_digest((a,)))
+
+    def test_versions_name_the_content(self):
+        # Catches: a skill or job file changing under the same version, so the tag reuses a stale
+        # image (an added skill never ships, a changed verify line never ships). The first version
+        # carries a digest of the omi-skills folder, the second a digest of what shapes the build
+        # context on this side: JOBS_DIR, stacks.py, squad_core.py and the harness folder.
+        plugin = SKILLS / ".claude-plugin" / "plugin.json"
+        same_version = json.loads(plugin.read_text(encoding="utf-8"))["version"]
+        before = images_mod.versions(self.sq)
+        self.assertIn("+", before[0])
+        self.assertIn("+", before[1])
+        copy = self.tmp / "skills-copy"
+        shutil.copytree(SKILLS, copy,
+                        ignore=shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc"))
+        skills_md = next(copy.glob("skills/*/SKILL.md"))
+        skills_md.write_bytes(skills_md.read_bytes() + b"\nchanged\n")
+        with mock.patch.dict(os.environ, {"OMI_SKILLS_DIR": str(copy)}):
+            versions = images_mod.versions(self.sq)
+        self.assertEqual(versions[0].split("+")[0], same_version)
+        self.assertNotEqual(versions[0], before[0])
+        self.assertNotEqual(images_mod.image_name(self.sq, *versions),
+                            images_mod.image_name(self.sq, *before))
+        jobs = self.tmp / "jobs2"
+        jobs.mkdir()
+        (jobs / "gate_job.py").write_text("x", encoding="utf-8")
+        with mock.patch.object(images_mod, "JOBS_DIR", jobs):
+            self.assertNotEqual(images_mod.versions(self.sq)[1], before[1])
+        # Each other part of the second digest on its own copy: stacks.py, squad_core.py, harness/.
+        shared = images_mod.SHARED_DIR
+        for part in ("domain/stacks.py", "domain/squad_core.py", "adapters/harness"):
+            with self.subTest(part=part):
+                copy_dir = self.tmp / ("shared-" + part.replace("/", "-"))
+                shutil.copytree(shared, copy_dir,
+                                ignore=shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc"))
+                target = copy_dir / part
+                if target.is_dir():
+                    any_file = next(p for p in target.rglob("*") if p.is_file())
+                    any_file.write_bytes(any_file.read_bytes() + b"\nchanged\n")
+                else:
+                    target.write_bytes(target.read_bytes() + b"\nchanged\n")
+                with mock.patch.object(images_mod, "SHARED_DIR", copy_dir):
+                    self.assertNotEqual(images_mod.versions(self.sq)[1], before[1])
 
     def test_image_name(self):
         name = images_mod.image_name(self.sq, "0.5.0", "0.1.0")
@@ -65,9 +168,11 @@ class Images(unittest.TestCase):
         self.assertEqual(text.strip().splitlines()[-2:], ["USER node", "WORKDIR /ws"])
 
     def test_base_image_has_pytest_xdist(self):
-        # Catches: a gate that cannot run the parallel Python verify command.
+        # Catches: a gate that cannot run the parallel Python verify command, or pytest 8, which does
+        # not know `faulthandler_exit_on_timeout`, so a hung test hangs instead of being stopped by name.
         for stacks in ([], ["go"]):
             text = images_mod.dockerfile(stacks)
+            self.assertIn('"pytest>=9"', text)
             self.assertIn("pytest-xdist>=3.2", text)
             self.assertLess(text.index("pytest-xdist"), text.rindex("USER node"))   # last USER: the header comment says it too
 
@@ -100,6 +205,78 @@ class Images(unittest.TestCase):
         self.assertTrue((dest / "Dockerfile").exists())
         self.assertFalse(any("__pycache__" in str(p) or "/tests/" in p.as_posix() for p in dest.rglob("*")))
 
+    def test_build_context_gives_each_role_its_own_core(self):
+        # Catches: a container agent reading the host's verify line (the project's full suites, with
+        # literal `{verify}` / `{check}` under OpenCode) instead of the squad's rule, or its role's
+        # copy rewriting omi/skills/core/core.md, which must stay as the source has it.
+        dest = self.root / ".omi" / "squad" / "build"
+        with self._fake_jobs():
+            images_mod.build_context(self.sq, dest)
+        engineer_core = (dest / "omi" / "engineer" / "core" / "core.md").read_text(encoding="utf-8")
+        self.assertIn(ENGINEER_VERIFY_LINE, engineer_core.splitlines())
+        self.assertNotIn("{verify}", engineer_core)
+        self.assertNotIn("{check}", engineer_core)
+        for role in ("reviewer", "quality-control-engineer"):
+            with self.subTest(role=role):
+                core = (dest / "omi" / role / "core" / "core.md").read_text(encoding="utf-8")
+                self.assertNotIn("**Verify before claiming done.**", core)
+                self.assertNotIn("{verify}", core)
+                self.assertNotIn("{check}", core)
+        for role in ("engineer", "reviewer", "quality-control-engineer"):
+            with self.subTest(role=role):
+                packed = (dest / "omi" / "opencode" / role / "opencode" / "core.md").read_text(encoding="utf-8")
+                self.assertNotIn("{", packed)
+        source = (SKILLS / "core" / "core.md").read_text(encoding="utf-8")
+        self.assertEqual((dest / "omi" / "skills" / "core" / "core.md").read_text(encoding="utf-8"), source)
+
+    def test_session_start_of_the_packed_engineer_prints_the_squads_line(self):
+        # Catches: the SessionStart hook filling the packed engineer's `{verify}` with the project's
+        # full suites, so a Claude Code engineer is told to run them itself instead of the gate.
+        dest = self.root / ".omi" / "squad" / "build"
+        with self._fake_jobs():
+            images_mod.build_context(self.sq, dest)
+        project = make_root(self.tmp / "project", {"version": 1, "skills": {
+            "apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."]}]}})
+        (project / "api").mkdir(exist_ok=True)
+        result = subprocess.run([sys.executable, str(dest / "omi" / "engineer" / "hooks" / "session_start.py")],
+                                capture_output=True, text=True,
+                                env={**os.environ, "CLAUDE_PROJECT_DIR": str(project)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(ENGINEER_VERIFY_LINE, result.stdout.splitlines())
+        self.assertNotIn("go test ./...", result.stdout)
+
+    def test_packed_session_start_prints_conventions_for_every_role(self):
+        # Catches: in a container Claude Code gives the hook CLAUDE_PROJECT_DIR=/ws/<repo> but the
+        # settings are in /ws, so the hook is silent and a Claude Code agent reads no conventions at
+        # all; the packed command must force CLAUDE_PROJECT_DIR=/ws and print them for every role,
+        # the engineer's with the squad's verify line, the others without one, none with a placeholder.
+        dest = self.root / ".omi" / "squad" / "build"
+        with self._fake_jobs():
+            images_mod.build_context(self.sq, dest)
+        project = make_root(self.tmp / "ws project", {"version": 1, "skills": {
+            "apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."]}]}})
+        (project / "api").mkdir(exist_ok=True)
+        for role in ("engineer", "reviewer", "quality-control-engineer"):
+            with self.subTest(role=role):
+                packed = json.loads((dest / "omi" / role / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+                commands = [hook["command"] for group in packed["hooks"]["SessionStart"] for hook in group["hooks"]]
+                self.assertTrue(commands)
+                for command in commands:
+                    self.assertTrue(command.startswith("CLAUDE_PROJECT_DIR=/ws "), command)
+                command = commands[0].replace("/ws", shlex.quote(project.as_posix()), 1)
+                env = {**os.environ, "CLAUDE_PLUGIN_ROOT": (dest / "omi" / role).as_posix(),
+                       "CLAUDE_PROJECT_DIR": (project / "api").as_posix()}
+                result = subprocess.run(["sh", "-c", command], capture_output=True, text=True,
+                                        cwd=project / "api", env=env)
+                self.assertEqual(result.returncode, 0, (command, result.stderr))
+                self.assertIn("project conventions", result.stdout)
+                self.assertNotIn("{", result.stdout)
+                if role == "engineer":
+                    self.assertIn(ENGINEER_VERIFY_LINE, result.stdout.splitlines())
+                    self.assertNotIn("go test ./...", result.stdout)
+                else:
+                    self.assertNotIn("**Verify before claiming done.**", result.stdout)
+
     def test_build_context_copies_entry_jobs(self):
         # Catches: the image losing a container job, or the CLI riding along into /opt/omi/jobs.
         dest = self.root / ".omi" / "squad" / "build"
@@ -110,7 +287,7 @@ class Images(unittest.TestCase):
 
     def test_browser_variant(self):
         self.assertEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0"),
-                         "omi-agent-go-postgres:0b2dc700061f")
+                         "omi-agent-go-postgres:0e7c82d47c04")
         self.assertNotEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0"),
                             images_mod.image_name(self.sq, "0.5.0", "0.1.0", extra=("browser",)))
         text = images_mod.dockerfile([], extra=("browser",))
@@ -141,7 +318,8 @@ class Images(unittest.TestCase):
                            ("docker", "image", "ls"): (0, "omi-agent-go-postgres:old111111111\n")})
         jobs = self.tmp / "jobs"
         jobs.mkdir()
-        with mock.patch.object(docker_cli, "run", fake), mock.patch.object(images_mod, "JOBS_DIR", jobs):
+        with mock.patch.object(docker_cli, "run", fake), mock.patch.object(images_mod, "JOBS_DIR", jobs), \
+                mock.patch.object(images_mod, "content_digest", lambda p: self.STABLE_DIGEST):
             images_mod.ensure_image(self.sq)   # the old slot containers carry the label: they go (migration)
         self.assertIn(["docker", "rm", "-f", f"omi-{h}-gate"], fake.calls)
         verbs = [c[1] if c[1] not in ("image", "builder", "volume") else " ".join(c[1:3]) for c in fake.calls]
@@ -187,13 +365,14 @@ class Images(unittest.TestCase):
     def test_rebuild_keeps_other_harness_image(self):
         # Catches: building one harness's image deleting the other harness's current image.
         other_harness(self)
-        versions = images_mod.versions(self.sq)
+        versions = self._same_tag(lambda: images_mod.versions(self.sq))
         base, mine = images_mod.image_name(self.sq, *versions), images_mod.image_name(self.sq, *versions, "other")
         stale = "omi-agent-go-postgres:old111111111"
         answers = {("docker", "image", "inspect", mine): (1, ""), ("docker", "ps"): (0, ""),
                    ("docker", "image", "ls"): (0, f"{base}\n{mine}\n{stale}\n")}
         fake = FakeDocker(answers)
-        with mock.patch.object(docker_cli, "run", fake), self._fake_jobs():
+        with mock.patch.object(docker_cli, "run", fake), self._fake_jobs(), \
+                mock.patch.object(images_mod, "content_digest", lambda p: self.STABLE_DIGEST):
             self.assertEqual(images_mod.ensure_image(self.sq, "other"), mine)
         self.assertEqual(fake.named("rmi"), [["docker", "rmi", stale]])
         self.assertEqual(fake.named("build")[0][3], mine)
@@ -202,7 +381,7 @@ class Images(unittest.TestCase):
         # Catches: a build while quality control runs (a harness layer built on first need, a
         # version bump) treating the browser-image container as stale: `docker rm -f` mid-run
         # and `docker rmi` of the browser image under it.
-        versions = images_mod.versions(self.sq)
+        versions = self._same_tag(lambda: images_mod.versions(self.sq))
         qc = images_mod.image_name(self.sq, *versions, "claudecode", ("browser",))
         oc = images_mod.image_name(self.sq, *versions, "opencode", ("browser",))
         stale = "omi-agent-go-postgres:old111111111"
@@ -212,14 +391,15 @@ class Images(unittest.TestCase):
                                         f"omi-old-ws-gate {stale}\n"),
                    ("docker", "image", "ls"): (0, f"{qc}\n{oc}\n{stale}\n")}
         fake = FakeDocker(answers)
-        with mock.patch.object(docker_cli, "run", fake), self._fake_jobs():
+        with mock.patch.object(docker_cli, "run", fake), self._fake_jobs(), \
+                mock.patch.object(images_mod, "content_digest", lambda p: self.STABLE_DIGEST):
             images_mod.ensure_image(self.sq)   # building the base image while quality control runs
         self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-old-ws-gate"]])
         self.assertEqual(fake.named("rmi"), [["docker", "rmi", stale]])
 
     def test_rebuild_keeps_docker_cli_image_and_its_container(self):
         # Catches: a concurrent engineer's build removing the quality control container that uses the host's Docker.
-        versions = images_mod.versions(self.sq)
+        versions = self._same_tag(lambda: images_mod.versions(self.sq))
         extra = ("browser", "docker-cli")
         qc = images_mod.image_name(self.sq, *versions, "claudecode", extra)
         oc = images_mod.image_name(self.sq, *versions, "opencode", extra)
@@ -228,7 +408,8 @@ class Images(unittest.TestCase):
         fake = FakeDocker({("docker", "image", "inspect"): (1, ""),
                            ("docker", "ps"): (0, f"omi-qc {qc}\nomi-qc2 {oc}\nomi-old {stale}\n"),
                            ("docker", "image", "ls"): (0, f"{qc}\n{oc}\n{stale}\n")})
-        with mock.patch.object(docker_cli, "run", fake), self._fake_jobs():
+        with mock.patch.object(docker_cli, "run", fake), self._fake_jobs(), \
+                mock.patch.object(images_mod, "content_digest", lambda p: self.STABLE_DIGEST):
             images_mod.ensure_image(self.sq)
         self.assertEqual(fake.named("rm"), [["docker", "rm", "-f", "omi-old"]])
         self.assertEqual(fake.named("rmi"), [["docker", "rmi", stale]])

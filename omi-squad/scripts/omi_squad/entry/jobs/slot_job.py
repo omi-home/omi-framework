@@ -1,6 +1,6 @@
 """Engineer/reviewer slot git work: prepare a task branch, push what the agent did, reset the slot.
 
-python3 slot_job.py prepare --repo DIR --hub HUB.git --branch task/KEY [--base develop]
+python3 slot_job.py prepare --repo DIR --hub HUB.git --branch task/KEY [--base develop] [--keep-work]
 python3 slot_job.py finish  --repo DIR --branch task/KEY --message MSG [--base develop]
 python3 slot_job.py rescue  --repo DIR --branch task/KEY --message MSG [--base develop]
 python3 slot_job.py reset   --repo DIR [--base develop] [--delete task/KEY]
@@ -15,17 +15,20 @@ from jobkit import JobError, git, lines, ok, run
 
 def prepare(args) -> dict:
     repo = Path(args.repo)
+    rescued = False
     if not (repo / ".git").exists():
         repo.parent.mkdir(parents=True, exist_ok=True)
         git(repo.parent, "clone", "-q", str(args.hub), repo.name)
     else:
         (repo / ".git" / "index.lock").unlink(missing_ok=True)   # a git killed with its container; none runs now
+        if args.keep_work:
+            rescued = rescue(args)["pushed"]   # the checkout below would drop work the hub never got
         git(repo, "fetch", "-q", "--prune", "origin")
     remote = f"origin/{args.branch}"
     created = not ok(repo, "rev-parse", "--verify", "-q", remote)
     git(repo, "checkout", "-q", "-B", args.branch, f"origin/{args.base}" if created else remote)
     return {"branch": args.branch, "base_sha": git(repo, "rev-parse", f"origin/{args.base}"),
-            "head_sha": git(repo, "rev-parse", "HEAD"), "created": created}
+            "head_sha": git(repo, "rev-parse", "HEAD"), "created": created, "rescued": rescued}
 
 
 def finish(args) -> dict:
@@ -57,16 +60,22 @@ def rescue(args) -> dict:
     abort = subprocess.run(["git", "-C", str(repo), "rebase", "--abort"], capture_output=True, text=True,
                            encoding="utf-8", errors="replace")
     branch = git(repo, "branch", "--show-current")
-    if not branch:   # the task branch may hold unpushed commits: never "nothing to push"
-        raise JobError(f"HEAD is detached: {' '.join(abort.stderr.split()) or 'no branch is checked out'}")
-    dirty = bool(git(repo, "status", "--porcelain"))
-    if branch != args.branch and dirty:   # whose changes these are is unknown, and the next `prepare` may drop them
-        raise JobError(f"uncommitted changes on {branch}, not on {args.branch}: commit or remove them first")
     ref = f"refs/heads/{args.branch}"
-    if branch != args.branch and not ok(repo, "rev-parse", "--verify", "-q", ref):
-        return {"pushed": False}
     remote = f"refs/remotes/origin/{args.branch}"
     known = remote if ok(repo, "rev-parse", "--verify", "-q", remote) else f"origin/{args.base}"
+    dirty = bool(git(repo, "status", "--porcelain"))
+    if not branch:
+        # A slot a finished run left detached (its push done) holds nothing new: clean, and neither HEAD nor
+        # the task branch ahead of what the hub knows. Anything else detached stays an error, never dropped.
+        if not dirty and git(repo, "rev-list", "--count", f"{known}..HEAD") == "0" and \
+                (not ok(repo, "rev-parse", "--verify", "-q", ref) or
+                 git(repo, "rev-list", "--count", f"{known}..{ref}") == "0"):
+            return {"pushed": False}
+        raise JobError(f"HEAD is detached: {' '.join(abort.stderr.split()) or 'no branch is checked out'}")
+    if branch != args.branch and dirty:   # whose changes these are is unknown, and the next `prepare` may drop them
+        raise JobError(f"uncommitted changes on {branch}, not on {args.branch}: commit or remove them first")
+    if branch != args.branch and not ok(repo, "rev-parse", "--verify", "-q", ref):
+        return {"pushed": False}
     if not dirty and git(repo, "rev-list", "--count", f"{known}..{ref}") == "0":
         return {"pushed": False}
     return {"pushed": True, **(finish(args) if branch == args.branch else _push(args, ref, False))}
@@ -90,6 +99,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--hub")
     p.add_argument("--branch")
     p.add_argument("--base", default="develop")
+    p.add_argument("--keep-work", action="store_true")
     p.add_argument("--message", default="chore: leftovers")
     p.add_argument("--delete")
     return p

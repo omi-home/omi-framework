@@ -1,3 +1,28 @@
+## 0.18.1 (2026-12-25)
+
+### Fixes
+
+- give Claude Code agents the conventions of the workspace
+- a rescued round is never counted (fix-2)
+- rerun an infra-parked round with its parked count (fix-1)
+- name a command that really resumes an infra stop
+- hash each file entry of the digest as its own pair
+- put the content of skills and jobs into the image tag
+- pack the role core without eating the next line, assert the packed core in the image test
+- tell agents in containers to leave the full suites to the gate
+- recover a fixing infra task before gating it
+- resume a parked infra task from gate, keep detached slots safe
+- push unpushed engineer work before a task branch is reset
+
+### Other
+
+- quote the packed SessionStart path and compare whole hooks files
+- pass the named command path to fix (F-247)
+- pin the gate guard for a conflict-parked merging task (F-243)
+- drop the unused fix_file parameter of _parked_infra (F-244)
+- stop a hung test by name after its own limit
+- pin the gate guards for parked infra tasks
+
 ## 0.18.0 (2026-12-24)
 
 ### Features

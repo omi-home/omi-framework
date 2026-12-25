@@ -216,8 +216,73 @@ class OpenCode(unittest.TestCase):
             role_dir, dest = Path(tmp) / "role", Path(tmp) / "dest"
             (role_dir / "skills" / "lean").mkdir(parents=True)
             (role_dir / "skills" / "lean" / "SKILL.md").write_text("x", encoding="utf-8")
+            (role_dir / "core").mkdir(parents=True)
+            (role_dir / "core" / "core.md").write_text("# conventions\n", encoding="utf-8")
             opencode.pack_skills(role_dir, "engineer", dest)
             self.assertEqual((dest / "omi/opencode/engineer/opencode/skills/lean/SKILL.md").read_text(), "x")
+
+    def _packed_core(self, role, core):
+        with tempfile.TemporaryDirectory() as tmp:
+            role_dir, dest = Path(tmp) / "role", Path(tmp) / "dest"
+            (role_dir / "skills" / "lean").mkdir(parents=True)
+            (role_dir / "skills" / "lean" / "SKILL.md").write_text("x", encoding="utf-8")
+            (role_dir / "core").mkdir(parents=True)
+            (role_dir / "core" / "core.md").write_text(core, encoding="utf-8")
+            opencode.pack_skills(role_dir, role, dest)
+            return (dest / "omi" / "opencode" / role / "opencode" / "core.md").read_text(encoding="utf-8")
+
+    def test_pack_skills_writes_core_without_the_project_line(self):
+        # Catches: an OpenCode agent reading the literal `Project: {stack}` placeholder (nothing
+        # renders it there), or the `{verify}` / `{check}` placeholders the squad's core copy filled.
+        core = ("# omi-skills: project conventions (always on)\n\nProject: {stack}\n\n"
+                "- **Lean code.** The `lean` skill has the details.\n"
+                "- **Verify before claiming done.** Run the test files of your own task and "
+                "`python3 /opt/omi/skills/scripts/omi-check.py --root /ws`, read the output, and only "
+                "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.\n"
+                "- **Reply in the user's language.**\n")
+        packed = self._packed_core("engineer", core)
+        self.assertNotIn("{", packed)
+        self.assertEqual(packed,
+                         "# omi-skills: project conventions (always on)\n\n"
+                         "- **Lean code.** The `lean` skill has the details.\n"
+                         "- **Verify before claiming done.** Run the test files of your own task and "
+                         "`python3 /opt/omi/skills/scripts/omi-check.py --root /ws`, read the output, and only "
+                         "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.\n"
+                         "- **Reply in the user's language.**\n")
+
+    def test_pack_skills_reviewer_core_has_no_placeholder(self):
+        # Catches: the reviewer's packed core carrying a `{` placeholder (or the Project line)
+        # into a container where nothing renders it.
+        core = ("# omi-skills: project conventions (always on)\n\nProject: {stack}\n\n"
+                "- **Reply in the user's language.**\n")
+        packed = self._packed_core("reviewer", core)
+        self.assertNotIn("{", packed)
+        self.assertEqual(packed,
+                         "# omi-skills: project conventions (always on)\n\n"
+                         "- **Reply in the user's language.**\n")
+
+    def test_pack_skills_keeps_the_line_after_an_unblanked_project_line(self):
+        # Catches: pack_skills eating the first conventions line when a core.md has no blank line
+        # after `Project: {stack}` (it must delete that next line only when it is empty).
+        core = ("# omi-skills: project conventions (always on)\n\nProject: {stack}\n"
+                "- **Lean code.** The `lean` skill has the details.\n"
+                "- **Reply in the user's language.**\n")
+        packed = self._packed_core("engineer", core)
+        self.assertEqual(packed,
+                         "# omi-skills: project conventions (always on)\n\n"
+                         "- **Lean code.** The `lean` skill has the details.\n"
+                         "- **Reply in the user's language.**\n")
+
+    def test_instructions_point_at_the_roles_packed_core(self):
+        # Catches: `files_for` still naming the shared /opt/omi/skills/core/core.md, so OpenCode
+        # reads the unrendered text with literal placeholders instead of the role's packed copy.
+        acc = {"kind": "api", "protocol": "openai-chat", "base_url": "https://gw.example/v1"}
+        for role in ("engineer", "reviewer", "quality-control-engineer"):
+            with self.subTest(role=role):
+                files = opencode.files_for(role, acc, "rules", "m1", "high")
+                cfg = json.loads(files[f"/opt/omi/opencode/{role}/opencode/opencode.json"])
+                self.assertEqual(cfg["instructions"],
+                                 [f"/opt/omi/opencode/{role}/opencode/core.md"])
 
 
 if __name__ == "__main__":

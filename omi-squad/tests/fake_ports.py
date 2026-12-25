@@ -166,10 +166,12 @@ class FakeJobs:
     def __init__(self, prepared=None, job_results=()):
         self.prepared = prepared or {"base_sha": "base", "head_sha": "head"}
         self.job_results = list(job_results)
-        self.prepared_calls, self.job_calls = [], []
+        self.prepared_calls, self.job_calls, self.kept_calls = [], [], []
 
-    def prepare_slot(self, name, repo, key):
+    def prepare_slot(self, name, repo, key, keep_work=False):
         self.prepared_calls.append((name, repo, key))
+        if keep_work:
+            self.kept_calls.append((name, repo, key))
         return dict(self.prepared)
 
     def job(self, name, job_name, *args):

@@ -29,6 +29,62 @@ class ParsePlan(unittest.TestCase):
         self.assertEqual(parse_plan(text)["tasks"][0]["files"],
                          [("create", "a/x.py"), ("create", "Dockerfile"), ("modify", "b.py"), ("modify", "c/y.py")])
 
+    def test_spaced_path_in_path_list(self):
+        # Catches (OMI-556): a Files path containing a space dropped at import, and a `(...)` note read as a path.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `docs/my file.md:3-9`, `b.py` (keep `run all`), `c d/e.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                         [("modify", "docs/my file.md"), ("modify", "b.py"), ("modify", "c d/e.py")])
+
+    def test_first_spaced_span_after_leading_prose_is_a_path(self):
+        # Catches: the bullet's first span dropped because prose before it ("new") is not separators-only.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: new `my file.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("modify", "my file.py")])
+
+    def test_spaced_path_after_and(self):
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py` and `my file.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                         [("modify", "a.py"), ("modify", "my file.py")])
+
+    def test_spaced_path_after_parenthesised_notes(self):
+        # Catches: a `(...)` note (calling `run()`, nested, or holding a `f(` span) ends the path list, so the
+        # spaced path after it is dropped; the notes themselves must not be read as paths either.
+        for note in ("(calls `run()`) ", "(keep (x)) ", "(new `f(` call) "):
+            with self.subTest(note=note):
+                text = ("### Task 1: A\n\n**Files:**\n"
+                        f"- Modify: `b.py` {note}, `c d/e.py`\n")
+                self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                                 [("modify", "b.py"), ("modify", "c d/e.py")])
+
+    def test_spaced_path_after_a_skipped_prose_span_is_not_a_path(self):
+        # Catches: a prose code span at depth 0 skipped as prose, yet the spaced span after it taken as a path.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py` L12-14, new `border: 1px solid`, `also spaced.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("modify", "a.py")])
+
+    def test_spaced_path_after_a_paren_note_without_gap(self):
+        # Catches: a spaced path right after a `(...)` note (empty gap) dropped because the gap must be non-empty.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py`(new)`c d.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                         [("modify", "a.py"), ("modify", "c d.py")])
+
+    def test_spaced_path_after_an_empty_span_is_not_a_path(self):
+        # Catches: an empty span at depth 0 skipped silently, leaving the gap separators-only, so the spaced
+        # span after it is taken as a path (the skipped span must itself break the gap).
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py`, ``, `my file.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("modify", "a.py")])
+
+    def test_spaced_phrase_after_prose_is_not_a_path(self):
+        # Catches: a code phrase in the prose after a path stored as a file, while a later plain path still counts.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py` L12-14, new `border: 1px solid`; `x.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                         [("modify", "a.py"), ("modify", "x.py")])
+
     def test_parse_plan_on_real_plan(self):
         plan = parse_plan((FIXTURES / "real-plan.md").read_text(encoding="utf-8"))
         self.assertEqual(len(plan["tasks"]), 7)
@@ -48,6 +104,10 @@ class Unaffected(unittest.TestCase):
     def test_unaffected_is_not_a_file(self):
         task = parse_plan(self.TASK.format(extra="- Unaffected: `a/t.py` (fixtures only)"))["tasks"][0]
         self.assertEqual((task["files"], task["unaffected"]), ([("modify", "a/m.py")], ["a/t.py"]))
+
+    def test_unaffected_path_may_contain_a_space(self):
+        task = parse_plan(self.TASK.format(extra="- Unaffected: `t/my test.py` (fixtures only)"))["tasks"][0]
+        self.assertEqual(task["unaffected"], ["t/my test.py"])
 
     def test_unaffected_needs_a_reason(self):
         with self.assertRaisesRegex(BoardError, r"plan: Task 1: Unaffected needs a reason in \(\.\.\.\)"):

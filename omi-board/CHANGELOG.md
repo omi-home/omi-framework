@@ -1,3 +1,16 @@
+## 0.20.2 (2026-12-25)
+
+### Fixes
+
+- keep a Files path that contains a space
+- keep a Files path that contains a space
+- keep a Files path that contains a space
+- keep a Files path that contains a space
+
+### Other
+
+- stop a hung test by name after its own limit
+
 ## 0.20.1 (2026-12-24)
 
 ### Fixes

@@ -32,9 +32,11 @@ def _unfenced(lines):
 
 
 def _paths(rest: str) -> list[str]:
-    """Backticked paths of a Files bullet up to its first sentence end, skipping text inside (...) and spans with
-    spaces, and dropping a `:12,40` line suffix."""
-    out, depth, i = [], 0, 0
+    """Backticked paths of a Files bullet up to its first sentence end, skipping text inside (...), and dropping a
+    `:12,40` line suffix. A span with a space is a path only when it stands in the path list: it is the bullet's
+    first span, or only whitespace, commas, the word `and` and `(...)` groups stand between it and the previous
+    path; after any other text it is prose and is skipped, while a span without a space keeps today's rule."""
+    out, depth, i, seen, first = [], 0, 0, "", True
     while i < len(rest):
         ch = rest[i]
         if ch == "`":
@@ -42,8 +44,13 @@ def _paths(rest: str) -> list[str]:
             if end < 0:
                 break
             span = rest[i + 1:end].strip()
-            if depth == 0 and span and " " not in span:
-                out.append(_LINE_SUFFIX.sub("", span))
+            if depth == 0:
+                if span and (" " not in span or first or _separators_only(seen)):
+                    out.append(_LINE_SUFFIX.sub("", span))
+                    seen = ""
+                else:
+                    seen += "x"   # a skipped span is prose: the gap is not separators-only any more
+                first = False
             i = end + 1
             continue
         if ch == "(":
@@ -52,8 +59,16 @@ def _paths(rest: str) -> list[str]:
             depth -= 1
         elif ch == "." and depth == 0 and rest[i + 1:i + 2] in ("", " ", "\t"):
             break   # the path list ended; what follows is prose, whose `code` is not a file
+        elif depth == 0:
+            seen += ch
         i += 1
     return out
+
+
+def _separators_only(text: str) -> bool:
+    """Only whitespace, commas and the word `and` — the text at depth 0 between the previous path and a span;
+    `(...)` groups never reach it, as the loop only collects text at depth 0."""
+    return not re.sub(r"\band\b", " ", text).strip(" ,\t")
 
 
 def _depends(text: str) -> list[int]:

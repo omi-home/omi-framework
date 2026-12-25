@@ -1,4 +1,6 @@
 """Docker images: the workspace image, its build context and the build lock that serialises builds."""
+import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -13,12 +15,15 @@ from ...domain.errors import InfraError
 from ...domain.naming import label
 from ...domain.paths import squad_dir
 from ...domain.squad import Squad
+from ...domain.squad_core import squad_core
 from ...domain.stacks import ROLE_SKILLS, stacks_of
 from . import cli as docker_cli
 from . import host_access
 
 DOCKER_DIR = PLUGIN_DIR / "docker"
 JOBS_DIR = PLUGIN_DIR / "scripts" / "omi_squad" / "entry" / "jobs"   # copied alone into the image at /opt/omi/jobs
+SHARED_DIR = PLUGIN_DIR / "scripts" / "omi_squad" / "shared"
+IGNORED = ("__pycache__", "tests", ".git", "*.pyc")   # what build_context leaves out of the image
 LOCK_WAIT = 15 * 60    # seconds a command waits for another build before giving up
 LOCK_STALE = 30 * 60   # a lock file older than this is abandoned
 
@@ -40,9 +45,39 @@ def _version(plugin: Path) -> str:
     return json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
 
 
+def _ignored(path: Path, entry: Path) -> bool:
+    return any(fnmatch.fnmatch(part, pattern)
+               for part in path.relative_to(entry).parts for pattern in IGNORED)
+
+
+@functools.lru_cache(maxsize=None)
+def content_digest(paths: tuple[Path, ...]) -> str:
+    """Sha1 hex over (path relative to its entry as posix, bytes) pairs sorted by path, skipping
+    what build_context ignores. An entry is a file (hashed under its own name) or a folder. Cached
+    per process: one command keeps one tag even when a file changes mid-run."""
+    pairs: list[tuple[bytes, bytes]] = []
+    for entry in paths:
+        if entry.is_dir():
+            pairs += [(path.relative_to(entry).as_posix().encode("utf-8"), path.read_bytes())
+                      for path in sorted(entry.rglob("*"))
+                      if path.is_file() and not _ignored(path, entry)]
+        elif entry.is_file():
+            pairs.append((entry.name.encode("utf-8"), entry.read_bytes()))
+    return hashlib.sha1(b"".join(name + b"\0" + str(len(data)).encode("ascii") + b"\0" + data
+                                   for name, data in sorted(pairs))).hexdigest()
+
+
 def versions(sq: Squad) -> tuple[str, str]:
-    """(omi-skills version, omi-squad version): both go into the image tag."""
-    return _version(locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")), _version(PLUGIN_DIR)
+    """(omi-skills version, omi-squad version): both go into the image tag, each with a digest of the
+    content it names -- the skills folder, and what shapes the build context on this side.
+    shortcut: editing a source checkout during a run gives a second command another tag, and its
+    rebuild removes the first run's containers; upgrade when a squad is run from a checkout that
+    is being edited."""
+    skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
+    squad_paths = (JOBS_DIR, SHARED_DIR / "domain" / "stacks.py", SHARED_DIR / "domain" / "squad_core.py",
+                   SHARED_DIR / "adapters" / "harness")
+    return (f"{_version(skills)}+{content_digest((skills,))}",
+            f"{_version(PLUGIN_DIR)}+{content_digest(squad_paths)}")
 
 
 def image_name(sq: Squad, skills_version: str, squad_version: str, harness: str | None = None,
@@ -60,12 +95,16 @@ def build_context(sq: Squad, dest: Path, harness: str | None = None, extra: tupl
     skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
     if dest.exists():
         shutil.rmtree(dest)
-    ignore = shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc")
+    ignore = shutil.ignore_patterns(*IGNORED)
     shutil.copytree(skills, dest / "omi" / "skills", ignore=ignore)
     with tempfile.TemporaryDirectory() as tmp:
         for role, keep in ROLE_SKILLS.items():
             role_dir = Path(tmp) / role
             shutil.copytree(skills, role_dir, ignore=ignore)
+            # The role's own core.md copy gets the squad's verify rule; omi/skills stays as the source has it.
+            core_path = role_dir / "core" / "core.md"
+            core_path.write_text(squad_core(core_path.read_text(encoding="utf-8"), role),
+                                 encoding="utf-8", newline="\n")
             for skill in (role_dir / "skills").iterdir():
                 if skill.name not in keep:
                     shutil.rmtree(skill)

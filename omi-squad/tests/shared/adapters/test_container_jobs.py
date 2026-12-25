@@ -47,6 +47,30 @@ class Job(unittest.TestCase):
             ContainerJobs(SQ, stub).job("c-1", "gate_job", "scope")
 
 
+class KeepWorkArgv(unittest.TestCase):
+    def _argv(self, keep_work):
+        stub = StubContainers(subprocess.CompletedProcess([], 0, '{"branch": "task/OMI-2"}', ""))
+        root = Path(tempfile.mkdtemp()) / "ws"
+        root.mkdir(parents=True)
+        sq = Squad(root=root, base_branch="develop", max_parallel=1, max_attempts=3,
+                   gate_slots=1, profiles={}, apps=[], label="x")
+        ContainerJobs(sq, stub).prepare_slot("eng-1", "sandbox/api", "OMI-2", keep_work=keep_work)
+        return stub.calls[0][1]
+
+    def test_keep_work_adds_the_flag_and_the_leftovers_message(self):
+        # Catches: an engineer rerun resetting its branch over unpushed work that never reached the hub.
+        self.assertEqual(self._argv(True),
+                         ["python3", "/opt/omi/jobs/slot_job.py", "prepare", "--repo", "/ws/sandbox/api",
+                          "--hub", "/hub/sandbox--api.git", "--branch", "task/OMI-2", "--base", "develop",
+                          "--keep-work", "--message", "chore: leftovers of OMI-2"])
+
+    def test_without_keep_work_the_argv_is_unchanged(self):
+        # Catches: the gate, merge and reviewer slots suddenly rescuing work that is not theirs.
+        argv = self._argv(False)
+        self.assertNotIn("--keep-work", argv)
+        self.assertNotIn("--message", argv)
+
+
 class PrepareSlot(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

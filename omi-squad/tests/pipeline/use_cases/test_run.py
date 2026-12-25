@@ -175,11 +175,25 @@ class SafeInMemory(unittest.TestCase):
         self.runs.write("OMI-2", "run-1.json", "{}\n")
         with mock.patch.object(run_task_use, "run_task", self._retry_then_infra):
             stop = _safe(self.p, None, "OMI-2", {})
-            self.assertEqual((stop.kind, stop.detail), ("infra", "docker down"))
+            self.assertEqual((stop.kind, stop.detail),
+                             ("infra", "docker down; resume with `omi_squad.py gate OMI-2`"))
             self.assertEqual(self.runs.read("OMI-2", "summary.md"), "\nretry: attempts reset by main (was 3)\n")
             self.state.save("OMI-2", {"retries": []})
             _safe(self.p, None, "OMI-2", {})   # the line is already there: not written again
         self.assertEqual(self.runs.read("OMI-2", "summary.md"), "\nretry: attempts reset by main (was 3)\n")
+
+    def test_an_infra_crash_at_a_fix_round_names_that_round(self):
+        # Catches: an InfraError raised in `run_task` (a resume that fails before any outcome) parked by
+        # `_safe` naming the latest numbered fix file instead of the state-recorded round file, so main
+        # resends an answered message and the engineer never sees this round's.
+        self.runs.write("OMI-2", "run-1.json", "{}\n")
+        self.runs.write("OMI-2", "fix-99.md", "older\n")
+        self.state.save("OMI-2", {"round_file": "gate-fail-1.md"})
+        self.board.item["stage"] = "fixing"
+        with mock.patch.object(run_task_use, "run_task", side_effect=InfraError("docker down")):
+            stop = _safe(self.p, None, "OMI-2", {"start": "fix"})
+        self.assertEqual((stop.kind, stop.detail),
+                         ("infra", "docker down; resume with `omi_squad.py fix OMI-2 .omi/squad/runs/OMI-2/gate-fail-1.md`"))
 
 
 if __name__ == "__main__":
