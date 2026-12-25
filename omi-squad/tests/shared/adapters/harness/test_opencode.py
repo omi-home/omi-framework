@@ -261,9 +261,19 @@ class OpenCode(unittest.TestCase):
                          "# omi-skills: project conventions (always on)\n\n"
                          "- **Reply in the user's language.**\n")
 
+    def test_pack_skills_keeps_the_line_after_an_unblanked_project_line(self):
+        # Catches: pack_skills eating the first conventions line when a core.md has no blank line
+        # after `Project: {stack}` (it must delete that next line only when it is empty).
+        core = ("# omi-skills: project conventions (always on)\n\nProject: {stack}\n"
+                "- **Lean code.** The `lean` skill has the details.\n"
+                "- **Reply in the user's language.**\n")
+        packed = self._packed_core("engineer", core)
+        self.assertEqual(packed,
+                         "# omi-skills: project conventions (always on)\n\n"
+                         "- **Lean code.** The `lean` skill has the details.\n"
+                         "- **Reply in the user's language.**\n")
+
     def test_instructions_point_at_the_roles_packed_core(self):
-        # Catches: `files_for` still naming the shared /opt/omi/skills/core/core.md, so OpenCode
-        # reads the unrendered text with literal placeholders instead of the role's packed copy.
         # Catches: `files_for` still naming the shared /opt/omi/skills/core/core.md, so OpenCode
         # reads the unrendered text with literal placeholders instead of the role's packed copy.
         acc = {"kind": "api", "protocol": "openai-chat", "base_url": "https://gw.example/v1"}

@@ -62,18 +62,18 @@ def pack_skills(role_dir: Path, role: str, dest: Path) -> None:
     for skill in sorted((role_dir / "skills").iterdir()):
         if skill.is_dir():
             shutil.copytree(skill, dest / "omi" / "opencode" / role / "opencode" / "skills" / skill.name)
-    # The role's core.md, without the `Project: {stack}` line (and the blank line after it): nothing
-    # renders it there, so the placeholder would reach the agent as literal text.
-    core_path = role_dir / "core" / "core.md"
-    if core_path.exists():
-        lines = core_path.read_text(encoding="utf-8").splitlines()
-        for i, line in enumerate(lines):
-            if line.startswith("Project:"):
-                del lines[i:i + 2]   # the line and the blank line after it
-                break
-        target = dest / "omi" / "opencode" / role / "opencode" / "core.md"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    # The role's core.md, without the `Project: {stack}` line (and the blank line after it, when
+    # there is one): nothing renders it there, so the placeholder would reach the agent as literal text.
+    lines = (role_dir / "core" / "core.md").read_text(encoding="utf-8").splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("Project:"):
+            del lines[i]
+            if i < len(lines) and not lines[i]:
+                del lines[i]
+            break
+    target = dest / "omi" / "opencode" / role / "opencode" / "core.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def can_resume(account: dict) -> bool:

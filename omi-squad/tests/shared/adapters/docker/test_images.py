@@ -108,11 +108,8 @@ class Images(unittest.TestCase):
         # Catches: a container agent reading the host's verify line (the project's full suites, with
         # literal `{verify}` / `{check}` under OpenCode) instead of the squad's rule, or its role's
         # copy rewriting omi/skills/core/core.md, which must stay as the source has it.
-        jobs = self.tmp / "jobs"
-        jobs.mkdir()
-        (jobs / "gate_job.py").write_text("", encoding="utf-8")
         dest = self.root / ".omi" / "squad" / "build"
-        with mock.patch.object(images_mod, "JOBS_DIR", jobs):
+        with self._fake_jobs():
             images_mod.build_context(self.sq, dest)
         engineer_core = (dest / "omi" / "engineer" / "core" / "core.md").read_text(encoding="utf-8")
         self.assertIn(ENGINEER_VERIFY_LINE, engineer_core.splitlines())
@@ -124,17 +121,18 @@ class Images(unittest.TestCase):
                 self.assertNotIn("**Verify before claiming done.**", core)
                 self.assertNotIn("{verify}", core)
                 self.assertNotIn("{check}", core)
+        for role in ("engineer", "reviewer", "quality-control-engineer"):
+            with self.subTest(role=role):
+                packed = (dest / "omi" / "opencode" / role / "opencode" / "core.md").read_text(encoding="utf-8")
+                self.assertNotIn("{", packed)
         source = (SKILLS / "core" / "core.md").read_text(encoding="utf-8")
         self.assertEqual((dest / "omi" / "skills" / "core" / "core.md").read_text(encoding="utf-8"), source)
 
     def test_session_start_of_the_packed_engineer_prints_the_squads_line(self):
         # Catches: the SessionStart hook filling the packed engineer's `{verify}` with the project's
         # full suites, so a Claude Code engineer is told to run them itself instead of the gate.
-        jobs = self.tmp / "jobs"
-        jobs.mkdir()
-        (jobs / "gate_job.py").write_text("", encoding="utf-8")
         dest = self.root / ".omi" / "squad" / "build"
-        with mock.patch.object(images_mod, "JOBS_DIR", jobs):
+        with self._fake_jobs():
             images_mod.build_context(self.sq, dest)
         project = make_root(self.tmp / "project", {"version": 1, "skills": {
             "apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."]}]}})
