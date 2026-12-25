@@ -54,11 +54,11 @@ class GateRefusesDroppedTests(unittest.TestCase):
         ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
                                                         state=state or FakeState()),
                                     repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
-        ok, text, outside, _stop = gate(ports, sq, "OMI-2")
-        return ok, text, outside, jobs, runs
+        ok, text, outside, stop = gate(ports, sq, "OMI-2")
+        return ok, text, outside, stop, jobs, runs
 
     def test_net_test_loss_refuses_and_no_verify_runs(self):
-        ok, text, outside, jobs, runs = self._gate("build it")
+        ok, text, outside, _stop, jobs, runs = self._gate("build it")
         self.assertFalse(ok)
         self.assertEqual(outside, [])
         self.assertTrue(text.startswith("The gate refused the change: it removes 5 test definitions and adds 0."))
@@ -67,7 +67,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertIn("tests: FAIL -5 +0, asserts -0 +0, duplicates 0", runs.read("OMI-2", "summary.md"))
 
     def test_marker_in_body_passes_to_verify(self):
-        ok, _, _, jobs, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)")
+        ok, _, _, _stop, jobs, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)")
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("tests: ok -5 +0, asserts -0 +0, duplicates 0", runs.read("OMI-2", "summary.md"))
@@ -78,7 +78,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
                   "duplicates": [{"path": "tests/test_a.py", "test": "test_b", "copy_of": "test_a"}],
                   "files": [{"path": "tests/test_a.py", "removed": 0, "added": 1,
                              "asserts_removed": 0, "asserts_added": 2}]}
-        ok, text, outside, jobs, runs = self._gate("build it", counts)
+        ok, text, outside, _stop, jobs, runs = self._gate("build it", counts)
         self.assertFalse(ok)
         self.assertTrue(text.startswith("The gate refused the change:\n"), text)
         self.assertIn("- tests/test_a.py: test_b duplicates test_a", text)
@@ -91,7 +91,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
                   "duplicates": [{"path": "tests/test_a.py", "test": "test_b", "copy_of": "test_a"}],
                   "files": [{"path": "tests/test_a.py", "removed": 0, "added": 1,
                              "asserts_removed": 0, "asserts_added": 2}]}
-        ok, _, _, jobs, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)", counts)
+        ok, _, _, _stop, jobs, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)", counts)
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("tests: ok -0 +1, asserts -0 +2, duplicates 1", runs.read("OMI-2", "summary.md"))
@@ -119,7 +119,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
 
     def test_hidden_test_refuses_and_no_verify_runs(self):
         # Catches: a test pytest cannot collect passing the gate as if it ran.
-        ok, text, outside, jobs, runs = self._gate("build it", self._hidden_counts())
+        ok, text, outside, _stop, jobs, runs = self._gate("build it", self._hidden_counts())
         self.assertFalse(ok)
         self.assertEqual(outside, [])
         self.assertEqual(text, hidden_refusal(self._hidden_counts()["hidden_tests"]))
@@ -127,12 +127,12 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertIn("hidden tests: FAIL 1", runs.read("OMI-2", "summary.md"))
 
     def test_hidden_test_refused_despite_may_drop_marker(self):
-        ok, text, _, _, _ = self._gate("build it\n\n**Tests:** may drop (feature removed)", self._hidden_counts())
+        ok, text, _, _, _, _ = self._gate("build it\n\n**Tests:** may drop (feature removed)", self._hidden_counts())
         self.assertFalse(ok)
         self.assertIn("pytest cannot collect", text)
 
     def test_no_hidden_tests_records_ok(self):
-        _, _, _, _, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)")
+        _, _, _, _, _, runs = self._gate("build it\n\n**Tests:** may drop (feature removed)")
         self.assertIn("hidden tests: ok", runs.read("OMI-2", "summary.md"))
 
     def _comment_counts(self):
@@ -142,7 +142,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
 
     def test_gate_refuses_lost_comments(self):
         # Catches: comments and shortcut: markers lost in a move passing the gate.
-        ok, text, outside, jobs, runs = self._gate("build it", self._comment_counts())
+        ok, text, outside, _stop, jobs, runs = self._gate("build it", self._comment_counts())
         self.assertFalse(ok)
         self.assertEqual(outside, [])
         self.assertTrue(text.startswith("The gate refused the change: it removes 3 comment or docstring lines"))
@@ -150,7 +150,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertIn("comments: FAIL -3 +1, shortcuts -1 +0", runs.read("OMI-2", "summary.md"))
 
     def test_gate_allows_comment_loss_with_marker(self):
-        ok, _, _, jobs, runs = self._gate("build it\n\n**Comments:** may drop (dead code removed)",
+        ok, _, _, _stop, jobs, runs = self._gate("build it\n\n**Comments:** may drop (dead code removed)",
                                           self._comment_counts())
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
@@ -162,7 +162,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
                   "duplicates": [],
                   "files": [{"path": "tests/test_a.py", "removed": 1, "added": 1,
                              "asserts_removed": 3, "asserts_added": 1}]}
-        ok, text, _, _, runs = self._gate("build it", counts)
+        ok, text, _, _, _, runs = self._gate("build it", counts)
         self.assertFalse(ok)
         self.assertTrue(text.startswith("The gate refused the change:\n"), text)
         self.assertIn("It removes 3 assertion lines and adds 1.", text)
@@ -180,7 +180,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         counts = {"ok": True, "removed": 0, "added": 0, "comments_removed": 3, "comments_added": 1,
                   "shortcuts_removed": 0, "shortcuts_added": 0,
                   "comment_files": {"a.go": {"comments_removed": 3, "comments_added": 1}}, "files": []}
-        ok, _, _, jobs, runs = self._gate("build it", counts, planned)
+        ok, _, _, _stop, jobs, runs = self._gate("build it", counts, planned)
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("comments: ok -3 +1, shortcuts -0 +0, excused by findings: a.go",
@@ -193,7 +193,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         counts = {"ok": True, "removed": 0, "added": 0, "comments_removed": 3, "comments_added": 1,
                   "shortcuts_removed": 0, "shortcuts_added": 0,
                   "comment_files": {"a.go": {"comments_removed": 3, "comments_added": 1}}, "files": []}
-        ok, _, _, _, runs = self._gate("build it", counts, planned)
+        ok, _, _, _, _, runs = self._gate("build it", counts, planned)
         self.assertTrue(ok)
         summary = runs.read("OMI-2", "summary.md")
         self.assertEqual(summary.count("excused by findings: a.go"), 2)   # tests: and comments: lines
@@ -202,7 +202,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
     def test_finding_for_another_item_does_not_excuse(self):
         # Catches: any planned finding's file excusing a loss, without fixed_by this task.
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-9", "file": "a.go"}]
-        ok, text, _, jobs, runs = self._gate("build it", self._comment_counts(), planned)
+        ok, text, _, _stop, jobs, runs = self._gate("build it", self._comment_counts(), planned)
         self.assertFalse(ok)
         self.assertTrue(text.startswith("The gate refused the change: it removes 3 comment or docstring lines"))
         self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
@@ -210,7 +210,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
 
     def test_planned_finding_excuses_assertion_loss(self):
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "tests/test_a.py"}]
-        ok, _, _, jobs, runs = self._gate("build it", self._assert_counts("tests/test_a.py"), planned)
+        ok, _, _, _stop, jobs, runs = self._gate("build it", self._assert_counts("tests/test_a.py"), planned)
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
         self.assertIn("tests: ok -1 +1, asserts -3 +1, duplicates 0, excused by findings: tests/test_a.py",
@@ -226,7 +226,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # next gate (finding no longer planned) refuses the comment deletion it asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, text, _, _, _ = self._gate("build it", self._comment_counts_a(), planned,
+        ok, text, _, _, _, _ = self._gate("build it", self._comment_counts_a(), planned,
                                        state=state, verify_results=[{"ok": False, "exit": 1, "tail": "boom"}])
         self.assertFalse(ok)
         self.assertIn("exited 1", text)
@@ -237,10 +237,10 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # before a later gate, the next gate refusing the loss the finding asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, _, _, _, _ = self._gate("build it", self._comment_counts_a(), planned,
+        ok, _, _, _, _, _ = self._gate("build it", self._comment_counts_a(), planned,
                                     state=state, verify_results=[{"ok": False, "exit": 1, "tail": "boom"}])
         self.assertFalse(ok)
-        ok, _, _, jobs, runs = self._gate("build it", self._comment_counts_a(), [],
+        ok, _, _, _stop, jobs, runs = self._gate("build it", self._comment_counts_a(), [],
                                           state=state, verify_results=[{"ok": True, "exit": 0, "tail": ""}])
         self.assertTrue(ok)
         self.assertTrue(any("verify" in call[2] for call in jobs.job_calls))
@@ -251,7 +251,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
     def test_no_planned_finding_and_no_saved_list_refuses(self):
         # Catches: any saved/absent excuse passing a loss no finding ever asked for (a finding
         # skipped or released before the first gate is never excused).
-        ok, text, _, jobs, runs = self._gate("build it", self._comment_counts_a(), [])
+        ok, text, _, _stop, jobs, runs = self._gate("build it", self._comment_counts_a(), [])
         self.assertFalse(ok)
         self.assertTrue(text.startswith("The gate refused the change: it removes 3 comment or docstring lines"))
         self.assertFalse(any("verify" in call[2] for call in jobs.job_calls))
@@ -268,7 +268,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
                     "shortcuts_removed": 0, "shortcuts_added": 0,
                     "comment_files": {"a.go": {"comments_removed": 3, "comments_added": 1},
                                       "b.go": {"comments_removed": 3, "comments_added": 1}}, "files": []}
-        ok, _, _, _, runs = self._gate("build it", counts_b, later, state=state)
+        ok, _, _, _, _, runs = self._gate("build it", counts_b, later, state=state)
         self.assertTrue(ok)
         self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go", "b.go"])
         self.assertIn("excused by findings: a.go, b.go", runs.read("OMI-2", "summary.md"))
@@ -278,11 +278,12 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # the comment deletion the finding asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, text, outside, _jobs, _runs = self._gate(
+        ok, text, outside, stop, _jobs, _runs = self._gate(
             "build it", findings=planned, state=state,
             job_results=[{"ok": False, "noop": False, "head_sha": "head", "conflicts": ["a.go"]}])
         self.assertFalse(ok)
         self.assertEqual(outside, [])
+        self.assertIsNone(stop)
         self.assertIn("- a.go", text)
         self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
 
@@ -291,7 +292,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # the comment deletion the finding asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, text, outside, _jobs, _runs = self._gate(
+        ok, text, outside, stop, _jobs, _runs = self._gate(
             "build it", findings=planned, state=state,
             job_results=[REBASED, {"ok": False, "outside": ["outside.go"]}])
         self.assertFalse(ok)
