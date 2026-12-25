@@ -583,7 +583,6 @@ test("diffSnapshots leaves live out of the compare", () => {
 
 const pad2 = (n) => String(n).padStart(2, "0");
 const localTipTime = (iso) => { const d = new Date(iso); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
-const localTipDateTime = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${localTipTime(iso)}`; };
 
 test("the detail panel layers above sticky headers and its toast above the panel", async () => {
   const { readFile } = await import("node:fs/promises");
