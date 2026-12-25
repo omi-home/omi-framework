@@ -494,7 +494,7 @@ class CheckTree(unittest.TestCase):
     def test_checker_passes_its_own_rules(self):
         # Catches (F-79, Task 8 Step 1): the architecture checker failing its own rules
         # (adapters import, file I/O in use_cases, dividers) with architecture on. The
-        # config's app covers omi-skills/scripts/omi_lint/architecture and its tests.
+        # config's app covers omi-lint/scripts/omi_lint/architecture and its tests.
         from omi_lint.shared.adapters.file_source import FileSource
         from omi_lint.shared.domain.config import App, Config
         root = Path(__file__).resolve().parents[3]

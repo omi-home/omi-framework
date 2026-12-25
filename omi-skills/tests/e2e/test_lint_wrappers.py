@@ -133,7 +133,7 @@ class Wrappers(unittest.TestCase):
             with self.subTest(args=args):
                 got = subprocess.run([sys.executable, str(fake / "scripts" / "omi-check.py"), *args],
                                      capture_output=True, text=True, encoding="utf-8", timeout=30,
-                                     env=dict(os.environ, OMI_LINT_DIR="", HOME=str(home), **extra))
+                                     env=dict(os.environ, OMI_LINT_DIR="", HOME=str(home), USERPROFILE=str(home), **extra))
                 self.assertEqual(got.returncode, 1, got.stderr)
                 self.assertIn("[layout]", got.stdout)
 
@@ -152,7 +152,7 @@ class Wrappers(unittest.TestCase):
                 p = subprocess.run([sys.executable, str(SCRIPTS / name), *args], capture_output=True,
                                    text=True, encoding="utf-8", timeout=30,
                                    env=dict(os.environ, OMI_LINT_DIR=str(nowhere),
-                                            HOME=str(self.tmp / "nohome"),
+                                            HOME=str(self.tmp / "nohome"), USERPROFILE=str(self.tmp / "nohome"),
                                             CLAUDE_PROJECT_DIR=""), cwd=str(self.tmp))
                 self.assertEqual(p.returncode, 2, (name, p.stdout, p.stderr))
                 self.assertEqual(p.stderr.strip().splitlines(), [INSTALL], (name, p.stderr))

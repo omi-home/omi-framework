@@ -13,7 +13,7 @@ def main() -> None:
     try:
         result = run_check(root)
     except ConfigError as e:
-        emit({"systemMessage": f"omi-skills: {e}"})
+        emit({"systemMessage": f"omi-check: {e}"})
         return
     if result is None:
         return

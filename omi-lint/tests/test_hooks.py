@@ -95,6 +95,7 @@ class StopHook(unittest.TestCase):
         code, out = stop(root)
         self.assertEqual(code, 0)
         self.assertNotIn("decision", out)
+        self.assertTrue(out["systemMessage"].startswith("omi-check: "), out["systemMessage"])
         self.assertIn(".omi/omi-setting.json", out["systemMessage"])
 
     def test_hooks_json_commands_run_with_only_python3(self):

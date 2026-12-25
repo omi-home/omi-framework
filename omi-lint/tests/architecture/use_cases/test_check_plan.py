@@ -360,7 +360,7 @@ class CheckPlan(unittest.TestCase):
         # Catches (OMI-325): Create: omi-skills/scripts/omi_new.py +
         # Create: omi-skills/tests/test_omi_new.py refused as unmirrored because
         # the top-level test only proposed <pkg>/omi_new.py.
-        files = {**BASE, "omi-skills/scripts/omi_lint/__init__.py": ""}
+        files = {**BASE, "omi-skills/scripts/omi_skills/__init__.py": ""}
         found = findings(plan(
             "- Create: `omi-skills/scripts/omi_new.py`",
             "- Create: `omi-skills/tests/test_omi_new.py`"), files=files)

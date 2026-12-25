@@ -146,7 +146,7 @@ class Wrapper(unittest.TestCase):
     def test_wrapper_file_is_a_py_directly_in_scripts(self):
         # Catches: a package module or a nested scripts/ subfolder file read as a wrapper.
         self.assertTrue(is_wrapper_file("omi-skills/scripts/omi_debt.py"))
-        self.assertFalse(is_wrapper_file("omi-skills/scripts/omi_lint/entry/debt_cli.py"))
+        self.assertFalse(is_wrapper_file("omi-skills/scripts/omi_skills/entry/debt_cli.py"))
         self.assertFalse(is_wrapper_file("omi-squad/scripts/jobs/run.py"))
         self.assertFalse(is_wrapper_file("omi-skills/scripts/readme.md"))
 
