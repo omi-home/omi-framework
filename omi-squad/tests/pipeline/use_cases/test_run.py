@@ -175,7 +175,8 @@ class SafeInMemory(unittest.TestCase):
         self.runs.write("OMI-2", "run-1.json", "{}\n")
         with mock.patch.object(run_task_use, "run_task", self._retry_then_infra):
             stop = _safe(self.p, None, "OMI-2", {})
-            self.assertEqual((stop.kind, stop.detail), ("infra", "docker down"))
+            self.assertEqual((stop.kind, stop.detail),
+                             ("infra", "docker down; resume with `omi_squad.py gate OMI-2`"))
             self.assertEqual(self.runs.read("OMI-2", "summary.md"), "\nretry: attempts reset by main (was 3)\n")
             self.state.save("OMI-2", {"retries": []})
             _safe(self.p, None, "OMI-2", {})   # the line is already there: not written again

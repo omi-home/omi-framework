@@ -12,7 +12,7 @@ from . import merge
 from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
-from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope, locked_stop
+from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope, infra_resume, locked_stop
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
 from ...shared.domain.errors import InfraError, SquadError
@@ -126,7 +126,8 @@ def _max_attempts(key: str, attempts: int, limit: int) -> Stop:
 
 
 def _stop(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
-    """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was."""
+    """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was.
+    A parked `infra` stop names the command that resumes the task once its cause is fixed."""
     state = p.state.load(key)
     state["last_stop"] = stop.kind
     state.pop("hand_queued", None)   # parked again: a later hand `queue add` sets it anew
@@ -139,6 +140,10 @@ def _stop(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
     p.state.save(key, state)
     if stage and stage != "waiting":
         p.board.move_stage(key, "waiting")
+    if stop.kind == "infra" and parks:
+        stop = Stop(stop.key, stop.kind,
+                    f"{stop.detail}; resume with `{infra_resume(key, state.get('stage_before_wait'), p.runs.names(key, '*'))}`",
+                    sync=stop.sync)
     return stop
 
 

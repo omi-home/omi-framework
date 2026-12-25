@@ -319,6 +319,21 @@ class RunFolderInMemory(unittest.TestCase):
         self.assertIn(("move_stage", "OMI-2", "waiting"), self.board.calls)
         self.assertEqual(self.state.load("OMI-2")["stage_before_wait"], "gate")
 
+    def test_parked_infra_stop_named_running_resumes_with_run(self):
+        # Catches: a parked infra stop naming no way back, so main re-runs the wrong command.
+        from omi_squad.pipeline.domain.stops import Stop
+        self.runs.write("OMI-2", "run-1.json", "{}\n")
+        self.board.item["stage"] = "running"
+        stop = _stop(self.p, None, "OMI-2", Stop("OMI-2", "infra", "docker down"))
+        self.assertTrue(stop.detail.endswith("; resume with `omi_squad.py run OMI-2`"), stop.detail)
+        self.assertIn(("move_stage", "OMI-2", "waiting"), self.board.calls)
+
+    def test_unparked_infra_stop_before_any_run_keeps_its_detail(self):
+        # Catches: a freed-back-to-ready infra stop telling main a resume it cannot run (nothing started).
+        from omi_squad.pipeline.domain.stops import Stop
+        stop = _stop(self.p, None, "OMI-2", Stop("OMI-2", "infra", "slot gone"))
+        self.assertEqual(stop.detail, "slot gone")
+
     def test_names_lists_the_run_folder(self):
         # Catches: a numbered message (gate-fail-<n>.md) overwriting an earlier one because names were missed.
         self.runs.write("OMI-2", "gate-fail-1.md", "x")

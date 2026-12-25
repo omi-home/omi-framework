@@ -3,7 +3,7 @@ import unittest
 
 import helpers  # noqa: F401
 from omi_squad.shared.domain.errors import SquadError
-from omi_squad.pipeline.domain.stops import Stop, WAIT_FOR_MAIN, auto_scope, locked_stop, needs_main, stage_before_wait, waits_for_main
+from omi_squad.pipeline.domain.stops import Stop, WAIT_FOR_MAIN, auto_scope, infra_resume, locked_stop, needs_main, stage_before_wait, waits_for_main
 
 
 class Stops(unittest.TestCase):
@@ -90,6 +90,22 @@ class Stops(unittest.TestCase):
         self.assertFalse(auto_scope("omi-board/scripts/omi_board/docs/x.py", files))
         self.assertFalse(auto_scope("omi-board/scripts/omi_board/tests/test_x.py", files))
         self.assertFalse(auto_scope("omi-board/scripts/README.md", files))
+
+    def test_infra_resume_running_runs_the_task(self):
+        # Catches: main told to re-gate a task whose engineer never finished, dropping its findings path.
+        self.assertEqual(infra_resume("OMI-2", "running", []), "omi_squad.py run OMI-2")
+
+    def test_infra_resume_fixing_resumes_the_latest_fix_file(self):
+        # Catches: `fix-2.md` winning over `fix-10.md` (string order), so main answers the stale message.
+        names = ["fix-2.md", "fix-10.md", "gate-1.md", "run-1.json"]
+        self.assertEqual(infra_resume("OMI-2", "fixing", names),
+                         "omi_squad.py fix OMI-2 .omi/squad/runs/OMI-2/fix-10.md")
+
+    def test_infra_resume_falls_back_to_gate(self):
+        # Catches: a task stopped before/at the gate told to run again instead of re-gating it.
+        self.assertEqual(infra_resume("OMI-2", "gate", ["fix-1.md"]), "omi_squad.py gate OMI-2")
+        self.assertEqual(infra_resume("OMI-2", None, []), "omi_squad.py gate OMI-2")
+        self.assertEqual(infra_resume("OMI-2", "fixing", []), "omi_squad.py gate OMI-2")
 
     def test_stage_before_wait(self):
         state = {"stage_before_wait": "review"}

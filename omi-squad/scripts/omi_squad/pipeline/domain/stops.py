@@ -53,6 +53,18 @@ def locked_stop(key: str, error: str, rerun: str) -> Stop:
     return Stop(key, "locked", f"{paths}; rerun `{rerun}` after {', '.join(holders)} merge")
 
 
+def infra_resume(key: str, stage: str | None, names: list[str]) -> str:
+    """The command that resumes a task parked at an `infra` stop: `run` while it was running, `fix` with the
+    latest fix file while fixing, else `gate`. Each starts with `omi_squad.py `."""
+    if stage == "running":
+        return f"omi_squad.py run {key}"
+    if stage == "fixing":
+        numbers = [int(m.group(1)) for name in names if (m := re.fullmatch(r"fix-(\d+)\.md", name))]
+        if numbers:
+            return f"omi_squad.py fix {key} .omi/squad/runs/{key}/fix-{max(numbers)}.md"
+    return f"omi_squad.py gate {key}"
+
+
 def stage_before_wait(item: dict, state: dict) -> str | None:
     """The item's stage, or for a waiting item the stage it stopped at (`state` is the item's run state)."""
     if item["stage"] == "waiting":

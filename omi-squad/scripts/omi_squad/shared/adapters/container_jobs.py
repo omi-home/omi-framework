@@ -26,9 +26,9 @@ class ContainerJobs:
             raise InfraError(f"{job_name} {args[0]} in {name}: {data.get('error')}")
         return data
 
-    def prepare_slot(self, name: str, repo: str, key: str) -> dict:
-        """Workspace files of the container, then the task branch. The harness's own files (the role's rules) are
-        written before each run, not here."""
+    def prepare_slot(self, name: str, repo: str, key: str, keep_work: bool = False) -> dict:
+        """Workspace files of the container, then the task branch. `keep_work` pushes the slot's unpushed
+        engineer work first. The harness's own files (the role's rules) are written before each run, not here."""
         sq = self.sq
         for host, target in ((sq.root / ".omi" / "omi-setting.json", "/ws/.omi/omi-setting.json"),
                              (sq.root / ".omi" / "state" / "state.json", "/ws/.omi/state/state.json"),
@@ -38,9 +38,11 @@ class ContainerJobs:
                 if host.name == "omi-setting.json":
                     text = _setting_for_repo(text, sq.root, repo)
                 self.containers.write_file(name, target, text)
-        return self.job(name, "slot_job", "prepare", "--repo", f"/ws/{repo}",
-                        "--hub", f"/hub/{hub_path(sq, repo).name}", "--branch", f"task/{key}",
-                        "--base", sq.base_branch)
+        argv = ["prepare", "--repo", f"/ws/{repo}", "--hub", f"/hub/{hub_path(sq, repo).name}",
+                "--branch", f"task/{key}", "--base", sq.base_branch]
+        if keep_work:
+            argv += ["--keep-work", "--message", f"chore: leftovers of {key}"]
+        return self.job(name, "slot_job", *argv)
 
 
 def _setting_for_repo(text: str, root: Path, repo: str) -> str:

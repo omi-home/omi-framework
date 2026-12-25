@@ -59,7 +59,10 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     `h`; `session` ({"id", "message", "model", "harness"}) is resumed instead when the picked profile can go on with
     it, and run fresh once when the harness no longer has it (`h.session_gone`). A usage limit rests the account and moves the step to the next pick in the same
     step (at most once per account), in the new pick's container (the engineer's share the task's work volume),
-    resuming the limited session when the new profile can, else rerunning from the pushed branch. A gateway credential
+    resuming the limited session when the new profile can, else rerunning from the pushed branch (its uncommitted
+    leftovers dropped, its commits kept). An engineer slot is prepared with `--keep-work`: work an earlier run
+    never pushed (an infra/quota stop, a collection that never finished) reaches the hub before the branch resets.
+    A gateway credential
     error (`h.provider_unavailable`) on a picked, not forced, profile moves the step to the next profile of the level
     the same way, without resting the account; none left → Outcome("infra"), or Outcome("quota") while one of them
     rests. A start that dies on the shared database lock (`h.start_locked`) finishes its row as `error` and
@@ -127,7 +130,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     if n > 1:   # start the rerun from the pushed branch, not the earlier run's leftovers
                         p.containers.exec_(name, ["git", "reset", "-q", "--hard"], workdir=workdir, check=False)
                         p.containers.exec_(name, ["git", "clean", "-q", "-f", "-d"], workdir=workdir, check=False)
-                    prepared = p.jobs.prepare_slot(name, repo, key)
+                    prepared = p.jobs.prepare_slot(name, repo, key, keep_work=role == "engineer")
                     state = p.state.load(key)
                     if state["base_sha"] is None:
                         state["base_sha"] = prepared["base_sha"]

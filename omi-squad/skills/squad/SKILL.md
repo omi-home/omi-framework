@@ -57,7 +57,7 @@ session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Need
 | `quality-control <repo> failed: <ids>` | each FAIL is a `bug` item with Files; run the bugs, then `<omi-squad> quality-control <repo>` again (re-checks only non-PASS criteria) |
 | `quality-control <repo> cannot_check: <ids>` | list them to the user; on acceptance run `<omi-squad> quality-control accept <repo> [--criterion <id> ...] --reason "<text>"`, then release |
 | any `quality-control` stop with `Docker changed during the run: ...` or `not removed: ...` | tell the user before the next run, which takes it for what was always there; remove nothing yourself. A `gone ... (this workspace's own)` needs no report when a task merged during the run: the merge removed its own group |
-| `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it |
+| `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it. `infra` parked: run the command the stop names (`resume with ...`) once the cause is fixed |
 
 Gate failures and rebase conflicts reach you only for an item you hand-queued (`queue add`); in a run the engineer gets them. After a `queue add` while a run is live, check `status` for the item: that run drains it without printing its stop. After a killed command, run what `status` prints under orphaned (`gate OMI-n` or `fix OMI-n <file>`): it pushes the engineer's work first, then goes on from there. `refused: another command is running this item` → that command is still alive; wait for its stop line.
 

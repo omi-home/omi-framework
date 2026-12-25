@@ -259,6 +259,29 @@ class AgentRunFakes(unittest.TestCase):
         self.assertIn("run-1.json", self.files.runs["OMI-2"])
         self.assertEqual(len([c for c in board.calls if c[0] == "pick_for"]), 1)   # no other profile picked
 
+    def _run_role(self, role, kind):
+        picks = [{"profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        jobs = FakeJobs()
+        ports = fake_ports(board=FakeBoard(picks=picks), containers=FakeContainers(), jobs=jobs,
+                           harnesses=FakeHarnesses({"fake": _Adapter([_parsed()])}), files=self.files)
+        outcome = agent_run(ports, self.sq, "OMI-2", kind=kind, role=role, finish=role == "engineer",
+                            fresh=lambda h, m, e: h.build_cmd("", role, m, e))
+        self.assertIsNone(outcome)
+        return jobs
+
+    def test_engineer_run_prepares_with_keep_work(self):
+        # Catches: an engineer rerun's prepare dropping commits a stopped run never pushed.
+        jobs = self._run_role("engineer", "eng")
+        self.assertEqual(len(jobs.prepared_calls), 1)
+        self.assertEqual(jobs.kept_calls, jobs.prepared_calls)
+
+    def test_reviewer_run_prepares_without_keep_work(self):
+        # Catches: a reviewer slot's local changes being rescued onto the task branch.
+        jobs = self._run_role("reviewer", "rev")
+        self.assertEqual(len(jobs.prepared_calls), 1)
+        self.assertEqual(jobs.kept_calls, [])
+
     def test_role_rules_packet_and_finish_go_through_the_ports(self):
         # Catches: the role's AGENTS.md or the packet's report section read from somewhere else, finish.json lost.
         templates = FakeTemplates({("engineer", "AGENTS.md"): "engineer rules",

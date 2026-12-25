@@ -9,6 +9,7 @@ from omi_squad.pipeline.use_cases.run import run
 from omi_squad.plan.use_cases.next_tasks import next_tasks as plan_next_tasks
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases import dispatch as agents_dispatch_mod
+from omi_squad.shared.adapters.docker.containers import DockerContainers
 from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.domain.errors import InfraError, SquadError
 
@@ -71,6 +72,32 @@ class RefusedDispatch(PipelineBase):
         state = RunState(self.sq).load("OMI-2")
         self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("gate", "infra"))
         self.assertTrue(waits_for_main(self.board.show("OMI-2")))
+
+    def test_push_failure_after_engineer_commits_keeps_its_commit_on_the_next_run(self):
+        # Catches: the push failing after the engineer committed (its container work kept on the volume),
+        # then the next run's prepare resetting the branch and dropping that commit (OMI-553).
+        from helpers import git
+        first = self.fake.agent_writes({"a.go": "package a // first\n"})
+        seen = []
+
+        def agent(slot, argv, cwd):
+            seen.append(argv)
+            return first(slot, argv, cwd)
+        self.fake.agent = agent
+        fake_exec = DockerContainers.exec_
+
+        def exec_(_c, slot, argv, **kwargs):
+            if any(a.endswith("slot_job.py") for a in argv) and "finish" in argv:
+                raise InfraError("docker push failed")
+            return fake_exec(_c, slot, argv, **kwargs)
+        with mock.patch.object(DockerContainers, "exec_", exec_):
+            first_stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(first_stops), [("OMI-2", "infra")], first_stops)
+        self.assertEqual(git(self.fake.hub(), "branch", "--list", "task/OMI-2"), "")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // second\n"})
+        second_stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(second_stops), [("OMI-2", "merged")], second_stops)
+        self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // first")
 
 
 if __name__ == "__main__":

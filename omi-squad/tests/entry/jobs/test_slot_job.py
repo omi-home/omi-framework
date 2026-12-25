@@ -19,6 +19,70 @@ class SlotJob(JobRepos):
         self.assertEqual(again["head_sha"], fin["head_sha"])
         self.assertEqual(git(other, "branch", "--show-current"), "task/OMI-1")
 
+    def _prepare(self, path, *extra):
+        return job("slot_job", "prepare", "--repo", path, "--hub", self.hub, "--branch", "task/OMI-1", *extra)
+
+    def test_prepare_keep_work_pushes_a_commit_the_hub_has_no_branch_for(self):
+        # Catches: a rerun's prepare dropping commits never pushed (an infra/quota stop) because the hub
+        # had no task branch yet to stay on.
+        path, _ = self.clone("OMI-1")
+        commit(path, {"a.txt": "mine\n"}, "feat: one")
+        head = git(path, "rev-parse", "HEAD")
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["rescued"], data["created"]), (True, False))
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), head)
+        self.assertEqual(data["head_sha"], head)
+
+    def test_prepare_keep_work_pushes_uncommitted_changes(self):
+        # Catches: uncommitted work dropped by prepare's checkout, never committed first.
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        (path / "new.txt").write_text("x\n", encoding="utf-8")
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertTrue(data["rescued"])
+        self.assertEqual(git(self.hub, "show", "task/OMI-1:new.txt"), "x")
+        self.assertEqual(data["head_sha"], git(self.hub, "rev-parse", "task/OMI-1"))
+
+    def test_prepare_without_keep_work_drops_unpushed_work(self):
+        # Catches: the gate/reviewer/merge slots suddenly pushing their own local changes.
+        path, _ = self.clone("OMI-1")
+        commit(path, {"a.txt": "mine\n"}, "feat: one")
+        code, data = self._prepare(path)
+        self.assertEqual(code, 0, data)
+        self.assertFalse(data["rescued"])
+        self.assertEqual(git(self.hub, "branch", "--list", "task/OMI-1"), "")
+
+    def test_prepare_keep_work_with_nothing_new_takes_the_rebased_hubs_head(self):
+        # Catches: an empty slot forcing its old branch over the hub's rebased one.
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        rebased = self._rebase_on_hub()
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["rescued"], data["created"]), (False, False))
+        self.assertEqual(data["head_sha"], rebased)
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), rebased)
+
+    def test_prepare_keep_work_fails_when_the_hub_branch_moved(self):
+        # Catches: prepare overwriting the hub's moved branch, or dropping the slot's commits silently.
+        path = self.task_commit("OMI-1", {"a.txt": "one\n"})
+        commit(path, {"a.txt": "two\n"}, "feat: two")
+        head = git(path, "rev-parse", "HEAD")
+        rebased = self._rebase_on_hub()
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 1, data)
+        self.assertIn("error", data)
+        self.assertEqual(git(self.hub, "rev-parse", "task/OMI-1"), rebased)
+        self.assertEqual(git(path, "rev-parse", "HEAD"), head)
+
+    def test_prepare_keep_work_on_a_missing_clone_clones_as_today(self):
+        # Catches: rescue running before the clone exists, so a fresh slot cannot be prepared.
+        path = self.tmp / "fresh-slot"
+        code, data = self._prepare(path, "--keep-work", "--message", "chore: leftovers of OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["rescued"], data["created"]), (False, True))
+        self.assertEqual(git(path, "branch", "--show-current"), "task/OMI-1")
+
     def test_prepare_removes_the_index_lock_of_a_killed_git(self):
         # Catches: a gate container stopped in the middle of a git command failing every later gate.
         path = self.task_commit("OMI-1", {"a.txt": "one\n"})

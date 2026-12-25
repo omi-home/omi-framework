@@ -1,6 +1,6 @@
 """Engineer/reviewer slot git work: prepare a task branch, push what the agent did, reset the slot.
 
-python3 slot_job.py prepare --repo DIR --hub HUB.git --branch task/KEY [--base develop]
+python3 slot_job.py prepare --repo DIR --hub HUB.git --branch task/KEY [--base develop] [--keep-work]
 python3 slot_job.py finish  --repo DIR --branch task/KEY --message MSG [--base develop]
 python3 slot_job.py rescue  --repo DIR --branch task/KEY --message MSG [--base develop]
 python3 slot_job.py reset   --repo DIR [--base develop] [--delete task/KEY]
@@ -15,17 +15,20 @@ from jobkit import JobError, git, lines, ok, run
 
 def prepare(args) -> dict:
     repo = Path(args.repo)
+    rescued = False
     if not (repo / ".git").exists():
         repo.parent.mkdir(parents=True, exist_ok=True)
         git(repo.parent, "clone", "-q", str(args.hub), repo.name)
     else:
         (repo / ".git" / "index.lock").unlink(missing_ok=True)   # a git killed with its container; none runs now
+        if args.keep_work:
+            rescued = rescue(args)["pushed"]   # the checkout below would drop work the hub never got
         git(repo, "fetch", "-q", "--prune", "origin")
     remote = f"origin/{args.branch}"
     created = not ok(repo, "rev-parse", "--verify", "-q", remote)
     git(repo, "checkout", "-q", "-B", args.branch, f"origin/{args.base}" if created else remote)
     return {"branch": args.branch, "base_sha": git(repo, "rev-parse", f"origin/{args.base}"),
-            "head_sha": git(repo, "rev-parse", "HEAD"), "created": created}
+            "head_sha": git(repo, "rev-parse", "HEAD"), "created": created, "rescued": rescued}
 
 
 def finish(args) -> dict:
@@ -90,6 +93,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--hub")
     p.add_argument("--branch")
     p.add_argument("--base", default="develop")
+    p.add_argument("--keep-work", action="store_true")
     p.add_argument("--message", default="chore: leftovers")
     p.add_argument("--delete")
     return p
