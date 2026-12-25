@@ -112,10 +112,11 @@ def _nudge_proof(p: Ports, sq: Squad, key: str, profile: str | None = None) -> S
 
 
 def _collect_killed(p: Ports, key: str) -> Stop | None:
-    """The outcome of a rescued run. With no result and no report the run was only cut short: `no_report`, so the
-    engineer resumes uncounted."""
+    """The outcome of a rescued run. A killed run's result is only ever a failure (the command died): an
+    `infra` outcome means the run was cut short, whatever report survived it, so `no_report` and the
+    engineer resumes uncounted. A new infra failure of that resume stops as `infra` as usual."""
     outcome = p.agents.collect(key)
-    if outcome.kind == "infra" and parse_report(p.runs.read(key, "report.md") or "")["status"] is None:
+    if outcome.kind == "infra":
         outcome = Outcome("no_report", outcome.detail)
     return _outcome_stop(key, outcome)
 
@@ -142,7 +143,7 @@ def _stop(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
         p.board.move_stage(key, "waiting")
     if stop.kind == "infra" and parks:
         stop = Stop(stop.key, stop.kind,
-                    f"{stop.detail}; resume with `{infra_resume(key, state.get('stage_before_wait'), p.runs.names(key, '*'))}`",
+                    f"{stop.detail}; resume with `{infra_resume(key, state.get('stage_before_wait'), state.get('round_file'))}`",
                     sync=stop.sync)
     return stop
 
@@ -190,14 +191,18 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             lock_error = exc
     rescuing = start == "recover" or (start == "fix" and p.board.show(key)["stage"] in RESCUE_STAGES)
     if rescuing:
-        # Until its work is rescued the item is not parked: at `waiting` no later command would rescue it, and
-        # the next branch reset would drop the commits.
+        # An item not at `waiting` is not parked until its work is rescued: at `waiting` no later
+        # command would rescue it, and the next branch reset would drop the commits. An item
+        # already parked keeps its place and the stop names its resume command through _stop.
         if lock_error is not None:
             return locked_stop(key, str(lock_error), rerun)
         try:
             p.agents.rescue(key)
         except InfraError as exc:
-            return Stop(key, "infra", str(exc))
+            stop = Stop(key, "infra", str(exc))
+            if p.board.show(key)["stage"] == "waiting":
+                return _stop(p, sq, key, stop)
+            return stop
     if start in ("review", "gate") or lock_error is not None:
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":

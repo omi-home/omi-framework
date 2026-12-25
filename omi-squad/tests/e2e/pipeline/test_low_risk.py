@@ -279,6 +279,40 @@ class LowRisk(PipelineBase):
         self.assertNotIn("feat: OMI-2", git(self.fake.hub(), *HUB_LOG))
         self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
 
+    def test_infra_stop_at_a_gate_fail_round_names_that_round_and_resuming_it_merges(self):
+        # Catches: an infra stop at the gate-fail round naming `fix` with an older message than the gate
+        # failure (or none), so the engineer never sees the failure and main cannot resume the round.
+        from omi_squad.agents.use_cases.dispatch import dispatch as agents_dispatch
+        from omi_squad.shared.adapters.docker.containers import DockerContainers
+        self.fake.verify_plan.write_text("1")          # the gate fails once
+        runs = [self.fake.agent_writes({"a.go": "package a // mine\n"}),
+                self.fake.agent_writes({"a.go": "package a // fixed\n"})]
+
+        def agent(slot, argv, cwd):
+            return (runs.pop(0) if len(runs) > 1 else runs[0])(slot, argv, cwd)
+
+        self.fake.agent = agent
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("main answers the task\n", encoding="utf-8")
+        fake_exec = DockerContainers.exec_
+
+        def exec_(_c, slot, argv, **kwargs):
+            joined = " ".join(argv)
+            if "gate-fail-1.md" in joined:
+                raise InfraError("docker down")
+            return fake_exec(_c, slot, argv, **kwargs)
+
+        with mock.patch.object(DockerContainers, "exec_", exec_):
+            stops = run(self.ports(), self.sq, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-2", "infra")], stops)
+        self.assertIn("gate-fail-1.md", stops[0].detail, stops[0].detail)
+        self.assertEqual(RunState(self.sq).load("OMI-2")["round_file"], "gate-fail-1.md")
+        # Running the command the stop names sends the engineer the gate failure.
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // fixed\n"})
+        code, out, err = run_cli(self.sq.root, "fix", "OMI-2", str(self.fake.runs("OMI-2") / "gate-fail-1.md"))
+        self.assertEqual((code, out.strip()), (0, f"OMI-2 merged: {git(self.fake.hub(), 'rev-parse', 'develop')}"), err)
+        self.assertEqual(git(self.fake.hub(), "show", "develop:a.go"), "package a // fixed")
+
     def test_gate_on_a_task_parked_infra_from_running_does_not_go_to_review(self):
         # Catches: `infra` added wholesale to the gate's go-on stops, sending half-done running work to
         # review instead of resuming it with `run`.

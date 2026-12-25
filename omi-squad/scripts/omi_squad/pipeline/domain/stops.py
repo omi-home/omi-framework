@@ -53,15 +53,15 @@ def locked_stop(key: str, error: str, rerun: str) -> Stop:
     return Stop(key, "locked", f"{paths}; rerun `{rerun}` after {', '.join(holders)} merge")
 
 
-def infra_resume(key: str, stage: str | None, names: list[str]) -> str:
+def infra_resume(key: str, stage: str | None, round_file: str | None) -> str:
     """The command that resumes a task parked at an `infra` stop: `run` while it was running, `fix` with the
-    latest fix file while fixing, else `gate`. Each starts with `omi_squad.py `."""
+    round's own message while fixing (a numbered fix, gate-failure or conflict message), else `gate`, which
+    recovers the work and resumes the engineer. Each starts with `omi_squad.py `."""
     if stage == "running":
         return f"omi_squad.py run {key}"
-    if stage == "fixing":
-        numbers = [int(m.group(1)) for name in names if (m := re.fullmatch(r"fix-(\d+)\.md", name))]
-        if numbers:
-            return f"omi_squad.py fix {key} .omi/squad/runs/{key}/fix-{max(numbers)}.md"
+    if stage == "fixing" and round_file \
+            and re.fullmatch(r"(fix|gate-fail|conflict)-\d+\.md", round_file):
+        return f"omi_squad.py fix {key} .omi/squad/runs/{key}/{round_file}"
     return f"omi_squad.py gate {key}"
 
 

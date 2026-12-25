@@ -328,6 +328,19 @@ class RunFolderInMemory(unittest.TestCase):
         self.assertTrue(stop.detail.endswith("; resume with `omi_squad.py run OMI-2`"), stop.detail)
         self.assertIn(("move_stage", "OMI-2", "waiting"), self.board.calls)
 
+    def test_parked_infra_stop_at_fixing_resumes_with_the_round_file(self):
+        # Catches: `_stop` naming the latest numbered fix file instead of the state-recorded round file,
+        # so an infra stop at a gate-fail round tells main to resend an older message.
+        from omi_squad.pipeline.domain.stops import Stop
+        self.runs.write("OMI-2", "run-1.json", "{}\n")
+        self.runs.write("OMI-2", "fix-99.md", "older\n")
+        self.board.item["stage"] = "fixing"
+        self.state.save("OMI-2", {"round_file": "gate-fail-1.md"})
+        stop = _stop(self.p, None, "OMI-2", Stop("OMI-2", "infra", "docker down"))
+        self.assertTrue(stop.detail.endswith(
+            "; resume with `omi_squad.py fix OMI-2 .omi/squad/runs/OMI-2/gate-fail-1.md`"), stop.detail)
+        self.assertEqual(self.state.load("OMI-2")["stage_before_wait"], "fixing")
+
     def test_unparked_infra_stop_before_any_run_keeps_its_detail(self):
         # Catches: a freed-back-to-ready infra stop telling main a resume it cannot run (nothing started).
         from omi_squad.pipeline.domain.stops import Stop
@@ -419,6 +432,20 @@ class RescueFirst(PipelineBase):
         self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "/runs/OMI-2/report-nudge.md", "gate"]))
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
 
+    def test_recover_with_a_done_report_and_a_failed_last_run_resumes_the_engineer_once(self):
+        # Catches: the recovered run's failure stopping as infra for main even though the engineer wrote a
+        # DONE report, so the recovery is parked and the same stop names `run` and fails the same way
+        # forever; instead the engineer resumes once, uncounted, and a second infra failure of that resume
+        # stops as infra.
+        self.board.move_stage("OMI-2", "running")
+        ports = self._ports("Status: DONE\nRulings: none\n", resumed=Outcome("infra", "stop here"))
+        ports.agents.collect = lambda key: Outcome("infra", "the killed run failed")
+        stop = self._run(ports, start="recover")
+        self.assertEqual((stop.kind, stop.detail, self.seen),
+                         ("infra", "stop here; resume with `omi_squad.py gate OMI-2`",
+                          ["rescue", "/runs/OMI-2/report-nudge.md"]))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # the resume is not an attempt
+
     def test_run_with_a_profile_resumes_a_killed_run_on_it(self):
         # Catches: `run --profile P` on a killed command's item dropping P, so the last profile resumes (F-223).
         for killed, outcomes in (("no_report", ["infra"]), ("cut_off", ["no_report", "infra"])):
@@ -494,6 +521,35 @@ class RescueFirst(PipelineBase):
                                  message_file="/runs/OMI-2/fix-1.md")
                 self.assertEqual((stop.kind, stop.detail, self.seen), ("infra", "docker down", ["rescue"]))
                 self.assertEqual(self.board.show("OMI-2")["stage"], "running")
+
+    def test_a_failed_rescue_at_waiting_names_the_resume_command_and_keeps_the_stage_before_wait(self):
+        # Catches: the infra stop of a failed rescue for an item already parked at `waiting` carrying no
+        # resume command, so main cannot tell how to retry it, or the stage recorded before the wait
+        # rewritten to `waiting`.
+        state = RunState(self.sq).load("OMI-2")
+        state["stage_before_wait"] = "fixing"
+        state["round_file"] = "gate-fail-1.md"
+        RunState(self.sq).save("OMI-2", state)
+        self.board.move_stage("OMI-2", "waiting")
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "run-1.json").write_text("{}", encoding="utf-8")
+        stop = self._run(self._ports(rescue_error=InfraError("docker down")), start="recover")
+        self.assertEqual((stop.kind, self.seen), ("infra", ["rescue"]))
+        self.assertTrue(stop.detail.endswith(
+            "; resume with `omi_squad.py fix OMI-2 .omi/squad/runs/OMI-2/gate-fail-1.md`"), stop.detail)
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["stage_before_wait"], "fixing")
+
+    def test_a_failed_rescue_at_fixing_stays_unparked(self):
+        # Catches: a failed rescue parking the item at `waiting`, where `gate` and `fix` no longer rescue
+        # it, so the next command drops the unpushed commits. Compare the bare stop at `running` above.
+        self.board.move_stage("OMI-2", "fixing")
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "run-1.json").write_text("{}", encoding="utf-8")
+        stop = self._run(self._ports(rescue_error=InfraError("docker down")), start="fix",
+                         message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual((stop.kind, stop.detail, self.seen), ("infra", "docker down", ["rescue"]))
+        self.assertEqual(self.board.show("OMI-2")["stage"], "fixing")
 
     def test_a_lock_conflict_leaves_the_item_where_the_next_command_rescues_it(self):
         self.board.call("add", "task", "Other", "--repo", "sandbox/api")

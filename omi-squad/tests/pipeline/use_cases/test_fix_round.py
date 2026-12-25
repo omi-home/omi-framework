@@ -66,6 +66,31 @@ class FixRoundInfra(PipelineBase):
         fix_round(dataclasses.replace(self.ports(), agents=agents), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(order, [("refresh", "OMI-2"), ("resume", "OMI-2")])
 
+    def test_round_file_named_in_state_before_the_engineer_runs(self):
+        # Catches: the round's file not recorded, so an infra stop at the resume names an older message
+        # (the latest numbered fix file) instead of the round's own, and the engineer never sees it.
+        self._counted_round_due()
+        agents = FakeAgents(outcome=Outcome("ok", ""))
+        seen = []
+
+        def resume(key, message_file, profile=None):
+            seen.append(RunState(self.sq).load(key).get("round_file"))
+            return Outcome("ok", "")
+
+        agents.resume = resume
+        fix_round(dataclasses.replace(self.ports(), agents=agents), self.sq, "OMI-2", "/runs/OMI-2/gate-fail-1.md")
+        self.assertEqual(seen, ["gate-fail-1.md"])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["round_file"], "gate-fail-1.md")
+
+    def test_round_file_named_in_state_when_the_resume_raises_infra(self):
+        # Catches: the round's file saved only after a successful resume, so an InfraError at the resume
+        # parks the stop naming an older message than the one that was never answered.
+        self._counted_round_due()
+        p = dataclasses.replace(self.ports(), agents=FakeAgents(error=InfraError("docker down")))
+        with self.assertRaises(InfraError):
+            fix_round(p, self.sq, "OMI-2", "/runs/OMI-2/gate-fail-1.md")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["round_file"], "gate-fail-1.md")
+
     CUT_OFF = "output limit: 32000 reasoning + 2 output tokens in one step"
 
     def test_counted_round_cut_off_twice_gives_attempt_back(self):
