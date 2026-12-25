@@ -111,7 +111,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                        for pre in prefixes):
                     cmd, log = browser_command(browser_file)
                     checks.append((log, f"/ws/{repo}", cmd))
-        checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/skills/scripts/omi-check.py --root /ws"))
+        checks.append(("gate-omi-check.log", "/ws", "python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws"))
         for log, cwd, cmd in checks:
             done = p.jobs.job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
             results.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}\n{done['tail']}")

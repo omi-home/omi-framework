@@ -174,6 +174,18 @@ class PlanCheck(unittest.TestCase):
             HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks())
         self.assertIn("omi-board/tests/test_misc.py", str(ctx.exception))
 
+    def test_plan_check_runs_the_lint_script(self):
+        # Catches: plan_check routing through the omi-skills wrapper (or a copy of the old check)
+        # instead of the located omi-lint plugin's own script.
+        self._flat_plan(True)
+        done = subprocess.CompletedProcess([], 1, "flat create\n", "")
+        with mock.patch("omi_squad.plan.adapters.hub_repos.subprocess.run", return_value=done) as run:
+            with self.assertRaises(SquadError):
+                HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks())
+        argv = run.call_args[0][0]
+        self.assertTrue(argv[1].replace("\\", "/").endswith("omi-lint/scripts/omi-check.py"), argv)
+        self.assertNotIn("omi-skills/scripts/omi-check.py", argv[1].replace("\\", "/"))
+
     def test_plan_check_exit_2_reports_failure(self):
         # Catches: a broken omi-check (exit 2, e.g. an unreadable plan) silently passing init.
         self._flat_plan(True)

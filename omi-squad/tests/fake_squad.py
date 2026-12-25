@@ -195,7 +195,7 @@ class FakeSquad:
         (self.tmp / "verify.py").write_text(VERIFY, encoding="utf-8")
         self.verify_plan = self.tmp / "verify-plan.txt"
         self.tests_plan = []          # scripted `tests` job answers (dicts), popped one per call; empty gives the zero default
-        stub = self.tmp / "omi-skills-stub" / "scripts"
+        stub = self.tmp / "omi-lint-stub" / "scripts"
         stub.mkdir(parents=True)
         (stub / "omi-check.py").write_text(OMI_CHECK, encoding="utf-8")
         verify = f'"{Path(sys.executable).as_posix()}" "{(self.tmp / "verify.py").as_posix()}" ' \
@@ -261,7 +261,7 @@ class FakeSquad:
     def host_path(self, slot, value: str) -> str:
         prefixes = {"/ws": self.slot_dir(slot), "/hub": self.root / ".omi" / "squad" / "hub",
                     "/runs": self.root / ".omi" / "squad" / "runs", "/opt/omi/jobs": JOBS,
-                    "/opt/omi/skills": self.tmp / "omi-skills-stub"}
+                    "/opt/omi/omi-lint": self.tmp / "omi-lint-stub"}
         for prefix, target in prefixes.items():
             if value == prefix:
                 return str(target)

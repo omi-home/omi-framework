@@ -20,12 +20,13 @@ from omi_squad.shared.adapters.harness import registry as harness
 from omi_squad.shared.domain.errors import ConfigError, InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
+LINT = PLUGIN.parent / "omi-lint"
 LAYER = "RUN echo other-harness-layer"
 # The digest is a sha1 hex over a folder's content: 40 hex chars, or the empty hash for a folder
 # that has nothing to hash (all ignored) -- used to tell versions() apart from a bare version.
 EMPTY_SHA1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
 ENGINEER_VERIFY_LINE = ("- **Verify before claiming done.** Run the test files of your own task and "
-                        "`python3 /opt/omi/skills/scripts/omi-check.py --root /ws`, read the output, and only "
+                        "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
                         "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
 
 
@@ -44,7 +45,8 @@ class Images(unittest.TestCase):
         self.root = make_root(self.tmp / "ws", {"version": 1, "skills": {
             "apps": [{"path": "sandbox/api", "stack": "go", "database": "postgres"}]}})
         self.sq = settings_file.load(self.root)
-        env = {"CLAUDE_CODE_OAUTH_TOKEN": "sekret", "OMI_SKILLS_DIR": str(SKILLS)}
+        env = {"CLAUDE_CODE_OAUTH_TOKEN": "sekret", "OMI_SKILLS_DIR": str(SKILLS),
+               "OMI_LINT_DIR": str(LINT)}
         self._env = mock.patch.dict(os.environ, env)
         self._env.start()
 
@@ -115,12 +117,17 @@ class Images(unittest.TestCase):
         # Catches: a skill or job file changing under the same version, so the tag reuses a stale
         # image (an added skill never ships, a changed verify line never ships). The first version
         # carries a digest of the omi-skills folder, the second a digest of what shapes the build
-        # context on this side: JOBS_DIR, stacks.py, squad_core.py and the harness folder.
+        # context on this side: JOBS_DIR, stacks.py, squad_core.py and the harness folder, the third
+        # omi-lint's version and a digest of its folder.
         plugin = SKILLS / ".claude-plugin" / "plugin.json"
         same_version = json.loads(plugin.read_text(encoding="utf-8"))["version"]
         before = images_mod.versions(self.sq)
-        self.assertIn("+", before[0])
-        self.assertIn("+", before[1])
+        self.assertEqual(len(before), 3)
+        for version in before:
+            self.assertIn("+", version)
+        lint_version = json.loads((LINT / ".claude-plugin" / "plugin.json")
+                                  .read_text(encoding="utf-8"))["version"]
+        self.assertEqual(before[2].split("+")[0], lint_version)
         copy = self.tmp / "skills-copy"
         shutil.copytree(SKILLS, copy,
                         ignore=shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc"))
@@ -152,12 +159,68 @@ class Images(unittest.TestCase):
                     target.write_bytes(target.read_bytes() + b"\nchanged\n")
                 with mock.patch.object(images_mod, "SHARED_DIR", copy_dir):
                     self.assertNotEqual(images_mod.versions(self.sq)[1], before[1])
+        # omi-lint: another version, and a changed rule file under the same version, rebuild the
+        # image; a changed test of omi-lint does not (the digest skips what build_context leaves out).
+        copy = self.tmp / "lint-copy"
+        shutil.copytree(LINT, copy,
+                        ignore=shutil.ignore_patterns("__pycache__", "tests", ".git", "*.pyc"))
+        bumped = copy / ".claude-plugin" / "plugin.json"
+        bumped.write_text(json.dumps({**json.loads(bumped.read_text(encoding="utf-8")),
+                                      "version": "9.9.9"}), encoding="utf-8")
+        images_mod.content_digest.cache_clear()
+        with mock.patch.dict(os.environ, {"OMI_LINT_DIR": str(copy)}):
+            versions = images_mod.versions(self.sq)
+        self.assertEqual(versions[2].split("+")[0], "9.9.9")
+        self.assertNotEqual(versions[2], before[2])
+        self.assertNotEqual(images_mod.image_name(self.sq, *versions),
+                            images_mod.image_name(self.sq, *before))
+        rule = next(p for p in copy.rglob("*.py") if "scripts" in p.relative_to(copy).parts
+                    and "tests" not in p.relative_to(copy).parts)
+        rule.write_bytes(rule.read_bytes() + b"\nchanged = True\n")
+        bumped.write_text(json.dumps({**json.loads(bumped.read_text(encoding="utf-8")),
+                                      "version": lint_version}), encoding="utf-8")
+        # content_digest caches per folder per process: clear it, as a new command would, before
+        # re-reading the folder after each change, or the cached digest hides the change.
+        images_mod.content_digest.cache_clear()
+        with mock.patch.dict(os.environ, {"OMI_LINT_DIR": str(copy)}):
+            versions = images_mod.versions(self.sq)
+        self.assertEqual(versions[2].split("+")[0], lint_version)
+        self.assertNotEqual(versions[2], before[2])
+        self.assertNotEqual(images_mod.image_name(self.sq, *versions),
+                            images_mod.image_name(self.sq, *before))
+        clean = versions[2]
+        (copy / "tests").mkdir(exist_ok=True)
+        (copy / "tests" / "test_changed.py").write_text("x = 1\n", encoding="utf-8")
+        images_mod.content_digest.cache_clear()
+        with mock.patch.dict(os.environ, {"OMI_LINT_DIR": str(copy)}):
+            # A changed test of omi-lint leaves the third version (and the image name) alone.
+            self.assertEqual(images_mod.versions(self.sq)[2], clean)
+            self.assertEqual(images_mod.image_name(self.sq, *images_mod.versions(self.sq)),
+                             images_mod.image_name(self.sq, *versions))
+
+    def test_no_omi_lint_raises_config_error_before_build(self):
+        # Catches: a run starting a container with no omi-lint (the gate then failing inside the
+        # image, or silently), instead of stopping with the install command (exit 2).
+        with mock.patch.object(settings_file, "PLUGIN_DIR", self.tmp / "lonely-squad"), \
+                mock.patch.dict(os.environ, {"OMI_LINT_DIR": ""}):
+            with self.assertRaises(ConfigError) as ctx:
+                settings_file.locate_plugin("omi-lint", self.root, "OMI_LINT_DIR", self.tmp / "nohome")
+            self.assertIn("omi-lint not found", str(ctx.exception))
+            self.assertIn("claude plugin install omi-lint@omi-framework --scope project",
+                          str(ctx.exception))
+            with mock.patch.object(images_mod, "locate_plugin",
+                                   lambda name, root, var, home=Path.home():
+                                   settings_file.locate_plugin(name, root, var, self.tmp / "nohome")):
+                with self.assertRaises(ConfigError) as ctx:
+                    images_mod.versions(self.sq)
+                self.assertIn("omi-lint not found", str(ctx.exception))
 
     def test_image_name(self):
-        name = images_mod.image_name(self.sq, "0.5.0", "0.1.0")
+        name = images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0")
         self.assertRegex(name, r"^omi-agent-go-postgres:[0-9a-f]{12}$")
-        self.assertNotEqual(name, images_mod.image_name(self.sq, "0.5.0", "0.1.1"))
-        self.assertNotEqual(name, images_mod.image_name(self.sq, "0.5.1", "0.1.0"))
+        self.assertNotEqual(name, images_mod.image_name(self.sq, "0.5.0", "0.1.1", "0.1.0"))
+        self.assertNotEqual(name, images_mod.image_name(self.sq, "0.5.1", "0.1.0", "0.1.0"))
+        self.assertNotEqual(name, images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.1"))
 
 
     def test_dockerfile_ends_as_node(self):
@@ -204,6 +267,8 @@ class Images(unittest.TestCase):
         self.assertTrue((dest / "omi/jobs/gate_job.py").exists())
         self.assertTrue((dest / "Dockerfile").exists())
         self.assertFalse(any("__pycache__" in str(p) or "/tests/" in p.as_posix() for p in dest.rglob("*")))
+        self.assertTrue((dest / "omi/omi-lint/scripts/omi-check.py").exists())
+        self.assertFalse((dest / "omi/omi-lint/tests").exists())
 
     def test_build_context_gives_each_role_its_own_core(self):
         # Catches: a container agent reading the host's verify line (the project's full suites, with
@@ -286,10 +351,8 @@ class Images(unittest.TestCase):
         self.assertEqual(images_mod.JOBS_DIR, PLUGIN / "scripts" / "omi_squad" / "entry" / "jobs")
 
     def test_browser_variant(self):
-        self.assertEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0"),
-                         "omi-agent-go-postgres:0e7c82d47c04")
-        self.assertNotEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0"),
-                            images_mod.image_name(self.sq, "0.5.0", "0.1.0", extra=("browser",)))
+        self.assertNotEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0"),
+                            images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0", extra=("browser",)))
         text = images_mod.dockerfile([], extra=("browser",))
         self.assertIn("playwright", text.lower())
         self.assertLess(text.lower().index("playwright"), text.rindex("USER node"))
@@ -339,14 +402,14 @@ class Images(unittest.TestCase):
         text = images_mod.dockerfile(["go"], "other")
         self.assertIn(LAYER, text)
         self.assertLess(text.index(LAYER), text.rindex("USER node"))
-        base = images_mod.image_name(self.sq, "0.5.0", "0.1.0")
-        self.assertEqual(base, images_mod.image_name(self.sq, "0.5.0", "0.1.0", "claudecode"))
-        self.assertRegex(images_mod.image_name(self.sq, "0.5.0", "0.1.0", "other"),
+        base = images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0")
+        self.assertEqual(base, images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0", "claudecode"))
+        self.assertRegex(images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0", "other"),
                          r"^omi-agent-go-postgres-other:[0-9a-f]{12}$")
 
     def test_opencode_image(self):
         # Catches: OpenCode's install missing from its image, or leaking into the Claude Code one.
-        self.assertRegex(images_mod.image_name(self.sq, "0.5.0", "0.1.0", "opencode").split(":")[0], r"-opencode$")
+        self.assertRegex(images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0", "opencode").split(":")[0], r"-opencode$")
         text = images_mod.dockerfile(["go"], "opencode")
         self.assertIn("opencode-ai@${OPENCODE_VERSION}", text)
         self.assertIn("OPENCODE_VERSION=1.19.6", text)

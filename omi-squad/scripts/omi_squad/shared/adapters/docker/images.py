@@ -67,36 +67,42 @@ def content_digest(paths: tuple[Path, ...]) -> str:
                                    for name, data in sorted(pairs))).hexdigest()
 
 
-def versions(sq: Squad) -> tuple[str, str]:
-    """(omi-skills version, omi-squad version): both go into the image tag, each with a digest of the
-    content it names -- the skills folder, and what shapes the build context on this side.
+def versions(sq: Squad) -> tuple[str, str, str]:
+    """(omi-skills version, omi-squad version, omi-lint version): all three go into the image tag, each
+    with a digest of the content it names -- the skills folder, what shapes the build context on this
+    side, and the omi-lint folder.
     shortcut: editing a source checkout during a run gives a second command another tag, and its
     rebuild removes the first run's containers; upgrade when a squad is run from a checkout that
     is being edited."""
     skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
+    lint = locate_plugin("omi-lint", sq.root, "OMI_LINT_DIR")
     squad_paths = (JOBS_DIR, SHARED_DIR / "domain" / "stacks.py", SHARED_DIR / "domain" / "squad_core.py",
                    SHARED_DIR / "adapters" / "harness")
     return (f"{_version(skills)}+{content_digest((skills,))}",
-            f"{_version(PLUGIN_DIR)}+{content_digest(squad_paths)}")
+            f"{_version(PLUGIN_DIR)}+{content_digest(squad_paths)}",
+            f"{_version(lint)}+{content_digest((lint,))}")
 
 
-def image_name(sq: Squad, skills_version: str, squad_version: str, harness: str | None = None,
-               extra: tuple[str, ...] = ()) -> str:
+def image_name(sq: Squad, skills_version: str, squad_version: str, lint_version: str,
+               harness: str | None = None, extra: tuple[str, ...] = ()) -> str:
     """A harness with its own layer gets its own repository (`-<harness>`); the others share the base image."""
     stacks = stacks_of(sq.apps)
     text = dockerfile(stacks, harness, extra)
-    digest = hashlib.sha1((text + skills_version + squad_version).encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha1((text + skills_version + squad_version + lint_version).encode("utf-8")).hexdigest()[:12]
     suffix = f"{'-' + harness if layer(harness) else ''}{'-' + '-'.join(extra) if extra else ''}"
     return f"omi-agent-{'-'.join(stacks) or 'base'}{suffix}:{digest}"
 
 
 def build_context(sq: Squad, dest: Path, harness: str | None = None, extra: tuple[str, ...] = ()) -> Path:
-    """Skills, each role's skills laid out by every registered harness, jobs, and the harness's Dockerfile."""
+    """Skills, omi-lint beside them at `omi/omi-lint`, each role's skills laid out by every registered
+    harness, jobs, and the harness's Dockerfile."""
     skills = locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")
+    lint = locate_plugin("omi-lint", sq.root, "OMI_LINT_DIR")
     if dest.exists():
         shutil.rmtree(dest)
     ignore = shutil.ignore_patterns(*IGNORED)
     shutil.copytree(skills, dest / "omi" / "skills", ignore=ignore)
+    shutil.copytree(lint, dest / "omi" / "omi-lint", ignore=ignore)
     with tempfile.TemporaryDirectory() as tmp:
         for role, keep in ROLE_SKILLS.items():
             role_dir = Path(tmp) / role

@@ -8,7 +8,7 @@ from omi_squad.shared.domain.errors import ConfigError
 
 REAL = Path(__file__).resolve().parents[4] / "omi-skills" / "core" / "core.md"
 ENGINEER_LINE = ("- **Verify before claiming done.** Run the test files of your own task and "
-                 "`python3 /opt/omi/skills/scripts/omi-check.py --root /ws`, read the output, and only "
+                 "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
                  "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
 
 

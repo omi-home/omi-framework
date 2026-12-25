@@ -33,7 +33,7 @@ class GateSelectsByFiles(PipelineBase):
     def test_gate_with_no_matching_command_still_runs_the_checker(self):
         sq, cmds = self._run([{"run": "echo test-web", "paths": ["web"]}])
         self.assertEqual(len(cmds), 1)
-        self.assertIn("omi-check", cmds[0])
+        self.assertEqual(cmds[0], "python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws")
 
 
 class GateRefusesDroppedTests(unittest.TestCase):
