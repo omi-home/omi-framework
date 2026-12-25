@@ -528,8 +528,8 @@ class RescueFirst(PipelineBase):
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
 
     def test_counted_rerun_after_killed_round_costs_no_second_attempt(self):
-        # Catches (fix-2 2): a counted round at fixing with attempts at the limit; its fix hits infra
-        # (charged, then refunded), and the next fix from that state runs the engineer costing nothing more.
+        # Catches (fix-2 2): a counted round at fixing with attempts at the limit; its fix hits infra,
+        # uncounted, and the next fix from that state runs the engineer costing nothing more.
         state = RunState(self.sq).load("OMI-2")
         state.update(attempts=self.sq.max_attempts, round_file="fix-1.md", round_counted=True)
         RunState(self.sq).save("OMI-2", state)
