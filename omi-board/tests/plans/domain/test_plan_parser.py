@@ -42,6 +42,29 @@ class ParsePlan(unittest.TestCase):
         self.assertEqual(parse_plan(text)["tasks"][0]["files"],
                          [("modify", "a.py"), ("modify", "my file.py")])
 
+    def test_spaced_path_after_parenthesised_notes(self):
+        # Catches: a `(...)` note (calling `run()`, nested, or holding a `f(` span) ends the path list, so the
+        # spaced path after it is dropped; the notes themselves must not be read as paths either.
+        for note in ("(calls `run()`) ", "(keep (x)) ", "(new `f(` call) "):
+            with self.subTest(note=note):
+                text = ("### Task 1: A\n\n**Files:**\n"
+                        f"- Modify: `b.py` {note}, `c d/e.py`\n")
+                self.assertEqual(parse_plan(text)["tasks"][0]["files"],
+                                 [("modify", "b.py"), ("modify", "c d/e.py")])
+
+    def test_spaced_path_after_a_skipped_prose_span_is_not_a_path(self):
+        # Catches: a prose code span at depth 0 skipped as prose, yet the spaced span after it taken as a path.
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py` L12-14, new `border: 1px solid`, `also spaced.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("modify", "a.py")])
+
+    def test_spaced_path_after_an_empty_span_is_not_a_path(self):
+        # Catches: an empty span at depth 0 skipped silently, leaving the gap separators-only, so the spaced
+        # span after it is taken as a path (the skipped span must itself break the gap).
+        text = ("### Task 1: A\n\n**Files:**\n"
+                "- Modify: `a.py`, ``, `my file.py`\n")
+        self.assertEqual(parse_plan(text)["tasks"][0]["files"], [("modify", "a.py")])
+
     def test_spaced_phrase_after_prose_is_not_a_path(self):
         # Catches: a code phrase in the prose after a path stored as a file, while a later plain path still counts.
         text = ("### Task 1: A\n\n**Files:**\n"

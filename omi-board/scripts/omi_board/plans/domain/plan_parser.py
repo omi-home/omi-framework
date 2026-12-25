@@ -36,8 +36,7 @@ def _paths(rest: str) -> list[str]:
     `:12,40` line suffix. A span with a space is a path only when it stands in the path list: it is the bullet's
     first span, or only whitespace, commas, the word `and` and `(...)` groups stand between it and the previous
     path; after any other text it is prose and is skipped, while a span without a space keeps today's rule."""
-    out, depth, i, prev_end = [], 0, 0, None
-    first = True
+    out, depth, i, seen, first = [], 0, 0, "", True
     while i < len(rest):
         ch = rest[i]
         if ch == "`":
@@ -48,11 +47,13 @@ def _paths(rest: str) -> list[str]:
             if depth == 0:
                 if span and " " not in span:
                     out.append(_LINE_SUFFIX.sub("", span))
-                    prev_end = end + 1
-                elif span and (first or (prev_end is not None and _in_path_list_gap(rest, prev_end, i))):
+                    seen, first = "", False
+                elif span and (first or _separators_only(seen)):
                     out.append(_LINE_SUFFIX.sub("", span))
-                    prev_end = end + 1
-                first = False
+                    seen, first = "", False
+                else:
+                    seen += "x"   # a skipped span is prose: the gap is not separators-only any more
+            first = first and depth > 0
             i = end + 1
             continue
         if ch == "(":
@@ -61,15 +62,16 @@ def _paths(rest: str) -> list[str]:
             depth -= 1
         elif ch == "." and depth == 0 and rest[i + 1:i + 2] in ("", " ", "\t"):
             break   # the path list ended; what follows is prose, whose `code` is not a file
+        elif depth == 0:
+            seen += ch
         i += 1
     return out
 
 
-def _in_path_list_gap(rest: str, start: int, end: int) -> bool:
-    # `(...)` groups in the gap (which may hold code spans) drop out whole; what is left must be only separators.
-    gap = re.sub(r"\([^()]*\)", "", rest[start:end])
-    gap = re.sub(r"\band\b", " ", gap)
-    return not gap.strip(" ,\t")
+def _separators_only(text: str) -> bool:
+    """Only whitespace, commas and the word `and` — the text at depth 0 between the previous path and a span;
+    `(...)` groups never reach it, as the loop only collects text at depth 0."""
+    return bool(text) and not re.sub(r"\band\b", " ", text).strip(" ,\t")
 
 
 def _depends(text: str) -> list[int]:
