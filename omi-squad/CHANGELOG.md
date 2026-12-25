@@ -1,3 +1,26 @@
+## 0.20.0 (2026-12-25)
+
+### Features
+
+- sign the items a command works on
+
+### Fixes
+
+- sign a queued key without parking it
+- keep the page still when only a sign changes
+- open the live-signs beat gates on failure too (F-265)
+- make the live-signs beat order certain, open every gate
+- drop the duplicate live-signs stop test
+- wait for one write by count, clear outside the condition
+- free the drain live lock in a finally, stop waiting on one write
+- ungarble the sibling comment (F-260)
+- assert the unused gate stop is None (F-253)
+- say a rescued round's infra is uncounted (F-249)
+- name a plugin folder variable that points nowhere
+- import Git at the top (F-257)
+- push the host's tags to the hub
+- playwright-cli uses the image's own Chromium
+
 ## 0.19.0 (2026-12-25)
 
 ### Features

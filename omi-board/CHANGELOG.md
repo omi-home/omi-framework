@@ -1,3 +1,31 @@
+## 0.22.0 (2026-12-25)
+
+### Features
+
+- show stopped tasks and slot waits
+- store a sign of life per item
+
+### Fixes
+
+- redraw settings after a failed save, skip only on refresh
+- refresh the rail and settings on a signs-only beat
+- keep the page still when only a sign changes
+- drop the unused elapsed import (F-263)
+- keep a queued item's slot chip (F-262)
+- keep queued/slot order and refresh the open panel on stale
+- unpack the first wait event directly (F-251)
+- guard the rework predecessor at the first event (F-250)
+- import-plan no longer warns about closed tasks
+
+### Other
+
+- open the squad tab before the settings slider
+- count closed-task warnings in import-plan (F-258)
+- document the live commands (F-261)
+- delete the unused localTipDateTime helper (F-264)
+- cover the live guard branches and the state CHECK
+- register the live command in the top-level list
+
 ## 0.21.0 (2026-12-25)
 
 ### Features
