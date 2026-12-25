@@ -36,7 +36,7 @@ def test_beat_two_items_and_second_beat_replaces_state(board):
     first_at = signs["OMI-1"]["at"]
     with transaction(conn):
         beat(cp, {"OMI-1": "waiting_slot"})
-    # ponytail: timestamps are millisecond stamps; the second beat may share the first one's
+    # timestamps are millisecond stamps; the second beat may share the first one's
     # millisecond when the calls run back to back, so only the state change is strict here.
     signs = live_signs(cp)
     assert signs["OMI-1"]["state"] == "waiting_slot"

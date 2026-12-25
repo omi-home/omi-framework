@@ -64,6 +64,13 @@ class Coordination(unittest.TestCase):
         self.assertTrue(all(open_sign["at"] for open_sign in signs.values()))
         code, _, err = run_cli(self.root, "live", "beat", "OMI-2")
         self.assertEqual(code, 1)   # no state after the key
+        self.assertIn("needs KEY=STATE, got 'OMI-2'", err)
+        code, _, err = run_cli(self.root, "live", "beat")
+        self.assertEqual(code, 1)   # no items at all
+        self.assertIn("live beat needs KEY=STATE", err)
+        code, _, err = run_cli(self.root, "live", "clear")
+        self.assertEqual(code, 1)   # no keys to clear
+        self.assertIn("live clear needs an item key", err)
         self.assertEqual(run_cli(self.root, "live", "beat", "OMI-2=idle")[0], 1)   # unknown state
         self.assertEqual(run_cli(self.root, "live", "beat", "OMI-9=working")[0], 1)   # unknown item
         signs = run_cli_json(self.root, "live", "list")   # the bad beats changed nothing

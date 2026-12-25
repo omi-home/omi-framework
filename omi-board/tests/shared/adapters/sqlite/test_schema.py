@@ -563,8 +563,13 @@ class Schema(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):   # one sign per item
                 conn.execute("INSERT INTO live_signs(item_id, state, signed_at) VALUES (?, 'waiting_slot', 't2')",
                              (item_id,))
-            with self.assertRaises(sqlite3.IntegrityError):   # state CHECK
-                conn.execute("INSERT INTO live_signs(item_id, state, signed_at) VALUES (999, 'idle', 't3')")
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title, priority)"
+                         " VALUES (1, 2, 'OMI-2', 'task', 'U', 'p2')")
+            other_id = conn.execute("SELECT id FROM items WHERE key='OMI-2'").fetchone()[0]
+            conn.commit()
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "CHECK"):   # state CHECK (a real item, so only the CHECK can refuse)
+                conn.execute("INSERT INTO live_signs(item_id, state, signed_at) VALUES (?, 'idle', 't3')",
+                             (other_id,))
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
         finally:
             conn.close()
