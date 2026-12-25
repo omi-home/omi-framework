@@ -37,7 +37,7 @@ class GateSelectsByFiles(PipelineBase):
 
 
 class GateRefusesDroppedTests(unittest.TestCase):
-    def _gate(self, body, counts=None, findings=(), state=None, verify_results=None):
+    def _gate(self, body, counts=None, findings=(), state=None, verify_results=None, job_results=None):
         # Catches: a branch deleting tests passing the gate because the remaining suite is green (OMI-330).
         runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
         board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": body,
@@ -47,7 +47,8 @@ class GateRefusesDroppedTests(unittest.TestCase):
                       "files": [{"path": "a_test.go", "removed": 5, "added": 0}]}
         if verify_results is None:
             verify_results = [{"ok": True, "exit": 0, "tail": ""}]
-        jobs = FakeJobs(job_results=[REBASED, {"ok": True}, counts] + verify_results)
+        jobs = FakeJobs(job_results=job_results
+                        if job_results is not None else [REBASED, {"ok": True}, counts] + verify_results)
         agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
         sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
         ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
@@ -272,26 +273,14 @@ class GateRefusesDroppedTests(unittest.TestCase):
         self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go", "b.go"])
         self.assertIn("excused by findings: a.go, b.go", runs.read("OMI-2", "summary.md"))
 
-    def _gate_direct(self, findings, job_results, state):
-        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "body": "build it",
-                                "files": [{"path": "a.go"}, {"path": "b.go"}]},
-                          findings=list(findings))
-        runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
-        jobs = FakeJobs(job_results=job_results)
-        agents = SimpleNamespace(claim=lambda kind, key: "gate-1", release=lambda slot: None)
-        sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop", apps=[])
-        ports = dataclasses.replace(pipeline_fake_ports(board=board, jobs=jobs, runs=runs, agents=agents,
-                                                        state=state),
-                                    repos=SimpleNamespace(repo_of=lambda path: "sandbox/api"))
-        return gate(ports, sq, "OMI-2")
-
     def test_rebase_conflict_saves_excused_files(self):
         # Catches: a gate stopped on a rebase conflict losing the excuse, so the next gate refuses
         # the comment deletion the finding asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, text, outside, _stop = self._gate_direct(
-            planned, [{"ok": False, "noop": False, "head_sha": "head", "conflicts": ["a.go"]}], state)
+        ok, text, outside, _stop, _jobs, _runs = self._gate(
+            "build it", findings=planned, state=state,
+            job_results=[{"ok": False, "noop": False, "head_sha": "head", "conflicts": ["a.go"]}])
         self.assertFalse(ok)
         self.assertEqual((outside, _stop), ([], None))
         self.assertIn("- a.go", text)
@@ -302,8 +291,9 @@ class GateRefusesDroppedTests(unittest.TestCase):
         # the comment deletion the finding asked for.
         state = FakeState()
         planned = [{"key": "F-1", "status": "planned", "fixed_by": "OMI-2", "file": "a.go"}]
-        ok, text, outside, _stop = self._gate_direct(
-            planned, [REBASED, {"ok": False, "outside": ["outside.go"]}], state)
+        ok, text, outside, _stop, _jobs, _runs = self._gate(
+            "build it", findings=planned, state=state,
+            job_results=[REBASED, {"ok": False, "outside": ["outside.go"]}])
         self.assertFalse(ok)
         self.assertEqual(outside, ["outside.go"])
         self.assertIn("outside.go", text)
