@@ -32,6 +32,34 @@ def _field_feedback(section) -> dict | None:
     return {"workspace": workspace, "project_label": label, "redact": list(redact)} if workspace else None
 
 
+def _constraints(value, root: Path) -> str | None:
+    """The `constraints` path, relative to the workspace with `/` separators; None when the key is absent or null.
+    A mistyped or broken path stops every command instead of silently dropping the rules."""
+    if value is None:
+        return None
+    def bad(reason: str):
+        return _err(f"constraints '{value}': {reason}")
+    if not isinstance(value, str) or not value.strip():
+        raise bad("must be a non-empty string")
+    root = Path(root).resolve()
+    rel = value.replace("\\", "/").strip()
+    rel_pure = Path(rel)
+    if rel_pure.is_absolute() or (len(rel) >= 2 and rel[1] == ":"):   # Windows absolute, e.g. C:\ or C:/
+        raise bad("must be a path relative to the workspace")
+    target = (root / rel_pure).resolve()
+    if target != root and root not in target.parents:
+        raise bad("resolves outside the workspace")
+    if not target.is_file():
+        raise bad("file not found")
+    try:
+        text = target.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise bad(f"not readable as UTF-8: {exc}") from exc
+    if not text.strip():
+        raise bad("file is blank")
+    return target.relative_to(root).as_posix()
+
+
 def load(root: Path) -> Squad:
     """`skills.apps` from omi-setting.json; settings and profiles from omi-board (it validates them on write)."""
     from .board_client import BoardClient   # board_client imports locate_plugin from this module; lazy breaks the cycle
@@ -47,6 +75,7 @@ def load(root: Path) -> Squad:
         raise ConfigError(".omi/omi-setting.json still has a squad section: "
                           "run omi_board.py squad-config import-setting")
     field_feedback = _field_feedback(setting.get("field_feedback"))
+    constraints = _constraints(setting.get("constraints"), root)   # before the board: a broken path stops every command
     apps = setting.get("skills", {}).get("apps", []) if isinstance(setting.get("skills"), dict) else []
     config = BoardClient(root).call("squad-config", "show")
     settings = config["settings"]
@@ -56,7 +85,8 @@ def load(root: Path) -> Squad:
                  max_attempts=settings["max_attempts"],
                  gate_slots=settings.get("gate_slots", 2), profiles=profiles, apps=list(apps), label=label_of(str(root)),
                  field_feedback=field_feedback,
-                 quality_control_docker=settings.get("quality_control_docker") == "on")
+                 quality_control_docker=settings.get("quality_control_docker") == "on",
+                 constraints=constraints)
 
 
 def repo_of(root: Path, app_path: str) -> str:

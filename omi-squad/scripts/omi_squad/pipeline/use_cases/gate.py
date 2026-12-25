@@ -1,6 +1,8 @@
-"""The gate: scope, no lost tests, each app's verify and omi-check, in the task's gate container."""
+"""The gate: rebase the task branch on the base branch and force-push it, then scope, no lost tests,
+each app's verify and omi-check, in the task's gate container."""
 from ..domain.findings import _slug
 from ..domain.collected import uncollected
+from ..domain.rebase_conflict import conflict_text
 from ..domain import dropped_comments
 from ..domain.dropped_tests import allows_drop, hidden_refusal, refusal
 from ..domain.stops import Stop, uncollected_stop
@@ -11,9 +13,10 @@ from ...shared.domain.squad import Squad
 
 
 def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | None]:
-    """Scope, no lost tests, each app's verify, omi-check, in the task's gate container. Returns (ok, text for
-    the engineer when not ok, paths outside Files — empty when scope passed, a stop an `uncollected` refusal
-    already shaped for main — None otherwise)."""
+    """Rebase the task branch on the base branch and force-push it, then scope, no lost tests, each app's
+    verify, omi-check, in the task's gate container. Returns (ok, text for the engineer when not ok, paths
+    outside Files — empty when scope passed, a stop an `uncollected` refusal already shaped for main — None
+    otherwise)."""
     p.board.move_stage(key, "gate")
     item = p.board.show(key)
     repo = item["repo"] or ""
@@ -25,7 +28,30 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         extra = ("browser",) if touches_web(files) else ()
         stop_gate(p, sq, key)   # a killed command's gate job may still run in there
         name = p.containers.ensure(key, "gate", home=None, work=False, extra=extra)
-        prepared = p.jobs.prepare_slot(name, repo, key)
+        p.jobs.prepare_slot(name, repo, key)
+        # Remember the excuse upfront: a later gate must still excuse the loss the finding asked for, even
+        # when collect has dismissed it as already fixed or fix_round released it at max_attempts. Saving
+        # before the rebase keeps it when this gate then stops on a conflict, no changes or outside Files.
+        planned_excused = tuple(dict.fromkeys(f["file"] for f in
+                                              p.board.finding("list", "--item", key, "--status", "planned")
+                                              if f.get("fixed_by") == key))
+        state = p.state.load(key)
+        saved_excused = tuple(dict.fromkeys(state.get("excused_files") or ()))
+        excused = tuple(dict.fromkeys((*saved_excused, *planned_excused)))
+        if excused != saved_excused:
+            state["excused_files"] = list(excused)
+            p.state.save(key, state)
+        # Rebase first, so scope, tests and verify judge the rebased tree (develop may have moved
+        # while the engineer ran); a conflict goes back to the engineer, never a stop for main.
+        rebased = p.jobs.job(name, "gate_job", "rebase", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
+                             "--base", sq.base_branch)
+        if not rebased["ok"]:
+            base_sha = p.state.load(key).get("base_sha")
+            log = p.containers.exec_(name, ["git", "log", "--oneline", f"{base_sha}..origin/{sq.base_branch}"],
+                                     workdir=f"/ws/{repo}", check=False).stdout.strip()
+            results.append("rebase: FAIL " + ", ".join(rebased["conflicts"]))
+            return False, conflict_text(key, sq.base_branch, rebased["conflicts"], log), [], None
+        results.append("rebase: ok")
         scope = p.jobs.job(name, "gate_job", "scope", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                            "--base", sq.base_branch, "--files", *files)
         if scope.get("empty"):
@@ -41,19 +67,20 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         results.append("scope: ok")
         counts = p.jobs.job(name, "gate_job", "tests", "--repo", f"/ws/{repo}", "--branch", f"task/{key}",
                             "--base", sq.base_branch)
+        suffix = f", excused by findings: {', '.join(excused)}" if excused else ""
         removed, added = counts["removed"], counts["added"]
         asserts_removed, asserts_added = counts.get("asserts_removed", 0), counts.get("asserts_added", 0)
         duplicates = len(counts.get("duplicates") or [])
-        detail = f"-{removed} +{added}, asserts -{asserts_removed} +{asserts_added}, duplicates {duplicates}"
-        text = refusal(counts)
+        detail = f"-{removed} +{added}, asserts -{asserts_removed} +{asserts_added}, duplicates {duplicates}{suffix}"
+        text = refusal(counts, frozenset(excused))
         if text is not None and not allows_drop(item.get("body")):
             results.append(f"tests: FAIL {detail}")
             return False, text, [], None
         results.append(f"tests: ok {detail}")
         c_removed, c_added = counts.get("comments_removed", 0), counts.get("comments_added", 0)
         detail = (f"-{c_removed} +{c_added}, shortcuts -{counts.get('shortcuts_removed', 0)} "
-                  f"+{counts.get('shortcuts_added', 0)}")
-        text = dropped_comments.refusal(counts)
+                  f"+{counts.get('shortcuts_added', 0)}{suffix}")
+        text = dropped_comments.refusal(counts, frozenset(excused))
         if text is not None and not dropped_comments.allows_drop(item.get("body")):
             results.append(f"comments: FAIL {detail}")
             return False, text, [], None
@@ -92,7 +119,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                 return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
                                f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), [], None
         state = p.state.load(key)
-        state["gated_sha"] = prepared["head_sha"]
+        state["gated_sha"] = rebased["head_sha"]
         state["gated_patch_id"] = scope.get("patch_id")
         p.state.save(key, state)
         return True, "", [], None

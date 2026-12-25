@@ -68,6 +68,39 @@ class Hooks(unittest.TestCase):
         self.assertIn("Project: no app yet", out)
         self.assertEqual(run_hook("stop.py", root, "Stop"), (0, ""))
 
+    def test_session_start_shows_declared_layers_after_feature_layout(self):
+        # Catches: an app with `layers` told to follow the feature layout that omi-check does not enforce there.
+        cfg = {"apps": [{"path": "minibox/src/backend/services/identity", "stack": "go",
+                         "layers": {"internal/domain": [], "internal/app": ["internal/domain"],
+                                    "internal/store": ["internal/app", "internal/domain"]},
+                         "pure_layers": ["internal/domain"]}],
+               "verify": ["go test ./..."]}
+        root = make_project(self.tmp, cfg, {"minibox/src/backend/services/identity/go.mod": "module x\n"})
+        code, out = run_hook("session_start.py", root, "SessionStart")
+        self.assertEqual(code, 0)
+        feature_line = next(line for line in out.splitlines() if line.startswith("- **Feature-based layout.**"))
+        feature_tail = feature_line + "\n"
+        expected = (
+            "- `minibox/src/backend/services/identity`: laid out by layer; this replaces the feature layout "
+            "there. `cmd/` may import every layer.\n"
+            "  - `internal/domain`: imports no other layer; no I/O packages\n"
+            "  - `internal/app`: may import `internal/domain`\n"
+            "  - `internal/store`: may import `internal/app`, `internal/domain`\n")
+        self.assertIn(feature_tail + expected, out)
+        self.assertNotIn("{layers}", out)
+
+    def test_core_file_has_no_layers_placeholder(self):
+        # Catches: the opencode harness reading core.md as it is, with a literal {layers} line.
+        core = (PLUGIN / "core" / "core.md").read_text(encoding="utf-8")
+        self.assertNotIn("{layers}", core)
+
+    def test_session_start_without_layers_leaves_no_empty_line(self):
+        # Catches: a blank placeholder line after the feature-layout bullet when no app declares layers.
+        root = make_project(self.tmp, CFG, FILES)
+        _, out = run_hook("session_start.py", root, "SessionStart")
+        feature_line = next(line for line in out.splitlines() if line.startswith("- **Feature-based layout.**"))
+        self.assertIn(feature_line + "\n- **SOLID and Clean Architecture.**", out)
+
     def test_session_start_without_verify(self):
         # Catches: telling Claude to run a non-command ("none configured") when verify is empty.
         root = make_project(self.tmp, {"apps": CFG["apps"]}, FILES)

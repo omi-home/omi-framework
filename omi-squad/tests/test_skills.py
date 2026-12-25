@@ -34,6 +34,32 @@ class Skill(unittest.TestCase):
         for used in re.findall(r"<omi-squad> ([a-z-]+)", body):
             self.assertIn(used, known)
 
+    def test_skill_documents_project_constraint_decision(self):
+        # Catches: main sending an engineer to settle a contradiction instead of correcting the plan or project file.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "needs_decision" in line)
+        self.assertIn("gate OMI-n", row)
+        self.assertIn("project constraints", row)
+        self.assertIn("doc approve", row)
+        self.assertIn("import-plan", row)
+        self.assertIn("fix OMI-n <file>", row)
+        findings = next(line for line in body.splitlines() if "OMI-n findings" in line)
+        self.assertIn("project constraint", findings)
+        self.assertIn("user", findings)
+        end = body.split("## End of plan")[1].split("\n## ")[0]
+        self.assertIn("project constraint", end)
+        self.assertIn("user", end)
+
+    def test_templates_start_constraints_bullet_with_the_condition(self):
+        # Catches: a template asserting a section exists when the workspace has no `constraints` key.
+        for role in ("engineer", "reviewer"):
+            with self.subTest(role):
+                text = (PLUGIN / "templates" / role / "AGENTS.md").read_text(encoding="utf-8")
+                bullet = next(line for line in text.splitlines()
+                              if "Project Constraints" in line)
+                self.assertTrue(bullet.startswith("- When the packet has a `## Project Constraints` section,"),
+                                bullet[:80])
+
     def test_skill_documents_retry(self):
         # Catches: main not told a task stopped at max_attempts can be retried when the cause was outside it.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
@@ -217,6 +243,35 @@ class Skill(unittest.TestCase):
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         row = next(line for line in body.splitlines() if "`Docker changed during the run: ...`" in line)
         self.assertIn("(this workspace's own)` needs no report when a task merged during the run", row)
+
+    def test_reviewer_template_project_constraints(self):
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in reviewer.splitlines()
+                      if "Project Constraints" in line and "Global Constraints" in line)
+        self.assertIn("risk", bullet)
+        self.assertIn("`q`", bullet)
+
+    def test_engineer_template_project_constraints(self):
+        # Catches: an engineer settling a contradiction with the project constraints on its own.
+        engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in engineer.splitlines()
+                      if "Project Constraints" in line and "NEEDS_DECISION" in line)
+        self.assertIn("Global Constraints", bullet)
+
+    def test_engineer_template_layout_wins_over_feature_folders(self):
+        # Catches: the engineer following the backend skill's feature folders over the packet's Layout.
+        engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in engineer.splitlines() if "Layout" in line)
+        self.assertTrue(bullet.startswith("- When the packet has a `## Layout` section,"), bullet[:80])
+        self.assertIn("feature folders", bullet)
+        self.assertIn("`backend` skill", bullet)
+
+    def test_reviewer_template_judges_by_the_layout_table(self):
+        # Catches: the reviewer holding an app with declared layers to the feature folders.
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in reviewer.splitlines() if "Layout" in line)
+        self.assertTrue(bullet.startswith("- When the packet has a `## Layout` section,"), bullet[:80])
+        self.assertIn("by that table", bullet)
 
     def test_templates_short(self):
         for role in ("main", "engineer", "reviewer"):

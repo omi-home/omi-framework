@@ -804,23 +804,21 @@ class UnchangedPatch(PipelineBase):
         self.assertTrue(ok, text)
         self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        reviewed_sha = RunState(self.sq).load("OMI-3")["reviewed_sha"]
+        self.assertTrue(reviewed_sha)
         gated = RunState(self.sq).load("OMI-3")["gated_patch_id"]
         self.assertTrue(gated)
         self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})
         ok, text, _, _ = gate(self.ports(), self.sq, "OMI-3")
         self.assertTrue(ok, text)
         self.assertEqual(RunState(self.sq).load("OMI-3")["gated_patch_id"], gated)
-        # gated_sha stays the pre-rebase head here (gate's prepare_slot returns the same sha),
-        # so move it to the rebased head as a real rebase would; the skip must follow it.
-        rebased = RunState(self.sq).load("OMI-3")
-        rebased["gated_sha"] = "rebased-head"
-        RunState(self.sq).save("OMI-3", rebased)
         self.assertIsNone(review(self.ports(), self.sq, "OMI-3"))
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
         self.assertIn("review: skipped, patch unchanged since the last passed review",
                       (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
-        state = RunState(self.sq).load("OMI-3")
-        self.assertEqual(state["reviewed_sha"], state["gated_sha"])
+        # Catches: a skipped review moving reviewed_sha to the rebased gated head, so that commit
+        # (on no branch after the rebase) becomes the diff base a later re-review cannot resolve.
+        self.assertEqual(RunState(self.sq).load("OMI-3")["reviewed_sha"], reviewed_sha)
 
     def test_fixed_patch_is_reviewed_again(self):
         # Catches: a review after the engineer fixed findings being skipped as unchanged.
@@ -842,7 +840,7 @@ class NitRecordingGating(unittest.TestCase):
     def setUp(self):
         self.runs = FakeFiles(runs={"OMI-2": {"summary.md": ""}})
         self.state = FakeState({"OMI-2": {"gated_sha": "g1", "nits_recorded": []}})
-        self.sq = SimpleNamespace(base_branch="develop")
+        self.sq = SimpleNamespace(base_branch="develop", constraints=None)
         self.item = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high",
                      "stage": "gate", "files": [], "parent": None}
 
@@ -891,7 +889,7 @@ class ReviewInMemory(unittest.TestCase):
         self.runs = FakeFiles(runs={"OMI-2": {"review.md": "a.go:L1: bug: old\n", "gate-omi-check.log": "",
                                               "gate-api-1.log": "", "summary.md": ""}})
         self.state = FakeState({"OMI-2": {"gated_sha": "g1"}})
-        self.sq = SimpleNamespace(base_branch="develop")
+        self.sq = SimpleNamespace(base_branch="develop", constraints=None)
 
     def ports(self, review_text):
         self.agents = ReviewAgents(self.runs, review_text)

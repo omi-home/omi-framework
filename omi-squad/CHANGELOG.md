@@ -1,3 +1,49 @@
+## 0.18.0 (2026-12-24)
+
+### Features
+
+- the declared layers in the task packet
+- the reviewer checks the project constraints
+- project constraints in every task packet
+
+### Fixes
+
+- retry a start that fails while OpenCode creates its database
+- tidy the layout refusals from the end-of-plan review (fix-1)
+- no import and no table gets around the declared layers
+- name the unknown-pure-layer check in the comment (F-241)
+- packet layout refuses tables omi-skills would refuse
+- a spaced break is not a list item (F-236)
+- indented lines no longer stop the list walk-back
+- a wrapped list or quote is not a setext heading
+- align the gate-log continuation indent with develop (F-234)
+- a heading or indented line is not a setext heading
+- a contradiction with the project constraints always reaches the user
+- tighten q severity assertion (F-233)
+- enforce q review stops (F-1)
+- tighten constraints regression tests
+- harden project constraints parsing
+- remove duplicated agent error prefix (F-230)
+- save the gate excuse before the rebase
+- the gate remembers the files its findings excused
+- name a file with two findings once in the gate suffix
+- the gate excuses what a finding asks to remove
+- retry an opencode start on a locked database
+- compare patches in review and read the merge range after the re-gate
+- gate the rebased branch and re-review only the task's Files
+
+### Other
+
+- one predicate for list-or-quote paragraphs
+- how to keep a plan and the project constraints in agreement
+- subtract the excused loss plainly
+- name the net-gain tests for what they catch
+- a shortcut loss in an excused file must fail the test
+
+### Not verified
+
+- OMI-545.1: With the two tables above in a copy of minibox's settings, omi-check reports no `flat` and no `layers` violation for `identity` and `bff/admin`. (Accepted by the user: the agent cannot reach the real project. Checked by hand on a copy of its backend: 0 flat and 0 layers findings, and a planted forbidden import was reported. One of the two layer tables was written from the existing imports, because the spec does not give it.)
+
 ## 0.17.0 (2026-12-23)
 
 ### Features

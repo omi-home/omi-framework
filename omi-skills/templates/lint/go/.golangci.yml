@@ -20,6 +20,8 @@ linters:
             - "net/url/"
             - "net/netip$"
             - "net/netip/"
+            - "net/mail$"
+            - "net/mail/"
           deny:
             - pkg: "net$"
               desc: "domain is pure: move this I/O into internal/<feature>/adapter/<technology>/"
@@ -72,6 +74,8 @@ linters:
             - "net/url/"
             - "net/netip$"
             - "net/netip/"
+            - "net/mail$"
+            - "net/mail/"
           deny:
             - pkg: "net$"
               desc: "a use case reaches I/O through a port in usecase/ports.go: move this into internal/<feature>/adapter/<technology>/"

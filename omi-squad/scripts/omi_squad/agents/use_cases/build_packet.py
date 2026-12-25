@@ -7,7 +7,7 @@ from pathlib import PurePath
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
-from ..domain.packet_text import _finding_line, _links, design_feature, design_paths, plan_sections
+from ..domain.packet_text import _finding_line, _links, design_feature, design_paths, layout, plan_sections, project_constraints
 from ..ports import Ports
 
 
@@ -59,6 +59,19 @@ def _findings(p: Ports, key: str) -> list[dict]:
     return matched
 
 
+def _project_constraints(p: Ports, sq: Squad) -> str:
+    """The `## Project Constraints` section, read from the workspace at each build; a file gone, blank or not UTF-8
+    since the settings were loaded stops the build instead of a packet without the rules."""
+    rel = sq.constraints or ""
+    try:
+        text = project_constraints(p.files.read_workspace(rel) or "")
+    except UnicodeDecodeError:
+        raise SquadError(f"{rel}: project constraints file not UTF-8 at packet build") from None
+    if not text.strip():
+        raise SquadError(f"{rel}: project constraints file missing or blank at packet build")
+    return text.strip("\n")
+
+
 def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     """Write `runs/<KEY>/task.md`; returns its host path."""
     item = p.board.show(key)   # dispatch has already run check_design
@@ -76,6 +89,15 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     if item.get("files"):
         out += ["## Files", "", "The gate checks this list; it wins over a Files block in the task text above.", "",
                 *[f"- {f['action']}: {f['path']}" for f in item["files"]], ""]
+    declared = layout(sq.apps, item.get("repo"))
+    if declared:
+        out += ["## Layout", "", declared, ""]
+    if sq.constraints:
+        out += ["## Project Constraints", "",
+                "These hold for every task. When one contradicts the task or the Global Constraints, "
+                "do not choose: finish with `Status: NEEDS_DECISION` and quote both lines, "
+                "with your recommended answer.", "",
+                _project_constraints(p, sq), ""]
     out += ["## Global Constraints", "", plan_sections(plan_text)["Global Constraints"] or "(none)", ""]
     if findings:
         out += ["## Also fix", "", *map(_finding_line, findings), "",

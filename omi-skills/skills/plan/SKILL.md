@@ -34,7 +34,7 @@ signature a task changes, generated code included (regenerating a client changes
 methods), grep its callers and list each one that must change as `Modify:`. In an existing codebase follow its patterns; a split of a file you touch
 that has grown unwieldy is fine.
 
-For each file a task modifies, list every test that uses it (imports the module) as `Test:` in
+For each file a task modifies, list every test that uses it (imports the module, or reads the file when it is not code) as `Test:` in
 that task. A test you judge unaffected by the change goes on the task's Unaffected line instead,
 with the reason: `- Unaffected: \`path/to/test.py\` (fixtures only)`. `init` refuses a plan with a
 test missing from both.
@@ -46,6 +46,7 @@ test missing from both.
   that needs them. Each ends with a testable deliverable.
 - **A step** is one action with a checkable result: write the failing test; run it and
   see it fail; implement the minimal code; run and see it pass; commit (git projects).
+- When `.omi/omi-setting.json` has `constraints`, read that file before writing tasks; do not repeat its lines in Global Constraints, compare the plan with it before asking for approval, and ask the user which text to correct on a contradiction. An exception for one plan belongs in the project file.
 - **A step is done** when the implementer can write exactly one reasonable thing from it:
   unambiguous, not complete.
   - test step: the test name and assertions as code, with the spec's exact values;
@@ -86,7 +87,8 @@ argues from the spec, so the spec travels with it; executors read both]
 [The spec's project-wide requirements — version floors, dependency limits,
 naming and copy rules, platform requirements — one line each, with exact
 values copied verbatim from the spec. Every task's requirements implicitly
-include this section.]
+include this section; when a project `constraints` file is configured, do
+not repeat its lines here, include only what this plan adds.]
 
 ## Acceptance criteria
 

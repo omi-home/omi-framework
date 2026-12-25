@@ -1,6 +1,7 @@
 """One agent run of a task: claim a slot, pick a profile, run the harness in its container, keep the stdout."""
 import json
 import re
+import time
 
 from ...shared.domain.naming import display_name
 from ...shared.domain.squad import Squad
@@ -18,6 +19,7 @@ def _dispatch_resumable(*args):
     return resumable(*args)
 
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
+START_RETRY_SECONDS = (5, 15, 30)   # a start that dies on the shared database lock retries the same pick (OMI-531)
 AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
 RUNNING_FILE = "running.json"   # the meta of the run whose harness is going; only a killed host command leaves it
 
@@ -60,7 +62,9 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     resuming the limited session when the new profile can, else rerunning from the pushed branch. A gateway credential
     error (`h.provider_unavailable`) on a picked, not forced, profile moves the step to the next profile of the level
     the same way, without resting the account; none left → Outcome("infra"), or Outcome("quota") while one of them
-    rests. `model`/`effort` override the profile's."""
+    rests. A start that dies on the shared database lock (`h.start_locked`) finishes its row as `error` and
+    retries the same pick, sleeping `START_RETRY_SECONDS` between tries, at most three retries per step;
+    without one left the run ends as a plain failure. `model`/`effort` override the profile's."""
     item = p.board.show(key)
     repo = item["repo"] or ""
     level = level or item["effective_level"]
@@ -81,6 +85,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     tried, answer, continued, n, name = [], None, False, 0, None
     skipped: tuple[str, ...] = ()   # profiles a gateway credential error passed by in this step
     provider_error = None
+    start_retries = 0   # locked-database retries spent in this step (OMI-531)
     try:
         while True:
             if answer is None:
@@ -190,6 +195,12 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
                     session, continued = None, False   # once fresh, on the same pick: its account was not used up
                     continue
+                if not parsed["ok"] and start_retries < len(START_RETRY_SECONDS) and \
+                        h.start_locked(result.stdout, result.stderr):
+                    finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
+                    time.sleep(START_RETRY_SECONDS[start_retries])
+                    start_retries += 1
+                    continue   # the same pick (answer kept), the same session when there was one
                 if not parsed["ok"] and not profile and h.provider_unavailable(result.stdout, result.stderr):
                     keep_run(result.stdout, result.stderr, parsed["session_id"])
                     finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")

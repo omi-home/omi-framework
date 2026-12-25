@@ -8,14 +8,15 @@ from omi_skills.architecture.domain import dependency, library_rules as lr
 
 class GoIoTest(unittest.TestCase):
     def test_io(self):
-        for p in ("net", "net/http", "os", "os/exec", "io/ioutil", "database/sql", "syscall",
+        for p in ("net", "net/http", "net/smtp", "os", "os/exec", "io/ioutil", "database/sql", "syscall",
                   "github.com/jackc/pgx/v5", "github.com/jackc/pgx/v5/pgxpool", "github.com/lib/pq",
                   "github.com/jmoiron/sqlx", "gorm.io/gorm", "github.com/redis/go-redis/v9"):
             with self.subTest(p):
                 self.assertTrue(lr.is_go_io(p))
 
     def test_not_io(self):
-        for p in ("net/url", "net/netip", "fmt", "errors", "io", "osx", "github.com/google/uuid", "time"):
+        for p in ("net/url", "net/netip", "net/mail", "net/mail/sub", "fmt", "errors",
+                  "io", "osx", "github.com/google/uuid", "time"):
             with self.subTest(p):
                 self.assertFalse(lr.is_go_io(p))
 

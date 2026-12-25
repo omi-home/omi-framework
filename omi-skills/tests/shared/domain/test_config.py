@@ -18,6 +18,31 @@ class Config(unittest.TestCase):
                            is_dir=lambda p: True)
         self.assertTrue(cfg.architecture)
 
+    def test_parse_skills_reads_layers(self):
+        # Catches: a declared layers table dropped when the app is parsed.
+        cfg = parse_skills(PurePath("/w"), SETTINGS_PATH,
+                           {"apps": [{"path": "api", "stack": "go",
+                                      "layers": {"internal/domain": [], "internal/app": ["internal/domain"]},
+                                      "pure_layers": ["internal/domain"]}]},
+                           is_dir=lambda p: True)
+        self.assertIsNotNone(cfg.apps[0].layers)
+        self.assertEqual(cfg.apps[0].layers.imports,
+                         {"internal/domain": (), "internal/app": ("internal/domain",)})
+        self.assertEqual(cfg.apps[0].layers.pure, ("internal/domain",))
+
+    def test_parse_skills_without_layers_gives_none(self):
+        cfg = parse_skills(PurePath("/w"), SETTINGS_PATH,
+                           {"apps": [{"path": "api", "stack": "go"}]}, is_dir=lambda p: True)
+        self.assertIsNone(cfg.apps[0].layers)
+
+    def test_parse_skills_rejects_layers_on_a_non_go_stack(self):
+        # Catches: a layers table on a web app silently doing nothing.
+        with self.assertRaisesRegex(ConfigError, "apps\\[0\\].*layers.*go|'stack'"):
+            parse_skills(PurePath("/w"), SETTINGS_PATH,
+                         {"apps": [{"path": "web", "stack": "react",
+                                    "layers": {"internal/domain": []}}]},
+                         is_dir=lambda p: True)
+
     def test_parse_skills_accepts_an_empty_app_list(self):
         # Catches: a project without an app yet rejected as a config error.
         cfg = parse_skills(PurePath("/w"), SETTINGS_PATH, {"apps": []}, is_dir=lambda p: True)

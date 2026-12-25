@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePath
 from typing import Callable
 
+from .layer_table import ConfigError, LayerTable, parse as parse_layers
 from .stacks import DB_PROJECT_ENGINES, DEFAULT_MIGRATIONS, STACKS
 
 SETTINGS_PATH = ".omi/omi-setting.json"
@@ -14,10 +15,6 @@ DATABASES = ("postgres", "mssql")
 MODES = ("block", "warn")
 
 
-class ConfigError(Exception):
-    pass
-
-
 @dataclass
 class App:
     path: str
@@ -25,6 +22,7 @@ class App:
     database: str | None = None
     migrations: str | None = None
     verify: list[str] = field(default_factory=list)
+    layers: LayerTable | None = None
 
     def docs_dir(self) -> str:
         """App-relative folder of the schema docs."""
@@ -105,7 +103,8 @@ def _app(root: PurePath, i: int, raw, prefix: str, is_dir: Callable[[str], bool]
         migrations = "*/tables"
     else:
         migrations = raw.get("migrations") or DEFAULT_MIGRATIONS.get(stack)
-    return App(path, stack, database, migrations, _verify_list(raw, "verify", where))
+    table = parse_layers({**raw, "stack": stack}, where)
+    return App(path, stack, database, migrations, _verify_list(raw, "verify", where), table)
 
 
 def parse_skills(root: PurePath, source: str, data: object,

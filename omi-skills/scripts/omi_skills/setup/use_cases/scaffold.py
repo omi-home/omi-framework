@@ -8,10 +8,14 @@ NAME_CASE = {"go": to_kebab, "python": to_snake, "dotnet": to_pascal, "react": t
 
 
 def scaffold(root, app_path: str, stack: str, templates: Templates, name: str | None = None,
-             database: str | None = None) -> list[str]:
+             database: str | None = None, settings: dict | None = None) -> list[str]:
     """Copy the stack's skeleton into the app; return the project-relative paths created."""
-    source = templates.directory(stack, database)
     app_path = app_path.replace("\\", "/").removeprefix("./").strip("/") or "."
+    for app in ((settings or {}).get("skills") or {}).get("apps") or []:
+        entry = str(app.get("path", "")).replace("\\", "/").removeprefix("./").strip("/") or "."
+        if entry == app_path and "layers" in app:
+            raise ValueError(f"app '{app_path}' declares its own layers; the template is for the feature layout")
+    source = templates.directory(stack, database)
     app_dir = root / app_path
     target = app_dir / "src" if stack == "nextjs" and templates.is_dir(app_dir / "src" / "app") else app_dir
     rendered = NAME_CASE[database if stack == "database" else stack](name or templates.name_of(app_dir))

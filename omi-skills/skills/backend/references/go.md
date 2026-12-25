@@ -24,7 +24,7 @@ api/
   internal/platform/domain/rules.go    pure rules shared by features
 ```
 
-Files snake_case, package folders lowercase without `_`. A feature folder holds only
+An app with `layers` follows its table, not the feature layout in this file; ports stay beside the layer that uses them. Files snake_case, package folders lowercase without `_`. A feature folder holds only
 `domain/`, `usecase/` and `adapter/`: a file directly in `internal/<feature>/` or in
 `adapter/` is flat and refused. A Go adapter folder is named by its technology
 (`httpapi`, `postgres`, `redis`), and a handler cannot reach the database: one
@@ -37,9 +37,9 @@ Files snake_case, package folders lowercase without `_`. A feature folder holds 
 | `adapter/<tech>` | its own feature's `domain` and `usecase`, any `domain`, `platform` | another `<tech>` folder of the feature, another feature's `usecase` or `adapter`, `cmd` |
 | `platform` | `platform`, any library | any feature |
 
-I/O packages: `net` and everything under it except `net/url` and `net/netip`, `os` and
-`os/*`, `io/ioutil`, `database/sql`, `syscall`, and the drivers `pgx`, `lib/pq`, `sqlx`,
-`gorm`, `go-redis`. A test sits beside its source; `main_test.go`, `export_test.go`,
+I/O packages: `net` and everything under it except `net/url`, `net/netip` and `net/mail`,
+`os` and `os/*`, `io/ioutil`, `database/sql`, `syscall`, and the drivers `pgx`, `lib/pq`,
+`sqlx`, `gorm`, `go-redis`. A test sits beside its source; `main_test.go`, `export_test.go`,
 `helpers_test.go`, `fake_*` and `e2e/` need no source. A file with Go's
 `// Code generated ... DO NOT EDIT.` line (sqlc output) is skipped by every rule.
 

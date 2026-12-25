@@ -5,6 +5,7 @@ from pathlib import Path
 
 from _common import PLUGIN, SCRIPTS, project_root, read_payload
 from omi_skills.shared.domain.config import LEGACY_CONFIG, ConfigError
+from omi_skills.shared.domain.layer_table import describe as describe_layers
 from omi_skills.shared.adapters.settings_file import load_config
 
 
@@ -43,6 +44,15 @@ def main() -> None:
     verify = verify_commands(cfg)
     if not verify:
         core = core.replace("`{verify}` and ", "")
+    layer_lines = [line for app in cfg.apps if app.layers for line in describe_layers(app.path, app.layers)]
+    if layer_lines:
+        lines = core.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if line.startswith("- **Feature-based layout.**"):
+                block = [text + "\n" for text in layer_lines]
+                lines[i + 1:i + 1] = block
+                break
+        core = "".join(lines)
     print(core.replace("{stack}", describe(cfg))
               .replace("{verify}", "; ".join(verify))
               .replace("{check}", check), end="")

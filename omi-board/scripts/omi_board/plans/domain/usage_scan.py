@@ -30,7 +30,29 @@ def _python_uses(text: str, package: str, module: str) -> bool:
     return False
 
 
+def _noncode_uses(text: str, module_path: str) -> bool:
+    parts = module_path.split("/")
+    folder, name = (parts[-2], parts[-1]) if len(parts) > 1 else ("", parts[-1])
+    # A name joined to the quoted file: d / "SKILL.md" (the folder may come from a loop variable).
+    # A closing quote before the `/` is not in the class: a quoted folder decides by its name below.
+    if re.search(rf"""[\w.]\s*/\s*(["']){re.escape(name)}\1""", text):
+        return True
+    if not folder:
+        return False
+    # Quoted path parts joined with `/` read as one path: "plan" / "SKILL.md" is plan/SKILL.md.
+    collapsed = re.sub(r"""["']\s*/\s*["']""", "/", text)
+    esc = re.escape
+    # <parent>/<file> as whole path segments: "plan/SKILL.md", plan/SKILL.md (not myplan/SKILL.md).
+    return re.search(rf"(?<![\w.-]){esc(folder)}/{esc(name)}(?![\w.-])", collapsed) is not None
+
+
 def uses(test_path: str, text: str, module_path: str) -> bool:
+    if not module_path.endswith(SUFFIXES):
+        plugin = module_path.split("/")[0]
+        same = test_path.split("/")[0] == plugin or test_path.startswith("tests/")
+        if not same:
+            return False
+        return _noncode_uses(text, module_path)
     package, module, entry = module_target(module_path)
     if entry:
         plugin = module_path.split("/")[0]   # a repo-root scripts/ folder has no plugin: any test may use it

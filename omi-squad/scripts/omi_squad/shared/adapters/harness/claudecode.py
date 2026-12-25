@@ -78,6 +78,11 @@ def provider_unavailable(stdout: str, stderr: str) -> bool:
     return False
 
 
+def start_locked(stdout: str, stderr: str) -> bool:
+    """Claude Code has no SQLite lock at startup: never a retriable start (OMI-531)."""
+    return False
+
+
 def _empty(error: str) -> dict:
     return {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
             "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None, "turns": None, "model": None,

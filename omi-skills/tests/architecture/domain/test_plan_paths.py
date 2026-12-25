@@ -3,6 +3,13 @@ import unittest
 import helpers  # noqa: F401
 
 from omi_skills.architecture.domain.plan_paths import path_finding
+from omi_skills.shared.domain.layer_table import LayerTable
+
+TABLE = LayerTable({
+    "internal/domain": (),
+    "internal/app": ("internal/domain",),
+    "internal/store": ("internal/app", "internal/domain"),
+}, ("internal/domain",))
 
 NONE = lambda p: False  # noqa: E731
 
@@ -40,6 +47,18 @@ class PathFinding(unittest.TestCase):
         problem, _ = path_finding("react", rel, NONE)
         self.assertTrue(problem.endswith(": mirror"))
         self.assertIsNone(path_finding("react", rel, lambda p: p.endswith("OrderList.tsx")))
+
+    def test_go_declared_layers(self):
+        # Catches: a created file placed by the feature folders instead of the app's table.
+        self.assertIsNone(path_finding("go", "internal/domain/a.go",
+                                       lambda p: p.endswith("a_test.go"), layers=TABLE))
+        problem, fix = path_finding("go", "internal/helpers/a.go", NONE, layers=TABLE)
+        self.assertTrue(problem.endswith(": flat"))
+        self.assertIn("internal/domain", fix)
+        problem, fix = path_finding("go", "internal/domain/a.go", NONE, "app/", layers=TABLE)
+        self.assertEqual(problem, "module without its mirrored test (expected app/internal/domain/a_test.go): mirror")
+        self.assertIsNone(path_finding("go", "internal/domain/a.go", NONE, no_test=True, layers=TABLE))
+        self.assertIsNone(path_finding("go", "cmd/api/main.go", NONE, layers=TABLE))
 
     def test_other_stack_ignored(self):
         self.assertIsNone(path_finding("python", "x.py", NONE))

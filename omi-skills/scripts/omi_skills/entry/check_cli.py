@@ -52,6 +52,8 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
         found += check_tree(cfg, FileSource(), PythonImports(), JsImports())
         found += check_go(cfg, FileSource(), GoImports())
         found += check_web(cfg, FileSource(), WebImports())
+    elif any(app.layers is not None for app in cfg.apps):
+        found += check_go(cfg, FileSource(), GoImports(), declared_only=True)
     found = sorted(found, key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
     new, baselined = store.filter_new(cfg.root, found)
     return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode)
@@ -84,7 +86,11 @@ def _print_summary(result: CheckResult, examples: int = 3) -> None:
 def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[int] | None = None) -> int:
     """`--plan PATH`: print one line per finding; exit 1 when any, 0 when the rules are off."""
     cfg = load_config(root)
-    if cfg is None or not cfg.architecture:
+    if cfg is None:
+        print("architecture rules off")
+        return 0
+    declared = any(app.layers is not None for app in cfg.apps)
+    if not cfg.architecture and not declared:
         print("architecture rules off")
         return 0
     try:
@@ -92,7 +98,8 @@ def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[in
     except OSError as e:
         print(f"omi-check: cannot read plan {plan_path}: {e.strerror or e}", file=sys.stderr)
         return 2
-    findings = check_plan(cfg, text, FileSource(), repo=repo, tasks=tasks)
+    findings = check_plan(cfg, text, FileSource(), repo=repo, tasks=tasks,
+                          declared_only=not cfg.architecture)
     for task, path, problem, fix in findings:
         print(f"Task {task}: {path}: {problem} → {fix}")
     return 1 if findings else 0

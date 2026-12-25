@@ -32,7 +32,7 @@ together. The layout per stack (spec Layout section):
                  into use cases, print
 ```
 
-Go `internal/<feature>/{domain,usecase,adapter}` with `cmd/` as entry; .NET
+An app with `layers` in its settings follows its table, not the feature folders; ports stay beside the layer that uses them. Go `internal/<feature>/{domain,usecase,adapter}` with `cmd/` as entry; .NET
 `src/<App>/<Feature>/{Domain,UseCases,Adapters}` with `Api/` as entry; React
 `src/features/<feature>/{model,use-cases,api,components}` with `app/` as entry.
 A script in `scripts/` is only a wrapper of an entry module: no `def`, no `class`.

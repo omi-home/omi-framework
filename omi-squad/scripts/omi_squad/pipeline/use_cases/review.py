@@ -1,5 +1,6 @@
 """The task review: a reviewer of the task's risk on the gated diff, resumed on a re-review."""
 import re
+import shlex
 
 from ..domain.findings import FINDING, new_findings, unread_verdict
 from ..domain.stops import Stop
@@ -22,15 +23,17 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     state = p.state.load(key)
     # An unchanged patch keeps its last passed review verdict (e.g. after a rebase); no patch id never skips.
     if state.get("reviewed_patch_id") is not None and state.get("reviewed_patch_id") == state.get("gated_patch_id"):
-        # Move reviewed_sha to the rebased gated head, so a later re-review diffs from it,
-        # not from the pre-rebase commit (which pulls in unrelated develop commits).
-        state["reviewed_sha"] = state.get("gated_sha")
-        p.state.save(key, state)
         p.runs.append(key, "summary.md", "\nreview: skipped, patch unchanged since the last passed review\n")
         return None
     # Nothing committed since the last review (`gate` on an item stopped at findings, or a fix round that only
-    # answered them): review the whole diff again.
-    again = bool(state["reviewer_session"] and state["reviewed_sha"] and state["reviewed_sha"] != state["gated_sha"])
+    # answered them): review the whole diff again. Compare patches, not shas: a rebase alone changes
+    # gated_sha. A state written before `reviewed_read_patch_id` existed falls back to the sha comparison.
+    read_patch = state.get("reviewed_read_patch_id", state.get("reviewed_patch_id"))
+    if read_patch is not None:
+        changed = read_patch != state.get("gated_patch_id")
+    else:
+        changed = state["reviewed_sha"] != state["gated_sha"]
+    again = bool(state["reviewer_session"] and state["reviewed_sha"] and changed)
     if p.runs.exists(key, "review.md"):
         p.runs.move(key, "review.md", "review-previous.md")
     logs = p.runs.names(key, "gate-*.log")
@@ -38,20 +41,36 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     # A reviewed head with no passed patch is a review that stopped at findings. When main answered them without a
     # new commit, the fresh reviewer needs those findings and the answer too. So does the one after a re-review that
     # ended at infra or quota, which cleared the reviewed head.
-    unchanged = state["reviewed_sha"] == state["gated_sha"] and state.get("reviewed_patch_id") is None
+    unchanged = ((read_patch is None and state["reviewed_sha"] == state["gated_sha"])
+                 or (read_patch is not None and read_patch == state.get("gated_patch_id"))) \
+        and state.get("reviewed_patch_id") is None
     died = state["reviewed_sha"] is None and p.runs.exists(key, "review-previous.md")
     answered = bool(fixes and (unchanged or died))
 
     proof = parse_report(p.runs.read(key, "report.md") or "")["proof"] or ["none given"]
 
     def text(since: bool) -> str:
-        diff = f"git diff {state['reviewed_sha']}..HEAD" if since else f"git diff origin/{sq.base_branch}...HEAD"
+        if since:
+            # Limit the re-review diff to the task's Files: reviewed_sha..HEAD also holds other
+            # tasks' commits that landed on the base since (a running task holds its Files' locks,
+            # so no other task changes them and the limit stays exact).
+            quoted = [shlex.quote(f["path"]) for f in item.get("files") or []]
+            diff = f"git diff {state['reviewed_sha']}..HEAD" + (f" -- {' '.join(quoted)}" if quoted else "")
+            suffix = (f" (changes since your last review in this task's Files; when that commit is unknown here, "
+                      f"read the whole diff: `git diff origin/{sq.base_branch}...HEAD`)")
+        else:
+            diff = f"git diff origin/{sq.base_branch}...HEAD"
+            suffix = ""
         lines = [f"# Review request: {key} {item['title']}", "",
                  f"Repository: /ws/{item['repo']} (branch task/{key} checked out)",
-                 f"Diff to review: `{diff}`" + (" (changes since your last review)" if since else ""),
+                 f"Diff to review: `{diff}`" + suffix,
                  f"Task packet: /runs/{key}/task.md",
                  "Gate logs (tests already ran; do not re-run them): "
-                 + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
+                  + (", ".join(f"/runs/{key}/{n}" for n in logs) or "none"), ""]
+        if sq.constraints:
+            lines.insert(5, "The packet's Project Constraints and Global Constraints bind this diff: a break of one is a `risk`; "
+                         "where the two contradict each other, write a `q` that quotes both lines. A `q` never carries "
+                         "the `outside Files:` marker.")
         if again or answered:
             lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
                       "in a `## Previous findings` section after the findings, just before the last line "
@@ -75,8 +94,12 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     state = p.state.load(key)
     if p.runs.exists(key, "review.md"):
         state["reviewed_sha"] = state["gated_sha"]
+        # The patch the reviewer read, kept beside reviewed_sha (also on a findings stop): the next
+        # review tells a rebase alone from a real change by patch, not by sha.
+        state["reviewed_read_patch_id"] = state.get("gated_patch_id")
     else:   # infra or quota stop: the session may be gone and nothing was reviewed, so the next review starts fresh
         state["reviewed_sha"] = state["reviewer_session"] = state["reviewer_session_harness"] = None
+        state["reviewed_read_patch_id"] = None
     # A passed review stamps the gated patch; any stop unstamps it so the next review runs fresh.
     # Fresh findings only partly recorded (state['nits_pending']) must retry next review, not be skipped.
     if stop is None and not state.get("nits_pending"):
@@ -109,6 +132,9 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     previous = p.runs.read(key, "review-previous.md") or ""
     findings = new_findings(written, previous)
     if unread_verdict(written, previous):
+        return Stop(key, "findings", f"runs/{key}/review.md")
+    # A `q` always stops, with or without the outside-Files marker.
+    if any(severity == "q" for severity, _ in findings):
         return Stop(key, "findings", f"runs/{key}/review.md")
     # A finding whose line says `outside Files:` is work beyond this task's Files: record it like a
     # nit (verbatim, dedup) and never stop (OMI-283). Any other non-nit stops at findings.

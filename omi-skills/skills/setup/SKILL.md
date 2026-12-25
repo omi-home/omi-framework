@@ -81,7 +81,7 @@ uses but keeps no database project for), offer the skeleton; ask before running 
   "postgres"}`, add it to the config, then `<omi-setup> scaffold --app database/<db_name>
   --stack database --database postgres`. The `database` skill moves the schema into it.
   SQL Server has no database project yet: keep its migrations.
-- `scaffold` never overwrites a file and prints what it created. Never move existing files.
+- `scaffold` never overwrites a file and prints what it created. Never move existing files. When a Go project already has another layout, offer to write its `layers` table and do not move its files; `scaffold` and `lint` refuse an app with `layers` and write nothing there.
 - For each `go`, `react` or `nextjs` app, offer `<omi-setup> lint --app <path>`: it needs `"architecture": true` (else it
   refuses, exit 1), writes the
   linter config the app lacks and adds the lint command to its `verify`. An existing config

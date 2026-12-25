@@ -137,6 +137,27 @@ class SkillLint(unittest.TestCase):
                 lines = (d / "SKILL.md").read_text(encoding="utf-8").splitlines()
                 self.assertLessEqual(len(lines), 500)
 
+    def test_plan_reads_project_constraints_before_approval(self):
+        # Catches: a plan repeating or contradicting the constraints in omi-setting.json instead of raising it.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(".omi/omi-setting.json", text)
+        self.assertIn("do not repeat its lines", text)
+        self.assertIn("before asking for approval", text)
+        self.assertIn("contradiction", text)
+        self.assertEqual(text.count("omi-setting.json"), 1)
+
+    def test_plan_states_constraints_guidance_once(self):
+        # Catches: the same guidance duplicated in the body, drifting apart on the next edit.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("constraints"), 2)
+
+    def test_config_documents_project_constraints_in_task_packets(self):
+        # Catches: the constraints setting being undocumented, so packet authors omit or silently ignore it.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        self.assertIn("`constraints`", text)
+        self.assertIn("task packet", text)
+        self.assertIn("missing or blank", text)
+
     def test_plan_template_has_squad_lines(self):
         # Catches: plans that omi_board.py import-plan cannot read dependencies, risk or designs from.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
@@ -281,6 +302,24 @@ class SkillLint(unittest.TestCase):
         self.assertIn("golangci-lint run ./...", (SKILLS / "backend/references/go.md").read_text(encoding="utf-8"))
         self.assertIn("adapter/postgres/db/", (SKILLS / "backend/references/go.md").read_text(encoding="utf-8"))
         self.assertIn("named by its", (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8"))
+
+    def test_declared_layers_followed_by_backend_go_review_and_setup(self):
+        # Catches: an engineer, reviewer or setup telling a by-layer app to use feature folders the table replaces.
+        backend = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`layers`", backend)
+        self.assertIn("ports stay beside the layer that uses them", backend)
+        go = (SKILLS / "backend/references/go.md").read_text(encoding="utf-8")
+        self.assertIn("`layers`", go)
+        self.assertIn("ports stay beside the layer that uses them", go)
+        review = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`layers`", review)
+        self.assertIn("in place of rules 2 and 3", review)
+        self.assertIn("rules 1, 4, 5 and 6", review)
+        self.assertIn("An app with `layers` in `.omi/omi-setting.json` (`skills.apps[]`)", review)
+        setup = (SKILLS / "setup/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`layers`", setup)
+        self.assertIn("offer to write its `layers` table", setup)
+        self.assertIn("do not move its files", setup)
 
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.

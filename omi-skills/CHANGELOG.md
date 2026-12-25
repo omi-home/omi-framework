@@ -1,3 +1,34 @@
+## 0.18.0 (2026-12-24)
+
+### Features
+
+- conventions and skills follow the declared layers
+- a Go app declares its own layers
+
+### Fixes
+
+- tidy the layout refusals from the end-of-plan review (fix-1)
+- no import and no table gets around the declared layers
+- refuse broken layers tables and review nits
+- drop redundant ./ strip in layer folder normalisation (F-239)
+- layer folders drop empty and dot parts
+- declared-only plan check skips plugin paths
+- a contradiction with the project constraints always reaches the user
+- Go import rules with a go.mod above the app
+- files-check finds tests that read a non-code file
+
+### Other
+
+- tighten layer table and go_layers helpers
+- one import loop in check_go
+- by-layer refusals at both go.mod depths
+- tighten the go.mod search and lint template checks
+- how to keep a plan and the project constraints in agreement
+
+### Not verified
+
+- OMI-545.1: With the two tables above in a copy of minibox's settings, omi-check reports no `flat` and no `layers` violation for `identity` and `bff/admin`. (Accepted by the user: the agent cannot reach the real project. Checked by hand on a copy of its backend: 0 flat and 0 layers findings, and a planted forbidden import was reported. One of the two layer tables was written from the existing imports, because the spec does not give it.)
+
 ## 0.17.0 (2026-12-23)
 
 ### Features

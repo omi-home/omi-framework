@@ -3,10 +3,12 @@ import json
 import subprocess
 import unittest
 from pathlib import PurePosixPath
+from unittest import mock
 
 import helpers  # noqa: F401
 from fake_ports import (FakeBoard, FakeContainers, FakeFiles, FakeHarnesses, FakeJobs, FakeSlotLock, FakeState,
                         FakeTemplates, fake_ports)
+from omi_squad.agents.use_cases import agent_run as agent_run_use
 from omi_squad.agents.use_cases.agent_run import agent_run
 from omi_squad.agents.use_cases.collect import collect
 from omi_squad.shared.domain.errors import DockerTimeout, InfraError
@@ -34,6 +36,9 @@ class _Adapter:
 
     def provider_unavailable(self, stdout, stderr):
         return "No active credentials" in f"{stdout}{stderr}"
+
+    def start_locked(self, stdout, stderr):
+        return "database is locked" in (stderr or "").lower()
 
     def files_for(self, role, account, rules, model, effort):
         return {"/home/AGENTS.md": rules}
@@ -184,6 +189,75 @@ class AgentRunFakes(unittest.TestCase):
         self.assertEqual([c for c in board.calls if c[0] in ("pick", "pick_for")], [("pick", "p1")])
         self.assertEqual([r["outcome"] for r in board.run_rows], ["running"])
         self.assertIn("run-1.json", self.files.runs["OMI-2"])
+
+    def _locked_ports(self, picks, results, outputs):
+        board = FakeBoard(picks=picks)
+        containers = FakeContainers(results=[subprocess.CompletedProcess([], 0, out, err)
+                                             for out, err in outputs])
+        ports = fake_ports(board=board, containers=containers, jobs=FakeJobs(), state=FakeState(),
+                           harnesses=FakeHarnesses({"fake": _Adapter(results)}), files=self.files)
+        return board, ports
+
+    def _locked_failure(self):
+        return {**_parsed(ok=False, session=None), "error": "opencode run did not finish: "}
+
+    def test_start_locked_retries_the_same_pick(self):
+        # Catches: a locked-database start failing the run as infra instead of retrying the same pick
+        # once it passes (OMI-531).
+        picks = [{"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        board, ports = self._locked_ports(picks, [self._locked_failure(), _parsed(ok=True)],
+                                          [("", "Error: Unexpected error database is locked"), ("", ""),
+                                           ("", ""), ("ok-out", "")])
+        with mock.patch.object(agent_run_use, "START_RETRY_SECONDS", (0, 0, 0)):
+            outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                                fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertIsNone(outcome)
+        self.assertEqual([r["profile"] for r in board.run_rows], ["p1", "p1"])
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["error", "running"])
+        self.assertIn("run-1.json", self.files.runs["OMI-2"])
+        self.assertEqual(json.loads(self.files.runs["OMI-2"]["run-1.json"])["stdout"], "ok-out")
+        self.assertEqual(len([c for c in board.calls if c[0] == "pick_for"]), 1)   # the same pick, not a new one
+
+    def test_start_locked_resumes_the_same_session(self):
+        # Catches: a locked-database retry of a resumed session running fresh instead of resuming it again.
+        picks = [{"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        board, ports = self._locked_ports(picks, [self._locked_failure(), _parsed(ok=True)],
+                                          [("", "Error: Unexpected error database is locked"), ("", ""), ("ok-out", "")])
+        argv_seen = []
+        orig_exec = ports.containers.exec_
+        def exec_(name, argv, **kw):
+            argv_seen.append(list(argv))
+            return orig_exec(name, argv, **kw)
+        ports.containers.exec_ = exec_
+        with mock.patch.object(agent_run_use, "START_RETRY_SECONDS", (0, 0, 0)):
+            outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                                fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e),
+                                session={"id": "ses-9", "message": "/runs/OMI-2/fix-1.md",
+                                         "model": "m", "harness": "fake"})
+        self.assertIsNone(outcome)
+        self.assertEqual([a for a in argv_seen if a in (["fresh"], ["resume"])], [["resume"], ["resume"]])
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["error", "running"])
+
+    def test_start_locked_four_times_stops_after_three_retries(self):
+        # Catches: a locked-database start retrying without the three-retry limit, or picking another profile.
+        picks = [
+            {"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "A"},
+            {"profile": "p2", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "B"},
+        ]
+        board, ports = self._locked_ports(
+            picks, [self._locked_failure() for _ in range(4)],
+            [("", "Error: Unexpected error database is locked"), ("", ""), ("", "")] * 3 +
+            [("", "Error: Unexpected error database is locked")])
+        with mock.patch.object(agent_run_use, "START_RETRY_SECONDS", (0, 0, 0)):
+            outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                                fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertIsNone(outcome)   # as today: collect reads the failed run
+        self.assertEqual([r["profile"] for r in board.run_rows], ["p1"] * 4)
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["error"] * 3 + ["running"])
+        self.assertIn("run-1.json", self.files.runs["OMI-2"])
+        self.assertEqual(len([c for c in board.calls if c[0] == "pick_for"]), 1)   # no other profile picked
 
     def test_role_rules_packet_and_finish_go_through_the_ports(self):
         # Catches: the role's AGENTS.md or the packet's report section read from somewhere else, finish.json lost.

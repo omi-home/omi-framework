@@ -6,7 +6,7 @@ GO_IO_PACKAGES = (
     "github.com/jackc/pgx", "github.com/lib/pq", "github.com/jmoiron/sqlx",
     "gorm.io/gorm", "github.com/redis/go-redis",
 )
-GO_PURE_PACKAGES = ("net/url", "net/netip")
+GO_PURE_PACKAGES = ("net/url", "net/netip", "net/mail")
 
 WEB_HTTP_CLIENTS = ("axios", "ky", "got")
 WEB_UI_LIBRARIES = ("react", "react-dom", "next")

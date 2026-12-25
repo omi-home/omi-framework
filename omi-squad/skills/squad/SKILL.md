@@ -43,8 +43,8 @@ session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Need
 | Stop line | Do |
 |---|---|
 | `OMI-n merged: <sha>` / `merged: ... (M outside-Files finding(s) recorded: ...)` | next `run --wave`; when `next` is empty, the end-of-plan review; a detail naming outside-Files findings: plan a task for each (Files must list the path), `finding plan F-n --item OMI-m` |
-| `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design; when the answer changes only Files, `doc approve`, `import-plan`, then `gate OMI-n` |
-| `OMI-n findings: runs/OMI-n/review.md` | only a new `bug`, `risk` or `q` finding stops; nit-only reviews merge and their lines become board findings `F-n` |
+| `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design; when the answer changes only Files, `doc approve`, `import-plan`, then `gate OMI-n`. A contradiction with the project constraints always goes to the user; correct the plan (`doc approve`, `import-plan`) or the project file, then `fix OMI-n <file>` |
+| `OMI-n findings: runs/OMI-n/review.md` | only a new `bug`, `risk` or `q` finding stops; nit-only reviews merge and their lines become board findings `F-n`. A `q` quoting a project constraint against the plan goes to the user, who corrects the plan or the file; never settle it in a fix file |
 | `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
 | `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently, or `fix OMI-n <file> --profile P` to move the round to another engineer; reviewer stalled: `gate OMI-n` to run the review again |
 | ``OMI-n locked: <path> (OMI-m), ...; rerun `<command>` after OMI-m merge`` | another item holds the file lock → wait for OMI-m to merge, then run the command the stop names |
@@ -73,7 +73,7 @@ write them in `quick` form to a file and `omi_board.py finding add --item OMI-n 
 
 ## End of plan
 
-When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one `quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`. Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`) and run like any task. Then tell the user.
+When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one `quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`. Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`) and run like any task. A `q` quoting a project constraint against the plan goes to the user; the plan or the project file is corrected, never settled here. Then tell the user.
 
 ## Quality control
 

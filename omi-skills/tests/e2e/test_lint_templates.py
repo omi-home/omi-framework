@@ -41,7 +41,7 @@ def _glob_re(glob: str) -> re.Pattern:
 
 class LintTemplates(unittest.TestCase):
     def test_go_depguard_denies_io_packages_and_allows_pure_ones(self):
-        # Catches: GO_IO_PACKAGES growing without .golangci.yml following.
+        # Catches: GO_IO_PACKAGES or GO_PURE_PACKAGES growing without .golangci.yml following.
         text = (LINT / "go/.golangci.yml").read_text(encoding="utf-8")
         self.assertIn('version: "2"', text)
         self.assertIn("- depguard", text)

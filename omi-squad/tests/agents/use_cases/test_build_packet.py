@@ -150,6 +150,118 @@ class Packet(unittest.TestCase):
         self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
         self.assertEqual(self.board.finding("show", f1)["fixed_by"], "OMI-2")
 
+    def _pc_board(self):
+        return FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "body": "build it",
+                               "parent": None, "effective_level": "medium", "files": [], "links": []})
+
+    def _pc_sq(self):
+        return Squad(root=PurePosixPath("ws"), base_branch="develop", max_parallel=1, max_attempts=3,
+                     gate_slots=1, profiles={}, apps=[], label="x", constraints="docs/constraints.md")
+
+    def test_project_constraints_section_before_global(self):
+        # Catches: the rules living only in the plan (copied by hand, forgotten), or after Global Constraints.
+        fake_board = self._pc_board()
+        fake_files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n",
+                                          "docs/constraints.md": "- Every test names the bug it catches.\n"})
+        fake_board.item["links"] = [{"kind": "plan", "target": "docs/plans/shop.md"}]
+        build_packet.build(fake_ports(board=fake_board, files=fake_files), self._pc_sq(), "OMI-2", "task/OMI-2")
+        text = fake_files.read("OMI-2", "task.md")
+        self.assertLess(text.index("## Project Constraints\n"), text.index("## Global Constraints\n"))
+        self.assertIn("These hold for every task. When one contradicts the task or the Global Constraints, "
+                      "do not choose: finish with `Status: NEEDS_DECISION` and quote both lines, "
+                      "with your recommended answer.\n\n- Every test names the bug it catches.\n\n"
+                      "## Global Constraints", text)
+
+    def test_project_constraints_rebuilt_from_changed_file(self):
+        # Catches: the packet cached at dispatch (stale rules after the file is edited mid-run).
+        fake_files = FakeFiles(workspace={"docs/constraints.md": "- Old rule.\n"})
+        ports = fake_ports(board=self._pc_board(), files=fake_files)
+        build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
+        self.assertIn("- Old rule.", fake_files.read("OMI-2", "task.md"))
+        fake_files.workspace["docs/constraints.md"] = "- New rule.\n"
+        build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
+        text = fake_files.read("OMI-2", "task.md")
+        self.assertIn("- New rule.", text)
+        self.assertNotIn("- Old rule.", text)
+
+    def test_no_constraints_key_no_project_section(self):
+        # Catches: an empty `## Project Constraints` section in every packet without the key.
+        self.assertNotIn("## Project Constraints", self._packet())
+
+    def test_constraints_file_gone_at_build_raises(self):
+        # Catches: a packet built silently without the rules after the file disappeared or became BOM-only.
+        for content in (None, " \n", "﻿\n\n"):
+            with self.subTest(content=content):
+                workspace = {} if content is None else {"docs/constraints.md": content}
+                ports = fake_ports(board=self._pc_board(), files=FakeFiles(workspace=workspace))
+                with self.assertRaises(SquadError) as ctx:
+                    build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
+                self.assertIn("docs/constraints.md", str(ctx.exception))
+
+    def test_constraints_file_not_utf8_at_build_raises(self):
+        # Catches: a packet built silently without the rules after the file became undecodable.
+        class UndecodableFiles(FakeFiles):
+            def read_workspace(self, rel):
+                raise UnicodeDecodeError("utf-8", b"\xff\xfe", 0, 1, "invalid start byte")
+
+        ports = fake_ports(board=self._pc_board(), files=UndecodableFiles())
+        with self.assertRaises(SquadError) as ctx:
+            build_packet.build(ports, self._pc_sq(), "OMI-2", "task/OMI-2")
+        self.assertIn("docs/constraints.md", str(ctx.exception))
+
+    _LAYOUT_APP = {"path": "sandbox/api/services/identity", "stack": "go",
+                   "layers": {"internal/domain": [], "internal/app": ["internal/domain"]},
+                   "pure_layers": ["internal/domain"]}
+
+    def _layout_sq(self, apps, constraints=None):
+        return Squad(root=PurePosixPath("ws"), base_branch="develop", max_parallel=1, max_attempts=3,
+                     gate_slots=1, profiles={}, apps=apps, label="x", constraints=constraints)
+
+    def test_layout_section_before_global_constraints(self):
+        # Catches: the engineer's declared layout missing from the packet, or after the constraints.
+        files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n"})
+        ports = fake_ports(board=self._pc_board(), files=files)
+        build_packet.build(ports, self._layout_sq([self._LAYOUT_APP]), "OMI-2", "task/OMI-2")
+        text = files.read("OMI-2", "task.md")
+        self.assertLess(text.index("## Layout\n"), text.index("## Global Constraints\n"))
+        self.assertIn("## Layout\n\n"
+                      "- `sandbox/api/services/identity`: laid out by layer; this replaces the feature layout "
+                      "there. `cmd/` may import every layer.\n"
+                      "  - `internal/domain`: imports no other layer; no I/O packages\n"
+                      "  - `internal/app`: may import `internal/domain`\n\n"
+                      "## Global Constraints", text)
+
+    def test_layout_section_before_project_constraints(self):
+        # Catches: Layout after Project Constraints, where the packet reads Global before Layout.
+        files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n",
+                                     "docs/constraints.md": "- Every test names the bug it catches.\n"})
+        ports = fake_ports(board=self._pc_board(), files=files)
+        build_packet.build(ports, self._layout_sq([self._LAYOUT_APP], constraints="docs/constraints.md"),
+                           "OMI-2", "task/OMI-2")
+        text = files.read("OMI-2", "task.md")
+        self.assertLess(text.index("## Layout\n"), text.index("## Project Constraints\n"))
+        self.assertLess(text.index("## Project Constraints\n"), text.index("## Global Constraints\n"))
+
+    def test_no_table_no_layout_section(self):
+        # Catches: an empty `## Layout` section in every packet without a declared table.
+        files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n"})
+        ports = fake_ports(board=self._pc_board(), files=files)
+        plain = {"path": "sandbox/api/services/identity", "stack": "go"}
+        other = {**self._LAYOUT_APP, "path": "sandbox/other"}
+        for apps in ([], [plain], [other]):
+            with self.subTest(apps=apps):
+                build_packet.build(ports, self._layout_sq(apps), "OMI-2", "task/OMI-2")
+                self.assertNotIn("## Layout", files.read("OMI-2", "task.md"))
+
+    def test_broken_layers_at_build_raises(self):
+        # Catches: a packet built silently without the layout after its table became unusable.
+        files = FakeFiles(workspace={"docs/plans/shop.md": "# Shop\n\n## Global Constraints\n\n- Go 1.25\n"})
+        ports = fake_ports(board=self._pc_board(), files=files)
+        broken = {**self._LAYOUT_APP, "layers": {}}
+        with self.assertRaises(SquadError) as ctx:
+            build_packet.build(ports, self._layout_sq([broken]), "OMI-2", "task/OMI-2")
+        self.assertIn("sandbox/api/services/identity", str(ctx.exception))
+
     def test_rebuild_never_matches_new_findings(self):
         # Catches: a rebuild (task.md exists) planning an open finding that matches the item's files.
         build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")
