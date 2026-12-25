@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from _common import PLUGIN, SCRIPTS, project_root, read_payload
+from omi_skills.shared.adapters.lint_plugin import INSTALL, locate
 from omi_skills.shared.domain.config import LEGACY_CONFIG, ConfigError
 from omi_skills.shared.domain.layer_table import describe as describe_layers
 from omi_skills.shared.adapters.settings_file import load_config
@@ -39,8 +40,16 @@ def main() -> None:
     core = (PLUGIN / "core" / "core.md").read_text(encoding="utf-8")
     # --root: the Bash tool has no CLAUDE_PROJECT_DIR, and after a `cd` the cwd is not the project.
     # The interpreter running this hook: macOS and most Linux have python3 but no `python`.
+    # The located omi-lint names the command; without it the conventions still load, with a notice.
     python = Path(sys.executable).name.removesuffix(".exe")
-    check = f'{python} "{(SCRIPTS / "omi-check.py").as_posix()}" --root "{root.as_posix()}"'
+    lint = locate(root)
+    if lint is not None and not (lint / "scripts" / "omi-lint.py").is_file():
+        lint = None
+    if lint is None:
+        print(f"omi-skills: omi-lint is not installed, nothing checks the conventions: {INSTALL}")
+        check = f'{python} "{(SCRIPTS / "omi-check.py").as_posix()}" --root "{root.as_posix()}"'
+    else:
+        check = f'{python} "{(lint / "scripts" / "omi-lint.py").as_posix()}" check --root "{root.as_posix()}"'
     verify = verify_commands(cfg)
     if not verify:
         core = core.replace("`{verify}` and ", "")

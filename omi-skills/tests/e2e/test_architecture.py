@@ -4,18 +4,18 @@ import unittest
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[2]
-SCRIPTS = PLUGIN / "scripts"
+SCRIPTS = PLUGIN.parent / "omi-lint" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 
 class Architecture(unittest.TestCase):
     def test_moved_code_follows_the_layout(self):
-        from omi_skills.architecture.adapters.js_imports import JsImports
-        from omi_skills.architecture.adapters.python_imports import PythonImports
-        from omi_skills.architecture.use_cases.check_tree import check_tree
-        from omi_skills.shared.adapters.file_source import FileSource
-        from omi_skills.shared.domain.config import App, Config
+        from omi_lint.architecture.adapters.js_imports import JsImports
+        from omi_lint.architecture.adapters.python_imports import PythonImports
+        from omi_lint.architecture.use_cases.check_tree import check_tree
+        from omi_lint.shared.adapters.file_source import FileSource
+        from omi_lint.shared.domain.config import App, Config
 
         cfg = Config(root=PLUGIN.parent, apps=[App(path="omi-skills", stack="plugin")],
                      ignore=["omi-skills/skills/ui-design/scripts/**"], architecture=True)
@@ -25,11 +25,11 @@ class Architecture(unittest.TestCase):
     def test_repo_as_one_app_follows_the_layout(self):
         # Catches (OMI-428): the same import passing per plugin but failing when the
         # workspace's own config covers the repo as one app.
-        from omi_skills.architecture.adapters.js_imports import JsImports
-        from omi_skills.architecture.adapters.python_imports import PythonImports
-        from omi_skills.architecture.use_cases.check_tree import check_tree
-        from omi_skills.shared.adapters.file_source import FileSource
-        from omi_skills.shared.domain.config import App, Config
+        from omi_lint.architecture.adapters.js_imports import JsImports
+        from omi_lint.architecture.adapters.python_imports import PythonImports
+        from omi_lint.architecture.use_cases.check_tree import check_tree
+        from omi_lint.shared.adapters.file_source import FileSource
+        from omi_lint.shared.domain.config import App, Config
 
         repo = PLUGIN.parent
         cfg = Config(root=repo.parent, apps=[App(path=repo.name, stack="plugin")],

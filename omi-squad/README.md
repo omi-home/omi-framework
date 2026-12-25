@@ -12,7 +12,7 @@ claude plugin install omi-squad@omi-framework --scope project
 ```
 
 Requires:
-- Python 3.11+ (stdlib only), git, and omi-skills plus omi-board installed in the same workspace.
+- Python 3.11+ (stdlib only), git, and omi-skills, omi-board plus omi-lint installed in the same workspace.
 - Docker Desktop running. When it is off, commands stop with a clear message; there is no host runner.
 - The environment variable `CLAUDE_CODE_OAUTH_TOKEN` (run `claude setup-token`, then `setx CLAUDE_CODE_OAUTH_TOKEN <token>` and open a new terminal). It is passed to containers by name only and is never written to a file.
 - Every code repo the squad works on is a git repo with a `develop` branch.
@@ -23,7 +23,7 @@ Squad settings (runner, base branch, max parallel, max attempts, quota threshold
 
 Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every command (exit 2) until you run `python omi-board/scripts/omi_board.py squad-config import-setting` once; it moves the section to the board and keeps `omi-setting.json.bak`.
 
-`omi_squad.py` finds omi-board and omi-skills in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` (plugin folders), then the sibling folder in this repo (only a checkout has one), then the workspace's install in `~/.claude/plugins/installed_plugins.json`.
+`omi_squad.py` finds omi-board, omi-skills and omi-lint in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` / `OMI_LINT_DIR` (plugin folders), then the sibling folder in this repo (only a checkout has one), then the workspace's install in `~/.claude/plugins/installed_plugins.json`. Without omi-lint, `run`, `gate`, `fix` and `init` stop before a container starts.
 
 ## Commands
 

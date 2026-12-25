@@ -49,7 +49,7 @@ class HubRepos:
         plan = Path(sq.root) / plan_rel
         if not plan.is_file() or not tasks:
             return
-        script = Path(locate_plugin("omi-skills", sq.root, "OMI_SKILLS_DIR")) / "scripts" / "omi-check.py"
+        script = Path(locate_plugin("omi-lint", sq.root, "OMI_LINT_DIR")) / "scripts" / "omi-check.py"
         for repo in dict.fromkeys(t["repo"] for t in tasks if t.get("repo")):
             # A closed task never refuses init (as in check_tests): its number is left out,
             # and a repo whose tasks are all closed is not checked at all.

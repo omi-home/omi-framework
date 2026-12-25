@@ -22,6 +22,29 @@ test("strip renders the idle two-item board exactly as before", () => {
   assert.equal(body, "<div class=\"idle\">Squad is idle</div>");
 });
 
+test("a skipped review step renders dimmed with its title", () => {
+  // Catches: a low risk task showing Review done (check mark) instead of skipped.
+  const item = it("OMI-3", { status: "in_review", stage: "merging", risk: "low",
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", merging: "2026-12-05T10:20:00Z" },
+    agents: { engineer: { slot: "engineer", model: "sonnet", effort: "medium", outcome: "pass" }, review: null } });
+  const snap2 = { ...snap, items: [it("OMI-1", { kind: "epic", title: "Epic one" }), item] };
+  const { body } = renderStripHtml(snap2, { nowMs: Date.parse("2026-12-05T10:25:00Z") });
+  assert.match(body, /class="step skipped"/);
+  assert.match(body, /title="low risk: no review"/);
+  assert.match(body, /Review/);
+  assert.match(body, /not needed/);
+});
+
+test("a rechecking item renders Merge · re-check", () => {
+  // Catches: a re-check shown as Gate instead of Merge.
+  const item = it("OMI-4", { status: "in_review", stage: "gate", rechecking: true, risk: "medium",
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z", merging: "2026-12-05T10:20:00Z" } });
+  const snap2 = { ...snap, items: [it("OMI-1", { kind: "epic", title: "Epic one" }), item] };
+  const { body } = renderStripHtml(snap2, { nowMs: Date.parse("2026-12-05T10:25:00Z") });
+  assert.match(body, /Merge · re-check/);
+  assert.doesNotMatch(body, /Merge · in queue/);
+});
+
 test("stripShellHtml is the squad bar shell with the chevron toggle", () => {
   const html = stripShellHtml();
   assert.match(html, /id="squad-tog"/);

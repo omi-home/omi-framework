@@ -85,6 +85,121 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(t1["stage_before"], "merging")
         self.assertEqual(t1["stage_since"], second["at"])
 
+    def test_rechecking_gate_after_merging_keeps_first_gate_time(self):
+        # Catches: a re-check gate shown as the Gate step instead of Merge, and its time replacing the first gate's.
+        for stage in ("running", "gate", "review", "merging", "gate"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t3) if h["field"] == "stage"]
+        first_gate = [h for h in stages if h["new"] == "gate"][0]["at"]
+        first_merging = [h for h in stages if h["new"] == "merging"][0]["at"]
+        t3 = self.items()[self.t3]
+        self.assertTrue(t3["rechecking"])
+        self.assertEqual(t3["trail"]["gate"], first_gate)
+        self.assertEqual(t3["trail"]["merging"], first_merging)
+
+    def test_rechecking_clears_on_return_to_merging(self):
+        # Catches: the return to merging after a re-check overwriting the merge's start time.
+        for stage in ("running", "gate", "review", "merging", "gate", "merging"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t3) if h["field"] == "stage"]
+        first_gate = [h for h in stages if h["new"] == "gate"][0]["at"]
+        first_merging = [h for h in stages if h["new"] == "merging"][0]["at"]
+        t3 = self.items()[self.t3]
+        self.assertFalse(t3["rechecking"])
+        self.assertEqual(t3["trail"]["gate"], first_gate)
+        self.assertEqual(t3["trail"]["merging"], first_merging)
+
+    def test_rechecking_parked_at_waiting_from_recheck_gate(self):
+        # Catches: an item parked at waiting from a re-check gate losing its Merge step.
+        for stage in ("running", "gate", "review", "merging", "gate", "waiting"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        t3 = self.items()[self.t3]
+        self.assertEqual(t3["stage"], "waiting")
+        self.assertEqual(t3["stage_before"], "gate")
+        self.assertTrue(t3["rechecking"])
+
+    def test_recheck_failure_counts_under_merging(self):
+        # Catches: a failed re-check sending the engineer back counted at Gate instead of Merge.
+        for stage in ("running", "gate", "review", "merging", "gate", "fixing"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        t3 = self.items()[self.t3]
+        self.assertEqual(t3["reworks"], {"merging": 1})
+        self.assertFalse(t3["rechecking"])
+
+    def test_merging_fixing_gate_is_not_rechecking(self):
+        # Catches: a normal gate after a merge fix round being mistaken for a re-check.
+        for stage in ("running", "gate", "review", "merging", "fixing", "gate"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        t3 = self.items()[self.t3]
+        self.assertFalse(t3["rechecking"])
+        self.assertEqual(t3["reworks"], {"merging": 1})
+
+    def test_queued_flag(self):
+        # Catches: an item in the merge queue (still at its review stage) not marked queued, or a merging one marked so.
+        self.assertFalse(self.items()[self.t3]["queued"])
+        run_cli(self.root, "queue", "add", self.t3)
+        self.assertTrue(self.items()[self.t3]["queued"])
+        run_cli(self.root, "queue", "next")
+        self.assertFalse(self.items()[self.t3]["queued"])
+        run_cli(self.root, "queue", "done", self.t3)
+        self.assertFalse(self.items()[self.t3]["queued"])
+
+    def test_rework_from_waiting_counts_under_stage_before_wait(self):
+        # Catches: review -> waiting -> fixing counted at waiting instead of one round sent back at Review.
+        for stage in ("waiting", "fixing"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        self.assertEqual(self.items()[self.t1]["reworks"], {"review": 1})
+
+    def test_rework_from_waiting_with_gate_round_trip(self):
+        # Catches: waiting -> gate -> waiting -> fixing counted at gate or waiting instead of Review.
+        for stage in ("waiting", "gate", "waiting", "fixing"):
+            run_cli(self.root, "move", self.t1, "--stage", stage)
+        self.assertEqual(self.items()[self.t1]["reworks"], {"review": 1})
+
+    def test_rework_via_waiting_from_recheck_gate_counts_under_merging(self):
+        # Catches: merging -> gate (re-check) -> waiting -> fixing counted at gate instead of Merge.
+        for stage in ("running", "gate", "review", "merging", "gate", "waiting", "fixing"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        self.assertEqual(self.items()[self.t3]["reworks"], {"merging": 1})
+
+    def test_rework_via_waiting_from_recheck_with_round_trip(self):
+        # Catches: merging -> gate -> waiting -> gate -> waiting -> fixing counted at gate instead of Merge.
+        for stage in ("running", "gate", "review", "merging", "gate", "waiting", "gate", "waiting", "fixing"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        self.assertEqual(self.items()[self.t3]["reworks"], {"merging": 1})
+
+    def test_trail_keeps_exits_from_recheck_gate(self):
+        # Catches: done, fixing and waiting entered from a re-check's gate being left out of the trail.
+        for stage in ("running", "gate", "review", "merging", "gate", "done"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t3) if h["field"] == "stage"]
+        done_at = [h for h in stages if h["new"] == "done"][0]["at"]
+        first_gate = [h for h in stages if h["new"] == "gate"][0]["at"]
+        first_merging = [h for h in stages if h["new"] == "merging"][0]["at"]
+        t3 = self.items()[self.t3]
+        self.assertEqual(t3["trail"]["done"], done_at)
+        self.assertEqual(t3["trail"]["gate"], first_gate)
+        self.assertEqual(t3["trail"]["merging"], first_merging)
+
+    def test_trail_keeps_fixing_and_waiting_from_recheck_gate(self):
+        # Catches: fixing and waiting entered from a re-check's gate being left out of the trail.
+        for stage in ("running", "gate", "review", "merging", "gate", "fixing"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        stages = [h for h in run_cli_json(self.root, "history", self.t3) if h["field"] == "stage"]
+        fixing_at = [h for h in stages if h["new"] == "fixing"][0]["at"]
+        self.assertEqual(self.items()[self.t3]["trail"]["fixing"], fixing_at)
+        for stage in ("running", "gate", "review", "merging", "gate", "waiting"):
+            run_cli(self.root, "move", self.t2, "--stage", stage)
+        stages2 = [h for h in run_cli_json(self.root, "history", self.t2) if h["field"] == "stage"]
+        waiting_at = [h for h in stages2 if h["new"] == "waiting"][0]["at"]
+        self.assertEqual(self.items()[self.t2]["trail"]["waiting"], waiting_at)
+
+    def test_rework_from_waiting_entered_from_running(self):
+        # Catches: running -> waiting -> fixing counted at waiting instead of the running step.
+        for stage in ("running", "waiting", "fixing"):
+            run_cli(self.root, "move", self.t3, "--stage", stage)
+        self.assertEqual(self.items()[self.t3]["reworks"], {"running": 1})
+
     def test_trail_reworks_agents(self):
         for stage in ("running", "gate", "fixing", "gate", "review", "fixing"):
             run_cli(self.root, "move", self.t1, "--stage", stage)
@@ -181,14 +296,14 @@ class SnapshotWholeDict(unittest.TestCase):
                 {"key": "OMI-1", "kind": "feature", "title": "Shop", "status": "todo", "stage": None,
                  "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
                  "estimate": None, "repo": None, "plan_task_number": None, "parent": None, "milestone": None,
-                 "labels": [], "files": [], "depends_on": [], "links": [],
+                 "labels": [], "files": [], "depends_on": [], "links": [], "rechecking": False, "queued": False,
                  "stage_since": None, "stage_before": None, "cost_usd": 0, "runs": 0, "last_run": None,
                  "open_findings": 0, "trail": {}, "reworks": {},
                  "agents": {"engineer": None, "review": None}},
                 {"key": "OMI-2", "kind": "task", "title": "Build it", "status": "todo", "stage": None,
                  "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
                  "estimate": None, "repo": None, "plan_task_number": None, "parent": "OMI-1", "milestone": None,
-                 "labels": [], "files": [], "depends_on": [], "links": [],
+                 "labels": [], "files": [], "depends_on": [], "links": [], "rechecking": False, "queued": False,
                  "stage_since": None, "stage_before": None, "cost_usd": 0.31, "runs": 1,
                  "last_run": {"slot": "eng-1", "outcome": "pass", "model": "opus", "at": "T"},
                  "open_findings": 1, "trail": {}, "reworks": {},

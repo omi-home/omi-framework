@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from helpers import SCRIPTS, make_project
+from helpers import LINT_SCRIPTS, SCRIPTS, make_project
 
 sys.path.insert(0, str(SCRIPTS))
 import omi_skills.entry.setup_cli as setup_cli  # noqa: E402
@@ -54,7 +54,7 @@ class SetupCli(unittest.TestCase):
         self.assertEqual((skills["apps"], skills["architecture"]), ([], True))
         self.assertEqual(run(argv)[0], 0)
         self.assertEqual(settings.read_bytes(), first)
-        check = subprocess.run([sys.executable, str(SCRIPTS / "omi-check.py"), "--root", str(root)],
+        check = subprocess.run([sys.executable, str(LINT_SCRIPTS / "omi-check.py"), "--root", str(root)],
                                capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 

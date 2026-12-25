@@ -286,7 +286,7 @@ class SkillLint(unittest.TestCase):
         dp = (SKILLS / "database/references/deploy.md").read_text(encoding="utf-8")
         for term in ("COMMENT ON", "created_at", "updated_at", "snake_case", "public/tables/"):
             self.assertIn(term, pg)
-        for term in ("pgschema plan", "--plan plan.json", "omi_db_plan_check.py", "expand/contract"):
+        for term in ("pgschema plan", "--plan plan.json", "db plan-check", "expand/contract"):
             self.assertIn(term, dp)
 
     def test_backend_references_match_templates(self):
@@ -327,6 +327,16 @@ class SkillLint(unittest.TestCase):
         self.assertIn("`layers`", setup)
         self.assertIn("offer to write its `layers` table", setup)
         self.assertIn("do not move its files", setup)
+
+    def test_no_skill_names_omi_check_py(self):
+        # Catches: a skill still telling the model to run the wrapper script instead of omi-lint's command.
+        for f in SKILLS.rglob("*"):
+            if not f.is_file():
+                continue
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            for n, line in enumerate(text.splitlines(), 1):
+                if "omi-check.py" in line:
+                    self.fail(f"{f.relative_to(SKILLS)}:{n} names omi-check.py: {line.strip()}")
 
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.

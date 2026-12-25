@@ -300,6 +300,117 @@ test("flowSteps: a waiting item that is not blocked waits, it does not run", () 
   assert.deepEqual(t.rows.filter((r) => r[0] === "Elapsed" || r[0] === "Reason"), [["Elapsed", "12m"], ["Reason", "waiting for main"]]);
 });
 
+test("a low risk item skips the review step before, at and after Merge and at Done", () => {
+  const base = { risk: "low", trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z" } };
+  // Catches: a low risk task showing Review as done or todo instead of skipped.
+  const atGate = flowSteps(it("A", { ...base, status: "in_review", stage: "gate" }), 0);
+  assert.equal(atGate[3].state, "skipped");
+  const atMerge = flowSteps(it("A", { ...base, status: "in_review", stage: "merging", trail: { ...base.trail, merging: "2026-12-05T10:20:00Z" } }), 0);
+  assert.equal(atMerge[3].state, "skipped");
+  assert.equal(atMerge[4].state, "now");
+  assert.equal(atMerge[2].state, "done");
+  const atDone = flowSteps(it("A", { ...base, status: "done", stage: "done", trail: { ...base.trail, merging: "2026-12-05T10:20:00Z", done: "2026-12-05T10:30:00Z" } }), 0);
+  assert.equal(atDone[3].state, "skipped");
+  assert.equal(atDone[4].state, "done");
+  assert.equal(atDone[5].state, "now");
+});
+
+test("a low risk item with a review in its trail shows its review", () => {
+  // Catches: a reviewed low risk (or re-risked) task having its review hidden as skipped.
+  const s = flowSteps(it("A", { risk: "low", status: "in_review", stage: "merging",
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z", merging: "2026-12-05T10:20:00Z" } }), 0);
+  assert.equal(s[3].state, "done");
+  const atReview = flowSteps(it("A", { risk: "low", status: "in_review", stage: "review", trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z" } }), 0);
+  assert.equal(atReview[3].state, "now");
+});
+
+test("a rechecking item sits at Merge", () => {
+  // Catches: review -> merging -> gate showing Gate as current instead of Merge.
+  const item = it("A", { status: "in_review", stage: "gate", rechecking: true, risk: "medium",
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z", merging: "2026-12-05T10:20:00Z" },
+    stage_since: "2026-12-05T10:21:00Z" });
+  const s = flowSteps(item, Date.parse("2026-12-05T10:26:00Z"));
+  assert.deepEqual(s.map((x) => x.state), ["done", "done", "done", "done", "now", "todo"]);
+  assert.equal(s[4].label, "Merge · re-check");
+  const t = stepTip(item, s[4], Date.parse("2026-12-05T10:26:00Z"));
+  assert.equal(t.heading, "A · Merge · re-check");
+  assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", "develop moved: the gate runs again on the rebased branch"]);
+  assert.deepEqual(agentRows([item]), [{ agent: "gate", key: "A", stage: "gate", model: "script" }]);
+});
+
+test("a rechecking item parked at waiting shows Merge waiting", () => {
+  // Catches: a waiting re-check item sitting at Gate instead of Merge.
+  const item = it("A", { status: "blocked", stage: "waiting", stage_before: "gate", rechecking: true, risk: "medium",
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z", merging: "2026-12-05T10:20:00Z" } });
+  const s = flowSteps(item, 0);
+  const merge = s.find((x) => x.id === "merging");
+  assert.equal(item.rechecking, true);
+  assert.equal(merge.state, "fail");
+  assert.equal(merge.label, "Merge · re-check");
+  const t = stepTip(item, merge, 0);
+  assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", "develop moved: the gate runs again on the rebased branch"]);
+});
+
+test("durations skip a skipped step", () => {
+  // Catches: the gate duration ending at a skipped review (no time) or vanishing.
+  const item = it("A", { risk: "low", status: "in_review", stage: "merging",
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", merging: "2026-12-05T10:20:00Z" } });
+  const s = flowSteps(item, 0);
+  assert.equal(s[2].duration, "9m");
+  assert.equal(s[3].state, "skipped");
+  const done = flowSteps(it("A", { ...item, status: "done", stage: "done",
+    trail: { ...item.trail, done: "2026-12-05T10:30:00Z" } }), 0);
+  assert.equal(done[4].duration, "10m");
+});
+
+test("reworkSummary: merging reads merge conflict or failed re-check", () => {
+  // Catches: a failed re-check counting as a plain merge conflict.
+  const t = stepTip(it("M", { reworks: { merging: 1 } }), flowSteps(it("M", { reworks: { merging: 1 } }), 0)[4], 0);
+  assert.equal(t.rework, "1× merge conflict or failed re-check");
+});
+
+test("a queued item from review sits at Merge in queue with no agent row", () => {
+  // Catches: a queued item still showing Review as current and an agent row.
+  const item = it("A", { status: "in_review", stage: "review", queued: true, risk: "low",
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z" },
+    agents: { engineer: null, review: { slot: "reviewer", model: "opus", effort: "high", outcome: "pass" } },
+    stage_since: "2026-12-05T10:15:00Z" });
+  const s = flowSteps(item, Date.parse("2026-12-05T10:20:00Z"));
+  assert.deepEqual(s.map((x) => x.state), ["done", "done", "done", "done", "wait", "todo"]);
+  assert.equal(s[4].label, "Merge · in queue");
+  const t = stepTip(item, s[4], Date.parse("2026-12-05T10:20:00Z"));
+  assert.equal(t.heading, "A · Merge · in queue · waiting");
+  assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", "waits for its turn to merge"]);
+  assert.equal(agentRows([item]).length, 0);
+});
+
+test("a queued low risk item from gate sits at Merge in queue", () => {
+  // Catches: a queued low risk item still at Gate while its review is skipped.
+  const item = it("A", { status: "in_review", stage: "gate", queued: true, risk: "low",
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z" },
+    stage_since: "2026-12-05T10:15:00Z" });
+  const s = flowSteps(item, Date.parse("2026-12-05T10:20:00Z"));
+  assert.equal(s[3].state, "skipped");
+  assert.equal(s[4].state, "wait");
+  assert.equal(s[4].label, "Merge · in queue");
+  const t = stepTip(item, s[4], Date.parse("2026-12-05T10:20:00Z"));
+  assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", "waits for its turn to merge"]);
+  assert.equal(agentRows([item]).length, 0);
+});
+
+test("a queued item from waiting sits at Merge in queue", () => {
+  // Catches: a queued waiting item keeping the waiting-for-main reason and a gate agent row.
+  const item = it("A", { status: "blocked", stage: "waiting", stage_before: "review", queued: true, risk: "medium",
+    trail: { ready: "2026-12-05T10:00:00Z", running: "2026-12-05T10:01:00Z", gate: "2026-12-05T10:11:00Z", review: "2026-12-05T10:12:00Z" },
+    stage_since: "2026-12-05T10:15:00Z" });
+  const s = flowSteps(item, Date.parse("2026-12-05T10:20:00Z"));
+  assert.equal(s[4].state, "wait");
+  assert.equal(s[4].label, "Merge · in queue");
+  const t = stepTip(item, s[4], Date.parse("2026-12-05T10:20:00Z"));
+  assert.deepEqual(t.rows.find((r) => r[0] === "Reason"), ["Reason", "waits for its turn to merge"]);
+  assert.equal(agentRows([item]).length, 0);
+});
+
 test("the squad footer does not reuse the Settings .squad class", async () => {
   const { readFile } = await import("node:fs/promises");
   const js = await boardSources();

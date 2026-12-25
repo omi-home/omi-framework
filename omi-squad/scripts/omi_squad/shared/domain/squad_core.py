@@ -9,7 +9,7 @@ SessionStart hook fills them — the project's full test suites.
 from .errors import ConfigError
 
 ENGINEER_LINE = ("- **Verify before claiming done.** Run the test files of your own task and "
-                 "`python3 /opt/omi/skills/scripts/omi-check.py --root /ws`, read the output, and only "
+                 "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
                  "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
 
 

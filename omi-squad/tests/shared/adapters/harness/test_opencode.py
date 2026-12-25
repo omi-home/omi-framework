@@ -237,7 +237,7 @@ class OpenCode(unittest.TestCase):
         core = ("# omi-skills: project conventions (always on)\n\nProject: {stack}\n\n"
                 "- **Lean code.** The `lean` skill has the details.\n"
                 "- **Verify before claiming done.** Run the test files of your own task and "
-                "`python3 /opt/omi/skills/scripts/omi-check.py --root /ws`, read the output, and only "
+                "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
                 "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.\n"
                 "- **Reply in the user's language.**\n")
         packed = self._packed_core("engineer", core)
@@ -246,7 +246,7 @@ class OpenCode(unittest.TestCase):
                          "# omi-skills: project conventions (always on)\n\n"
                          "- **Lean code.** The `lean` skill has the details.\n"
                          "- **Verify before claiming done.** Run the test files of your own task and "
-                         "`python3 /opt/omi/skills/scripts/omi-check.py --root /ws`, read the output, and only "
+                         "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
                          "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.\n"
                          "- **Reply in the user's language.**\n")
 

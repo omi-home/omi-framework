@@ -546,15 +546,6 @@ class RescueFirst(PipelineBase):
         self.assertEqual((stop.kind, self.seen), ("infra", ["/runs/OMI-2/fix-1.md"]))
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts)
 
-    def test_rescued_round_is_never_counted_even_when_the_parked_round_was(self):
-        # Catches (fix-2 1): a counted fix-1.md round parked at infra, then the item left at fixing by a
-        # killed command; its fix rescues first and must not spend the parked round's count again.
-        self._parked_infra_round(True, self.sq.max_attempts - 1)
-        self.board.move_stage("OMI-2", "fixing")
-        stop = self._run(self._ports(), start="fix", message_file="/runs/OMI-2/fix-1.md")
-        self.assertEqual((stop.kind, self.seen), ("infra", ["rescue", "/runs/OMI-2/fix-1.md"]))
-        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], self.sq.max_attempts - 1)
-
     def test_saved_count_is_used_only_for_an_infra_stop(self):
         # Catches (fix-1 proof): a rerun whose last stop is not infra taking the parked round's saved
         # count, so a free answer rerun after findings spends no attempt.

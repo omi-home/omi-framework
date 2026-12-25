@@ -1,6 +1,7 @@
 """Hub repos adapter (plan/adapters/hub_repos): push_base, plan_check and the git-backed sync cases, on real git."""
 import dataclasses
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -19,7 +20,7 @@ from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
 from fake_ports import PlanFakeDaemon
-from omi_squad.shared.domain.errors import SquadError
+from omi_squad.shared.domain.errors import ConfigError, SquadError
 from omi_squad.shared.domain.squad import Squad
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
@@ -173,6 +174,29 @@ class PlanCheck(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks())
         self.assertIn("omi-board/tests/test_misc.py", str(ctx.exception))
+
+    def test_plan_check_runs_the_lint_script(self):
+        # Catches: plan_check routing through the omi-skills wrapper (or a copy of the old check)
+        # instead of the located omi-lint plugin's own script.
+        self._flat_plan(True)
+        done = subprocess.CompletedProcess([], 1, "flat create\n", "")
+        with mock.patch("omi_squad.plan.adapters.hub_repos.subprocess.run", return_value=done) as run:
+            with self.assertRaises(SquadError):
+                HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks())
+        argv = run.call_args[0][0]
+        self.assertTrue(argv[1].replace("\\", "/").endswith("omi-lint/scripts/omi-check.py"), argv)
+
+    def test_plan_check_without_omi_lint_raises_config_error(self):
+        # Catches: init going on (or silently skipping the plan check) with no omi-lint to run,
+        # instead of stopping with the install command (ConfigError, exit 2).
+        self._flat_plan(True)
+        with mock.patch.object(settings_file, "PLUGIN_DIR", Path(self._tmp.name) / "lonely-squad"), \
+                mock.patch.dict(os.environ, {"OMI_LINT_DIR": ""}):
+            with self.assertRaises(ConfigError) as ctx:
+                HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks())
+        self.assertIn("omi-lint not found", str(ctx.exception))
+        self.assertIn("claude plugin install omi-lint@omi-framework --scope project",
+                      str(ctx.exception))
 
     def test_plan_check_exit_2_reports_failure(self):
         # Catches: a broken omi-check (exit 2, e.g. an unreadable plan) silently passing init.

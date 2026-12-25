@@ -1,4 +1,6 @@
-"""SessionStart and Stop hooks, run as Claude Code runs them: a subprocess with JSON on stdin."""
+"""The SessionStart hook, run as Claude Code runs it: a subprocess with JSON on stdin.
+
+The Stop hook and its tests live in omi-lint (omi-lint/tests/test_hooks.py)."""
 import json
 import os
 import shutil
@@ -16,19 +18,17 @@ CFG = {
     "verify": ["go test ./..."],
 }
 FILES = {"api/cmd/api/main.go": "", "web/app/page.tsx": ""}
+INSTALL = "claude plugin install omi-lint@omi-framework --scope project"
 
 
-def run_hook(name, root, event):
+def run_hook(name, root, event, env_extra=None):
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(root), CLAUDE_PLUGIN_ROOT=str(PLUGIN))
+    if env_extra:
+        env.update(env_extra)
     payload = json.dumps({"hook_event_name": event, "cwd": str(root), "stop_hook_active": False})
     p = subprocess.run([sys.executable, str(HOOKS / name)], input=payload, capture_output=True,
                        text=True, encoding="utf-8", env=env, timeout=30)
     return p.returncode, p.stdout
-
-
-def stop(root):
-    code, out = run_hook("stop.py", root, "Stop")
-    return code, (json.loads(out) if out.strip() else None)
 
 
 class Hooks(unittest.TestCase):
@@ -39,11 +39,16 @@ class Hooks(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_hooks_json_has_no_stop_hook(self):
+        # Catches: the rules checked twice per turn, once by each plugin.
+        hooks = json.loads((HOOKS / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.assertEqual(list(hooks), ["SessionStart"])
+        self.assertFalse((HOOKS / "stop.py").exists())
+
     def test_hooks_silent_without_config(self):
         # Catches: the plugin talking (or blocking) in projects that never opted in.
         root = make_project(self.tmp, None, {"main.go": ""})
         self.assertEqual(run_hook("session_start.py", root, "SessionStart"), (0, ""))
-        self.assertEqual(run_hook("stop.py", root, "Stop"), (0, ""))
 
     def test_session_start_renders_core(self):
         # Catches: placeholders left unrendered, missing project facts, or a core over budget.
@@ -52,21 +57,53 @@ class Hooks(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("api/ (go, postgres), web/ (nextjs)", out)
         self.assertIn("go test ./...", out)
-        # Catches: a check command without --root, which passes as "nothing to check" after a cd.
-        self.assertIn(f'omi-check.py" --root "{Path(root).as_posix()}"', out)
+        # Catches: a check command without --root, which passes as "nothing to check" after a cd,
+        # or one still naming the wrapper script instead of the located omi-lint's command.
+        self.assertIn(f'omi-lint.py" check --root "{Path(root).as_posix()}"', out)
+        self.assertNotIn("omi-check.py", out)
         self.assertNotRegex(out, r"\{(stack|verify|check)\}")
         # Catches: the SOLID/Clean line dropped from every session's always-on core.
         self.assertIn("SOLID and Clean Architecture", out)
         self.assertIn("framework-feedback", out)
         self.assertLessEqual(len(out), 3200)
 
+    def test_session_start_without_omi_lint_still_prints_conventions_with_notice(self):
+        # Catches: a missing omi-lint hiding the conventions, or being passed off as a clean check.
+        root = make_project(self.tmp, CFG, FILES)
+        lonely_skills = Path(self.tmp) / "lonely" / "omi-skills"
+        shutil.copytree(PLUGIN, lonely_skills,
+                        ignore=shutil.ignore_patterns("__pycache__", ".git", "*.pyc"))
+        lonely_hooks = lonely_skills / "hooks"
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=str(root), CLAUDE_PLUGIN_ROOT=str(lonely_skills),
+                   OMI_LINT_DIR="")
+        payload = json.dumps({"hook_event_name": "SessionStart", "cwd": str(root)})
+        p = subprocess.run([sys.executable, str(lonely_hooks / "session_start.py")], input=payload,
+                           capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        notice = f"omi-skills: omi-lint is not installed, nothing checks the conventions: {INSTALL}"
+        self.assertIn(notice, p.stdout)
+        self.assertLess(p.stdout.index(notice), p.stdout.index("# omi-skills: project conventions"))
+        self.assertIn("api/ (go, postgres), web/ (nextjs)", p.stdout)
+
+    def test_session_start_with_empty_omi_lint_dir_shows_notice(self):
+        # Catches: a located folder without scripts/omi-lint.py being named as the check
+        # command (a command that does not exist), instead of the not-installed notice.
+        root = make_project(self.tmp, CFG, FILES)
+        empty_lint = Path(self.tmp) / "empty-lint"
+        empty_lint.mkdir()
+        code, out = run_hook("session_start.py", root, "SessionStart",
+                             env_extra={"OMI_LINT_DIR": str(empty_lint)})
+        self.assertEqual(code, 0)
+        notice = f"omi-skills: omi-lint is not installed, nothing checks the conventions: {INSTALL}"
+        self.assertIn(notice, out)
+        self.assertNotIn("empty-lint", out)
+
     def test_hooks_on_a_project_without_an_app(self):
-        # Catches: conventions not loaded before the first app, or the stop hook talking about nothing.
+        # Catches: conventions not loaded before the first app.
         root = make_project(self.tmp, {"apps": [], "architecture": True}, {})
         code, out = run_hook("session_start.py", root, "SessionStart")
         self.assertEqual(code, 0)
         self.assertIn("Project: no app yet", out)
-        self.assertEqual(run_hook("stop.py", root, "Stop"), (0, ""))
 
     def test_session_start_shows_declared_layers_after_feature_layout(self):
         # Catches: an app with `layers` told to follow the feature layout that omi-check does not enforce there.
@@ -105,7 +142,7 @@ class Hooks(unittest.TestCase):
         # Catches: telling Claude to run a non-command ("none configured") when verify is empty.
         root = make_project(self.tmp, {"apps": CFG["apps"]}, FILES)
         _, out = run_hook("session_start.py", root, "SessionStart")
-        self.assertRegex(out, r"Run `python3? [^`]*omi-check\.py\" --root \"[^`]+\"`, read the output")
+        self.assertRegex(out, r"Run `python3? [^`]*omi-lint\.py\" check --root \"[^`]+\"`, read the output")
         self.assertNotIn("none configured", out)
 
     def test_session_start_per_app_verify(self):
@@ -126,45 +163,6 @@ class Hooks(unittest.TestCase):
         # Catches: a squad/board-only settings file making omi-skills talk or block.
         root = make_project(self.tmp, '{"version": 1, "squad": {}}', {"main.go": ""})
         self.assertEqual(run_hook("session_start.py", root, "SessionStart"), (0, ""))
-        self.assertEqual(run_hook("stop.py", root, "Stop"), (0, ""))
-
-    def test_stop_passes_clean_project(self):
-        # Catches: a clean project being blocked or nagged.
-        root = make_project(self.tmp, CFG, FILES)
-        self.assertEqual(stop(root), (0, None))
-
-    def test_stop_blocks_once_per_fingerprint(self):
-        # Catches: an endless block loop when a violation cannot be fixed, and new ones slipping by.
-        root = make_project(self.tmp, CFG, FILES)
-        (root / "api/helpers.go").write_text("", encoding="utf-8")
-        code, out = stop(root)
-        self.assertEqual(code, 0)
-        self.assertEqual(out["decision"], "block")
-        self.assertIn("api/helpers.go: [layout]", out["reason"])
-        code, out = stop(root)
-        self.assertNotIn("decision", out)
-        self.assertIn("systemMessage", out)
-        (root / "api/more.go").write_text("", encoding="utf-8")
-        self.assertEqual(stop(root)[1]["decision"], "block")
-        (root / "api/helpers.go").unlink()
-        (root / "api/more.go").unlink()
-        self.assertEqual(stop(root), (0, None))
-        self.assertFalse((root / ".omi/state/stop-guard").exists())
-
-    def test_stop_warn_mode(self):
-        # Catches: warn mode still blocking legacy projects mid-migration.
-        root = make_project(self.tmp, dict(CFG, mode="warn"), dict(FILES, **{"api/helpers.go": ""}))
-        code, out = stop(root)
-        self.assertNotIn("decision", out)
-        self.assertIn("1 warning", out["systemMessage"])
-
-    def test_stop_config_error_does_not_block(self):
-        # Catches: a typo in .omi/omi-setting.json locking every turn.
-        root = make_project(self.tmp, "{broken", FILES)
-        code, out = stop(root)
-        self.assertEqual(code, 0)
-        self.assertNotIn("decision", out)
-        self.assertIn(".omi/omi-setting.json", out["systemMessage"])
 
     def test_hooks_json_commands_run_with_only_python3(self):
         # Catches: hooks that call `python`, which macOS and most Linux lack, failing silently.
@@ -184,10 +182,8 @@ class Hooks(unittest.TestCase):
         p = subprocess.run([sh, "-c", command["SessionStart"]], input=payload, capture_output=True,
                            text=True, encoding="utf-8", env=env, timeout=30)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertIn("omi-check.py", p.stdout)
-        p = subprocess.run([sh, "-c", command["Stop"]], input=json.dumps({"hook_event_name": "Stop", "cwd": str(root)}),
-                           capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
-        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("omi-lint.py", p.stdout)
+        self.assertNotIn("omi-check.py", p.stdout)
 
 
 if __name__ == "__main__":

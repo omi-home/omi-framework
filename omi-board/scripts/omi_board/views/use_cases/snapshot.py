@@ -5,25 +5,62 @@ from ..domain.agent_view import EVENT_LIMIT, agent
 from ..ports import Ports
 
 
-def _item_extra(p: Ports, row, stage_events) -> dict:
+def _before_wait(events, idx):
+    """(index, event) of the first entry to the wait ending at idx (always a waiting event),
+    skipping waiting -> gate -> waiting round trips."""
+    while (idx >= 2 and events[idx - 1]["old_value"] == "waiting" and events[idx - 1]["new_value"] == "gate"
+           and events[idx - 2]["new_value"] == "waiting" and events[idx]["old_value"] == events[idx - 1]["new_value"]):
+        idx -= 2
+    return idx, events[idx]
+
+
+def _is_recheck(events, idx) -> bool:
+    return events[idx]["new_value"] == "gate" and events[idx]["old_value"] == "merging"
+
+
+def _rework_stage(events, i) -> str:
+    """The stage a `fixing` event at index i is sent back from."""
+    if _is_recheck(events, i - 1):
+        return "merging"
+    if events[i]["old_value"] == "waiting":
+        wait_idx, first_wait = _before_wait(events, i - 1)
+        # A wait entered from a re-check gate was still merging.
+        if first_wait["old_value"] == "gate" and wait_idx > 0 and _is_recheck(events, wait_idx - 1):
+            return "merging"
+        return first_wait["old_value"]
+    return events[i]["old_value"]
+
+
+def _item_extra(p: Ports, row, stage_events, queued_keys) -> dict:
     key, item_id = row["key"], row["id"]
     data = p.items.item_dict(row)
     events = stage_events.get(item_id, [])
     trail, reworks = {}, {}
-    for e in events:
-        trail[e["new_value"]] = e["created_at"]
+    for i, e in enumerate(events):
         if e["new_value"] == "fixing":
-            reworks[e["old_value"]] = reworks.get(e["old_value"], 0) + 1
+            under = _rework_stage(events, i)
+            reworks[under] = reworks.get(under, 0) + 1
+        # Leave out only the re-check gate and the return to merging after it.
+        if _is_recheck(events, i):
+            continue
+        if e["new_value"] == "merging" and i > 0 and _is_recheck(events, i - 1):
+            continue
+        trail[e["new_value"]] = e["created_at"]
     entry = len(events) - 1   # the event that first entered this wait: skip waiting -> gate -> waiting round trips
-    if data.get("stage") == "waiting":
-        while (entry >= 2 and events[entry - 1]["old_value"] == "waiting" and events[entry - 1]["new_value"] == "gate" and events[entry - 2]["new_value"] == "waiting"
-               and events[entry]["old_value"] == events[entry - 1]["new_value"]):
-            entry -= 2
-    first = events[entry] if events else None
+    if data.get("stage") == "waiting" and events:
+        entry, first_event = _before_wait(events, entry)
+        first = first_event
+    else:
+        first = events[entry] if events else None
+    rechecking = bool(events) and (
+        (data.get("stage") == "gate" and _is_recheck(events, len(events) - 1))
+        or (data.get("stage") == "waiting" and entry > 0 and _is_recheck(events, entry - 1)))
+    queued = key in queued_keys
     runs = p.runs.list_runs(key)
     t = p.runs.totals(key)
     last = runs[-1] if runs else None
     data.update(
+        rechecking=rechecking, queued=queued,
         stage_since=first["created_at"] if first else None,
         stage_before=first["old_value"] if first and data.get("stage") == "waiting" else None,
         cost_usd=t["cost_usd"], runs=t["runs"],
@@ -44,15 +81,17 @@ def _unhandled_findings(p: Ports) -> list[dict]:
 
 def snapshot(p: Ports) -> dict:
     stage_events = p.views.stage_events()
+    queue = p.coordination.queue_list()
+    queued_keys = {q["key"] for q in queue if q["state"] == "queued"}
     now = datetime.now(timezone.utc)
     today = p.views.today_cost_usd(now.strftime("%Y-%m-%d"))
     return {
         "project": p.views.project_name(),
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "milestones": p.milestones.list_milestones(),
-        "items": [_item_extra(p, r, stage_events) for r in p.items.list_items()],
+        "items": [_item_extra(p, r, stage_events, queued_keys) for r in p.items.list_items()],
         "locks": p.coordination.locks(),
-        "queue": p.coordination.queue_list(),
+        "queue": queue,
         "findings": _unhandled_findings(p),
         "documents": p.documents.list_docs(),
         "events": p.views.recent_events(EVENT_LIMIT),

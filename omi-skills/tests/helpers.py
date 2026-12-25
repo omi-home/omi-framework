@@ -7,8 +7,10 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
 SCRIPTS = PLUGIN / "scripts"
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
+LINT_SCRIPTS = PLUGIN.parent / "omi-lint" / "scripts"
+for _folder in (SCRIPTS, LINT_SCRIPTS):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
 
 
 def make_project(tmp, config, files, legacy=False):
@@ -31,8 +33,8 @@ def make_project(tmp, config, files, legacy=False):
 
 
 def run_main(argv):
-    """Run omi_skills.entry.check_cli.main, return (exit code, stdout+stderr)."""
-    import omi_skills.entry.check_cli as cli
+    """Run omi_lint.entry.check_cli.main, return (exit code, stdout+stderr)."""
+    import omi_lint.entry.check_cli as cli
     from contextlib import redirect_stderr
     buf = io.StringIO()
     with redirect_stdout(buf), redirect_stderr(buf):

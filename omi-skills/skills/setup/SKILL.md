@@ -3,11 +3,11 @@ name: setup
 description: >
   Use to opt a project into omi-skills or change how it is set up: detect its apps and
   stacks, write `.omi/omi-setting.json`, create the folder skeleton (including a database
-  project), accept existing violations as the omi-check baseline, and check which skills from other sources are still visible (`isolation`). Also when
-  the user asks why omi-check or the always-on conventions are not running.
+  project), accept existing violations as the omi-lint baseline, and check which skills from other sources are still visible (`isolation`). Also when
+  the user asks why omi-lint or the always-on conventions are not running.
   Not for: writing feature code (use `lean` or `execute`), reviewing a change (`review`),
   auditing code quality (`audit`), or fixing a failing check's root cause (`debug`).
-  Từ khoá: cài đặt dự án, khởi tạo dự án, cấu hình omi, omi-check, baseline, cô lập skill,
+  Từ khoá: cài đặt dự án, khởi tạo dự án, cấu hình omi, omi-lint, baseline, cô lập skill,
   tắt skill trùng.
 argument-hint: "[isolation]"
 ---
@@ -17,8 +17,13 @@ argument-hint: "[isolation]"
 Opt this project into omi-skills, or adjust it. With the argument `isolation`, run
 only the isolation check (step 6).
 
-`<omi-check>` below means `python "<skill-dir>/../../scripts/omi-check.py" --root "<project-root>"`,
-and `<omi-setup>` means `python "<skill-dir>/../../scripts/omi_setup.py"` with `--root "<project-root>"`
+`<omi-lint>` below means `python "<omi-lint-dir>/scripts/omi-lint.py" check --root "<project-root>"`,
+where `<omi-lint-dir>` is the located omi-lint plugin (the path session start prints): `OMI_LINT_DIR`
+when set, else the `omi-lint` folder beside this omi-skills checkout, else the `installPath` of
+`omi-lint@omi-framework` in `~/.claude/plugins/installed_plugins.json` whose `projectPath` is
+`<project-root>`. Without omi-lint nothing checks the conventions; install it with
+`claude plugin install omi-lint@omi-framework --scope project`.
+`<omi-setup>` means `python "<skill-dir>/../../scripts/omi_setup.py"` with `--root "<project-root>"`
 after its command. The project root is the folder Claude Code was opened in.
 
 The scripts do the reading, counting and writing. Do not redo their work by reading
@@ -91,11 +96,12 @@ uses but keeps no database project for), offer the skeleton; ask before running 
 
 ## 5. Baseline
 
-Run `<omi-check> --summary --warn`. It prints the count of violations per rule with up to
+Run `<omi-lint> --summary --warn`. It prints the count of violations per rule with up to
 three examples each. If there are any:
 - Show that output.
-- Ask whether to accept them as the baseline (`<omi-check> --write-baseline`). New
-  violations are still reported. The baseline changes only when `--write-baseline` runs
+- Ask whether to accept them as the baseline (`omi-lint.py baseline` of the located plugin, or
+  `<omi-lint> --write-baseline`). New
+  violations are still reported. The baseline changes only when `baseline` runs
   again, so re-run it after fixing baselined violations, or a fixed one that comes back
   passes silently.
 - Offer the moves and renames that would fix them, as a list. Never move or rename
@@ -129,4 +135,4 @@ Only omi-skills should answer for its jobs in this project.
 ## 7. Finish
 
 Tell the user to start a new session in this project: the always-on conventions load
-at session start, and the Stop hook runs omi-check at the end of every turn.
+at session start, and the Stop hook runs omi-lint at the end of every turn.

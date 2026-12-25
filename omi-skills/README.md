@@ -2,7 +2,7 @@
 
 One Claude Code plugin with exactly one skill per job (clarify, plan, execute, debug, write lean code, review, handle review feedback, audit, backend code, database design, UI design, browser testing, commit messages, terse replies, project setup). Install it per project, never globally.
 
-In a workspace that opts in with `.omi/omi-setting.json` (section `skills`), it also loads a short set of always-on conventions at session start and runs `omi-check` (layout, naming, database rules) at the end of every turn. Projects without that file see only the skills.
+In a workspace that opts in with `.omi/omi-setting.json` (section `skills`), it also loads a short set of always-on conventions at session start and runs omi-lint (layout, naming, database rules) at the end of every turn. Projects without that file see only the skills.
 
 ## Skills
 
@@ -24,7 +24,7 @@ Inside Claude Code the skills are namespaced: `/omi-skills:plan`, `/omi-skills:r
 | `e2e` | Drive a browser with playwright-cli (`npm i -g @playwright/cli@0.1.25`) | UI look (`ui-design`), unit tests (`execute`) |
 | `commit` | Conventional Commits message, follows your attribution rules | reviewing the change (`review`) |
 | `brief` | Terse replies for the rest of the session; manual only (`/omi-skills:brief`) | — |
-| `framework-feedback` | File a gap in omi-framework itself (wrong skill guidance, framework-caused stop, omi-check false positive) as a sanitized report | the project's own bugs |
+| `framework-feedback` | File a gap in omi-framework itself (wrong skill guidance, framework-caused stop, omi-lint false positive) as a sanitized report | the project's own bugs |
 | `setup` | Opt a project in: write `.omi/omi-setting.json`, baseline, skill isolation (`isolation`) | feature code (`lean` / `execute`) |
 
 ## Install (project scope)
@@ -34,6 +34,7 @@ From the workspace root (the folder that contains `omi-framework/`):
 ```bash
 claude plugin marketplace add ./omi-framework
 claude plugin install omi-skills@omi-framework --scope project
+claude plugin install omi-lint@omi-framework --scope project
 ```
 
 This writes `enabledPlugins["omi-skills@omi-framework"] = true` into the project's `.claude/settings.json`. Start a new session to load the skills.
@@ -54,16 +55,25 @@ Run `/omi-skills:setup` in the workspace folder that holds your repos (never a r
 
 Both hooks do nothing in a project without a `skills` section in `.omi/omi-setting.json` (or a legacy `.omi-skills.json`).
 
-- `SessionStart`: prints `core/core.md` (≈ 400 tokens) with the project's stacks, verify commands and the omi-check command.
-- `Stop`: runs omi-check. New violations block the end of the turn once, with the list; the same set does not block again (the user decides), a changed set does. `mode: warn` only shows a message.
+- `SessionStart`: prints `core/core.md` (≈ 400 tokens) with the project's stacks, verify commands and the omi-lint command.
+- `Stop`: runs omi-lint (the omi-lint plugin's Stop hook). New violations block the end of the turn once, with the list; the same set does not block again (the user decides), a changed set does. `mode: warn` only shows a message.
 
 Hooks run `python`, or `python3` where there is no `python` (macOS, most Linux); it must be Python 3.11+ on `PATH`.
 
-## omi-check
+## omi-lint
+
+The rules live in the `omi-lint` plugin (`omi-lint/README.md`); omi-skills keeps thin wrappers
+of the old script names, so an existing call keeps working. The one command is:
 
 ```bash
-python omi-skills/scripts/omi-check.py --root <project> [--warn] [--json] [--summary] [--write-baseline]
+python <omi-lint>/scripts/omi-lint.py check --root <project> [--warn] [--json] [--summary] [--write-baseline]
+python <omi-lint>/scripts/omi-lint.py plan PATH [--root DIR] [--repo PATH] [--tasks N,N,...]
+python <omi-lint>/scripts/omi-lint.py baseline [--root DIR]
+python <omi-lint>/scripts/omi-lint.py db docs|entry|plan-check ...
 ```
+
+`check` in text form ends with `architecture: off (skills.architecture)` when that group is
+off; `--json` then carries `"off": ["architecture"]`. The old wrapper prints neither.
 
 Exit `0`: no new violations (or `--warn` / `mode: warn`). `1`: new violations. `2`: invalid config (`.omi/omi-setting.json` or legacy `.omi-skills.json`). Rules: `layout`, `naming`, `db-name`, `db-fk`, `db-table`, `db-docs`, `db-entry`.
 
@@ -73,14 +83,14 @@ Any step a script can do runs as a script, not as model work: it costs no quota 
 
 | Script | Used by | Does |
 |---|---|---|
-| `scripts/omi-check.py` | hooks, `setup` | layout, naming and database rules; `--summary` counts per rule |
+| `omi-lint.py` (omi-lint plugin) | SessionStart, `setup` | layout, naming and database rules; `check --summary` counts per rule; the wrapper `scripts/omi-check.py` still works |
 | `scripts/omi_setup.py detect` | `setup` | finds apps, stacks, databases, migrations, verify commands; proposes (`--write`: writes) the `skills` section of `.omi/omi-setting.json` |
 | `scripts/omi_setup.py migrate` | `setup` | moves a legacy `.omi-skills.json` and `.omi-skills/` into `.omi/omi-setting.json` and `.omi/state/` |
 | `scripts/omi_setup.py isolation` | `setup isolation` | lists skills from other sources and flags overlaps with omi jobs; `--apply <id> ...` turns them off in `.claude/settings.json` |
 | `scripts/omi_setup.py scaffold` | `setup` | copies `templates/<stack>/` into an app; never overwrites a file |
-| `scripts/omi_db_docs.py` | `database` | prints the Mermaid `erDiagram` from table files or migrations (`--tables`, `--list`) |
-| `scripts/omi_db_entry.py` | `database` | writes a PostgreSQL project's `schema.sql` in load order (`--check`) |
-| `scripts/omi_db_plan_check.py` | `database` | flags drops and type changes in a deploy plan before a person approves it |
+| `omi-lint.py db docs` | `database` | prints the Mermaid `erDiagram` from table files or migrations (`--tables`, `--list`); the wrapper `scripts/omi_db_docs.py` still works |
+| `omi-lint.py db entry` | `database` | writes a PostgreSQL project's `schema.sql` in load order (`--check`); the wrapper `scripts/omi_db_entry.py` still works |
+| `omi-lint.py db plan-check` | `database` | flags drops and type changes in a deploy plan before a person approves it; the wrapper `scripts/omi_db_plan_check.py` still works |
 | `scripts/omi_debt.py` | `audit debt` | builds the `shortcut:` ledger (`--marker`, `--blame`, `--out`) |
 | `skills/ui-design/scripts/search.py` | `ui-design` | searches the local design database |
 | `skills/ui-design/scripts/detect_stack.py` | `ui-design` | detects the UI stack for `search.py --stack` |
@@ -109,6 +119,7 @@ Lint the skills and test omi-check and the hooks (from `omi-framework/`):
 
 ```bash
 python -m unittest discover -s omi-skills/tests -v
+python -m unittest discover -s omi-lint/tests -v
 ```
 
 Credits and licenses of the source projects: see `NOTICE`.

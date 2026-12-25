@@ -4,9 +4,12 @@ export const ACTIVE_STAGES = ["running", "fixing", "gate", "review", "merging"];
 export const COLUMNS = ["todo", "in_progress", "in_review", "blocked"];
 export const STEPS = [["ready", "Ready"], ["running", "Engineer"], ["gate", "Gate"], ["review", "Review"], ["merging", "Merge"], ["done", "Done"]];
 
-const WHY = { gate: "gate failed", review: "review findings", merging: "merge conflict" };
+const WHY = { gate: "gate failed", review: "review findings", merging: "merge conflict or failed re-check" };
+
+const MERGING_INDEX = STEPS.findIndex(([id]) => id === "merging");
 
 function stepIndex(item) {
+  if (item.rechecking || item.queued) return MERGING_INDEX;
   const at = item.stage === "waiting" ? item.stage_before : item.stage;
   const stage = at === "fixing" ? "running" : at;
   const i = STEPS.findIndex(([id]) => id === stage);
@@ -14,6 +17,11 @@ function stepIndex(item) {
   if (item.status === "done") return STEPS.length - 1;
   return item.status === "blocked" ? 1 : 0;
 }
+
+const reviewSkipped = (item) => {
+  const atReview = item.stage === "review" || (item.stage === "waiting" && item.stage_before === "review");
+  return item.risk !== "medium" && item.risk !== "high" && !(item.trail || {}).review && !atReview;
+};
 
 const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
 
@@ -109,7 +117,7 @@ export function harnessChip(name) {
 export function agentRows(items) {
   const rows = [];
   for (const x of pipelineItems(items)) {
-    if (x.status === "blocked") continue;
+    if (x.status === "blocked" || x.queued) continue;
     const ag = x.agents || {};
     let agent, model;
     if (x.stage === "running" || x.stage === "fixing") [agent, model] = [ag.engineer?.slot, modelOf(ag.engineer)];
@@ -152,12 +160,22 @@ export function flowSteps(item, nowMs) {
     return id === "running" ? trail.running || trail.fixing : trail[id];
   };
   return STEPS.map(([id, label], i) => {
+    const skipped = id === "review" && reviewSkipped(item);
+    const isCur = i === cur;
+    const baseState = skipped ? "skipped" : i < cur ? "done" : i > cur ? "todo"
+      : item.queued && id === "merging" ? "wait"
+      : item.status === "blocked" ? "fail" : isWaiting(item) ? "wait" : "now";
     const step = {
       id, label, agent: "", profile: "", model: "", harness: "", account: "", duration: "", sentBack: (item.reworks || {})[id] || 0,
-      state: i < cur ? "done" : i > cur ? "todo" : item.status === "blocked" ? "fail" : isWaiting(item) ? "wait" : "now",
+      state: baseState,
     };
+    if (skipped) step.sentBack = 0;
     if (id === "running" && item.stage === "fixing") step.label = "Fixing";
-    const a = id === "running" ? ag.engineer : id === "review" ? ag.review : null;
+    if (id === "merging" && isCur) {
+      if (item.rechecking) step.label = "Merge · re-check";
+      else if (item.queued) step.label = "Merge · in queue";
+    }
+    const a = skipped ? null : id === "running" ? ag.engineer : id === "review" ? ag.review : null;
     if (a) {
       step.agent = a.slot;
       step.profile = a.profile || "";
@@ -169,7 +187,11 @@ export function flowSteps(item, nowMs) {
       step.agent = "script";
       step.model = "script";
     }
-    if (step.state === "done" && entered(i) && entered(i + 1)) step.duration = elapsed(entered(i), Date.parse(entered(i + 1)));
+    if (step.state === "done" && entered(i)) {
+      let next = i + 1;
+      while (next < STEPS.length && STEPS[next][0] === "review" && reviewSkipped(item)) next += 1;
+      if (next < STEPS.length && entered(next)) step.duration = elapsed(entered(i), Date.parse(entered(next)));
+    }
     return step;
   });
 }
@@ -187,11 +209,15 @@ export function stepDetail(step) {
 // The tooltip of a step: heading, task title, label/value rows (empty ones left out) and the rework breakdown.
 export function stepTip(item, step, nowMs) {
   const script = step.model === "script";
+  const isMergeTip = step.id === "merging";
+  const reason = isMergeTip && item.queued ? "waits for its turn to merge"
+    : isMergeTip && item.rechecking ? "develop moved: the gate runs again on the rebased branch"
+    : isWaiting(item) ? "waiting for main" : "";
   const rows = [
     ["Agent", script ? "script (no model)" : step.agent],
     ...(script ? [] : [["Profile", step.profile], ["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),
     ["Elapsed", elapsed(item.stage_since, nowMs)],
-    ["Reason", isWaiting(item) ? "waiting for main" : ""],
+    ["Reason", reason],
   ].filter((r) => r[1]);
   const suffix = step.state === "fail" ? " · blocked" : step.state === "wait" ? " · waiting" : "";
   return {
