@@ -180,6 +180,10 @@ test("a new sign alone does not re-render the page, a real change does",
     cli(root, ["live", "beat", `${task}=working`]);
     await page.waitForTimeout(3000);
     assert.equal(await node.evaluate((n) => n.isConnected), true);   // the same node: no render
+    // A new account: the rail shows it, the card node is kept (a signs-only beat skips the board).
+    cli(root, ["squad-config", "account", "add", "second-sub", "--kind", "subscription", "--secret", "-"], "tok-second-12345\n");
+    await page.waitForFunction(() => document.querySelector("#quota")?.textContent.includes("second-sub"));
+    assert.equal(await node.evaluate((n) => n.isConnected), true);
     cli(root, ["edit", task, "--title", "Smoke task renamed"]);
     await page.waitForFunction((k) => document.querySelector(`#content .card[data-key="${k}"]`)?.textContent.includes("renamed"), task);
     assert.equal(await node.evaluate((n) => n.isConnected), false);   // replaced: the stream was alive
