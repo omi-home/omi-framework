@@ -71,7 +71,10 @@ class Packet(unittest.TestCase):
         self.assertLess(text.index("## Task\n"), text.index("## Files\n"))
         self.assertLess(text.index("## Files\n"), text.index("## Global Constraints\n"))
         self.assertIn("The gate checks this list; it wins over a Files block in the task text above.\n\n"
-                      "- create: web/a.go\n- test: web/a_test.go\n", text)
+                      "- create: web/a.go\n- test: web/a_test.go\n\n"
+                      "Commit, then run this until it is clean, before you write the report:\n"
+                      "python3 /opt/omi/omi-lint/scripts/omi-lint.py check --root /ws --task /runs/OMI-2/lint.json\n\n"
+                      "## ", text)
 
     def test_files_section_follows_a_change_on_the_board(self):
         self.board.call("edit", "OMI-2", "--file", "create:web/a.go")

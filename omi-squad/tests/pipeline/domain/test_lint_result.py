@@ -2,7 +2,7 @@
 import unittest
 
 from fake_ports import lint_payload, violation
-from omi_squad.pipeline.domain.lint_result import blocking, gate_text
+from omi_squad.pipeline.domain.lint_result import blocking, gate_text, names_path, returnable
 
 
 class LintResult(unittest.TestCase):
@@ -11,6 +11,20 @@ class LintResult(unittest.TestCase):
         change, new = violation("lost-tests", "t.py"), violation("layout", "a.go")
         self.assertEqual(blocking(lint_payload(change, new=[new])), [change, new])
         self.assertEqual(blocking(lint_payload(change, new=[new], mode="warn")), [change])
+
+    def test_returnable_leaves_out_what_only_main_can_settle(self):
+        # Catches: an uncollected test or an explained file sent back to the engineer, an unexplained one kept.
+        lost, scope = violation("lost-tests", "b.go"), violation("scope", "b.go")
+        result = lint_payload(violation("uncollected-test", "t.py"), lost, scope, new=[violation("layout", "a.go")])
+        self.assertEqual(returnable(result, ["Ruling: b.go holds the wiring"]), [lost, *result["new"]])
+        self.assertEqual(returnable(result, ["Ruling: lib/b.go holds the wiring"]), [lost, scope, *result["new"]])
+        self.assertEqual(returnable({**result, "mode": "warn"}, []), [lost, scope])
+
+    def test_names_path_only_whole(self):
+        for ruling, named in (("needs b.go.", True), ("needs `b.go`, sorry", True), ("needs lib/b.go", False),
+                              ("needs b.go/x", False), ("needs b.gox", False), ("needs bxgo", False)):
+            with self.subTest(ruling):
+                self.assertEqual(names_path(ruling, "b.go"), named)
 
     def test_gate_text_with_and_without_a_line(self):
         self.assertEqual(

@@ -259,13 +259,17 @@ class AgentRunFakes(unittest.TestCase):
         self.assertIn("run-1.json", self.files.runs["OMI-2"])
         self.assertEqual(len([c for c in board.calls if c[0] == "pick_for"]), 1)   # no other profile picked
 
-    def _run_role(self, role, kind):
+    def _run_role(self, role, kind, jobs=None, finish=None, on_exec=lambda: None):
         picks = [{"profile": "eng-a", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
                   "account": "A"}]
-        jobs = FakeJobs()
-        ports = fake_ports(board=FakeBoard(picks=picks), containers=FakeContainers(), jobs=jobs,
+        jobs = jobs or FakeJobs()
+        self.containers = FakeContainers()
+        real = self.containers.exec_
+        self.containers.exec_ = lambda *a, **kw: on_exec() or real(*a, **kw)
+        ports = fake_ports(board=FakeBoard(picks=picks), containers=self.containers, jobs=jobs,
                            harnesses=FakeHarnesses({"fake": _Adapter([_parsed()])}), files=self.files)
-        outcome = agent_run(ports, self.sq, "OMI-2", kind=kind, role=role, finish=role == "engineer",
+        outcome = agent_run(ports, self.sq, "OMI-2", kind=kind, role=role,
+                            finish=role == "engineer" if finish is None else finish,
                             fresh=lambda h, m, e: h.build_cmd("", role, m, e))
         self.assertIsNone(outcome)
         return jobs
@@ -298,6 +302,60 @@ class AgentRunFakes(unittest.TestCase):
         self.assertEqual([w[2] for w in self.containers.written], ["engineer rules"])
         self.assertIn("## Report\n\nWrite `/runs/OMI-2/report.md`.\n", self.files.runs["OMI-2"]["task.md"])
         self.assertEqual(json.loads(self.files.runs["OMI-2"]["finish.json"]), {"files": ["a.go"], "ok": True})
+
+    LINT = ("gate_job", ("lint", "--root", "/ws", "--task", "/runs/OMI-2/lint.json"))
+
+    def test_engineer_lint_runs_after_push_in_the_same_container(self):
+        # Catches: omi-lint judging the branch before the leftovers are committed, in a stopped or another
+        # container, or its answer not kept for the pipeline.
+        jobs = FakeJobs(job_results=[{"files": []}, {"ok": False, "change": ["v"]}])
+        stopped = []
+        real = jobs.job
+        jobs.job = lambda name, *a: stopped.append(list(self.containers.stopped)) or real(name, *a)
+        self._run_role("engineer", "eng", jobs)
+        self.assertEqual([f"{job}:{args[0]}" for _, job, args in jobs.job_calls], ["slot_job:finish", "gate_job:lint"])
+        self.assertEqual(jobs.job_calls[1][1:], self.LINT)
+        self.assertEqual(jobs.job_calls[0][0], jobs.job_calls[1][0])
+        self.assertEqual(stopped, [[], []])
+        self.assertEqual(json.loads(self.files.read("OMI-2", "lint-result.json")), {"ok": False, "change": ["v"]})
+
+    def test_old_result_is_removed_before_the_run(self):
+        # Catches: the result of an earlier run returned to the engineer as if it were new.
+        self.files.write("OMI-2", "lint-result.json", "old")
+        seen = []
+        self._run_role("engineer", "eng",
+                       on_exec=lambda: seen.append(self.files.exists("OMI-2", "lint-result.json")))
+        self.assertEqual(seen, [False])
+
+    def test_reviewer_run_is_not_linted(self):
+        # Catches: a reviewer's run linted, or dropping the engineer's result.
+        self.files.write("OMI-2", "lint-result.json", "engineer's")
+        jobs = self._run_role("reviewer", "rev", finish=True)
+        self.assertNotIn("gate_job", [call[1] for call in jobs.job_calls])
+        self.assertEqual(self.files.read("OMI-2", "lint-result.json"), "engineer's")
+
+    def test_failed_lint_job_keeps_the_run(self):
+        # Catches: a broken omi-lint losing a finished and pushed run, or leaving a result nobody can read.
+        jobs = FakeJobs()
+        real = jobs.job
+
+        def job(name, job_name, *args):
+            if job_name == "gate_job":
+                raise InfraError("omi-lint: broken")
+            return real(name, job_name, *args)
+        jobs.job = job
+        self._run_role("engineer", "eng", jobs)   # asserts the run ended as finished
+        self.assertIn("run-1.json", self.files.runs["OMI-2"])
+        self.assertIsNone(self.files.read("OMI-2", "lint-result.json"))
+
+    def test_hung_run_with_a_report_is_linted(self):
+        # Catches: a run that finished and only hung reaching the gate with its violations unreturned.
+        jobs = FakeJobs()
+        ports = self._timed_out_ports(jobs, writes_report=True)
+        self.assertIsNone(agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
+                                    fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e)))
+        self.assertEqual([call[1:] for call in jobs.job_calls][1:], [self.LINT])
+        self.assertTrue(self.files.exists("OMI-2", "lint-result.json"))
 
     def test_stalled_run_keeps_its_output_in_a_numbered_log(self):
         # Catches: a second stall overwriting the first one's output, or the message naming the wrong file.
@@ -415,7 +473,7 @@ class AgentRunFakes(unittest.TestCase):
         outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=True,
                             fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
         self.assertIsNone(outcome)
-        self.assertEqual(len(jobs.job_calls), 1)
+        self.assertEqual([args[0] for _, _, args in jobs.job_calls], ["finish", "lint"])
         self.assertEqual(collect(ports, "OMI-2").kind, "ok")
 
     def test_timeout_stops_harness_before_push(self):

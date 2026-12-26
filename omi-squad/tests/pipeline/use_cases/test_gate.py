@@ -71,8 +71,9 @@ class GateSelectsByFiles(PipelineBase):
     def _run(self, verify):
         sq = dataclasses.replace(self.sq, apps=[dict(self.sq.apps[0], verify=verify)])
         dispatch(wiring.agents_ports(sq, self.board), sq, "OMI-2", None, None, None)   # the engineer's branch
+        before = len(self.fake.calls)   # the engineer's run ends with the same lint job
         gate(wiring.pipeline_ports(sq, self.board), sq, "OMI-2")
-        gate_jobs = [argv for _, argv in self.fake.calls if "gate_job.py" in " ".join(argv)]
+        gate_jobs = [argv for _, argv in self.fake.calls[before:] if "gate_job.py" in " ".join(argv)]
         self.assertEqual(sum("lint" in argv for argv in gate_jobs), 1)
         return [argv[argv.index("--") + 1] for argv in gate_jobs if "verify" in argv]
 

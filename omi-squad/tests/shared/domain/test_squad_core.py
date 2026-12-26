@@ -7,8 +7,8 @@ from omi_squad.shared.domain import squad_core as squad_core_mod
 from omi_squad.shared.domain.errors import ConfigError
 
 REAL = Path(__file__).resolve().parents[4] / "omi-skills" / "core" / "core.md"
-ENGINEER_LINE = ("- **Verify before claiming done.** Run the test files of your own task and "
-                 "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
+ENGINEER_LINE = ("- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
+                 "command at the end of your task packet's `## Files` section, read the output, and only "
                  "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
 
 
@@ -30,6 +30,11 @@ class SquadCore(unittest.TestCase):
         self.assertEqual(len(lines), len(original))
         self.assertEqual(lines[:replaced[0]], original[:replaced[0]])
         self.assertEqual(lines[replaced[0] + 1:], original[replaced[0] + 1:])
+
+    def test_lint_command(self):
+        # Catches: the engineer sent to another check than the gate's, or to another task's lint.json.
+        self.assertEqual(squad_core_mod.lint_command("OMI-2"), "python3 /opt/omi/omi-lint/scripts/omi-lint.py "
+                                                               "check --root /ws --task /runs/OMI-2/lint.json")
 
     def test_other_roles_core_has_no_verify_line(self):
         # Catches: the reviewer (which re-runs no test) or quality control being told to run the

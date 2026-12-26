@@ -7,6 +7,7 @@ from pathlib import PurePath
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
+from ...shared.domain.squad_core import lint_command
 from ..domain.packet_text import _finding_line, _links, design_feature, design_paths, layout, plan_sections, project_constraints
 from ..ports import Ports
 from .write_lint_task import write_lint_task
@@ -89,7 +90,8 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
            "## Task", "", (item.get("body") or "").strip(), ""]
     if item.get("files"):
         out += ["## Files", "", "The gate checks this list; it wins over a Files block in the task text above.", "",
-                *[f"- {f['action']}: {f['path']}" for f in item["files"]], ""]
+                *[f"- {f['action']}: {f['path']}" for f in item["files"]], "",
+                "Commit, then run this until it is clean, before you write the report:", lint_command(key), ""]
     declared = layout(sq.apps, item.get("repo"))
     if declared:
         out += ["## Layout", "", declared, ""]

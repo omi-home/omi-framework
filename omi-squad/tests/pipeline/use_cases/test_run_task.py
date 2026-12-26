@@ -278,6 +278,35 @@ ITEM = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "
         "files": [], "parent": None}
 
 
+class LintReturns(PipelineBase):
+    """Violations go back uncounted before a gate, at most twice for each."""
+
+    def test_each_gate_round_has_its_own_returns(self):
+        # Catches: the two returns spent once per task, the third result read by a later round, a return counted.
+        bad = lint_payload(violation("lost-tests", "a_test.go"))
+        self.fake.engineer_lint_plan = [bad, bad, bad, bad, bad, lint_payload()]
+        self.fake.lint_plan = [bad]
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual([re.search(r"/runs/OMI-2/([\w-]+)\.md", " ".join(argv)).group(1)
+                          for argv in self.fake.harness_argvs()],
+                         ["task", "lint-1", "lint-2", "gate-fail-1", "lint-3", "lint-4"])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
+        self.assertIn("\nlint returns: 4\n", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_a_result_left_after_the_returns_is_not_returned_after_an_auto_add(self):
+        # Catches: the gate run again for an added test file reading the third result, so a third return.
+        self.board.call("edit", "OMI-2", "--file", "create:a.go", "--file", "modify:omi-board/scripts/x.py")
+        self.fake.engineer_lint_plan = [lint_payload(violation("lost-tests", "a_test.go"))] * 3
+        self.fake.lint_plan = [lint_payload(auto_scope=["omi-board/tests/test_x.py"])]
+        self.assertEqual(run_task(self.ports(), self.sq, "OMI-2").kind, "merged")
+        self.assertEqual(len(self.fake.harness_argvs()), 3)
+
+    def test_no_return_no_summary_line(self):
+        self.assertEqual(run_task(self.ports(), self.sq, "OMI-2").kind, "merged")
+        self.assertNotIn("lint returns", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
+
 class RunFolderInMemory(unittest.TestCase):
     """run_task reads and writes the run folder only through `p.runs`: same names, same texts."""
 

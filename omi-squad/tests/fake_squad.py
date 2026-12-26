@@ -191,7 +191,8 @@ class FakeSquad:
         self.tmp.mkdir(parents=True, exist_ok=True)
         (self.tmp / "verify.py").write_text(VERIFY, encoding="utf-8")
         self.verify_plan = self.tmp / "verify-plan.txt"
-        self.lint_plan = []   # scripted `lint` job answers, popped one per call; empty: clean; None: the real omi-lint
+        self.lint_plan = []   # the gate's scripted `lint` job answers, popped one per call; empty: clean; None: the real omi-lint
+        self.engineer_lint_plan = []   # the same (None too) for the job at the end of an engineer's run
         verify = f'"{Path(sys.executable).as_posix()}" "{(self.tmp / "verify.py").as_posix()}" ' \
                  f'"{self.verify_plan.as_posix()}"'
         setting = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go", "verify": [verify]}]}}
@@ -285,9 +286,11 @@ class FakeSquad:
             self.agent(slot, list(argv), cwd)   # the scripted agent still writes its files; its stdout is the fixture
             return subprocess.CompletedProcess(argv, 0, (FIXTURES / "opencode-ok.jsonl").read_text(encoding="utf-8"), "")
         for i, a in enumerate(argv):
-            if a.endswith("gate_job.py") and i + 1 < len(argv) and argv[i + 1] == "lint" \
-                    and self.lint_plan is not None:
-                payload = self.lint_plan.pop(0) if self.lint_plan else lint_payload()
+            if a.endswith("gate_job.py") and i + 1 < len(argv) and argv[i + 1] == "lint":
+                plan = self.lint_plan if f"-gate-{self.sq.label[:6]}" in slot else self.engineer_lint_plan
+                if plan is None:
+                    break
+                payload = plan.pop(0) if plan else lint_payload()
                 return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
         if argv[0] in ("python3", "git"):
             mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
