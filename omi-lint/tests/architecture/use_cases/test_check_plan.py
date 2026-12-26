@@ -241,6 +241,30 @@ class CheckPlan(unittest.TestCase):
             "- Test: `omi-squad/tests/test_misc.py`"))
         self.assertEqual(found, [])
 
+    def test_create_after_other_bullets_is_known(self):
+        # Catches: a Create: after a Modify:/Test: bullet of the same Files block never read, so unchecked.
+        found = findings(plan(
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/a.py`",
+            "- Modify: `omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py`",
+            "- Create: `omi-squad/tests/pipeline/use_cases/test_a.py`"))
+        self.assertEqual(found, [])
+
+    def test_misplaced_create_after_other_bullets_is_reported(self):
+        # Catches: a flat Create: after a Modify:, Test: or Unaffected: bullet accepted because the block ended.
+        for first in ("Modify", "Test", "Unaffected"):
+            with self.subTest(first=first):
+                found = findings(plan(
+                    f"- {first}: `omi-squad/scripts/omi_squad/pipeline/use_cases/gate.py`",
+                    "- Create: `omi-squad/scripts/omi_squad/pipeline/a.py`"))
+                self.assertEqual([f[1] for f in found], ["omi-squad/scripts/omi_squad/pipeline/a.py"])
+
+    def test_other_bullet_ends_the_files_block(self):
+        # Catches: a non-Files bullet (Note:) not ending the Files block, so a later Create: is still read.
+        found = findings(plan(
+            "- Note: x",
+            "- Create: `omi-squad/scripts/omi_squad/pipeline/a.py`"))
+        self.assertEqual(found, [])
+
     def test_task_number_is_reported(self):
         # Catches: a finding in Task 2 blamed on Task 1 (or on no task).
         text = plan("- Create: `omi-squad/scripts/omi_squad/pipeline/use_cases/dispatch.py` (no test: thin glue)") + \

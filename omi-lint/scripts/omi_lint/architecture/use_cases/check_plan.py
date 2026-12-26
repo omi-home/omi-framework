@@ -105,12 +105,13 @@ def _parse_creates(plan_text: str) -> list[tuple[int, str, bool]]:
         if not in_files:
             continue
         bullet = _FILES_BULLET.match(stripped)
-        if bullet and bullet.group(1) == "Create":
-            noted = bool(_NO_TEST.search(bullet.group(2)))
-            for path in _paths(bullet.group(2)):
-                found.append((task, path, noted))
+        if bullet:
+            if bullet.group(1) == "Create":
+                noted = bool(_NO_TEST.search(bullet.group(2)))
+                for path in _paths(bullet.group(2)):
+                    found.append((task, path, noted))
             continue
-        if line[:1].isspace() and not bullet:
+        if line[:1].isspace():
             continue   # an indented continuation of a bullet
         in_files = False
     return found

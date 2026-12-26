@@ -1,3 +1,12 @@
+## 0.22.1 (2026-12-26)
+
+### Fixes
+
+- compute the plan path once on import (F-259)
+- rail picks up a CLI account change in the smoke test (F-266)
+- cards flash once per push, not on every redraw (F-268)
+- right hint for a merge killed in its re-check (F-267)
+
 ## 0.22.0 (2026-12-25)
 
 ### Features

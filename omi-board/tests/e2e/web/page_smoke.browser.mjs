@@ -180,6 +180,10 @@ test("a new sign alone does not re-render the page, a real change does",
     cli(root, ["live", "beat", `${task}=working`]);
     await page.waitForTimeout(3000);
     assert.equal(await node.evaluate((n) => n.isConnected), true);   // the same node: no render
+    // A new account: the rail shows it, the card node is kept (a signs-only beat skips the board).
+    cli(root, ["squad-config", "account", "add", "second-sub", "--kind", "subscription", "--secret", "-"], "tok-second-12345\n");
+    await page.waitForFunction(() => document.querySelector("#quota")?.textContent.includes("second-sub"));
+    assert.equal(await node.evaluate((n) => n.isConnected), true);
     cli(root, ["edit", task, "--title", "Smoke task renamed"]);
     await page.waitForFunction((k) => document.querySelector(`#content .card[data-key="${k}"]`)?.textContent.includes("renamed"), task);
     assert.equal(await node.evaluate((n) => n.isConnected), false);   // replaced: the stream was alive
@@ -266,11 +270,15 @@ test("a stale sign turns the strip and the open panel stopped with no new data",
       await page.clock.install({ time: new Date(Date.now() - 1000) });
       await page.goto(server.url, { waitUntil: "load" });
       await page.waitForSelector(`[data-key="${task}"]`);
+      // A real change flashes its card once; the stopped redraw below must not flash it again.
+      cli(root, ["edit", task, "--title", "Smoke task flashed"]);
+      await page.waitForSelector(`#content .card.flash[data-key="${task}"]`);
       await page.click(`[data-key="${task}"]`);
       await page.waitForSelector("#panel header");
       await page.clock.fastForward(95000);
       await page.waitForFunction((k) => document.querySelector(`.pipe[data-key="${k}"] .step.stopped`), task);
       await page.waitForFunction(() => document.querySelector("#panel .pill")?.textContent.includes("· stopped"));
+      assert.equal(await page.locator("#content .card.flash").count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       if (page) await page.close().catch(() => {});

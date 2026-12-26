@@ -1,14 +1,12 @@
 """release finish: after the user merged the release PR on GitHub, tag main, sync develop, close the milestones."""
 import json
 
-from .start import removes_release_group
 from ..ports import Ports
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 
 
-@removes_release_group
 def finish(p: Ports, sq: Squad, repo: str) -> dict:
     data = p.files.pending(repo)
     if data is None:

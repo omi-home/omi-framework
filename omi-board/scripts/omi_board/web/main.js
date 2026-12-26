@@ -264,6 +264,7 @@ function render() {
     }
     if (flash.has(el.dataset.key)) el.classList.add("flash");
   }
+  flash = new Set();
   for (const g of ghosts) {
     document.body.appendChild(g);
     g.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(40px) scale(.96)" }], { duration: 700, easing: "ease-in", fill: "forwards" })

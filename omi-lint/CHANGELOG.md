@@ -1,3 +1,9 @@
+## 0.2.1 (2026-12-26)
+
+### Fixes
+
+- the plan check reads Create lines after other bullets
+
 ## 0.2.0 (2026-12-25)
 
 ### Features
