@@ -6,8 +6,8 @@ from fake_ports import FakeFiles, FakeState, lint_payload, pipeline_fake_ports, 
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases.return_lint import return_lint
-from omi_squad.shared.domain.squad import Squad
 from omi_squad.shared.domain.errors import InfraError
+from omi_squad.shared.domain.squad import Squad
 
 LOST = violation("lost-tests", "a_test.go", "loses 5 test definitions (-5 +0)", fix="restore them")
 
@@ -104,6 +104,13 @@ class ReturnLint(unittest.TestCase):
         self.assertEqual(stop, Stop("OMI-2", "quota", "all rest"))
         self.assertEqual(len(self._messages()), 1)
         self.assertEqual(self.nudged, [(stop, None)])
+        self.assertEqual(self.state.load("OMI-2").get("lint_returns", 0), 0)
+
+    def test_infra_stop_is_not_counted(self):
+        # Catches: an infra stop of the resume counted as a lint return, so the cut-off uses up one of the two.
+        stop = self._return(lint_payload(LOST), lint_payload(LOST), outcome=Outcome("infra", "cut off"))
+        self.assertEqual(stop, Stop("OMI-2", "infra", "cut off"))
+        self.assertEqual(len(self._messages()), 1)
         self.assertEqual(self.state.load("OMI-2").get("lint_returns", 0), 0)
 
     def test_infra_error_is_not_counted(self):
