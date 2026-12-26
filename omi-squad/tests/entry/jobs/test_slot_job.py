@@ -97,9 +97,7 @@ class SlotJob(JobRepos):
         # a local-only tag.
         path, _ = self.clone("OMI-1")
         git(path, "tag", "local-only")
-        home = self.tmp / "tagger"
-        subprocess.run(["git", "clone", "-q", str(self.hub), str(home)], check=True)
-        git(home, "config", "user.name", "t"); git(home, "config", "user.email", "t@localhost")
+        home, _ = self.clone("tagger")
         git(home, "checkout", "-q", "--orphan", "orphanbr")
         (home / "orphan.txt").write_text("orphan\n", encoding="utf-8")
         git(home, "add", "-A"); git(home, "commit", "-q", "-m", "orphan")
@@ -115,10 +113,8 @@ class SlotJob(JobRepos):
         # needs --force as well as --tags).
         path, _ = self.clone("OMI-1")
         git(path, "tag", "v9")
-        home = self.tmp / "mover"
-        subprocess.run(["git", "clone", "-q", str(self.hub), str(home)], check=True)
-        git(home, "config", "user.name", "t"); git(home, "config", "user.email", "t@localhost")
-        git(home, "tag", "v9", "develop")
+        home, _ = self.clone("mover")
+        git(home, "tag", "v9", "HEAD")
         git(home, "push", "-q", "origin", "refs/tags/v9")
         commit(home, {"moved.txt": "moved\n"}, "feat: moved")
         git(home, "tag", "-f", "v9")
