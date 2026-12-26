@@ -13,6 +13,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
+from fake_ports import lint_payload
 from helpers import JOBS, PLUGIN, git, make_repo, make_root
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.pipeline.use_cases import merge, run_task
@@ -39,10 +40,6 @@ code = int(codes.pop(0)) if codes else 0
 plan.write_text(" ".join(codes))
 print("verify ran, exit", code)
 sys.exit(code)
-'''
-OMI_CHECK = '''import os, sys
-print("omi-check: stub")
-sys.exit(int(os.environ.get("FAKE_OMI_CHECK_EXIT", "0")))
 '''
 
 
@@ -194,10 +191,7 @@ class FakeSquad:
         self.tmp.mkdir(parents=True, exist_ok=True)
         (self.tmp / "verify.py").write_text(VERIFY, encoding="utf-8")
         self.verify_plan = self.tmp / "verify-plan.txt"
-        self.tests_plan = []          # scripted `tests` job answers (dicts), popped one per call; empty gives the zero default
-        stub = self.tmp / "omi-lint-stub" / "scripts"
-        stub.mkdir(parents=True)
-        (stub / "omi-check.py").write_text(OMI_CHECK, encoding="utf-8")
+        self.lint_plan = []   # scripted `lint` job answers, popped one per call; empty: clean; None: the real omi-lint
         verify = f'"{Path(sys.executable).as_posix()}" "{(self.tmp / "verify.py").as_posix()}" ' \
                  f'"{self.verify_plan.as_posix()}"'
         setting = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go", "verify": [verify]}]}}
@@ -260,8 +254,7 @@ class FakeSquad:
 
     def host_path(self, slot, value: str) -> str:
         prefixes = {"/ws": self.slot_dir(slot), "/hub": self.root / ".omi" / "squad" / "hub",
-                    "/runs": self.root / ".omi" / "squad" / "runs", "/opt/omi/jobs": JOBS,
-                    "/opt/omi/omi-lint": self.tmp / "omi-lint-stub"}
+                    "/runs": self.root / ".omi" / "squad" / "runs", "/opt/omi/jobs": JOBS}
         for prefix, target in prefixes.items():
             if value == prefix:
                 return str(target)
@@ -292,15 +285,14 @@ class FakeSquad:
             self.agent(slot, list(argv), cwd)   # the scripted agent still writes its files; its stdout is the fixture
             return subprocess.CompletedProcess(argv, 0, (FIXTURES / "opencode-ok.jsonl").read_text(encoding="utf-8"), "")
         for i, a in enumerate(argv):
-            if a.endswith("gate_job.py") and i + 1 < len(argv) and argv[i + 1] == "tests":
-                if self.tests_plan:
-                    return subprocess.CompletedProcess(argv, 0, json.dumps(self.tests_plan.pop(0)), "")
-                return subprocess.CompletedProcess(argv, 0,
-                    '{"ok": true, "removed": 0, "added": 0, "asserts_removed": 0, "asserts_added": 0, '
-                    '"duplicates": [], "files": []}', "")
+            if a.endswith("gate_job.py") and i + 1 < len(argv) and argv[i + 1] == "lint" \
+                    and self.lint_plan is not None:
+                payload = self.lint_plan.pop(0) if self.lint_plan else lint_payload()
+                return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
         if argv[0] in ("python3", "git"):
             mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
-            result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True)
+            result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True,
+                                    env={**os.environ, "OMI_LINT_DIR": str(PLUGIN.parent / "omi-lint")})
             return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
         return subprocess.CompletedProcess(argv, 0, "", "")   # rm of transcripts and the like: recorded only
 

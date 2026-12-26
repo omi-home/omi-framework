@@ -4,6 +4,7 @@ stop point.
 A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts go back to the engineer without
 waking main, until max_attempts.
 """
+import json
 import re
 from pathlib import PurePath
 
@@ -12,10 +13,11 @@ from . import merge
 from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
-from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope, infra_resume, locked_stop
+from ..domain.stops import WAIT_FOR_MAIN, Stop, infra_resume, locked_stop
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
 from ...shared.domain.errors import InfraError, SquadError
+from ...shared.domain.lint_task import auto_covers
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
@@ -254,8 +256,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             if outside:
                 # A test or doc file outside Files of a listed plugin is added to the task and the gate
                 # runs again; only the rest stops for main (extend Files, or undo) — never a counted round.
-                files = [f["path"] for f in p.board.show(key)["files"]]
-                auto = [path for path in outside if auto_scope(path, files)]
+                lint_task = json.loads(p.runs.read(key, "lint.json"))   # the one this gate was judged by
+                auto = [path for path in outside if auto_covers(lint_task, path)]
                 rest = [path for path in outside if path not in auto]
                 if auto:
                     p.board.files_add(key, auto, "outside Files, auto-added: test or doc")

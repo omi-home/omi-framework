@@ -9,6 +9,7 @@ from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 from ..domain.packet_text import _finding_line, _links, design_feature, design_paths, layout, plan_sections, project_constraints
 from ..ports import Ports
+from .write_lint_task import write_lint_task
 
 
 def check_design(p: Ports, sq: Squad, item: dict) -> None:
@@ -73,7 +74,7 @@ def _project_constraints(p: Ports, sq: Squad) -> str:
 
 
 def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
-    """Write `runs/<KEY>/task.md`; returns its host path."""
+    """Write `runs/<KEY>/task.md` and `lint.json`; returns the host path of `task.md`."""
     item = p.board.show(key)   # dispatch has already run check_design
     parent = p.board.show(item["parent"]) if item["parent"] else None
     runs = runs_dir(sq, key)
@@ -110,4 +111,5 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     out += ["## Context", "", *context, "",
             "## Report", "", p.templates.text("", "report.md").replace("{report}", report).strip(), ""]
     p.files.write(key, "task.md", "\n".join(out))
+    write_lint_task(p, sq, key)
     return runs / "task.md"

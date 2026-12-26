@@ -1,4 +1,5 @@
 """Task packet building (agents/use_cases/build_packet): sections in order, context copies, design gate, findings."""
+import json
 import shutil
 import tempfile
 import unittest
@@ -325,6 +326,22 @@ class CopyContextSelection(unittest.TestCase):
             "## Task", "", "build it", "", "## Global Constraints", "", "- Go 1.25", "",
             "## Context", "", "- /runs/OMI-2/context/plan/shop.md", "",
             "## Report", "", "Write `/runs/OMI-2/report.md`.", ""]))
+
+    def test_build_writes_the_lint_task_with_the_findings_it_planned(self):
+        # Catches: lint.json missing from the packet, or written before the findings are planned.
+        class Board(FakeBoard):
+            def finding(self, action, *args):
+                if action == "plan":
+                    self.findings = [{**f, "status": "planned", "fixed_by": "OMI-2"} for f in self.findings]
+                if action == "list":
+                    return [f for f in self.findings if f["status"] == "planned"]
+                return super().finding(action, *args)
+
+        files = FakeFiles()
+        board = Board(findings=[{"key": "F-1", "status": "open", "file": "a.go", "line_start": 3, "line_end": None, "severity": "nit",
+                                 "text": "tidy", "repo": "sandbox/api"}])
+        build_packet.build(fake_ports(board=board, files=files), self.sq, "OMI-2", "task/OMI-2")
+        self.assertEqual(json.loads(files.read("OMI-2", "lint.json"))["excused"], ["a.go"])
 
 
 if __name__ == "__main__":

@@ -2,50 +2,71 @@
 import sys
 import unittest
 
-from helpers import JOBS, JobRepos, git, job
-
-if str(JOBS) not in sys.path:
-    sys.path.insert(0, str(JOBS))
-import gate_job  # noqa: E402
+from helpers import JobRepos, git, job
 
 
 class GateJob(JobRepos):
-    def test_scope_outside(self):
-        # Review Focus 4: a file outside Files fails the gate, whatever the tests say.
-        self.task_commit("OMI-1", {"a.txt": "1\n", "b.txt": "2\n"})
-        code, data = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt")
-        self.assertEqual(code, 0)
-        self.assertEqual((data["ok"], data["outside"]), (False, ["b.txt"]))
-        _, ok = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt", "b.txt")
-        self.assertTrue(ok["ok"])
-
-    def test_scope_patch_id_survives_rebase(self):
-        # Catches: patch_id missing from scope, or changing when develop moves with unrelated commits.
+    def test_change_patch_id_survives_rebase(self):
+        # Catches: patch_id missing, or changing when develop moves with unrelated commits.
         self.task_commit("OMI-1", {"a.txt": "1\n"})
-        _, before = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt")
-        self.assertTrue(before.get("patch_id"))
+        _, before = self.gate("change", "--branch", "task/OMI-1")
+        self.assertTrue(before["patch_id"])
         self.task_commit("OMI-2", {"b.txt": "2\n"})
         self.assertTrue(self.gate("ff", "--branch", "task/OMI-2")[1]["ok"])
         self.assertTrue(self.gate("rebase", "--branch", "task/OMI-1")[1]["ok"])
-        _, after = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt")
-        self.assertEqual(after.get("patch_id"), before["patch_id"])
-        _, empty = self.gate("scope", "--branch", "develop", "--files", "a.txt")
-        self.assertIsNone(empty.get("patch_id"))
+        _, after = self.gate("change", "--branch", "task/OMI-1")
+        self.assertEqual(after["patch_id"], before["patch_id"])
 
-    def test_scope_branch_equal_to_base_is_empty(self):
+    def test_change_of_a_branch_equal_to_base_is_empty(self):
         # Catches: a branch with nothing committed passing the gate, then wasting a review and a merge.
         self.task_commit("OMI-1", {"a.txt": "1\n"})
-        _, data = self.gate("scope", "--branch", "develop", "--files", "a.txt")
-        self.assertEqual((data["ok"], data["outside"], data["empty"]), (False, [], True))
-        _, changed = self.gate("scope", "--branch", "task/OMI-1", "--files", "a.txt")
-        self.assertEqual((changed["ok"], changed["empty"]), (True, False))
+        self.assertEqual(self.gate("change", "--branch", "develop"),
+                         (0, {"empty": True, "patch_id": None, "browser_files": []}))
+        self.assertFalse(self.gate("change", "--branch", "task/OMI-1")[1]["empty"])
 
-    def test_scope_folder_entry(self):
-        self.task_commit("OMI-1", {"a/fixtures/x.jsonl": "1\n", "a/other.py": "2\n"})
-        _, data = self.gate("scope", "--branch", "task/OMI-1", "--files", "a/fixtures/")
-        self.assertEqual((data["ok"], data["outside"]), (False, ["a/other.py"]))
-        _, ok = self.gate("scope", "--branch", "task/OMI-1", "--files", "a/fixtures/", "a/other.py")
-        self.assertTrue(ok["ok"])
+    def test_change_lists_the_browser_files_of_the_branch(self):
+        # Catches: the gate losing the browser steps, or reading them from the clone's working tree.
+        self.task_commit("OMI-1", {"tests/web/page.browser.mjs": "1\n", "tests/web/page.test.mjs": "2\n"})
+        self.assertEqual(self.gate("change", "--branch", "task/OMI-1")[1]["browser_files"],
+                         ["tests/web/page.browser.mjs"])
+        self.assertEqual(self.gate("change", "--branch", "develop")[1]["browser_files"], [])
+
+    def _lint(self, body):
+        """The `lint` job with a scripted omi-lint whose source is `body`."""
+        script = self.tmp / "lint" / "scripts" / "omi-lint.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("import json, sys\n" + body, encoding="utf-8")
+        return job("gate_job", "lint", "--root", "/w", "--task", "/r/lint.json",
+                   env={"OMI_LINT_DIR": str(self.tmp / "lint")})
+
+    def test_lint_returns_the_payload_with_the_verdict(self):
+        for code in (0, 1):
+            with self.subTest(exit=code):
+                self.assertEqual(self._lint("print(json.dumps({'change': [], 'argv': sys.argv[1:]}))\n"
+                                            f"sys.exit({code})\n"),
+                                 (0, {"ok": code == 0, "change": [],
+                                      "argv": ["check", "--root", "/w", "--task", "/r/lint.json", "--json"]}))
+
+    def test_lint_exit_2_is_an_error_with_the_last_line(self):
+        # Catches: a broken lint.json or a failed git call going on as a pass, or as the engineer's fault.
+        self.assertEqual(self._lint("print(json.dumps({'change': []}))\n"
+                                    "sys.stderr.write('usage\\nomi-lint: lint.json: must be an object\\n')\nsys.exit(2)\n"),
+                         (1, {"error": "omi-lint: lint.json: must be an object"}))
+
+    def test_lint_unknown_argument_names_the_update(self):
+        code, data = self._lint("sys.stderr.write('omi-check: error: unrecognized arguments: --task x\\n')\nsys.exit(2)\n")
+        self.assertEqual((code, data["error"]), (1, "omi-check: error: unrecognized arguments: --task x; update it: "
+                                                    "claude plugin update omi-lint@omi-framework"))
+
+    def test_lint_verdict_without_the_change_names_the_update(self):
+        # Catches: an omi-lint before `--task` (argparse took it for `--tasks`, exit 0) passing the change unchecked.
+        code, data = self._lint("print(json.dumps({'new': [], 'baselined': 0}))\n")
+        self.assertEqual(code, 1)
+        self.assertIn("update it: claude plugin update omi-lint@omi-framework", data["error"])
+
+    def test_lint_crash_is_an_error(self):
+        # Catches: a traceback, which also exits 1, read as a verdict.
+        self.assertEqual(self._lint("raise RuntimeError('boom')\n"), (1, {"error": "RuntimeError: boom"}))
 
     def test_rebase_noop_and_linear(self):
         self.task_commit("OMI-1", {"a.txt": "1\n"})

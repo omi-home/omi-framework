@@ -104,7 +104,7 @@ class Exhausted(PipelineBase):
         # into fix rounds to max_attempts instead of going on to the checks, as before the refusal.
         ok, text, _, _ = gate(wiring.pipeline_ports(self.sq, self.board), self.sq, "OMI-3")
         self.assertTrue(ok, text)
-        self.assertIn("scope: ok", (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
+        self.assertIn("lint: ok", (self.fake.runs("OMI-3") / "summary.md").read_text(encoding="utf-8"))
         (self.fake.runs("OMI-3") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"], start="fix",
