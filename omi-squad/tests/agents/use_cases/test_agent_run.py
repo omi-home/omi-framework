@@ -86,7 +86,7 @@ class AgentRunFakes(unittest.TestCase):
         self.assertIn(("call", ("squad-config", "account", "rest", "A", "--until", "2026-12-07T17:00:00Z", "--error", "usage limit: resets 5pm"), None), board.calls)   # A rested
         self.assertEqual([r["outcome"] for r in board.run_rows], ["usage_limit", "running"])
         runs = self.files.runs["OMI-2"]
-        self.assertEqual(sorted(runs), ["limited-1.json", "run-1.json", "task.md"])   # the old report is gone
+        self.assertEqual(sorted(runs), ["limited-1.json", "lint.json", "run-1.json", "task.md"])   # the old report is gone
         limited = json.loads(runs["limited-1.json"])
         self.assertEqual(limited["stdout"], "limited-out")
         stored = json.loads(runs["run-1.json"])
