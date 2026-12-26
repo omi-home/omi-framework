@@ -31,13 +31,17 @@ def line_of(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
 
-def _close(text: str, open_idx: int) -> int:
+def _close(text: str, open_idx: int, escapes: bool = False) -> int:
     """Index of the parenthesis closing the one at open_idx (skips quoted strings)."""
     depth, quote = 0, None
-    for i in range(open_idx, len(text)):
+    i = open_idx
+    while i < len(text):
         c = text[i]
+        i += 1
         if quote:
-            if c == quote:
+            if escapes and c == "\\":
+                i += 1  # skip the escaped character
+            elif c == quote:
                 quote = None
         elif c in "'\"":
             quote = c
@@ -224,7 +228,7 @@ def parse_alembic(text: str) -> tuple[list[Table], set[tuple[str, str, str | Non
     tables: list[Table] = []
     for m in ALEMBIC_CREATE.finditer(text):
         open_idx = text.index("(", m.start())
-        body = text[open_idx:_close(text, open_idx) + 1]
+        body = text[open_idx:_close(text, open_idx, escapes=True) + 1]
         t = Table(m.group(1), line_of(text, m.start()))
         t.has_pk = "PrimaryKeyConstraint" in body
         fk: dict[str, str | None] = {}
@@ -234,7 +238,7 @@ def parse_alembic(text: str) -> tuple[list[Table], set[tuple[str, str, str | Non
             fk.update(dict.fromkeys(_quoted(raw_cols), ref))
         for cm in ALEMBIC_COLUMN.finditer(body):
             col_open = body.index("(", cm.start())
-            span = body[col_open:_close(body, col_open)]
+            span = body[col_open:_close(body, col_open, escapes=True)]
             t.has_pk = t.has_pk or "primary_key=True" in span
             target = ALEMBIC_FK_TARGET.search(span)
             ref = _alembic_ref(target.group(1)) if target else fk.get(cm.group(1))
@@ -245,7 +249,7 @@ def parse_alembic(text: str) -> tuple[list[Table], set[tuple[str, str, str | Non
     later_fk = {(m.group(1), c, m.group(2)) for m in ALEMBIC_CREATE_FK.finditer(text) for c in _quoted(m.group(3))}
     for m in ALEMBIC_ADD.finditer(text):
         col_open = text.rindex("Column(", m.start(), m.start(2)) + len("Column")
-        span = text[col_open:_close(text, col_open)]
+        span = text[col_open:_close(text, col_open, escapes=True)]
         target = ALEMBIC_FK_TARGET.search(span)
         col = Column(m.group(2), line_of(text, m.start(2)), "ForeignKey(" in span, _alembic_type(span),
                      _alembic_ref(target.group(1)) if target else None, _alembic_not_fk(span))
@@ -279,13 +283,13 @@ def parse_ef(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]:
     tables: list[Table] = []
     for m in EF_CREATE.finditer(text):
         open_idx = text.index("(", m.start())
-        body = text[open_idx:_close(text, open_idx) + 1]
+        body = text[open_idx:_close(text, open_idx, escapes=True) + 1]
         t = Table(m.group(1), line_of(text, m.start()))
         t.has_pk = "table.PrimaryKey(" in body
         fk: dict[str, str | None] = {}
         for fm in EF_FK.finditer(body):
             fo = body.index("(", fm.start())
-            span = body[fo:_close(body, fo)]
+            span = body[fo:_close(body, fo, escapes=True)]
             col_part = re.search(r"columns?:\s*x\s*=>\s*([^)]*)", span)
             principal = EF_PRINCIPAL.search(span)
             if col_part:
@@ -293,21 +297,21 @@ def parse_ef(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]:
                                         principal.group(1) if principal else None))
         for cm in EF_COLUMN.finditer(body):
             co = body.index("(", cm.end() - 1)
-            span = body[co:_close(body, co)]
+            span = body[co:_close(body, co, escapes=True)]
             t.columns.append(Column(cm.group(1), line_of(text, open_idx + cm.start()), cm.group(1) in fk,
                                     _ef_type(span, cm.group(2)), fk.get(cm.group(1)), _ef_not_fk(span)))
         tables.append(t)
     later_fk = set()
     for fm in EF_ADD_FK.finditer(text):
         fo = text.index("(", fm.start())
-        span = text[fo:_close(text, fo)]
+        span = text[fo:_close(text, fo, escapes=True)]
         table, column = re.search(r"table:\s*\"(\w+)\"", span), re.search(r"column:\s*\"(\w+)\"", span)
         principal = EF_PRINCIPAL.search(span)
         if table and column:
             later_fk.add((table.group(1), column.group(1), principal.group(1) if principal else None))
     for m in EF_ADD.finditer(text):
         ao = text.index("(", m.end(1))
-        span = text[ao:_close(text, ao)]
+        span = text[ao:_close(text, ao, escapes=True)]
         tables.append(Table(m.group(3), line_of(text, m.start()),
                             [Column(m.group(2), line_of(text, m.start()), False, _ef_type(span, m.group(1)),
                                     not_fk=_ef_not_fk(span))],
