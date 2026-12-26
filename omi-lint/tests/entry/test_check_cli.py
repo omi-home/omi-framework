@@ -347,15 +347,10 @@ class TaskMode(unittest.TestCase):
         # Catches: a lint.json that is not UTF-8 ending in a traceback instead of one stderr line.
         ws, task_file, _ = make_task_repo(self.tmp)
         task_file.write_bytes(b"\xff\xfe{}")
-        import io as _io
-        from contextlib import redirect_stderr, redirect_stdout
-        from omi_lint.entry.check_cli import main as cli_main
-        out_buf, err_buf = _io.StringIO(), _io.StringIO()
-        with redirect_stdout(out_buf), redirect_stderr(err_buf):
-            code = cli_main(["--root", str(ws), "--task", str(task_file)])
+        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
         self.assertEqual(code, 2)
-        self.assertEqual(len(err_buf.getvalue().strip().splitlines()), 1, err_buf.getvalue())
-        self.assertNotIn("Traceback", err_buf.getvalue())
+        self.assertEqual(len(out.strip().splitlines()), 1, out)
+        self.assertNotIn("Traceback", out)
 
     def test_untracked_file_stderr_line(self):
         # Catches: an untracked file vanishing, or being judged as if committed.
