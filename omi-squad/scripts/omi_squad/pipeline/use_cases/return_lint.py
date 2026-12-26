@@ -37,11 +37,12 @@ def return_lint(p: Ports, sq: Squad, key: str, nudge, profile: str | None = None
             f"/runs/{key}/report.md again in full.",
             *(f"- {line(v)}" for v in violations),
             f"Check with: {lint_command(key)}"]) + "\n")
-        state = p.state.load(key)
-        state["lint_returns"] = state.get("lint_returns", 0) + 1
-        p.state.save(key, state)
-        stop = nudge(p, sq, key, fix_round_use.fix_round(p, sq, key, message, count=False, profile=profile),
-                     profile=profile)
+        stop = fix_round_use.fix_round(p, sq, key, message, count=False, profile=profile)
+        if not (stop and stop.kind in ("quota", "infra")):   # a usage limit or infra cut-off is not a return
+            state = p.state.load(key)
+            state["lint_returns"] = state.get("lint_returns", 0) + 1
+            p.state.save(key, state)
+        stop = nudge(p, sq, key, stop, profile=profile)
         if stop:
             return stop
     p.runs.remove(key, RESULT_FILE)   # an auto-added file runs the gate again with no engineer's run in between

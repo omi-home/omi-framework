@@ -72,7 +72,10 @@ class Packet(unittest.TestCase):
         self.assertLess(text.index("## Files\n"), text.index("## Global Constraints\n"))
         self.assertIn("The gate checks this list; it wins over a Files block in the task text above.\n\n"
                       "- create: web/a.go\n- test: web/a_test.go\n\n"
-                      "Commit, then run this until it is clean, before you write the report:\n"
+                      "Commit, then run this until it exits 0, before you write the report. Two kinds of line may "
+                      "stay: an uncollected-test line, which only main can fix, and a file outside Files that a "
+                      "\"Ruling:\" line of the report explains. Never edit .omi/omi-setting.json or an unrelated "
+                      "file to clear a line:\n"
                       "python3 /opt/omi/omi-lint/scripts/omi-lint.py check --root /ws --task /runs/OMI-2/lint.json\n\n"
                       "## ", text)
 

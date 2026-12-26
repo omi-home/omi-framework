@@ -7,6 +7,7 @@ from omi_squad.agents.domain.report import Outcome
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases.return_lint import return_lint
 from omi_squad.shared.domain.squad import Squad
+from omi_squad.shared.domain.errors import InfraError
 
 LOST = violation("lost-tests", "a_test.go", "loses 5 test definitions (-5 +0)", fix="restore them")
 
@@ -103,6 +104,22 @@ class ReturnLint(unittest.TestCase):
         self.assertEqual(stop, Stop("OMI-2", "quota", "all rest"))
         self.assertEqual(len(self._messages()), 1)
         self.assertEqual(self.nudged, [(stop, None)])
+        self.assertEqual(self.state.load("OMI-2").get("lint_returns", 0), 0)
+
+    def test_infra_error_is_not_counted(self):
+        # Catches: a return counted before its resume, so a failed resume uses up one of the two returns.
+        class Broken(Engineer):
+            def resume(self, key, message_file, profile=None):
+                self.resumed.append((message_file, profile))
+                raise InfraError("resume cut off")
+
+        self.runs.write("OMI-2", "report.md", "Status: DONE\nRulings: none\n")
+        self.runs.write("OMI-2", "lint-result.json", json.dumps(lint_payload(LOST)))
+        self.engineer = Broken(self.runs)
+        self.ports = pipeline_fake_ports(state=self.state, runs=self.runs, agents=self.engineer)
+        with self.assertRaises(InfraError):
+            return_lint(self.ports, self.sq, "OMI-2", self._nudge)
+        self.assertEqual(self.state.load("OMI-2").get("lint_returns", 0), 0)
 
 
 if __name__ == "__main__":

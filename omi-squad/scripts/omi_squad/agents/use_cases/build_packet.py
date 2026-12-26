@@ -91,7 +91,10 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     if item.get("files"):
         out += ["## Files", "", "The gate checks this list; it wins over a Files block in the task text above.", "",
                 *[f"- {f['action']}: {f['path']}" for f in item["files"]], "",
-                "Commit, then run this until it is clean, before you write the report:", lint_command(key), ""]
+                "Commit, then run this until it exits 0, before you write the report. Two kinds of line may stay: "
+                "an uncollected-test line, which only main can fix, and a file outside Files that a \"Ruling:\" "
+                "line of the report explains. Never edit .omi/omi-setting.json or an unrelated file to clear a line:",
+                lint_command(key), ""]
     declared = layout(sq.apps, item.get("repo"))
     if declared:
         out += ["## Layout", "", declared, ""]

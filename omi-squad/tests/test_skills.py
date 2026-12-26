@@ -101,6 +101,8 @@ class Skill(unittest.TestCase):
                       "line and no question.", engineer)
         self.assertIn("write a `Ruling:` line naming its path and the reason", engineer)
         self.assertIn("run the omi-lint command at the end of the packet's `## Files` section", engineer)
+        self.assertIn("until it exits 0", engineer)
+        self.assertIn("Never edit", engineer)
         self.assertNotIn("omi-check.py", engineer)
 
     def test_skill_documents_run_wave_plan(self):
