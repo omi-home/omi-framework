@@ -1,4 +1,6 @@
 """release / release finish on real git (bare origin, hub, host repo); gh and the full suite patched."""
+import contextlib
+import io
 import json
 import subprocess
 import tempfile
@@ -18,7 +20,7 @@ from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.adapters.git import Git
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
-from omi_squad.shared.domain.errors import SquadError
+from omi_squad.shared.domain.errors import InfraError, SquadError
 
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 SETTING = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go", "verify": ["go test ./..."]}]}}
@@ -190,7 +192,41 @@ class Release(unittest.TestCase):
         self.assertEqual(git(self.origin, "rev-parse", "develop"), git(self.origin, "rev-parse", "main"))
         self.assertEqual({m["name"]: m["state"] for m in self.board.call("milestone", "list")}["v0.1.0"], "closed")
         self.assertFalse((self.root / ".omi" / "squad" / "release-sandbox--api.json").exists())
-        self.assertEqual(self.removed, ["release"] * 4)   # start (before and after), the refused finish, the finish
+        self.assertEqual(self.removed, ["release"] * 2)   # start (before and after); finish touches no container
+
+    def test_finish_works_without_docker(self):
+        self.accepted()
+        start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.user_merges()
+        self.pr_state = "MERGED"
+        with mock.patch.object(docker_volumes, "remove_group", side_effect=InfraError("docker ps: no daemon")):
+            self.assertEqual(finish(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api"),
+                             {"version": "v0.1.0", "tag": "v0.1.0"})
+        self.assertEqual({m["name"]: m["state"] for m in self.board.call("milestone", "list")}["v0.1.0"], "closed")
+
+    def test_failed_cleanup_keeps_the_result_of_start(self):
+        self.accepted()
+        err = io.StringIO()
+        with mock.patch.object(docker_volumes, "remove_group", side_effect=[None, InfraError("docker ps: no daemon")]):
+            with contextlib.redirect_stderr(err):
+                data = start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.assertEqual(data, {"version": "v0.1.0", "pr": 7})
+        self.assertIn("the release containers were not removed: docker ps: no daemon", err.getvalue())
+
+    def test_failed_cleanup_keeps_the_error_of_start(self):
+        self.accepted()
+        with mock.patch.object(docker_volumes, "remove_group", side_effect=[None, InfraError("docker ps: no daemon")]):
+            with mock.patch.object(start_use, "full_suite", return_value=(False, "FAIL")):
+                with self.assertRaises(SquadError) as ctx:
+                    start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.assertIn("full suite failed", str(ctx.exception))
+
+    def test_stale_group_that_cannot_be_removed_stops_start(self):
+        self.accepted()
+        with mock.patch.object(docker_volumes, "remove_group", side_effect=InfraError("docker ps: no daemon")):
+            with self.assertRaises(InfraError):
+                start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.assertEqual(self.gh_calls, [])
 
     def test_start_refused_while_an_item_waits_for_main(self):
         # Catches: a release cut while an item stopped at findings still waits for main (it left stage review).

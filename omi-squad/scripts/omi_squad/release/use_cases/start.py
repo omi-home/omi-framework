@@ -5,12 +5,13 @@ version, CHANGELOG and tag `<name>-v<ver>` (the plugin that kept plain `v*` tags
 The user merges the PR on GitHub; `finish` then tags main. Runs only when no task is in flight.
 """
 import functools
+import sys
 
 from .full_suite import full_suite
 from ..domain.changelog import _prepend, changelog
 from ..domain.versions import next_version
 from ..ports import Ports
-from ...shared.domain.errors import SquadError
+from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 
@@ -81,13 +82,17 @@ def _start_plugins(p: Ports, sq: Squad, repo: str, units: list[dict]) -> dict:
 
 
 def removes_release_group(fn):
-    """Remove the `release` group afterwards: it belongs to no task, so nothing waits on it."""
+    """Remove the `release` group afterwards: it belongs to no task, so nothing waits on it.
+    A failed removal is reported, not raised: it must not hide the result or the error of `fn`."""
     @functools.wraps(fn)
     def wrapper(p, sq, *args, **kwargs):
         try:
             return fn(p, sq, *args, **kwargs)
         finally:
-            p.containers.remove_group("release")
+            try:
+                p.containers.remove_group("release")
+            except InfraError as exc:
+                print(f"omi-squad: the release containers were not removed: {exc}", file=sys.stderr)
     return wrapper
 
 
