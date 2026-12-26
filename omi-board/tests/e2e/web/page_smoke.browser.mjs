@@ -266,11 +266,15 @@ test("a stale sign turns the strip and the open panel stopped with no new data",
       await page.clock.install({ time: new Date(Date.now() - 1000) });
       await page.goto(server.url, { waitUntil: "load" });
       await page.waitForSelector(`[data-key="${task}"]`);
+      // A real change flashes its card once; the stopped redraw below must not flash it again.
+      cli(root, ["edit", task, "--title", "Smoke task flashed"]);
+      await page.waitForSelector(`#content .card.flash[data-key="${task}"]`);
       await page.click(`[data-key="${task}"]`);
       await page.waitForSelector("#panel header");
       await page.clock.fastForward(95000);
       await page.waitForFunction((k) => document.querySelector(`.pipe[data-key="${k}"] .step.stopped`), task);
       await page.waitForFunction(() => document.querySelector("#panel .pill")?.textContent.includes("· stopped"));
+      assert.equal(await page.locator("#content .card.flash").count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       if (page) await page.close().catch(() => {});
