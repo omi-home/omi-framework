@@ -52,3 +52,17 @@ class SqliteCoordination:
     def queue_list(self):
         rows = self.conn.execute("SELECT i.key, q.state FROM merge_queue q JOIN items i ON i.id=q.item_id ORDER BY q.id")
         return [{"position": n, "key": r[0], "state": r[1]} for n, r in enumerate(rows, start=1)]
+
+    def upsert_live_sign(self, item_id, state, signed_at):
+        self.conn.execute(
+            "INSERT INTO live_signs(item_id, state, signed_at) VALUES (?,?,?)"
+            " ON CONFLICT(item_id) DO UPDATE SET state=excluded.state, signed_at=excluded.signed_at,"
+            " updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            (item_id, state, signed_at))
+
+    def delete_live_sign(self, item_id):
+        return self.conn.execute("DELETE FROM live_signs WHERE item_id=?", (item_id,)).rowcount
+
+    def live_signs(self):
+        return [{"key": r[0], "state": r[1], "at": r[2]} for r in self.conn.execute(
+            "SELECT i.key, s.state, s.signed_at FROM live_signs s JOIN items i ON i.id=s.item_id ORDER BY s.id")]

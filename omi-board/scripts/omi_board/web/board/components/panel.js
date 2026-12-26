@@ -1,7 +1,7 @@
-import { modelLabel, money, runCost } from "../model/board.js";
+import { isStopped, modelLabel, money, runCost } from "../model/board.js";
 import { ICON, isLeaf } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
-import { clock, kindIcon, pill, titled } from "./fragments.js";
+import { clock, kindIcon, pill, stoppedClock, titled } from "./fragments.js";
 import { leavesUnder } from "./hierarchy.js";
 import { docPill } from "./documents.js";
 import { render as markdown } from "../../markdown/model/markdown.js";
@@ -21,18 +21,22 @@ export function progressText(key, snap) {
   return `${all.filter((c) => c.status === "done").length} / ${all.length} tasks done`;
 }
 
-export function itemPanelHtml(d, snap) {
+export function itemPanelHtml(d, snap, nowMs = Date.now()) {
   const feat = !isLeaf(d);
   const item = snap?.items.find((x) => x.key === d.key) || d;
+  const stopped = isStopped(item, nowMs);
+  const inStage = stopped
+    ? stoppedClock(item) || "—"
+    : `<span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since) || "—"}</span>`;
   const kv = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   return `
     <header><div class="k">${kindIcon(d.kind)}<span class="mono">${esc(d.key)}</span>${d.parent ? `<span class="faint">in ${esc(d.parent)}</span>` : ""}
       <button class="close" id="close" aria-label="Close">${ICON.close}</button></div>
       <h3>${titled(d)}</h3>
-      <div class="tags">${pill(d, item.stage_since)}${d.risk === "high" || d.risk === "medium" ? `<span class="badge ${d.risk}">${d.risk} risk</span>` : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
+      <div class="tags">${pill(item, item.stage_since, nowMs)}${d.risk === "high" || d.risk === "medium" ? `<span class="badge ${d.risk}">${d.risk} risk</span>` : ""}${d.assignee ? `<span class="chip-slot">${esc(d.assignee)}</span>` : ""}</div></header>
     <div class="scroll">
       <section><dl class="kv">${kv("Milestone", esc(d.milestone || "—"))}${kv("Repo", `<span class="mono">${esc(d.repo || "—")}</span>`)}
-        ${kv("In stage for", `<span data-since="${esc(item.stage_since || "")}">${clock(item.stage_since) || "—"}</span>`)}${kv("Cost", money(d.totals?.cost_usd))}
+        ${kv("In stage for", inStage)}${kv("Cost", money(d.totals?.cost_usd))}
         ${feat ? kv("Progress", progressText(d.key, snap)) : kv("Depends on", `<span class="mono">${d.depends_on?.length ? d.depends_on.map(esc).join(", ") : "—"}</span>`)}
         ${d.links?.length ? kv("Links", d.links.map((l) => `<div class="mono" style="font-size:12px">${esc(l.kind)}: ${esc(l.target)}</div>`).join("")) : ""}</dl></section>
       ${d.documents?.length ? `<section><h4>Documents</h4><ul class="files">${d.documents.map((x) => `<li><span class="ktag">${esc(x.kind)}</span> <a class="mono" href="#view=docs&doc=${encodeURIComponent(x.path)}" data-doclink>${esc(x.path)}</a> <span class="faint">${esc(x.status || "not synced")}</span></li>`).join("")}</ul></section>` : ""}

@@ -90,6 +90,44 @@ class SlotJob(JobRepos):
         code, data = job("slot_job", "prepare", "--repo", path, "--hub", self.hub, "--branch", "task/OMI-1")
         self.assertEqual(code, 0, data)
 
+    def test_prepare_picks_up_a_new_hub_tag_and_keeps_a_local_only_tag(self):
+        # Catches: prepare fetching without --tags, so a tag made in the hub after the
+        # clone (pointing at a commit no fetched branch reaches, which git's default
+        # tag-following does not pick up) never reaches the slot; and --prune dropping
+        # a local-only tag.
+        path, _ = self.clone("OMI-1")
+        git(path, "tag", "local-only")
+        home = self.tmp / "tagger"
+        subprocess.run(["git", "clone", "-q", str(self.hub), str(home)], check=True)
+        git(home, "config", "user.name", "t"); git(home, "config", "user.email", "t@localhost")
+        git(home, "checkout", "-q", "--orphan", "orphanbr")
+        (home / "orphan.txt").write_text("orphan\n", encoding="utf-8")
+        git(home, "add", "-A"); git(home, "commit", "-q", "-m", "orphan")
+        git(home, "tag", "v9")
+        git(home, "push", "-q", "origin", "refs/tags/v9")
+        code, data = job("slot_job", "prepare", "--repo", path, "--hub", self.hub, "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(git(path, "rev-parse", "v9"), git(self.hub, "rev-parse", "v9"))
+        self.assertEqual(git(path, "tag", "-l", "local-only"), "local-only")
+
+    def test_prepare_updates_a_moved_hub_tag(self):
+        # Catches: a tag moved in the hub staying at its old sha in the clone (the fetch
+        # needs --force as well as --tags).
+        path, _ = self.clone("OMI-1")
+        git(path, "tag", "v9")
+        home = self.tmp / "mover"
+        subprocess.run(["git", "clone", "-q", str(self.hub), str(home)], check=True)
+        git(home, "config", "user.name", "t"); git(home, "config", "user.email", "t@localhost")
+        git(home, "tag", "v9", "develop")
+        git(home, "push", "-q", "origin", "refs/tags/v9")
+        commit(home, {"moved.txt": "moved\n"}, "feat: moved")
+        git(home, "tag", "-f", "v9")
+        git(home, "push", "-q", "--force", "origin", "refs/tags/v9")
+        self.assertNotEqual(git(path, "rev-parse", "v9"), git(home, "rev-parse", "v9"))
+        code, data = job("slot_job", "prepare", "--repo", path, "--hub", self.hub, "--branch", "task/OMI-1")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(git(path, "rev-parse", "v9"), git(home, "rev-parse", "v9"))
+
     def test_finish_commits_leftovers(self):
         path, _ = self.clone("OMI-1")
         (path / "new.txt").write_text("x\n", encoding="utf-8")

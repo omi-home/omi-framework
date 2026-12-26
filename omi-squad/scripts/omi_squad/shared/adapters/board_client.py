@@ -19,18 +19,26 @@ class BoardClient:
         self.script = Path(script) if script else (
             locate_plugin("omi-board", self.root, "OMI_BOARD_DIR") / "scripts" / "omi_board.py")
 
-    def call(self, *args: str, stdin: str | None = None):
+    def _run(self, *args: str, stdin: str | None = None, timeout: float | None = None):
+        """One board invocation: `omi_board.py ... --json --actor squad`, utf-8 output."""
         argv = [sys.executable, str(self.script), "--root", str(self.root), *map(str, args), "--json",
                 "--actor", "squad"]
         env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+        return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=env,
+                              input=stdin, timeout=timeout)
+
+    @staticmethod
+    def _message(result) -> str:
+        return (result.stderr.strip().splitlines() or [f"omi-board exited {result.returncode}"])[-1]
+
+    def call(self, *args: str, stdin: str | None = None):
         for attempt in range(BUSY_RETRIES + 1):
-            result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=env,
-                                    input=stdin)
+            result = self._run(*args, stdin=stdin)
             if result.returncode != 3:
                 break
             if attempt < BUSY_RETRIES:
                 time.sleep(BUSY_WAIT_SECONDS)
-        message = (result.stderr.strip().splitlines() or [f"omi-board exited {result.returncode}"])[-1]
+        message = self._message(result)
         if result.returncode == 0:
             return json.loads(result.stdout) if result.stdout.strip() else None
         if result.returncode == 1:
@@ -38,6 +46,21 @@ class BoardClient:
         if result.returncode == 2:
             raise ConfigError(message)
         raise InfraError(message)
+
+    def _live_call(self, *args: str) -> None:
+        """One try, no busy retry, at most 10 seconds: a sign write must never slow the task."""
+        try:
+            result = self._run(*args, timeout=10)
+        except subprocess.TimeoutExpired:
+            raise InfraError("omi-board live: timed out after 10 seconds") from None
+        if result.returncode != 0:
+            raise InfraError(self._message(result))
+
+    def live_beat(self, states: dict[str, str]) -> None:
+        self._live_call("live", "beat", *(f"{key}={state}" for key, state in states.items()))
+
+    def live_clear(self, key: str) -> None:
+        self._live_call("live", "clear", key)
 
     def show(self, key: str) -> dict:
         return self.call("show", key)

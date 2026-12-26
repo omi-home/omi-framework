@@ -479,6 +479,17 @@ INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id
 DROP TABLE squad_settings;
 ALTER TABLE squad_settings_new RENAME TO squad_settings;
 """,
+    # 16: one sign of life per item the squad works on: state + time (the page judges its age); a killed
+    # command leaves its sign behind, a clean exit removes it.
+    f"""
+CREATE TABLE live_signs (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL UNIQUE REFERENCES items(id),
+    state TEXT NOT NULL CHECK (state IN ('working','waiting_slot')),
+    signed_at TEXT NOT NULL,
+    {_STAMPS}
+);
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

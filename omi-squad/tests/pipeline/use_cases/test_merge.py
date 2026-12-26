@@ -1,12 +1,13 @@
 """The merge queue (pipeline/use_cases/merge): drain, interrupted merges, hand-queued keys, the owner lock, cleanup."""
 import dataclasses
 import shutil
+import time
 import unittest
 from unittest import mock
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
-from fake_ports import FakeBoard, FakeContainers, FakeFiles, FakeMergeLock, FakeTrees, pipeline_fake_ports
+from fake_ports import FakeBoard, FakeContainers, FakeFiles, FakeMergeLock, FakeState, FakeTrees, pipeline_fake_ports
 from fake_squad import PipelineBase
 from helpers import HUB_LOG, git, run_cli
 from omi_squad.entry import wiring
@@ -26,6 +27,116 @@ class DrainLock(unittest.TestCase):
         self.assertEqual(merge.drain_queue(p, None), [])
         self.assertEqual(board.calls, [])
         self.assertEqual(lock.calls, [("lock", "merge")])
+
+
+class DrainLiveSign(unittest.TestCase):
+    """A key no live run owns merges under its `live-<key>` lock (signing it), freed after the merge."""
+
+    def board_with(self, key="OMI-2", stage="waiting"):
+        class QueueBoard(FakeBoard):
+            def __init__(self):
+                super().__init__(item={"key": key, "repo": "sandbox/api", "stage": stage, "files": []})
+                self.popped = False
+
+            def queue(self, action, key=None):
+                self.calls.append(("queue", action, key))
+                if action == "list":
+                    return []
+                if action == "next":
+                    if self.popped:
+                        return None
+                    self.popped = True
+                    return {"key": key or "OMI-2"}
+                return None
+
+            def call(self, *args):
+                self.calls.append(("call", args, None))
+                return []
+        return QueueBoard()
+
+    def drain(self, board, lock, key="OMI-2"):
+        p = pipeline_fake_ports(board=board, merge_lock=lock, state=FakeState())
+        seen = []
+
+        def merge_one(p, sq, key):
+            seen.append(("merge_one", key, list(lock.calls)))
+            return Stop(key, "merged", "abc")
+
+        with mock.patch.object(merge, "merge_one", merge_one):
+            stops = merge.drain_queue(p, SimpleNamespace(root=Path("/w")))
+        return stops, seen
+
+    def test_hand_queued_key_merges_under_its_live_lock(self):
+        # Catches: a hand-queued key's old sign making it look stopped while `merge` merges it.
+        lock = FakeMergeLock()
+        stops, seen = self.drain(self.board_with(), lock)
+        self.assertEqual(seen[0][:2], ("merge_one", "OMI-2"))
+        self.assertIn(("lock_live", "live-OMI-2"), seen[0][2])
+        self.assertIn(("unlock", "live-OMI-2"), lock.calls)
+        self.assertLess(lock.calls.index(("lock_live", "live-OMI-2")),
+                        lock.calls.index(("unlock", "live-OMI-2")))
+        self.assertEqual(lock.calls[-1], ("unlock", "merge"))
+
+    def test_live_owned_key_merges_without_its_live_lock(self):
+        # Catches: a drainer taking the live lock of a key its live owner holds and signs.
+        # `owner-OMI-2` is held, so the owner is alive in `_merge` and no live lock may be taken.
+        lock = FakeMergeLock(held={"owner-OMI-2"})
+        stops, seen = self.drain(self.board_with(stage="merging"), lock)
+        self.assertEqual(seen[0][:2], ("merge_one", "OMI-2"))
+        self.assertNotIn(("lock_live", "live-OMI-2"), seen[0][2])
+        self.assertNotIn(("unlock", "live-OMI-2"), lock.calls)
+
+    def test_queued_key_without_a_live_owner_merges_under_its_live_lock(self):
+        # Catches: a key whose run was killed while its row was still `queued` (stage not
+        # `waiting`, so not hand-queued) merging unsigned, reading stopped while `merge`
+        # merges it. Its `owner-OMI-2` lock is free, so the drainer signs it for the merge.
+        lock = FakeMergeLock()
+        stops, seen = self.drain(self.board_with(stage="merging"), lock)
+        self.assertEqual(seen[0][:2], ("merge_one", "OMI-2"))
+        self.assertIn(("lock_live", "live-OMI-2"), seen[0][2])
+        self.assertIn(("unlock", "live-OMI-2"), lock.calls)
+        self.assertLess(lock.calls.index(("lock_live", "live-OMI-2")),
+                        lock.calls.index(("unlock", "live-OMI-2")))
+        self.assertEqual(lock.calls[-1], ("unlock", "merge"))
+
+    def test_taken_live_lock_does_not_stop_the_merge(self):
+        # Catches: a taken `live-<key>` lock (a live owner, or a killed command's stale sign) blocking the merge.
+        lock = FakeMergeLock(held={"live-OMI-2"})
+        stops, seen = self.drain(self.board_with(), lock)
+        self.assertEqual(seen[0][:2], ("merge_one", "OMI-2"))
+        self.assertIn(("lock_live", "live-OMI-2"), seen[0][2])
+        self.assertEqual(lock.calls.count(("unlock", "live-OMI-2")), 0)
+
+    def test_live_lock_is_freed_when_the_queue_done_after_an_infra_merge_raises(self):
+        # Catches: the `live-<key>` unlock skipped when the board is down, so the key keeps signing
+        # `working` for as long as any task runs though nobody works on it.
+        class DownBoard(FakeBoard):
+            def queue(self, action, key=None):
+                self.calls.append(("queue", action, key))
+                if action == "done":
+                    raise InfraError("board down")
+                if action == "list":
+                    return []
+                if action == "next":
+                    return {"key": "OMI-2"}
+                return None
+
+            def call(self, *args):
+                self.calls.append(("call", args, None))
+                return []
+
+        board = DownBoard(item={"key": "OMI-2", "repo": "sandbox/api", "stage": "waiting", "files": []})
+        lock = FakeMergeLock()
+        p = pipeline_fake_ports(board=board, merge_lock=lock, state=FakeState())
+
+        def infra_merge_one(p, sq, key):
+            raise InfraError("board down")
+
+        with mock.patch.object(merge, "merge_one", infra_merge_one):
+            with self.assertRaises(InfraError):
+                merge.drain_queue(p, SimpleNamespace(root=Path("/w")))
+        self.assertIn(("lock_live", "live-OMI-2"), lock.calls)
+        self.assertIn(("unlock", "live-OMI-2"), lock.calls)
 
 
 class RunFolderInMemory(unittest.TestCase):
@@ -267,6 +378,38 @@ class Merge(PipelineBase):
         state = RunState(self.sq).load(key)
         state["merge_result"] = {"kind": "conflict", "detail": "rebase conflicts", **result}
         RunState(self.sq).save(key, state)
+
+    def test_queued_row_of_a_dead_owner_merges_signed_and_parks_its_conflict(self):
+        # Catches: a run killed while its row was still `queued` (stage `merging`, not
+        # `waiting`, so not hand-queued) merging unsigned, so its old sign read stopped
+        # while `merge` merged it. With the owner lock free the drainer signs it for the
+        # merge, and its failed merge parks as a requeued dead-drainer's does.
+        self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
+        (self.fake.runs("OMI-2") / "summary.md").write_text("# OMI-2 summary\n", encoding="utf-8")
+        self.board.move_stage("OMI-2", "merging")
+        self.board.queue("add", "OMI-2")   # still `queued`: its owner died before any drainer popped it
+        signed = []
+
+        def conflict(p, sq, key):
+            for _ in range(40):   # the sign lands on the writer thread, shortly after the lock
+                if p.board.call("live", "list").get(key, {}).get("state") == "working":
+                    signed.append(True)
+                    break
+                time.sleep(0.05)
+            p.board.move_stage(key, "merging")
+            p.board.queue("done", key)
+            merge._set_result(p, key, "conflict", "rebase conflicts")
+            return Stop(key, "conflict", "rebase conflicts")
+
+        with mock.patch.object(merge, "merge_one", conflict):
+            stops = merge.drain_queue(wiring.pipeline_ports(self.sq, self.board), self.sq)
+        self.assertEqual(signed, [True])   # signed while it merged, never stopped-looking
+        self.assertEqual(self.kinds(stops), [("OMI-2", "conflict")])
+        self.assertEqual(self.board.show("OMI-2")["stage"], "waiting")
+        state = RunState(self.sq).load("OMI-2")
+        self.assertEqual((state["stage_before_wait"], state["last_stop"]), ("merging", "conflict"))
+        self.assertEqual(self.board.queue("list"), [])
+        self.assertEqual(self.board.call("live", "list"), {})   # the drainer's live lock freed its sign
 
     def test_conflict_for_an_owner_that_died_after_queueing_parks_at_the_end_of_the_drain(self):
         # Catches: an owner run killed after `queue add`: the drainer's conflict lands in state.json with no

@@ -23,7 +23,7 @@ def prepare(args) -> dict:
         (repo / ".git" / "index.lock").unlink(missing_ok=True)   # a git killed with its container; none runs now
         if args.keep_work:
             rescued = rescue(args)["pushed"]   # the checkout below would drop work the hub never got
-        git(repo, "fetch", "-q", "--prune", "origin")
+        git(repo, "fetch", "-q", "--prune", "--tags", "--force", "origin")
     remote = f"origin/{args.branch}"
     created = not ok(repo, "rev-parse", "--verify", "-q", remote)
     git(repo, "checkout", "-q", "-B", args.branch, f"origin/{args.base}" if created else remote)

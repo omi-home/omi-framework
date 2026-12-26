@@ -297,6 +297,7 @@ class GateRefusesDroppedTests(unittest.TestCase):
             job_results=[REBASED, {"ok": False, "outside": ["outside.go"]}])
         self.assertFalse(ok)
         self.assertEqual(outside, ["outside.go"])
+        self.assertIsNone(stop)
         self.assertIn("outside.go", text)
         self.assertEqual(state.load("OMI-2")["excused_files"], ["a.go"])
 

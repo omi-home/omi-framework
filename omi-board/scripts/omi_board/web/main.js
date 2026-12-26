@@ -1,4 +1,4 @@
-import { COLUMNS, columns, diffSnapshots, exactKey, filterItems, findingCounts, railTab as pickRailTab } from "./board/model/board.js";
+import { COLUMNS, columns, diffSnapshots, exactKey, filterItems, findingCounts, onlySignsChanged, railTab as pickRailTab, stoppedKeys } from "./board/model/board.js";
 import { isLeaf } from "./board/model/labels.js";
 import { FILTER_VIEWS, emptyFilter } from "./filters/model/filters.js";
 import { filterBarHtml, onFilterEvent } from "./filters/components/filter_bar.js";
@@ -24,6 +24,7 @@ const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matche
 
 let snap = null;
 let flash = new Set();
+let renderedStopped = [];
 const choice = new Map();
 const shown = new Map();
 let openKey = null;
@@ -210,6 +211,7 @@ async function refreshPanel() {
 
 function render() {
   if (!snap) return;
+  renderedStopped = stoppedKeys(snap?.items || [], Date.now());
   const reduce = reduceMotion();
   document.body.classList.toggle("v-docs", state.view === "docs" || state.view === "findings" || state.view === "settings");
   document.body.classList.toggle("v-settings", state.view === "settings");
@@ -273,6 +275,16 @@ function render() {
 }
 
 function onBoard(next) {
+  // Only signs moved: keep the snapshot (clocks keep ticking on it) and skip the board
+  // render, so scroll positions and card nodes stay put between beats. The rail and the
+  // open Settings page still refresh: their data is not in the snapshot, and a quota
+  // poll or a settings write from elsewhere also pushes an unchanged snapshot.
+  if (onlySignsChanged(snap, next, Date.now())) {
+    snap = next;
+    if (state.view === "settings") showSettings($("#content"), true);
+    refreshRail();
+    return;
+  }
   const d = diffSnapshots(snap, next);
   flash = new Set([...d.added, ...d.moved, ...d.changed]);
   const known = snap ? new Set(snap.events.map((e) => `${e.key}|${e.at}|${e.field}|${e.new}`)) : null;
@@ -292,6 +304,8 @@ function connect() {
 }
 
 function tickClocks() {
+  const nowStopped = stoppedKeys(snap?.items || [], Date.now());
+  if (nowStopped.join("|") !== renderedStopped.join("|")) { render(); if (openKey) refreshPanel(); return; }
   for (const el of document.querySelectorAll("[data-since]")) {
     const t = clock(el.dataset.since);
     if (el.lastChild) el.lastChild.textContent = el.children.length ? " " + t : t;

@@ -148,7 +148,7 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 /* flow: icon + label on one line; the current step adds slot + clock */
 .flow { display: flex; align-items: center; min-width: 0; overflow-x: clip; padding-block: 4px; padding-inline: 4px; margin-inline: -4px; }
 .step .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.step:not(.now):not(.fail):not(.wait) { flex: 0 1 auto; min-width: 0; }
+.step:not(.now):not(.fail):not(.wait):not(.stopped) { flex: 0 1 auto; min-width: 0; }
 .step { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12px; color: var(--text-faint); white-space: nowrap; border-radius: 99px; padding: 2px 8px 2px 2px; }
 .step .n { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--border-strong); background: var(--surface-2); font-size: 10px; position: relative; }
 .step .n svg { width: 12px; height: 12px; }
@@ -163,6 +163,9 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .step.wait .n { border-color: var(--st-waiting); color: var(--st-waiting); background: color-mix(in srgb, var(--st-waiting) 22%, var(--surface-2)); }
 .step.fail { color: var(--st-blocked); font-weight: 600; background: color-mix(in srgb, var(--st-blocked) 12%, transparent); cursor: help; }
 .step.fail .n { border-color: var(--st-blocked); color: var(--st-blocked); background: color-mix(in srgb, var(--st-blocked) 16%, var(--surface-2)); }
+.step.stopped { color: var(--text-muted); font-weight: 600; background: color-mix(in srgb, var(--text-faint) 14%, transparent); cursor: help; flex: none; }
+.step.stopped .n { border-style: dashed; border-color: var(--text-muted); color: var(--text-muted); background: transparent; }
+.stopcount { color: var(--text-muted); border: 1px dashed var(--text-faint); border-radius: 99px; padding: 0 8px; font-size: 12px; }
 .step .meta { font: 400 11px var(--mono); color: var(--text-muted); }
 .step .meta .slot { color: var(--text); background: color-mix(in srgb, var(--c) 22%, transparent); border-radius: 4px; padding: 0 4px; }
 .step .hdot { width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center; font: 700 7.5px var(--font); color: #fff; background: var(--hc); }

@@ -421,7 +421,7 @@ class FakeMergeLock:
     def lock_live(self, name):
         self.calls.append(("lock_live", name))
         handle, _ = self.lock(name)
-        return handle
+        return handle   # in memory a taken lock has no handle: the caller merges anyway
 
     def unlock(self, handle):
         self.calls.append(("unlock", handle))

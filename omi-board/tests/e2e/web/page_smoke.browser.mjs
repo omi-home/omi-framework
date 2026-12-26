@@ -38,6 +38,13 @@ function cli(root, args, input = "") {
     { input, encoding: "utf8" });
 }
 
+function seedStoppedBoard(root) {
+  const { task } = seedBoard(root);
+  cli(root, ["move", "--stage", "running", task]);
+  cli(root, ["live", "beat", `${task}=working`]);
+  return { task };
+}
+
 function seedBoard(root) {
   const epic = JSON.parse(cli(root, ["add", "epic", "Smoke epic"])).key;
   const feat = JSON.parse(cli(root, ["add", "feature", "Smoke feature", "--parent", epic])).key;
@@ -140,6 +147,130 @@ test("board page smoke",
        }, moved);
 
 
+      assert.deepEqual(errors, []);
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      if (server) { server.child.kill("SIGTERM"); }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+test("a new sign alone does not re-render the page, a real change does",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+  assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
+  // Catches: a 30s sign beat re-rendering the board (scroll jumps) although nothing visible
+  // changed, and the inverse: the no-render shortcut swallowing a real change, leaving a
+  // stale page. The node identity proves no render happened; the title change proves the
+  // stream was alive and the shortcut did not stick.
+  const root = mkdtempSync(join(tmpdir(), "omi-board-signs-"));
+  let server, browser, page;
+  const errors = [];
+  try {
+    const { task } = seedStoppedBoard(root);
+    server = await startServer(root);
+    browser = await chromium.launch();
+    page = await browser.newPage();
+    page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    await page.goto(server.url, { waitUntil: "load" });
+    await page.waitForSelector(`#content .card[data-key="${task}"]`);
+    const node = await page.evaluateHandle((k) => document.querySelector(`#content .card[data-key="${k}"]`), task);
+    cli(root, ["live", "beat", `${task}=working`]);
+    await page.waitForTimeout(3000);
+    assert.equal(await node.evaluate((n) => n.isConnected), true);   // the same node: no render
+    cli(root, ["edit", task, "--title", "Smoke task renamed"]);
+    await page.waitForFunction((k) => document.querySelector(`#content .card[data-key="${k}"]`)?.textContent.includes("renamed"), task);
+    assert.equal(await node.evaluate((n) => n.isConnected), false);   // replaced: the stream was alive
+    assert.deepEqual(errors, []);
+  } finally {
+    if (page) await page.close().catch(() => {});
+    if (browser) await browser.close().catch(() => {});
+    if (server) { server.child.kill("SIGTERM"); }
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("settings refresh keeps its nodes until the data changes, and a failed save redraws",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+    assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
+    // The draw/skip logic needs a real DOM, which settings_page.test.mjs cannot give it
+    // (no jsdom in this repo), so these checks live here (fix-2 #3).
+    // Catches: a beat refresh (every 30s) redrawing Settings with unchanged data (scroll
+    // and focus lost), staying stale when the data does change, and a failed save leaving
+    // the control showing the value that was not saved.
+    const root = mkdtempSync(join(tmpdir(), "omi-board-settings-"));
+    let server, browser, page;
+    const errors = [];
+    try {
+      const { task } = seedStoppedBoard(root);
+      server = await startServer(root);
+      browser = await chromium.launch();
+      page = await browser.newPage();
+      page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForSelector(`[data-key="${task}"]`);
+      await page.click('a[data-view="settings"]');
+      await page.waitForSelector(".set-wrap");
+      await page.click('[data-tab="squad"]');   // the slider's panel is hidden until its tab opens
+      await page.waitForSelector('[data-range="quota_threshold"]');
+      const slider = page.locator('[data-range="quota_threshold"]');
+      const node = await slider.evaluateHandle((n) => n);
+      // A sign beat pushes an unchanged snapshot: the refresh must leave Settings alone.
+      cli(root, ["live", "beat", `${task}=working`]);
+      await page.waitForTimeout(3000);
+      assert.equal(await node.evaluate((n) => n.isConnected), true);
+      // Changed setting: the next beat redraws with the new value.
+      cli(root, ["squad-config", "set", "quota_threshold", "70"]);
+      await page.waitForFunction(() => document.querySelector('[data-range="quota_threshold"]')?.value === "70");
+      assert.equal(await node.evaluate((n) => n.isConnected), false);
+      // Failed save: the control goes back to the saved value.
+      await page.route("**/api/settings/setting/quota_threshold", async (route) => {
+        if (route.request().method() === "PUT") await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) });
+        else await route.continue();
+      });
+      const slider2 = page.locator('[data-range="quota_threshold"]');
+      await slider2.fill("55");
+      await slider2.dispatchEvent("change");
+      await page.waitForFunction(() => document.querySelector('[data-range="quota_threshold"]')?.value === "70");
+      assert.deepEqual(errors.filter((e) => !e.includes("Failed to load resource")), []);   // the forced 500 logs one
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      if (server) { server.child.kill("SIGTERM"); }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+test("a stale sign turns the strip and the open panel stopped with no new data",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+    assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
+
+    const root = mkdtempSync(join(tmpdir(), "omi-board-stale-"));
+    let server, browser, page;
+    const errors = [];
+    try {
+      const { task } = seedStoppedBoard(root);
+      server = await startServer(root);
+      browser = await chromium.launch();
+      page = await browser.newPage();
+      page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+
+      // Fix the page's clock at the sign's age, then move it past 90 s with no new snapshot:
+      // tickClocks must re-render the strip and the open panel to stopped on its own.
+      await page.clock.install({ time: new Date(Date.now() - 1000) });
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForSelector(`[data-key="${task}"]`);
+      await page.click(`[data-key="${task}"]`);
+      await page.waitForSelector("#panel header");
+      await page.clock.fastForward(95000);
+      await page.waitForFunction((k) => document.querySelector(`.pipe[data-key="${k}"] .step.stopped`), task);
+      await page.waitForFunction(() => document.querySelector("#panel .pill")?.textContent.includes("· stopped"));
       assert.deepEqual(errors, []);
     } finally {
       if (page) await page.close().catch(() => {});

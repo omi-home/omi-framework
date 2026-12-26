@@ -25,6 +25,7 @@ from ..release.ports import Ports as ReleasePorts
 from ..release.use_cases import full_suite as release_full_suite
 from ..shared.adapters.board_client import BoardClient
 from ..shared.adapters.container_jobs import ContainerJobs
+from ..shared.adapters.live_signs import LiveSigns
 from ..shared.adapters.docker import images as docker_images
 from ..shared.adapters.docker.containers import DockerContainers
 from ..shared.adapters.git import Git
@@ -69,12 +70,13 @@ def plan_ports(sq: Squad, board: BoardClient) -> PlanPorts:
                      containers=DockerContainers(sq))
 
 
-def agents_ports(sq: Squad, board: BoardClient) -> AgentsPorts:
+def agents_ports(sq: Squad, board: BoardClient, signs=None) -> AgentsPorts:
     containers = DockerContainers(sq)
     return AgentsPorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers),
                        state=RunState(sq), harnesses=_Harnesses(), clock=_Clock(), files=_AgentsFiles(sq),
                        slot_lock=SlotLock(sq), templates=_Templates(),
-                       feedback=FeedbackBoard(sq.field_feedback, Path(sq.root).name) if sq.field_feedback else None)
+                       feedback=FeedbackBoard(sq.field_feedback, Path(sq.root).name) if sq.field_feedback else None,
+                       signs=signs)
 
 
 class _AppRepos:
@@ -88,35 +90,35 @@ class _AppRepos:
 class _Agents:
     """The agents use cases the pipeline calls, each on a fresh agents Ports of this workspace."""
 
-    def __init__(self, sq: Squad, board: BoardClient):
-        self.sq, self.board = sq, board
+    def __init__(self, sq: Squad, board: BoardClient, signs=None):
+        self.sq, self.board, self.signs = sq, board, signs
 
     def claim(self, kind: str, key: str) -> str:
-        return agents_slots.claim(agents_ports(self.sq, self.board), self.sq, kind, key)
+        return agents_slots.claim(agents_ports(self.sq, self.board, signs=self.signs), self.sq, kind, key)
 
     def release(self, slot: str) -> None:
-        agents_slots.release(agents_ports(self.sq, self.board), self.sq, slot)
+        agents_slots.release(agents_ports(self.sq, self.board, signs=self.signs), self.sq, slot)
 
     def last_run(self, key: str, role: str) -> dict | None:
-        return agents_dispatch.last_run(agents_ports(self.sq, self.board), key, role)
+        return agents_dispatch.last_run(agents_ports(self.sq, self.board, signs=self.signs), key, role)
 
     def agent_run(self, key: str, **kwargs):
-        return agents_agent_run.agent_run(agents_ports(self.sq, self.board), self.sq, key, **kwargs)
+        return agents_agent_run.agent_run(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key, **kwargs)
 
     def collect(self, key: str):
-        return agents_collect.collect(agents_ports(self.sq, self.board), key)
+        return agents_collect.collect(agents_ports(self.sq, self.board, signs=self.signs), key)
 
     def rescue(self, key: str) -> None:
-        agents_rescue.rescue(agents_ports(self.sq, self.board), self.sq, key)
+        agents_rescue.rescue(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key)
 
     def refresh_packet(self, key: str) -> None:
-        build_packet.build(agents_ports(self.sq, self.board), self.sq, key, f"task/{key}")
+        build_packet.build(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key, f"task/{key}")
 
     def dispatch(self, key: str, profile: str | None, model: str | None, effort: str | None):
-        return agents_dispatch.dispatch(agents_ports(self.sq, self.board), self.sq, key, profile, model, effort)
+        return agents_dispatch.dispatch(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key, profile, model, effort)
 
     def resume(self, key: str, message_file: str, profile: str | None = None):
-        return agents_dispatch.resume(agents_ports(self.sq, self.board), self.sq, key, message_file, profile=profile)
+        return agents_dispatch.resume(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key, message_file, profile=profile)
 
 
 class _ReleaseSuite:
@@ -180,17 +182,19 @@ class _Threads:
 
 def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
     containers = DockerContainers(sq)
+    signs = LiveSigns(board)
     return PipelinePorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers), state=RunState(sq),
-                         agents=_Agents(sq, board), repos=_AppRepos(sq), release_suite=_ReleaseSuite(sq, board), git=Git(),
+                         agents=_Agents(sq, board, signs=signs), repos=_AppRepos(sq), release_suite=_ReleaseSuite(sq, board), git=Git(),
                          plan=_Plan(sq, board), harnesses=_Harnesses(), images=_Images(sq), files=_RunFiles(),
-                         runs=RunFiles(sq), merge_lock=MergeLock(sq), parallel=_Threads())
+                         runs=RunFiles(sq), merge_lock=MergeLock(sq, signs=signs), parallel=_Threads())
 
 
 def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:
     files = ReportFiles(sq, board, Git())
-    return QualityPorts(board=board, agents=_Agents(sq, board), containers=DockerContainers(sq), plan=_Plan(sq, board),
+    signs = LiveSigns(board)
+    return QualityPorts(board=board, agents=_Agents(sq, board, signs=signs), containers=DockerContainers(sq), plan=_Plan(sq, board),
                         release=PluginFiles(sq), reports=files, docs=files, git=files, state=files,
-                        locks=MergeLock(sq), host_docker=HostDocker(sq))
+                        locks=MergeLock(sq, signs=signs), host_docker=HostDocker(sq))
 
 
 class _Quality:

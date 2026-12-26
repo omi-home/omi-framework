@@ -10,6 +10,7 @@ from ..accounts.use_cases.rest_account import rest_account as rest_account_case
 from ..accounts.use_cases.secret_of import secret_of as secret_of_case
 from ..coordination.adapters.sqlite_coordination import SqliteCoordination
 from ..coordination.ports import Ports as CoordinationPorts
+from ..coordination.use_cases.live_signs import live_signs as live_signs_case
 from ..coordination.use_cases.locks import locks as locks_case, unlock
 from ..coordination.use_cases.queue import queue_list as queue_list_case
 from ..documents.adapters.doc_files import DocFiles
@@ -411,6 +412,9 @@ class _ViewsCoordination:
 
     def queue_list(self):
         return queue_list_case(coordination_ports(self.conn))
+
+    def live_signs(self):
+        return live_signs_case(coordination_ports(self.conn))
 
 
 class _ViewsDocuments:

@@ -5,7 +5,8 @@ from omi_board.entry.cli.main import build_parser
 
 TOP_LEVEL = ["backup", "web", "files", "add", "template", "show", "list", "edit", "move", "assign",
              "history", "label", "link", "depend", "milestone", "import-plan", "files-check",
-             "lock", "unlock", "locks", "queue", "agent-run", "finding", "field-feedback", "doc", "squad-config"]
+             "lock", "unlock", "locks", "queue", "live", "agent-run", "finding", "field-feedback", "doc",
+             "squad-config"]
 
 
 class Main(unittest.TestCase):

@@ -254,6 +254,47 @@ class Unaffected(unittest.TestCase):
                       " run only the task's test files (the gate runs the suites)", out)
 
 
+class ClosedTaskWarnings(unittest.TestCase):
+    # Catches: a re-import warning about a done or cancelled task's wrong path hiding the open task's warning.
+    PLAN = "# P Plan\n\n### Task 1: A\n\n**Files:**\n- Modify: `nope1.py`\n\n### Task 2: B\n\n**Files:**\n- Modify: `nope2.py`\n"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = workspace(self._tmp.name, "r")
+        self.plan = self.root / "docs/plans/p.md"
+        self.plan.parent.mkdir(parents=True)
+        self.plan.write_text(self.PLAN, encoding="utf-8")
+
+    def test_done_task_warning_not_shown(self):
+        run_cli_json(self.root, "import-plan", str(self.plan))
+        code, _, err = run_cli(self.root, "move", "OMI-2", "--status", "done")
+        self.assertEqual(code, 0, err)
+        code, out, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 0, err)
+        warnings = [line for line in out.splitlines() if line.startswith("warning:")]
+        self.assertEqual(len(warnings), 1, out)
+        self.assertIn("Task 2:", warnings[0])
+        self.assertNotIn("Task 1:", warnings[0])
+        self.assertIn("1 warning(s) of done or cancelled tasks not shown", out.splitlines())
+        data = run_cli_json(self.root, "import-plan", str(self.plan))
+        self.assertEqual(len(data["warnings"]), 1, data)
+        self.assertIn("Task 2:", data["warnings"][0])
+        self.assertNotIn("Task 1:", data["warnings"][0])
+        self.assertEqual(data["closed_warnings"], 1)
+
+    def test_open_tasks_warnings_all_shown(self):
+        run_cli_json(self.root, "import-plan", str(self.plan))
+        code, out, err = run_cli(self.root, "import-plan", str(self.plan))
+        self.assertEqual(code, 0, err)
+        warnings = [line for line in out.splitlines() if line.startswith("warning:")]
+        self.assertEqual(len(warnings), 2, out)
+        self.assertNotIn("warning(s) of done or cancelled tasks not shown", out)
+        data = run_cli_json(self.root, "import-plan", str(self.plan))
+        self.assertEqual(len(data["warnings"]), 2, data)
+        self.assertEqual(data["closed_warnings"], 0)
+
+
 class RepoAndFilesGuards(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

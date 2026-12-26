@@ -20,3 +20,28 @@ class WiringTests(PipelineBase):
         wiring._Agents(self.sq, self.board).refresh_packet("OMI-2")
         text = (self.sq.root / ".omi" / "squad" / "runs" / "OMI-2" / "task.md").read_text(encoding="utf-8")
         self.assertIn("A brand new body", text)
+
+    def test_pipeline_lock_and_agents_share_one_live_signs(self):
+        # Catches: the pipeline's MergeLock and its agents signing through different LiveSigns, so a gate
+        # wait is written by a thread that never started the key.
+        from omi_squad.entry import wiring
+        from omi_squad.pipeline.adapters.merge_lock import MergeLock as MergeLockAdapter
+        from omi_squad.shared.adapters.live_signs import LiveSigns
+        p = wiring.pipeline_ports(self.sq, self.board)
+        self.assertIsInstance(p.merge_lock, MergeLockAdapter)
+        signs = getattr(p.merge_lock, "signs", None)
+        self.assertIsInstance(signs, LiveSigns)
+        agents = p.agents
+        self.assertIsInstance(agents, wiring._Agents)
+        self.assertIs(getattr(agents, "signs", None), signs)
+        self.assertIs(wiring.agents_ports(self.sq, self.board, signs=signs).signs, signs)
+        # Quality shares the same way.
+        q = wiring.quality_ports(self.sq, self.board)
+        q_signs = getattr(q.locks, "signs", None)
+        self.assertIsInstance(q_signs, LiveSigns)
+        self.assertIs(getattr(q.agents, "signs", None), q_signs)
+        self.assertIsNot(q_signs, signs)   # one LiveSigns per command's ports
+        # Workspace passes none: its lock never signs.
+        w = wiring.workspace_ports(self.sq, self.board)
+        self.assertIsNone(getattr(w.locks, "signs", None))
+        self.assertIsNone(wiring.agents_ports(self.sq, self.board).signs)

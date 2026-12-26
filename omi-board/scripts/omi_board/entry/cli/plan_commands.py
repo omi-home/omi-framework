@@ -24,9 +24,16 @@ def _cmd_import_plan(args, conn, root):
     if data["missing"]:
         text += f"; in the board but not in the plan: Task {', Task '.join(map(str, data['missing']))}"
     repo, tasks = data.pop("repo"), data.pop("tasks")
-    data["warnings"] = [check_line(f) for f in files_check(wiring.plans_ports(conn, root, root / repo), {"tasks": tasks})]
+    ports = wiring.plans_ports(conn, root, root / repo)
+    plan_rel = ports.files.relative(plan if plan.is_absolute() else root / plan)
+    closed = ports.plans.closed_tasks(plan_rel)
+    found = files_check(ports, {"tasks": tasks})
+    data["warnings"] = [check_line(f) for f in found if f["task"] not in closed]
+    data["closed_warnings"] = sum(1 for f in found if f["task"] in closed)
     for warning in data["warnings"]:
         text += f"\nwarning: {warning}"
+    if data["closed_warnings"]:
+        text += f"\n{data['closed_warnings']} warning(s) of done or cancelled tasks not shown"
     return data, text
 
 

@@ -40,6 +40,10 @@ class HubRepos:
             Git().run(host, "push", "-q", str(hub), f"refs/heads/{base}:refs/heads/{base}")
         except SquadError:
             raise SquadError(f"{repo}: hub {base} is ahead of the host; run 'omi_squad.py sync' first") from None
+        try:
+            Git().run(host, "push", "-q", str(hub), "+refs/tags/*:refs/tags/*")
+        except SquadError as exc:
+            raise SquadError(f"{repo}: cannot push the tags to the hub: {exc}") from None
 
     def plan_check(self, plan_rel: str, tasks: list[dict]) -> None:
         """Refuse (before any push) a plan creating a file outside the layout, when the

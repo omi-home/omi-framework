@@ -59,6 +59,58 @@ class MergeLockTest(unittest.TestCase):
         self.assertEqual(sleep.call_count, 4)
         MergeLock(self.sq).unlock(other)
 
+    def test_lock_live_starts_the_sign_when_it_gets_the_lock(self):
+        # Catches: the holder of `live-<key>` never signing, so its card looks stopped while it works.
+        signs = mock.Mock()
+        locks = MergeLock(self.sq, signs=signs)
+        handle = locks.lock_live("live-OMI-2")
+        self.assertIsNotNone(handle)
+        signs.start.assert_called_once_with("OMI-2")
+        locks.unlock(handle)
+
+    def test_lock_live_signs_nothing_when_the_lock_is_taken(self):
+        # Catches: a refused command signing (and later clearing) a sign it does not own.
+        signs = mock.Mock()
+        other, _ = MergeLock(self.sq).lock("live-OMI-2")
+        with mock.patch("omi_squad.pipeline.adapters.merge_lock.time.sleep"):
+            self.assertIsNone(MergeLock(self.sq, signs=signs).lock_live("live-OMI-2"))
+        signs.start.assert_not_called()
+        MergeLock(self.sq).unlock(other)
+
+    def test_unlock_stops_the_sign_before_the_lock_is_free(self):
+        # Catches: the lock freed first, so the next holder's sign starts and is then cleared by this unlock.
+        signs = mock.Mock()
+        locks = MergeLock(self.sq, signs=signs)
+        handle = locks.lock_live("live-OMI-2")
+        held_at_stop = []
+
+        def stop(key):
+            probe, taken = MergeLock(self.sq).lock("live-OMI-2")
+            held_at_stop.append(taken)   # False while this unlock still holds the lock
+            if taken:
+                MergeLock(self.sq).unlock(probe)
+
+        signs.stop.side_effect = stop
+        locks.unlock(handle)
+        self.assertEqual(held_at_stop, [False])
+        signs.stop.assert_called_once_with("OMI-2")
+        again, taken = MergeLock(self.sq).lock("live-OMI-2")
+        self.assertTrue(taken)
+        MergeLock(self.sq).unlock(again)
+
+    def test_plain_lock_held_and_unlock_none_never_touch_the_signs(self):
+        # Catches: a plain lock (merge, owner-<key>, a `status` probe) signing or clearing.
+        signs = mock.Mock()
+        locks = MergeLock(self.sq, signs=signs)
+        handle, taken = locks.lock()
+        self.assertTrue(taken)
+        self.assertFalse(locks.held("live-OMI-2"))
+        self.assertTrue(locks.held("merge"))
+        locks.unlock(None)
+        locks.unlock(handle)
+        signs.start.assert_not_called()
+        signs.stop.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
