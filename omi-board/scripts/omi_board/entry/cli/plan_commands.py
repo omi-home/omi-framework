@@ -17,15 +17,15 @@ def _cmd_import_plan(args, conn, root):
     if board_has_items(wiring.plans_ports(conn, root)):
         backup(root)
     plan = Path(args.plan)
-    data = import_plan(wiring.plans_ports(conn, root), plan if plan.is_absolute() else root / plan, repo=args.repo,
-                       actor=args.actor)
+    path = plan if plan.is_absolute() else root / plan
+    data = import_plan(wiring.plans_ports(conn, root), path, repo=args.repo, actor=args.actor)
     text = (f"feature {data['feature']}; created {', '.join(data['created']) or '-'}; "
             f"updated {', '.join(data['updated']) or '-'}")
     if data["missing"]:
         text += f"; in the board but not in the plan: Task {', Task '.join(map(str, data['missing']))}"
     repo, tasks = data.pop("repo"), data.pop("tasks")
     ports = wiring.plans_ports(conn, root, root / repo)
-    plan_rel = ports.files.relative(plan if plan.is_absolute() else root / plan)
+    plan_rel = ports.files.relative(path)
     closed = ports.plans.closed_tasks(plan_rel)
     found = files_check(ports, {"tasks": tasks})
     data["warnings"] = [check_line(f) for f in found if f["task"] not in closed]
