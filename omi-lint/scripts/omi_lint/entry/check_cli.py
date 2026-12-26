@@ -121,8 +121,8 @@ def _run_task(root: Path, task_path: str, args) -> int:
     blocks in every mode, and the tree blocks as it does without `--task`."""
     try:
         task = parse_task(Path(task_path).read_text(encoding="utf-8"))
-    except OSError as e:
-        print(f"omi-lint: cannot read task {task_path}: {e.strerror or e}", file=sys.stderr)
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"omi-lint: cannot read task {task_path}: {getattr(e, 'strerror', None) or e}", file=sys.stderr)
         return 2
     except ConfigError as e:
         print(f"omi-lint: {e}", file=sys.stderr)

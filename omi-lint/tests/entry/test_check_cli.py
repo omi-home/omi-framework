@@ -329,6 +329,42 @@ class TaskMode(unittest.TestCase):
         code, out = run_main(["--root", str(ws), "--task", str(ws / "nope.json")])
         self.assertEqual(code, 2, out)
 
+    def test_malformed_task_file_exits_2(self):
+        # Catches: a lint.json that is not valid JSON being judged as a clean change.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        task_file.write_text("{", encoding="utf-8")
+        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 2, out)
+
+    def test_unknown_base_exits_2(self):
+        # Catches: a base branch origin does not have silently judging nothing.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        task_file.write_text(json.dumps({**TASK_KEYS, "base": "no-such-branch"}), encoding="utf-8")
+        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 2, out)
+
+    def test_non_utf8_task_file_exits_2_without_traceback(self):
+        # Catches: a lint.json that is not UTF-8 ending in a traceback instead of one stderr line.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        task_file.write_bytes(b"\xff\xfe{}")
+        import io as _io
+        from contextlib import redirect_stderr, redirect_stdout
+        from omi_lint.entry.check_cli import main as cli_main
+        out_buf, err_buf = _io.StringIO(), _io.StringIO()
+        with redirect_stdout(out_buf), redirect_stderr(err_buf):
+            code = cli_main(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 2)
+        self.assertEqual(len(err_buf.getvalue().strip().splitlines()), 1, err_buf.getvalue())
+        self.assertNotIn("Traceback", err_buf.getvalue())
+
+    def test_untracked_file_stderr_line(self):
+        # Catches: an untracked file vanishing, or being judged as if committed.
+        ws, task_file, work = make_task_repo(self.tmp)
+        (work / "u.py").write_text("x = 9\n", encoding="utf-8")
+        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("omi-lint: 1 uncommitted file(s) not checked: commit first", out)
+
 
 if __name__ == "__main__":
     unittest.main()
