@@ -93,6 +93,12 @@ class NewDuplicates(unittest.TestCase):
                 "def test_one_copy():\n    assert f(1) == 2\n")
         self.assertEqual(python_tests.new_duplicates(body, body + "# comment\n"), [])
 
+    def test_renamed_duplicate_pair_is_not_new(self):
+        # Catches: a pair already on the base reported as new once both of its tests are renamed.
+        base = "def test_a():\n    assert f(1)\n\ndef test_b():\n    assert f(1)\n"
+        branch = base.replace("test_a", "test_c").replace("test_b", "test_d")
+        self.assertEqual(python_tests.new_duplicates(base, branch), [])
+
     def test_reports_only_new_duplicate_not_base_pair(self):
         # Base has pair (test_z, test_y) at end; branch adds test_b copying test_a near top.
         # Old branch_pairs[len(base_pairs):] would report the pre-existing (test_z, test_y).

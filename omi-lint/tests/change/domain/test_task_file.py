@@ -27,7 +27,7 @@ class ParseTask(unittest.TestCase):
         self.assert_error("{", "lint.json")
 
     def test_not_an_object(self):
-        self.assert_error("[]", "lint.json")
+        self.assert_error("[]", "must be an object")
 
     def test_missing_files(self):
         self.assert_error(json.dumps({k: v for k, v in FULL.items() if k != "files"}), "'files'")

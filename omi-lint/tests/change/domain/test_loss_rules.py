@@ -68,6 +68,12 @@ class LostTests(unittest.TestCase):
         # Catches: a task told to fix a finding by deleting an assertion refused (OMI-532).
         self.assertEqual(lost_tests([row("tests/test_a.py", 1, 1, 3, 1)], frozenset({"tests/test_a.py"})), [])
 
+    def test_excused_loss_comes_off_the_total(self):
+        # Catches: another file's move counted as a loss because the excused file's loss stayed in the total.
+        rows = [row("tests/test_a.py", 1, 1, 3, 1), row("tests/test_b.py", 0, 0, 1, 0),
+                row("tests/test_c.py", 0, 0, 0, 1)]
+        self.assertEqual(lost_tests(rows, frozenset({"tests/test_a.py"})), [])
+
     def test_assert_loss_in_other_file_still_refuses(self):
         # Catches: the excused file's loss excusing an assertion loss elsewhere, or the file still listed.
         got = lost_tests([row("tests/test_a.py", 1, 1, 3, 1), row("tests/test_b.py", 1, 1, 2, 0)],
