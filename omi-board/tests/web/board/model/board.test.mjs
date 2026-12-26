@@ -511,6 +511,8 @@ test("a stopped item's current step is stopped at every stage, and its tooltip e
     assert.equal(s.state, "stopped");
     assert.equal(s.label, "Merge · stopped");
     assert.equal(agentRows([x], LIVE_NOW).length, 0);
+    assert.deepEqual(stepTip(x, s, LIVE_NOW).rows.find((r) => r[0] === "Hint"),
+      ["Hint", "omi_squad.py merge takes back an interrupted merge"]);
   }
 });
 

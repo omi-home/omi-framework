@@ -276,7 +276,7 @@ export function stepTip(item, step, nowMs) {
     ...(script ? [] : [["Profile", step.profile], ["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),
     stopped ? ["Worked", elapsed(item.stage_since, Date.parse(item.live.at))] : ["Elapsed", elapsed(item.stage_since, nowMs)],
     ["Reason", reason],
-    ...(stopped ? [["Hint", item.stage === "merging" || item.queued
+    ...(stopped ? [["Hint", item.stage === "merging" || item.queued || item.rechecking
       ? "omi_squad.py merge takes back an interrupted merge"
       : "omi_squad.py status shows how to resume"]] : []),
   ].filter((r) => r[1]);
