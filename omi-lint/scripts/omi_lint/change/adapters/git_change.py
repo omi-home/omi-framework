@@ -25,10 +25,12 @@ class GitChange:
         return result.stdout
 
     def _show(self, ref_path: str) -> str:
-        result = subprocess.run(["git", "-C", str(self._repo), "-c", "core.quotepath=off",
-                                 "show", ref_path],
-                                capture_output=True, text=True, encoding="utf-8", errors="replace")
-        return result.stdout if result.returncode == 0 else ""
+        # A missing path is "" (the file is not there); any other failure is a ConfigError.
+        # `ls-tree` decides existence without matching git's (translated) error text.
+        ref, _, path = ref_path.partition(":")
+        if not self._git("ls-tree", "--name-only", ref, "--", path).strip():
+            return ""
+        return self._git("show", ref_path)
 
     def _fork_point(self) -> str:
         if self._fork is None:

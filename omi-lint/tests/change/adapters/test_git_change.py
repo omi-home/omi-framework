@@ -109,6 +109,15 @@ class Changed(Repo):
         self.assertEqual(change.head_text("a.py"), "x = 2\n# note\n")
         self.assertEqual(change.base_text("missing.py"), "")
 
+    def test_absent_path_at_base_is_empty_text(self):
+        # Catches: a file added on the branch having no base text being treated as a failure.
+        self.assertEqual(self.change().base_text("tests/test_new.py"), "")
+
+    def test_unknown_ref_in_show_is_a_config_error(self):
+        # Catches: a `git show` failure that is not a missing path silently passing as "".
+        with self.assertRaises(ConfigError):
+            self.change().head_text("../outside.py")
+
     def test_unknown_base_is_a_config_error(self):
         # Catches: a typo'd base branch silently judging nothing.
         with self.assertRaises(ConfigError) as caught:
