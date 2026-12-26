@@ -1,7 +1,7 @@
 """omi-lint command: one dispatcher over the check, plan, baseline and database tools.
 
     omi-lint.py check [--root DIR] [--warn] [--json] [--summary] [--write-baseline]
-                                              [--plan PATH] [--repo PATH] [--tasks N,N,...]
+                                              [--plan PATH] [--repo PATH] [--tasks N,N,...] [--task FILE]
     omi-lint.py plan PATH [--root DIR] [--repo PATH] [--tasks N,N,...]
     omi-lint.py baseline [--root DIR]
     omi-lint.py db docs|entry|plan-check ...
@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
                                   description="omi-lint: layout, architecture and database rules.")
     sub = p.add_subparsers(dest="command")
 
-    sub.add_parser("check", help="check conventions (--json, --summary, --warn)")
+    sub.add_parser("check", help="check conventions and a change (--json, --summary, --warn, --task FILE)")
 
     plan_p = sub.add_parser("plan", help="check a plan's Create: paths against the layout")
     plan_p.add_argument("path", metavar="PATH")

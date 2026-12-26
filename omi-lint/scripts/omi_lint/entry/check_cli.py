@@ -1,6 +1,8 @@
-"""Command line: python omi-check.py [--root DIR] [--warn] [--json] [--summary] [--write-baseline] [--plan PATH]
+"""Command line: python omi-check.py [--root DIR] [--warn] [--json] [--summary] [--write-baseline] [--plan PATH] [--task FILE]
 
-Exit codes: 0 clean (or warn mode / --warn), 1 new violations, 2 invalid config.
+Exit codes: 0 clean (or warn mode / --warn), 1 new violations, 2 invalid config. With `--task`
+the committed change of `<root>/<task.repo>` is judged too and blocks in every mode; without an
+`.omi/omi-setting.json` the tree check is skipped but the change is still judged.
 """
 import argparse
 import json
@@ -14,6 +16,9 @@ from omi_lint.architecture.adapters.js_imports import JsImports
 from omi_lint.architecture.adapters.python_imports import PythonImports
 from omi_lint.architecture.adapters.web_imports import WebImports
 from omi_lint.architecture.use_cases.check_plan import check_plan
+from omi_lint.change.adapters.git_change import GitChange
+from omi_lint.change.domain.task_file import parse_task
+from omi_lint.change.use_cases.check_change import check_change
 from omi_lint.architecture.use_cases.check_go import check_go
 from omi_lint.architecture.use_cases.check_web import check_web
 from omi_lint.architecture.use_cases.check_tree import check_tree
@@ -69,6 +74,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--summary", action="store_true", help="count new violations per rule, with examples")
     p.add_argument("--write-baseline", action="store_true", help="accept all current violations")
     p.add_argument("--plan", metavar="PATH", help="check a plan's Create: paths against the layout")
+    p.add_argument("--task", metavar="FILE", help="judge the committed change against a lint.json task file")
     p.add_argument("--repo", metavar="PATH", help="the plan's repo folder (workspace-relative) for --plan")
     p.add_argument("--tasks", metavar="N,N,...", help="only check these task numbers in --plan")
     return p
@@ -110,8 +116,60 @@ def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[in
     return 1 if findings else 0
 
 
+def _run_task(root: Path, task_path: str, args) -> int:
+    """`--task FILE`: the tree's lines, then the change's, under `omi-lint:`; a change violation
+    blocks in every mode, and the tree blocks as it does without `--task`."""
+    try:
+        task = parse_task(Path(task_path).read_text(encoding="utf-8"))
+    except OSError as e:
+        print(f"omi-lint: cannot read task {task_path}: {e.strerror or e}", file=sys.stderr)
+        return 2
+    except ConfigError as e:
+        print(f"omi-lint: {e}", file=sys.stderr)
+        return 2
+    try:
+        result = run_check(root, update_state=False)
+        source = GitChange(root / task.repo, task.base)
+        change = check_change(task, source)
+    except ConfigError as e:
+        print(f"omi-lint: {e}", file=sys.stderr)
+        return 2
+    if change.uncommitted:
+        print(f"omi-lint: {change.uncommitted} uncommitted file(s) not checked: commit first", file=sys.stderr)
+    mode = result.mode if result is not None else "block"
+    if args.json:
+        payload = {"new": [], "baselined": 0, "change": [v.as_dict() for v in change.violations],
+                   "auto_scope": change.auto_scope, "mode": mode}
+        if result is not None:
+            payload["new"] = [v.as_dict() for v in result.new]
+            payload["baselined"] = result.baselined
+            if getattr(args, "_report_off", False) and result.off:
+                payload["off"] = result.off
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        if result is not None:
+            for v in result.new:
+                print(v.format())
+        for v in change.violations:
+            print(v.format())
+        if change.violations:
+            print(f"omi-lint: {len(change.violations)} violation(s) in the change")
+        else:
+            print("omi-lint: the change is OK")
+        if result is not None and getattr(args, "_report_off", False):
+            for name in result.off:
+                print(f"{name}: off (skills.{name})")
+    tree_blocks = bool(result is not None and result.new and result.mode == "block" and not args.warn)
+    return 1 if change.violations or tree_blocks else 0
+
+
 def main(argv: list[str] | None = None, report_off: bool = False) -> int:
     args = _parser().parse_args(argv)
+    if args.task and (args.plan or args.write_baseline or args.summary):
+        _parser().error("--task cannot be used with --plan, --write-baseline or --summary")
+    if args.task:
+        args._report_off = report_off
+        return _run_task(Path(args.root), args.task, args)
     if args.plan:
         try:
             task_set = {int(x) for x in args.tasks.split(",") if x.strip()} if args.tasks else None

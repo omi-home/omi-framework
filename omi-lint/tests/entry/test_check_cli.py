@@ -1,5 +1,7 @@
 """omi-check baseline: accept existing violations, report only new ones, rewrite only on --write-baseline."""
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +20,58 @@ def run_lint(argv):
     return code, buf.getvalue()
 
 CFG = {"apps": [{"path": "api", "stack": "go"}]}
+
+TASK_KEYS = {"repo": "work", "base": "develop", "files": ["a.py"], "auto_files": [], "allow": [],
+             "excused": [], "test_commands": [], "report": "report.md"}
+
+
+def git(repo, *args):
+    result = subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", str(repo), *args],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed: {result.stderr}")
+    return result
+
+
+def make_task_repo(tmp, files=("a.py",), extra_files=None, mode=None):
+    """A workspace <tmp>/ws holding a git repo <tmp>/ws/work on branch task/a with `extra_files`
+    committed, plus lint.json whose Files are `files`. Returns (ws, task_file, work). No
+    .omi/omi-setting.json: the change is still checked."""
+    base = Path(tmp)
+    ws = base / "ws"
+    ws.mkdir(parents=True, exist_ok=True)
+    origin = base / "origin.git"
+    git(base, "init", "--bare", "-b", "develop", str(origin))
+    seed = base / "seed"
+    git(base, "clone", "-q", str(origin), str(seed))
+    git(seed, "config", "user.email", "t@t")
+    git(seed, "config", "user.name", "t")
+    (seed / "a.py").write_text("x = 1\n", encoding="utf-8")
+    git(seed, "add", "-A")
+    git(seed, "commit", "-q", "-m", "base")
+    git(seed, "push", "-q", "origin", "develop")
+    work = ws / "work"
+    git(ws, "clone", "-q", str(origin), str(work))
+    git(work, "config", "user.email", "t@t")
+    git(work, "config", "user.name", "t")
+    git(work, "checkout", "-q", "-B", "task/a", "origin/develop")
+    for rel, text in (extra_files or {}).items():
+        p = work / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    if extra_files:
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "change")
+        git(work, "push", "-q", "origin", "HEAD:task/a")
+    task = {**TASK_KEYS, "files": list(files)}
+    task_file = ws / "lint.json"
+    task_file.write_text(json.dumps(task), encoding="utf-8")
+    if mode is not None:
+        (ws / ".omi").mkdir(parents=True, exist_ok=True)
+        (ws / ".omi/omi-setting.json").write_text(
+            json.dumps({"version": 1, "skills": {"apps": [{"path": "work", "stack": "go"}],
+                                                  "mode": mode}}), encoding="utf-8")
+    return ws, task_file, work
 
 
 def baseline_keys(root):
@@ -222,6 +276,58 @@ class Baseline(unittest.TestCase):
         code, out = run_lint(["--root", str(root), "--summary", "--warn"])
         self.assertEqual(code, 0)
         self.assertEqual(out.rstrip().splitlines()[-1], "architecture: off (skills.architecture)")
+
+
+class TaskMode(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_task_json_keys(self):
+        # Catches: --json with --task missing the change keys, or `mode` not naming skills.mode.
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})
+        code, out = run_lint(["--root", str(ws), "--task", str(task_file), "--json"])
+        self.assertEqual(code, 1, out)
+        payload = json.loads(out)
+        self.assertTrue({"new", "baselined", "change", "auto_scope", "mode"} <= set(payload))
+        self.assertEqual(payload["mode"], "block")
+        self.assertEqual(payload["auto_scope"], [])
+        self.assertEqual(payload["change"][0]["rule"], "scope")
+        self.assertEqual(payload["change"][0]["path"], "b.py")
+
+    def test_without_task_the_json_is_unchanged(self):
+        # Catches: the change keys leaking into a plain check's JSON.
+        root = make_project(self.tmp, CFG, {"api/a.go": ""})
+        code, out = run_lint(["--root", str(root), "--json"])
+        self.assertEqual(code, 1)
+        self.assertEqual(set(json.loads(out)), {"new", "baselined", "off"})
+
+    def test_task_with_plan_is_refused(self):
+        # Catches: --task combined with --plan/--write-baseline/--summary doing one of them.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        for extra in (["--plan", "x.md"], ["--write-baseline"], ["--summary"]):
+            code, out = run_lint(["--root", str(ws), "--task", str(task_file), *extra])
+            self.assertEqual(code, 2, extra)
+
+    def test_mode_warn_still_blocks_a_change_violation(self):
+        # Catches: skills.mode warn letting a change violation pass, or the tree's verdict replacing it.
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"}, mode="warn")
+        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 1, out)
+        ws2, task2, _ = make_task_repo(str(Path(self.tmp) / "two"),
+                                       extra_files={"a.py": "x = 2\n"}, mode="warn")
+        code, out = run_main(["--root", str(ws2), "--task", str(task2)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("the change is OK", out)
+
+    def test_missing_task_file_exits_2(self):
+        # Catches: an unreadable lint.json reported as a clean change.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        code, out = run_main(["--root", str(ws), "--task", str(ws / "nope.json")])
+        self.assertEqual(code, 2, out)
 
 
 if __name__ == "__main__":
