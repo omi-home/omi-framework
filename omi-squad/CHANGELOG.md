@@ -1,3 +1,11 @@
+## 0.20.1 (2026-12-26)
+
+### Fixes
+
+- reuse clone() in the tag tests (F-256)
+- one _ports() for the agents wiring (F-269)
+- release finish no longer needs Docker
+
 ## 0.20.0 (2026-12-25)
 
 ### Features
