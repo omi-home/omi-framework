@@ -93,32 +93,35 @@ class _Agents:
     def __init__(self, sq: Squad, board: BoardClient, signs=None):
         self.sq, self.board, self.signs = sq, board, signs
 
+    def _ports(self) -> AgentsPorts:
+        return agents_ports(self.sq, self.board, signs=self.signs)
+
     def claim(self, kind: str, key: str) -> str:
-        return agents_slots.claim(agents_ports(self.sq, self.board, signs=self.signs), self.sq, kind, key)
+        return agents_slots.claim(self._ports(), self.sq, kind, key)
 
     def release(self, slot: str) -> None:
-        agents_slots.release(agents_ports(self.sq, self.board, signs=self.signs), self.sq, slot)
+        agents_slots.release(self._ports(), self.sq, slot)
 
     def last_run(self, key: str, role: str) -> dict | None:
-        return agents_dispatch.last_run(agents_ports(self.sq, self.board, signs=self.signs), key, role)
+        return agents_dispatch.last_run(self._ports(), key, role)
 
     def agent_run(self, key: str, **kwargs):
-        return agents_agent_run.agent_run(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key, **kwargs)
+        return agents_agent_run.agent_run(self._ports(), self.sq, key, **kwargs)
 
     def collect(self, key: str):
-        return agents_collect.collect(agents_ports(self.sq, self.board, signs=self.signs), key)
+        return agents_collect.collect(self._ports(), key)
 
     def rescue(self, key: str) -> None:
-        agents_rescue.rescue(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key)
+        agents_rescue.rescue(self._ports(), self.sq, key)
 
     def refresh_packet(self, key: str) -> None:
-        build_packet.build(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key, f"task/{key}")
+        build_packet.build(self._ports(), self.sq, key, f"task/{key}")
 
     def dispatch(self, key: str, profile: str | None, model: str | None, effort: str | None):
-        return agents_dispatch.dispatch(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key, profile, model, effort)
+        return agents_dispatch.dispatch(self._ports(), self.sq, key, profile, model, effort)
 
     def resume(self, key: str, message_file: str, profile: str | None = None):
-        return agents_dispatch.resume(agents_ports(self.sq, self.board, signs=self.signs), self.sq, key, message_file, profile=profile)
+        return agents_dispatch.resume(self._ports(), self.sq, key, message_file, profile=profile)
 
 
 class _ReleaseSuite:
