@@ -25,8 +25,8 @@ LAYER = "RUN echo other-harness-layer"
 # The digest is a sha1 hex over a folder's content: 40 hex chars, or the empty hash for a folder
 # that has nothing to hash (all ignored) -- used to tell versions() apart from a bare version.
 EMPTY_SHA1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
-ENGINEER_VERIFY_LINE = ("- **Verify before claiming done.** Run the test files of your own task and "
-                        "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
+ENGINEER_VERIFY_LINE = ("- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
+                        "command at the end of your task packet's `## Files` section, read the output, and only "
                         "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
 
 
