@@ -1,3 +1,24 @@
+## 0.21.0 (2026-12-26)
+
+### Features
+
+- violations return to the engineer before the gate
+- the gate runs omi-lint check --task
+
+### Fixes
+
+- the engineer knows which omi-lint lines may stay
+
+### Other
+
+- an infra stop of a lint return is not counted
+- the image tests expect the engineer's new verify line
+- a dispatched run folder also holds lint.json
+
+### Not verified
+
+- OMI-602.2: Everything works on Linux, macOS and Windows; stdlib only. (Accepted by the user 2026-12-27: no macOS machine to check on. Linux passed; Windows passed with Windows Python under Wine; standard library only.)
+
 ## 0.20.1 (2026-12-26)
 
 ### Fixes
