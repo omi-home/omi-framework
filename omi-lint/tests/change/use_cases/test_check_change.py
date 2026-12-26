@@ -107,6 +107,39 @@ class Rules(unittest.TestCase):
         self.assertEqual([r for r, _, _, _ in rows(result)],
                          ["scope", "duplicate-test", "uncollected-test"])
 
+    def test_lost_tests_before_lost_asserts_across_files(self):
+        # Catches: lost_tests sorting by path only, so an assert loss in a.py prints before a
+        # test loss in b.py though `lost-tests` precedes `lost-asserts` in the rule order.
+        diff = ("diff --git a/p/tests/test_a.py b/p/tests/test_a.py\n"
+                "--- a/p/tests/test_a.py\n+++ b/p/tests/test_a.py\n@@ -1,2 +1,1 @@\n"
+                " def test_one():\n"
+                "-    assert f(1) == 2\n"
+                "diff --git a/p/tests/test_b.py b/p/tests/test_b.py\n"
+                "--- a/p/tests/test_b.py\n+++ b/p/tests/test_b.py\n@@ -1,1 +0,0 @@\n"
+                "-def test_two():\n")
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/tests/test_a.py", "p/tests/test_b.py"], diff=diff))
+        self.assertEqual([r for r, _, _, _ in rows(result)], ["lost-tests", "lost-asserts"])
+        self.assertEqual([p for _, p, _, _ in rows(result)],
+                         ["p/tests/test_b.py", "p/tests/test_a.py"])
+
+    def test_lost_comments_before_lost_shortcuts_across_files(self):
+        # Catches: lost_comments sorting by path only, so a shortcut loss in a.py prints before
+        # a comment loss in b.py though `lost-comments` precedes `lost-shortcuts`.
+        diff = ("diff --git a/a.py b/a.py\n"
+                "--- a/a.py\n+++ b/a.py\n@@ -1,3 +1,2 @@\n"
+                " x = 1\n"
+                " # keep this note\n"
+                "-# shortcut: paginate\n"
+                "diff --git a/b.py b/b.py\n"
+                "--- a/b.py\n+++ b/b.py\n@@ -1,1 +0,0 @@\n"
+                "-# a note\n")
+        result = check_change(task(files=("a.py", "b.py")), FakeChangeSource(
+            changed=["a.py", "b.py"], diff=diff))
+        self.assertEqual([r for r, _, _, _ in rows(result)],
+                         ["lost-comments", "lost-comments", "lost-shortcuts"])
+        self.assertEqual([p for _, p, _, _ in rows(result)], ["a.py", "b.py", "a.py"])
+
 
 class Allow(unittest.TestCase):
     def test_allow_tests_turns_off_lost_and_duplicate(self):
