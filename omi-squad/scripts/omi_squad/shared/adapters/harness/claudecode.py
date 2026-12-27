@@ -142,9 +142,10 @@ def _skills(lines: list[tuple[str, dict]]) -> dict[str, int]:
     return counts
 
 
-def parse_result(stdout: str) -> dict:
+def parse_result(stdout: str, model: str | None = None) -> dict:
     """The `result` line's fields, the raw `rate_limit_event` lines, the usage-limit text of a failed run, and the
-    skills the run called (`skills`: name -> count)."""
+    skills the run called (`skills`: name -> count). `model` is part of the shared adapter contract; the `result`
+    line names its models itself."""
     lines = _lines(stdout or "")
     events = [line for line, data in lines if data.get("type") == "rate_limit_event"]
     data = next((d for _, d in reversed(lines) if d.get("type") == "result"), None)

@@ -11,6 +11,7 @@ from fake_ports import (FakeBoard, FakeContainers, FakeFiles, FakeHarnesses, Fak
 from omi_squad.agents.use_cases import agent_run as agent_run_use
 from omi_squad.agents.use_cases.agent_run import agent_run
 from omi_squad.agents.use_cases.collect import collect
+from omi_squad.shared.adapters.harness import opencode
 from omi_squad.shared.domain.errors import DockerTimeout, InfraError
 from omi_squad.shared.domain.squad import Squad
 
@@ -46,7 +47,7 @@ class _Adapter:
     def env_for(self, account, secret, role):
         return {}
 
-    def parse_result(self, stdout):
+    def parse_result(self, stdout, model=None):
         return self.results.pop(0)
 
 
@@ -108,7 +109,7 @@ class AgentRunFakes(unittest.TestCase):
         # the level, or resting an account whose other models still work (OMI-425).
         picks = [
             {"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "A"},
-            {"profile": "p2", "level": "medium", "harness": "fake", "model": "m", "effort": "low", "account": "A"},
+            {"profile": "p2", "level": "medium", "harness": "fake", "model": "m2", "effort": "low", "account": "A"},
         ]
         board, ports = self._credential_ports(picks, [self._credential_failure(), _parsed(ok=True)],
                                               ["No active credentials for provider: x", "", "", "ok-out"])
@@ -189,6 +190,82 @@ class AgentRunFakes(unittest.TestCase):
         self.assertEqual([c for c in board.calls if c[0] in ("pick", "pick_for")], [("pick", "p1")])
         self.assertEqual([r["outcome"] for r in board.run_rows], ["running"])
         self.assertIn("run-1.json", self.files.runs["OMI-2"])
+
+    DOWN = json.dumps({"type": "error", "sessionID": "ses_1", "error": {
+        "name": "APIError", "data": {"message": "upstream failed", "statusCode": 503}}}) + "\n"
+    WORKS = json.dumps({"type": "step_finish", "sessionID": "ses_2", "part": {"reason": "stop"}}) + "\n"
+
+    def _run_opencode(self, picks, outputs, **kwargs):
+        """A run on the real OpenCode adapter; `picks` are (profile, model, account), `outputs` the harness stdouts.
+        Returns the outcome, the board, the harness argvs and every command of the containers."""
+        board = FakeBoard(picks=[{"profile": p, "level": "medium", "harness": "opencode", "model": m, "effort": "low",
+                                  "account": a, "protocol": "openai-chat", "base_url": "https://gw.example/v1"}
+                                 for p, m, a in picks])
+        containers, commands, outputs = FakeContainers(), [], list(outputs)
+
+        def exec_(name, argv, **kw):
+            commands.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, outputs.pop(0) if argv[0] == "opencode" else "", "")
+        containers.exec_ = exec_
+        self.jobs = FakeJobs()
+        ports = fake_ports(board=board, containers=containers, jobs=self.jobs, files=self.files)
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                            fresh=lambda h, m, e: h.build_cmd("/runs/OMI-2/task.md", "engineer", m, e), **kwargs)
+        self.assertEqual(outputs, [])
+        return outcome, board, [c for c in commands if c[0] == "opencode"], commands
+
+    def test_same_model_and_account_is_not_tried_again(self):
+        # Catches: a second profile on the model that is down run for nothing, or its account rested (OMI-601).
+        outcome, board, _, _ = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m1", "A"), ("p3", "m2", "A")], [self.DOWN, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows], [("p1", "error"), ("p3", "running")])
+        self.assertEqual([c[3:] for c in board.calls if c[0] == "pick_for"], [(), (("p1",),), (("p1", "p2"),)])
+        self.assertFalse([c for c in board.calls if c[0] == "call" and "rest" in c[1]])
+
+    def test_model_override_counts_as_the_model_that_is_down(self):
+        # Catches: `run --model M` with M down tried again on each profile of the account, by the profile's own model.
+        outcome, board, _, _ = self._run_opencode([("p1", "m1", "A"), ("p2", "m2", "A")], [self.DOWN], model="m9")
+        self.assertEqual(outcome.kind, "infra")
+        self.assertEqual([r["profile"] for r in board.run_rows], ["p1"])
+
+    def test_other_account_with_the_same_model_is_tried(self):
+        # Catches: the model given up on every account because one gateway has it down.
+        outcome, board, _, _ = self._run_opencode([("p1", "m1", "A"), ("p2", "m1", "B")], [self.DOWN, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual([(r["account"], r["outcome"]) for r in board.run_rows], [("A", "error"), ("B", "running")])
+
+    def test_session_is_resumed_by_the_next_profile(self):
+        # Catches: the work of a run cut off by its gateway dropped although the next profile can go on with it.
+        outcome, _, runs, commands = self._run_opencode([("p1", "m1", "A"), ("p2", "m1", "B")], [self.DOWN, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual(runs[1][:6], ["opencode", "run", "--format", "json", "--session", "ses_1"])
+        self.assertIn("Read /runs/OMI-2/model-down-1.md and act on it.", runs[1][6])
+        self.assertIn("Continue the task where you left off", self.files.runs["OMI-2"]["model-down-1.md"])
+        self.assertEqual(len(self.jobs.prepared_calls), 1)   # the same workspace, as it is
+        self.assertNotIn("git", [c[0] for c in commands])
+
+    def test_other_model_restarts_from_the_pushed_branch(self):
+        # Catches: a session resumed on a model it did not run on, or a rerun on the earlier run's leftovers.
+        outcome, _, runs, commands = self._run_opencode([("p1", "m1", "A"), ("p2", "m2", "A")], [self.DOWN, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual(runs[1][4:6], ["-m", "omi/m2"])
+        self.assertIn(["git", "reset", "-q", "--hard"], commands)
+        self.assertEqual(len(self.jobs.kept_calls), 2)
+
+    def test_forced_profile_still_stops(self):
+        # Catches: `run --profile P` moved to another profile when P's model is down.
+        outcome, board, _, _ = self._run_opencode([("p1", "m1", "A"), ("p2", "m2", "B")], [self.DOWN], profile="p1")
+        self.assertIsNone(outcome)   # collect reads the failed run
+        self.assertEqual([r["profile"] for r in board.run_rows], ["p1"])
+        failed = opencode.parse_result(json.loads(self.files.runs["OMI-2"]["run-1.json"])["stdout"])
+        self.assertEqual((failed["ok"], failed["error"]), (False, "HTTP 503: upstream failed"))
+
+    def test_stop_names_the_model_and_the_code(self):
+        # Catches: a stop that leaves the user to search which model is down.
+        outcome, _, _, _ = self._run_opencode([("p1", "m1", "A"), ("p2", "m1", "A")], [self.DOWN])
+        self.assertEqual((outcome.kind, outcome.detail),
+                         ("infra", "HTTP 503 from m1: upstream failed; no other engineer profile of level medium can run"))
 
     def _locked_ports(self, picks, results, outputs):
         board = FakeBoard(picks=picks)
