@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fake_ports import FakeWarnings
 from fake_squad import FakeSquad
 from helpers import enable_quality_control, git, run_cli
 from omi_squad.agents.use_cases import agent_run as agents_agent_run
@@ -284,11 +285,11 @@ class QualityControlRun(unittest.TestCase):
         self.fake.docker.add_container("db")
         self.fake.quality_control = self.agent_that(self.throwaway)
         ports, sq = self.docker_on()
+        warnings = FakeWarnings()
         with mock.patch.object(type(ports.reports), "write_report", side_effect=OSError("disk full")), \
-                contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(OSError):
-            run(ports, sq, "sandbox/api")
-        self.assertEqual(err.getvalue(),
-                         "omi-squad: sandbox/api: Docker changed during the run: new container stray\n")
+                self.assertRaises(OSError):
+            run(dataclasses.replace(ports, warnings=warnings), sq, "sandbox/api")
+        self.assertEqual(warnings.lines, ["sandbox/api: Docker changed during the run: new container stray"])
         self.assert_only_the_stray_left()
 
     def test_leftovers_of_a_killed_run_go_before_the_agent(self):

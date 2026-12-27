@@ -5,7 +5,6 @@ version, CHANGELOG and tag `<name>-v<ver>` (the plugin that kept plain `v*` tags
 The user merges the PR on GitHub; `finish` then tags main. Runs only when no task is in flight.
 """
 import functools
-import sys
 
 from .full_suite import full_suite
 from ..domain.changelog import _prepend, changelog
@@ -92,7 +91,7 @@ def removes_release_group(fn):
             try:
                 p.containers.remove_group("release")
             except InfraError as exc:
-                print(f"omi-squad: the release containers were not removed: {exc}", file=sys.stderr)
+                p.warnings.warn(f"the release containers were not removed: {exc}")
     return wrapper
 
 

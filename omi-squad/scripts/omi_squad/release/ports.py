@@ -67,6 +67,11 @@ class Clock(Protocol):
         """Today's UTC date, YYYY-MM-DD."""
 
 
+class Warnings(Protocol):
+    """A line the user sees that stops nothing."""
+    def warn(self, text: str) -> None: ...
+
+
 @dataclass(frozen=True)
 class Ports:
     board: Board
@@ -80,3 +85,4 @@ class Ports:
     units: Units
     files: Files
     clock: Clock
+    warnings: Warnings

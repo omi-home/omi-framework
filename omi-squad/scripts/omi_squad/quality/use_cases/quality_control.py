@@ -1,7 +1,5 @@
 """quality-control <repo>: write the criteria of the features since the last release, run the quality control
 agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows)."""
-import sys
-
 from ..domain.criteria import criteria_for
 from ..domain.docker_changes import Resource, changes
 from ..domain.report import _carried_rows, _render_report, stand_in
@@ -108,14 +106,14 @@ def _leave_docker(p: Ports, sq: Squad, key: str, before: dict[str, dict[str, Res
     return ([f"Docker changed during the run: {', '.join(changed)}"] if changed else []) + stayed
 
 
-def _carry(repo: str, exc: BaseException, notes: list[str]) -> None:
-    """No Stop will carry the notes: the error's own message does, or stderr when the CLI prints no such message."""
+def _carry(p: Ports, repo: str, exc: BaseException, notes: list[str]) -> None:
+    """No Stop will carry the notes: the error's own message does, or a warning when the CLI prints no such message."""
     if not notes:
         return
     if isinstance(exc, (InfraError, SquadError)):
         exc.args = (_joined(str(exc), notes),)
     else:
-        print(f"omi-squad: {repo}: {'; '.join(notes)}", file=sys.stderr)
+        p.warnings.warn(f"{repo}: {'; '.join(notes)}")
 
 
 def run(p: Ports, sq: Squad, repo: str) -> Stop:
@@ -205,7 +203,7 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[di
             return Stop(key, "blocked", _joined("quality control agent wrote no acceptance.md", notes))
         return _stop(p, repo, key, rows, _stand_in_notes(rows) + notes)
     except BaseException as exc:
-        _carry(repo, exc, notes)
+        _carry(p, repo, exc, notes)
         raise
 
 
