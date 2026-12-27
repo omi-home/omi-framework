@@ -1,7 +1,5 @@
 """quality-control end to end on the fake Docker: criteria, the scripted agent, acceptance.md, bugs, accept."""
-import contextlib
 import dataclasses
-import io
 import json
 import tempfile
 import unittest
@@ -380,17 +378,17 @@ class QualityControlRun(unittest.TestCase):
         note = "Docker changed during the run: new container stray"
         self.fake.quality_control = self.agent_that(
             self.throwaway, "| OMI-1.1 | PASS | ran it |  |  |\n| OMI-1.2 | FAIL | ran it | big | a.go |\n")
-        for error, message, printed in ((SquadError("board: busy"), f"board: busy; {note}", ""),
-                                        (OSError("disk full"), "disk full", f"omi-squad: sandbox/api: {note}\n")):
+        for error, message, warned in ((SquadError("board: busy"), f"board: busy; {note}", []),
+                                       (OSError("disk full"), "disk full", [f"sandbox/api: {note}"])):
             with self.subTest(type(error).__name__):
                 self.fake.docker.running.discard("stray")
                 ports, sq = self.docker_on()
-                err = io.StringIO()
+                warnings = FakeWarnings()
                 with mock.patch("omi_squad.quality.use_cases.quality_control.create_bug", side_effect=error), \
-                        contextlib.redirect_stderr(err), self.assertRaises(type(error)) as ctx:
-                    run(ports, sq, "sandbox/api")
+                        self.assertRaises(type(error)) as ctx:
+                    run(dataclasses.replace(ports, warnings=warnings), sq, "sandbox/api")
                 self.assertEqual(str(ctx.exception), message)
-                self.assertEqual(err.getvalue(), printed)
+                self.assertEqual(warnings.lines, warned)
 
     def test_failing_cleanup_keeps_the_result_and_the_report(self):
         # Catches: Docker dying after the agent losing a paid run, or its leftovers staying unsaid.
