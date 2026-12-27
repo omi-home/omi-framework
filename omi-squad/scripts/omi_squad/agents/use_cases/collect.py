@@ -42,7 +42,7 @@ def record_usage_limit(p: Ports, key: str, meta: dict, parsed: dict, name: str, 
 def _record(p: Ports, key: str, state: dict, run_file: str) -> dict:
     data = json.loads(p.files.read(key, run_file))
     meta = data["meta"]
-    parsed = p.harnesses.adapter(meta.get("harness")).parse_result(data["stdout"])
+    parsed = p.harnesses.adapter(meta.get("harness")).parse_result(data["stdout"], meta.get("model"))
     if data.get("stderr"):
         parsed["error"] = f"{parsed['error']}; stderr: {' '.join(data['stderr'].split())}"   # one stop line
     if run_file not in state["recorded"]:

@@ -166,6 +166,16 @@ class CollectFakes(unittest.TestCase):
         self.assertEqual(outcome.kind, "infra")
         self.assertEqual(outcome.detail, "output limit: 32000 reasoning + 2 output tokens in one step")
 
+    def test_a_model_down_stop_read_back_names_the_model(self):
+        # Catches: a forced profile's stop, which collect reads back, not saying which model is down.
+        meta = {"profile": "engineer", "harness": "opencode", "model": "vendor/m1", "effort": "medium",
+                "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
+        event = {"type": "error", "sessionID": "s-1",
+                 "error": {"data": {"statusCode": 503, "message": "upstream failed"}}}
+        self.files.write("OMI-2", "run-1.json", json.dumps({"meta": meta, "stdout": json.dumps(event)}))
+        outcome = collect(fake_ports(board=self.board, files=self.files), "OMI-2")
+        self.assertEqual((outcome.kind, outcome.detail), ("infra", "HTTP 503 from vendor/m1: upstream failed"))
+
     def test_no_json_result_without_report_stays_infra(self):
         # Catches: a no-result run with no report being read as finished instead of `infra`.
         self._no_result_run(None)
