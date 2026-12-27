@@ -68,6 +68,14 @@ class GateJob(JobRepos):
         # Catches: a traceback, which also exits 1, read as a verdict.
         self.assertEqual(self._lint("raise RuntimeError('boom')\n"), (1, {"error": "RuntimeError: boom"}))
 
+    def test_lint_adds_the_linters_last_lines(self):
+        # Catches: a linter's refusal reaching the engineer without what the linter said.
+        noise = "sys.stderr.write(''.join(f'line {n}\\n' for n in range(45)))\n"
+        _, data = self._lint(noise + "print(json.dumps({'change': [{'rule': 'linters'}]}))\nsys.exit(1)\n")
+        self.assertEqual(data["linter_output"], "\n".join(f"line {n}" for n in range(5, 45)))
+        _, data = self._lint(noise + "print(json.dumps({'change': [{'rule': 'scope'}]}))\nsys.exit(1)\n")
+        self.assertNotIn("linter_output", data)
+
     def test_rebase_noop_and_linear(self):
         self.task_commit("OMI-1", {"a.txt": "1\n"})
         _, data = self.gate("rebase", "--branch", "task/OMI-1")

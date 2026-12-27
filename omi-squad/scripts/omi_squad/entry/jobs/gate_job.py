@@ -77,6 +77,8 @@ def lint(args) -> dict:
     if "change" not in payload:
         # Before `--task` existed, argparse read it as short for `--tasks` and checked only the tree.
         raise JobError(f"omi-lint: it does not know --task{LINT_UPDATE}")
+    if any(v.get("rule") == "linters" for v in payload["change"]):   # the linters print to stderr
+        payload["linter_output"] = "\n".join(result.stderr.splitlines()[-40:])
     return {"ok": result.returncode == 0, **payload}
 
 

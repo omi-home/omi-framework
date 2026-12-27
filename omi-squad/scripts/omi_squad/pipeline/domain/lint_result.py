@@ -29,6 +29,13 @@ def gate_text(violations: list[dict]) -> str:
     return "\n".join(["The gate refused the change:", *(f"- {line(v)}" for v in violations), "Fix them and commit."])
 
 
+def linter_output(result: dict) -> list[str]:
+    """What the refusing linters said last; empty when no linter refused."""
+    if "linter_output" not in result:
+        return []
+    return ["Last lines of the linters:", "```", result["linter_output"], "```"]
+
+
 def untested_lines(places: list[dict]) -> list[str]:
     """The reviewer's report of added lines no test runs, at most 30 places; empty when there are none."""
     if not places:

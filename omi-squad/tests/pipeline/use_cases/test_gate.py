@@ -132,6 +132,19 @@ class GateLint(unittest.TestCase):
         self.assertEqual((blocked.ok, blocked.text.splitlines()[1]), (False, "- a.go: [layout] is wrong → fix it"))
         self.assertTrue(judged(lint_payload(new=new, mode="warn")).ok)
 
+    def test_the_linters_last_lines_end_the_text_and_the_summary(self):
+        # Catches: the engineer and main told that a linter failed, without what it said.
+        linters = violation("linters", "api", "`ruff` exited 1")
+        block = "Last lines of the linters:\n```\na.py:1: unused\n```"
+        for payload in (lint_payload(linters, linter_output="a.py:1: unused"),
+                        lint_payload(linters, SCOPE, linter_output="a.py:1: unused"),
+                        lint_payload(linters, auto_scope=["p/tests/test_a.py"], linter_output="a.py:1: unused")):
+            run = judged(payload)
+            self.assertTrue(run.text.endswith(f"commit.\n{block}"), run.text)
+            self.assertTrue(run.summary.endswith(f"{block}\n"), run.summary)
+        run = judged(lint_payload(LOST))
+        self.assertNotIn("Last lines of the linters", run.text + run.summary)
+
     def test_no_verify_runs_after_a_violation(self):
         for payload in (lint_payload(SCOPE), lint_payload(auto_scope=["p/docs/x.md"]), lint_payload(LOST),
                         lint_payload(UNCOLLECTED)):

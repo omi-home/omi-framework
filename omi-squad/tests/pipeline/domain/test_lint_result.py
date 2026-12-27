@@ -2,7 +2,7 @@
 import unittest
 
 from fake_ports import lint_payload, violation
-from omi_squad.pipeline.domain.lint_result import blocking, gate_text, names_path, returnable, review_lines, untested_lines
+from omi_squad.pipeline.domain.lint_result import blocking, gate_text, linter_output, names_path, returnable, review_lines, untested_lines
 
 
 class LintResult(unittest.TestCase):
@@ -25,6 +25,11 @@ class LintResult(unittest.TestCase):
                               ("needs b.go/x", False), ("needs b.gox", False), ("needs bxgo", False)):
             with self.subTest(ruling):
                 self.assertEqual(names_path(ruling, "b.go"), named)
+
+    def test_linter_output_is_a_fenced_block_or_nothing(self):
+        self.assertEqual(linter_output(lint_payload(linter_output="a\nb")),
+                         ["Last lines of the linters:", "```", "a\nb", "```"])
+        self.assertEqual(linter_output(lint_payload()), [])
 
     def test_gate_text_with_and_without_a_line(self):
         self.assertEqual(

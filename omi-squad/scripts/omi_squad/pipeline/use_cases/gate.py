@@ -1,7 +1,7 @@
 """The gate: rebase the task branch on the base branch and force-push it, then omi-lint on the
 change and the tree, and each app's verify, in the task's gate container."""
 from ..domain.findings import _slug
-from ..domain.lint_result import blocking, gate_text, line
+from ..domain.lint_result import blocking, gate_text, line, linter_output
 from ..domain.rebase_conflict import conflict_text
 from ..domain.stops import Stop, uncollected_stop
 from ..domain.verify_commands import _verify_commands, browser_command, touches_web
@@ -21,6 +21,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
     repo = item["repo"] or ""
     slot = p.agents.claim("gate", key)
     results = []
+    linters = []   # ends the summary, and the engineer's text of a refusal
     try:
         files = [f["path"] for f in item["files"]]
         # A task touching web files gates in the browser image, so its page smoke test can load (OMI-361).
@@ -50,6 +51,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                            "task needs no change, report `Status: BLOCKED` and say why."), [], None
         lint = p.jobs.job(name, *lint_job(key))
         violations = blocking(lint)
+        linters = linter_output(lint)
         results.append(f"lint: FAIL {len(violations)}" if violations else "lint: ok")
         results.extend(line(v) for v in violations)
         results.extend(f"{group}: off" for group in lint.get("off", []))
@@ -60,10 +62,10 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
             text = ("The gate refused the change: these files are outside the task's Files list:\n"
                     + "\n".join(f"- {path}" for path in outside)
                     + "\n\nUndo those changes (or move them out of this task) and commit.")
-            return False, text, outside, None
+            return False, "\n".join([text, *linters]), outside, None
         fixable = [v for v in violations if v["rule"] != "uncollected-test"]
         if fixable:
-            return False, gate_text(fixable), [], None
+            return False, "\n".join([gate_text(fixable), *linters]), [], None
         if violations:
             return False, gate_text(violations), [], uncollected_stop(key, [v["path"] for v in violations])
         selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, files)
@@ -106,7 +108,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
     finally:
         stop_gate(p, sq, key)
         p.agents.release(slot)
-        p.runs.append(key, "summary.md", "\n## Gate\n\n" + "\n".join(results) + "\n")
+        p.runs.append(key, "summary.md", "\n## Gate\n\n" + "\n".join(results + linters) + "\n")
 
 
 def stop_gate(p: Ports, sq: Squad, key: str) -> None:
