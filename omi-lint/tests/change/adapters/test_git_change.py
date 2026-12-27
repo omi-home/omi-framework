@@ -124,6 +124,31 @@ class Changed(Repo):
             self.change().head_text("sub")
         self.assertTrue(str(caught.exception).startswith("git show"), str(caught.exception))
 
+    def test_has_test(self):
+        # Catches: a proof naming a test that exists passing as missing, or naming only a
+        # comment/prefix passing as existing.
+        seed = ("class Rules:\n"
+                "    def test_quota(self):\n"
+                "        pass\n"
+                "    async def test_async(self):\n"
+                "        pass\n")
+        write(self.work, "tests/test_a.py", seed)
+        write(self.work, "svc/repo_test.go",
+              "package svc\n\nfunc TestScan(t *testing.T) {}\n\n"
+              "func (s *Suite) TestFinish(t *testing.T) {}\n\n"
+              "# test_commented only in a comment\n"
+              "// test_commented\n")
+        write(self.work, "cs/TestGroups.cs", "public class G {\n void TestFinish() {}\n Task TestAsync() { return null; }\n}\n")
+        commit(self.work, "tests")
+        change = self.change()
+        self.assertTrue(change.has_test("test_quota"))      # Python method
+        self.assertTrue(change.has_test("test_async"))      # async def
+        self.assertTrue(change.has_test("TestScan"))        # Go function
+        self.assertTrue(change.has_test("TestFinish"))      # Go suite method / C# void
+        self.assertFalse(change.has_test("test_quota_extra"))  # only a prefix of a test
+        self.assertFalse(change.has_test("test_commented"))    # only a comment holds it
+        self.assertFalse(change.has_test("TestScanExtra"))
+
     def test_unknown_base_is_a_config_error(self):
         # Catches: a typo'd base branch silently judging nothing.
         with self.assertRaises(ConfigError) as caught:

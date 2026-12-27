@@ -37,8 +37,13 @@ python omi-lint/scripts/omi-lint.py db plan-check <script.sql>
   `omi-check.py` prints neither, so its output stays as it was.
 - `check --task FILE` judges the committed change of `<root>/<task.repo>` against a `lint.json`
   task file, after the tree's lines: files outside the task's Files (`scope`), lost tests,
-  assertions, comments or `shortcut:` markers, duplicate or hidden tests, and added test files
-  no verify command runs. Rules on a change always block, in every `skills.mode`.
+  assertions, comments or `shortcut:` markers, duplicate or hidden tests, added test files
+  no verify command runs, and `Proof:` lines of the report that do not name a changed file
+  and a real test (`proof`). Rules on a change always block, in every `skills.mode`. A `Proof:`
+  line must have the form `Proof: <file>:<line> <change> -> <test> failed`: the file is changed
+  by the branch, its line is inside the file at HEAD, and every test it names exists at HEAD;
+  free-text test names are never called missing. `allow: proof` turns the rule off, as does a
+  report file that is not there.
 - `plan PATH` checks a plan's `Create:` paths against the layout (the old `--plan PATH` job).
 - `baseline` accepts all current violations (the old `--write-baseline`).
 - `db docs` prints the Mermaid erDiagram of a project's database.
@@ -48,10 +53,10 @@ python omi-lint/scripts/omi-lint.py db plan-check <script.sql>
 `lint.json` (written by omi-squad next to the task packet) holds one key per field of the task:
 `repo` (the repo folder, workspace-relative), `base` (the base branch), `files` (the paths the
 change may touch; an entry ending in `/` covers everything below it), `auto_files` (paths only
-listed automatically, reported back instead of refused), `allow` (`tests` and/or `comments`,
-turning the lost-test/comment rules off), `excused` (files a finding told the engineer to fix),
-`test_commands` (a list of `{"app": ..., "command": ...}` verify commands) and `report` (the
-report file's path). With `--task --json` the payload adds `"change"` (the change's violations),
+listed automatically, reported back instead of refused), `allow` (`tests`, `comments` and/or
+`proof`, turning the lost-test/comment/proof rules off), `excused` (files a finding told the
+engineer to fix), `test_commands` (a list of `{"app": ..., "command": ...}` verify commands) and
+`report` (the report file's path). With `--task --json` the payload adds `"change"` (the change's violations),
 `"auto_scope"` and `"mode"`; without `--task` the JSON is exactly `new` and `baselined`
 (plus `"off"` when the architecture group is off). Uncommitted files are not judged: stderr
 carries `omi-lint: <n> uncommitted file(s) not checked: commit first`. `--task` cannot be

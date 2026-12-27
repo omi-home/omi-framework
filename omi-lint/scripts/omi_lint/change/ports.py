@@ -28,3 +28,7 @@ class ChangeSource(Protocol):
     def uncommitted(self) -> int:
         """How many files differ from HEAD without being committed."""
         ...
+
+    def has_test(self, name: str) -> bool:
+        """Whether a test function/method named `name` exists at HEAD."""
+        ...

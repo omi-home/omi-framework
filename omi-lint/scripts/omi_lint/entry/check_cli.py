@@ -130,7 +130,11 @@ def _run_task(root: Path, task_path: str, args) -> int:
     try:
         result = run_check(root, update_state=False)
         source = GitChange(root / task.repo, task.base)
-        change = check_change(task, source)
+        try:
+            report = Path(task.report).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            report = None
+        change = check_change(task, source, report)
     except ConfigError as e:
         print(f"omi-lint: {e}", file=sys.stderr)
         return 2

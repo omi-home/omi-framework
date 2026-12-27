@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from omi_lint.shared.domain.config import ConfigError
 
-_ALLOWED = ("tests", "comments")
+_ALLOWED = ("tests", "comments", "proof")
 
 
 @dataclass(frozen=True)

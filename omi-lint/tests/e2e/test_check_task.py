@@ -57,6 +57,10 @@ class CheckTask(unittest.TestCase):
         self.task_file.write_text(json.dumps({
             "repo": "work", "base": "develop", "files": ["a.py"], "auto_files": [], "allow": [],
             "excused": [], "test_commands": [], "report": "report.md"}), encoding="utf-8")
+        self.report = self.ws / "report.md"
+        task_data = json.loads(self.task_file.read_text(encoding="utf-8"))
+        task_data["report"] = str(self.report)
+        self.task_file.write_text(json.dumps(task_data), encoding="utf-8")
 
     def test_scope_violation_exits_1_then_revert_exits_0(self):
         # Catches: a change outside Files passing, or a clean change still refused after the revert.
@@ -69,6 +73,28 @@ class CheckTask(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertIn("omi-lint: the change is OK", out)
         self.assertNotIn("[scope]", out)
+
+    def test_proof_naming_a_ghost_test_exits_1_then_real_test_exits_0(self):
+        # Catches: a report naming a test that does not exist passing, or the real test refused.
+        # The branch already touches b.py (outside Files, so that line is expected too); the
+        # second half widens Files so only a proof break can block it.
+        self.report.write_text("Proof: b.py:1 made the change -> test_ghost failed\n", encoding="utf-8")
+        code, out, err = run_lint(self.ws, self.task_file)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("report.md:1: [proof] names the test test_ghost, which does not exist", out)
+        (self.work / "tests").mkdir(exist_ok=True)
+        (self.work / "tests/test_real.py").write_text("def test_real():\n    pass\n", encoding="utf-8")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-q", "-m", "add real test")
+        git(self.work, "push", "-q", "origin", "HEAD:task/a")
+        task_data = json.loads(self.task_file.read_text(encoding="utf-8"))
+        task_data["files"] = ["a.py", "b.py", "tests/"]
+        task_data["test_commands"] = [{"app": "", "command": "pytest tests"}]
+        self.task_file.write_text(json.dumps(task_data), encoding="utf-8")
+        self.report.write_text("Proof: b.py:1 made the change -> test_real failed\n", encoding="utf-8")
+        code, out, err = run_lint(self.ws, self.task_file)
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("[proof]", out)
 
     def test_two_clones_of_the_same_commit_print_the_same_text(self):
         # Catches: output depending on the clone's absolute path.
