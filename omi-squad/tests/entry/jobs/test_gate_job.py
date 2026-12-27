@@ -68,6 +68,14 @@ class GateJob(JobRepos):
         # Catches: a traceback, which also exits 1, read as a verdict.
         self.assertEqual(self._lint("raise RuntimeError('boom')\n"), (1, {"error": "RuntimeError: boom"}))
 
+    def test_lint_adds_the_linters_last_lines(self):
+        # Catches: a linter's refusal reaching the engineer without what the linter said.
+        noise = "sys.stderr.write(''.join(f'line {n}\\n' for n in range(45)))\n"
+        _, data = self._lint(noise + "print(json.dumps({'change': [{'rule': 'linters'}]}))\nsys.exit(1)\n")
+        self.assertEqual(data["linter_output"], "\n".join(f"line {n}" for n in range(5, 45)))
+        _, data = self._lint(noise + "print(json.dumps({'change': [{'rule': 'scope'}]}))\nsys.exit(1)\n")
+        self.assertNotIn("linter_output", data)
+
     def test_rebase_noop_and_linear(self):
         self.task_commit("OMI-1", {"a.txt": "1\n"})
         _, data = self.gate("rebase", "--branch", "task/OMI-1")
@@ -142,6 +150,45 @@ class GateJob(JobRepos):
         self.assertEqual(data["exit"], 3)
         self.assertIn("x", data["tail"])
         self.assertIn("x", log.read_text(encoding="utf-8"))
+
+    def test_verify_deletes_an_old_coverage_file(self):
+        # Catches: a coverage file left by an earlier run read as this run's.
+        (self.tmp / "app").mkdir()
+        (self.tmp / "app" / "cover.out").write_text("old", encoding="utf-8")
+        code, data = job("gate_job", "verify", "--cwd", self.tmp / "app", "--log", self.tmp / "gate.log",
+                         "--coverage", "cover.out", "--",
+                         f"{sys.executable} -c \"import os; print(os.path.exists('cover.out'))\"")
+        self.assertEqual((code, data["ok"], data["tail"]), (0, True, "False"))
+        self.assertFalse((self.tmp / "app" / "cover.out").exists())
+
+    def _untested(self, body):
+        """The `untested` job with a scripted omi-lint whose source is `body`."""
+        script = self.tmp / "lint" / "scripts" / "omi-lint.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("import json, sys\n" + body, encoding="utf-8")
+        return job("gate_job", "untested", "--root", "/w", "--task", "/r/lint.json", "--app", "p/api",
+                   "--coverage", "/w/p/api/c.out", env={"OMI_LINT_DIR": str(self.tmp / "lint")})
+
+    def test_untested_returns_the_places(self):
+        self.assertEqual(self._untested("print(json.dumps({'untested': [sys.argv[1:]]}))\n"),
+                         (0, {"untested": [["untested", "--root", "/w", "--task", "/r/lint.json", "--app", "p/api",
+                                            "--coverage", "/w/p/api/c.out", "--json"]], "error": None}))
+
+    def test_untested_failures_are_named_not_raised(self):
+        # Catches: a report-only step failing the gate: a bad coverage file, an older omi-lint, broken output.
+        cases = {
+            "sys.stderr.write('omi-lint: coverage: not a Go coverprofile or lcov file\\n')\nsys.exit(2)\n":
+                "omi-lint: coverage: not a Go coverprofile or lcov file",
+            "sys.stderr.write(\"usage\\nomi-lint.py: error: argument command: invalid choice: 'untested'\\n\")\n"
+            "sys.exit(2)\n": "omi-lint.py: error: argument command: invalid choice: 'untested'",
+            "print(json.dumps({'untested': []}))\nsys.exit(2)\n": "omi-lint: exit 2",
+            "print('not json')\n": "omi-lint: exit 0",
+            "print(json.dumps({'new': []}))\n": "omi-lint: exit 0",
+            "raise RuntimeError('boom')\n": "RuntimeError: boom",
+        }
+        for body, error in cases.items():
+            with self.subTest(error):
+                self.assertEqual(self._untested(body), (0, {"untested": [], "error": error}))
 
     def test_bad_branch_is_error_json(self):
         code, data = self.gate("rebase", "--branch", "task/missing")

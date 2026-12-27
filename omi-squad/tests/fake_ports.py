@@ -344,14 +344,25 @@ class FakeFeedback:
         return result
 
 
+class FakeWarnings:
+    """Records each warning's text."""
+
+    def __init__(self):
+        self.lines = []
+
+    def warn(self, text):
+        self.lines.append(text)
+
+
 def fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=None, clock=None,
-               files=None, slot_lock=None, templates=None, feedback=None, repos=None) -> Ports:
+               files=None, slot_lock=None, templates=None, feedback=None, repos=None, warnings=None) -> Ports:
     """A Ports bundle of fakes; arguments replace the matching fake. No `feedback`: no framework workspace."""
     return Ports(board=board or FakeBoard(), containers=containers or FakeContainers(),
                  jobs=jobs or FakeJobs(), state=state or FakeState(),
                  harnesses=harnesses or FakeHarnesses(), clock=clock or FakeClock(),
                  files=files or FakeFiles(), repos=repos or FakeRepos(), slot_lock=slot_lock or FakeSlotLock(),
-                 templates=templates or FakeTemplates(), feedback=feedback)
+                 templates=templates or FakeTemplates(), feedback=feedback,
+                 warnings=warnings or FakeWarnings())
 
 
 class PlanFakeBoard:

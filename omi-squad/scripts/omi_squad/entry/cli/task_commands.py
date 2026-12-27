@@ -62,6 +62,7 @@ def _cmd_fix(args, root):
     if not source.is_file():
         raise SquadError(f"{args.file}: no such file")
     p = wiring.pipeline_ports(sq, board)
+    docker_images.ensure_image(sq)   # a build here, not between this lock and the one `run` takes
     handle = p.merge_lock.lock_live(f"live-{args.key}")
     if handle is None:   # before the copy: a refused `fix` leaves no message for a later review to read
         return _refused(args.key)

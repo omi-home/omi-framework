@@ -89,6 +89,11 @@ class Clock(Protocol):
     def now(self) -> datetime: ...
 
 
+class Warnings(Protocol):
+    """A line the user sees that stops nothing."""
+    def warn(self, text: str) -> None: ...
+
+
 @dataclass(frozen=True)
 class Ports:
     board: Board
@@ -101,5 +106,6 @@ class Ports:
     repos: Repos
     slot_lock: SlotLockPort
     templates: Templates
+    warnings: Warnings
     feedback: Feedback | None = None   # None: the project names no framework workspace
     signs: Signs | None = None   # the live signs of this command; None: nothing is signed

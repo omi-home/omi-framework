@@ -18,11 +18,11 @@ def describe(cfg) -> str:
 
 
 def verify_commands(cfg) -> list[str]:
-    """Top-level commands first, then each app's, run inside the app folder."""
+    """Top-level commands first, then each app's `verify` and `lint`, run inside the app folder."""
     cmds = list(cfg.verify)
     for app in cfg.apps:
         folder = f'"{app.path}"' if " " in app.path else app.path
-        cmds += [c if app.path == "." else f"cd {folder} && {c}" for c in app.verify]
+        cmds += [c if app.path == "." else f"cd {folder} && {c}" for c in [*app.verify, *(cmd.run for cmd in app.lint)]]
     return cmds
 
 

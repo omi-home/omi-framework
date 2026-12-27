@@ -1,7 +1,6 @@
 """Collect a run: record its row, read its report, release skipped findings, write the summary."""
 import json
 import re
-import sys
 
 from ..domain.report import Outcome, parse_report
 from ..ports import Ports
@@ -19,7 +18,7 @@ def forward_usage_of_finished(p: Ports, key: str, account: str, parsed: dict) ->
     try:
         _forward_usage(p.board, account, parsed)
     except (SquadError, InfraError) as exc:
-        print(f"omi-squad: {key}: usage events of {account} not recorded: {exc}", file=sys.stderr)
+        p.warnings.warn(f"{key}: usage events of {account} not recorded: {exc}")
 
 
 def finish_row(p: Ports, key: str, meta: dict, parsed: dict, outcome: str) -> None:
@@ -43,7 +42,7 @@ def record_usage_limit(p: Ports, key: str, meta: dict, parsed: dict, name: str, 
 def _record(p: Ports, key: str, state: dict, run_file: str) -> dict:
     data = json.loads(p.files.read(key, run_file))
     meta = data["meta"]
-    parsed = p.harnesses.adapter(meta.get("harness")).parse_result(data["stdout"])
+    parsed = p.harnesses.adapter(meta.get("harness")).parse_result(data["stdout"], meta.get("model"))
     if data.get("stderr"):
         parsed["error"] = f"{parsed['error']}; stderr: {' '.join(data['stderr'].split())}"   # one stop line
     if run_file not in state["recorded"]:
@@ -71,7 +70,7 @@ def _summary(p: Ports, key: str, report: dict) -> None:
 
 def collect(p: Ports, key: str) -> Outcome:
     """Record unrecorded runs, then read the latest one and the report. Safe to run again. Then forward the run's
-    framework issues, whatever the outcome (their lines go to stderr: stdout carries `--json`)."""
+    framework issues, whatever the outcome (their lines are warnings)."""
     try:
         return _collect(p, key)
     finally:
@@ -85,7 +84,7 @@ def _forward_issues(p: Ports, key: str) -> None:
     except Exception as exc:   # any failure here costs only the forwarding, never the run
         lines = [f"{key} framework issues not forwarded ({exc}): runs/{key}/framework-issues.md"]
     for line in lines:
-        print(f"omi-squad: {line}", file=sys.stderr)
+        p.warnings.warn(line)
 
 
 def _collect(p: Ports, key: str) -> Outcome:

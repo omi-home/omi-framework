@@ -5,6 +5,7 @@ import time
 
 from ...shared.domain.naming import display_name
 from ...shared.domain.squad import Squad
+from ...shared.domain.squad_core import LINT_RESULT, lint_job
 from ...shared.domain.errors import DockerTimeout, InfraError, SquadError
 from ..domain.report import Outcome, parse_report
 from ..domain.usage_limit import reset_stamp
@@ -22,7 +23,6 @@ STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has
 START_RETRY_SECONDS = (5, 15, 30)   # a start that dies on the shared database lock retries the same pick (OMI-531)
 AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
 RUNNING_FILE = "running.json"   # the meta of the run whose harness is going; only a killed host command leaves it
-LINT_RESULT = "lint-result.json"   # omi-lint's answer on a finished engineer's run; the pipeline reads it once
 
 
 def numbered_file(p: Ports, key: str, prefix: str, suffix: str) -> str:
@@ -46,6 +46,15 @@ def _usage_limited(board, account: str, parsed: dict, now) -> bool:
                "--error", f"usage limit: resets {text['resets'] or 'unknown'}")
     return True
 
+
+def _session_to_continue(p: Ports, key: str, parsed: dict, run: dict, prefix: str, reason: str) -> dict:
+    """The stopped run's session, with a new `<prefix>-<n>.md` message that tells the next run to go on with it."""
+    message = numbered_file(p, key, prefix, ".md")
+    p.files.write(key, message, f"Your previous run stopped {reason}. Continue the task where you left off.\n")
+    return {"id": parsed["session_id"], "message": f"/runs/{key}/{message}", "model": run["model"],
+            "harness": run["harness"]}
+
+
 def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, finish: bool,
               level: str | None = None, profile: str | None = None, prefer: str | None = None,
               model: str | None = None, effort: str | None = None, session: dict | None = None,
@@ -63,9 +72,11 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     resuming the limited session when the new profile can, else rerunning from the pushed branch (its uncommitted
     leftovers dropped, its commits kept). An engineer slot is prepared with `--keep-work`: work an earlier run
     never pushed (an infra/quota stop, a collection that never finished) reaches the hub before the branch resets.
-    A gateway credential
+    A model that is down or a gateway credential
     error (`h.provider_unavailable`) on a picked, not forced, profile moves the step to the next profile of the level
-    the same way, without resting the account; none left → Outcome("infra"), or Outcome("quota") while one of them
+    the same way, without resting the account; with `finish` the work is pushed first, so a model-down move keeps
+    uncommitted work on the pushed branch; a later pick with the same account and model is passed by without a
+    run; none left → Outcome("infra"), or Outcome("quota") while one of them
     rests. A start that dies on the shared database lock (`h.start_locked`) finishes its row as `error` and
     retries the same pick, sleeping `START_RETRY_SECONDS` between tries, at most three retries per step;
     without one left the run ends as a plain failure. `model`/`effort` override the profile's."""
@@ -87,7 +98,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
 
     slot = slots_use.claim(p, sq, kind, key)
     tried, answer, continued, n, name = [], None, False, 0, None
-    skipped: tuple[str, ...] = ()   # profiles a gateway credential error passed by in this step
+    skipped: tuple[str, ...] = ()   # profiles passed by in this step: their model is unavailable
+    unavailable: set[tuple[str, str]] = set()   # (account, model) of each `provider_unavailable` in this step
     provider_error = None
     start_retries = 0   # locked-database retries spent in this step (OMI-531)
     try:
@@ -102,6 +114,10 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     if str(exc).startswith("quota:"):
                         return Outcome("quota", str(exc).removeprefix("quota:").strip())
                     raise
+                if (answer["account"], model or answer["model"]) in unavailable:
+                    skipped += (answer["profile"],)
+                    answer = None
+                    continue
                 if answer["account"] in tried:
                     return Outcome("quota", f"{answer['account']} hit its usage limit again in this step")
                 tried.append(answer["account"])
@@ -123,7 +139,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     name = picked
                 resuming = session is not None and _dispatch_resumable(p, answer, run_model, session["model"],
                                                               session.get("harness"))
-                argv = (h.resume_cmd(session["id"], session["message"], role, run_effort) if resuming
+                argv = (h.resume_cmd(session["id"], session["message"], role, run_model, run_effort) if resuming
                         else fresh(h, run_model, run_effort))
                 if kind == "eng" and n == 1:
                     p.board.assign(key, role)
@@ -159,8 +175,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
 
                 def lint():
                     try:
-                        result = p.jobs.job(name, "gate_job", "lint", "--root", "/ws",
-                                            "--task", f"/runs/{key}/lint.json")
+                        result = p.jobs.job(name, *lint_job(key))
                     except InfraError:
                         return   # the gate runs the same job, meets the same fault and stops with it
                     p.files.write(key, LINT_RESULT, json.dumps(result))
@@ -205,7 +220,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                         detail += f"; push failed: {push_error}"
                     p.board.agent_run(key, run=run["run_id"], outcome="error")
                     return Outcome("stalled", detail)
-                parsed = h.parse_result(result.stdout)
+                parsed = h.parse_result(result.stdout, run_model)
                 if resuming and not parsed["session_id"] and h.session_gone(result.stdout, result.stderr):
                     finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
                     session, continued = None, False   # once fresh, on the same pick: its account was not used up
@@ -219,8 +234,15 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 if not parsed["ok"] and not profile and h.provider_unavailable(result.stdout, result.stderr):
                     keep_run(result.stdout, result.stderr, parsed["session_id"])
                     finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
+                    if finish:
+                        push()   # the next run may reset the workspace, or there may be no next run
                     skipped += (answer["profile"],)
+                    unavailable.add((answer["account"], run_model))
                     provider_error = parsed["error"]
+                    if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
+                        session = _session_to_continue(p, key, parsed, run, "model-down",
+                                                       "because its model was unavailable")
+                        continued = True
                     tried.remove(answer["account"])   # never rested: the account's other models still work
                     answer = None
                     continue
@@ -228,11 +250,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
                                         numbered_file(p, key, "limited", ".json"), result.stdout)
                     if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
-                        message = numbered_file(p, key, "usage-limit", ".md")
-                        p.files.write(key, message, "Your previous run stopped at a usage limit. Continue the task "
-                                                    "where you left off.\n")
-                        session = {"id": parsed["session_id"], "message": f"/runs/{key}/{message}",
-                                   "model": run_model, "harness": answer["harness"]}
+                        session = _session_to_continue(p, key, parsed, run, "usage-limit", "at a usage limit")
                         continued = True
                     answer = None   # the limited account now rests: the next pick passes it by
                     continue

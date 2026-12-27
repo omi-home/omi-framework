@@ -1,13 +1,11 @@
 """Collect with fake ports: no run file is infra; a recorded run is read once (idempotent)."""
-import contextlib
-import io
 import json
 import unittest
 from pathlib import PurePosixPath
 
 import helpers  # noqa: F401
-from fake_ports import FakeBoard, FakeFeedback, FakeFiles, FakeState, fake_ports
-from omi_squad.agents.use_cases.collect import collect
+from fake_ports import FakeBoard, FakeFeedback, FakeFiles, FakeState, FakeWarnings, fake_ports
+from omi_squad.agents.use_cases.collect import collect, forward_usage_of_finished
 from omi_squad.shared.domain.squad import Squad
 
 
@@ -168,6 +166,16 @@ class CollectFakes(unittest.TestCase):
         self.assertEqual(outcome.kind, "infra")
         self.assertEqual(outcome.detail, "output limit: 32000 reasoning + 2 output tokens in one step")
 
+    def test_a_model_down_stop_read_back_names_the_model(self):
+        # Catches: a forced profile's stop, which collect reads back, not saying which model is down.
+        meta = {"profile": "engineer", "harness": "opencode", "model": "vendor/m1", "effort": "medium",
+                "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
+        event = {"type": "error", "sessionID": "s-1",
+                 "error": {"data": {"statusCode": 503, "message": "upstream failed"}}}
+        self.files.write("OMI-2", "run-1.json", json.dumps({"meta": meta, "stdout": json.dumps(event)}))
+        outcome = collect(fake_ports(board=self.board, files=self.files), "OMI-2")
+        self.assertEqual((outcome.kind, outcome.detail), ("infra", "HTTP 503 from vendor/m1: upstream failed"))
+
     def test_no_json_result_without_report_stays_infra(self):
         # Catches: a no-result run with no report being read as finished instead of `infra`.
         self._no_result_run(None)
@@ -209,11 +217,10 @@ class CollectForwardsIssues(unittest.TestCase):
         return files
 
     def _collect(self, files, feedback):
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            outcome = collect(fake_ports(board=FakeBoard(), state=FakeState(), files=files, feedback=feedback),
-                              "OMI-2")
-        return outcome, err.getvalue()
+        warnings = FakeWarnings()
+        outcome = collect(fake_ports(board=FakeBoard(), state=FakeState(), files=files, feedback=feedback,
+                                     warnings=warnings), "OMI-2")
+        return outcome, warnings.lines
 
     def test_outcome_same_with_and_without_the_file(self):
         # Catches: forwarding changing a run's outcome, or skipped on a blocked or reviewer run.
@@ -225,18 +232,18 @@ class CollectForwardsIssues(unittest.TestCase):
                 plain, _ = self._collect(self._files(role, report, False), FakeFeedback())
                 feedback = FakeFeedback()
                 files = self._files(role, report, True)
-                outcome, err = self._collect(files, feedback)
+                outcome, lines = self._collect(files, feedback)
                 self.assertEqual(outcome, plain)
-                self.assertEqual(err, "omi-squad: OMI-2 reported to omi-framework: OMI-101 (new)\n")
+                self.assertEqual(lines, ["OMI-2 reported to omi-framework: OMI-101 (new)"])
                 self.assertEqual(files.read("OMI-2", "framework-issues-sent-1.md"), ISSUE)
 
     def test_forwarded_on_infra_and_a_failing_board_never_raises(self):
         from omi_squad.shared.domain.errors import InfraError
         files = FakeFiles()
         files.write("OMI-2", "framework-issues.md", ISSUE)
-        outcome, err = self._collect(files, FakeFeedback([InfraError("busy")]))
+        outcome, lines = self._collect(files, FakeFeedback([InfraError("busy")]))
         self.assertEqual(outcome.kind, "infra")
-        self.assertEqual(err, "omi-squad: OMI-2 framework issue not sent (busy): runs/OMI-2/framework-issues.md\n")
+        self.assertEqual(lines, ["OMI-2 framework issue not sent (busy): runs/OMI-2/framework-issues.md"])
         self.assertEqual(files.read("OMI-2", "framework-issues.md"), ISSUE)
 
 
@@ -250,14 +257,29 @@ class CollectForwardsIssues(unittest.TestCase):
 
         report = "Status: DONE\nRulings: none\n"
         plain, _ = self._collect(self._files("engineer", report, False), FakeFeedback())
-        outcome, err = self._collect(self._files("engineer", report, True), FakeFeedback([RuntimeError("boom")]))
+        outcome, lines = self._collect(self._files("engineer", report, True), FakeFeedback([RuntimeError("boom")]))
         self.assertEqual(outcome, plain)
-        self.assertIn("framework issue not sent (boom)", err)
+        self.assertIn("framework issue not sent (boom)", lines[0])
         broken = Broken()
         broken.runs = self._files("engineer", report, True).runs
-        outcome, err = self._collect(broken, FakeFeedback())
+        outcome, lines = self._collect(broken, FakeFeedback())
         self.assertEqual(outcome, plain)
-        self.assertIn("framework issues not forwarded (disk gone)", err)
+        self.assertIn("framework issues not forwarded (disk gone)", lines[0])
+
+
+class CollectWarnsOfLostUsage(unittest.TestCase):
+    def test_a_board_that_refuses_the_usage_events_is_warned_of(self):
+        # Catches: the lost quota samples going unsaid, or the board's error failing a finished run.
+        from omi_squad.shared.domain.errors import InfraError
+
+        class Busy(FakeBoard):
+            def usage(self, account, event_line):
+                raise InfraError("busy")
+
+        warnings = FakeWarnings()
+        forward_usage_of_finished(fake_ports(board=Busy(), warnings=warnings), "OMI-2", "A",
+                                  {"rate_limit_events": ["{}"]})
+        self.assertEqual(warnings.lines, ["OMI-2: usage events of A not recorded: busy"])
 
 
 if __name__ == "__main__":

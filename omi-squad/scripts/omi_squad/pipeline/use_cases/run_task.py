@@ -14,7 +14,7 @@ from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
 from ..domain.lint_result import names_path
-from ..domain.stops import WAIT_FOR_MAIN, Stop, infra_resume, locked_stop
+from ..domain.stops import UNCOUNTED, WAIT_FOR_MAIN, Stop, infra_resume, locked_stop
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
 from ...shared.domain.errors import InfraError, SquadError
@@ -109,7 +109,7 @@ def _nudge_proof(p: Ports, sq: Squad, key: str, profile: str | None = None) -> S
     except InfraError:
         _forget_proof_nudge(p, key)
         raise
-    if stop and stop.kind in ("quota", "infra"):
+    if stop and stop.kind in UNCOUNTED:
         _forget_proof_nudge(p, key)
     return _nudge_no_report(p, sq, key, stop, profile=profile)
 

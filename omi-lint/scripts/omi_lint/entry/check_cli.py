@@ -17,14 +17,18 @@ from omi_lint.architecture.adapters.python_imports import PythonImports
 from omi_lint.architecture.adapters.web_imports import WebImports
 from omi_lint.architecture.use_cases.check_plan import check_plan
 from omi_lint.change.adapters.git_change import GitChange
-from omi_lint.change.domain.task_file import parse_task
+from omi_lint.change.adapters.shell import LocalShell
+from omi_lint.change.domain.groups import clean_groups, group_of
+from omi_lint.change.domain.task_file import LintTask, parse_task
+from omi_lint.change.domain.touched import touched_apps, touched_commands
 from omi_lint.change.use_cases.check_change import check_change
+from omi_lint.change.use_cases.run_linters import run_linters
 from omi_lint.architecture.use_cases.check_go import check_go
 from omi_lint.architecture.use_cases.check_web import check_web
 from omi_lint.architecture.use_cases.check_tree import check_tree
 from omi_lint.shared.adapters import state_store as store
 from omi_lint.shared.adapters.file_source import FileSource
-from omi_lint.shared.domain.config import SETTINGS_PATH, ConfigError
+from omi_lint.shared.domain.config import SETTINGS_PATH, App, ConfigError
 from omi_lint.shared.adapters.settings_file import load_config
 from omi_lint.layout.use_cases.check_layout import check_layout
 from omi_lint.database.adapters.migration_files import MigrationFiles
@@ -42,6 +46,7 @@ class CheckResult:
     baselined: int = 0
     mode: str = "block"
     off: list[str] = field(default_factory=list)
+    apps: list[App] = field(default_factory=list)
 
 
 def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
@@ -63,7 +68,8 @@ def run_check(root: Path, update_state: bool = True) -> CheckResult | None:
     found = sorted(found, key=lambda v: (v.path, v.line or 0, v.rule, v.problem))
     new, baselined = store.filter_new(cfg.root, found)
     off = [] if cfg.architecture else ["architecture"]
-    return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode, off=off)
+    return CheckResult(all=found, new=new, baselined=baselined, mode=cfg.mode, off=off,
+                       apps=cfg.apps)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -116,6 +122,33 @@ def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[in
     return 1 if findings else 0
 
 
+# The stacks the architecture rules read; a database app has no code for them.
+_ARCHITECTURE_STACKS = {"plugin", "python", "go", "react", "nextjs"}
+
+
+def _groups_ran(task: LintTask, result: CheckResult | None, report: str | None,
+                commands: list, touched: list[App]) -> tuple[set[str], list[str]]:
+    """(the groups that ran in full, the groups that are off) of a change check."""
+    ran, off = {"scope"}, []
+    if result is not None:
+        ran.add("layout")
+        off += result.off
+        stacks = {app.stack for app in touched} - {"database"}
+        if "architecture" not in result.off and stacks:
+            (ran.add if stacks <= _ARCHITECTURE_STACKS else off.append)("architecture")
+        if any(app.database for app in result.apps):
+            ran.add("database")
+    # A part turned off by `allow` puts its group in neither list.
+    if not task.allow & {"tests", "comments"}:
+        ran.add("losses")
+    if "tests" not in task.allow:
+        ran.add("tests")
+    if "proof" not in task.allow:
+        (off.append if report is None else ran.add)("proof")
+    (ran.add if commands else off.append)("linters")
+    return ran, off
+
+
 def _run_task(root: Path, task_path: str, args) -> int:
     """`--task FILE`: the tree's lines, then the change's, under `omi-lint:`; a change violation
     blocks in every mode, and the tree blocks as it does without `--task`."""
@@ -130,37 +163,59 @@ def _run_task(root: Path, task_path: str, args) -> int:
     try:
         result = run_check(root, update_state=False)
         source = GitChange(root / task.repo, task.base)
-        change = check_change(task, source)
+        report = None
+        if args._report_off:   # `omi-check.py` never judges the report
+            try:
+                report = Path(task.report).read_text(encoding="utf-8")
+            except FileNotFoundError:
+                pass
+            except (OSError, UnicodeDecodeError) as e:
+                print(f"omi-lint: cannot read report {task.report}: {getattr(e, 'strerror', None) or e}",
+                      file=sys.stderr)
+                return 2
+        change = check_change(task, source, report)
+        # Only `omi-lint.py` runs the project's commands: `omi-check.py` keeps its output and exit code.
+        commands = (touched_commands(result.apps, task.repo, source.changed())
+                    if args._report_off and result is not None else [])
+        touched = touched_apps(result.apps, task.repo, source.changed()) if result is not None else []
     except ConfigError as e:
         print(f"omi-lint: {e}", file=sys.stderr)
         return 2
     if change.uncommitted:
         print(f"omi-lint: {change.uncommitted} uncommitted file(s) not checked: commit first", file=sys.stderr)
+    # Last, and whatever else the change broke.
+    violations = change.violations + run_linters(commands, LocalShell(root))
+    ran, off = _groups_ran(task, result, report, commands, touched)
     mode = result.mode if result is not None else "block"
     if args.json:
-        payload = {"new": [], "baselined": 0, "change": [v.as_dict() for v in change.violations],
+        payload = {"new": [], "baselined": 0, "change": [v.as_dict() for v in violations],
                    "auto_scope": change.auto_scope, "mode": mode}
         if result is not None:
             payload["new"] = [v.as_dict() for v in result.new]
             payload["baselined"] = result.baselined
-            if getattr(args, "_report_off", False) and result.off:
-                payload["off"] = result.off
+        if args._report_off:
+            found = violations + (result.new if result is not None else [])
+            payload["clean"] = clean_groups(ran, {group_of(v.rule) for v in found})
+            if off:
+                payload["off"] = off
         print(json.dumps(payload, ensure_ascii=False))
     else:
         if result is not None:
             for v in result.new:
                 print(v.format())
-        for v in change.violations:
+        for v in violations:
             print(v.format())
-        if change.violations:
-            print(f"omi-lint: {len(change.violations)} violation(s) in the change")
+        if violations:
+            print(f"omi-lint: {len(violations)} violation(s) in the change")
         else:
             print("omi-lint: the change is OK")
-        if result is not None and getattr(args, "_report_off", False):
-            for name in result.off:
-                print(f"{name}: off (skills.{name})")
+        if args._report_off:
+            for name in off:
+                # Only a group the settings turn off names its key.
+                key = f" (skills.{name})" if result is not None and name in result.off else ""
+                print(f"{name}: off{key}")
     tree_blocks = bool(result is not None and result.new and result.mode == "block" and not args.warn)
-    return 1 if change.violations or tree_blocks else 0
+    return 1 if violations or tree_blocks else 0
 
 
 def main(argv: list[str] | None = None, report_off: bool = False) -> int:

@@ -2,7 +2,7 @@
 import unittest
 
 from fake_ports import lint_payload, violation
-from omi_squad.pipeline.domain.lint_result import blocking, gate_text, names_path, returnable
+from omi_squad.pipeline.domain.lint_result import blocking, gate_text, linter_output, names_path, returnable, review_lines, untested_lines
 
 
 class LintResult(unittest.TestCase):
@@ -26,6 +26,11 @@ class LintResult(unittest.TestCase):
             with self.subTest(ruling):
                 self.assertEqual(names_path(ruling, "b.go"), named)
 
+    def test_linter_output_is_a_fenced_block_or_nothing(self):
+        self.assertEqual(linter_output(lint_payload(linter_output="a\nb")),
+                         ["Last lines of the linters:", "```", "a\nb", "```"])
+        self.assertEqual(linter_output(lint_payload()), [])
+
     def test_gate_text_with_and_without_a_line(self):
         self.assertEqual(
             gate_text([violation("hidden-test", "t/test_a.py", "pytest cannot collect test_b", line=12, fix="move it"),
@@ -34,6 +39,42 @@ class LintResult(unittest.TestCase):
             "- t/test_a.py:12: [hidden-test] pytest cannot collect test_b → move it\n"
             "- a_test.go: [lost-tests] loses 5 test definitions (-5 +0) → restore them\n"
             "Fix them and commit.")
+
+    def test_review_lines_for_clean_and_off_groups(self):
+        # Catches: the reviewer told to skip a group that did not run, or not told that one is theirs.
+        clean = [{"group": "layout", "checks": "file and folder names"}, {"group": "scope", "checks": "files outside"}]
+        ran = ["omi-lint ran these rules on this diff without a violation; do not look for them again:",
+               "- layout: file and folder names", "- scope: files outside"]
+        off = ["These groups are off, so they are yours to check:", "- architecture", "- proof"]
+        names = ["architecture", "proof"]
+        for groups, expected in (({"clean": clean, "off": names}, ran + off), ({"clean": clean, "off": []}, ran),
+                                 ({"clean": [], "off": names}, off), ({"clean": [], "off": []}, []), (None, [])):
+            with self.subTest(groups=groups):
+                self.assertEqual(review_lines(groups), expected)
+
+    def test_linters_off_is_told_apart_from_the_groups_to_check(self):
+        # Catches: the reviewer asked to run linters, which it cannot, or a heading with no group under it.
+        heading = "These groups are off, so they are yours to check:"
+        none_ran = "The project has no linter commands for the changed apps, so no linter ran."
+        for off, expected in ((["linters", "architecture"], [heading, "- architecture", none_ran]),
+                              (["linters"], [none_ran]), (["architecture"], [heading, "- architecture"])):
+            with self.subTest(off=off):
+                self.assertEqual(review_lines({"clean": [], "off": off}), expected)
+
+    def test_untested_lines_name_each_place(self):
+        head = ("Added lines no test runs (a report, not a refusal; a missing test for a branch that matters is a "
+                "`risk`):")
+        place = violation("untested-lines", "a.go", "no test runs lines 3-4", line=3)
+        self.assertEqual(untested_lines([]), [])
+        self.assertEqual(untested_lines([place]), [head, "- a.go: no test runs lines 3-4"])
+
+    def test_untested_lines_stop_at_30(self):
+        # Catches: a large untested change flooding the review request, or places dropped without saying so.
+        places = [violation("untested-lines", f"a{i}.go", "no test runs line 1", line=1) for i in range(31)]
+        out = untested_lines(places)
+        self.assertEqual(out[1:], [f"- a{i}.go: no test runs line 1" for i in range(30)]
+                         + ["- and 1 more, see summary.md"])
+        self.assertEqual(len(untested_lines(places[:30])), 31)
 
 
 if __name__ == "__main__":

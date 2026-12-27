@@ -89,7 +89,7 @@ uses but keeps no database project for), offer the skeleton; ask before running 
 - `scaffold` never overwrites a file and prints what it created. Never move existing files. When a Go project already has another layout, offer to write its `layers` table and do not move its files; `scaffold` and `lint` refuse an app with `layers` and write nothing there.
 - For each `go`, `react` or `nextjs` app, offer `<omi-setup> lint --app <path>`: it needs `"architecture": true` (else it
   refuses, exit 1), writes the
-  linter config the app lacks and adds the lint command to its `verify`. An existing config
+  linter config the app lacks and adds the lint command to its `lint`, moving it there when `verify` holds it. An existing config
   stays as it is; show the user the lines it prints to add (for Go, the `linters:` block to merge into
   its own golangci config, unless that already holds both `domain` and `usecase` globs). It installs nothing: tell the
   user the install command it prints.

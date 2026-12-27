@@ -27,3 +27,36 @@ def returnable(result: dict, rulings: list[str]) -> list[dict]:
 
 def gate_text(violations: list[dict]) -> str:
     return "\n".join(["The gate refused the change:", *(f"- {line(v)}" for v in violations), "Fix them and commit."])
+
+
+def linter_output(result: dict) -> list[str]:
+    """What the refusing linters said last; empty when no linter refused."""
+    if "linter_output" not in result:
+        return []
+    return ["Last lines of the linters:", "```", result["linter_output"], "```"]
+
+
+def untested_lines(places: list[dict]) -> list[str]:
+    """The reviewer's report of added lines no test runs, at most 30 places; empty when there are none."""
+    if not places:
+        return []
+    more = [f"- and {len(places) - 30} more, see summary.md"] if len(places) > 30 else []
+    return ["Added lines no test runs (a report, not a refusal; a missing test for a branch that matters is a "
+            "`risk`):", *(f"- {v['path']}: {v['problem']}" for v in places[:30]), *more]
+
+
+def review_lines(groups: dict | None) -> list[str]:
+    """What the reviewer need not look for again, and which rule groups are off, from the run state's
+    `lint_groups`; empty when there is nothing to say."""
+    if groups is None:
+        return []
+    lines = []
+    if groups["clean"]:
+        lines += ["omi-lint ran these rules on this diff without a violation; do not look for them again:",
+                  *(f"- {g['group']}: {g['checks']}" for g in groups["clean"])]
+    yours = [name for name in groups["off"] if name != "linters"]   # a reviewer cannot run a linter
+    if yours:
+        lines += ["These groups are off, so they are yours to check:", *(f"- {name}" for name in yours)]
+    if "linters" in groups["off"]:
+        lines.append("The project has no linter commands for the changed apps, so no linter ran.")
+    return lines

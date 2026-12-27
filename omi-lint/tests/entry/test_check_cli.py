@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import make_project, run_main
+from helpers import SCRIPTS, make_project, run_main
 
 
 def run_lint(argv):
@@ -352,6 +352,36 @@ class TaskMode(unittest.TestCase):
         self.assertEqual(len(out.strip().splitlines()), 1, out)
         self.assertNotIn("Traceback", out)
 
+    def test_missing_report_turns_proof_off(self):
+        # Catches: a report file that is not there being an error instead of turning proof off.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(ws / "absent.md")}), encoding="utf-8")
+        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("the change is OK", out)
+
+    def test_report_that_is_a_folder_exits_2(self):
+        # Catches: an unreadable report (a folder) silently turning the proof rule off.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        folder = ws / "reportdir"
+        folder.mkdir()
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(folder)}), encoding="utf-8")
+        code, out = run_lint(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"omi-lint: cannot read report {folder}:", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_non_utf8_report_exits_2(self):
+        # Catches: a report that is not UTF-8 silently turning the proof rule off.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        report = ws / "report.md"
+        report.write_bytes(b"\xff\xfeProof:")
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(report)}), encoding="utf-8")
+        code, out = run_lint(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"omi-lint: cannot read report {report}:", out)
+        self.assertNotIn("Traceback", out)
+
     def test_untracked_file_stderr_line(self):
         # Catches: an untracked file vanishing, or being judged as if committed.
         ws, task_file, work = make_task_repo(self.tmp)
@@ -359,6 +389,150 @@ class TaskMode(unittest.TestCase):
         code, out = run_main(["--root", str(ws), "--task", str(task_file)])
         self.assertEqual(code, 0, out)
         self.assertIn("omi-lint: 1 uncommitted file(s) not checked: commit first", out)
+
+
+def lint_workspace(tmp, command, **app):
+    """A task repo changing a.py, in a workspace whose app `work` has `command` as its linter."""
+    ws, task_file, work = make_task_repo(tmp, extra_files={"a.py": "x = 2\n"})
+    skills = {"apps": [{"path": "work", "stack": "plugin", "lint": [command], **app}]}
+    make_project(ws, skills, {"work/probe.py": "import sys\nprint('LINTER SAYS')\nsys.exit(1)\n"})
+    return ws, task_file, work
+
+
+PROBE = f'"{sys.executable}" probe.py'
+
+
+def lint_process(*argv, script="omi-lint.py"):
+    command = [sys.executable, str(SCRIPTS / script)]
+    if script == "omi-lint.py":
+        command.append("check")
+    return subprocess.run([*command, *argv], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=60)
+
+
+class TaskGroups(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def groups(self, ws, task_file):
+        code, out = run_lint(["--root", str(ws), "--task", str(task_file), "--json"])
+        payload = json.loads(out.strip().splitlines()[-1])  # stderr lines come first
+        return [c["group"] for c in payload["clean"]], payload.get("off", [])
+
+    def set_task(self, task_file, **values):
+        task_file.write_text(json.dumps({**TASK_KEYS, **values}), encoding="utf-8")
+
+    def test_task_json_names_clean_and_off_groups(self):
+        # Catches: a group reported clean when it did not run, or one with a violation reported clean.
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})
+        self.set_task(task_file, report=str(ws / "absent.md"))
+        self.assertEqual(self.groups(ws, task_file), (["losses", "tests"], ["proof", "linters"]))
+        make_project(ws, {"apps": [{"path": "work", "stack": "plugin"}], "architecture": True}, {})
+        (ws / "report.md").write_text("Proof: none (nothing new)\n", encoding="utf-8")
+        self.set_task(task_file, files=["b.py"], report=str(ws / "report.md"))
+        self.assertEqual(self.groups(ws, task_file),
+                         (["architecture", "layout", "scope", "losses", "tests", "proof"], ["linters"]))
+
+    def test_database_runs_only_with_a_database_and_a_tree_violation_is_not_clean(self):
+        ws, task_file, _ = make_task_repo(self.tmp)
+        make_project(ws, {"apps": [{"path": "work", "stack": "go", "database": "postgres"}]},
+                     {"work/Bad.go": ""})
+        clean, off = self.groups(ws, task_file)
+        self.assertIn("database", clean)
+        self.assertNotIn("layout", clean)
+        self.assertNotIn("architecture", clean)
+        self.assertIn("architecture", off)
+
+    def test_allow_takes_losses_and_tests_out_of_both_lists(self):
+        ws, task_file, _ = make_task_repo(self.tmp)
+        for allow, gone in ((["comments"], {"losses"}), (["tests"], {"losses", "tests"})):
+            self.set_task(task_file, allow=allow)
+            clean, off = self.groups(ws, task_file)
+            self.assertEqual({"losses", "tests"} - set(clean), gone, allow)
+            self.assertFalse(gone & set(off), allow)
+
+    def test_allowed_proof_is_in_neither_list_and_a_missing_report_is_off(self):
+        # Catches: an allowed proof rule named off or clean, or a missing report not named at all.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        for report in (str(task_file), str(ws / "absent.md")):
+            with self.subTest(report=report):
+                self.set_task(task_file, allow=["proof"], report=report)
+                clean, off = self.groups(ws, task_file)
+                self.assertNotIn("proof", clean)
+                self.assertNotIn("proof", off)
+        self.set_task(task_file, report=str(ws / "absent.md"))
+        clean, off = self.groups(ws, task_file)
+        self.assertNotIn("proof", clean)
+        self.assertIn("proof", off)
+
+    def test_architecture_is_clean_only_where_it_ran(self):
+        # Catches: architecture reported clean for a stack it has no rule for, or for an untouched app.
+        apps = [{"path": "work/py", "stack": "python"}, {"path": "work/net", "stack": "dotnet"},
+                {"path": "work/db", "stack": "database", "database": "postgres"}]
+        cases = ((["py/n.md"], True, False), (["net/n.md"], False, True), (["py/n.md", "net/n.md"], False, True),
+                 (["n.md"], False, False), (["db/n.md"], False, False), (["db/n.md", "py/n.md"], True, False))
+        for number, (changed, ran, is_off) in enumerate(cases):
+            with self.subTest(changed=changed):
+                ws, task_file, _ = make_task_repo(f"{self.tmp}/{number}", extra_files=dict.fromkeys(changed, "x\n"))
+                make_project(ws, {"apps": apps, "architecture": True}, dict.fromkeys(
+                    (f"work/{name}/.keep" for name in ("py", "net", "db")), ""))
+                clean, off = self.groups(ws, task_file)
+                self.assertEqual(("architecture" in clean, "architecture" in off), (ran, is_off))
+                _, out = run_lint(["--root", str(ws), "--task", str(task_file)])
+                self.assertEqual("architecture: off" in out.splitlines(), is_off, out)
+                self.assertNotIn("skills.architecture", out)
+
+    def test_omi_check_never_judges_the_report(self):
+        # Catches: omi-check.py refusing a Proof line, which it did not judge before the rule.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        (ws / "report.md").write_text("Proof: tests pass\n", encoding="utf-8")
+        self.set_task(task_file, report=str(ws / "report.md"))
+        argv = ("--root", str(ws), "--task", str(task_file))
+        self.assertIn("[proof]", lint_process(*argv).stdout)
+        done = lint_process(*argv, script="omi-check.py")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("[proof]", done.stdout)
+
+    def test_text_names_proof_and_linters_off(self):
+        ws, task_file, _ = make_task_repo(self.tmp)
+        code, out = run_lint(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.strip().splitlines()[-2:], ["proof: off", "linters: off"])
+
+    def test_json_is_valid_when_a_linter_prints(self):
+        ws, task_file, _ = lint_workspace(self.tmp, PROBE)
+        done = lint_process("--root", str(ws), "--task", str(task_file), "--json")
+        self.assertEqual(done.returncode, 1, done.stderr)
+        payload = json.loads(done.stdout)
+        self.assertEqual([(v["rule"], v["path"]) for v in payload["change"]], [("linters", "work")])
+        self.assertNotIn("linters", [c["group"] for c in payload["clean"]])
+        self.assertNotIn("linters", payload.get("off", []))
+        self.assertIn("LINTER SAYS", done.stderr)
+
+    def test_linters_run_with_other_violations_and_block_in_warn_mode(self):
+        ws, task_file, _ = lint_workspace(self.tmp, PROBE)
+        self.set_task(task_file, files=[])
+        settings = ws / ".omi/omi-setting.json"
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        data["skills"]["mode"] = "warn"
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        done = lint_process("--root", str(ws), "--task", str(task_file), "--warn", "--json")
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual([v["rule"] for v in json.loads(done.stdout)["change"]], ["scope", "linters"])
+
+    def test_without_task_no_linter_runs(self):
+        # Catches: a plain check, or the old omi-check.py with --task, running a project's command.
+        ws, task_file, _ = lint_workspace(self.tmp, PROBE)
+        for argv, script in ((["--root", str(ws)], "omi-lint.py"),
+                             (["--root", str(ws), "--task", str(task_file)], "omi-check.py")):
+            done = lint_process(*argv, script=script)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertNotIn("LINTER SAYS", done.stdout + done.stderr)
+            self.assertNotIn("linters", done.stdout)
+        done = lint_process("--root", str(ws), "--task", str(task_file), "--json", script="omi-check.py")
+        self.assertNotIn("clean", json.loads(done.stdout))
 
 
 if __name__ == "__main__":

@@ -153,6 +153,14 @@ class Hooks(unittest.TestCase):
         _, out = run_hook("session_start.py", root, "SessionStart")
         self.assertIn('make lint; cd api && go test ./...; cd "my web" && npm test', out)
 
+    def test_session_start_names_lint_commands_after_verify(self):
+        # Catches: a linter moved from `verify` to `lint` vanishing from what Claude is told to run.
+        cfg = {"apps": [{"path": "api", "stack": "go", "verify": ["go test ./..."], "lint": ["go vet ./..."]},
+                        {"path": "my web", "stack": "react", "lint": [{"run": "npx eslint .", "paths": ["src"]}]}]}
+        root = make_project(self.tmp, cfg, {"api/cmd/api/main.go": "", "my web/src/App.tsx": ""})
+        _, out = run_hook("session_start.py", root, "SessionStart")
+        self.assertIn('cd api && go test ./...; cd api && go vet ./...; cd "my web" && npx eslint .', out)
+
     def test_session_start_flags_legacy_config(self):
         # Catches: a workspace staying on the legacy file until it silently stops working in 0.6.0.
         root = make_project(self.tmp, CFG, FILES, legacy=True)

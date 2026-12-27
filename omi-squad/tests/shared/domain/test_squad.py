@@ -3,9 +3,10 @@ import dataclasses
 import unittest
 from pathlib import PurePath
 
+import helpers  # noqa: F401
 from omi_squad.shared.domain.errors import ConfigError
 from omi_squad.shared.domain import squad
-from omi_squad.shared.domain.squad import Squad, covers, label_of, verify_entries
+from omi_squad.shared.domain.squad import Squad, coverage_of, covers, label_of, lint_entries, verify_entries
 
 
 class VerifyEntries(unittest.TestCase):
@@ -18,6 +19,20 @@ class VerifyEntries(unittest.TestCase):
         for bad in ({"paths": ["a"]}, 42, {"run": ""}):
             with self.assertRaisesRegex(ConfigError, "'verify' entry 2 needs a non-empty 'run'"):
                 verify_entries({"path": "fw", "verify": ["ok", bad]})
+
+    def test_coverage_of(self):
+        app = {"path": "fw", "verify": ["a", {"run": "b", "coverage": "c.out"}, {"run": "d"}]}
+        self.assertEqual([coverage_of(app, c) for c in ("a", "b", "d", "other")], [None, "c.out", None, None])
+
+    def test_lint_entries(self):
+        app = {"path": "fw", "verify": ["v"], "lint": ["a", {"run": "b", "paths": ["./x/"]}]}
+        self.assertEqual(lint_entries(app), [("a", []), ("b", ["x"])])
+        self.assertEqual(lint_entries({"path": "fw", "verify": ["v"]}), [])
+
+    def test_lint_entries_name_their_key_in_the_error(self):
+        # Catches: a broken `lint` entry reported as a `verify` one, so the user looks in the wrong list.
+        with self.assertRaisesRegex(ConfigError, "fw: 'lint' entry 2 needs a non-empty 'run'"):
+            lint_entries({"path": "fw", "verify": ["v"], "lint": ["ok", {"paths": ["a"]}]})
 
     def test_covers(self):
         self.assertTrue(covers("fw", "fw", ["omi-squad"], ["omi-squad/tests/t.py"]))

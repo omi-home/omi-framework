@@ -1,4 +1,4 @@
-"""The branch's change, as the check_change use case reads it."""
+"""What the change use cases read and run: the branch's change and the project's commands."""
 from typing import Protocol
 
 
@@ -27,4 +27,16 @@ class ChangeSource(Protocol):
 
     def uncommitted(self) -> int:
         """How many files differ from HEAD without being committed."""
+        ...
+
+    def has_test(self, name: str) -> bool:
+        """Whether a test function/method named `name` exists at HEAD."""
+        ...
+
+
+class Shell(Protocol):
+    """The project's own commands, as the run_linters use case runs them."""
+
+    def run(self, command: str, cwd: str) -> int:
+        """Run `command` in the workspace-relative folder `cwd`; its exit code."""
         ...

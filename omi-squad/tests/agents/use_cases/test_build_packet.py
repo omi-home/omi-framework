@@ -143,7 +143,9 @@ class Packet(unittest.TestCase):
         self.assertIn(f"{f1} sandbox/api/web/orders.go:L3 nit: tidy", text)
         self.assertNotIn(risk, text)
         self.assertNotIn(other, text)
-        self.assertIn('Ruling: skip F-n <reason>', text)
+        self.assertIn('\nFix each in its own commit with "(F-n)" in the subject. The type fits the change: "fix:" only '
+                      'when behaviour changes, else "refactor:", "test:" or "docs:". Or write "Ruling: skip F-n <reason>" '
+                      'in the report.\n', text)
         self.assertIn('If a fix needs a file outside this task\'s Files, do not touch that file: '
                       'write "Ruling: skip F-n outside Files: <path>" instead.', text)
         self.assertEqual(self.board.finding("show", f1)["status"], "planned")

@@ -31,18 +31,34 @@ def _norm(path: str) -> str:
     return "" if path == "." else path
 
 
-def verify_entries(app: dict) -> list[tuple[str, list[str]]]:
-    """(command, paths) per `verify` entry: a string runs always (no paths); an object may name the paths it covers."""
+def _entries(app: dict, key: str) -> list[tuple[str, list[str]]]:
+    """(command, paths) per entry of the app's `key`: a string has no paths; an object may name the paths it covers."""
     entries = []
-    for i, entry in enumerate(app.get("verify", []), 1):
+    for i, entry in enumerate(app.get(key, []), 1):
         if isinstance(entry, str):
             entries.append((entry, []))
         elif isinstance(entry, dict) and isinstance(entry.get("run"), str) and entry["run"]:
             entries.append((entry["run"], [_norm(p) for p in entry.get("paths", [])]))
         else:
             raise ConfigError(f".omi/omi-setting.json: {app.get('path', '?')}: "
-                              f"'verify' entry {i} needs a non-empty 'run'")
+                              f"'{key}' entry {i} needs a non-empty 'run'")
     return entries
+
+
+def verify_entries(app: dict) -> list[tuple[str, list[str]]]:
+    """(command, paths) per `verify` entry; one without paths runs always."""
+    return _entries(app, "verify")
+
+
+def lint_entries(app: dict) -> list[tuple[str, list[str]]]:
+    """(command, paths) per `lint` entry, the project's own linters."""
+    return _entries(app, "lint")
+
+
+def coverage_of(app: dict, command: str) -> str | None:
+    """The `coverage` file (relative to the app) of the `verify` entry that runs `command`, if it has one."""
+    return next((entry["coverage"] for entry in app.get("verify", [])
+                 if isinstance(entry, dict) and entry.get("run") == command and entry.get("coverage")), None)
 
 
 def covers(app_path: str, repo: str, paths: list[str], files: list[str]) -> bool:

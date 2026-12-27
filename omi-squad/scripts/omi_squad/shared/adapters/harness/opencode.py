@@ -9,6 +9,8 @@ import re
 import shutil
 from pathlib import Path
 
+from ...domain.model_down import MODEL_DOWN
+
 NAME = "opencode"
 HOME = "/home/node/.local/share/opencode"
 RESUME_ACROSS_ACCOUNTS = True
@@ -29,9 +31,9 @@ def build_cmd(packet: str, role: str, model: str, effort: str) -> list[str]:
     return ["opencode", "run", "--format", "json", "-m", f"omi/{model}", prompt]
 
 
-def resume_cmd(session_id: str, message_file: str, role: str, effort: str) -> list[str]:
-    """`effort` is accepted for the shared adapter contract; the resume reads the config `files_for` rewrote
-    before it, which carries the new effort (and keeps the model)."""
+def resume_cmd(session_id: str, message_file: str, role: str, model: str, effort: str) -> list[str]:
+    """`model` and `effort` are accepted for the shared adapter contract; the resume reads the config `files_for`
+    rewrote before it, which names the model and carries the new effort."""
     report = "named in the task packet" if role == "engineer" else "it names"
     again = "Read the task packet again first: it may have changed. " if role in ("engineer", "reviewer") else ""
     prompt = (f"Read {message_file} and act on it. {again}"
@@ -125,14 +127,27 @@ def _error_message(event: dict) -> str:
     return str(err or "error event")
 
 
+def _status_code(event: dict) -> int | None:
+    """The HTTP status code of an error event (`error.data.statusCode`)."""
+    err = event.get("error")
+    data = err.get("data") if isinstance(err, dict) else None
+    code = data.get("statusCode") if isinstance(data, dict) else None
+    return code if isinstance(code, int) else None
+
+
+def _unavailable_events(events: list[dict]) -> list[dict]:
+    return [e for e in events if e.get("type") == "error" and
+            (_status_code(e) in MODEL_DOWN or PROVIDER_UNAVAILABLE.search(_error_message(e)))]
+
+
 def provider_unavailable(stdout: str, stderr: str) -> bool:
-    """The gateway has no working credentials for the model's provider: another profile of the level may run.
-    Only the error events and stderr count; a tool's output may quote anything."""
-    errors = [_error_message(e) for e in _events(stdout) if e.get("type") == "error"]
-    return bool(PROVIDER_UNAVAILABLE.search("\n".join([*errors, stderr or ""])))
+    """The model is down (`MODEL_DOWN`) or the gateway has no working credentials for its provider: another profile
+    of the level may run. Only the error events and stderr count; a tool's output may quote anything."""
+    return bool(_unavailable_events(_events(stdout)) or PROVIDER_UNAVAILABLE.search(stderr or ""))
 
 
-def parse_result(stdout: str) -> dict:
+def parse_result(stdout: str, model: str | None = None) -> dict:
+    """The run's totals and its error; `model` is the one it ran on, which no event names, for the error text."""
     events = _events(stdout)
     empty = {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None,
              "cache_read_tokens": None, "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None,
@@ -167,6 +182,9 @@ def parse_result(stdout: str) -> dict:
         tokens = finishes[-1].get("tokens") or {}
         error = (f"output limit: {tokens.get('reasoning') or 0} reasoning + "
                  f"{tokens.get('output') or 0} output tokens in one step")
+    elif down := next((e for e in _unavailable_events(events) if _status_code(e)), None):
+        source = f" from {model}" if model else ""
+        error = f"HTTP {_status_code(down)}{source}: {' '.join(_error_message(down).split())[:200]}"
     elif not ok:
         detail = errors[0] if errors else (stdout or "").strip()[-200:]
         detail = " ".join(detail.split())[:200]

@@ -61,6 +61,19 @@ class GitChange:
     def head_text(self, path: str) -> str:
         return self._show(f"HEAD:{path}")
 
+    def has_test(self, name: str) -> bool:
+        pattern = rf"(def|class|func( \([^)]*\))?|void|Task) {name}"
+        result = subprocess.run(
+            ["git", "-C", str(self._repo), "-c", "core.quotepath=off",
+             "grep", "-q", "-w", "-E", "-e", pattern, "HEAD"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if result.returncode == 0:
+            return True
+        if result.returncode == 1:
+            return False
+        lines = result.stderr.splitlines()
+        raise ConfigError(f"git grep: {lines[-1] if lines else 'failed'}")
+
     def uncommitted(self) -> int:
         tracked = len(self._git("diff", "--name-only", "HEAD").splitlines())
         untracked = len(self._git("ls-files", "--others", "--exclude-standard").splitlines())

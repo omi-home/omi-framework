@@ -50,13 +50,14 @@ class FakeSettings:
 
 
 class WriteLint(unittest.TestCase):
-    def test_new_go_app_gets_config_and_verify_once(self):
+    def test_new_go_app_gets_config_and_lint_once(self):
         # Catches: no config written, or the command added twice on a second run.
         disk, settings = {}, FakeSettings([{"path": "api", "stack": "go", "verify": ["go test ./..."]}])
         lines = write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
         self.assertEqual(disk, {"/p/api/.golangci.yml": FILES["go"][".golangci.yml"]})
-        self.assertEqual(settings.data["skills"]["apps"][0]["verify"], ["go test ./...", "golangci-lint run ./..."])
-        self.assertTrue(any("golangci-lint" in line for line in lines))
+        app = settings.data["skills"]["apps"][0]
+        self.assertEqual((app["verify"], app["lint"]), (["go test ./..."], ["golangci-lint run ./..."]))
+        self.assertIn("added golangci-lint run ./... to lint of api", lines)
         before, saves = copy.deepcopy(settings.data), settings.saves
         write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
         self.assertEqual((settings.data, settings.saves), (before, saves))
@@ -98,7 +99,7 @@ class WriteLint(unittest.TestCase):
         text = "\n".join(lines)
         self.assertIn('import omi from "./eslint.omi.mjs";', text)
         self.assertIn("...omi", text)
-        self.assertEqual(settings.data["skills"]["apps"][0]["verify"], ["npx --no-install eslint ."])
+        self.assertEqual(settings.data["skills"]["apps"][0]["lint"], ["npx --no-install eslint ."])
 
     def test_new_web_app_gets_both_files_and_a_second_run_is_silent_on_disk(self):
         disk, settings = {}, FakeSettings([{"path": ".", "stack": "nextjs"}])
@@ -109,10 +110,41 @@ class WriteLint(unittest.TestCase):
         self.assertEqual(disk, before)
         self.assertNotIn("...omi", "\n".join(lines))  # the config already holds the import
 
-    def test_command_given_as_object_counts_as_present(self):
-        settings = FakeSettings([{"path": "api", "stack": "go", "verify": [{"run": "golangci-lint run ./..."}]}])
+    def test_command_in_verify_is_moved_to_lint(self):
+        # Catches: the linter running twice, a second run duplicating it, or the entry's paths lost.
+        command = "golangci-lint run ./..."
+        for entry, moved in ((command, command),
+                             ({"run": command, "paths": ["x"]}, {"run": command, "paths": ["x"]}),
+                             ({"run": command, "coverage": "c.out"}, {"run": command})):
+            with self.subTest(entry=entry):
+                settings = FakeSettings([{"path": "api", "stack": "go", "verify": ["go test ./...", entry]}])
+                lines = write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
+                app = settings.data["skills"]["apps"][0]
+                self.assertEqual((app["verify"], app["lint"]), (["go test ./..."], [moved]))
+                self.assertIn(f"moved {command} from verify to lint of api", lines)
+                self.assertFalse(any(line.startswith("added ") for line in lines))
+                write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
+                self.assertEqual((settings.data["skills"]["apps"][0], settings.saves), (app, 1))
+
+    def test_command_in_both_lists_is_removed_from_verify_only(self):
+        command = "golangci-lint run ./..."
+        settings = FakeSettings([{"path": "api", "stack": "go", "verify": [command], "lint": [command]}])
+        lines = write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
+        app = settings.data["skills"]["apps"][0]
+        self.assertEqual((app["verify"], app["lint"]), ([], [command]))
+        self.assertIn(f"moved {command} from verify to lint of api", lines)
+
+    def test_command_given_as_object_in_lint_counts_as_present(self):
+        settings = FakeSettings([{"path": "api", "stack": "go", "lint": [{"run": "golangci-lint run ./..."}]}])
         write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
         self.assertEqual(settings.saves, 0)
+
+    def test_longer_command_holding_the_linter_stays_in_verify(self):
+        longer = "golangci-lint run ./... && go test ./..."
+        settings = FakeSettings([{"path": "api", "stack": "go", "verify": [longer]}])
+        write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
+        app = settings.data["skills"]["apps"][0]
+        self.assertEqual((app["verify"], app["lint"]), ([longer], ["golangci-lint run ./..."]))
 
     def test_legacy_eslint_config_gets_only_the_omi_file(self):
         # Catches: an eslint.config.mjs written beside an .eslintrc, which eslint 9 would then use alone.

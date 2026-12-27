@@ -103,26 +103,25 @@ class ClaudeCode(unittest.TestCase):
         self.assertNotIn(claudecode.TOKEN_ENV, " ".join(argv))
 
     def test_resume_cmd(self):
-        # Catches: a resume dropping the profile's effort to Claude Code's default (medium), or pinning a model
-        # the session must keep.
-        argv = claudecode.resume_cmd("s-1", "/runs/OMI-1/fix-1.md", "reviewer", "high")
+        # Catches: a resume dropping the profile's effort to Claude Code's default (medium), or its model to the
+        # CLI's default (a session whose first request failed names none).
+        argv = claudecode.resume_cmd("s-1", "/runs/OMI-1/fix-1.md", "reviewer", "m-one", "high")
         self.assertIn("/runs/OMI-1/fix-1.md", argv[2])
         joined = " ".join(argv)
-        self.assertIn("--resume s-1", joined)
+        self.assertIn("--resume s-1 --model m-one", joined)
         self.assertIn("--effort high", joined)
         self.assertIn("--plugin-dir /opt/omi/reviewer", joined)
-        self.assertNotIn("--model", argv)
         self.assertIn("--output-format stream-json --verbose", joined)
         self.assertNotIn("--bare", joined)
 
     def test_resume_prompt_names_the_report_by_role(self):
         # Catches: a reviewer told to update a report "named in the task packet" (its message file is the review request).
-        engineer = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", "engineer", "high")[2]
+        engineer = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", "engineer", "m-one", "high")[2]
         self.assertIn("named in the task packet", engineer)
         self.assertIn("Read the task packet again first: it may have changed.", engineer)
         for role in ("reviewer", "quality-control-engineer"):
             with self.subTest(role=role):
-                prompt = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", role, "high")[2]
+                prompt = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", role, "m-one", "high")[2]
                 self.assertIn("Update the report file it names", prompt)
                 self.assertNotIn("named in the task packet", prompt)
                 self.assertEqual("Read the task packet again first" in prompt, role == "reviewer")
@@ -156,9 +155,45 @@ class ClaudeCode(unittest.TestCase):
     def test_transcript_glob(self):
         self.assertEqual(claudecode.transcript_glob("s-1"), "/home/node/.claude/projects/*/s-1.jsonl")
 
-    def test_provider_unavailable_is_false(self):
-        # Catches: a Claude Code run failing over to another profile on an error only a gateway gives.
-        self.assertFalse(claudecode.provider_unavailable("", "No active credentials for provider: x"))
+    def failed(self, text, **extra):
+        return json.dumps({"type": "result", "subtype": "success", "is_error": True, "session_id": "s",
+                           "result": text, **extra})
+
+    def test_provider_unavailable_false_for_other_errors(self):
+        # Catches: a run moved to another profile on an error that is not the model being down.
+        quoted = "API Error: 503 upstream says 503."
+        tool = json.dumps({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t", "content": quoted}]}})
+        text = json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": quoted}]}})
+        for stdout, stderr in (("", "No active credentials for provider: x"),
+                               (self.failed("API Error: 429 slow down", api_error_status=429), ""),
+                               (self.failed(quoted, api_error_status=500), ""),
+                               (self.failed("API Error: 500 boom"), ""),
+                               (self.failed(f"the test printed {quoted}"), ""),
+                               (json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                                            "session_id": "s", "result": quoted}), ""),
+                               (f"{tool}\n{text}\n" + self.failed("boom", api_error_status=None), ""),
+                               (f"{tool}\n{text}", quoted)):
+            with self.subTest(stdout=stdout, stderr=stderr):
+                self.assertFalse(claudecode.provider_unavailable(stdout, stderr))
+
+    def test_provider_unavailable_on_each_model_down_status(self):
+        # Catches: a Claude Code run stopping as infra while another profile's model is up.
+        for code in (502, 503, 504, 529):
+            for line in (self.failed("upstream is down", api_error_status=code),
+                         self.failed(f"API Error: {code} upstream says {code}."),
+                         self.failed(f"API Error: {code} upstream says {code}.", api_error_status=None)):
+                with self.subTest(line=line):
+                    self.assertTrue(claudecode.provider_unavailable(line, ""))
+
+    def test_model_down_error_names_code_and_model(self):
+        # Catches: a stop that does not say which model was down, or a changed text for any other error.
+        text = "API Error: 503 upstream says 503. " + "x" * 300
+        line = self.failed(text, api_error_status=503)
+        self.assertEqual(claudecode.parse_result(line, "sonnet")["error"], f"HTTP 503 from sonnet: {text[:200]}")
+        self.assertEqual(claudecode.parse_result(line)["error"], f"HTTP 503: {text[:200]}")
+        other = self.failed("API Error: 500 boom", api_error_status=500)
+        self.assertEqual(claudecode.parse_result(other, "sonnet")["error"], "success: API Error: 500 boom")
 
     def test_start_locked_is_false(self):
         # Catches: a Claude Code run retried on the opencode-only locked-database message.

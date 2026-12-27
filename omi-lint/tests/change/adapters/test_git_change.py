@@ -124,6 +124,48 @@ class Changed(Repo):
             self.change().head_text("sub")
         self.assertTrue(str(caught.exception).startswith("git show"), str(caught.exception))
 
+    def test_has_test(self):
+        # Catches: a proof naming a test that exists passing as missing, or naming only a
+        # comment/prefix passing as existing.
+        seed = ("class Rules:\n"
+                "    def test_quota(self):\n"
+                "        pass\n"
+                "    async def test_async(self):\n"
+                "        pass\n")
+        write(self.work, "tests/test_a.py", seed)
+        write(self.work, "svc/repo_test.go",
+              "package svc\n\nfunc TestScan(t *testing.T) {}\n\n"
+              "func (s *Suite) TestSuiteOnly(t *testing.T) {}\n\n"
+              "# test_commented only in a comment\n"
+              "// test_commented\n")
+        write(self.work, "cs/TestGroups.cs",
+              "public class G {\n void TestVoidOnly() {}\n Task TestTaskOnly() { return null; }\n}\n")
+        write(self.work, "tests/test_b.py", "class TestQuota(unittest.TestCase):\n    pass\n")
+        commit(self.work, "tests")
+        change = self.change()
+        self.assertTrue(change.has_test("TestQuota"))       # Python test class
+        self.assertTrue(change.has_test("test_quota"))      # Python method
+        self.assertTrue(change.has_test("test_async"))      # async def
+        self.assertTrue(change.has_test("TestScan"))        # Go function
+        self.assertTrue(change.has_test("TestSuiteOnly"))   # Go suite method only
+        self.assertTrue(change.has_test("TestVoidOnly"))    # C# void only
+        self.assertTrue(change.has_test("TestTaskOnly"))    # C# Task only
+        self.assertFalse(change.has_test("test_quo"))       # only a prefix of test_quota
+        self.assertFalse(change.has_test("test_quota_extra"))  # test name is a prefix of this
+        self.assertFalse(change.has_test("test_commented"))    # only a comment holds it
+        self.assertFalse(change.has_test("TestScanExtra"))
+
+    def test_has_test_without_a_head_commit_is_a_config_error(self):
+        # Catches: git grep failing for a reason other than "no match" (exit 128 in a repo
+        # with no HEAD commit) being read as "the test does not exist".
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        empty = Path(tmp.name) / "empty"
+        git(Path(tmp.name), "init", "-q", str(empty))
+        with self.assertRaises(ConfigError) as caught:
+            GitChange(empty, "develop").has_test("test_quota")
+        self.assertIn("git grep", str(caught.exception))
+
     def test_unknown_base_is_a_config_error(self):
         # Catches: a typo'd base branch silently judging nothing.
         with self.assertRaises(ConfigError) as caught:

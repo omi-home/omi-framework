@@ -6,6 +6,8 @@ from fake_squad import add_account
 from helpers import STREAM_LIMIT
 from omi_squad.agents.use_cases.dispatch import dispatch, resume
 from omi_squad.entry import wiring
+from omi_squad.pipeline.use_cases import merge
+from omi_squad.pipeline.use_cases.run import run
 from omi_squad.shared.adapters.harness import claudecode
 from omi_squad.shared.adapters.harness import registry as harness
 from omi_squad.shared.adapters.run_state import RunState
@@ -15,6 +17,8 @@ from omi_squad.shared.domain.errors import SquadError
 LIMITED = STREAM_LIMIT
 EVENT = ('{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": '
          '{"utilization": %s, "resetsAt": 4102444800, "status": "%s"}}}}')
+DOWN = ('{"type": "result", "subtype": "success", "is_error": true, "api_error_status": 503, "session_id": "s-9", '
+        '"result": "API Error: 503 upstream says 503. This is a server-side issue, usually temporary"}')
 
 
 from e2e.agents import test_runs
@@ -126,8 +130,10 @@ class UsageLimit(unittest.TestCase):
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.limited_on("tok-A")
         self.assertEqual(self.dispatch().kind, "ok")
-        second = " ".join(self.fake.harness_argvs()[1])
+        first, argv = self.fake.harness_argvs()
+        second = " ".join(argv)
         self.assertIn("--resume s-9", second)
+        self.assertEqual(argv[argv.index("--model") + 1], first[first.index("--model") + 1])   # the profile's
         self.assertIn("/runs/OMI-2/usage-limit-1.md", second)
 
     def test_limit_moves_to_the_next_profile_of_the_level(self):
@@ -210,6 +216,49 @@ class UsageLimit(unittest.TestCase):
         self.assertEqual(len(harness), 1)
         self.assertIn("--resume", calls[harness[0]])   # the limited session goes on
         self.assertTrue(prepare and prepare[0] < harness[0], calls)
+
+
+class ModelDown(unittest.TestCase):
+    """A Claude Code engineer whose model answers 503 goes on with another profile of the level (OMI-633)."""
+    setUp, tearDown, add_account = test_runs.Runs.setUp, test_runs.Runs.tearDown, test_runs.Runs.add_account
+    harness_env, limited_on = test_runs.Runs.harness_env, UsageLimit.limited_on
+
+    def run_task(self, *profiles):
+        """`run OMI-2` with these (name, model, account) engineer profiles of its level; account A's model is down."""
+        self.add_account("B", "tok-B", "--kind", "subscription")
+        self.board.call("squad-config", "profile", "remove", "engineer-low")
+        for name, model, account in profiles:
+            self.board.call("squad-config", "profile", "add", name, "--role", "engineer", "--model", model,
+                            "--effort", "low", "--level", "low", "--account", account)
+        self.board.call("edit", "OMI-2", "--level", "low")
+        self.limited_on("tok-A", stdout=DOWN)
+        with mock.patch.object(merge, "POLL_SECONDS", 0.05):
+            stops = run(wiring.pipeline_ports(self.sq, self.board), self.sq, ["OMI-2"])
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        return stops[0], [(r["profile"], r["account"], r["outcome"]) for r in rows]
+
+    def test_model_down_goes_on_with_another_account_and_merges(self):
+        # Catches: a Claude Code run stopping as infra while another account's profile can run.
+        stop, rows = self.run_task(("low-a", "sonnet", "A"), ("low-b", "sonnet", "B"))
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual(rows, [("low-a", "A", "error"), ("low-b", "B", "ok")])
+        self.assertIn("--resume s-9 --model sonnet", " ".join(self.fake.harness_argvs()[1]))
+
+    def test_model_down_with_another_model_starts_a_new_session(self):
+        # Catches: the session of a model that is down resumed, which keeps that model.
+        stop, rows = self.run_task(("low-a", "sonnet", "A"), ("low-b", "haiku", "B"))
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual(rows, [("low-a", "A", "error"), ("low-b", "B", "ok")])
+        second = self.fake.harness_argvs()[1]
+        self.assertNotIn("--resume", second)
+        self.assertEqual(second[second.index("--model") + 1], "haiku")
+
+    def test_model_down_with_no_profile_left_is_infra_naming_the_model(self):
+        stop, rows = self.run_task(("low-a", "sonnet", "A"))
+        self.assertEqual(stop.kind, "infra", stop.detail)
+        self.assertIn("HTTP 503 from sonnet", stop.detail)
+        self.assertIn("no other engineer profile", stop.detail)
+        self.assertEqual(rows, [("low-a", "A", "error")])
 
 
 if __name__ == "__main__":

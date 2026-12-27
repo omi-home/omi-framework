@@ -41,6 +41,13 @@ class ProofInRequest(unittest.TestCase):
                 self.assertIn(f"{HEADER}- none given\n{ASK}",
                               self._requests(report).read("OMI-2", "review-request.md"))
 
+    def test_request_without_lint_groups_goes_straight_to_the_proof(self):
+        # Catches: a state from before `lint_groups`, or one with nothing in it, leaving an empty block in the request.
+        for state in ({}, {"lint_groups": {"clean": [], "off": []}}):
+            with self.subTest(state=state):
+                request = self._requests("Status: DONE\n", state).read("OMI-2", "review-request.md")
+                self.assertIn(f"do not re-run them): none\n\n{HEADER}", request)
+
     def test_re_review_has_it_in_both_requests(self):
         # Catches: a fresh reviewer of a re-review (session gone) not seeing the proof.
         runs = self._requests(f"Status: DONE\nRulings: none\nProof: {PROOF[0]}\n",

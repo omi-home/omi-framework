@@ -81,6 +81,11 @@ class RunState(Protocol):
     def merge_sha(self, task_key: str) -> tuple[str | None, str | None]: ...
 
 
+class Warnings(Protocol):
+    """A line the user sees that stops nothing."""
+    def warn(self, text: str) -> None: ...
+
+
 @dataclass(frozen=True)
 class Ports:
     board: Board
@@ -94,3 +99,4 @@ class Ports:
     state: RunState
     locks: Locks
     host_docker: HostDocker
+    warnings: Warnings

@@ -2,6 +2,7 @@
 
     omi-lint.py check [--root DIR] [--warn] [--json] [--summary] [--write-baseline]
                                               [--plan PATH] [--repo PATH] [--tasks N,N,...] [--task FILE]
+    omi-lint.py untested --task FILE --app PATH --coverage FILE [--root DIR] [--json]
     omi-lint.py plan PATH [--root DIR] [--repo PATH] [--tasks N,N,...]
     omi-lint.py baseline [--root DIR]
     omi-lint.py db docs|entry|plan-check ...
@@ -20,6 +21,7 @@ from omi_lint.entry import check_cli
 from omi_lint.entry import db_docs_cli
 from omi_lint.entry import db_entry_cli
 from omi_lint.entry import db_plan_check_cli
+from omi_lint.entry import untested_cli
 
 
 def _root_default() -> str:
@@ -57,6 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command")
 
     sub.add_parser("check", help="check conventions and a change (--json, --summary, --warn, --task FILE)")
+    sub.add_parser("untested", help="name the added lines no test runs (a report, exits 0)")
 
     plan_p = sub.add_parser("plan", help="check a plan's Create: paths against the layout")
     plan_p.add_argument("path", metavar="PATH")
@@ -86,11 +89,13 @@ def build_parser() -> argparse.ArgumentParser:
 def _forwarded(argv: list[str]):
     """(cli_main, rest) for the commands whose old parser owns the arguments, else None.
 
-    `check`, `db docs` and `db entry` pass the remaining argv straight on, so a new option
+    `check`, `untested`, `db docs` and `db entry` pass the remaining argv straight on, so a new option
     there is added in one place only (the old script's parser) and `--help` shows it.
     """
     if argv[:1] == ["check"]:
         return check_cli.main, argv[1:]
+    if argv[:1] == ["untested"]:
+        return untested_cli.main, argv[1:]
     if len(argv) > 1 and argv[0] == "db" and argv[1] == "docs":
         return db_docs_cli.main, argv[2:]
     if len(argv) > 1 and argv[0] == "db" and argv[1] == "entry":

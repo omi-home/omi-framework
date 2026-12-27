@@ -116,6 +116,52 @@ class OpenCode(unittest.TestCase):
         self.assertFalse(opencode.provider_unavailable("", "Error: connect ECONNREFUSED 10.0.0.1:443"))
         self.assertFalse(opencode.provider_unavailable(FIXTURE.read_text(encoding="utf-8"), ""))
 
+    @staticmethod
+    def _http_error(code, message="upstream failed"):
+        return json.dumps({"type": "error", "sessionID": "ses_1", "error": {
+            "name": "APIError", "data": {"message": message, "statusCode": code}}}) + "\n"
+
+    def test_provider_unavailable_on_status_502(self):
+        # Catches: a bad gateway stopping the wave instead of moving the run on (OMI-601).
+        self.assertTrue(opencode.provider_unavailable(self._http_error(502), ""))
+
+    def test_provider_unavailable_on_status_503(self):
+        self.assertTrue(opencode.provider_unavailable(self._http_error(503), ""))
+
+    def test_provider_unavailable_on_status_504(self):
+        self.assertTrue(opencode.provider_unavailable(self._http_error(504), ""))
+
+    def test_provider_unavailable_on_status_529(self):
+        self.assertTrue(opencode.provider_unavailable(self._http_error(529), ""))
+
+    def test_status_429_is_not_provider_unavailable(self):
+        # Catches: a usage limit taken for a model that is down; its error text stays as it was.
+        self.assertFalse(opencode.provider_unavailable(self._http_error(429), ""))
+        self.assertEqual(opencode.parse_result(self._http_error(429), "m1")["error"],
+                         "opencode run did not finish: upstream failed")
+
+    def test_status_code_in_tool_output_is_ignored(self):
+        # Catches: a run moved because a tool printed, or an event that is no error carried, a 503.
+        quoted = json.dumps({"type": "tool_use", "error": {"data": {"statusCode": 503}}, "part": {
+            "tool": "bash", "state": {"output": self._http_error(503)}}}) + "\n"
+        failed = json.dumps({"type": "error", "error": {"data": {"message": "connection reset"}}}) + "\n"
+        self.assertFalse(opencode.provider_unavailable(quoted + failed, ""))
+        self.assertEqual(opencode.parse_result(quoted + failed, "m1")["error"],
+                         "opencode run did not finish: connection reset")
+
+    def test_error_names_the_status_code_and_the_model(self):
+        # Catches: a stop that does not say which model is down, or names an earlier error of the run instead.
+        other = json.dumps({"type": "error", "error": {"data": {"message": "connection reset"}}}) + "\n"
+        stdout = other + self._http_error(503)
+        self.assertEqual(opencode.parse_result(stdout, "vendor/m1")["error"], "HTTP 503 from vendor/m1: upstream failed")
+        self.assertEqual(opencode.parse_result(stdout)["error"], "HTTP 503: upstream failed")
+
+    def test_credential_error_names_its_status_code(self):
+        # Catches: the code dropped when the message, not the code, says that the provider is unavailable.
+        stdout = self._http_error(401, "No active credentials for provider: x")
+        self.assertEqual(opencode.parse_result(stdout, "m1")["error"],
+                         "HTTP 401 from m1: No active credentials for provider: x")
+
     def test_start_locked_on_a_database_lock_at_startup(self):
         # Catches: opencode engineers sharing the home volume failing on the SQLite lock at startup
         # instead of the start being retried (OMI-531).
@@ -160,8 +206,8 @@ class OpenCode(unittest.TestCase):
     def test_cmds(self):
         self.assertEqual(opencode.build_cmd("/runs/K/task.md", "engineer", "vendor/m1", "high")[:6],
                          ["opencode", "run", "--format", "json", "-m", "omi/vendor/m1"])
-        # `effort` is accepted; the argv is unchanged (the config `files_for` writes carries it).
-        self.assertEqual(opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "xhigh"),
+        # `model` and `effort` are accepted; the argv is unchanged (the config `files_for` writes carries both).
+        self.assertEqual(opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "m-one", "xhigh"),
                          ["opencode", "run", "--format", "json", "--session", "ses_abc",
                           "Read /runs/K/fix-1.md and act on it. "
                           "Read the task packet again first: it may have changed. "
@@ -169,11 +215,11 @@ class OpenCode(unittest.TestCase):
 
     def test_resume_prompt_names_the_report_by_role(self):
         # Catches: a reviewer told to update a report "named in the task packet" (its message file is the review request).
-        engineer = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "high")[-1]
+        engineer = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "m-one", "high")[-1]
         self.assertIn("named in the task packet", engineer)
         for role in ("reviewer", "quality-control-engineer"):
             with self.subTest(role=role):
-                prompt = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", role, "high")[-1]
+                prompt = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", role, "m-one", "high")[-1]
                 self.assertIn("Update the report file it names", prompt)
                 self.assertNotIn("named in the task packet", prompt)
                 self.assertEqual("Read the task packet again first" in prompt, role == "reviewer")

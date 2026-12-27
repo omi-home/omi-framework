@@ -44,7 +44,7 @@ I/O packages: `net` and everything under it except `net/url`, `net/netip` and `n
 `// Code generated ... DO NOT EDIT.` line (sqlc output) is skipped by every rule.
 
 omi-check enforces the folders and the import directions. Run `golangci-lint run ./...`
-too (it is in the app's `verify`; `setup` writes `.golangci.yml` and prints the install
+too (it is in the app's `lint`; `setup` writes `.golangci.yml` and prints the install
 command): it parses the code and catches the ordinary errors and the banned libraries.
 
 ## Entry and wiring

@@ -1,12 +1,29 @@
-"""write_lint: the linter config of an app from the templates, and its lint command in `verify`."""
+"""write_lint: the linter config of an app from the templates, and its lint command in `lint`."""
 import json
 
 from ..domain.lint_rules import CONFIG_NAMES, IMPORT_LINE, LEGACY_ESLINT, INSTALL_HINTS, LINT_COMMANDS, OMI_ESLINT, go_rules_to_add
 from ..ports import AppFiles, SettingsFile, Templates
 
 
-def _has_command(verify: list, command: str) -> bool:
-    return any(e == command or (isinstance(e, dict) and e.get("run") == command) for e in verify)
+def _is_command(entry, command: str) -> bool:
+    return entry == command or (isinstance(entry, dict) and entry.get("run") == command)
+
+
+def _add_lint(app: dict, command: str) -> str | None:
+    """Put `command` in the app's `lint`, taking it out of `verify`; return the line to print, or None."""
+    lint = app.setdefault("lint", [])
+    listed = any(_is_command(e, command) for e in lint)
+    moved = [e for e in app.get("verify", []) if _is_command(e, command)]
+    if moved:
+        app["verify"] = [e for e in app["verify"] if not _is_command(e, command)]
+    if not listed:
+        entry = moved[0] if moved else command
+        if isinstance(entry, dict):
+            entry = {k: v for k, v in entry.items() if k != "coverage"}  # refused in `lint`
+        lint.append(entry)
+    if moved:
+        return f"moved {command} from verify to lint"
+    return None if listed else f"added {command} to lint"
 
 
 def _legacy_eslint(folder, files) -> str | None:
@@ -66,10 +83,9 @@ def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
         elif OMI_ESLINT not in files.read(folder / own):
             lines.append(f'add to {shown}: {IMPORT_LINE}')
             lines.append("and spread the array into the exported config, last: ...omi")
-    verify = app.setdefault("verify", [])
-    if not _has_command(verify, LINT_COMMANDS[stack]):
-        verify.append(LINT_COMMANDS[stack])
+    change = _add_lint(app, LINT_COMMANDS[stack])
+    if change:
         settings.save(root, data)
-        lines.append(f"added {LINT_COMMANDS[stack]} to verify of {path}")
+        lines.append(f"{change} of {path}")
     lines.append(f"install if missing: {INSTALL_HINTS[stack]}")
     return lines

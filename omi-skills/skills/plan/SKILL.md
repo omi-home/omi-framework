@@ -53,12 +53,13 @@ test missing from both.
   - code step: the exact signature, its file, and the values the spec pins; a body only
     for an algorithm the signature and tests leave open, or copy the spec fixes;
   - verification step: the command and the output that means it passed. Run steps name only the task's own test files (or test ids), never a whole test folder or
-    suite, because the gate runs the configured suites after the engineer; a pytest step on whole files adds `-n 10 --dist worksteal`;
+    suite, because the gate runs the configured suites after the engineer; a pytest step on whole files adds `-n 10 --dist worksteal`. One test command per test root: two plugins or packages whose tests share a top-level module name (`helpers`) cannot be collected together;
   - another task's output: point to its Interfaces block, don't repeat its code.
 - Risk is high when the task touches auth, money, schema or migrations, concurrency, or input from outside; medium for a non-trivial change of behaviour in shared code or across modules; low for the rest. Depends lists the tasks whose output this one consumes; tasks sharing a file depend on each other.
 - Level is the cheapest engineer that fits: low is mechanical and fully specified; medium is an ordinary task in one module with interfaces given; high crosses modules, concurrency, security or secrets, schema, an open algorithm, or failed once at medium. Level and risk are independent: a small change to auth is Level low, Risk high. Level defaults to the Risk; a lower Level needs a reason: `**Level:** low (cherry-pick only)`. `import-plan` refuses a Level below the Risk with no reason in `(...)`.
 - A task that removes tests on purpose adds `**Tests:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of test definitions or assertion lines.
 - A task that deletes comments on purpose adds `**Comments:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of comment, docstring or `shortcut:` lines.
+- A task whose report needs no checked `Proof:` lines adds `**Proof:** not checked (<reason>)` on its own line of the task; otherwise the gate refuses a `Proof:` line that does not name a changed file and a real test.
 - When Spec is none, the plan gets an `## Acceptance criteria` section: what the finished product does, seen by running it; process rules never go there. quality-control reads it before the Goal. Each one is checkable with this workspace alone: quality-control sees no other project, so give a small sample the check can create instead. A criterion that points to a table or an example names it.
 - A plan longer than its code has written the code. Lines that decide nothing ("TBD",
   "handle edge cases", "add validation", "write tests", a type no task defines) are the

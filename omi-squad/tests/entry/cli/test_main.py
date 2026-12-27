@@ -88,7 +88,7 @@ class Main(unittest.TestCase):
 
     def _held(self, handler, args, stage="gate"):
         """`handler` on OMI-2 at `stage` while another command holds its live lock: (its result, the board, the
-        ports, whether anything else of the pipeline was called)."""
+        ports, which other parts of the pipeline were called)."""
         board = mock.Mock()
         board.queue.return_value = []
         board.show.return_value = {"key": "OMI-2", "stage": stage, "status": "in_progress"}
@@ -102,7 +102,8 @@ class Main(unittest.TestCase):
                 mock.patch.object(task_commands.run_use, "run") as run, \
                 mock.patch.object(task_commands.run_use, "finish") as finish:
             result = handler(args, self.tmp)
-        return result, board, ports, any(m.called for m in (image, gate, run, finish))
+        mocks = {"image": image, "gate": gate, "run": run, "finish": finish}
+        return result, board, ports, [name for name, m in mocks.items() if m.called]
 
     def test_gate_on_an_item_a_live_command_runs_is_refused(self):
         # Catches: `gate` stopping the gate container, or moving the stage, of a live `run`.
@@ -128,7 +129,7 @@ class Main(unittest.TestCase):
                               "file": str(self.tmp / "answer.md")})()
         (_, text, _), _, _, called = self._held(task_commands._cmd_fix, args)
         self.assertEqual(text, "OMI-2 refused: another command is running this item")
-        self.assertFalse(called)
+        self.assertEqual(called, ["image"])   # built before the lock, so before the refusal
         self.assertEqual([f.name for f in folder.iterdir()], ["fix-1.md"])
 
     def test_usage_errors_exit_1(self):

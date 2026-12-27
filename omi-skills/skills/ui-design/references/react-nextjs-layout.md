@@ -86,7 +86,7 @@ export default async function OrdersPage() {
 - A test sits beside its source (`OrderList.test.tsx`, `.spec` too). `components/ui/` is
   exempt from the mirror and flat rules.
 - omi-check enforces the folders and directions. Run `npx --no-install eslint .` too (in
-  the app's `verify`; `setup` writes `eslint.omi.mjs` and `eslint.config.mjs` and prints
+  the app's `lint`; `setup` writes `eslint.omi.mjs` and `eslint.config.mjs` and prints
   the install command): it parses the code and catches ordinary errors.
 
 ```ts

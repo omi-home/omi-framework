@@ -107,6 +107,90 @@ class Rules(unittest.TestCase):
         self.assertEqual([r for r, _, _, _ in rows(result)],
                          ["scope", "duplicate-test", "uncollected-test"])
 
+    def test_proof_malformed(self):
+        # Catches: a Proof line without file:line -> test failed passing.
+        result = check_change(task(), FakeChangeSource(changed=["p/a.py"]), report="Proof: none\n")
+        self.assertEqual(rows(result), [
+            ("proof", "report.md", 1, 'is not "Proof: <file>:<line> <change> -> <test> failed"')])
+        self.assertEqual(result.violations[0].fix,
+                         "correct the line; prove it again when the code changed")
+
+    def test_proof_names_unchanged_file(self):
+        # Catches: a Proof line naming a file the branch never touched passing.
+        result = check_change(task(), FakeChangeSource(changed=["p/a.py"]),
+                              report="Proof: other/b.py:3 changed -> test_one failed\n")
+        self.assertEqual(rows(result), [
+            ("proof", "report.md", 1, "names other/b.py, which this change does not touch")])
+
+    def test_proof_names_file_by_suffix_is_accepted(self):
+        # Catches: a Proof line naming `b.py` for changed `p/b.py` refused.
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/a.py"], head_texts={"p/a.py": "x\n"},
+            tests={"test_one"}),
+            report="Proof: a.py:1 changed -> test_one failed\n")
+        self.assertEqual(result.violations, [])
+
+    def test_proof_line_past_end_of_file(self):
+        # Catches: a Proof line naming line 99 of a two-line file passing.
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/a.py"], head_texts={"p/a.py": "x\ny\n"},
+            tests={"test_one"}),
+            report="Proof: p/a.py:99 changed -> test_one failed\n")
+        self.assertEqual(rows(result), [
+            ("proof", "report.md", 1, "names line 99 of p/a.py, which has 2 lines")])
+
+    def test_proof_suffix_matching_two_files_is_accepted_when_any_has_the_line(self):
+        # Catches: a bare suffix (`a.py`) matching x/a.py and y/a.py being judged by the
+        # first one alone, so line 5 of the 9-line file refused for the 2-line file.
+        result = check_change(task(files=("x/a.py", "y/a.py")), FakeChangeSource(
+            changed=["x/a.py", "y/a.py"],
+            head_texts={"x/a.py": "1\n2\n", "y/a.py": "1\n2\n3\n4\n5\n6\n7\n8\n9\n"},
+            tests={"test_one"}),
+            report="Proof: a.py:5 changed -> test_one failed\n")
+        self.assertEqual(result.violations, [])
+
+    def test_proof_suffix_matching_two_files_names_the_first_when_none_has_the_line(self):
+        # Catches: a suffix proof past every matching file's end passing, or naming the
+        # wrong file (not the first match) in the violation.
+        result = check_change(task(files=("x/a.py", "y/a.py")), FakeChangeSource(
+            changed=["x/a.py", "y/a.py"],
+            head_texts={"x/a.py": "1\n2\n", "y/a.py": "1\n2\n3\n"},
+            tests={"test_one"}),
+            report="Proof: a.py:9 changed -> test_one failed\n")
+        self.assertEqual(rows(result), [
+            ("proof", "report.md", 1, "names line 9 of a.py, which has 2 lines")])
+
+    def test_proof_names_missing_test(self):
+        # Catches: a Proof line naming a test that does not exist passing.
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/a.py"], head_texts={"p/a.py": "x\n"}),
+            report="Proof: p/a.py:1 changed -> test_ghost failed\n")
+        self.assertEqual(rows(result), [
+            ("proof", "report.md", 1, "names the test test_ghost, which does not exist")])
+
+    def test_moved_line_inside_the_file_is_accepted(self):
+        # Catches: a proof whose line moved after a later fix being refused.
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/a.py"], head_texts={"p/a.py": "a\nb\nc\n"},
+            tests={"test_one"}),
+            report="Proof: p/a.py:3 changed -> test_one failed\n")
+        self.assertEqual(result.violations, [])
+
+    def test_free_text_test_name_is_accepted(self):
+        # Catches: free-text test names (vitest/node:test) called missing.
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/a.py"], head_texts={"p/a.py": "x\n"}),
+            report="Proof: p/a.py:1 changed -> CI cài đúng bản đã ghim failed\n")
+        self.assertEqual(result.violations, [])
+
+    def test_deleted_file_has_no_line_check(self):
+        # Catches: a proof for a deleted file refused for its line.
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/a.py"], head_texts={"p/a.py": ""},
+            tests={"test_one"}),
+            report="Proof: p/a.py:99 changed -> test_one failed\n")
+        self.assertEqual(result.violations, [])
+
     def test_lost_tests_before_lost_asserts_across_files(self):
         # Catches: lost_tests sorting by path only, so an assert loss in a.py prints before a
         # test loss in b.py though `lost-tests` precedes `lost-asserts` in the rule order.
@@ -165,6 +249,19 @@ class Allow(unittest.TestCase):
                 "-# shortcut: paginate\n")
         result = check_change(task(allow=frozenset({"comments"})),
                               FakeChangeSource(changed=["p/a.py"], diff=diff))
+        self.assertEqual(result.violations, [])
+
+    def test_allow_proof_turns_it_off(self):
+        # Catches: `allow: proof` not silencing the proof rule.
+        result = check_change(task(allow=frozenset({"proof"})),
+                              FakeChangeSource(changed=["p/a.py"]), report="Proof: none\n")
+        self.assertEqual(result.violations, [])
+
+    def test_no_report_is_no_violation(self):
+        # Catches: a missing report file being judged instead of turning proof off.
+        result = check_change(task(), FakeChangeSource(changed=["p/a.py"]))
+        self.assertEqual(result.violations, [])
+        result = check_change(task(), FakeChangeSource(changed=["p/a.py"]), report=None)
         self.assertEqual(result.violations, [])
 
     def test_hidden_test_is_never_allowed(self):

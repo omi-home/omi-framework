@@ -66,6 +66,16 @@ class ReturnLint(unittest.TestCase):
         state = self.state.load("OMI-2")
         self.assertEqual((state["attempts"], state["lint_returns"]), (0, 1))
 
+    def test_the_message_ends_with_the_linters_last_lines(self):
+        linters = violation("linters", "api", "`ruff` exited 1")
+        self._return(lint_payload(linters, linter_output="a.py:1: unused"))
+        self.assertTrue(self.runs.read("OMI-2", "lint-1.md").endswith(
+            "lint.json\nLast lines of the linters:\n```\na.py:1: unused\n```\n"))
+
+    def test_no_linter_lines_without_a_linters_violation(self):
+        self._return(lint_payload(LOST))
+        self.assertTrue(self.runs.read("OMI-2", "lint-1.md").endswith("lint.json\n"))
+
     def test_third_violation_goes_to_the_gate(self):
         # Catches: an engineer that never fixes it resumed for ever, or the third result kept for a later round.
         bad = lint_payload(LOST)

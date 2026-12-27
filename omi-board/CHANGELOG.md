@@ -1,3 +1,14 @@
+## 0.22.2 (2026-12-27)
+
+### Fixes
+
+- every refusal reads the body away
+- a refused write always gets its answer
+
+### Not verified
+
+- OMI-619.2: Everything works on Linux, macOS and Windows; stdlib only. (No macOS machine here; Linux checked, Windows checked in part under Wine. Accepted by the user on 2026-12-27.)
+
 ## 0.22.1 (2026-12-26)
 
 ### Fixes

@@ -1,4 +1,4 @@
-"""Linter facts per stack: the command for `verify`, the config names the linter accepts, how to install it."""
+"""Linter facts per stack: the command for `lint`, the config names the linter accepts, how to install it."""
 
 LINT_COMMANDS = {
     "go": "golangci-lint run ./...",

@@ -38,6 +38,11 @@ class ParseTask(unittest.TestCase):
     def test_unknown_allow(self):
         self.assert_error(json.dumps({**FULL, "allow": ["scope"]}), "'allow'")
 
+    def test_allow_proof(self):
+        # Catches: `allow: proof` refused though it turns the proof rule off.
+        self.assertEqual(parse_task(json.dumps({**FULL, "allow": ["proof"]})).allow,
+                         frozenset({"proof"}))
+
     def test_number_as_repo(self):
         self.assert_error(json.dumps({**FULL, "repo": 1}), "'repo'")
 

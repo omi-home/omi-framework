@@ -1,6 +1,5 @@
 """release / release finish on real git (bare origin, hub, host repo); gh and the full suite patched."""
-import contextlib
-import io
+import dataclasses
 import json
 import subprocess
 import tempfile
@@ -8,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fake_ports import FakeContainers, FakeJobs, FakeWarnings
 from helpers import PLUGIN, git, make_repo, make_root, run_cli, write_acceptance
 from omi_squad.entry import wiring
 from omi_squad.quality.use_cases.accept import require_accepted
@@ -206,12 +206,12 @@ class Release(unittest.TestCase):
 
     def test_failed_cleanup_keeps_the_result_of_start(self):
         self.accepted()
-        err = io.StringIO()
+        warnings = FakeWarnings()
+        ports = dataclasses.replace(wiring.release_ports(self.sq, self.board), warnings=warnings)
         with mock.patch.object(docker_volumes, "remove_group", side_effect=[None, InfraError("docker ps: no daemon")]):
-            with contextlib.redirect_stderr(err):
-                data = start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api")
+            data = start(ports, self.sq, "sandbox/api")
         self.assertEqual(data, {"version": "v0.1.0", "pr": 7})
-        self.assertIn("the release containers were not removed: docker ps: no daemon", err.getvalue())
+        self.assertEqual(warnings.lines, ["the release containers were not removed: docker ps: no daemon"])
 
     def test_failed_cleanup_keeps_the_error_of_start(self):
         self.accepted()
@@ -295,6 +295,26 @@ class Release(unittest.TestCase):
         self.assertIn("full suite failed", str(ctx.exception))
         self.assertEqual(self.gh_calls, [])
         self.assertNotIn("release", git(self.host, "log", "-1", "--format=%s"))
+
+    def test_a_failing_lint_command_fails_the_full_suite(self):
+        # Catches: a linter moved from `verify` to `lint` no longer run before a release.
+        self.accepted()
+        sq = dataclasses.replace(self.sq, apps=[
+            {"path": "sandbox/api", "verify": ["go test ./..."], "lint": [{"run": "golangci-lint run", "paths": ["x"]}]}])
+        passed, failed = {"ok": True, "exit": 0, "tail": ""}, {"ok": False, "exit": 3, "tail": ""}
+        jobs = FakeJobs(job_results=[{}, passed, failed])   # the slot, verify, lint
+        ports = dataclasses.replace(wiring.release_ports(sq, self.board), containers=mock.Mock(wraps=FakeContainers(),
+                                    remove_group=mock.Mock()), jobs=jobs, images=mock.Mock())
+        self.suite.stop()
+        try:
+            with self.assertRaises(SquadError) as ctx:
+                start(ports, sq, "sandbox/api")
+        finally:
+            self.suite.start()
+        self.assertEqual([args[-1] for _, _, args in jobs.job_calls[1:]], ["go test ./...", "golangci-lint run"])
+        self.assertIn("full suite failed, nothing released: go test ./...: ok; golangci-lint run: FAIL exit 3",
+                      str(ctx.exception))
+        self.assertEqual(self.gh_calls, [])
 
     def test_cli(self):
         self.accepted()

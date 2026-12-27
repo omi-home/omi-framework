@@ -50,6 +50,16 @@ class LintTask(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(lint_task(squad(), item(body=body), [], None)["allow"], allow)
 
+    def test_proof_marker_needs_a_reason(self):
+        # Catches: the proof rule turned off without a word on why, or by the wording of the two other markers.
+        for body, allow in (("**Proof:** not checked (docs only)", ["proof"]),
+                            ("a\n  **Proof:** not checked ( x )\n**Tests:** may drop (y)", ["tests", "proof"]),
+                            ("**Proof:** not checked", []), ("**Proof:** not checked ()", []),
+                            ("**Proof:** not checked ( )", []), ("**Proof:** not checked (<reason>)", []),
+                            ("**Proof:** may drop (x)", []), ("see **Proof:** not checked (x)", [])):
+            with self.subTest(body=body):
+                self.assertEqual(lint_task(squad(), item(body=body), [], None)["allow"], allow)
+
     def test_auto_covers_only_tests_docs_and_readme_of_a_listed_plugin(self):
         # Catches: test/doc files of a task's plugin being stopped for main instead of auto-added,
         # or code, another plugin's files or a nested tests/ or docs/ folder being auto-added.

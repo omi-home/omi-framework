@@ -34,6 +34,7 @@ from ..shared.adapters.harness import registry as harness_registry
 from ..shared.adapters.settings_file import repo_of
 from ..shared.adapters.run_files import RunFiles
 from ..shared.adapters.run_state import RunState
+from ..shared.adapters.stderr_warnings import StderrWarnings
 from ..agents.adapters.feedback_board import FeedbackBoard
 from ..agents.adapters.files import RealFiles
 from ..agents.adapters.slot_lock import SlotLock
@@ -76,6 +77,7 @@ def agents_ports(sq: Squad, board: BoardClient, signs=None) -> AgentsPorts:
     return AgentsPorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers),
                        state=RunState(sq), harnesses=_Harnesses(), clock=_Clock(), files=_AgentsFiles(sq),
                        repos=_AppRepos(sq), slot_lock=SlotLock(sq), templates=_Templates(),
+                       warnings=StderrWarnings(),
                        feedback=FeedbackBoard(sq.field_feedback, Path(sq.root).name) if sq.field_feedback else None,
                        signs=signs)
 
@@ -201,7 +203,8 @@ def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:
     signs = LiveSigns(board)
     return QualityPorts(board=board, agents=_Agents(sq, board, signs=signs), containers=DockerContainers(sq), plan=_Plan(sq, board),
                         release=PluginFiles(sq), reports=files, docs=files, git=files, state=files,
-                        locks=MergeLock(sq, signs=signs), host_docker=HostDocker(sq))
+                        locks=MergeLock(sq, signs=signs), host_docker=HostDocker(sq),
+                        warnings=StderrWarnings())
 
 
 class _Quality:
@@ -227,7 +230,7 @@ def release_ports(sq: Squad, board: BoardClient) -> ReleasePorts:
     files = PluginFiles(sq)
     return ReleasePorts(board=board, git=Git(), containers=containers, jobs=ContainerJobs(sq, containers),
                         images=_Images(sq), repos=_AppRepos(sq), plan=_Plan(sq, board), quality=_Quality(sq, board),
-                        units=files, files=files, clock=_UtcDate())
+                        units=files, files=files, clock=_UtcDate(), warnings=StderrWarnings())
 
 
 def workspace_ports(sq: Squad, board: BoardClient | None) -> WorkspacePorts:

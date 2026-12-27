@@ -238,6 +238,22 @@ class SettingsApi(unittest.TestCase):
                 got += chunk
         return got
 
+    def read_answer(self, sock):
+        """(status, body) of the next answer on `sock`, reading no more than its Content-Length."""
+        got = b""
+        while b"\r\n\r\n" not in got:
+            chunk = sock.recv(65536)
+            self.assertTrue(chunk, "closed before the answer")
+            got += chunk
+        head, _, body = got.partition(b"\r\n\r\n")
+        length = next(int(line.partition(b":")[2]) for line in head.split(b"\r\n")[1:]
+                      if line.lower().startswith(b"content-length:"))
+        while len(body) < length:
+            chunk = sock.recv(65536)
+            self.assertTrue(chunk, "closed inside the answer")
+            body += chunk
+        return int(head.split(b" ")[1]), body[:length]
+
     def test_413_reaches_a_client_that_sends_the_whole_body_first(self):
         # Catches: closing with the body unread, which resets the connection (Windows) and loses the answer.
         body = b"x" * 70 * 1024
@@ -281,6 +297,71 @@ class SettingsApi(unittest.TestCase):
                 sock.sendall(b"x" * 8192)
             self.until_closed(sock)
         self.assertLess(time.monotonic() - start, 5)
+
+    def delayed_write(self, head):
+        """A raw client that has sent only the headers of a write announcing a body not yet sent."""
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.addCleanup(sock.close)
+        sock.sendall(head.encode("ascii"))
+        return sock
+
+    def assert_answer_then_body_is_read(self, sock, body, status):
+        """The answer arrives before the body; the server then waits for that body instead of closing."""
+        got, _ = self.read_answer(sock)
+        self.assertEqual(got, status)
+        # Closing with the body unread still delivers the answer on Linux (on Windows it loses it),
+        # so watch for the close: a draining server is still waiting for the announced body.
+        sock.settimeout(0.05)
+        deadline = time.monotonic() + 0.3
+        while time.monotonic() < deadline:
+            try:
+                peeked = sock.recv(1, socket.MSG_PEEK)
+            except (TimeoutError, BlockingIOError):
+                continue
+            self.fail("server closed with the body unread" if not peeked else f"unexpected bytes: {peeked!r}")
+        sock.settimeout(10)
+        start = time.monotonic()
+        sock.sendall(body)
+        self.assertEqual(self.until_closed(sock), b"")
+        self.assertLess(time.monotonic() - start, server.DRAIN_SECONDS)   # read, not the time limit
+
+    def test_refused_writes_answer_before_the_body_arrives(self):
+        # Catches: a 405/403/400 refusal closing with the body unread, which on Windows resets the
+        # connection when the body is in a later segment and the client never sees the answer (F-224).
+        body = b'{"name": "sub", "kind": "subscription"}'
+        length = f"Content-Length: {len(body)}\r\n"
+        host = f"Host: 127.0.0.1:{self.port}\r\n"
+        good = f"Origin: {self.origin}\r\nX-CSRF-Token: {self.server.csrf}\r\n"
+        json_type = "Content-Type: application/json\r\n"
+        cases = [
+            (405, f"POST /api/settings/nowhere HTTP/1.1\r\n{host}{good}{json_type}{length}\r\n"),
+            (403, f"POST /api/settings/account HTTP/1.1\r\n{host}"
+                  f"Origin: {self.origin}\r\nX-CSRF-Token: nope\r\n{json_type}{length}\r\n"),
+            (400, f"POST /api/settings/account HTTP/1.1\r\n{host}{good}Content-Type: text/plain\r\n{length}\r\n"),
+            (403, f"POST /api/settings/account HTTP/1.1\r\nHost: evil.example\r\n{good}{json_type}{length}\r\n"),
+            (405, f"PATCH /api/settings/account HTTP/1.1\r\n{host}{good}{json_type}{length}\r\n"),
+        ]
+        for status, head in cases:
+            with self.subTest(head=head):
+                self.assert_answer_then_body_is_read(self.delayed_write(head), body, status)
+                self.assertEqual(self.request("GET", "/api/settings")[0], 200)   # next connection works
+        self.assertEqual(self.accounts(), [])
+
+    def test_refused_write_with_bad_content_length_drains_nothing(self):
+        # Catches: a missing/invalid Content-Length on a refusal being drained (or crashing on int()).
+        head = (f"POST /api/settings/account HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                f"Origin: {self.origin}\r\nX-CSRF-Token: nope\r\n"
+                "Content-Type: application/json\r\nContent-Length: abc\r\n\r\n")
+        sock = self.delayed_write(head)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.read_answer(sock)[0], 403)
+            start = time.monotonic()
+            self.assertEqual(self.until_closed(sock), b"")
+        self.assertNotIn("Traceback", err.getvalue())   # int("abc") must never reach the drain
+        self.assertLess(time.monotonic() - start, server.DRAIN_SECONDS)   # closed at once, no drain wait
+        self.assertEqual(self.request("GET", "/api/settings")[0], 200)
+        self.assertEqual(self.accounts(), [])
 
     def test_bad_json_is_400(self):
         # Catches: a malformed body raising inside the handler.
