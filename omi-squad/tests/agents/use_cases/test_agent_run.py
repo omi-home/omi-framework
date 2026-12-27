@@ -208,8 +208,11 @@ class AgentRunFakes(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, outputs.pop(0) if argv[0] == "opencode" else "", "")
         containers.exec_ = exec_
         self.jobs = FakeJobs()
+        real_job = self.jobs.job
+        self.jobs.job = lambda name, job, *a: commands.append([job, *a]) or real_job(name, job, *a)
         ports = fake_ports(board=board, containers=containers, jobs=self.jobs, files=self.files)
-        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer",
+                            finish=kwargs.pop("finish", False),
                             fresh=lambda h, m, e: h.build_cmd("/runs/OMI-2/task.md", "engineer", m, e), **kwargs)
         self.assertEqual(outputs, [])
         return outcome, board, [c for c in commands if c[0] == "opencode"], commands
@@ -252,6 +255,21 @@ class AgentRunFakes(unittest.TestCase):
         self.assertEqual(runs[1][4:6], ["-m", "omi/m2"])
         self.assertIn(["git", "reset", "-q", "--hard"], commands)
         self.assertEqual(len(self.jobs.kept_calls), 2)
+
+    def test_model_down_pushes_the_work_before_the_next_profile(self):
+        # Catches: the uncommitted work of a run cut off by its gateway dropped by the rerun's reset, or linted.
+        outcome, _, _, commands = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m2", "A")], [self.DOWN, self.WORKS], finish=True)
+        self.assertIsNone(outcome)
+        steps = [" ".join(c[:2]) for c in commands]
+        self.assertLess(steps.index("slot_job finish"), steps.index("git reset"))
+        self.assertEqual(steps[:steps.index("git reset")].count("gate_job lint"), 0)
+
+    def test_model_down_with_no_profile_left_pushes_the_work(self):
+        # Catches: the work of the last profile's run left in the slot when the step stops.
+        outcome, _, _, commands = self._run_opencode([("p1", "m1", "A")], [self.DOWN], finish=True)
+        self.assertEqual(outcome.kind, "infra")
+        self.assertEqual([" ".join(c[:2]) for c in commands if c[0].endswith("_job")], ["slot_job finish"])
 
     def test_forced_profile_still_stops(self):
         # Catches: `run --profile P` moved to another profile when P's model is down.

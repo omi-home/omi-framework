@@ -74,7 +74,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     never pushed (an infra/quota stop, a collection that never finished) reaches the hub before the branch resets.
     A model that is down or a gateway credential
     error (`h.provider_unavailable`) on a picked, not forced, profile moves the step to the next profile of the level
-    the same way, without resting the account; a later pick with the same account and model is passed by without a
+    the same way, without resting the account; with `finish` the work is pushed first, so a model-down move keeps
+    uncommitted work on the pushed branch; a later pick with the same account and model is passed by without a
     run; none left → Outcome("infra"), or Outcome("quota") while one of them
     rests. A start that dies on the shared database lock (`h.start_locked`) finishes its row as `error` and
     retries the same pick, sleeping `START_RETRY_SECONDS` between tries, at most three retries per step;
@@ -233,6 +234,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 if not parsed["ok"] and not profile and h.provider_unavailable(result.stdout, result.stderr):
                     keep_run(result.stdout, result.stderr, parsed["session_id"])
                     finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
+                    if finish:
+                        push()   # the next run may reset the workspace, or there may be no next run
                     skipped += (answer["profile"],)
                     unavailable.add((answer["account"], run_model))
                     provider_error = parsed["error"]
