@@ -1,8 +1,8 @@
 """check_plan: a plan may only create files inside the architecture layout.
 
-Reads the plan's `Create:` lines exactly as omi-board's plan import does
-(only inside a task's `**Files:**` block; patterns copied — omi-skills cannot
-import omi-board) and returns (task, path, problem, fix) for each created
+Reads the plan's `Create:` lines as omi-board's plan import does (only inside a task's `**Files:**` block; patterns
+copied — omi-skills cannot import omi-board), with one difference: an unindented bullet of another kind here ends
+the Files block, while the plan import refuses that plan. Returns (task, path, problem, fix) for each created
 source path that would be `flat` and each created test path whose expected
 source is neither on disk nor created by the same plan. Plan paths are
 repo-relative: `repo` prefixes them before apps are matched. The
