@@ -29,6 +29,15 @@ def gate_text(violations: list[dict]) -> str:
     return "\n".join(["The gate refused the change:", *(f"- {line(v)}" for v in violations), "Fix them and commit."])
 
 
+def untested_lines(places: list[dict]) -> list[str]:
+    """The reviewer's report of added lines no test runs, at most 30 places; empty when there are none."""
+    if not places:
+        return []
+    more = [f"- and {len(places) - 30} more, see summary.md"] if len(places) > 30 else []
+    return ["Added lines no test runs (a report, not a refusal; a missing test for a branch that matters is a "
+            "`risk`):", *(f"- {v['path']}: {v['problem']}" for v in places[:30]), *more]
+
+
 def review_lines(groups: dict | None) -> list[str]:
     """What the reviewer need not look for again, and which rule groups are off, from the run state's
     `lint_groups`; empty when there is nothing to say."""

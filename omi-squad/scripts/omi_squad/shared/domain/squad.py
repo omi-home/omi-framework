@@ -55,6 +55,12 @@ def lint_entries(app: dict) -> list[tuple[str, list[str]]]:
     return _entries(app, "lint")
 
 
+def coverage_of(app: dict, command: str) -> str | None:
+    """The `coverage` file (relative to the app) of the `verify` entry that runs `command`, if it has one."""
+    return next((entry["coverage"] for entry in app.get("verify", [])
+                 if isinstance(entry, dict) and entry.get("run") == command and entry.get("coverage")), None)
+
+
 def covers(app_path: str, repo: str, paths: list[str], files: list[str]) -> bool:
     """True when `paths` is empty or a task file (repo-relative) equals or lies under one of them (relative to the
     app folder); a folder entry (ending in `/`) also matches a target inside it."""

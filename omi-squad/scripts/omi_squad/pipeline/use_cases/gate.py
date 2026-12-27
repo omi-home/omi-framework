@@ -7,7 +7,7 @@ from ..domain.stops import Stop, uncollected_stop
 from ..domain.verify_commands import _verify_commands, browser_command, touches_web
 from ..ports import Ports
 from ...shared.domain import naming
-from ...shared.domain.squad import Squad
+from ...shared.domain.squad import Squad, coverage_of
 from ...shared.domain.squad_core import lint_job
 
 
@@ -68,7 +68,9 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
             return False, gate_text(violations), [], uncollected_stop(key, [v["path"] for v in violations])
         selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, files)
         results.extend(f"skipped: {cmd}" for cmd in skipped)
-        checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd) for i, (app, cmd) in enumerate(selected, start=1)]
+        apps = {app["path"]: app for app in sq.apps}
+        checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd, app, coverage_of(apps[app], cmd))
+                  for i, (app, cmd) in enumerate(selected, start=1)]
         if extra:
             # Only browser files under a selected app's repo-relative path (F-138), like `covers` maps.
             prefixes = [app.removeprefix(repo).lstrip("/") for app, _ in selected]
@@ -76,18 +78,29 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                 if any(not pre or browser_file == pre or browser_file.startswith(pre + "/")
                        for pre in prefixes):
                     cmd, log = browser_command(browser_file)
-                    checks.append((log, f"/ws/{repo}", cmd))
-        for log, cwd, cmd in checks:
-            done = p.jobs.job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", "--", cmd)
+                    checks.append((log, f"/ws/{repo}", cmd, None, None))
+        untested = []
+        for log, cwd, cmd, app, coverage in checks:
+            flags = ("--coverage", coverage) if coverage else ()
+            done = p.jobs.job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", *flags,
+                              "--", cmd)
             results.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}\n{done['tail']}")
             if not done["ok"]:
                 return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
                                f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), [], None
+            if coverage:
+                found = p.jobs.job(name, "gate_job", "untested", "--root", "/ws", "--task", f"/runs/{key}/lint.json",
+                                   "--app", app, "--coverage", f"{cwd}/{coverage}")
+                if found["error"]:
+                    results.append(f"untested-lines: not checked for {app}: {found['error']}")
+                untested += found["untested"]
+                results.extend(line(v) for v in found["untested"])
         state = p.state.load(key)
         state["gated_sha"] = rebased["head_sha"]
         state["gated_patch_id"] = change["patch_id"]
         # For the review request; an omi-lint from before `clean` gives none.
         state["lint_groups"] = {"clean": lint.get("clean", []), "off": lint.get("off", [])}
+        state["untested"] = untested
         p.state.save(key, state)
         return True, "", [], None
     finally:

@@ -3,7 +3,8 @@ regenerated), fast-forward develop.
 
 python3 gate_job.py change --repo DIR --branch task/KEY [--base develop]
 python3 gate_job.py lint   --root DIR --task FILE
-python3 gate_job.py verify --cwd DIR --log FILE -- COMMAND
+python3 gate_job.py verify --cwd DIR --log FILE [--coverage PATH] -- COMMAND
+python3 gate_job.py untested --root DIR --task FILE --app PATH --coverage FILE
 python3 gate_job.py rebase --repo DIR --branch task/KEY [--base develop]
 python3 gate_job.py ff     --repo DIR --branch task/KEY [--base develop]
 """
@@ -55,13 +56,18 @@ def change(args) -> dict:
             "browser_files": _browser_files(args.repo, args.branch)}
 
 
+def _omi_lint(*argv: str) -> tuple[subprocess.CompletedProcess, str]:
+    """One omi-lint run, and the line that says what went wrong: the last of stderr, else the exit code."""
+    script = Path(os.environ.get("OMI_LINT_DIR") or "/opt/omi/omi-lint") / "scripts" / "omi-lint.py"
+    result = subprocess.run([sys.executable, str(script), *argv, "--json"], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace")
+    return result, (result.stderr.strip().splitlines() or [f"omi-lint: exit {result.returncode}"])[-1]
+
+
 def lint(args) -> dict:
     """omi-lint's JSON on the task's change and the tree. Anything but a verdict on the change is an error, so
     nothing passes unchecked."""
-    script = Path(os.environ.get("OMI_LINT_DIR") or "/opt/omi/omi-lint") / "scripts" / "omi-lint.py"
-    result = subprocess.run([sys.executable, str(script), "check", "--root", args.root, "--task", args.task, "--json"],
-                            capture_output=True, text=True, encoding="utf-8", errors="replace")
-    last = (result.stderr.strip().splitlines() or [f"omi-lint: exit {result.returncode}"])[-1]
+    result, last = _omi_lint("check", "--root", args.root, "--task", args.task)
     if result.returncode not in (0, 1):
         raise JobError(last + (LINT_UPDATE if "unrecognized arguments" in last else ""))
     try:
@@ -74,7 +80,21 @@ def lint(args) -> dict:
     return {"ok": result.returncode == 0, **payload}
 
 
+def untested(args) -> dict:
+    """The added lines no test runs, by the coverage file. A report only, so a failure is named, never raised."""
+    result, last = _omi_lint("untested", "--root", args.root, "--task", args.task, "--app", args.app,
+                             "--coverage", args.coverage)
+    if result.returncode == 0:
+        try:
+            return {"untested": json.loads(result.stdout)["untested"], "error": None}
+        except (ValueError, KeyError, TypeError):
+            pass
+    return {"untested": [], "error": last}
+
+
 def verify(args) -> dict:
+    if args.coverage:   # one left by an earlier run must not be read as this run's
+        (Path(args.cwd) / args.coverage).unlink(missing_ok=True)
     command = " ".join(args.cmd)
     result = subprocess.run(command, shell=True, cwd=args.cwd, capture_output=True, text=True, encoding="utf-8",
                             errors="replace")
@@ -138,7 +158,7 @@ def ff(args) -> dict:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="gate_job.py")
-    p.add_argument("command", choices=("change", "lint", "verify", "rebase", "ff"))
+    p.add_argument("command", choices=("change", "lint", "verify", "untested", "rebase", "ff"))
     p.add_argument("--repo")
     p.add_argument("--branch")
     p.add_argument("--base", default="develop")
@@ -146,8 +166,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--task")
     p.add_argument("--cwd")
     p.add_argument("--log")
+    p.add_argument("--app")
+    p.add_argument("--coverage")
     return p
 
 
 if __name__ == "__main__":
-    sys.exit(run({"change": change, "lint": lint, "verify": verify, "rebase": rebase, "ff": ff}, parser()))
+    sys.exit(run({"change": change, "lint": lint, "verify": verify, "untested": untested, "rebase": rebase, "ff": ff},
+                 parser()))

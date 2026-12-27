@@ -1,6 +1,7 @@
 """A high-risk task: review findings, fix rounds and re-reviews."""
 import re
 import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -71,6 +72,40 @@ class HighRisk(PipelineBase):
             with self.subTest(name):
                 self.assertIn(f"{ran}- scope: outside files\n{proof}", request)
                 self.assertNotIn("- layout: names", request)
+
+    def _cover(self, report):
+        """The app's verify becomes one that writes `report` (None: nothing) as its coverage file."""
+        script = self.fake.tmp / "cover.py"
+        script.write_text("" if report is None else
+                          f"open('c.out', 'w').write({report!r})\n", encoding="utf-8")
+        command = f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}"'
+        self.sq.apps[0]["verify"] = [{"run": command, "coverage": "c.out"}]
+
+    def _request_and_summary(self):
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        seen, write = {}, self.fake.reviewer_writes("No findings.")
+
+        def reviewer(slot, argv, cwd):   # a merge clears the run folder, so read the files here
+            seen.update((name, (self.fake.runs("OMI-3") / name).read_text(encoding="utf-8"))
+                        for name in ("review-request.md", "summary.md"))
+            return write(slot, argv, cwd)
+        self.fake.reviewer = reviewer
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "merged")])
+        return seen["review-request.md"], seen["summary.md"]
+
+    def test_review_request_holds_the_untested_places(self):
+        # Catches: the real omi-lint command and the gate job not fitting together.
+        self._cover("mode: set\nshared.go:1.1,1.20 1 0\n")
+        request, summary = self._request_and_summary()
+        self.assertIn("Added lines no test runs (a report, not a refusal; a missing test for a branch that matters "
+                      "is a `risk`):\n- shared.go: no test runs line 1\n\nEngineer's proof", request)
+        self.assertIn("shared.go:1: [untested-lines] no test runs line 1", summary)
+
+    def test_missing_coverage_file_is_named_and_the_gate_passes(self):
+        self._cover(None)
+        request, summary = self._request_and_summary()
+        self.assertIn("untested-lines: not checked for sandbox/api: omi-lint: cannot read coverage", summary)
+        self.assertNotIn("Added lines no test runs", request)
 
     def test_manual_gate_after_infra_reviews_then_merges(self):
         # Catches: a passing manual gate skipping the review of a high-risk item.

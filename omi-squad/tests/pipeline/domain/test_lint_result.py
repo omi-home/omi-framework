@@ -2,7 +2,7 @@
 import unittest
 
 from fake_ports import lint_payload, violation
-from omi_squad.pipeline.domain.lint_result import blocking, gate_text, names_path, returnable, review_lines
+from omi_squad.pipeline.domain.lint_result import blocking, gate_text, names_path, returnable, review_lines, untested_lines
 
 
 class LintResult(unittest.TestCase):
@@ -55,6 +55,21 @@ class LintResult(unittest.TestCase):
                               (["linters"], [none_ran]), (["architecture"], [heading, "- architecture"])):
             with self.subTest(off=off):
                 self.assertEqual(review_lines({"clean": [], "off": off}), expected)
+
+    def test_untested_lines_name_each_place(self):
+        head = ("Added lines no test runs (a report, not a refusal; a missing test for a branch that matters is a "
+                "`risk`):")
+        place = violation("untested-lines", "a.go", "no test runs lines 3-4", line=3)
+        self.assertEqual(untested_lines([]), [])
+        self.assertEqual(untested_lines([place]), [head, "- a.go: no test runs lines 3-4"])
+
+    def test_untested_lines_stop_at_30(self):
+        # Catches: a large untested change flooding the review request, or places dropped without saying so.
+        places = [violation("untested-lines", f"a{i}.go", "no test runs line 1", line=1) for i in range(31)]
+        out = untested_lines(places)
+        self.assertEqual(out[1:], [f"- a{i}.go: no test runs line 1" for i in range(30)]
+                         + ["- and 1 more, see summary.md"])
+        self.assertEqual(len(untested_lines(places[:30])), 31)
 
 
 if __name__ == "__main__":

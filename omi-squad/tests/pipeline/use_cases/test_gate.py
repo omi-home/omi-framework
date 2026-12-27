@@ -23,10 +23,11 @@ UNCOLLECTED = violation("uncollected-test", "tests/web/x.test.mjs", "is run by n
 class GateRun:
     """One `gate` of OMI-2 on fakes. `events` is the order of the agents, container and job calls."""
 
-    def __init__(self, job_results, files=("a.go",), repo="sandbox/api", app="sandbox/api"):
+    def __init__(self, job_results, files=("a.go",), repo="sandbox/api", app="sandbox/api",
+                 verify=("echo test-app",), state=None):
         self.events = events = []
         self.runs = FakeFiles(runs={"OMI-2": {"summary.md": "# OMI-2 summary\n"}})
-        self.state = FakeState(states={"OMI-2": {"base_sha": "base"}})
+        self.state = FakeState(states={"OMI-2": {"base_sha": "base", **(state or {})}})
         self.jobs = FakeJobs(prepared={"base_sha": "base", "head_sha": "prepared-head"}, job_results=job_results)
 
         class Containers(FakeContainers):
@@ -52,7 +53,7 @@ class GateRun:
                                  write_lint_task=lambda key: events.append(f"write_lint_task {key}"))
         board = FakeBoard(item={"key": "OMI-2", "repo": repo, "body": "", "files": [{"path": f} for f in files]})
         self.sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef123", base_branch="develop",
-                                  apps=[{"path": app, "verify": ["echo test-app"]}])
+                                  apps=[{"path": app, "verify": list(verify)}])
         ports = dataclasses.replace(
             pipeline_fake_ports(board=board, containers=self.containers, jobs=Jobs, runs=self.runs, agents=agents,
                                 state=self.state), repos=FakeRepos(repo))
@@ -180,6 +181,46 @@ class GateLint(unittest.TestCase):
         run = judged(lint_payload())
         self.assertTrue(run.ok, run.text)
         self.assertEqual(run.state.load("OMI-2")["lint_groups"], {"clean": [], "off": []})
+
+
+class GateUntested(unittest.TestCase):
+    COVERED = ({"run": "go test", "coverage": "c.out"},)
+    PLACE = violation("untested-lines", "a.go", "no test runs line 3", line=3)
+
+    def _gate(self, *results, verify=COVERED, **kwargs):
+        return GateRun([REBASED, CHANGED, lint_payload(), *results], verify=verify, **kwargs)
+
+    def test_untested_place_is_in_the_summary_and_the_gate_passes(self):
+        run = self._gate(PASSED, {"untested": [self.PLACE], "error": None})
+        self.assertEqual((run.ok, run.text), (True, ""))
+        self.assertIn("go test: ok\n\na.go:3: [untested-lines] no test runs line 3 → fix it\n", run.summary)
+        self.assertEqual(run.state.load("OMI-2")["untested"], [self.PLACE])
+        self.assertEqual(run.jobs.job_calls[3][2][-2:], ("--", "go test"))
+        self.assertEqual(run.jobs.job_calls[3][2][-4:-2], ("--coverage", "c.out"))
+        self.assertEqual(run.jobs.job_calls[4][2],
+                         ("untested", "--root", "/ws", "--task", "/runs/OMI-2/lint.json", "--app", "sandbox/api",
+                          "--coverage", "/ws/sandbox/api/c.out"))
+
+    def test_unchecked_app_is_named_and_the_gate_passes(self):
+        run = self._gate(PASSED, {"untested": [], "error": "omi-lint: boom"})
+        self.assertTrue(run.ok, run.text)
+        self.assertIn("untested-lines: not checked for sandbox/api: omi-lint: boom", run.summary)
+
+    def test_each_gate_starts_a_fresh_list(self):
+        # Catches: the review naming places of an earlier gate that a fix has since covered.
+        run = self._gate(PASSED, verify=("echo test-app",), state={"untested": [self.PLACE]})
+        self.assertEqual(run.state.load("OMI-2")["untested"], [])
+
+    def test_a_command_without_coverage_runs_no_untested(self):
+        run = self._gate(PASSED, verify=("echo test-app",))
+        self.assertNotIn("untested", run.events)
+        self.assertNotIn("--coverage", run.jobs.job_calls[3][2])
+
+    def test_a_failed_verify_runs_no_untested(self):
+        # Catches: a report on the coverage of a suite that failed, or did not finish.
+        run = self._gate({"ok": False, "exit": 1, "tail": "boom"})
+        self.assertFalse(run.ok)
+        self.assertNotIn("untested", run.events)
 
 
 class GateStopsTheOldJob(unittest.TestCase):
