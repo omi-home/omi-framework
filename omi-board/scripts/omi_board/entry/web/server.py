@@ -75,7 +75,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def __getattr__(self, name):
         if name.startswith("do_"):   # any other method: only GET, and the settings writes in _ROUTES
-            return lambda: self._host_ok() and self._send(405, b"method not allowed", "text/plain; charset=utf-8")
+            return lambda: self._host_ok() and self._refuse(
+                lambda: self._send(405, b"method not allowed", "text/plain; charset=utf-8"))
         raise AttributeError(name)
 
     def _host_ok(self) -> bool:
@@ -83,7 +84,7 @@ class _Handler(BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
             return True
-        self._send(403, b"forbidden", "text/plain; charset=utf-8")
+        self._refuse(lambda: self._send(403, b"forbidden", "text/plain; charset=utf-8"))
         return False
 
     def _send(self, code, body: bytes, ctype, no_store=False):
@@ -133,7 +134,7 @@ class _Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_POST
 
     def _refuse(self, send):
-        """Send a refused write's answer, then read its body away, so the answer reaches the client even when the
+        """Send a refusal, then read the request's body away, so the answer reaches the client even when the
         body arrives in a later segment (closing unread resets the connection on Windows). A missing or invalid
         Content-Length drains nothing; the connection is closed either way. `send` writes the answer."""
         self.close_connection = True

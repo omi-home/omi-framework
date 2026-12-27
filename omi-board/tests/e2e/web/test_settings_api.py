@@ -332,14 +332,17 @@ class SettingsApi(unittest.TestCase):
         length = f"Content-Length: {len(body)}\r\n"
         host = f"Host: 127.0.0.1:{self.port}\r\n"
         good = f"Origin: {self.origin}\r\nX-CSRF-Token: {self.server.csrf}\r\n"
-        cases = {
-            405: f"POST /api/settings/nowhere HTTP/1.1\r\n{host}{good}Content-Type: application/json\r\n{length}\r\n",
-            403: f"POST /api/settings/account HTTP/1.1\r\n{host}"
-                 f"Origin: {self.origin}\r\nX-CSRF-Token: nope\r\nContent-Type: application/json\r\n{length}\r\n",
-            400: f"POST /api/settings/account HTTP/1.1\r\n{host}{good}Content-Type: text/plain\r\n{length}\r\n",
-        }
-        for status, head in cases.items():
-            with self.subTest(status=status):
+        json_type = "Content-Type: application/json\r\n"
+        cases = [
+            (405, f"POST /api/settings/nowhere HTTP/1.1\r\n{host}{good}{json_type}{length}\r\n"),
+            (403, f"POST /api/settings/account HTTP/1.1\r\n{host}"
+                  f"Origin: {self.origin}\r\nX-CSRF-Token: nope\r\n{json_type}{length}\r\n"),
+            (400, f"POST /api/settings/account HTTP/1.1\r\n{host}{good}Content-Type: text/plain\r\n{length}\r\n"),
+            (403, f"POST /api/settings/account HTTP/1.1\r\nHost: evil.example\r\n{good}{json_type}{length}\r\n"),
+            (405, f"PATCH /api/settings/account HTTP/1.1\r\n{host}{good}{json_type}{length}\r\n"),
+        ]
+        for status, head in cases:
+            with self.subTest(head=head):
                 self.assert_answer_then_body_is_read(self.delayed_write(head), body, status)
                 self.assertEqual(self.request("GET", "/api/settings")[0], 200)   # next connection works
         self.assertEqual(self.accounts(), [])
