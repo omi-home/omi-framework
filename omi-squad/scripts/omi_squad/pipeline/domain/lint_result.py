@@ -38,6 +38,9 @@ def review_lines(groups: dict | None) -> list[str]:
     if groups["clean"]:
         lines += ["omi-lint ran these rules on this diff without a violation; do not look for them again:",
                   *(f"- {g['group']}: {g['checks']}" for g in groups["clean"])]
-    if groups["off"]:
-        lines += ["These groups are off, so they are yours to check:", *(f"- {name}" for name in groups["off"])]
+    yours = [name for name in groups["off"] if name != "linters"]   # a reviewer cannot run a linter
+    if yours:
+        lines += ["These groups are off, so they are yours to check:", *(f"- {name}" for name in yours)]
+    if "linters" in groups["off"]:
+        lines.append("The project has no linter commands for the changed apps, so no linter ran.")
     return lines

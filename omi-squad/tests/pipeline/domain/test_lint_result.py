@@ -40,12 +40,21 @@ class LintResult(unittest.TestCase):
         clean = [{"group": "layout", "checks": "file and folder names"}, {"group": "scope", "checks": "files outside"}]
         ran = ["omi-lint ran these rules on this diff without a violation; do not look for them again:",
                "- layout: file and folder names", "- scope: files outside"]
-        off = ["These groups are off, so they are yours to check:", "- architecture", "- linters"]
-        names = ["architecture", "linters"]
+        off = ["These groups are off, so they are yours to check:", "- architecture", "- proof"]
+        names = ["architecture", "proof"]
         for groups, expected in (({"clean": clean, "off": names}, ran + off), ({"clean": clean, "off": []}, ran),
                                  ({"clean": [], "off": names}, off), ({"clean": [], "off": []}, []), (None, [])):
             with self.subTest(groups=groups):
                 self.assertEqual(review_lines(groups), expected)
+
+    def test_linters_off_is_told_apart_from_the_groups_to_check(self):
+        # Catches: the reviewer asked to run linters, which it cannot, or a heading with no group under it.
+        heading = "These groups are off, so they are yours to check:"
+        none_ran = "The project has no linter commands for the changed apps, so no linter ran."
+        for off, expected in ((["linters", "architecture"], [heading, "- architecture", none_ran]),
+                              (["linters"], [none_ran]), (["architecture"], [heading, "- architecture"])):
+            with self.subTest(off=off):
+                self.assertEqual(review_lines({"clean": [], "off": off}), expected)
 
 
 if __name__ == "__main__":

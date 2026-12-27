@@ -45,14 +45,15 @@ class HighRisk(PipelineBase):
     def test_both_requests_name_what_omi_lint_checked(self):
         # Catches: a reviewer looking again for what omi-lint found clean, or a re-review told the first gate's groups.
         layout, scope = ({"group": "layout", "checks": "names"}, {"group": "scope", "checks": "outside files"})
-        self.fake.lint_plan = [lint_payload(clean=[layout], off=["linters"]), lint_payload(clean=[scope])]
+        self.fake.lint_plan = [lint_payload(clean=[layout], off=["architecture", "linters"]), lint_payload(clean=[scope])]
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
         self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
         run(self.ports(), self.sq, ["OMI-3"])
         folder = self.fake.runs("OMI-3")
         ran = "omi-lint ran these rules on this diff without a violation; do not look for them again:\n"
         proof = "\nEngineer's proof that tests fail without the code"
-        self.assertIn(f"{ran}- layout: names\nThese groups are off, so they are yours to check:\n- linters\n{proof}",
+        self.assertIn(f"{ran}- layout: names\nThese groups are off, so they are yours to check:\n- architecture\n"
+                      f"The project has no linter commands for the changed apps, so no linter ran.\n{proof}",
                       (folder / "review-request.md").read_text(encoding="utf-8"))
         (folder / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
