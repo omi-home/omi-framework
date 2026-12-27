@@ -66,10 +66,10 @@ group (`architecture`, `layout`, `database`, `scope`, `losses`, `tests`, `proof`
 ran without a new violation. Its `"off"` names the groups that did not run: `architecture`,
 `proof` (no report, or allowed) and `linters` (no touched app has a command); the text form prints
 `proof: off` and `linters: off`. `database` runs only when an app has a database, and `losses` and
-`tests` are in neither list when `allow` turns a part of them off. Without `--task` the JSON is exactly `new`
-and `baselined` (plus `"off"` when the architecture group is off). Uncommitted files are not judged: stderr
-carries `omi-lint: <n> uncommitted file(s) not checked: commit first`. `--task` cannot be
-combined with `--plan`, `--write-baseline` or `--summary`.
+`tests` are in neither list when `allow` turns a part of them off. Without `--task` the JSON is
+exactly `new` and `baselined` (plus `"off"` when the architecture group is off). Uncommitted files
+are not judged: stderr carries `omi-lint: <n> uncommitted file(s) not checked: commit first`.
+`--task` cannot be combined with `--plan`, `--write-baseline` or `--summary`.
 
 The old scripts still work with the same arguments, output and exit codes:
 `omi-check.py`, `omi_db_docs.py`, `omi_db_entry.py` and `omi_db_plan_check.py` in `scripts/`.
