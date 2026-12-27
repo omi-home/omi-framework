@@ -301,7 +301,7 @@ class Runs(unittest.TestCase):
 
     def test_resume_passes_the_picked_effort(self):
         # Catches: a resumed round carrying the previous round's effort (or the CLI default) instead of the
-        # picked profile's, in the resume argv or in the files written before the run. `engineer-deep` is high;
+        # picked profile's (or its model), in the resume argv or in the files written before the run. `engineer-deep` is high;
         # the recorded argv is the real adapter's.
         dispatch(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "engineer-deep", None, None)
         self.fake.agent = self.fake.agent_writes({"b.go": "package a\n"})
@@ -320,12 +320,12 @@ class Runs(unittest.TestCase):
                 mock.patch.object(claudecode, "files_for", files_for):
             outcome = resume(wiring.agents_ports(self.sq, self.board), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(outcome.kind, "ok", outcome.detail)
-        self.assertEqual(seen["resume"], ("high",))
+        self.assertEqual(seen["resume"], ("opus", "high"))
         self.assertEqual(seen["files"], ("high",))
         argv = self.fake.harness_argvs()[-1]
         self.assertIn("--resume", argv)
         self.assertEqual(argv[argv.index("--effort") + 1], "high")
-        self.assertNotIn("--model", argv)
+        self.assertEqual(argv[argv.index("--model") + 1], "opus")
 
     def test_report_is_fresh_each_run(self):
         # Catches: an old DONE report read again after a resume that wrote none.

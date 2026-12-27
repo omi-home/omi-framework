@@ -130,8 +130,10 @@ class UsageLimit(unittest.TestCase):
         self.add_account("B", "tok-B", "--kind", "subscription")
         self.limited_on("tok-A")
         self.assertEqual(self.dispatch().kind, "ok")
-        second = " ".join(self.fake.harness_argvs()[1])
+        first, argv = self.fake.harness_argvs()
+        second = " ".join(argv)
         self.assertIn("--resume s-9", second)
+        self.assertEqual(argv[argv.index("--model") + 1], first[first.index("--model") + 1])   # the profile's
         self.assertIn("/runs/OMI-2/usage-limit-1.md", second)
 
     def test_limit_moves_to_the_next_profile_of_the_level(self):
@@ -240,7 +242,7 @@ class ModelDown(unittest.TestCase):
         stop, rows = self.run_task(("low-a", "sonnet", "A"), ("low-b", "sonnet", "B"))
         self.assertEqual(stop.kind, "merged", stop.detail)
         self.assertEqual(rows, [("low-a", "A", "error"), ("low-b", "B", "ok")])
-        self.assertIn("--resume s-9", " ".join(self.fake.harness_argvs()[1]))
+        self.assertIn("--resume s-9 --model sonnet", " ".join(self.fake.harness_argvs()[1]))
 
     def test_model_down_with_another_model_starts_a_new_session(self):
         # Catches: the session of a model that is down resumed, which keeps that model.

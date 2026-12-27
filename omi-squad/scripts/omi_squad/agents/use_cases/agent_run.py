@@ -139,7 +139,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     name = picked
                 resuming = session is not None and _dispatch_resumable(p, answer, run_model, session["model"],
                                                               session.get("harness"))
-                argv = (h.resume_cmd(session["id"], session["message"], role, run_effort) if resuming
+                argv = (h.resume_cmd(session["id"], session["message"], role, run_model, run_effort) if resuming
                         else fresh(h, run_model, run_effort))
                 if kind == "eng" and n == 1:
                     p.board.assign(key, role)

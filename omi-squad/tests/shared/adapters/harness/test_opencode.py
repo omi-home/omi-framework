@@ -206,8 +206,8 @@ class OpenCode(unittest.TestCase):
     def test_cmds(self):
         self.assertEqual(opencode.build_cmd("/runs/K/task.md", "engineer", "vendor/m1", "high")[:6],
                          ["opencode", "run", "--format", "json", "-m", "omi/vendor/m1"])
-        # `effort` is accepted; the argv is unchanged (the config `files_for` writes carries it).
-        self.assertEqual(opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "xhigh"),
+        # `model` and `effort` are accepted; the argv is unchanged (the config `files_for` writes carries both).
+        self.assertEqual(opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "m-one", "xhigh"),
                          ["opencode", "run", "--format", "json", "--session", "ses_abc",
                           "Read /runs/K/fix-1.md and act on it. "
                           "Read the task packet again first: it may have changed. "
@@ -215,11 +215,11 @@ class OpenCode(unittest.TestCase):
 
     def test_resume_prompt_names_the_report_by_role(self):
         # Catches: a reviewer told to update a report "named in the task packet" (its message file is the review request).
-        engineer = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "high")[-1]
+        engineer = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "m-one", "high")[-1]
         self.assertIn("named in the task packet", engineer)
         for role in ("reviewer", "quality-control-engineer"):
             with self.subTest(role=role):
-                prompt = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", role, "high")[-1]
+                prompt = opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", role, "m-one", "high")[-1]
                 self.assertIn("Update the report file it names", prompt)
                 self.assertNotIn("named in the task packet", prompt)
                 self.assertEqual("Read the task packet again first" in prompt, role == "reviewer")

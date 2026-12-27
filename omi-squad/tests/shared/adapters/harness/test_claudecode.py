@@ -103,26 +103,25 @@ class ClaudeCode(unittest.TestCase):
         self.assertNotIn(claudecode.TOKEN_ENV, " ".join(argv))
 
     def test_resume_cmd(self):
-        # Catches: a resume dropping the profile's effort to Claude Code's default (medium), or pinning a model
-        # the session must keep.
-        argv = claudecode.resume_cmd("s-1", "/runs/OMI-1/fix-1.md", "reviewer", "high")
+        # Catches: a resume dropping the profile's effort to Claude Code's default (medium), or its model to the
+        # CLI's default (a session whose first request failed names none).
+        argv = claudecode.resume_cmd("s-1", "/runs/OMI-1/fix-1.md", "reviewer", "m-one", "high")
         self.assertIn("/runs/OMI-1/fix-1.md", argv[2])
         joined = " ".join(argv)
-        self.assertIn("--resume s-1", joined)
+        self.assertIn("--resume s-1 --model m-one", joined)
         self.assertIn("--effort high", joined)
         self.assertIn("--plugin-dir /opt/omi/reviewer", joined)
-        self.assertNotIn("--model", argv)
         self.assertIn("--output-format stream-json --verbose", joined)
         self.assertNotIn("--bare", joined)
 
     def test_resume_prompt_names_the_report_by_role(self):
         # Catches: a reviewer told to update a report "named in the task packet" (its message file is the review request).
-        engineer = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", "engineer", "high")[2]
+        engineer = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", "engineer", "m-one", "high")[2]
         self.assertIn("named in the task packet", engineer)
         self.assertIn("Read the task packet again first: it may have changed.", engineer)
         for role in ("reviewer", "quality-control-engineer"):
             with self.subTest(role=role):
-                prompt = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", role, "high")[2]
+                prompt = claudecode.resume_cmd("s-1", "/runs/K/fix-1.md", role, "m-one", "high")[2]
                 self.assertIn("Update the report file it names", prompt)
                 self.assertNotIn("named in the task packet", prompt)
                 self.assertEqual("Read the task packet again first" in prompt, role == "reviewer")

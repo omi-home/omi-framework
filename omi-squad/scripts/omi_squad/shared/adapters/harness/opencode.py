@@ -31,9 +31,9 @@ def build_cmd(packet: str, role: str, model: str, effort: str) -> list[str]:
     return ["opencode", "run", "--format", "json", "-m", f"omi/{model}", prompt]
 
 
-def resume_cmd(session_id: str, message_file: str, role: str, effort: str) -> list[str]:
-    """`effort` is accepted for the shared adapter contract; the resume reads the config `files_for` rewrote
-    before it, which carries the new effort (and keeps the model)."""
+def resume_cmd(session_id: str, message_file: str, role: str, model: str, effort: str) -> list[str]:
+    """`model` and `effort` are accepted for the shared adapter contract; the resume reads the config `files_for`
+    rewrote before it, which names the model and carries the new effort."""
     report = "named in the task packet" if role == "engineer" else "it names"
     again = "Read the task packet again first: it may have changed. " if role in ("engineer", "reviewer") else ""
     prompt = (f"Read {message_file} and act on it. {again}"

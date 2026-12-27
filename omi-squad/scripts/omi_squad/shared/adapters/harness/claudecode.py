@@ -34,13 +34,14 @@ def build_cmd(packet: str, role: str, model: str, effort: str) -> list[str]:
     return ["claude", "-p", prompt, *OUTPUT, "--model", model, "--effort", effort, *_flags(role)]
 
 
-def resume_cmd(session_id: str, message_file: str, role: str, effort: str) -> list[str]:
-    """No `--model`: the session keeps it. `--effort`: a resume without it would run at the default (medium)."""
+def resume_cmd(session_id: str, message_file: str, role: str, model: str, effort: str) -> list[str]:
+    """`--model`: a session whose first request failed names no model, and the CLI would take its default.
+    `--effort`: a resume without it would run at the default (medium)."""
     report = "named in the task packet" if role == "engineer" else "it names"
     again = "Read the task packet again first: it may have changed. " if role in ("engineer", "reviewer") else ""
     prompt = (f"Read {message_file} and act on it. {again}"
               f"Update the report file {report} before you finish.")
-    return ["claude", "-p", prompt, *OUTPUT, "--resume", session_id, "--effort", effort, *_flags(role)]
+    return ["claude", "-p", prompt, *OUTPUT, "--resume", session_id, "--model", model, "--effort", effort, *_flags(role)]
 
 
 def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
