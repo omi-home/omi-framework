@@ -22,6 +22,7 @@ STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has
 START_RETRY_SECONDS = (5, 15, 30)   # a start that dies on the shared database lock retries the same pick (OMI-531)
 AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
 RUNNING_FILE = "running.json"   # the meta of the run whose harness is going; only a killed host command leaves it
+LINT_RESULT = "lint-result.json"   # omi-lint's answer on a finished engineer's run; the pipeline reads it once
 
 
 def numbered_file(p: Ports, key: str, prefix: str, suffix: str) -> str:
@@ -50,8 +51,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
               model: str | None = None, effort: str | None = None, session: dict | None = None,
               extra: tuple[str, ...] = ()) -> Outcome | None:
     """Claim a slot, pick a profile and its account, run in the pick's container of the task (created or started,
-    stopped after), prepare it, run the harness with the account's secret in its env, push (engineer), keep the
-    stdout; always frees the slot.
+    stopped after), prepare it, run the harness with the account's secret in its env, push and lint (engineer),
+    keep the stdout; always frees the slot.
 
     Picking: `profile` forces one (`run --profile`); else `prefer` (the task's profile in a fix round) while it can
     run; else the first profile of role + `level` (default the item's effective level) that can run. None → Outcome
@@ -156,6 +157,16 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                                       "--base", sq.base_branch)
                     p.files.write(key, "finish.json", json.dumps(done))
 
+                def lint():
+                    try:
+                        result = p.jobs.job(name, "gate_job", "lint", "--root", "/ws",
+                                            "--task", f"/runs/{key}/lint.json")
+                    except InfraError:
+                        return   # the gate runs the same job, meets the same fault and stops with it
+                    p.files.write(key, LINT_RESULT, json.dumps(result))
+
+                if role == "engineer":
+                    p.files.remove(key, LINT_RESULT)   # the result must come from this run
                 p.files.write(key, RUNNING_FILE, json.dumps({**run, "slot": role, "role": role}))
                 try:
                     try:
@@ -186,6 +197,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     if push_error is None and role == "engineer" and \
                             parse_report(p.files.read(key, "report.md") or "")["status"] is not None:
                         keep_run(timed_out.stdout, timed_out.stderr, None, timed_out=True)
+                        lint()
                         return None
                     detail = (f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
                               f"see /runs/{key}/{log}")
@@ -227,6 +239,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 keep_run(result.stdout, result.stderr, parsed["session_id"])
                 if finish:
                     push()
+                    if role == "engineer":
+                        lint()
             except BaseException:
                 p.board.agent_run(key, run=run["run_id"], outcome="error")   # never leave the row "running"
                 raise

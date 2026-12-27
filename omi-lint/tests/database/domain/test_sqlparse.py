@@ -134,6 +134,32 @@ COMMENT ON COLUMN audit.d_id IS 'not a foreign key: it''s -- external';"""
                 tables, _ = parse_alembic(f'op.create_table("audit", sa.Column("a_id", sa.Text(), comment={literal}))')
                 self.assertTrue(tables[0].columns[0].not_fk)
 
+    def test_alembic_escaped_double_quote(self):
+        tables, _ = parse_alembic(r'''op.create_table("orders", sa.Column("customer_id", sa.Integer(), server_default="a\"b"), sa.Column("trace_id", sa.Integer(), comment="not a foreign key: external"))''')
+        c = cols(tables[0])
+        self.assertFalse(c["customer_id"].not_fk)
+        self.assertTrue(c["trace_id"].not_fk)
+
+    def test_alembic_escaped_single_quote(self):
+        tables, _ = parse_alembic(r"""op.create_table("orders", sa.Column("customer_id", sa.Integer(), comment='the customer\'s id'), sa.Column("shop_id", sa.Integer(), sa.ForeignKey("shops.id")))""")
+        self.assertFalse(cols(tables[0])["customer_id"].has_fk)
+
+    def test_ef_escaped_quote(self):
+        tables, _ = parse_ef(r'''migrationBuilder.CreateTable(
+    name: "Orders",
+    columns: table => new
+    {
+        customer_id = table.Column<int>(defaultValue: "a\"b"),
+        trace_id = table.Column<int>(comment: "not a foreign key: external")
+    });''')
+        self.assertFalse(cols(tables[0])["customer_id"].not_fk)
+
+    def test_sql_backslash_is_a_plain_character(self):
+        tables, _ = parse_sql(r"CREATE TABLE files (folder text DEFAULT 'C:\', owner_id bigint REFERENCES owners(id));")
+        c = cols(tables[0])
+        self.assertEqual(set(c), {"folder", "owner_id"})
+        self.assertTrue(c["owner_id"].has_fk)
+
     def test_alembic_add_column_and_ef_add_column_comment(self):
         tables, _ = parse_alembic(
             'op.add_column("audit", sa.Column("trace_id", sa.Text(), comment="not a foreign key: trace"))')

@@ -92,6 +92,19 @@ class Skill(unittest.TestCase):
         self.assertIn("background", engineer)
         self.assertIn("Ruling: skip F-n already fixed", engineer)
 
+    def test_engineer_template_sends_to_the_packets_lint_command(self):
+        # Catches: an engineer asking main for a test or doc the squad adds itself, leaving a file outside Files
+        # unexplained, or handing in without the check the gate runs.
+        engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("A test, doc or README of a plugin that already has a path in Files may be edited when the "
+                      "task's change requires it: the squad adds it to Files by itself, so it needs a `Ruling:` "
+                      "line and no question.", engineer)
+        self.assertIn("write a `Ruling:` line naming its path and the reason", engineer)
+        self.assertIn("run the omi-lint command at the end of the packet's `## Files` section", engineer)
+        self.assertIn("until it exits 0", engineer)
+        self.assertIn("Never edit", engineer)
+        self.assertNotIn("omi-check.py", engineer)
+
     def test_skill_documents_run_wave_plan(self):
         # Catches: main starting a plan with hand-listed keys (picking up another plan's ready
         # task) instead of `run --wave --plan docs/plans/<plan>.md`.

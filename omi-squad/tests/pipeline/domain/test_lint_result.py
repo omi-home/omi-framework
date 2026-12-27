@@ -1,0 +1,40 @@
+"""lint_result: which violations refuse a change, and the text the engineer gets."""
+import unittest
+
+from fake_ports import lint_payload, violation
+from omi_squad.pipeline.domain.lint_result import blocking, gate_text, names_path, returnable
+
+
+class LintResult(unittest.TestCase):
+    def test_new_violations_block_only_in_mode_block(self):
+        # Catches: a project in mode `warn` refused for its tree, or the change's own rules let through there.
+        change, new = violation("lost-tests", "t.py"), violation("layout", "a.go")
+        self.assertEqual(blocking(lint_payload(change, new=[new])), [change, new])
+        self.assertEqual(blocking(lint_payload(change, new=[new], mode="warn")), [change])
+
+    def test_returnable_leaves_out_what_only_main_can_settle(self):
+        # Catches: an uncollected test or an explained file sent back to the engineer, an unexplained one kept.
+        lost, scope = violation("lost-tests", "b.go"), violation("scope", "b.go")
+        result = lint_payload(violation("uncollected-test", "t.py"), lost, scope, new=[violation("layout", "a.go")])
+        self.assertEqual(returnable(result, ["Ruling: b.go holds the wiring"]), [lost, *result["new"]])
+        self.assertEqual(returnable(result, ["Ruling: lib/b.go holds the wiring"]), [lost, scope, *result["new"]])
+        self.assertEqual(returnable({**result, "mode": "warn"}, []), [lost, scope])
+
+    def test_names_path_only_whole(self):
+        for ruling, named in (("needs b.go.", True), ("needs `b.go`, sorry", True), ("needs lib/b.go", False),
+                              ("needs b.go/x", False), ("needs b.gox", False), ("needs bxgo", False)):
+            with self.subTest(ruling):
+                self.assertEqual(names_path(ruling, "b.go"), named)
+
+    def test_gate_text_with_and_without_a_line(self):
+        self.assertEqual(
+            gate_text([violation("hidden-test", "t/test_a.py", "pytest cannot collect test_b", line=12, fix="move it"),
+                       violation("lost-tests", "a_test.go", "loses 5 test definitions (-5 +0)", fix="restore them")]),
+            "The gate refused the change:\n"
+            "- t/test_a.py:12: [hidden-test] pytest cannot collect test_b → move it\n"
+            "- a_test.go: [lost-tests] loses 5 test definitions (-5 +0) → restore them\n"
+            "Fix them and commit.")
+
+
+if __name__ == "__main__":
+    unittest.main()

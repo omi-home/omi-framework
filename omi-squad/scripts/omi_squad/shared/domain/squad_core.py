@@ -8,9 +8,14 @@ SessionStart hook fills them — the project's full test suites.
 """
 from .errors import ConfigError
 
-ENGINEER_LINE = ("- **Verify before claiming done.** Run the test files of your own task and "
-                 "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
+ENGINEER_LINE = ("- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
+                 "command at the end of your task packet's `## Files` section, read the output, and only "
                  "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
+
+
+def lint_command(key: str) -> str:
+    """The check `ENGINEER_LINE` sends the engineer of task `key` to: the one the gate runs."""
+    return f"python3 /opt/omi/omi-lint/scripts/omi-lint.py check --root /ws --task /runs/{key}/lint.json"
 
 
 def squad_core(core: str, role: str) -> str:

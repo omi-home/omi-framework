@@ -1,3 +1,27 @@
+## 0.3.0 (2026-12-26)
+
+### Features
+
+- check --task judges a change against its task
+- the rules on a change
+
+### Fixes
+
+- a non-UTF-8 lint.json exits 2 with one line (F-2)
+- a failed git show is a ConfigError, not empty text (F-3)
+- change violations in rule order (F-1)
+- an escaped quote no longer ends a string (F-255)
+
+### Other
+
+- the non-UTF-8 task test uses run_main (F-3)
+- a gitlink reaches git show, nothing passes as empty (F-1)
+- pin the excused total, the pair count and the object check
+
+### Not verified
+
+- OMI-602.2: Everything works on Linux, macOS and Windows; stdlib only. (Accepted by the user 2026-12-27: no macOS machine to check on. Linux passed; Windows passed with Windows Python under Wine; standard library only.)
+
 ## 0.2.1 (2026-12-26)
 
 ### Fixes

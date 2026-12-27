@@ -61,6 +61,10 @@ class Files(Protocol):
     def read_workspace(self, rel: str) -> str | None: ...
 
 
+class Repos(Protocol):
+    def repo_of(self, app_path: str) -> str: ...
+
+
 class Templates(Protocol):
     def text(self, role: str, name: str) -> str: ...
 
@@ -94,6 +98,7 @@ class Ports:
     harnesses: Harnesses
     clock: Clock
     files: Files
+    repos: Repos
     slot_lock: SlotLockPort
     templates: Templates
     feedback: Feedback | None = None   # None: the project names no framework workspace

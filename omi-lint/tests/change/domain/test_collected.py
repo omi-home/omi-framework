@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.collected import uncollected
+from omi_lint.change.domain.collected import uncollected
 
 WEB_FILE = "omi-board/tests/web/board/x.test.mjs"
 WEB_APP = "omi-framework"

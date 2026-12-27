@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 from types import SimpleNamespace
 
-from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
+from fake_ports import FakeBoard, FakeFiles, FakeState, lint_payload, pipeline_fake_ports, violation
 from fake_squad import PipelineBase, ReviewAgents
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.pipeline.domain.stops import Stop
@@ -276,6 +276,35 @@ class ProofNudge(PipelineBase):
 
 ITEM = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "high", "stage": "gate",
         "files": [], "parent": None}
+
+
+class LintReturns(PipelineBase):
+    """Violations go back uncounted before a gate, at most twice for each."""
+
+    def test_each_gate_round_has_its_own_returns(self):
+        # Catches: the two returns spent once per task, the third result read by a later round, a return counted.
+        bad = lint_payload(violation("lost-tests", "a_test.go"))
+        self.fake.engineer_lint_plan = [bad, bad, bad, bad, bad, lint_payload()]
+        self.fake.lint_plan = [bad]
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual([re.search(r"/runs/OMI-2/([\w-]+)\.md", " ".join(argv)).group(1)
+                          for argv in self.fake.harness_argvs()],
+                         ["task", "lint-1", "lint-2", "gate-fail-1", "lint-3", "lint-4"])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)
+        self.assertIn("\nlint returns: 4\n", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
+
+    def test_a_result_left_after_the_returns_is_not_returned_after_an_auto_add(self):
+        # Catches: the gate run again for an added test file reading the third result, so a third return.
+        self.board.call("edit", "OMI-2", "--file", "create:a.go", "--file", "modify:omi-board/scripts/x.py")
+        self.fake.engineer_lint_plan = [lint_payload(violation("lost-tests", "a_test.go"))] * 3
+        self.fake.lint_plan = [lint_payload(auto_scope=["omi-board/tests/test_x.py"])]
+        self.assertEqual(run_task(self.ports(), self.sq, "OMI-2").kind, "merged")
+        self.assertEqual(len(self.fake.harness_argvs()), 3)
+
+    def test_no_return_no_summary_line(self):
+        self.assertEqual(run_task(self.ports(), self.sq, "OMI-2").kind, "merged")
+        self.assertNotIn("lint returns", (self.fake.runs("OMI-2") / "summary.md").read_text(encoding="utf-8"))
 
 
 class RunFolderInMemory(unittest.TestCase):
@@ -668,6 +697,7 @@ class OutsideTestOrDocAdds(PipelineBase):
         self._list_plugin_file()
         self.fake.agent = self.fake.agent_writes(
             {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
+        self.fake.lint_plan = [lint_payload(auto_scope=["omi-board/tests/test_x.py"])]
         stop = run_task(self.ports(), self.sq, "OMI-2")
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
         self.assertIn("omi-board/tests/test_x.py",
@@ -682,6 +712,7 @@ class OutsideTestOrDocAdds(PipelineBase):
         self._list_plugin_file()
         self.fake.agent = self.fake.agent_writes(
             {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
+        self.fake.lint_plan = [lint_payload(auto_scope=["omi-board/tests/test_x.py"])]
         stop = run_task(self.ports(), self.sq, "OMI-2")
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "merged"))
         # the lock was taken after the auto-add, so the merge's cleanup released it
@@ -702,6 +733,7 @@ class OutsideTestOrDocAdds(PipelineBase):
             {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n"})
         (self.fake.runs("OMI-2") / "fix-2.md").parent.mkdir(parents=True, exist_ok=True)
         (self.fake.runs("OMI-2") / "fix-2.md").write_text("answer\n", encoding="utf-8")
+        self.fake.lint_plan = [lint_payload(auto_scope=["omi-board/tests/test_x.py"])]
         stop = run_task(self.ports(), self.sq, "OMI-2", start="fix", message_file="/runs/OMI-2/fix-2.md")
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "locked"))
         self.assertIn("omi-board/tests/test_x.py", stop.detail)
@@ -772,6 +804,7 @@ class OutsideTestOrDocAdds(PipelineBase):
         self._list_plugin_file()
         self.fake.agent = self.fake.agent_writes(
             {"a.go": "x\n", "omi-board/scripts/evil.py": "x = 1\n"})
+        self.fake.lint_plan = [lint_payload(violation("scope", "omi-board/scripts/evil.py"))]
         stop = run_task(self.ports(), self.sq, "OMI-2")
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
         self.assertIn("omi-board/scripts/evil.py", stop.detail)
@@ -784,6 +817,7 @@ class OutsideTestOrDocAdds(PipelineBase):
         self._list_plugin_file()
         self.fake.agent = self.fake.agent_writes(
             {"a.go": "x\n", "omi-board/scripts/omi_board/docs/x.py": "x = 1\n"})
+        self.fake.lint_plan = [lint_payload(violation("scope", "omi-board/scripts/omi_board/docs/x.py"))]
         stop = run_task(self.ports(), self.sq, "OMI-2")
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
         self.assertIn("omi-board/scripts/omi_board/docs/x.py", stop.detail)
@@ -797,6 +831,7 @@ class OutsideTestOrDocAdds(PipelineBase):
                         "--file", "modify:omi-skills/templates/python/pyproject.toml")
         self.fake.agent = self.fake.agent_writes(
             {"a.go": "x\n", "omi-skills/templates/python/tests/conftest.py": "x = 1\n"})
+        self.fake.lint_plan = [lint_payload(violation("scope", "omi-skills/templates/python/tests/conftest.py"))]
         stop = run_task(self.ports(), self.sq, "OMI-2")
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
         self.assertIn("omi-skills/templates/python/tests/conftest.py", stop.detail)
@@ -807,6 +842,8 @@ class OutsideTestOrDocAdds(PipelineBase):
         self.fake.agent = self.fake.agent_writes(
             {"a.go": "x\n", "omi-board/tests/test_x.py": "def test_x():\n    assert True\n",
              "omi-board/scripts/evil.py": "x = 1\n"})
+        self.fake.lint_plan = [lint_payload(violation("scope", "omi-board/scripts/evil.py"),
+                                            auto_scope=["omi-board/tests/test_x.py"])]
         stop = run_task(self.ports(), self.sq, "OMI-2")
         self.assertEqual((stop.key, stop.kind), ("OMI-2", "scope"))
         self.assertIn("omi-board/scripts/evil.py", stop.detail)

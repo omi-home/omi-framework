@@ -236,8 +236,8 @@ class OpenCode(unittest.TestCase):
         # renders it there), or the `{verify}` / `{check}` placeholders the squad's core copy filled.
         core = ("# omi-skills: project conventions (always on)\n\nProject: {stack}\n\n"
                 "- **Lean code.** The `lean` skill has the details.\n"
-                "- **Verify before claiming done.** Run the test files of your own task and "
-                "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
+                "- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
+                "command at the end of your task packet's `## Files` section, read the output, and only "
                 "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.\n"
                 "- **Reply in the user's language.**\n")
         packed = self._packed_core("engineer", core)
@@ -245,8 +245,8 @@ class OpenCode(unittest.TestCase):
         self.assertEqual(packed,
                          "# omi-skills: project conventions (always on)\n\n"
                          "- **Lean code.** The `lean` skill has the details.\n"
-                         "- **Verify before claiming done.** Run the test files of your own task and "
-                         "`python3 /opt/omi/omi-lint/scripts/omi-check.py --root /ws`, read the output, and only "
+                         "- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
+                         "command at the end of your task packet's `## Files` section, read the output, and only "
                          "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.\n"
                          "- **Reply in the user's language.**\n")
 

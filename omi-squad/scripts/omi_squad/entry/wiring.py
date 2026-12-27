@@ -11,6 +11,7 @@ from ..agents.use_cases import collect as agents_collect
 from ..agents.use_cases import dispatch as agents_dispatch
 from ..agents.use_cases import rescue as agents_rescue
 from ..agents.use_cases import slots as agents_slots
+from ..agents.use_cases import write_lint_task as agents_write_lint_task
 from ..pipeline.adapters.merge_lock import MergeLock
 from ..pipeline.ports import Ports as PipelinePorts
 from ..plan.adapters.hub_repos import HubRepos
@@ -74,7 +75,7 @@ def agents_ports(sq: Squad, board: BoardClient, signs=None) -> AgentsPorts:
     containers = DockerContainers(sq)
     return AgentsPorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers),
                        state=RunState(sq), harnesses=_Harnesses(), clock=_Clock(), files=_AgentsFiles(sq),
-                       slot_lock=SlotLock(sq), templates=_Templates(),
+                       repos=_AppRepos(sq), slot_lock=SlotLock(sq), templates=_Templates(),
                        feedback=FeedbackBoard(sq.field_feedback, Path(sq.root).name) if sq.field_feedback else None,
                        signs=signs)
 
@@ -116,6 +117,9 @@ class _Agents:
 
     def refresh_packet(self, key: str) -> None:
         build_packet.build(self._ports(), self.sq, key, f"task/{key}")
+
+    def write_lint_task(self, key: str) -> None:
+        agents_write_lint_task.write_lint_task(self._ports(), self.sq, key)
 
     def dispatch(self, key: str, profile: str | None, model: str | None, effort: str | None):
         return agents_dispatch.dispatch(self._ports(), self.sq, key, profile, model, effort)

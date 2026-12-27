@@ -1,21 +1,24 @@
-"""One task's pipeline: dispatch -> gate -> review (medium or high risk) -> merge queue, with fix rounds, until a
-stop point.
+"""One task's pipeline: dispatch -> omi-lint's violations back to the engineer -> gate ->
+review (medium or high risk) -> merge queue, with fix rounds, until a stop point.
 
 A pipeline ends only at a stop of spec 6.9. Gate failures and rebase conflicts go back to the engineer without
 waking main, until max_attempts.
 """
-import re
+import json
 from pathlib import PurePath
 
 from . import fix_round as fix_round_use
 from . import merge
+from . import return_lint as return_lint_use
 from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
-from ..domain.stops import WAIT_FOR_MAIN, Stop, auto_scope, infra_resume, locked_stop
+from ..domain.lint_result import names_path
+from ..domain.stops import WAIT_FOR_MAIN, Stop, infra_resume, locked_stop
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
 from ...shared.domain.errors import InfraError, SquadError
+from ...shared.domain.lint_task import auto_covers
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 
@@ -152,8 +155,7 @@ def _scope_stop(p: Ports, key: str, outside: list[str]) -> Stop:
     """The change is outside Files: stop for main (not an attempt), naming the paths and the engineer's reason
     from its report's Ruling lines that name one of them whole (`none` when it gave none)."""
     report = parse_report(p.runs.read(key, "report.md") or "")
-    reasons = [r for r in report["rulings"]
-               if any(re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-])", r) for path in outside)]
+    reasons = [r for r in report["rulings"] if any(names_path(r, path) for path in outside)]
     reason = "; ".join(reasons) if reasons else "none"
     return Stop(key, "scope", f"{', '.join(outside)}; engineer's reason: {reason}")
 
@@ -165,6 +167,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         start = "recover"   # a dispatch resets the branch, dropping what the killed command left unpushed
     reset = None
     nudges_before = p.state.load(key).get("report_nudges", 0)
+    returns_before = p.state.load(key).get("lint_returns", 0)
     if start == "fix" and retry:
         # Main's explicit decision at the attempt limit: the counter restarts, the session, the branch
         # and the file locks stay. Outside the limit `--retry` resets nothing, whatever the last stop was.
@@ -229,6 +232,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
     def done(stop: Stop) -> Stop:
         _log_retry(p, key, reset)
         _log_nudge(p, sq, key, nudges_before)
+        _log_lint_returns(p, key, returns_before)
         return _stop(p, sq, key, stop)
 
     if lock_error is not None:
@@ -243,7 +247,9 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             ok, text, outside, stop = gate_result
             gate_result = None   # the manual gate's result feeds only the first loop iteration
         else:
-            stop = _nudge_proof(p, sq, key, profile if start == "recover" else None)
+            asked = profile if start == "recover" else None
+            stop = _nudge_proof(p, sq, key, asked) \
+                or return_lint_use.return_lint(p, sq, key, _nudge_no_report, profile=asked)
             if stop:
                 return done(stop)
             ok, text, outside, stop = gate(p, sq, key)
@@ -254,8 +260,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             if outside:
                 # A test or doc file outside Files of a listed plugin is added to the task and the gate
                 # runs again; only the rest stops for main (extend Files, or undo) — never a counted round.
-                files = [f["path"] for f in p.board.show(key)["files"]]
-                auto = [path for path in outside if auto_scope(path, files)]
+                lint_task = json.loads(p.runs.read(key, "lint.json"))   # the one this gate was judged by
+                auto = [path for path in outside if auto_covers(lint_task, path)]
                 rest = [path for path in outside if path not in auto]
                 if auto:
                     p.board.files_add(key, auto, "outside Files, auto-added: test or doc")
@@ -311,3 +317,11 @@ def _log_nudge(p: Ports, sq: Squad, key: str, nudges_before: int) -> None:
     last summary.md rewrite of the round (a valid report's collect rewrites the file wholesale)."""
     if p.state.load(key).get("report_nudges", 0) > nudges_before:
         p.runs.append(key, "summary.md", "\nreport nudge\n")
+
+
+def _log_lint_returns(p: Ports, key: str, returns_before: int) -> None:
+    """Append `lint returns: <n>` to summary.md when omi-lint's violations went back to the engineer in this
+    pipeline. Called as `_log_nudge` is."""
+    returns = p.state.load(key).get("lint_returns", 0) - returns_before
+    if returns:
+        p.runs.append(key, "summary.md", f"\nlint returns: {returns}\n")

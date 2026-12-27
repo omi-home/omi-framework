@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
+from fake_ports import lint_payload, violation
 from fake_squad import PipelineBase
 from helpers import HUB_LOG, commit, git, run_cli
 from omi_squad.entry import wiring
@@ -128,6 +129,7 @@ class LowRisk(PipelineBase):
                                                   rulings=["Ruling: needed extra.go — the reviewer asked for it — none",
                                                             "Ruling: unrelated to the task — none"])
         self.fake.verify_plan.write_text("0")
+        self.fake.lint_plan = [lint_payload(violation("scope", "extra.go"))]
         stops = run(self.ports(), self.sq, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
         self.assertIn("extra.go", stops[0].detail)
@@ -161,6 +163,7 @@ class LowRisk(PipelineBase):
         # the engineer getting the gate log in a counted fix round and then merging (OMI-304).
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"})
         self.fake.verify_plan.write_text("0")
+        self.fake.lint_plan = [lint_payload(violation("scope", "extra.go"))]
         stops = run(self.ports(), self.sq, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
         self.assertEqual(RunState(self.sq).load("OMI-2")["last_stop"], "scope")
@@ -352,6 +355,7 @@ class LowRisk(PipelineBase):
     def test_scope_stop_without_reason_says_none(self):
         # Catches: a scope stop with no engineer ruling claiming a reason it never gave.
         self.fake.agent = self.fake.agent_writes({"a.go": "x\n", "extra.go": "package a\n"})
+        self.fake.lint_plan = [lint_payload(violation("scope", "extra.go"))]
         stops = run(self.ports(), self.sq, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "scope")])
         self.assertIn("extra.go; engineer's reason: none", stops[0].detail)

@@ -275,6 +275,27 @@ class FakeFiles:
         return self.workspace.get(rel)
 
 
+class FakeRepos:
+    """Every app is in one repo, unless `by_app` names another for its path."""
+
+    def __init__(self, repo="sandbox/api", by_app=None):
+        self.repo, self.by_app = repo, dict(by_app or {})
+
+    def repo_of(self, app_path):
+        return self.by_app.get(app_path, self.repo)
+
+
+def violation(rule, path, problem="is wrong", line=None, fix="fix it"):
+    """One violation as omi-lint's JSON holds it."""
+    return {"rule": rule, "path": path, "line": line, "problem": problem, "fix": fix}
+
+
+def lint_payload(*change, new=(), auto_scope=(), mode="block", **extra):
+    """The answer of the gate's `lint` job; no argument is a clean change."""
+    return {"ok": not change and not (new and mode == "block"), "new": list(new), "baselined": 0,
+            "change": list(change), "auto_scope": list(auto_scope), "mode": mode, **extra}
+
+
 class FakeTemplates:
     """Template texts by (role, name); an unknown one reads as `<role>/<name>`."""
 
@@ -324,12 +345,12 @@ class FakeFeedback:
 
 
 def fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=None, clock=None,
-               files=None, slot_lock=None, templates=None, feedback=None) -> Ports:
+               files=None, slot_lock=None, templates=None, feedback=None, repos=None) -> Ports:
     """A Ports bundle of fakes; arguments replace the matching fake. No `feedback`: no framework workspace."""
     return Ports(board=board or FakeBoard(), containers=containers or FakeContainers(),
                  jobs=jobs or FakeJobs(), state=state or FakeState(),
                  harnesses=harnesses or FakeHarnesses(), clock=clock or FakeClock(),
-                 files=files or FakeFiles(), slot_lock=slot_lock or FakeSlotLock(),
+                 files=files or FakeFiles(), repos=repos or FakeRepos(), slot_lock=slot_lock or FakeSlotLock(),
                  templates=templates or FakeTemplates(), feedback=feedback)
 
 

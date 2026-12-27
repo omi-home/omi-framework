@@ -1,0 +1,92 @@
+"""`omi-lint.py check --task`: judges the branch's change against lint.json, end to end on a real repo."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import helpers  # noqa: F401
+
+PLUGIN = Path(__file__).resolve().parent.parent.parent
+LINT = PLUGIN / "scripts" / "omi-lint.py"
+
+
+def git(repo, *args):
+    result = subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", str(repo), *args],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed: {result.stderr}")
+    return result
+
+
+def run_lint(root, task_file):
+    result = subprocess.run([sys.executable, str(LINT), "check", "--root", str(root),
+                             "--task", str(task_file)], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace")
+    return result.returncode, result.stdout, result.stderr
+
+
+class CheckTask(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.ws = self.dir / "ws"
+        self.origin = self.dir / "origin.git"
+        git(self.dir, "init", "--bare", "-b", "develop", str(self.origin))
+        seed = self.dir / "seed"
+        git(self.dir, "clone", "-q", str(self.origin), str(seed))
+        git(seed, "config", "user.email", "t@t")
+        git(seed, "config", "user.name", "t")
+        (seed / "a.py").write_text("x = 1\n", encoding="utf-8")
+        git(seed, "add", "-A")
+        git(seed, "commit", "-q", "-m", "base")
+        git(seed, "push", "-q", "origin", "develop")
+        self.work = self.ws / "work"
+        self.ws.mkdir(parents=True, exist_ok=True)
+        git(self.ws, "clone", "-q", str(self.origin), str(self.work))
+        git(self.work, "config", "user.email", "t@t")
+        git(self.work, "config", "user.name", "t")
+        git(self.work, "checkout", "-q", "-B", "task/a", "origin/develop")
+        (self.work / "b.py").write_text("y = 2\n", encoding="utf-8")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-q", "-m", "outside files")
+        git(self.work, "push", "-q", "origin", "HEAD:task/a")
+        self.task_file = self.ws / "lint.json"
+        self.task_file.write_text(json.dumps({
+            "repo": "work", "base": "develop", "files": ["a.py"], "auto_files": [], "allow": [],
+            "excused": [], "test_commands": [], "report": "report.md"}), encoding="utf-8")
+
+    def test_scope_violation_exits_1_then_revert_exits_0(self):
+        # Catches: a change outside Files passing, or a clean change still refused after the revert.
+        code, out, err = run_lint(self.ws, self.task_file)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("b.py: [scope] is outside the task's Files", out)
+        self.assertIn("omi-lint: 1 violation(s) in the change", out)
+        git(self.work, "revert", "--no-edit", "HEAD")
+        code, out, err = run_lint(self.ws, self.task_file)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("omi-lint: the change is OK", out)
+        self.assertNotIn("[scope]", out)
+
+    def test_two_clones_of_the_same_commit_print_the_same_text(self):
+        # Catches: output depending on the clone's absolute path.
+        other_ws = self.dir / "ws2"
+        other_ws.mkdir(parents=True)
+        other = other_ws / "work"
+        git(other_ws, "clone", "-q", str(self.origin), str(other))
+        git(other, "config", "user.email", "t@t")
+        git(other, "config", "user.name", "t")
+        git(other, "checkout", "-q", "task/a")
+        other_task = other_ws / "lint.json"
+        other_task.write_text(self.task_file.read_text(encoding="utf-8"), encoding="utf-8")
+        code1, out1, err1 = run_lint(self.ws, self.task_file)
+        code2, out2, err2 = run_lint(other_ws, other_task)
+        self.assertEqual(code1, code2)
+        self.assertEqual(out1, out2)
+        self.assertEqual(err1, err2)
+
+
+if __name__ == "__main__":
+    unittest.main()

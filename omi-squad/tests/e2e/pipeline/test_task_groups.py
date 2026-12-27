@@ -243,7 +243,9 @@ class TaskGroups(PipelineBase):
         real = DockerContainers.stop
         with mock.patch.object(DockerContainers, "stop", lambda _c, name: stopped.append(name) or real(_c, name)):
             self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "merged")])
-        gate = [name for name, argv in self.fake.calls if "/opt/omi/jobs/gate_job.py" in argv]
+        jobs = [(name, argv[2]) for name, argv in self.fake.calls if "/opt/omi/jobs/gate_job.py" in argv]
+        self.assertEqual(jobs[0][1], "lint")   # the end of the engineer's run, in its own container
+        gate = [name for name, _ in jobs[1:]]
         self.assertTrue(gate)
         self.assertEqual(set(gate), {self.fake.cname("omi-2-ws-gate")})
         self.assertIn(self.fake.cname("omi-2-ws-gate"), stopped)

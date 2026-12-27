@@ -7,8 +7,10 @@ from pathlib import PurePath
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
+from ...shared.domain.squad_core import lint_command
 from ..domain.packet_text import _finding_line, _links, design_feature, design_paths, layout, plan_sections, project_constraints
 from ..ports import Ports
+from .write_lint_task import write_lint_task
 
 
 def check_design(p: Ports, sq: Squad, item: dict) -> None:
@@ -73,7 +75,7 @@ def _project_constraints(p: Ports, sq: Squad) -> str:
 
 
 def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
-    """Write `runs/<KEY>/task.md`; returns its host path."""
+    """Write `runs/<KEY>/task.md` and `lint.json`; returns the host path of `task.md`."""
     item = p.board.show(key)   # dispatch has already run check_design
     parent = p.board.show(item["parent"]) if item["parent"] else None
     runs = runs_dir(sq, key)
@@ -88,7 +90,11 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
            "## Task", "", (item.get("body") or "").strip(), ""]
     if item.get("files"):
         out += ["## Files", "", "The gate checks this list; it wins over a Files block in the task text above.", "",
-                *[f"- {f['action']}: {f['path']}" for f in item["files"]], ""]
+                *[f"- {f['action']}: {f['path']}" for f in item["files"]], "",
+                "Commit, then run this until it exits 0, before you write the report. Two kinds of line may stay: "
+                "an uncollected-test line, which only main can fix, and a file outside Files that a \"Ruling:\" "
+                "line of the report explains. Never edit .omi/omi-setting.json or an unrelated file to clear a line:",
+                lint_command(key), ""]
     declared = layout(sq.apps, item.get("repo"))
     if declared:
         out += ["## Layout", "", declared, ""]
@@ -110,4 +116,5 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     out += ["## Context", "", *context, "",
             "## Report", "", p.templates.text("", "report.md").replace("{report}", report).strip(), ""]
     p.files.write(key, "task.md", "\n".join(out))
+    write_lint_task(p, sq, key)
     return runs / "task.md"
