@@ -9,6 +9,8 @@ import re
 import shutil
 from pathlib import Path
 
+from ...domain.model_down import MODEL_DOWN
+
 NAME = "opencode"
 HOME = "/home/node/.local/share/opencode"
 RESUME_ACROSS_ACCOUNTS = True
@@ -105,7 +107,6 @@ def session_gone(stdout: str, stderr: str) -> bool:
 DATABASE_LOCKED = re.compile(r"database is locked|Failed query:", re.I)
 
 PROVIDER_UNAVAILABLE = re.compile(r"no active credentials for provider|provider .*(unavailable|not available)", re.I)
-MODEL_DOWN = (502, 503, 504, 529)   # 429 is a usage limit, not a model that is down
 
 
 def start_locked(stdout: str, stderr: str) -> bool:

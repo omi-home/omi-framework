@@ -9,6 +9,7 @@ import shutil
 from pathlib import Path
 
 from ...domain.errors import ConfigError
+from ...domain.model_down import MODEL_DOWN
 
 NAME = "claudecode"
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
@@ -21,6 +22,7 @@ RESUME_ACROSS_ACCOUNTS = True   # spike S2 (2026-12-07): resuming account A's se
 # Documented Claude Code message; the reset time is a lower bound ("3:45pm", "Dec 9, 3pm (Europe/Berlin)").
 USAGE_LIMIT = re.compile(r"You['\u2019]ve hit your (?:[\w-]+ )?limit(?:\s*[\u00b7\u2219\u2022-]\s*resets\s+([^\n]+?))?\s*$",
                          re.M)
+API_ERROR = re.compile(r"API Error: (\d{3})")   # the start of a failed run's text
 
 
 def _flags(role: str) -> list[str]:
@@ -88,8 +90,10 @@ def session_gone(stdout: str, stderr: str) -> bool:
 
 
 def provider_unavailable(stdout: str, stderr: str) -> bool:
-    """Claude Code talks to one provider: no gateway credential error moves a run to another profile."""
-    return False
+    """The model is down (`MODEL_DOWN`): another profile of the level may run. Only the `result` line of a failed
+    run counts; assistant text and tool output may quote anything."""
+    data = _result(_lines(stdout or ""))
+    return bool(data and _failed(data) and _status(data) in MODEL_DOWN)
 
 
 def start_locked(stdout: str, stderr: str) -> bool:
@@ -114,6 +118,32 @@ def _lines(stdout: str) -> list[tuple[str, dict]]:
         if isinstance(data, dict):
             out.append((line, data))
     return out
+
+
+def _result(lines: list[tuple[str, dict]]) -> dict | None:
+    return next((d for _, d in reversed(lines) if d.get("type") == "result"), None)
+
+
+def _failed(data: dict) -> bool:
+    return bool(data.get("is_error")) or data.get("subtype") not in (None, "success")
+
+
+def _status(data: dict) -> int | None:
+    """The HTTP status of a failed run: `api_error_status`, else the one its text starts with."""
+    code = data.get("api_error_status")
+    if code is not None:
+        return code
+    m = API_ERROR.match(str(data.get("result") or ""))
+    return int(m.group(1)) if m else None
+
+
+def _error(data: dict, model: str | None) -> str:
+    text = str(data.get("result") or "")[:200]
+    code = _status(data)
+    if code in MODEL_DOWN:
+        source = f" from {model}" if model else ""
+        return f"HTTP {code}{source}: {text}"
+    return f"{data.get('subtype')}: {text}"
 
 
 def _usage_limit_text(result) -> dict | None:
@@ -144,23 +174,23 @@ def _skills(lines: list[tuple[str, dict]]) -> dict[str, int]:
 
 def parse_result(stdout: str, model: str | None = None) -> dict:
     """The `result` line's fields, the raw `rate_limit_event` lines, the usage-limit text of a failed run, and the
-    skills the run called (`skills`: name -> count). `model` is part of the shared adapter contract; the `result`
-    line names its models itself."""
+    skills the run called (`skills`: name -> count). `model` is the one the run started on, for the error text of a
+    model that is down; the `result` line names the models it used itself."""
     lines = _lines(stdout or "")
     events = [line for line, data in lines if data.get("type") == "rate_limit_event"]
-    data = next((d for _, d in reversed(lines) if d.get("type") == "result"), None)
+    data = _result(lines)
     if data is None or "session_id" not in data:
         return {**_empty(f"harness printed no JSON result: {(stdout or '').strip()[:200]!r}"),
                 "rate_limit_events": events, "skills": _skills(lines)}
     usage = data.get("usage") or {}
-    failed = bool(data.get("is_error")) or data.get("subtype") not in (None, "success")
+    failed = _failed(data)
     return {"session_id": data.get("session_id"), "ok": not failed,
             "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
             "cache_read_tokens": usage.get("cache_read_input_tokens"),
             "cache_creation_tokens": usage.get("cache_creation_input_tokens"),
             "cost_usd": data.get("total_cost_usd"), "duration_ms": data.get("duration_ms"),
             "turns": data.get("num_turns"), "model": _main_model(data),
-            "error": f"{data.get('subtype')}: {str(data.get('result') or '')[:200]}" if failed else None,
+            "error": _error(data, model) if failed else None,
             "rate_limit_events": events, "usage_limit_text": _usage_limit_text(data.get("result")) if failed else None,
             "skills": _skills(lines)}
 
