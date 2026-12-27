@@ -56,8 +56,9 @@ change may touch; an entry ending in `/` covers everything below it), `auto_file
 listed automatically, reported back instead of refused), `allow` (`tests`, `comments` and/or
 `proof`, turning the lost-test/comment/proof rules off), `excused` (files a finding told the
 engineer to fix), `test_commands` (a list of `{"app": ..., "command": ...}` verify commands) and
-`report` (the report file's path). With `--task --json` the payload adds `"change"` (the change's violations),
-`"auto_scope"` and `"mode"`; without `--task` the JSON is exactly `new` and `baselined`
+`report` (the report file's path). With `--task --json` the payload adds `"change"` (the
+change's violations), `"auto_scope"` and `"mode"`; without `--task` the JSON is exactly `new`
+and `baselined`
 (plus `"off"` when the architecture group is off). Uncommitted files are not judged: stderr
 carries `omi-lint: <n> uncommitted file(s) not checked: commit first`. `--task` cannot be
 combined with `--plan`, `--write-baseline` or `--summary`.

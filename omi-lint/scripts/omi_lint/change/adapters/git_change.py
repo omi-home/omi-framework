@@ -62,7 +62,7 @@ class GitChange:
         return self._show(f"HEAD:{path}")
 
     def has_test(self, name: str) -> bool:
-        pattern = rf"(def|func( \([^)]*\))?|void|Task) {name}\b"
+        pattern = rf"(def|func( \([^)]*\))?|void|Task) {name}"
         result = subprocess.run(
             ["git", "-C", str(self._repo), "-c", "core.quotepath=off",
              "grep", "-q", "-w", "-E", "-e", pattern, "HEAD"],

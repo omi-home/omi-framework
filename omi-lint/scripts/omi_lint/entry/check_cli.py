@@ -132,8 +132,12 @@ def _run_task(root: Path, task_path: str, args) -> int:
         source = GitChange(root / task.repo, task.base)
         try:
             report = Path(task.report).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except FileNotFoundError:
             report = None
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"omi-lint: cannot read report {task.report}: {getattr(e, 'strerror', None) or e}",
+                  file=sys.stderr)
+            return 2
         change = check_change(task, source, report)
     except ConfigError as e:
         print(f"omi-lint: {e}", file=sys.stderr)

@@ -37,15 +37,17 @@ def _proof_violations(task: LintTask, source: ChangeSource, changed: list[str],
     proofs, malformed = parse_proofs(report)
     found = [Violation("proof", task.report, n, _PROOF_FORM, _PROOF_FIX) for n in malformed]
     for proof in proofs:
-        matched = next((c for c in changed if c == proof.path or c.endswith("/" + proof.path)), None)
-        if matched is None:
+        matched = [c for c in changed if c == proof.path or c.endswith("/" + proof.path)]
+        if not matched:
             found.append(Violation("proof", task.report, proof.report_line,
                                    f"names {proof.path}, which this change does not touch", _PROOF_FIX))
             continue
-        text = source.head_text(matched)
-        if text and (count := len(text.splitlines())) < proof.line:
+        counts = [len(text.splitlines()) if (text := source.head_text(c)) else None for c in matched]
+        present = [n for n in counts if n is not None]
+        if present and all(n < proof.line for n in present):
             found.append(Violation("proof", task.report, proof.report_line,
-                                   f"names line {proof.line} of {proof.path}, which has {count} lines",
+                                   f"names line {proof.line} of {proof.path}, "
+                                   f"which has {present[0]} lines",
                                    _PROOF_FIX))
             continue
         for name in proof.tests:

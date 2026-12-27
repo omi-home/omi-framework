@@ -352,6 +352,36 @@ class TaskMode(unittest.TestCase):
         self.assertEqual(len(out.strip().splitlines()), 1, out)
         self.assertNotIn("Traceback", out)
 
+    def test_missing_report_turns_proof_off(self):
+        # Catches: a report file that is not there being an error instead of turning proof off.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(ws / "absent.md")}), encoding="utf-8")
+        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("the change is OK", out)
+
+    def test_report_that_is_a_folder_exits_2(self):
+        # Catches: an unreadable report (a folder) silently turning the proof rule off.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        folder = ws / "reportdir"
+        folder.mkdir()
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(folder)}), encoding="utf-8")
+        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"omi-lint: cannot read report {folder}:", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_non_utf8_report_exits_2(self):
+        # Catches: a report that is not UTF-8 silently turning the proof rule off.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        report = ws / "report.md"
+        report.write_bytes(b"\xff\xfeProof:")
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(report)}), encoding="utf-8")
+        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"omi-lint: cannot read report {report}:", out)
+        self.assertNotIn("Traceback", out)
+
     def test_untracked_file_stderr_line(self):
         # Catches: an untracked file vanishing, or being judged as if committed.
         ws, task_file, work = make_task_repo(self.tmp)

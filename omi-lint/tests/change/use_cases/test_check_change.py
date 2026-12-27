@@ -139,6 +139,27 @@ class Rules(unittest.TestCase):
         self.assertEqual(rows(result), [
             ("proof", "report.md", 1, "names line 99 of p/a.py, which has 2 lines")])
 
+    def test_proof_suffix_matching_two_files_is_accepted_when_any_has_the_line(self):
+        # Catches: a bare suffix (`a.py`) matching x/a.py and y/a.py being judged by the
+        # first one alone, so line 5 of the 9-line file refused for the 2-line file.
+        result = check_change(task(files=("x/a.py", "y/a.py")), FakeChangeSource(
+            changed=["x/a.py", "y/a.py"],
+            head_texts={"x/a.py": "1\n2\n", "y/a.py": "1\n2\n3\n4\n5\n6\n7\n8\n9\n"},
+            tests={"test_one"}),
+            report="Proof: a.py:5 changed -> test_one failed\n")
+        self.assertEqual(result.violations, [])
+
+    def test_proof_suffix_matching_two_files_names_the_first_when_none_has_the_line(self):
+        # Catches: a suffix proof past every matching file's end passing, or naming the
+        # wrong file (not the first match) in the violation.
+        result = check_change(task(files=("x/a.py", "y/a.py")), FakeChangeSource(
+            changed=["x/a.py", "y/a.py"],
+            head_texts={"x/a.py": "1\n2\n", "y/a.py": "1\n2\n3\n"},
+            tests={"test_one"}),
+            report="Proof: a.py:9 changed -> test_one failed\n")
+        self.assertEqual(rows(result), [
+            ("proof", "report.md", 1, "names line 9 of a.py, which has 2 lines")])
+
     def test_proof_names_missing_test(self):
         # Catches: a Proof line naming a test that does not exist passing.
         result = check_change(task(), FakeChangeSource(
