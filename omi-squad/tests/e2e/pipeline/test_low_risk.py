@@ -473,6 +473,22 @@ class LowRisk(PipelineBase):
             code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
         self.assertEqual((code, seen[0]), (0, before + 1), err)
 
+    def test_fix_builds_the_image_before_the_lock(self):
+        # Catches: an image build between `fix`'s two locks, where another command takes the item.
+        answer = self.sq.root / "answer.md"
+        answer.write_text("do it\n", encoding="utf-8")
+        locks, seen = self.ports().merge_lock, []
+
+        def ensure(sq, *args):
+            seen.append(locks.held("live-OMI-2"))
+            raise InfraError("build failed")
+
+        with mock.patch.object(task_commands.docker_images, "ensure_image", ensure):
+            code, _, err = run_cli(self.sq.root, "fix", "OMI-2", str(answer))
+        self.assertEqual((code, err.strip(), seen), (3, "omi-squad: build failed", [False]))
+        self.assertEqual(list(self.fake.runs("OMI-2").glob("fix-*.md")), [])   # nothing for a reviewer to read
+        self.assertFalse(locks.held("live-OMI-2"))
+
     def test_manual_gate_fail_ends_with_the_idle_step(self):
         # Catches: `gate` skipping run/merge's idle step, so slots it started are never stopped.
         self._infra_at_gate()
