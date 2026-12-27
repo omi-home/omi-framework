@@ -1,3 +1,23 @@
+## 0.20.0 (2026-12-27)
+
+### Features
+
+- the review request names what omi-lint already checked
+- lint commands and coverage files in the settings
+
+### Fixes
+
+- refuse coverage in the top-level verify
+
+### Other
+
+- the lint CLI test expects the command in lint
+- the Go guide names lint for golangci-lint
+
+### Not verified
+
+- OMI-619.2: Everything works on Linux, macOS and Windows; stdlib only. (No macOS machine here; Linux checked, Windows checked in part under Wine. Accepted by the user on 2026-12-27.)
+
 ## 0.19.0 (2026-12-25)
 
 ### Features

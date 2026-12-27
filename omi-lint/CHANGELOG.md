@@ -1,3 +1,32 @@
+## 0.4.0 (2026-12-27)
+
+### Features
+
+- name the added lines no test runs
+- the project's linters run on the apps a change touches
+- lint commands and coverage files in the settings
+- a Proof line must name a changed file and a real test
+
+### Fixes
+
+- a real proof is not refused, and architecture is clean only where it ran
+- an allowed proof rule is neither clean nor off
+- untested reads each go.mod once and takes a Windows app path
+- rewrap the README lines about the clean groups (F-282)
+- join the short README line about the plain check's JSON (F-281)
+- refuse coverage in the top-level verify
+- drop the unused bare repo from the has_test error test (F-280)
+- tighten the proof rule per review round 1
+
+### Other
+
+- a linter command gets no input
+- where the plan check differs from the import
+
+### Not verified
+
+- OMI-619.2: Everything works on Linux, macOS and Windows; stdlib only. (No macOS machine here; Linux checked, Windows checked in part under Wine. Accepted by the user on 2026-12-27.)
+
 ## 0.3.0 (2026-12-26)
 
 ### Features

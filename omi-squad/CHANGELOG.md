@@ -1,3 +1,33 @@
+## 0.22.0 (2026-12-27)
+
+### Features
+
+- a linter's refusal shows its last lines
+- the gate reports added lines no test runs (OMI-534)
+- the review request names what omi-lint already checked
+
+### Fixes
+
+- a resumed Claude Code session keeps its profile's model
+- a Claude Code run moves on when its model is down
+- the review request does not ask the reviewer to run linters
+- a model-down move keeps the uncommitted work
+- a model-down stop read back by collect names the model (F-275)
+- fix builds the image before it locks (F-222)
+- the packet asks for a fitting commit type
+- a model that is down moves the run to another profile
+
+### Other
+
+- read the cleanup notes from the warnings port (F-277)
+- one source for the lint job and the uncounted stops
+- use cases warn through a port
+- one rule for resuming a round (F-242)
+
+### Not verified
+
+- OMI-619.2: Everything works on Linux, macOS and Windows; stdlib only. (No macOS machine here; Linux checked, Windows checked in part under Wine. Accepted by the user on 2026-12-27.)
+
 ## 0.21.0 (2026-12-26)
 
 ### Features
