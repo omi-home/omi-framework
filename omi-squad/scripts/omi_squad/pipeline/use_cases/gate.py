@@ -86,6 +86,8 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         state = p.state.load(key)
         state["gated_sha"] = rebased["head_sha"]
         state["gated_patch_id"] = change["patch_id"]
+        # For the review request; an omi-lint from before `clean` gives none.
+        state["lint_groups"] = {"clean": lint.get("clean", []), "off": lint.get("off", [])}
         p.state.save(key, state)
         return True, "", [], None
     finally:

@@ -3,6 +3,7 @@ import re
 import shlex
 
 from ..domain.findings import FINDING, new_findings, unread_verdict
+from ..domain.lint_result import review_lines
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...agents.domain.report import parse_report
@@ -80,6 +81,8 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
                 lines += [f"Main's answer to them: /runs/{key}/fix-{max(fixes)}.md. A question answered there, or a "
                           "finding main rejects there with a reason, is closed: mark it fixed and do not repeat it.",
                           ""]
+        if linted := review_lines(state.get("lint_groups")):
+            lines += [*linted, ""]
         lines += ["Engineer's proof that tests fail without the code (do not rerun it; a new check, limit, permission "
                   "or error branch without proof is a `risk`):", *(f"- {line}" for line in proof), ""]
         lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",

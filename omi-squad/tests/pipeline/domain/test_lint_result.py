@@ -2,7 +2,7 @@
 import unittest
 
 from fake_ports import lint_payload, violation
-from omi_squad.pipeline.domain.lint_result import blocking, gate_text, names_path, returnable
+from omi_squad.pipeline.domain.lint_result import blocking, gate_text, names_path, returnable, review_lines
 
 
 class LintResult(unittest.TestCase):
@@ -34,6 +34,18 @@ class LintResult(unittest.TestCase):
             "- t/test_a.py:12: [hidden-test] pytest cannot collect test_b → move it\n"
             "- a_test.go: [lost-tests] loses 5 test definitions (-5 +0) → restore them\n"
             "Fix them and commit.")
+
+    def test_review_lines_for_clean_and_off_groups(self):
+        # Catches: the reviewer told to skip a group that did not run, or not told that one is theirs.
+        clean = [{"group": "layout", "checks": "file and folder names"}, {"group": "scope", "checks": "files outside"}]
+        ran = ["omi-lint ran these rules on this diff without a violation; do not look for them again:",
+               "- layout: file and folder names", "- scope: files outside"]
+        off = ["These groups are off, so they are yours to check:", "- architecture", "- linters"]
+        names = ["architecture", "linters"]
+        for groups, expected in (({"clean": clean, "off": names}, ran + off), ({"clean": clean, "off": []}, ran),
+                                 ({"clean": [], "off": names}, off), ({"clean": [], "off": []}, []), (None, [])):
+            with self.subTest(groups=groups):
+                self.assertEqual(review_lines(groups), expected)
 
 
 if __name__ == "__main__":

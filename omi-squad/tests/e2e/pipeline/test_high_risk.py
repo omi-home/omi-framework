@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
+from fake_ports import lint_payload
 from fake_squad import PipelineBase, result_json
 from helpers import HUB_LOG, git, run_cli
 from omi_squad.entry import wiring
@@ -40,6 +41,35 @@ class HighRisk(PipelineBase):
         self.assertEqual(len(reviews), 2)
         self.assertIn("--resume", reviews[1])
         self.assertEqual(RunState(self.sq).load("OMI-3")["attempts"], 1)   # review fixes count
+
+    def test_both_requests_name_what_omi_lint_checked(self):
+        # Catches: a reviewer looking again for what omi-lint found clean, or a re-review told the first gate's groups.
+        layout, scope = ({"group": "layout", "checks": "names"}, {"group": "scope", "checks": "outside files"})
+        self.fake.lint_plan = [lint_payload(clean=[layout], off=["linters"]), lint_payload(clean=[scope])]
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("shared.go:L1: risk: unchecked error")
+        run(self.ports(), self.sq, ["OMI-3"])
+        folder = self.fake.runs("OMI-3")
+        ran = "omi-lint ran these rules on this diff without a violation; do not look for them again:\n"
+        proof = "\nEngineer's proof that tests fail without the code"
+        self.assertIn(f"{ran}- layout: names\nThese groups are off, so they are yours to check:\n- linters\n{proof}",
+                      (folder / "review-request.md").read_text(encoding="utf-8"))
+        (folder / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
+        requests, write = {}, self.fake.reviewer_writes("No findings.")
+
+        def reviewer(slot, argv, cwd):   # a merge clears the run folder, so read the requests here
+            requests.update((name, (folder / name).read_text(encoding="utf-8"))
+                            for name in ("review-request.md", "review-request-full.md"))
+            return write(slot, argv, cwd)
+        self.fake.reviewer = reviewer
+        stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
+        self.assertEqual(len(requests), 2)
+        for name, request in requests.items():
+            with self.subTest(name):
+                self.assertIn(f"{ran}- scope: outside files\n{proof}", request)
+                self.assertNotIn("- layout: names", request)
 
     def test_manual_gate_after_infra_reviews_then_merges(self):
         # Catches: a passing manual gate skipping the review of a high-risk item.

@@ -3,9 +3,10 @@ import re
 
 from .squad import Squad, verify_entries
 
-_MAY_DROP = {
+_ALLOW = {
     "tests": re.compile(r"(?m)^\s*\*\*Tests:\*\*\s*may drop\s*\(\s*[^)\s<][^)]*\)"),
     "comments": re.compile(r"(?m)^\s*\*\*Comments:\*\*\s*may drop\s*\(\s*[^)\s<][^)]*\)"),
+    "proof": re.compile(r"(?m)^\s*\*\*Proof:\*\*\s*not checked\s*\(\s*[^)\s<][^)]*\)"),
 }
 
 
@@ -22,7 +23,7 @@ def lint_task(sq: Squad, item: dict, excused: list[str], repo_of) -> dict:
     files = [f["path"] for f in item.get("files") or []]
     body = item.get("body") or ""
     return {"repo": repo, "base": sq.base_branch, "files": files, "auto_files": _auto_files(files),
-            "allow": [name for name, marker in _MAY_DROP.items() if marker.search(body)],
+            "allow": [name for name, marker in _ALLOW.items() if marker.search(body)],
             "excused": list(excused),
             "test_commands": [{"app": app["path"].removeprefix(repo).lstrip("/"), "command": command}
                               for app in sq.apps if repo_of(app["path"]) == repo

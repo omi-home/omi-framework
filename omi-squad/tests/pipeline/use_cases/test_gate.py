@@ -168,6 +168,19 @@ class GateLint(unittest.TestCase):
         self.assertEqual(judged(lint_payload(off=["architecture"])).summary,
                          "# OMI-2 summary\n\n## Gate\n\nrebase: ok\nlint: ok\narchitecture: off\necho test-app: ok\n\n")
 
+    def test_passed_gate_keeps_the_lint_groups(self):
+        # Catches: the review request with nothing to name, or a refused gate's groups kept for the next review.
+        clean = [{"group": "scope", "checks": "files outside the task's Files"}]
+        run = judged(lint_payload(clean=clean, off=["linters"]))
+        self.assertEqual(run.state.load("OMI-2")["lint_groups"], {"clean": clean, "off": ["linters"]})
+        self.assertNotIn("lint_groups", judged(lint_payload(LOST, clean=clean)).state.load("OMI-2"))
+
+    def test_payload_without_clean_still_passes(self):
+        # Catches: an omi-lint from before `clean` breaking every gate.
+        run = judged(lint_payload())
+        self.assertTrue(run.ok, run.text)
+        self.assertEqual(run.state.load("OMI-2")["lint_groups"], {"clean": [], "off": []})
+
 
 class GateStopsTheOldJob(unittest.TestCase):
     def test_the_container_is_stopped_between_the_claim_and_ensure(self):

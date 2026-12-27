@@ -27,3 +27,17 @@ def returnable(result: dict, rulings: list[str]) -> list[dict]:
 
 def gate_text(violations: list[dict]) -> str:
     return "\n".join(["The gate refused the change:", *(f"- {line(v)}" for v in violations), "Fix them and commit."])
+
+
+def review_lines(groups: dict | None) -> list[str]:
+    """What the reviewer need not look for again, and which rule groups are off, from the run state's
+    `lint_groups`; empty when there is nothing to say."""
+    if groups is None:
+        return []
+    lines = []
+    if groups["clean"]:
+        lines += ["omi-lint ran these rules on this diff without a violation; do not look for them again:",
+                  *(f"- {g['group']}: {g['checks']}" for g in groups["clean"])]
+    if groups["off"]:
+        lines += ["These groups are off, so they are yours to check:", *(f"- {name}" for name in groups["off"])]
+    return lines
