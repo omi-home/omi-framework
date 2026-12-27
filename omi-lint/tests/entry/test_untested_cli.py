@@ -78,6 +78,10 @@ class Untested(unittest.TestCase):
             with self.subTest(app=app):
                 self.assertIn("web/a.ts:2: ", self.run_untested(app=app, coverage=coverage)[1])
 
+    def test_app_with_a_backslash(self):
+        # Catches: a path typed on Windows refused as outside the repo.
+        self.assertIn("web/a.ts:2: ", self.run_untested(app="shop\\web")[1])
+
     def test_repo_is_the_workspace_itself(self):
         # Catches: repo `.` refusing every app as outside it.
         self.root = self.root / "shop"

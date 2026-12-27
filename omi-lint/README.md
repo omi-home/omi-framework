@@ -49,8 +49,8 @@ python omi-lint/scripts/omi-lint.py db plan-check <script.sql>
   one of them; a path under two apps belongs to the deepest one. The command runs in the app's
   folder, its output goes to stderr, and an exit other than 0 is a violation. Only
   `omi-lint.py check --task` runs them, after the other rules.
-- `untested` names the lines the committed change adds and no test runs (`untested-lines`), from the
-  coverage file a test command wrote: a Go coverprofile or lcov. `--app` is the app's
+- `untested` names the lines the committed change adds and no test runs (`untested-lines`), from
+  the coverage file a test command wrote: a Go coverprofile or lcov. `--app` is the app's
   workspace-relative path; only its changed files that are not tests are looked at, and a line the
   coverage file does not name is no finding. It is a report: it exits 0 with or without findings,
   and 2 when a file cannot be read or is of another form. `--json` prints `{"untested": [...]}`.

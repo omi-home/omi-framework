@@ -37,7 +37,7 @@ def _read(what: str, path: str) -> str:
 
 def _in_repo(app: str, repo: str) -> str:
     """The app's path relative to the repo, "" for the repo itself; both are workspace-relative."""
-    relative = posixpath.relpath(posixpath.normpath(app), posixpath.normpath(repo))
+    relative = posixpath.relpath(posixpath.normpath(app.replace("\\", "/")), posixpath.normpath(repo))
     if relative.split("/")[0] == "..":
         raise ConfigError(f"app {app} is not in the task's repo {repo}")
     return "" if relative == "." else relative

@@ -1,5 +1,6 @@
 """find_untested: the change's added lines that the coverage report counts as never run."""
 import unittest
+from unittest.mock import patch
 
 import helpers  # noqa: F401
 from fake_change_source import FakeChangeSource
@@ -62,6 +63,21 @@ class GoCoverage(unittest.TestCase):
                     "example.com/shop/internal/a.go": {5: 1}}
         found = find_untested("", coverage, change(("cmd/a.go", 5, 1), (GO_FILE, 5, 1), head_texts=texts))
         self.assertEqual(rows(found), [("cmd/a.go", 5, "no test runs line 5")])
+
+    def test_go_mod_without_a_module_line(self):
+        # Catches: a crash on such a go.mod, or the search going on to the go.mod of another module above it.
+        texts = {"go.mod": "module example.com/root\n", "services/identity/go.mod": "go 1.22\n"}
+        coverage = {"internal/a.go": {5: 0}, "example.com/root/services/identity/internal/a.go": {5: 1}}
+        found = find_untested("services/identity", coverage, change((GO_FILE, 5, 1), head_texts=texts))
+        self.assertEqual(rows(found), [(GO_FILE, 5, "no test runs line 5")])
+
+    def test_each_go_mod_is_read_once(self):
+        # Catches: git started again for every parent folder of every changed file.
+        source = change((GO_FILE, 5, 1), ("services/identity/internal/b.go", 5, 1), head_texts=GO_MOD)
+        with patch.object(source, "head_text", wraps=source.head_text) as head_text:
+            find_untested("services/identity", {}, source)
+        self.assertEqual([c.args[0] for c in head_text.call_args_list],
+                         ["services/identity/internal/go.mod", "services/identity/go.mod"])
 
 
 class LcovCoverage(unittest.TestCase):

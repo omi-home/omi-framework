@@ -15,9 +15,9 @@ class ParseCoverage(unittest.TestCase):
         self.assertEqual(str(caught.exception), UNKNOWN)
 
     def test_go_block_counts_both_its_lines(self):
-        # Catches: the first or last line of a block left out.
-        text = "mode: set\nexample.com/shop/a.go:3.10,5.2 2 0\n"
-        self.assertEqual(parse_coverage(text), {"example.com/shop/a.go": {3: 0, 4: 0, 5: 0}})
+        # Catches: the first or last line of a block left out, or a blank line between blocks refused.
+        text = "mode: set\nexample.com/shop/a.go:3.10,5.2 2 0\n\nexample.com/shop/a.go:8.1,8.9 1 1\n"
+        self.assertEqual(parse_coverage(text), {"example.com/shop/a.go": {3: 0, 4: 0, 5: 0, 8: 1}})
 
     def test_go_line_in_two_blocks_takes_the_higher_count(self):
         # Catches: the last (or the first) block of a line winning, in either order.
