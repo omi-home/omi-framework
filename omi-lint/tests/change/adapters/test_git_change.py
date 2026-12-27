@@ -158,7 +158,6 @@ class Changed(Repo):
         # with no HEAD commit) being read as "the test does not exist".
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        git(Path(tmp.name), "init", "--bare", "-b", "develop", str(Path(tmp.name) / "origin.git"))
         empty = Path(tmp.name) / "empty"
         git(Path(tmp.name), "init", "-q", str(empty))
         with self.assertRaises(ConfigError) as caught:
