@@ -66,13 +66,13 @@ change may touch; an entry ending in `/` covers everything below it), `auto_file
 listed automatically, reported back instead of refused), `allow` (`tests`, `comments` and/or
 `proof`, turning the lost-test/comment/proof rules off), `excused` (files a finding told the
 engineer to fix), `test_commands` (a list of `{"app": ..., "command": ...}` verify commands) and
-`report` (the report file's path). With `--task --json` the payload adds `"change"` (the
-change's violations), `"auto_scope"`, `"mode"` and `"clean"`: `{"group", "checks"}` for each rule
-group (`architecture`, `layout`, `database`, `scope`, `losses`, `tests`, `proof`, `linters`) that
-ran without a new violation. Its `"off"` names the groups that did not run: `architecture`,
-`proof` (no report, or allowed) and `linters` (no touched app has a command); the text form prints
-`proof: off` and `linters: off`. `database` runs only when an app has a database, and `losses` and
-`tests` are in neither list when `allow` turns a part of them off. Without `--task` the JSON is
+`report` (the report file's path). With `--task --json` the payload adds `"change"` (the change's
+violations), `"auto_scope"`, `"mode"` and `"clean"`: `{"group", "checks"}` for each rule group
+(`architecture`, `layout`, `database`, `scope`, `losses`, `tests`, `proof`, `linters`) that ran
+without a new violation. Its `"off"` names the groups that did not run: `architecture`, `proof`
+(no report) and `linters` (no touched app has a command); the text form prints `proof: off` and
+`linters: off`. `database` runs only when an app has a database, and `losses`, `tests` and `proof`
+are in neither list when `allow` turns them or a part of them off. Without `--task` the JSON is
 exactly `new` and `baselined` (plus `"off"` when the architecture group is off). Uncommitted files
 are not judged: stderr carries `omi-lint: <n> uncommitted file(s) not checked: commit first`.
 `--task` cannot be combined with `--plan`, `--write-baseline` or `--summary`.

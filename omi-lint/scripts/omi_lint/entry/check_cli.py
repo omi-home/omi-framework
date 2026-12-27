@@ -138,11 +138,9 @@ def _groups_ran(task: LintTask, result: CheckResult | None, report: str | None,
         ran.add("losses")
     if "tests" not in task.allow:
         ran.add("tests")
-    for group, on in (("proof", report is not None and "proof" not in task.allow), ("linters", bool(commands))):
-        if on:
-            ran.add(group)
-        else:
-            off.append(group)
+    if "proof" not in task.allow:
+        (off.append if report is None else ran.add)("proof")
+    (ran.add if commands else off.append)("linters")
     return ran, off
 
 

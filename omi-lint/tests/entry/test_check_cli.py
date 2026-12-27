@@ -452,7 +452,17 @@ class TaskGroups(unittest.TestCase):
             clean, off = self.groups(ws, task_file)
             self.assertEqual({"losses", "tests"} - set(clean), gone, allow)
             self.assertFalse(gone & set(off), allow)
-        self.set_task(task_file, allow=["proof"], report=str(task_file))
+
+    def test_allowed_proof_is_in_neither_list_and_a_missing_report_is_off(self):
+        # Catches: an allowed proof rule named off or clean, or a missing report not named at all.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        for report in (str(task_file), str(ws / "absent.md")):
+            with self.subTest(report=report):
+                self.set_task(task_file, allow=["proof"], report=report)
+                clean, off = self.groups(ws, task_file)
+                self.assertNotIn("proof", clean)
+                self.assertNotIn("proof", off)
+        self.set_task(task_file, report=str(ws / "absent.md"))
         clean, off = self.groups(ws, task_file)
         self.assertNotIn("proof", clean)
         self.assertIn("proof", off)
