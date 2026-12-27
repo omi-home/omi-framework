@@ -139,6 +139,15 @@ class ConfigContract(unittest.TestCase):
                 else:
                     self.assertEqual(a, ("err", f".omi/omi-setting.json: skills.apps[0]: {error}"))
 
+    def test_coverage_in_the_top_level_verify(self):
+        # Catches: a `coverage` the gate never reads being accepted without a word.
+        cfg = {"apps": [], "verify": ["make lint", {"run": "make test", "coverage": "c.out"}]}
+        root = make_project(self.tmp, cfg, {})
+        self.assert_same(root, "coverage in the top-level verify")
+        a, _ = self.both(root)
+        self.assertEqual(a, ("err", ".omi/omi-setting.json: skills: 'verify' entry 2: "
+                                    "'coverage' belongs in an app's 'verify'"))
+
     def test_empty_apps(self):
         # Catches: an empty `apps` list loading in one reader and refusing in the other.
         root = make_project(self.tmp, {"apps": [], "architecture": True}, {})

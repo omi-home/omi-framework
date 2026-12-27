@@ -58,9 +58,10 @@ def _str_list(data: dict, key: str, where: str) -> list[str]:
     return value
 
 
-def _commands(data: dict, key: str, where: str) -> list[Command]:
+def _commands(data: dict, key: str, where: str, belongs: str = "") -> list[Command]:
     """The commands of `key` (`verify` or `lint`). An entry is a command (runs at every gate) or
-    {"run": cmd, "paths": [...]}; a `verify` object may also name the `coverage` file it writes."""
+    {"run": cmd, "paths": [...]}; an app's `verify` object may also name the `coverage` file it writes.
+    A list that may not hold `coverage` says in `belongs` where it goes."""
     value = data.get(key, [])
     if not isinstance(value, list):
         raise ConfigError(f"{where}: '{key}' must be a list of strings")
@@ -85,8 +86,8 @@ def _commands(data: dict, key: str, where: str) -> list[Command]:
                 if norm.startswith("/") or ".." in norm.rstrip("/").split("/"):
                     raise ConfigError(f"{at}: path '{p}' must be relative without '..'")
         if "coverage" in entry:
-            if key != "verify":
-                raise ConfigError(f"{at}: 'coverage' belongs in 'verify'")
+            if belongs:
+                raise ConfigError(f"{at}: 'coverage' belongs in {belongs}")
             report = entry["coverage"]
             # Windows rules read both separators, and an anchor is a root or a drive.
             if (not isinstance(report, str) or not report.strip() or PureWindowsPath(report).anchor
@@ -96,8 +97,8 @@ def _commands(data: dict, key: str, where: str) -> list[Command]:
     return commands
 
 
-def _verify_list(data: dict, key: str, where: str) -> list[str]:
-    return [c.run for c in _commands(data, key, where)]
+def _verify_list(data: dict, key: str, where: str, belongs: str = "") -> list[str]:
+    return [c.run for c in _commands(data, key, where, belongs)]
 
 
 def _app(root: PurePath, i: int, raw, prefix: str, is_dir: Callable[[str], bool]) -> App:
@@ -125,7 +126,7 @@ def _app(root: PurePath, i: int, raw, prefix: str, is_dir: Callable[[str], bool]
         migrations = raw.get("migrations") or DEFAULT_MIGRATIONS.get(stack)
     table = parse_layers({**raw, "stack": stack}, where)
     return App(path, stack, database, migrations, _verify_list(raw, "verify", where), table,
-               _commands(raw, "lint", where))
+               _commands(raw, "lint", where, "'verify'"))
 
 
 def parse_skills(root: PurePath, source: str, data: object,
@@ -147,7 +148,7 @@ def parse_skills(root: PurePath, source: str, data: object,
     return Config(
         root=root,
         apps=[_app(root, i, a, prefix, is_dir) for i, a in enumerate(apps)],
-        verify=_verify_list(data, "verify", top),
+        verify=_verify_list(data, "verify", top, "an app's 'verify'"),
         ignore=_str_list(data, "ignore", top),
         mode=mode,
         architecture=architecture,

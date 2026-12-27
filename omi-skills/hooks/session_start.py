@@ -22,7 +22,7 @@ def verify_commands(cfg) -> list[str]:
     cmds = list(cfg.verify)
     for app in cfg.apps:
         folder = f'"{app.path}"' if " " in app.path else app.path
-        cmds += [c if app.path == "." else f"cd {folder} && {c}" for c in [*app.verify, *(c.run for c in app.lint)]]
+        cmds += [c if app.path == "." else f"cd {folder} && {c}" for c in [*app.verify, *(cmd.run for cmd in app.lint)]]
     return cmds
 
 
