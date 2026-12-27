@@ -109,7 +109,9 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
         out += ["## Also fix", "", *map(_finding_line, findings), "",
                 'First check that the code a finding describes is still there. When it is gone, change nothing '
                 'for it and write "Ruling: skip F-n already fixed" in the report.',
-                'Fix each in its own commit "fix: ... (F-n)", or write "Ruling: skip F-n <reason>" in the report.',
+                'Fix each in its own commit with "(F-n)" in the subject. The type fits the change: "fix:" only when '
+                'behaviour changes, else "refactor:", "test:" or "docs:". Or write "Ruling: skip F-n <reason>" in the '
+                'report.',
                 'If a fix needs a file outside this task\'s Files, do not touch that file: '
                 'write "Ruling: skip F-n outside Files: <path>" instead.', ""]
     context = [f"- /runs/{key}/{p2.relative_to(runs).as_posix()}" for p2 in copied] or ["(none)"]
