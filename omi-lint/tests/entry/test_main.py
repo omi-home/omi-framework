@@ -267,6 +267,17 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("--summary", out)
 
+    def test_untested_is_a_listed_command(self):
+        # Catches: `untested` missing from the help, or its arguments not reaching its own parser.
+        code, out = call(lint_main.main, ["--help"])
+        self.assertIn("added lines no test runs", out)
+        code, out = call(lint_main.main, ["untested", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("--coverage", out)
+        code, out = call(lint_main.main, ["untested"])
+        self.assertEqual(code, 2)
+        self.assertIn("required: --task, --app, --coverage", out)
+
 
 if __name__ == "__main__":
     unittest.main()

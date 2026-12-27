@@ -24,6 +24,7 @@ keeps its exit codes (0 clean, 1 new violations, 2 invalid config).
 
 ```bash
 python omi-lint/scripts/omi-lint.py check [--root DIR] [--warn] [--json] [--summary] [--write-baseline] [--plan PATH] [--task FILE]
+python omi-lint/scripts/omi-lint.py untested --task FILE --app PATH --coverage FILE [--root DIR] [--json]
 python omi-lint/scripts/omi-lint.py plan PATH [--root DIR] [--repo PATH] [--tasks N,N,...]
 python omi-lint/scripts/omi-lint.py baseline [--root DIR]
 python omi-lint/scripts/omi-lint.py db docs [--root DIR] [--app PATH] [--tables a,b,...] [--list]
@@ -48,6 +49,11 @@ python omi-lint/scripts/omi-lint.py db plan-check <script.sql>
   one of them; a path under two apps belongs to the deepest one. The command runs in the app's
   folder, its output goes to stderr, and an exit other than 0 is a violation. Only
   `omi-lint.py check --task` runs them, after the other rules.
+- `untested` names the lines the committed change adds and no test runs (`untested-lines`), from the
+  coverage file a test command wrote: a Go coverprofile or lcov. `--app` is the app's
+  workspace-relative path; only its changed files that are not tests are looked at, and a line the
+  coverage file does not name is no finding. It is a report: it exits 0 with or without findings,
+  and 2 when a file cannot be read or is of another form. `--json` prints `{"untested": [...]}`.
 - `plan PATH` checks a plan's `Create:` paths against the layout (the old `--plan PATH` job).
 - `baseline` accepts all current violations (the old `--write-baseline`).
 - `db docs` prints the Mermaid erDiagram of a project's database.
