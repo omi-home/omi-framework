@@ -24,17 +24,18 @@ class Shell(unittest.TestCase):
         (self.root / "api").mkdir()
         (self.root / "api/probe.py").write_text(
             "import os, sys\nprint('out', os.path.basename(os.getcwd()))\n"
-            "print('err', file=sys.stderr)\nsys.exit(3)\n", encoding="utf-8")
+            "print('err', file=sys.stderr)\nprint('read', repr(sys.stdin.read()))\nsys.exit(3)\n", encoding="utf-8")
 
     def test_exit_code_folder_and_nothing_on_stdout(self):
         done = subprocess.run([sys.executable, "-c", CHILD, str(SCRIPTS), str(self.root),
                                f'"{sys.executable}" probe.py'],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, input="typed", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout, "")
         self.assertIn("out api", done.stderr)
         self.assertIn("err", done.stderr)
         self.assertIn("code 3", done.stderr)
+        self.assertIn("read ''", done.stderr)  # a linter that asks for input never hangs the gate
 
 
 if __name__ == "__main__":
