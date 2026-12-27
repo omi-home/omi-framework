@@ -132,6 +132,19 @@ class _Handler(BaseHTTPRequestHandler):
 
     do_PUT = do_DELETE = do_POST
 
+    def _refuse(self, send):
+        """Send a refused write's answer, then read its body away, so the answer reaches the client even when the
+        body arrives in a later segment (closing unread resets the connection on Windows). A missing or invalid
+        Content-Length drains nothing; the connection is closed either way. `send` writes the answer."""
+        self.close_connection = True
+        try:
+            send()
+            length = self.headers.get("Content-Length") or "0"
+            if length.isdecimal():
+                self._drain(int(length))
+        except OSError:   # the client dropped the connection, or sent nothing until the time limit
+            pass
+
     def _write(self):
         """A settings write: 405 off _ROUTES, then 403/400/413 before anything is read or changed."""
         if not self._host_ok():
@@ -140,29 +153,24 @@ class _Handler(BaseHTTPRequestHandler):
         route = next(((handler, m.groups()) for method, pattern, handler in _ROUTES
                       if method == self.command and (m := re.fullmatch(pattern, path))), None)
         if route is None:
-            self._send(405, b"method not allowed", "text/plain; charset=utf-8")
+            self._refuse(lambda: self._send(405, b"method not allowed", "text/plain; charset=utf-8"))
             return
         port = self.server.server_address[1]
         token = self.headers.get("X-CSRF-Token") or ""
         if (not hmac.compare_digest(token.encode("utf-8"), self.server.csrf.encode("utf-8"))
                 or self.headers.get("Origin") not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
-            self._json(403, {"error": "forbidden"})
+            self._refuse(lambda: self._json(403, {"error": "forbidden"}))
             return
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if ctype != "application/json":
-            self._json(400, {"error": "Content-Type must be application/json"})
+            self._refuse(lambda: self._json(400, {"error": "Content-Type must be application/json"}))
             return
         length = self.headers.get("Content-Length") or "0"
         if not length.isdecimal():
             self._json(400, {"error": "bad Content-Length"})
             return
         if int(length) > MAX_BODY:
-            self.close_connection = True   # the body is never kept or parsed
-            try:
-                self._json(413, {"error": f"body over {MAX_BODY} bytes"})
-                self._drain(int(length))
-            except OSError:   # the client dropped the connection, or sent nothing until the time limit
-                pass
+            self._refuse(lambda: self._json(413, {"error": f"body over {MAX_BODY} bytes"}))   # never kept or parsed
             return
         try:
             raw = self.rfile.read(int(length))
