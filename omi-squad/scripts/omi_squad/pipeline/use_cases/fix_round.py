@@ -2,7 +2,7 @@
 from pathlib import PurePath
 
 from . import run_task as run_task_use
-from ..domain.stops import Stop
+from ..domain.stops import UNCOUNTED, Stop
 from ..ports import Ports
 from ...shared.domain.errors import InfraError
 from ...shared.domain.squad import Squad
@@ -36,6 +36,6 @@ def fix_round(p: Ports, sq: Squad, key: str, message_file: str, count: bool = Tr
         if count:   # an infra failure raised before any outcome is no more an attempt than an infra stop
             refund(p, key)
         raise
-    if count and stop and stop.kind in ("quota", "infra"):   # a usage limit / infra failure is never an attempt
+    if count and stop and stop.kind in UNCOUNTED:   # a usage limit / infra failure is never an attempt
         refund(p, key)
     return stop

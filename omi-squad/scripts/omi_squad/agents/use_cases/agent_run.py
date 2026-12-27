@@ -5,6 +5,7 @@ import time
 
 from ...shared.domain.naming import display_name
 from ...shared.domain.squad import Squad
+from ...shared.domain.squad_core import LINT_RESULT, lint_job
 from ...shared.domain.errors import DockerTimeout, InfraError, SquadError
 from ..domain.report import Outcome, parse_report
 from ..domain.usage_limit import reset_stamp
@@ -22,7 +23,6 @@ STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has
 START_RETRY_SECONDS = (5, 15, 30)   # a start that dies on the shared database lock retries the same pick (OMI-531)
 AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
 RUNNING_FILE = "running.json"   # the meta of the run whose harness is going; only a killed host command leaves it
-LINT_RESULT = "lint-result.json"   # omi-lint's answer on a finished engineer's run; the pipeline reads it once
 
 
 def numbered_file(p: Ports, key: str, prefix: str, suffix: str) -> str:
@@ -174,8 +174,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
 
                 def lint():
                     try:
-                        result = p.jobs.job(name, "gate_job", "lint", "--root", "/ws",
-                                            "--task", f"/runs/{key}/lint.json")
+                        result = p.jobs.job(name, *lint_job(key))
                     except InfraError:
                         return   # the gate runs the same job, meets the same fault and stops with it
                     p.files.write(key, LINT_RESULT, json.dumps(result))

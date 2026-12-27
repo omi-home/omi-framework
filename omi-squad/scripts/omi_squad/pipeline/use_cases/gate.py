@@ -8,6 +8,7 @@ from ..domain.verify_commands import _verify_commands, browser_command, touches_
 from ..ports import Ports
 from ...shared.domain import naming
 from ...shared.domain.squad import Squad
+from ...shared.domain.squad_core import lint_job
 
 
 def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | None]:
@@ -47,7 +48,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
             results.append("change: FAIL no changes on the branch")
             return False, ("The gate refused the change: no changes on the branch.\n\nCommit the work; when the "
                            "task needs no change, report `Status: BLOCKED` and say why."), [], None
-        lint = p.jobs.job(name, "gate_job", "lint", "--root", "/ws", "--task", f"/runs/{key}/lint.json")
+        lint = p.jobs.job(name, *lint_job(key))
         violations = blocking(lint)
         results.append(f"lint: FAIL {len(violations)}" if violations else "lint: ok")
         results.extend(line(v) for v in violations)

@@ -13,9 +13,17 @@ ENGINEER_LINE = ("- **Verify before claiming done.** Run the test files of your 
                  "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
 
 
+LINT_RESULT = "lint-result.json"   # omi-lint's answer on a finished engineer's run; the pipeline reads it once
+
+
 def lint_command(key: str) -> str:
     """The check `ENGINEER_LINE` sends the engineer of task `key` to: the one the gate runs."""
     return f"python3 /opt/omi/omi-lint/scripts/omi-lint.py check --root /ws --task /runs/{key}/lint.json"
+
+
+def lint_job(key: str) -> tuple[str, ...]:
+    """The argv `agent_run` and the gate both pass to `jobs.job` for the `key` lint check."""
+    return ("gate_job", "lint", "--root", "/ws", "--task", f"/runs/{key}/lint.json")
 
 
 def squad_core(core: str, role: str) -> str:

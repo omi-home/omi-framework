@@ -6,6 +6,8 @@ from ...shared.domain.errors import SquadError
 from ...shared.domain.resume_round import resume_round
 
 ACTIVE = ("running", "fixing", "gate", "review", "merging")
+# stops that never count as an attempt (a usage limit or an infra failure cut the run short)
+UNCOUNTED = ("quota", "infra")
 # stops that park the item; conflict/gate_fail only come from a `merge` of an item main queued from `waiting`
 WAIT_FOR_MAIN = ("findings", "needs_decision", "blocked", "max_attempts", "infra", "conflict", "gate_fail", "stalled",
                  "scope", "uncollected", "locked")

@@ -36,6 +36,11 @@ class SquadCore(unittest.TestCase):
         self.assertEqual(squad_core_mod.lint_command("OMI-2"), "python3 /opt/omi/omi-lint/scripts/omi-lint.py "
                                                                "check --root /ws --task /runs/OMI-2/lint.json")
 
+    def test_lint_job_is_the_gate_job_on_the_task_file(self):
+        # Catches: the engineer's gate_job lint argv drifting from the gate's (the two must change together).
+        self.assertEqual(squad_core_mod.lint_job("OMI-2"),
+                         ("gate_job", "lint", "--root", "/ws", "--task", "/runs/OMI-2/lint.json"))
+
     def test_other_roles_core_has_no_verify_line(self):
         # Catches: the reviewer (which re-runs no test) or quality control being told to run the
         # project's own test files, or reading the literal `{verify}` / `{check}` placeholders.
