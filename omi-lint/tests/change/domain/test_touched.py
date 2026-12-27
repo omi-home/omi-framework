@@ -3,7 +3,7 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_lint.change.domain.touched import touched_commands
+from omi_lint.change.domain.touched import touched_apps, touched_commands
 from omi_lint.shared.domain.config import App, Command
 
 
@@ -51,6 +51,20 @@ class Touched(unittest.TestCase):
         self.assertEqual(found(apps, ["api/internal/a.go"]), [("work/api", "one"), ("work/api", "all")])
         self.assertEqual(found(apps, ["api/go.mod"]), [("work/api", "two"), ("work/api", "all")])
         self.assertEqual(found(apps, ["api/cmdx/a.go", "cmd/a.go"]), [("work/api", "all")])
+
+class TouchedApps(unittest.TestCase):
+    def paths(self, apps, changed, repo="work"):
+        return [a.path for a in touched_apps(apps, repo, changed)]
+
+    def test_a_nested_app_owns_its_paths(self):
+        apps = [app("work"), app("work/api")]
+        self.assertEqual(self.paths(apps, ["api/a.go"]), ["work/api"])
+        self.assertEqual(self.paths(apps, ["a.go"]), ["work"])
+        self.assertEqual(self.paths(apps, ["a.go", "api/a.go"]), ["work", "work/api"])
+        self.assertEqual(self.paths(apps, []), [])
+
+    def test_an_app_of_another_repo_is_left_alone(self):
+        self.assertEqual(self.paths([app("other"), app("workshop/api")], ["a.go", "api/a.go"]), [])
 
 
 if __name__ == "__main__":

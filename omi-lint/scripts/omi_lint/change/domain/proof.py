@@ -6,6 +6,9 @@ _LINE = re.compile(r"^Proof:\s*`?(?P<path>.+?):(?P<line>\d+)(?:-\d+)?`?\s+(?P<re
 _NONE = re.compile(r"^Proof:\s*none\s+\(.*\)\s*$")
 _TEST = re.compile(r"(?<![A-Za-z0-9_])test_[A-Za-z0-9_]+(?![A-Za-z0-9_/]|[.][A-Za-z])")
 
+# Their test names are free text (vitest, node:test), so none is looked up.
+_FREE_TEXT = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue")
+
 
 @dataclass(frozen=True)
 class Proof:
@@ -40,5 +43,5 @@ def parse_proofs(report: str) -> tuple[list[Proof], list[int]]:
             continue
         after = m.group("rest").rsplit(" -> ", 1)[1]
         proofs.append(Proof(report_line=number, path=m.group("path"), line=int(m.group("line")),
-                            tests=_tests(after)))
+                            tests=() if m.group("path").endswith(_FREE_TEXT) else _tests(after)))
     return proofs, malformed

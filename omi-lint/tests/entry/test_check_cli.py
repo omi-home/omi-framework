@@ -366,7 +366,7 @@ class TaskMode(unittest.TestCase):
         folder = ws / "reportdir"
         folder.mkdir()
         task_file.write_text(json.dumps({**TASK_KEYS, "report": str(folder)}), encoding="utf-8")
-        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        code, out = run_lint(["--root", str(ws), "--task", str(task_file)])
         self.assertEqual(code, 2, out)
         self.assertIn(f"omi-lint: cannot read report {folder}:", out)
         self.assertNotIn("Traceback", out)
@@ -377,7 +377,7 @@ class TaskMode(unittest.TestCase):
         report = ws / "report.md"
         report.write_bytes(b"\xff\xfeProof:")
         task_file.write_text(json.dumps({**TASK_KEYS, "report": str(report)}), encoding="utf-8")
-        code, out = run_main(["--root", str(ws), "--task", str(task_file)])
+        code, out = run_lint(["--root", str(ws), "--task", str(task_file)])
         self.assertEqual(code, 2, out)
         self.assertIn(f"omi-lint: cannot read report {report}:", out)
         self.assertNotIn("Traceback", out)
@@ -466,6 +466,34 @@ class TaskGroups(unittest.TestCase):
         clean, off = self.groups(ws, task_file)
         self.assertNotIn("proof", clean)
         self.assertIn("proof", off)
+
+    def test_architecture_is_clean_only_where_it_ran(self):
+        # Catches: architecture reported clean for a stack it has no rule for, or for an untouched app.
+        apps = [{"path": "work/py", "stack": "python"}, {"path": "work/net", "stack": "dotnet"},
+                {"path": "work/db", "stack": "database", "database": "postgres"}]
+        cases = ((["py/n.md"], True, False), (["net/n.md"], False, True), (["py/n.md", "net/n.md"], False, True),
+                 (["n.md"], False, False), (["db/n.md"], False, False), (["db/n.md", "py/n.md"], True, False))
+        for number, (changed, ran, is_off) in enumerate(cases):
+            with self.subTest(changed=changed):
+                ws, task_file, _ = make_task_repo(f"{self.tmp}/{number}", extra_files=dict.fromkeys(changed, "x\n"))
+                make_project(ws, {"apps": apps, "architecture": True}, dict.fromkeys(
+                    (f"work/{name}/.keep" for name in ("py", "net", "db")), ""))
+                clean, off = self.groups(ws, task_file)
+                self.assertEqual(("architecture" in clean, "architecture" in off), (ran, is_off))
+                _, out = run_lint(["--root", str(ws), "--task", str(task_file)])
+                self.assertEqual("architecture: off" in out.splitlines(), is_off, out)
+                self.assertNotIn("skills.architecture", out)
+
+    def test_omi_check_never_judges_the_report(self):
+        # Catches: omi-check.py refusing a Proof line, which it did not judge before the rule.
+        ws, task_file, _ = make_task_repo(self.tmp)
+        (ws / "report.md").write_text("Proof: tests pass\n", encoding="utf-8")
+        self.set_task(task_file, report=str(ws / "report.md"))
+        argv = ("--root", str(ws), "--task", str(task_file))
+        self.assertIn("[proof]", lint_process(*argv).stdout)
+        done = lint_process(*argv, script="omi-check.py")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("[proof]", done.stdout)
 
     def test_text_names_proof_and_linters_off(self):
         ws, task_file, _ = make_task_repo(self.tmp)

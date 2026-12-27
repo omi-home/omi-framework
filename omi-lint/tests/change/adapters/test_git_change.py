@@ -140,8 +140,10 @@ class Changed(Repo):
               "// test_commented\n")
         write(self.work, "cs/TestGroups.cs",
               "public class G {\n void TestVoidOnly() {}\n Task TestTaskOnly() { return null; }\n}\n")
+        write(self.work, "tests/test_b.py", "class TestQuota(unittest.TestCase):\n    pass\n")
         commit(self.work, "tests")
         change = self.change()
+        self.assertTrue(change.has_test("TestQuota"))       # Python test class
         self.assertTrue(change.has_test("test_quota"))      # Python method
         self.assertTrue(change.has_test("test_async"))      # async def
         self.assertTrue(change.has_test("TestScan"))        # Go function

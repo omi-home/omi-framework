@@ -43,8 +43,9 @@ python omi-lint/scripts/omi-lint.py db plan-check <script.sql>
   and a real test (`proof`). Rules on a change always block, in every `skills.mode`. A `Proof:`
   line must have the form `Proof: <file>:<line> <change> -> <test> failed`: the file is changed
   by the branch, its line is inside the file at HEAD, and every test it names exists at HEAD;
-  free-text test names are never called missing. `allow: proof` turns the rule off, as does a
-  report file that is not there. `linters` runs the project's own commands (`apps[].lint`): each
+  free-text test names are never called missing, and a proof of a `.js`, `.jsx`, `.mjs`, `.cjs`,
+  `.ts`, `.tsx`, `.mts`, `.cts` or `.vue` file has only such names. `allow: proof` turns the rule
+  off, as does a report file that is not there; `omi-check.py --task` never judges the report. `linters` runs the project's own commands (`apps[].lint`): each
   one of an app of the repo that the change touches, or, when it has `paths`, that changes under
   one of them; a path under two apps belongs to the deepest one. The command runs in the app's
   folder, its output goes to stderr, and an exit other than 0 is a violation. Only
@@ -71,7 +72,9 @@ violations), `"auto_scope"`, `"mode"` and `"clean"`: `{"group", "checks"}` for e
 (`architecture`, `layout`, `database`, `scope`, `losses`, `tests`, `proof`, `linters`) that ran
 without a new violation. Its `"off"` names the groups that did not run: `architecture`, `proof`
 (no report) and `linters` (no touched app has a command); the text form prints `proof: off` and
-`linters: off`. `database` runs only when an app has a database, and `losses`, `tests` and `proof`
+`linters: off`. `architecture`, when the settings turn it on, goes by the touched apps other than
+`database` ones: none, and it is in neither list; all of stack `plugin`, `python`, `go`, `react` or
+`nextjs`, and it ran; any other stack among them, and it is off (printed as `architecture: off`). `database` runs only when an app has a database, and `losses`, `tests` and `proof`
 are in neither list when `allow` turns them or a part of them off. Without `--task` the JSON is
 exactly `new` and `baselined` (plus `"off"` when the architecture group is off). Uncommitted files
 are not judged: stderr carries `omi-lint: <n> uncommitted file(s) not checked: commit first`.

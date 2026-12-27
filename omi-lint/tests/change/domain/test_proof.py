@@ -76,6 +76,17 @@ class ParseProofs(unittest.TestCase):
         self.assertEqual(proofs[0].tests, ("TestBar",))
         self.assertEqual(malformed, [])
 
+class FreeTextProofs(unittest.TestCase):
+    def test_a_script_path_has_no_test_names(self):
+        # Catches: a vitest or node:test name holding `test_mode` refused as a test that does not exist.
+        rest = "removed guard -> a.test.ts > keeps test_mode off failed"
+        for ext in ("js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue"):
+            with self.subTest(ext):
+                self.assertEqual(parse_proofs(f"Proof: src/a.{ext}:3 {rest}\n"),
+                                 ([Proof(report_line=1, path=f"src/a.{ext}", line=3, tests=())], []))
+        self.assertEqual(parse_proofs(f"Proof: src/a.py:3 {rest}\n"),
+                         ([Proof(report_line=1, path="src/a.py", line=3, tests=("test_mode",))], []))
+
 
 if __name__ == "__main__":
     unittest.main()

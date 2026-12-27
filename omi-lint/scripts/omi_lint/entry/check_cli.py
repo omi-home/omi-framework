@@ -20,7 +20,7 @@ from omi_lint.change.adapters.git_change import GitChange
 from omi_lint.change.adapters.shell import LocalShell
 from omi_lint.change.domain.groups import clean_groups, group_of
 from omi_lint.change.domain.task_file import LintTask, parse_task
-from omi_lint.change.domain.touched import touched_commands
+from omi_lint.change.domain.touched import touched_apps, touched_commands
 from omi_lint.change.use_cases.check_change import check_change
 from omi_lint.change.use_cases.run_linters import run_linters
 from omi_lint.architecture.use_cases.check_go import check_go
@@ -122,15 +122,20 @@ def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[in
     return 1 if findings else 0
 
 
+# The stacks the architecture rules read; a database app has no code for them.
+_ARCHITECTURE_STACKS = {"plugin", "python", "go", "react", "nextjs"}
+
+
 def _groups_ran(task: LintTask, result: CheckResult | None, report: str | None,
-                commands: list) -> tuple[set[str], list[str]]:
+                commands: list, touched: list[App]) -> tuple[set[str], list[str]]:
     """(the groups that ran in full, the groups that are off) of a change check."""
     ran, off = {"scope"}, []
     if result is not None:
         ran.add("layout")
         off += result.off
-        if "architecture" not in result.off:
-            ran.add("architecture")
+        stacks = {app.stack for app in touched} - {"database"}
+        if "architecture" not in result.off and stacks:
+            (ran.add if stacks <= _ARCHITECTURE_STACKS else off.append)("architecture")
         if any(app.database for app in result.apps):
             ran.add("database")
     # A part turned off by `allow` puts its group in neither list.
@@ -158,18 +163,21 @@ def _run_task(root: Path, task_path: str, args) -> int:
     try:
         result = run_check(root, update_state=False)
         source = GitChange(root / task.repo, task.base)
-        try:
-            report = Path(task.report).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            report = None
-        except (OSError, UnicodeDecodeError) as e:
-            print(f"omi-lint: cannot read report {task.report}: {getattr(e, 'strerror', None) or e}",
-                  file=sys.stderr)
-            return 2
+        report = None
+        if args._report_off:   # `omi-check.py` never judges the report
+            try:
+                report = Path(task.report).read_text(encoding="utf-8")
+            except FileNotFoundError:
+                pass
+            except (OSError, UnicodeDecodeError) as e:
+                print(f"omi-lint: cannot read report {task.report}: {getattr(e, 'strerror', None) or e}",
+                      file=sys.stderr)
+                return 2
         change = check_change(task, source, report)
         # Only `omi-lint.py` runs the project's commands: `omi-check.py` keeps its output and exit code.
         commands = (touched_commands(result.apps, task.repo, source.changed())
                     if args._report_off and result is not None else [])
+        touched = touched_apps(result.apps, task.repo, source.changed()) if result is not None else []
     except ConfigError as e:
         print(f"omi-lint: {e}", file=sys.stderr)
         return 2
@@ -177,7 +185,7 @@ def _run_task(root: Path, task_path: str, args) -> int:
         print(f"omi-lint: {change.uncommitted} uncommitted file(s) not checked: commit first", file=sys.stderr)
     # Last, and whatever else the change broke.
     violations = change.violations + run_linters(commands, LocalShell(root))
-    ran, off = _groups_ran(task, result, report, commands)
+    ran, off = _groups_ran(task, result, report, commands, touched)
     mode = result.mode if result is not None else "block"
     if args.json:
         payload = {"new": [], "baselined": 0, "change": [v.as_dict() for v in violations],
