@@ -96,6 +96,29 @@ class CheckTask(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertNotIn("[proof]", out)
 
+    def test_lint_command_of_an_app_runs_only_when_the_change_touches_it(self):
+        # Catches: a project's linter fault passing the gate, or an untouched app's linter blocking it.
+        for folder in ("work", "work/api"):
+            (self.ws / folder).mkdir(exist_ok=True)
+        (self.ws / ".omi").mkdir()
+
+        def settings(path):
+            apps = [{"path": path, "stack": "plugin", "lint": ["exit 1"]}]
+            (self.ws / ".omi/omi-setting.json").write_text(
+                json.dumps({"version": 1, "skills": {"apps": apps}}), encoding="utf-8")
+
+        git(self.work, "revert", "--no-edit", "HEAD")
+        (self.work / "a.py").write_text("x = 2\n", encoding="utf-8")
+        git(self.work, "commit", "-qam", "change the root")
+        settings("work/api")
+        code, out, err = run_lint(self.ws, self.task_file)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("linters: off", out)
+        settings("work")
+        code, out, err = run_lint(self.ws, self.task_file)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("work: [linters] `exit 1` exited 1 → run it in work and fix what it reports", out)
+
     def test_two_clones_of_the_same_commit_print_the_same_text(self):
         # Catches: output depending on the clone's absolute path.
         other_ws = self.dir / "ws2"
