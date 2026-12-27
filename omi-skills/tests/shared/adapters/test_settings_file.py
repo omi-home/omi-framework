@@ -3,7 +3,7 @@ import tempfile
 import unittest
 
 from helpers import make_project
-from omi_skills.shared.domain.config import ConfigError
+from omi_skills.shared.domain.config import Command, ConfigError
 from omi_skills.shared.adapters.settings_file import load_config
 
 
@@ -56,6 +56,20 @@ class Config(unittest.TestCase):
             "go vet ./...", {"run": "go test ./...", "paths": ["orders", "./shared/"]}]}]}, {"api/go.mod": ""})
         cfg = load_config(root)
         self.assertEqual(cfg.apps[0].verify, ["go vet ./...", "go test ./..."])
+
+    def test_lint_entries_become_commands_with_their_paths(self):
+        # Catches: `lint` ignored, its paths lost, or a coverage entry changing `verify`.
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go",
+                            "verify": [{"run": "go test ./...", "coverage": "coverage.out"}],
+                            "lint": ["go vet ./...", {"run": "make lint", "paths": ["orders"]}]}]},
+                            {"api/go.mod": ""})
+        app = load_config(root).apps[0]
+        self.assertEqual(app.lint, [Command("go vet ./...", ()), Command("make lint", ("orders",))])
+        self.assertEqual(app.verify, ["go test ./..."])
+
+    def test_lint_defaults_to_empty(self):
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}]}, {"api/go.mod": ""})
+        self.assertEqual(load_config(root).apps[0].lint, [])
 
     def test_top_level_verify_accepts_objects(self):
         root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}],

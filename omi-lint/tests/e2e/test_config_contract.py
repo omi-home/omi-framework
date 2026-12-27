@@ -106,6 +106,39 @@ class ConfigContract(unittest.TestCase):
         root = make_project(self.tmp, cfg, {"api/go.mod": "module example.com/x\n"})
         self.assert_same(root, "layers, pure_layers, both verify forms")
 
+    def test_lint_and_coverage(self):
+        # Catches: one reader dropping `lint` or `coverage`, or refusing them with other words.
+        def one(**keys):
+            return {"apps": [{"path": "api", "stack": "go", **keys}]}
+        coverage = {"run": "go test -coverprofile=coverage.out ./...", "coverage": "coverage.out"}
+        refused = "'verify' entry 1: 'coverage' must be a relative path without '..'"
+        samples = {
+            "lint in both forms": (one(lint=["go vet ./...", {"run": "make lint", "paths": ["x"]}]), None),
+            "lint not list": (one(lint="go vet ./..."), "'lint' must be a list of strings"),
+            "lint object without run": (one(lint=[{"paths": ["x"]}]), "'lint' entry 1 needs a non-empty 'run'"),
+            "lint object with dotdot path": (one(lint=[{"run": "x", "paths": ["../y"]}]),
+                                             "'lint' entry 1: path '../y' must be relative without '..'"),
+            "coverage in verify": (one(verify=[coverage]), None),
+            "coverage with dotdot": (one(verify=[{"run": "t", "coverage": "a/../../c.out"}]), refused),
+            "coverage absolute": (one(verify=[{"run": "t", "coverage": "/c.out"}]), refused),
+            "coverage on a drive": (one(verify=[{"run": "t", "coverage": "C:\\c.out"}]), refused),
+            "coverage with backslash dotdot": (one(verify=[{"run": "t", "coverage": "..\\c.out"}]), refused),
+            "coverage empty": (one(verify=[{"run": "t", "coverage": " "}]), refused),
+            "coverage not a string": (one(verify=[{"run": "t", "coverage": 1}]), refused),
+            "coverage in lint": (one(lint=[{"run": "x", "coverage": "c.out"}]),
+                                 "'lint' entry 1: 'coverage' belongs in 'verify'"),
+        }
+        for label, (cfg, error) in samples.items():
+            sub = Path(self.tmp) / label.replace(" ", "_")
+            root = make_project(str(sub), cfg, {"api/go.mod": "module x\n"})
+            self.assert_same(root, label)
+            a, _ = self.both(root)
+            with self.subTest(expected=label):
+                if error is None:
+                    self.assertEqual(a[0], "ok", a)
+                else:
+                    self.assertEqual(a, ("err", f".omi/omi-setting.json: skills.apps[0]: {error}"))
+
     def test_empty_apps(self):
         # Catches: an empty `apps` list loading in one reader and refusing in the other.
         root = make_project(self.tmp, {"apps": [], "architecture": True}, {})

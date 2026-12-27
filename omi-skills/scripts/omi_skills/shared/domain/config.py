@@ -1,6 +1,6 @@
 """Load and validate omi-skills' config data without reading the filesystem."""
 from dataclasses import dataclass, field
-from pathlib import PurePath
+from pathlib import PurePath, PureWindowsPath
 from typing import Callable
 
 from .layer_table import ConfigError, LayerTable, parse as parse_layers
@@ -15,6 +15,12 @@ DATABASES = ("postgres", "mssql")
 MODES = ("block", "warn")
 
 
+@dataclass(frozen=True)
+class Command:
+    run: str
+    paths: tuple[str, ...]
+
+
 @dataclass
 class App:
     path: str
@@ -23,6 +29,7 @@ class App:
     migrations: str | None = None
     verify: list[str] = field(default_factory=list)
     layers: LayerTable | None = None
+    lint: list[Command] = field(default_factory=list)
 
     def docs_dir(self) -> str:
         """App-relative folder of the schema docs."""
@@ -51,9 +58,9 @@ def _str_list(data: dict, key: str, where: str) -> list[str]:
     return value
 
 
-def _verify_list(data: dict, key: str, where: str) -> list[str]:
-    """The command strings of `key`. An entry is a command (runs at every gate) or
-    {"run": cmd, "paths": [...]}: omi-squad reads the paths, omi-check only checks them here."""
+def _commands(data: dict, key: str, where: str) -> list[Command]:
+    """The commands of `key` (`verify` or `lint`). An entry is a command (runs at every gate) or
+    {"run": cmd, "paths": [...]}; a `verify` object may also name the `coverage` file it writes."""
     value = data.get(key, [])
     if not isinstance(value, list):
         raise ConfigError(f"{where}: '{key}' must be a list of strings")
@@ -61,13 +68,14 @@ def _verify_list(data: dict, key: str, where: str) -> list[str]:
     for n, entry in enumerate(value, 1):
         at = f"{where}: '{key}' entry {n}"
         if isinstance(entry, str):
-            commands.append(entry)
+            commands.append(Command(entry, ()))
             continue
         if not isinstance(entry, dict):
             raise ConfigError(f"{at} must be a string or an object")
         run = entry.get("run")
         if not isinstance(run, str) or not run.strip():
             raise ConfigError(f"{at} needs a non-empty 'run'")
+        paths = []
         if "paths" in entry:
             paths = entry["paths"]
             if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
@@ -76,8 +84,20 @@ def _verify_list(data: dict, key: str, where: str) -> list[str]:
                 norm = p.removeprefix("./")
                 if norm.startswith("/") or ".." in norm.rstrip("/").split("/"):
                     raise ConfigError(f"{at}: path '{p}' must be relative without '..'")
-        commands.append(run)
+        if "coverage" in entry:
+            if key != "verify":
+                raise ConfigError(f"{at}: 'coverage' belongs in 'verify'")
+            report = entry["coverage"]
+            # Windows rules read both separators, and an anchor is a root or a drive.
+            if (not isinstance(report, str) or not report.strip() or PureWindowsPath(report).anchor
+                    or ".." in PureWindowsPath(report).parts):
+                raise ConfigError(f"{at}: 'coverage' must be a relative path without '..'")
+        commands.append(Command(run, tuple(paths)))
     return commands
+
+
+def _verify_list(data: dict, key: str, where: str) -> list[str]:
+    return [c.run for c in _commands(data, key, where)]
 
 
 def _app(root: PurePath, i: int, raw, prefix: str, is_dir: Callable[[str], bool]) -> App:
@@ -104,7 +124,8 @@ def _app(root: PurePath, i: int, raw, prefix: str, is_dir: Callable[[str], bool]
     else:
         migrations = raw.get("migrations") or DEFAULT_MIGRATIONS.get(stack)
     table = parse_layers({**raw, "stack": stack}, where)
-    return App(path, stack, database, migrations, _verify_list(raw, "verify", where), table)
+    return App(path, stack, database, migrations, _verify_list(raw, "verify", where), table,
+               _commands(raw, "lint", where))
 
 
 def parse_skills(root: PurePath, source: str, data: object,

@@ -41,7 +41,8 @@ stops every squad command that loads the settings; keep it short, since each pac
 | `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |
 | `apps[].migrations` | Backends only. Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. |
-| `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. An entry may be `{"run": "<cmd>", "paths": [...]}`: paths are relative to the app; the squad gate runs it only when a changed file is under one of them; omitted = always. |
+| `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. An entry may be `{"run": "<cmd>", "paths": [...]}`: paths are relative to the app; the squad gate runs it only when a changed file is under one of them; omitted = always. An object may also hold `"coverage"`: the coverage file the command writes, relative to the app without `..`, for example `{"run": "go test -coverprofile=coverage.out ./...", "coverage": "coverage.out"}`. |
+| `apps[].lint` | The app's linter commands, in the same two forms as `verify` (`coverage` is refused here). Shown to Claude after the app's `verify` commands. |
 | `apps[].layers` | Go only. The app's own layer folders and the layers each may import (a layer may always import itself; `cmd/` is the entry, is not listed and may import every layer). Declaring it turns the Go architecture rules on for this app alone, even with `skills.architecture` false, and replaces the feature layout there: a `.go` file under `internal/` in no listed folder is `flat`, an import the table does not allow is `layers`. A broken table is a config error (exit 2), never a silent skip. Example: `{"internal/domain": [], "internal/app": ["internal/domain"], "internal/store": ["internal/app", "internal/domain"], "internal/api": ["internal/app", "internal/domain"]}`. |
 | `apps[].pure_layers` | Go only, optional; needs `layers`. Layers that may not import an I/O package (for example `internal/domain`). |
 | `verify` | Commands run from the project root (a root `make test`). Shown to Claude in the always-on conventions. |
@@ -116,7 +117,7 @@ names the file, the line for an import or a call, and where the code goes.
 Linter configs (`go`, `react`, `nextjs`): `<omi-setup> lint --app <path>` needs `skills.architecture` true (else exit 1), then writes `.golangci.yml`
 (Go) or `eslint.omi.mjs` and `eslint.config.mjs` (React, Next.js) from `templates/lint/`, each
 only when the app has none, and adds `golangci-lint run ./...` or `npx --no-install eslint .`
-to the app's `verify` once. An existing config is never changed: the command prints the import
+to the app's `lint` once (the same command in `verify` is moved there; a longer command that only contains the linter stays). An existing config is never changed: the command prints the import
 line and the `...omi` entry to add; for Go it prints the template's `linters:` block to merge in
 (none when the config already holds both `domain` and `usecase` globs). An eslint 8 style config (`.eslintrc*`, `eslintConfig` in
 `package.json`) counts as the app's own: only `eslint.omi.mjs` is written, with a note that eslint 9+
