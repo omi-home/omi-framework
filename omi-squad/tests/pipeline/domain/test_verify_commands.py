@@ -77,6 +77,23 @@ class RelatedCommands(unittest.TestCase):
                                        deleted=["omi-squad/tests/test_a.py"]),
                          "python3 -m pytest -q omi-squad/tests/test_b.py")
 
+    def test_a_listed_tests_helper_does_not_run_the_whole_command(self):
+        # Catches: a helper in Files forcing the full suite, or a folder above or beside the app doing so.
+        rel = ("pytest -q {tests}", "tests/**/test_*.py")
+        files = ["services/api/a.py", "services/api/tests/fake_squad.py", "services/api/tests/test_a.py"]
+        cases = [
+            (files, ["services/api/a.py"], [], "pytest -q tests/test_a.py"),
+            (files, ["services/api/tests/fake_squad.py"], [], None),
+            (files, [], ["services/api/tests/fake_squad.py"], None),
+            (["services/"], ["services/api/a.py"], [], None),
+            (["services/api/"], ["services/api/a.py"], [], None),
+            (["services/api-two/"], ["services/api/tests/test_a.py"], [], "pytest -q tests/test_a.py"),
+        ]
+        for listed, changed, deleted, expected in cases:
+            with self.subTest(files=listed, change=changed, deleted=deleted):
+                self.assertEqual(related_command("services/api", "", rel, listed,
+                                                 {"files": changed, "deleted": deleted}), expected)
+
     def test_a_listed_test_not_on_the_branch_is_still_named(self):
         self.assertEqual(self._command(files=["omi-squad/tests/test_gone.py"]),
                          "python3 -m pytest -q omi-squad/tests/test_gone.py")

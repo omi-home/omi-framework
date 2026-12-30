@@ -65,7 +65,8 @@ def _glob_re(pattern: str) -> re.Pattern:
 def related_command(app_path: str, repo: str, related: tuple[str, str], files: list[str], change: dict) \
         -> str | None:
     """The `related` command with the matching tests (sorted, quoted, relative to the app folder), `""` when none
-    match, or None when a folder of tests or a non-test file in a `tests` folder needs the whole command."""
+    match, or None when a folder of the app or a non-test file in a `tests` folder of the change needs the whole
+    command."""
     run, pattern = related
     base = _norm(app_path.removeprefix(repo).lstrip("/")) if repo else _norm(app_path)
     match = _glob_re(pattern)
@@ -73,6 +74,7 @@ def related_command(app_path: str, repo: str, related: tuple[str, str], files: l
     test_root = "/".join(pattern_parts[:pattern_parts.index("tests") + 1]) if "tests" in pattern_parts else None
     test_glob = _glob_re(test_root + "/**") if test_root else None
     deleted = set(change.get("deleted", []))
+    app_norm = _norm(app_path)
 
     def relative(path: str) -> str | None:
         norm = _norm(path)
@@ -84,7 +86,15 @@ def related_command(app_path: str, repo: str, related: tuple[str, str], files: l
             return norm[len(base) + 1:]
         return norm
 
-    for path in [*files, *change.get("files", []), *deleted]:
+    for path in files:
+        norm = _norm(path)
+        if path.endswith("/") and (app_norm == norm or app_norm.startswith(norm + "/")):
+            return None
+        rel = relative(path)
+        if rel is not None and (path.endswith("/") or not rel):
+            return None
+
+    for path in [*change.get("files", []), *deleted]:
         rel = relative(path)
         if rel is None:
             continue
