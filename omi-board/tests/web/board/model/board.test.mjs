@@ -708,10 +708,14 @@ test("collapsed selectors stay scoped to the sidebar or the hierarchy chevron", 
   assert.match(css, /\.shell\.collapsed\s*\{[^}]*grid-template-columns/);
 });
 
-test("a quota bar's reset text does not wrap and the track gives way in a narrow rail", async () => {
-  // Catches: the reset text wrapping or cutting, or the track keeping its width and pushing the row out.
+test("quota rows share one grid, the time left does not wrap, and the old bar rules are gone", async () => {
+  // Catches: unaligned quota columns, a wrapping time left, or leftover rules from the old bar markup.
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
-  assert.match(css, /\.bar\s*\{[^}]*grid-template-columns:\s*22px minmax\(0,\s*1fr\) 34px auto/);
-  assert.match(css, /\.bar \.rst\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.qrow\s*\{[^}]*grid-template-columns:\s*40px minmax\(48px,\s*1fr\) 38px 56px/);
+  assert.match(css, /\.qr\s*\{[^}]*white-space:\s*nowrap/);
+  assert.doesNotMatch(css, /\.bars\s*\{/);
+  assert.doesNotMatch(css, /\.bar \.rst\s*\{/);
+  assert.doesNotMatch(css, /\.set-wrap td \.bar/);
+  assert.match(css, /\.progress \.bar\s*\{/);
 });

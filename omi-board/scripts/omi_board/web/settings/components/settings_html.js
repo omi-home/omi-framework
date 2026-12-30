@@ -1,6 +1,7 @@
 // Settings markup: every HTML builder for the Settings page (pure string functions over the show payload).
 import { esc } from "../../shared/model/html.js";
 import { PROTOCOLS, HARNESS_LABELS, API_GROUPS, TONE, accountChips, accountStatus, accountsByProvider, ago, costLabel, groupProfiles, groupWarning, harnessEntries, isOff, profileColumns, providerOf, quotaView } from "../model/settings_model.js";
+import { quotaRows } from "./quota_rows.js";
 
 const I = (d, extra = "") => `<svg class="i" viewBox="0 0 24 24" ${extra}><path d="${d}"/></svg>`;
 export const ICON = {
@@ -53,9 +54,11 @@ export function quotaCell(a, now) {
     const { input, output } = a.prices || {};
     return `<span class="muted">${input == null || output == null ? "per token" : `$${esc(input)} / $${esc(output)} per M`}</span>`;
   }
-  const bars = v.bars.map((b) => `<div class="bar"${b.resetLabel ? ` title="resets ${esc(b.resetLabel)}"` : ""}><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b>${b.resetLabel ? `<span class="rst">resets ${esc(b.resetLabel)}</span>` : ""}</div>`).join("");
   const color = v.tone === "ok" ? "" : ` style="color:${TONE[v.tone]}"`;
-  return `${bars}${v.lines.map((l, i) => `<div class="used"${i === 0 ? color : ""}>${esc(l)}</div>`).join("")}`;
+  const lines = v.lines.filter((l) => !l.startsWith("updated "));
+  const cost = a.usage?.squad?.five_hour?.cost;
+  const squad = cost != null ? `<div class="qstate">squad $${cost.toFixed(2)} in 5h</div>` : "";
+  return `${quotaRows(v.bars)}${lines.map((l, i) => `<div class="used"${i === 0 ? color : ""}>${esc(l)}</div>`).join("")}${squad}`;
 }
 
 // The All models row above a model list (none with no models); settings_page fills its tick state (paintAll).

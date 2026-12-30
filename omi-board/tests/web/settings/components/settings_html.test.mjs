@@ -127,23 +127,42 @@ test("squadPanel shows quality_control_docker read-only in Execution", () => {
   assert.doesNotMatch(row, /<button|<input|<select/);
 });
 
-test("a card bar shows its reset on the row after the percent, the tooltip stays", () => {
-  // Catches: a window whose reset is only in the tooltip, not on the bar's row.
+test("a card row shows the time left and the tooltip holds the exact reset", () => {
+  // Catches: a window whose time left is missing from its row, or whose exact reset is not on hover.
   const NOW = Date.parse("2026-12-08T10:00:00Z");
   const sample = { utilization: 0.62, resets_at: "2026-12-08T12:17:00Z", status: "allowed" };
-  const label = usageBar(sample, NOW).resetLabel;
+  const bar = usageBar(sample, NOW);
   const html = quotaCell({ name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true,
     usage: { observed_at: "2026-12-08T09:58:00Z", five_hour: sample } }, NOW);
-  assert.match(html, new RegExp(`<b>62%</b><span class="rst">resets ${label}</span>`));
-  assert.match(html, new RegExp(`title="resets ${label}"`));
+  assert.match(html, /class="qrows"/);
+  assert.match(html, new RegExp(`title="62% used, resets ${bar.resetLabel}"`));
+  assert.match(html, new RegExp(`<span class="qr">${bar.left}</span>`));
+  assert.doesNotMatch(html, /class="rst"/);
 });
 
-test("a balance bar shows no reset text", () => {
+test("a balance bar shows Used without a reset and keeps its balance line under it", () => {
   const NOW = Date.parse("2026-12-08T10:00:00Z");
   const html = quotaCell({ name: "huy", kind: "api", has_secret: true, enabled: true, quota_source: "huyide-key-usage", usage: { observed_at: "2026-12-08T09:58:00Z", source: "read",
     balance: { amount: 58675905, unit: "tokens", limit: 100000000, plan: "api_token", expires_at: "2027-01-09T00:00:00Z" } } }, NOW);
-  assert.match(html, /<b>41%<\/b>/);
+  assert.match(html, /<span class="ql">Used<\/span>/);
+  assert.match(html, /<b class="ok">41%<\/b><span class="qr"><\/span>/);
   assert.doesNotMatch(html, /resets/);
+  assert.match(html, /class="used"[^>]*>58\.7M tokens left of 100M</);
+});
+
+test("quotaCell drops the updated line and adds the squad's 5h cost", () => {
+  const NOW = Date.parse("2026-12-08T10:00:00Z");
+  const sample = { utilization: 0.62, resets_at: "2026-12-08T12:17:00Z", status: "allowed" };
+  const html = quotaCell({ name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true,
+    usage: { observed_at: "2026-12-08T09:58:00Z", source: "read", five_hour: sample, squad: { five_hour: { cost: 4.12 } } } }, NOW);
+  assert.doesNotMatch(html, /updated /);
+  assert.match(html, /squad \$4\.12 in 5h/);
+  const withBalance = quotaCell({ name: "huy", kind: "api", has_secret: true, enabled: true, quota_source: "huyide-key-usage",
+    usage: { observed_at: "2026-12-08T09:58:00Z", source: "read", squad: { five_hour: { cost: 1.5 } },
+      balance: { amount: 58675905, unit: "tokens", limit: 100000000, plan: "api_token", expires_at: "2027-01-09T00:00:00Z" } } }, NOW);
+  assert.doesNotMatch(withBalance, /updated /);
+  assert.match(withBalance, /58\.7M tokens left of 100M/);
+  assert.match(withBalance, /squad \$1\.50 in 5h/);
 });
 
 test("the All models row is there only with models, and carries its id", () => {

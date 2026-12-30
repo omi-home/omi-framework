@@ -40,13 +40,22 @@ export function accountStatus(a, nowMs) {
   return { label: "ready", tone: "ok" };
 }
 
+export function timeLeft(ms, nowMs) {
+  const left = Math.max(0, ms - nowMs);
+  const d = Math.floor(left / 86400e3);
+  if (d >= 1) return `${d}d ${Math.floor((left % 86400e3) / 3600e3)}h`;
+  const h = Math.floor(left / 3600e3);
+  if (h >= 1) return `${h}h ${Math.floor((left % 3600e3) / 60e3)}m`;
+  return `${Math.max(1, Math.ceil(left / 60e3))}m`;
+}
+
 export function usageBar(sample, nowMs) {
   if (!sample || sample.utilization == null) return null;
   const reset = Date.parse(sample.resets_at);
   if (!(reset > nowMs)) return null;
   const pct = Math.round(sample.utilization * 100);
   const tone = sample.status && !ALLOWED.includes(sample.status) ? "bad" : pct >= 80 ? "warn" : "ok";
-  return { pct, tone, resetLabel: dayHm(reset, nowMs) };
+  return { pct, tone, resetLabel: dayHm(reset, nowMs), left: timeLeft(reset, nowMs) };
 }
 
 // The All models row of a model list: `checked` when every model is on, `mixed` when some are, `text` is "<on> of <all>".
@@ -234,7 +243,7 @@ export function ago(iso, nowMs) {
 // Preset names for an API provider (e.g. "api:anthropic-messages"), then Custom.
 export const wizPresets = (provider) => [...Object.entries(PRESETS).filter(([, v]) => v && `api:${v.protocol}` === provider).map(([k]) => k), "Custom"];
 
-const WINDOWS = [["five_hour", "5h"], ["hourly", "1h"], ["seven_day", "7d"], ["weekly", "wk"], ["monthly", "mo"]];
+const WINDOWS = [["five_hour", "5h"], ["hourly", "1h"], ["seven_day", "Week"], ["weekly", "Week"], ["monthly", "Month"]];
 const DAY = 86400e3;
 const num = (n) => n.toLocaleString("en", { maximumFractionDigits: 1 });
 const compact = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : String(+n.toFixed(1));
@@ -252,7 +261,7 @@ export function quotaView(a, nowMs) {
     else if ((a.min_balance != null && b.amount <= a.min_balance) || left <= 3 * DAY) tone = "warn";
     lines.push(b.limit != null ? `${compact(b.amount)} ${b.unit} left of ${compact(b.limit)}`
       : `${num(b.amount)} ${b.unit}${b.money != null ? ` · ≈${num(b.money)} ${b.currency || ""}`.trimEnd() : ""}`);
-    if (b.limit) bars.push({ label: "used", pct: Math.round((b.limit - b.amount) / b.limit * 100), tone, resetLabel: "" });
+    if (b.limit) bars.push({ label: "Used", pct: Math.round((b.limit - b.amount) / b.limit * 100), tone, resetLabel: "" });
     if (b.plan) details.push(b.plan);
     if (b.limits?.per_minute != null) details.push(`${b.limits.per_minute}/min`);
     if (b.limits?.concurrent != null) details.push(`${b.limits.concurrent} concurrent`);
