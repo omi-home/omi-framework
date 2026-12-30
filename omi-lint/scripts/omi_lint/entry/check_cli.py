@@ -174,10 +174,11 @@ def _run_task(root: Path, task_path: str, args) -> int:
                       file=sys.stderr)
                 return 2
         change = check_change(task, source, report)
+        changed = source.changed()
         # Only `omi-lint.py` runs the project's commands: `omi-check.py` keeps its output and exit code.
-        commands = (touched_commands(result.apps, task.repo, source.changed())
+        commands = (touched_commands(result.apps, task.repo, changed)
                     if args._report_off and result is not None else [])
-        touched = touched_apps(result.apps, task.repo, source.changed()) if result is not None else []
+        touched = touched_apps(result.apps, task.repo, changed) if result is not None else []
     except ConfigError as e:
         print(f"omi-lint: {e}", file=sys.stderr)
         return 2
