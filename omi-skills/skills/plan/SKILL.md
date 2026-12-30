@@ -60,7 +60,7 @@ test missing from both.
 - A task that removes tests on purpose adds `**Tests:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of test definitions or assertion lines.
 - A task that deletes comments on purpose adds `**Comments:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of comment, docstring or `shortcut:` lines.
 - A task whose report needs no checked `Proof:` lines adds `**Proof:** not checked (<reason>)` on its own line of the task; otherwise the gate refuses a `Proof:` line that does not name a changed file and a real test.
-- When Spec is none, the plan gets an `## Acceptance criteria` section: what the finished product does, seen by running it; process rules never go there. quality-control reads it before the Goal. Each one is checkable with this workspace alone: quality-control sees no other project, so give a small sample the check can create instead. A criterion that points to a table or an example names it.
+- When Spec is none, the plan gets an `## Acceptance criteria` section: what the finished product does, seen by running it; process rules never go there. quality-control reads it before the Goal. A plan that covers a part of its spec also gets its own `## Acceptance criteria`, the criteria of the spec's list it covers, copied word for word: quality-control reads the plan's list before the spec's. Each one is checkable with this workspace alone: quality-control sees no other project, so give a small sample the check can create instead. A criterion that points to a table or an example names it.
 - A plan longer than its code has written the code. Lines that decide nothing ("TBD",
   "handle edge cases", "add validation", "write tests", a type no task defines) are the
   opposite failure.
@@ -93,8 +93,9 @@ not repeat its lines here, include only what this plan adds.]
 
 ## Acceptance criteria
 
-[Only when Spec is none: what the finished product does, seen by running it,
-one bullet each; process rules never go there.]
+[When Spec is none: what the finished product does, seen by running it,
+one bullet each; process rules never go there. When the plan covers a part of
+its spec: the criteria of the spec's list it covers, copied word for word.]
 
 ## Review Focus
 

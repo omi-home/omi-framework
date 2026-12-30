@@ -1,6 +1,6 @@
 """quality-control <repo>: write the criteria of the features since the last release, run the quality control
 agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows)."""
-from ..domain.criteria import criteria_for
+from ..domain.criteria import criteria_for, merge_equal
 from ..domain.docker_changes import Resource, changes
 from ..domain.report import _carried_rows, _render_report, stand_in
 from ..ports import Board, Ports
@@ -129,7 +129,7 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
     sha = p.git.hub_sha(repo)
     unreleased = unreleased_tasks(p, sq, repo)
     features = features_since(p, repo, unreleased)
-    criteria = [row for feature in features for row in criteria_for(feature, p.docs.read)]
+    criteria = merge_equal([row for feature in features for row in criteria_for(feature, p.docs.read)])
     if not criteria:
         if unreleased:
             parents = []

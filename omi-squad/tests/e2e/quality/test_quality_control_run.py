@@ -15,6 +15,7 @@ from omi_squad.plan.use_cases.next_tasks import next_tasks as plan_next_tasks
 from omi_squad.plan.use_cases.sync import sync as plan_sync
 from omi_squad.quality.domain.report import parse_report
 from omi_squad.quality.use_cases.accept import accept, require_accepted
+from omi_squad.quality.use_cases import quality_control
 from omi_squad.quality.use_cases.quality_control import run
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.adapters.docker.host_access import docker_path
@@ -775,6 +776,19 @@ class QualityControlRun(unittest.TestCase):
         before = len(self.fake.qc_argvs())
         self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), before)
+
+    def test_a_criterion_two_features_share_is_checked_once(self):
+        # Catches: the same line of one plan checked, and reported, once for each feature that links it.
+        other = {**self.board.show("OMI-1"), "key": "OMI-9"}
+        features = quality_control.features_since
+        self.fake.quality_control = self.fake.quality_control_writes(lambda key, sha: HEAD + PASS_ROWS)
+        with mock.patch.object(quality_control, "features_since",
+                               side_effect=lambda *a: [*features(*a), other]):
+            stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        criteria = (self.fake.runs(stop.key) / "criteria.md").read_text(encoding="utf-8")
+        self.assertEqual(criteria.count("- OMI-"), 2, criteria)
+        self.assertNotIn("OMI-9", criteria)
 
     def test_bug_files_from_done_task_matching_row(self):
         # Catches: bug Files taken from the feature's first task (a superseded first task with other

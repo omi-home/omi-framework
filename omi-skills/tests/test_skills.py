@@ -206,6 +206,13 @@ class SkillLint(unittest.TestCase):
         self.assertIn("## Acceptance criteria", text)
         self.assertIn("process rules never go there", text)
 
+    def test_plan_of_a_part_of_its_spec_names_the_criteria_it_covers(self):
+        # Catches: quality control checking a plan that covers part of a spec against the whole spec's list.
+        text = " ".join((SKILLS / "plan/SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("A plan that covers a part of its spec also gets its own `## Acceptance criteria`", text)
+        self.assertIn("quality-control reads the plan's list before the spec's", text)
+        self.assertIn("When the plan covers a part of its spec: the criteria of the spec's list it covers", text)
+
     def test_criteria_are_checkable_in_the_workspace(self):
         # Catches: a criterion quality-control cannot check, because it points outside this workspace.
         for name in ("brainstorm", "plan"):

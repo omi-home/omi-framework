@@ -5,7 +5,7 @@ from pathlib import Path
 
 import helpers  # noqa: F401  (puts the plugin scripts on sys.path)
 from omi_squad.quality.adapters.report_files import write_criteria
-from omi_squad.quality.domain.criteria import criteria_for
+from omi_squad.quality.domain.criteria import criteria_for, merge_equal
 
 
 class CriteriaTests(unittest.TestCase):
@@ -73,6 +73,34 @@ class CriteriaTests(unittest.TestCase):
         rows = criteria_for(feature, self.read)
         self.assertEqual([r["text"] for r in rows], ["It runs", "It stops"])
         self.assertEqual(rows[0]["source"], "docs/plans/test.md:Acceptance criteria")
+
+    def test_plan_acceptance_criteria_come_before_the_spec(self):
+        # Catches: a plan that covers part of its spec checked against the whole spec's list (OMI-632).
+        (self.root / "docs/specs/test.md").write_text("## Acceptance criteria\n- Whole spec\n", encoding="utf-8")
+        (self.root / "docs/plans/test.md").write_text(
+            "**Goal:** Deliver.\n\n## Acceptance criteria\n- Only this part\n", encoding="utf-8")
+        feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "docs/specs/test.md"},
+                                                {"kind": "plan", "target": "docs/plans/test.md"}]}
+        rows = criteria_for(feature, self.read)
+        self.assertEqual([(r["text"], r["source"]) for r in rows],
+                         [("Only this part", "docs/plans/test.md:Acceptance criteria")])
+
+    def test_spec_comes_before_the_plan_goal(self):
+        (self.root / "docs/specs/test.md").write_text("## Acceptance criteria\n- From the spec\n", encoding="utf-8")
+        (self.root / "docs/plans/test.md").write_text("**Goal:** Deliver.\n", encoding="utf-8")
+        feature = {"key": "OMI-9", "links": [{"kind": "spec", "target": "docs/specs/test.md"},
+                                                {"kind": "plan", "target": "docs/plans/test.md"}]}
+        self.assertEqual([r["text"] for r in criteria_for(feature, self.read)], ["From the spec"])
+
+    def test_merge_equal_keeps_the_first_of_each_source_and_text(self):
+        # Catches: a criterion two features share checked twice, or a same text of another source dropped.
+        rows = [{"id": "OMI-1.1", "text": "Works", "source": "spec.md:Acceptance criteria"},
+                {"id": "OMI-1.2", "text": "Stops", "source": "spec.md:Acceptance criteria"},
+                {"id": "OMI-2.1", "text": "Works", "source": "spec.md:Acceptance criteria"},
+                {"id": "OMI-2.2", "text": "Works", "source": "plan.md:Acceptance criteria"},
+                {"id": "OMI-3.1", "text": "no written criteria", "source": "none"},
+                {"id": "OMI-4.1", "text": "no written criteria", "source": "none"}]
+        self.assertEqual([r["id"] for r in merge_equal(rows)], ["OMI-1.1", "OMI-1.2", "OMI-2.2", "OMI-3.1", "OMI-4.1"])
 
     def test_no_written_criteria_fallback(self):
         feature = {"key": "OMI-9", "links": []}
