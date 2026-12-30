@@ -88,10 +88,12 @@ class RelatedCommands(unittest.TestCase):
             (["services/"], ["services/api/a.py"], [], None),
             (["services/api/"], ["services/api/a.py"], [], None),
             (["services/api-two/"], ["services/api/tests/test_a.py"], [], "pytest -q tests/test_a.py"),
+            (["services/api/tests/e2e/"], ["services/api/a.py"], [], None),
+            (["lib/", "services/api/tests/test_a.py"], ["services/api/a.py"], [], "pytest -q tests/test_a.py"),
         ]
         for listed, changed, deleted, expected in cases:
             with self.subTest(files=listed, change=changed, deleted=deleted):
-                self.assertEqual(related_command("services/api", "", rel, listed,
+                self.assertEqual(related_command("mono/services/api", "mono", rel, listed,
                                                  {"files": changed, "deleted": deleted}), expected)
 
     def test_a_listed_test_not_on_the_branch_is_still_named(self):

@@ -74,7 +74,6 @@ def related_command(app_path: str, repo: str, related: tuple[str, str], files: l
     test_root = "/".join(pattern_parts[:pattern_parts.index("tests") + 1]) if "tests" in pattern_parts else None
     test_glob = _glob_re(test_root + "/**") if test_root else None
     deleted = set(change.get("deleted", []))
-    app_norm = _norm(app_path)
 
     def relative(path: str) -> str | None:
         norm = _norm(path)
@@ -88,7 +87,7 @@ def related_command(app_path: str, repo: str, related: tuple[str, str], files: l
 
     for path in files:
         norm = _norm(path)
-        if path.endswith("/") and (app_norm == norm or app_norm.startswith(norm + "/")):
+        if path.endswith("/") and (base + "/").startswith(norm + "/"):
             return None
         rel = relative(path)
         if rel is not None and (path.endswith("/") or not rel):
