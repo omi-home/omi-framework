@@ -10,6 +10,7 @@ from unittest import mock
 from helpers import PLUGIN, FakeDocker, make_root
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.docker import cli as docker_cli
+from omi_squad.shared.adapters.docker import containers as containers_mod
 from omi_squad.shared.adapters.docker import images as images_mod
 from omi_squad.shared.adapters.docker import volumes as volumes_mod
 from omi_squad.shared.adapters.docker.containers import DockerContainers
@@ -144,6 +145,46 @@ class Containers(unittest.TestCase):
         mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
         self.assertEqual([m.split(":")[-1] for m in mounts], ["/hub", "/runs"])
         self.assertEqual(fake.named("volume create"), [])
+
+    def test_gate_gets_a_cpu_limit(self):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
+        with mock.patch.object(containers_mod, "_CPUS", None), \
+                mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(docker_cli, "run", fake):
+            os.environ.pop("OMI_GATE_CPUS", None)
+            self.containers().ensure("OMI-7", "gate", home=None, work=False)
+        argv = fake.named("run")[0]
+        at = argv.index("--cpus")
+        self.assertEqual(argv[at:at + 4], ["--cpus", "4", "-e", "OMI_CPUS=4"])
+        self.assertEqual(fake.named("info"), [["docker", "info", "--format", "{{.NCPU}}"]])
+
+    def test_gate_cpu_limit_can_be_set_from_the_host(self):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
+        with mock.patch.object(containers_mod, "_CPUS", None), \
+                mock.patch.dict(os.environ, {"OMI_GATE_CPUS": "6"}), \
+                mock.patch.object(docker_cli, "run", fake):
+            self.containers().ensure("OMI-7", "gate", home=None, work=False)
+        argv = fake.named("run")[0]
+        at = argv.index("--cpus")
+        self.assertEqual(argv[at:at + 4], ["--cpus", "6", "-e", "OMI_CPUS=6"])
+
+    def test_engineer_gets_no_cpu_limit(self):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
+        with mock.patch.object(containers_mod, "_CPUS", None), \
+                mock.patch.object(docker_cli, "run", fake):
+            self.containers().ensure("OMI-7", "engineer-x", home="eng", work=True)
+        argv = fake.named("run")[0]
+        self.assertNotIn("--cpus", argv)
+        self.assertFalse(any(a.startswith("OMI_CPUS=") for a in argv))
+        self.assertEqual(fake.named("info"), [])
+
+    def test_host_cpus_are_read_once(self):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
+        with mock.patch.object(containers_mod, "_CPUS", None), \
+                mock.patch.object(docker_cli, "run", fake):
+            self.containers().ensure("OMI-7", "gate", home=None, work=False)
+            self.containers().ensure("OMI-8", "gate", home=None, work=False)
+        self.assertEqual(len(fake.named("info")), 1)
 
     def test_ensure_reuses_running_and_starts_stopped(self):
         name = f"omi-104-ws-engineer-sonnet-5-5-medium-{self.sq.label[:6]}"

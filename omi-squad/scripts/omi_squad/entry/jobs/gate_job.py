@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path, PurePosixPath
 
 from jobkit import JobError, git, lines, ok, run
@@ -102,13 +103,16 @@ def verify(args) -> dict:
     if args.coverage:   # one left by an earlier run must not be read as this run's
         (Path(args.cwd) / args.coverage).unlink(missing_ok=True)
     command = " ".join(args.cmd)
+    start = time.monotonic()
     result = subprocess.run(command, shell=True, cwd=args.cwd, capture_output=True, text=True, encoding="utf-8",
                             errors="replace")
+    seconds = int(time.monotonic() - start)
     output = result.stdout + result.stderr
     log = Path(args.log)
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text(f"$ {command}\n{output}\nexit {result.returncode}\n", encoding="utf-8")
-    return {"ok": result.returncode == 0, "exit": result.returncode, "tail": "\n".join(output.splitlines()[-40:])}
+    return {"ok": result.returncode == 0, "exit": result.returncode, "seconds": seconds,
+            "tail": "\n".join(output.splitlines()[-40:])}
 
 
 def _regenerate(repo, paths: list[str]) -> None:

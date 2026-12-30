@@ -187,6 +187,15 @@ class GateJob(JobRepos):
         self.assertIn("x", data["tail"])
         self.assertIn("x", log.read_text(encoding="utf-8"))
 
+    def test_verify_reports_the_seconds_it_took(self):
+        log = self.tmp / "gate.log"
+        code, data = job("gate_job", "verify", "--cwd", self.tmp, "--log", log, "--",
+                         f"{sys.executable} -c \"import time; time.sleep(1.1)\"")
+        self.assertEqual(code, 0)
+        self.assertTrue(data["ok"])
+        self.assertIsInstance(data["seconds"], int)
+        self.assertGreaterEqual(data["seconds"], 1)
+
     def test_verify_deletes_an_old_coverage_file(self):
         # Catches: a coverage file left by an earlier run read as this run's.
         (self.tmp / "app").mkdir()

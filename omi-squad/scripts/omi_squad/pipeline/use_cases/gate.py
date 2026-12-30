@@ -91,6 +91,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                     cmd, log = browser_command(browser_file)
                     checks.append((log, f"/ws/{repo}", cmd, cmd, None, None))
         untested = []
+        total_seconds = 0
         for log, cwd, cmd, source, app, coverage in checks:
             if not cmd:
                 results.append(f"no related tests: {source}")
@@ -98,10 +99,14 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
             flags = ("--coverage", coverage) if coverage else ()
             done = p.jobs.job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", *flags,
                               "--", cmd)
-            results.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}\n{done['tail']}")
+            total_seconds += done["seconds"]
             if not done["ok"]:
+                results.append(f"{cmd}: FAIL exit {done['exit']}\n{done['tail']}")
+                if total_seconds > 300:
+                    results.append(f"slow gate: {total_seconds} s, above 300 s")
                 return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
                                f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), [], None
+            results.append(f"{cmd}: ok ({done['seconds']} s)\n{done['tail']}")
             if coverage:
                 found = p.jobs.job(name, "gate_job", "untested", "--root", "/ws", "--task", f"/runs/{key}/lint.json",
                                    "--app", app, "--coverage", f"{cwd}/{coverage}")
@@ -109,6 +114,8 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                     results.append(f"untested-lines: not checked for {app}: {found['error']}")
                 untested += found["untested"]
                 results.extend(line(v) for v in found["untested"])
+        if total_seconds > 300:
+            results.append(f"slow gate: {total_seconds} s, above 300 s")
         state = p.state.load(key)
         state["gated_sha"] = rebased["head_sha"]
         state["gated_patch_id"] = change["patch_id"]

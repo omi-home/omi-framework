@@ -14,7 +14,7 @@ from omi_squad.shared.domain import naming
 
 REBASED = {"ok": True, "noop": True, "head_sha": "head", "conflicts": []}   # scripted first job result: the rebase
 CHANGED = {"empty": False, "patch_id": "patch", "browser_files": []}        # the second: the change's facts
-PASSED = {"ok": True, "exit": 0, "tail": ""}
+PASSED = {"ok": True, "exit": 0, "seconds": 0, "tail": ""}
 SCOPE = violation("scope", "b.go", "is outside the task's Files")
 LOST = violation("lost-tests", "a_test.go", "loses 5 test definitions (-5 +0)")
 COMMENT = violation("lost-comments", "a.go", "loses 1 comment or docstring lines (-1 +0)")
@@ -106,7 +106,7 @@ class GateRelated(unittest.TestCase):
                          change={"files": ["tests/test_a.py", "tests/sub/test_b.py", "other.py"], "deleted": []})
         self.assertEqual(run.commands, ["pytest -q tests/sub/test_b.py tests/test_a.py"])
         self.assertEqual(run.logs, ["/runs/OMI-2/gate-sandbox--api-1.log"])
-        self.assertIn("pytest -q tests/sub/test_b.py tests/test_a.py: ok", run.summary)
+        self.assertIn("pytest -q tests/sub/test_b.py tests/test_a.py: ok (0 s)", run.summary)
 
     def test_no_matching_tests_runs_nothing(self):
         run = self._gate(files=("other.py",), change={"files": ["other.py"], "deleted": []})
@@ -118,7 +118,7 @@ class GateRelated(unittest.TestCase):
         self.assertEqual(run.commands, ["pytest -q"])
 
     def test_a_failed_related_command_goes_to_the_engineer(self):
-        run = self._gate({"ok": False, "exit": 2, "tail": "boom"})
+        run = self._gate({"ok": False, "exit": 2, "seconds": 0, "tail": "boom"})
         self.assertEqual((run.ok, run.outside, run.stop), (False, [], None))
         self.assertIn("`pytest -q tests/test_a.py` exited 2", run.text)
         self.assertIn("boom", run.text)
@@ -222,7 +222,8 @@ class GateLint(unittest.TestCase):
         # Catches: the gate's result written anywhere but runs/<KEY>/summary.md, replacing what is there, or a
         # rule group that is off read as checked.
         self.assertEqual(judged(lint_payload(off=["architecture"])).summary,
-                         "# OMI-2 summary\n\n## Gate\n\nrebase: ok\nlint: ok\narchitecture: off\necho test-app: ok\n\n")
+                         "# OMI-2 summary\n\n## Gate\n\nrebase: ok\nlint: ok\narchitecture: off\n"
+                         "echo test-app: ok (0 s)\n\n")
 
     def test_passed_gate_keeps_the_lint_groups(self):
         # Catches: the review request with nothing to name, or a refused gate's groups kept for the next review.
@@ -263,7 +264,7 @@ class GateUntested(unittest.TestCase):
     def test_untested_place_is_in_the_summary_and_the_gate_passes(self):
         run = self._gate(PASSED, {"untested": [self.PLACE], "error": None})
         self.assertEqual((run.ok, run.text), (True, ""))
-        self.assertIn("go test: ok\n\na.go:3: [untested-lines] no test runs line 3 → fix it\n", run.summary)
+        self.assertIn("go test: ok (0 s)\n\na.go:3: [untested-lines] no test runs line 3 → fix it\n", run.summary)
         self.assertEqual(run.state.load("OMI-2")["untested"], [self.PLACE])
         self.assertEqual(run.jobs.job_calls[3][2][-2:], ("--", "go test"))
         self.assertEqual(run.jobs.job_calls[3][2][-4:-2], ("--coverage", "c.out"))
@@ -288,9 +289,33 @@ class GateUntested(unittest.TestCase):
 
     def test_a_failed_verify_runs_no_untested(self):
         # Catches: a report on the coverage of a suite that failed, or did not finish.
-        run = self._gate({"ok": False, "exit": 1, "tail": "boom"})
+        run = self._gate({"ok": False, "exit": 1, "seconds": 0, "tail": "boom"})
         self.assertFalse(run.ok)
         self.assertNotIn("untested", run.events)
+
+
+class GateTime(unittest.TestCase):
+    def test_summary_shows_the_time_of_each_command(self):
+        run = GateRun([REBASED, CHANGED, lint_payload(), {**PASSED, "seconds": 7}])
+        self.assertTrue(run.ok, run.text)
+        self.assertIn("echo test-app: ok (7 s)", run.summary)
+
+    def test_a_slow_gate_is_named_and_still_passes(self):
+        run = GateRun([REBASED, CHANGED, lint_payload(), {**PASSED, "seconds": 200},
+                       {**PASSED, "seconds": 150}], verify=("echo one", "echo two"))
+        self.assertTrue(run.ok, run.text)
+        self.assertIn("slow gate: 350 s, above 300 s", run.summary)
+
+    def test_a_gate_at_300_seconds_is_not_slow(self):
+        run = GateRun([REBASED, CHANGED, lint_payload(), {**PASSED, "seconds": 300}])
+        self.assertTrue(run.ok, run.text)
+        self.assertNotIn("slow gate", run.summary)
+
+    def test_a_failed_slow_gate_is_named_and_still_fails(self):
+        run = GateRun([REBASED, CHANGED, lint_payload(),
+                       {"ok": False, "exit": 1, "seconds": 350, "tail": "boom"}])
+        self.assertFalse(run.ok)
+        self.assertIn("slow gate: 350 s, above 300 s", run.summary)
 
 
 class GateStopsTheOldJob(unittest.TestCase):
@@ -375,7 +400,7 @@ class GateRebasesFirst(unittest.TestCase):
 
     def test_failed_verify_goes_to_the_engineer_and_gates_nothing(self):
         # Catches: a failing suite passing, or leaving a gated_sha the merge would trust.
-        run = GateRun([REBASED, CHANGED, lint_payload(), {"ok": False, "exit": 1, "tail": "boom"}])
+        run = GateRun([REBASED, CHANGED, lint_payload(), {"ok": False, "exit": 1, "seconds": 0, "tail": "boom"}])
         self.assertEqual((run.ok, run.outside, run.stop), (False, [], None))
         self.assertIn("`echo test-app` exited 1", run.text)
         self.assertIsNone(run.state.load("OMI-2")["gated_sha"])
