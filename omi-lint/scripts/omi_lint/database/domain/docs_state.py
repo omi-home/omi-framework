@@ -51,7 +51,8 @@ def docs_rule(app, mig_hashes: dict[str, str], doc_hashes: dict[str, str], state
         return [Violation("db-docs", rel, None, problem, fix) for rel in changed], False
     if not docs_changed:
         return [], False
-    drawn = {name.lower() for name in diagram}
+    # `sales.orders` in the diagram stands for `orders`.
+    drawn = {name.lower().rsplit(".", 1)[-1] for name in diagram}
     missing = [Violation("db-docs", rel, None, f"table '{name}' is in no erDiagram of the docs",
                          f"add '{name}' to the erDiagram in {app.project_path(app.docs_dir())}/<feature>.md")
                for rel in changed for name in sorted((created or {}).get(rel, ()))

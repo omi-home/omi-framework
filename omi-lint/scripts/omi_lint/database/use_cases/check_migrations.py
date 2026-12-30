@@ -2,7 +2,7 @@ import re
 from pathlib import PurePath
 
 from omi_lint.database.domain.docs_state import diagram_tables, docs_rule
-from omi_lint.database.domain.sqlparse import declared_not_fk
+from omi_lint.database.domain.sqlparse import declared_not_fk, tables_gone, tables_left
 from omi_lint.database.domain.table_rules import PARSERS, check_table
 from omi_lint.database.ports import MigrationSource, StateStore
 from omi_lint.shared.domain.violation import Violation
@@ -10,6 +10,7 @@ from omi_lint.shared.domain.violation import Violation
 
 _DOWNGRADE = re.compile(r"^(?:async\s+)?def downgrade\b.*?(?=^(?:async\s+)?def\b|\Z)", re.M | re.S)
 _DOWN = re.compile(r"void\s+Down\s*\(")
+_SQL_DOWN = re.compile(r"^[ \t]*--[ \t]*(?:\+goose[ \t]+Down|\+migrate[ \t]+Down|migrate:down)\b", re.M | re.I)
 
 
 def _forward(rel: str, text: str) -> str:
@@ -26,6 +27,8 @@ def _forward(rel: str, text: str) -> str:
             if char == "}" and depth == 0:
                 break
         return text[:down.start()] + text[end + 1:]
+    if rel.endswith(".sql") and (down := _SQL_DOWN.search(text)):
+        return text[:down.start()]
     return text
 
 
@@ -38,6 +41,8 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
             continue
         migration_rels = files.migration_files(cfg.root, app)
         created: dict[str, set[str]] = {}
+        left: dict[str, set[str]] = {}
+        gone: dict[str, set[str]] = {}
         parsed: list[tuple[str, list]] = []
         later_fk: set[tuple[str, str]] = set()
         not_fk: set[tuple[str, str]] = set()
@@ -48,9 +53,17 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
                 not_fk |= declared_not_fk(text)
             parsed.append((rel, tables))
             forward = _forward(rel, text)
-            created[rel] = {table.name for table in (PARSERS[PurePath(rel).suffix](forward)[0] if forward else [])
-                            if table.created}
+            if rel.endswith(".sql"):
+                left[rel] = tables_left(forward)
+                gone[rel] = tables_gone(forward)
+            else:
+                # shortcut: only .sql migrations read what they leave behind; give .py and .cs the same when one drops or renames.
+                created[rel] = {table.name for table in (PARSERS[PurePath(rel).suffix](forward)[0] if forward else [])
+                                if table.created}
             later_fk |= {(table, column) for table, column, _ in foreign_keys}
+        sql_rels = [rel for rel in migration_rels if rel.endswith(".sql")]
+        for pos, rel in enumerate(sql_rels):
+            created[rel] = left[rel] - set().union(*(gone[later] for later in sql_rels[pos + 1:]))
         for rel, tables in parsed:  # a foreign key may be added in a later migration file
             for table in tables:
                 for column in table.columns:

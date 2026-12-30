@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
-from omi_lint.database.domain.sqlparse import declared_not_fk, parse_alembic, parse_ef, parse_sql
+from omi_lint.database.domain.sqlparse import declared_not_fk, parse_alembic, parse_ef, parse_sql, tables_left
 
 SQL = '''CREATE TABLE customers (id bigserial PRIMARY KEY, full_name varchar(200) NOT NULL);
 CREATE TABLE orders (id bigserial PRIMARY KEY,
@@ -167,6 +167,31 @@ COMMENT ON COLUMN audit.d_id IS 'not a foreign key: it''s -- external';"""
         tables, _ = parse_ef('migrationBuilder.AddColumn<string>(name: "TraceId", table: "Audit", '
                              'comment: "not a foreign key: trace");')
         self.assertTrue(tables[0].columns[0].not_fk)
+
+
+class TablesLeftTest(unittest.TestCase):
+    def test_tables_left_runs_its_statements_in_order(self):
+        # Catches: a rebuild (create a new table, drop the old one, rename) read as two created tables.
+        sql = ("CREATE TABLE orders_new (id int);\n"
+               "DROP TABLE orders;\n"
+               "ALTER TABLE orders_new RENAME TO orders;\n")
+        self.assertEqual(tables_left(sql), {"orders"})
+
+    def test_tables_left_adds_drops_renames_on_before(self):
+        # Catches: names with schema or quotes, a rename of a missing table, a column rename,
+        # sp_rename with a third argument, and drops inside comments or string literals.
+        sql = '''CREATE TABLE "db".OrderItems (id int);
+DROP TABLE IF EXISTS Old, tmp;
+ALTER TABLE keep RENAME TO kept;
+ALTER TABLE missing RENAME TO other;
+ALTER TABLE a RENAME COLUMN x TO y;
+EXEC sp_rename 'dbo.audit', 'log';
+EXEC sp_rename 'dbo.old_name', 'renamed', 'COLUMN';
+UPDATE t SET note = 'DROP TABLE real';
+-- DROP TABLE real
+'''
+        self.assertEqual(tables_left(sql, {"old", "keep", "audit", "real", "old_name"}),
+                         {"orderitems", "kept", "log", "real", "old_name"})
 
 
 if __name__ == "__main__":

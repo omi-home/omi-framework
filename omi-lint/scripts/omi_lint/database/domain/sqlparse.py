@@ -86,6 +86,9 @@ ALTER_FK_SQL = re.compile(
 FK_COLS = re.compile(rf"FOREIGN\s+KEY\s*\(([^)]*)\)(?:\s*REFERENCES\s+({IDENT}))?", re.I)
 REFERENCES = re.compile(rf"REFERENCES\s+({IDENT})", re.I)
 SQL_TYPE = re.compile(r'\s*([\w\[\]"]+(?:\s*\([^)]*\))?)')
+DROP_TABLE_SQL = re.compile(rf"DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?({IDENT}(?:\s*,\s*{IDENT})*)", re.I)
+RENAME_TO_SQL = re.compile(rf"ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?({IDENT})\s+RENAME\s+TO\s+({IDENT})", re.I)
+SP_RENAME_SQL = re.compile(r"EXEC\s+sp_rename\s+'([^']*)'\s*,\s*'([^']*)'(?!\s*,)", re.I)
 
 
 NOT_FK = re.compile(r"not\s+a\s+foreign\s+key\s*:\s*\S", re.I)
@@ -185,6 +188,65 @@ def parse_sql(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]
         col_obj = Column(col, line_of(text, m.start(2)), "REFERENCES" in rest.upper(), _sql_type(rest), _sql_ref(rest))
         tables.append(Table(table, line_of(text, m.start()), [col_obj], created=False))
     return tables, later_fk
+
+
+def _string_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of the '...' literals of `text`, '' inside one an escape."""
+    spans, start, i = [], None, 0
+    while i < len(text):
+        if start is None:
+            if text[i] == "'":
+                start = i
+        elif text[i] == "'":
+            if text[i + 1:i + 2] == "'":
+                i += 1
+            else:
+                spans.append((start, i + 1))
+                start = None
+        i += 1
+    return spans
+
+
+def _table_moves(sql: str) -> list[tuple[int, str, str, str]]:
+    """(position, 'add' | 'drop' | 'rename', name, new name) per statement of `sql`, in text order.
+
+    Comments and string literals are not statements.
+    """
+    text = _strip_comments_outside_strings(sql)
+    spans = _string_spans(text)
+
+    def real(m: re.Match) -> bool:
+        return not any(start <= m.start() < end for start, end in spans)
+
+    moves = [(m.start(), "add", unquote(m.group(1)).lower(), "") for m in CREATE_SQL.finditer(text) if real(m)]
+    moves += [(m.start(), "drop", unquote(name.strip()).lower(), "")
+              for m in DROP_TABLE_SQL.finditer(text) if real(m) for name in m.group(1).split(",")]
+    moves += [(m.start(), "rename", unquote(m.group(1)).lower(), unquote(m.group(2)).lower())
+              for pattern in (RENAME_TO_SQL, SP_RENAME_SQL) for m in pattern.finditer(text) if real(m)]
+    moves.sort()
+    return moves
+
+
+def tables_left(sql: str, before: set[str] = frozenset()) -> set[str]:
+    """The table names after the statements of `sql` ran in order on `before`, lower case,
+    without schema and quotes. CREATE TABLE adds, DROP TABLE removes, a rename replaces
+    when the old name is there; a rename of a column changes nothing.
+    """
+    tables = {name.lower() for name in before}
+    for _, kind, name, new in _table_moves(sql):
+        if kind == "add":
+            tables.add(name)
+        elif kind == "drop":
+            tables.discard(name)
+        elif name in tables:
+            tables.remove(name)
+            tables.add(new)
+    return tables
+
+
+def tables_gone(sql: str) -> set[str]:
+    """The names the statements of `sql` drop or rename away, lower case."""
+    return {name for _, kind, name, _ in _table_moves(sql) if kind != "add"}
 
 
 ALEMBIC_CREATE = re.compile(r"op\.create_table\(\s*[\"'](\w+)[\"']")
