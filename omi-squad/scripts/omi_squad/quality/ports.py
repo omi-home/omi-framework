@@ -25,9 +25,11 @@ class Containers(Protocol):
 
 class HostDocker(Protocol):
     """The host's whole Docker, for a run that may use it (`quality_control_docker`). `clean` returns what stayed;
-    a second call tries that again, so its answer replaces the first one."""
+    a second call tries that again, so its answer replaces the first one. `record`, before the agent starts, notes the
+    volumes and networks already there: a Compose cleanup never removes those."""
     def snapshot(self) -> dict[str, dict[str, Resource]]: ...
     def clean(self, key: str) -> list[str]: ...
+    def record(self, key: str) -> None: ...
 
 
 class Plan(Protocol):

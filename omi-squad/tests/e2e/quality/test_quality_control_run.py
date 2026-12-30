@@ -886,6 +886,24 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(criteria.count("- OMI-"), 2, criteria)
         self.assertNotIn("OMI-9", criteria)
 
+    def test_the_clean_uses_the_last_record_before_the_new_one_is_written(self):
+        # Catches: the record written before the clean, so the clean keeps what the previous run made.
+        ports, sq = self.docker_on()
+        calls = []
+
+        class Logged:
+            def __getattr__(_, name):
+                method = getattr(ports.host_docker, name)
+
+                def logged(*args):
+                    calls.append(name)
+                    return method(*args)
+                return logged
+
+        self.fake.quality_control = self.agent_that(lambda: None)
+        run(dataclasses.replace(ports, host_docker=Logged()), sq, "sandbox/api")
+        self.assertEqual(calls, ["clean", "record", "snapshot", "clean", "snapshot"])
+
     def test_bug_files_from_done_task_matching_row(self):
         # Catches: bug Files taken from the feature's first task (a superseded first task with other
         # files) instead of the done task whose Files match the FAIL row's files cell.

@@ -1,5 +1,6 @@
 """The host's Docker around a quality control run: lists what is there, and removes what the run's throwaway
 workspaces and Compose stacks made. Implements the quality HostDocker port."""
+import json
 import os
 import shutil
 from pathlib import Path, PurePosixPath
@@ -41,18 +42,23 @@ def _inside(folder: str, scratch: PurePosixPath) -> bool:
     return bool(folder) and PurePosixPath(folder).parts[:len(scratch.parts)] == scratch.parts
 
 
-def _remove(kind: str, remove: list[str], target: str, name: str, stayed: list[str]) -> None:
+def _remove(kind: str, remove: list[str], target: str, name: str, stayed: list[str]) -> bool:
+    """Remove one thing; False, with a line in `stayed`, when it stayed."""
     try:
         docker_cli.run([*remove, target])
     except InfraError as exc:
         stayed.append(f"not removed: {kind} {name}: {exc}")
+        return False
+    return True
 
 
-def _clean_compose(scratch: PurePosixPath) -> list[str]:
+def _clean_compose(scratch: PurePosixPath, recorded: dict[str, set[str]] | None, pending: set[str]) -> list[str]:
     """Remove each Compose project started from the scratch folder (its working folder label, in the Docker host's
-    form): its containers, then the volumes and networks of its project label. A project name that also runs from
-    elsewhere keeps those, and only its containers from the scratch folder go. Returns a line for what stayed."""
-    projects: dict[str, list[tuple[str, str]]] = {}
+    form), and each project of `pending` (what an earlier clean left): its containers, then the volumes and networks
+    of its project label that `recorded` (kind -> the names there before the run) does not name; None: no record,
+    so none of them goes. A project name that also runs from elsewhere keeps those, and only its containers from the
+    scratch folder go. `pending` keeps the projects with something still to remove. Returns a line for what stayed."""
+    projects: dict[str, list[tuple[str, str]]] = {project: [] for project in pending}
     elsewhere = set()
     for line in docker_cli.lines(docker_cli.run(["docker", "ps", "-a", "--filter", f"label={PROJECT}",
                                                  "--format", COMPOSE_ROW])):
@@ -65,16 +71,27 @@ def _clean_compose(scratch: PurePosixPath) -> list[str]:
             elsewhere.add(project)
     stayed = []
     for project, containers in sorted(projects.items()):
+        left = False
         for id_, name in containers:
-            _remove("container", KINDS["container"][2], id_, name, stayed)
+            left = not _remove("container", KINDS["container"][2], id_, name, stayed) or left
         if project in elsewhere:
             stayed.append(f"Compose project {project} also runs from outside the scratch folder: only its containers "
                           "from the scratch folder were removed, its volumes and networks stayed")
-            continue
-        for kind in ("volume", "network"):
-            for name in docker_cli.lines(docker_cli.run(["docker", kind, "ls", "--filter",
-                                                         f"label={PROJECT}={project}", "--format", "{{.Name}}"])):
-                _remove(kind, ["docker", kind, "rm"], name, name, stayed)
+        else:
+            for kind in ("volume", "network"):
+                for name in docker_cli.lines(docker_cli.run(["docker", kind, "ls", "--filter",
+                                                             f"label={PROJECT}={project}", "--format", "{{.Name}}"])):
+                    if recorded is None:
+                        stayed.append(f"not removed: {kind} {name}: no record of what was there before the run")
+                        left = True
+                    elif name in recorded[kind]:
+                        stayed.append(f"kept: {kind} {name}: it was there before the run")
+                    else:
+                        left = not _remove(kind, ["docker", kind, "rm"], name, name, stayed) or left
+        if left:
+            pending.add(project)
+        else:
+            pending.discard(project)
     return stayed
 
 
@@ -96,6 +113,27 @@ class HostDocker:
     def __init__(self, sq: Squad):
         self.sq = sq
         self._labels: dict[str, set[str]] = {}   # run key -> the workspace labels its cleans have seen
+        self._projects: dict[str, set[str]] = {}   # run key -> the Compose projects with something still to remove
+
+    def _record_path(self, key: str) -> Path:
+        """Beside the scratch folder, not in it: only the scratch folder is mounted in the agent's container."""
+        return Path(qc_work_dir(self.sq, key)).with_name(f"{key}.docker.json")
+
+    def record(self, key: str) -> None:
+        """Write the names of the host's volumes and networks, before the agent starts: `clean` never removes those."""
+        names = {kind: docker_cli.lines(docker_cli.run(["docker", kind, "ls", "--format", "{{.Name}}"]))
+                 for kind in ("volume", "network")}
+        path = self._record_path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(names), encoding="utf-8")
+
+    def _recorded(self, key: str) -> dict[str, set[str]] | None:
+        """The run's record, kind -> names; None when there is none or it cannot be read."""
+        try:
+            names = json.loads(self._record_path(key).read_text(encoding="utf-8"))
+            return {kind: set(names[kind]) for kind in ("volume", "network")}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
     def snapshot(self) -> dict[str, dict[str, Resource]]:
         """Every container (running or not), volume and image of the host: kind -> id -> resource. Without what
@@ -114,12 +152,14 @@ class HostDocker:
         """Remove what the throwaway workspaces of the run's scratch folder made, known by their labels, then the
         folder. Returns a line for each thing that stayed. A second call tries again what stayed the first time,
         its folder gone or not. A failed listing raises and keeps the folder: a later run finds the labels by it.
-        The Compose stacks started from the folder go first: they carry no workspace label."""
+        The Compose stacks started from the folder go first: they carry no workspace label. Their volumes and networks
+        go only when the run's `record` exists and does not name them."""
         scratch = Path(qc_work_dir(self.sq, key))
         labels = self._labels.setdefault(key, set())
         labels.update(label_of(docker_path(Path(parent)))
                       for parent, dirs, _ in os.walk(scratch) if ".omi" in dirs)
-        stayed = _clean_compose(PurePosixPath(docker_path(scratch)))
+        stayed = _clean_compose(PurePosixPath(docker_path(scratch)), self._recorded(key),
+                                self._projects.setdefault(key, set()))
         for kind, (_, _, remove) in KINDS.items():
             for squad in sorted(labels):
                 for id_, name, _ in _listed(kind, squad):

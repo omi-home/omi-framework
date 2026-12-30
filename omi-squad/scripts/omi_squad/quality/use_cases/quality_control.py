@@ -208,7 +208,8 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[di
         if sq.quality_control_docker:
             # What a killed run left goes first. Before the report goes: it raises when Docker is away.
             p.containers.remove_group(key)
-            notes = p.host_docker.clean(key)
+            notes = p.host_docker.clean(key)   # with the previous run's record
+            p.host_docker.record(key)
             before = p.host_docker.snapshot()
         # F1: the previous report must not survive into this run (carried rows are already read above).
         p.reports.remove_report(key)
