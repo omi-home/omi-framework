@@ -190,30 +190,13 @@ def parse_sql(text: str) -> tuple[list[Table], set[tuple[str, str, str | None]]]
     return tables, later_fk
 
 
-def _string_spans(text: str) -> list[tuple[int, int]]:
-    """Spans of the '...' literals of `text`, '' inside one an escape."""
-    spans, start, i = [], None, 0
-    while i < len(text):
-        if start is None:
-            if text[i] == "'":
-                start = i
-        elif text[i] == "'":
-            if text[i + 1:i + 2] == "'":
-                i += 1
-            else:
-                spans.append((start, i + 1))
-                start = None
-        i += 1
-    return spans
-
-
 def _table_moves(sql: str) -> list[tuple[int, str, str, str]]:
     """(position, 'add' | 'drop' | 'rename', name, new name) per statement of `sql`, in text order.
 
     Comments and string literals are not statements.
     """
     text = _strip_comments_outside_strings(sql)
-    spans = _string_spans(text)
+    spans = [m.span() for m in re.finditer(r"'(?:[^']|'')*'", text)]
 
     def real(m: re.Match) -> bool:
         return not any(start <= m.start() < end for start, end in spans)
