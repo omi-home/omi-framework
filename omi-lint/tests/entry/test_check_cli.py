@@ -21,6 +21,8 @@ def run_lint(argv):
 
 CFG = {"apps": [{"path": "api", "stack": "go"}]}
 
+SCOPE_FIX = 'undo the change, or name the path in a "Ruling:" line of the report with the reason'
+
 TASK_KEYS = {"repo": "work", "base": "develop", "files": ["a.py"], "auto_files": [], "allow": [],
              "excused": [], "test_commands": [], "report": "report.md"}
 
@@ -389,6 +391,70 @@ class TaskMode(unittest.TestCase):
         code, out = run_main(["--root", str(ws), "--task", str(task_file)])
         self.assertEqual(code, 0, out)
         self.assertIn("omi-lint: 1 uncommitted file(s) not checked: commit first", out)
+
+
+class TaskRulings(unittest.TestCase):
+    """A `Ruling:` line of the report: an excused file outside Files and an excused lost comment."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def _run(self, ws, task_file, report, *extra):
+        (ws / "report.md").write_text(report, encoding="utf-8")
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(ws / "report.md")}), encoding="utf-8")
+        return run_lint(["--root", str(ws), "--task", str(task_file), *extra])
+
+    def test_excused_scope_exits_0_and_stays_in_change(self):
+        # Catches: a file the report explains still exiting 1, or dropped from `change`, so the gate would
+        # no longer stop for main.
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})
+        code, out = self._run(ws, task_file, "Rulings: Ruling: b.py the helper lives there\n", "--json")
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual([(v["rule"], v["path"]) for v in payload["change"]], [("scope", "b.py")])
+        self.assertEqual([(v["rule"], v["path"]) for v in payload["ruled"]], [("scope", "b.py")])
+        self.assertNotIn("scope", [c["group"] for c in payload["clean"]])
+        code, out = self._run(ws, task_file, "Rulings: Ruling: b.py the helper lives there\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("b.py: [scope] is outside the task's Files → " + SCOPE_FIX + " (explained by a Ruling line)\n",
+                      out)
+
+    def test_scope_without_a_ruling_exits_1(self):
+        # Catches: any report, or a ruling with no reason, excusing the file.
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})
+        for report in ("Rulings: none\n", "Ruling: b.py\n"):
+            with self.subTest(report=report):
+                code, out = self._run(ws, task_file, report, "--json")
+                self.assertEqual(code, 1, out)
+                self.assertEqual(json.loads(out.strip().splitlines()[-1])["ruled"], [])
+
+    def test_excused_comment_exits_0_and_leaves_change(self):
+        # Catches: a removed comment the report explains still refusing, or kept in `change` for an older
+        # squad to refuse.
+        ws, task_file, work = make_task_repo(self.tmp, extra_files={"a.py": "# a note\nx = 1\n"})
+        git(work, "push", "-q", "origin", "HEAD:develop")
+        (work / "a.py").write_text("x = 1\n", encoding="utf-8")
+        git(work, "commit", "-q", "-am", "drop the note")
+        code, out = self._run(ws, task_file, "Ruling: comment a.py the note named the old limit\n", "--json")
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual(payload["change"], [])
+        self.assertEqual([(v["rule"], v["path"]) for v in payload["ruled"]], [("lost-comments", "a.py")])
+        self.assertNotIn("losses", [c["group"] for c in payload["clean"]])
+        code, out = self._run(ws, task_file, "Rulings: none\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("[lost-comments]", out)
+
+    def test_omi_check_ignores_rulings(self):
+        # Catches: omi-check.py, which never reads the report, gaining the `ruled` key.
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})
+        (ws / "report.md").write_text("Ruling: b.py the helper lives there\n", encoding="utf-8")
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(ws / "report.md")}), encoding="utf-8")
+        done = lint_process("--root", str(ws), "--task", str(task_file), "--json", script="omi-check.py")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertNotIn("ruled", json.loads(done.stdout))
 
 
 def lint_workspace(tmp, command, **app):

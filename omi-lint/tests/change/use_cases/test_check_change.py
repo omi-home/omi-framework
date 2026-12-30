@@ -6,6 +6,7 @@ from fake_change_source import FakeChangeSource
 from omi_lint.change.domain.task_file import LintTask
 from omi_lint.change.use_cases.check_change import check_change
 
+UNTOUCHED = "names {}, which this change does not touch; paths are relative to the repo root"
 SCOPE_FIX = 'undo the change, or name the path in a "Ruling:" line of the report with the reason'
 
 
@@ -15,6 +16,11 @@ def task(**over):
                 test_commands=(("p", "pytest tests"),), report="report.md")
     base.update(over)
     return LintTask(**base)
+
+
+COMMENT_DIFF = ("diff --git a/p/a.py b/p/a.py\n"
+                "--- a/p/a.py\n+++ b/p/a.py\n@@ -1,1 +1,0 @@\n"
+                "-# a note\n")
 
 
 def rows(result):
@@ -28,6 +34,18 @@ class Rules(unittest.TestCase):
         self.assertEqual(rows(result), [("scope", "b.py", None, "is outside the task's Files")])
         self.assertEqual(result.violations[0].fix, SCOPE_FIX)
         self.assertEqual(result.auto_scope, [])
+
+    def test_excused_scope_is_in_both_lists(self):
+        # Catches: a Ruling line dropping the scope violation, so the gate no longer stops for main, or not
+        # marking it, so omi-lint still exits 1.
+        result = check_change(task(), FakeChangeSource(changed=["b.py", "c.py"]),
+                              report="Rulings: Ruling: b.py the shared helper moved there\n")
+        self.assertEqual([v.path for v in result.violations], ["b.py", "c.py"])
+        self.assertEqual([v.path for v in result.ruled], ["b.py"])
+
+    def test_no_report_excuses_nothing(self):
+        # Catches: the check of `omi-check.py`, which has no report, marking anything ruled.
+        self.assertEqual(check_change(task(), FakeChangeSource(changed=["b.py"])).ruled, [])
 
     def test_auto_file_is_listed_not_a_violation(self):
         # Catches: an automatic file (tests/docs of a named plugin) refused as outside Files.
@@ -63,6 +81,40 @@ class Rules(unittest.TestCase):
         self.assertEqual(rows(result), [
             ("lost-comments", "p/a.py", None, "loses 1 comment or docstring lines (-1 +0)"),
             ("lost-shortcuts", "p/a.py", None, "loses 1 shortcut: markers (-1 +0)")])
+
+    def test_excused_comment_is_only_ruled(self):
+        # Catches: a comment the change made wrong, removed with a Ruling line, still refusing the change.
+        result = check_change(task(), FakeChangeSource(changed=["p/a.py"], diff=COMMENT_DIFF),
+                              report="Ruling: comment p/a.py it described the old limit\n")
+        self.assertEqual(result.violations, [])
+        self.assertEqual([(v.rule, v.path) for v in result.ruled], [("lost-comments", "p/a.py")])
+
+    def test_scope_ruling_does_not_excuse_a_comment(self):
+        # Catches: a plain Ruling naming the file excusing its lost comments too.
+        result = check_change(task(), FakeChangeSource(changed=["p/a.py"], diff=COMMENT_DIFF),
+                              report="Ruling: p/a.py it described the old limit\n")
+        self.assertEqual([v.rule for v in result.violations], ["lost-comments"])
+        self.assertEqual(result.ruled, [])
+
+    def test_shortcut_marker_is_never_excused(self):
+        # Catches: a comment ruling excusing a removed `shortcut:` marker with the comment.
+        diff = ("diff --git a/p/a.py b/p/a.py\n"
+                "--- a/p/a.py\n+++ b/p/a.py\n@@ -1,1 +1,0 @@\n"
+                "-# shortcut: paginate\n")
+        result = check_change(task(), FakeChangeSource(changed=["p/a.py"], diff=diff),
+                              report="Ruling: comment p/a.py pagination is done\n")
+        self.assertEqual(rows(result), [("lost-shortcuts", "p/a.py", None, "loses 1 shortcut: markers (-1 +0)")])
+        self.assertEqual([v.rule for v in result.ruled], ["lost-comments"])
+
+    def test_lost_tests_are_never_excused(self):
+        # Catches: a Ruling naming a test file excusing its lost tests and assertions.
+        diff = ("diff --git a/p/tests/test_a.py b/p/tests/test_a.py\n"
+                "--- a/p/tests/test_a.py\n+++ b/p/tests/test_a.py\n@@ -1,2 +0,0 @@\n"
+                "-def test_one():\n-    assert f(1) == 2\n")
+        result = check_change(task(), FakeChangeSource(changed=["p/tests/test_a.py"], diff=diff),
+                              report="Ruling: comment p/tests/test_a.py gone\nRuling: p/tests/test_a.py gone\n")
+        self.assertEqual([v.rule for v in result.violations], ["lost-tests", "lost-asserts"])
+        self.assertEqual(result.ruled, [])
 
     def test_duplicate_test(self):
         # Catches: a copied test body passing.
@@ -120,7 +172,52 @@ class Rules(unittest.TestCase):
         result = check_change(task(), FakeChangeSource(changed=["p/a.py"]),
                               report="Proof: other/b.py:3 changed -> test_one failed\n")
         self.assertEqual(rows(result), [
-            ("proof", "report.md", 1, "names other/b.py, which this change does not touch")])
+            ("proof", "report.md", 1, UNTOUCHED.format("other/b.py"))])
+
+    def test_proof_names_untouched_file_when_a_test_changed(self):
+        # Catches: a task that adds only tests refused for naming the production file it broke and restored.
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/tests/test_a.py"], head_texts={"p/b.py": "1\n2\n3\n"}, tests={"test_one"}),
+            report="Proof: p/b.py:3 removed the guard -> test_one failed\n")
+        self.assertEqual(result.violations, [])
+
+    def test_proof_untouched_file_without_a_changed_test_is_refused(self):
+        # Catches: any file at HEAD accepted when the change touches no test, so no proof ran a new test.
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/a.py"], head_texts={"p/a.py": "x\n", "p/b.py": "1\n"}, tests={"test_one"}),
+            report="Proof: p/b.py:1 removed -> test_one failed\n")
+        self.assertEqual(rows(result), [("proof", "report.md", 1, UNTOUCHED.format("p/b.py"))])
+
+    def test_proof_untouched_missing_file_is_refused(self):
+        # Catches: a file that is not at HEAD accepted because a test changed.
+        result = check_change(task(), FakeChangeSource(changed=["p/tests/test_a.py"], tests={"test_one"}),
+                              report="Proof: p/ghost.py:1 removed -> test_one failed\n")
+        self.assertEqual(rows(result), [("proof", "report.md", 1, UNTOUCHED.format("p/ghost.py"))])
+
+    def test_proof_untouched_file_line_past_its_end(self):
+        # Catches: the line of an untouched file never checked.
+        result = check_change(task(), FakeChangeSource(
+            changed=["p/tests/test_a.py"], head_texts={"p/b.py": "1\n"}, tests={"test_one"}),
+            report="Proof: p/b.py:4 removed -> test_one failed\n")
+        self.assertEqual(rows(result), [("proof", "report.md", 1, "names line 4 of p/b.py, which has 1 lines")])
+
+    def test_proof_path_may_start_with_the_repo(self):
+        # Catches: `<repo>/p/a.py` or `<last folder of repo>/p/a.py` refused for the changed `p/a.py`.
+        for repo, path in (("r", "r/p/a.py"), ("ws/r", "ws/r/p/a.py"), ("ws/r", "r/p/a.py")):
+            with self.subTest(path=path):
+                result = check_change(task(repo=repo), FakeChangeSource(
+                    changed=["p/a.py"], head_texts={"p/a.py": "x\n"}, tests={"test_one"}),
+                    report=f"Proof: {path}:1 changed -> test_one failed\n")
+                self.assertEqual(result.violations, [])
+
+    def test_proof_each_named_line_must_exist(self):
+        # Catches: only the first line of `a.py:1,5` or of a range checked.
+        for lines in ("1,5", "1-5"):
+            with self.subTest(lines=lines):
+                result = check_change(task(), FakeChangeSource(
+                    changed=["p/a.py"], head_texts={"p/a.py": "x\ny\n"}, tests={"test_one"}),
+                    report=f"Proof: p/a.py:{lines} changed -> test_one failed\n")
+                self.assertEqual(rows(result), [("proof", "report.md", 1, "names line 5 of p/a.py, which has 2 lines")])
 
     def test_proof_names_file_by_suffix_is_accepted(self):
         # Catches: a Proof line naming `b.py` for changed `p/b.py` refused.

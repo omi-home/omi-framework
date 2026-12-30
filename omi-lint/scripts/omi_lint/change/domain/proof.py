@@ -1,8 +1,8 @@
-"""A report's `Proof:` lines, read as the file/line a proof names and the tests it names (pure)."""
+"""A report's `Proof:` lines, read as the file and lines a proof names and the tests it names (pure)."""
 import re
 from dataclasses import dataclass
 
-_LINE = re.compile(r"^Proof:\s*`?(?P<path>.+?):(?P<line>\d+)(?:-\d+)?`?\s+(?P<rest>.+)$")
+_LINE = re.compile(r"^Proof:\s*`?(?P<path>.+?):(?P<lines>\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*)`?\s+(?P<rest>.+)$")
 _NONE = re.compile(r"^Proof:\s*none\s+\(.*\)\s*$")
 _TEST = re.compile(r"(?<![A-Za-z0-9_])test_[A-Za-z0-9_]+(?![A-Za-z0-9_/]|[.][A-Za-z])")
 
@@ -14,8 +14,13 @@ _FREE_TEXT = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vu
 class Proof:
     report_line: int
     path: str
-    line: int
+    lines: tuple[int, ...]
     tests: tuple[str, ...]
+
+
+def _lines(spec: str) -> tuple[int, ...]:
+    """`3,7-9` as (3, 7, 9): a range gives its first and last line."""
+    return tuple(int(n) for part in spec.split(",") for n in dict.fromkeys(part.split("-")))
 
 
 def _tests(after: str) -> tuple[str, ...]:
@@ -42,6 +47,6 @@ def parse_proofs(report: str) -> tuple[list[Proof], list[int]]:
             malformed.append(number)
             continue
         after = m.group("rest").rsplit(" -> ", 1)[1]
-        proofs.append(Proof(report_line=number, path=m.group("path"), line=int(m.group("line")),
+        proofs.append(Proof(report_line=number, path=m.group("path"), lines=_lines(m.group("lines")),
                             tests=() if m.group("path").endswith(_FREE_TEXT) else _tests(after)))
     return proofs, malformed
