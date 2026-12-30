@@ -296,7 +296,7 @@ class CleanCompose(HostDockerCase):
 
     def test_no_record_removes_no_volume_and_no_network(self):
         # Catches: a volume removed although nothing says it was not there before the run.
-        for text in (None, "not json"):
+        for text in (None, "not json", "{}", "[]"):
             with self.subTest(text=text):
                 host = self.stacks(("c1", "app", docker_path(self.scratch)), record=False)
                 record = self.scratch.parent / "OMI-9.docker.json"
