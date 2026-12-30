@@ -38,7 +38,8 @@ def _verify_commands(sq: Squad, repo: str, repo_of, files: list[str] | None = No
 
 
 def _glob_re(pattern: str) -> re.Pattern:
-    """One glob as a regex on `/`-separated paths; `**/` matches zero or more folders, `*` one path segment."""
+    """One glob as a regex on `/`-separated paths: `**/` matches zero or more folders, `*` one segment,
+    `?` one character; every other character is literal."""
     out = []
     i, n = 0, len(pattern)
     while i < n:
@@ -55,14 +56,6 @@ def _glob_re(pattern: str) -> re.Pattern:
                 out.append("[^/]*")
         elif char == "?":
             out.append("[^/]")
-        elif char == "[":
-            end = pattern.find("]", i + 1)
-            if end == -1:
-                out.append(r"\[")
-            else:
-                body = pattern[i + 1:end]
-                out.append("[" + ("^" + body[1:] if body.startswith("!") else body) + "]")
-                i = end
         else:
             out.append(re.escape(char))
         i += 1
@@ -78,6 +71,7 @@ def related_command(app_path: str, repo: str, related: tuple[str, str], files: l
     match = _glob_re(pattern)
     pattern_parts = PurePosixPath(pattern).parts
     test_root = "/".join(pattern_parts[:pattern_parts.index("tests") + 1]) if "tests" in pattern_parts else None
+    test_glob = _glob_re(test_root + "/**") if test_root else None
     deleted = set(change.get("deleted", []))
 
     def relative(path: str) -> str | None:
@@ -96,7 +90,7 @@ def related_command(app_path: str, repo: str, related: tuple[str, str], files: l
             continue
         if path.endswith("/") or not rel:
             return None
-        inside_tests = (rel.startswith(test_root + "/") if test_root else
+        inside_tests = (test_glob.fullmatch(rel) is not None if test_glob else
                         "tests" in PurePosixPath(rel).parts[:-1])
         if inside_tests and not match.fullmatch(rel):
             return None

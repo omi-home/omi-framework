@@ -90,6 +90,61 @@ class RelatedCommands(unittest.TestCase):
                                        related=("pytest -q {tests}", "tests/**/test_*.py")),
                          "pytest -q tests/test_a.py")
 
+    def test_a_renamed_test_names_only_the_new_path(self):
+        self.assertEqual(self._command(files=["omi-squad/tests/test_a.py"],
+                                       change_files=["omi-squad/tests/test_b.py"],
+                                       deleted=["omi-squad/tests/test_a.py"]),
+                         "python3 -m pytest -q omi-squad/tests/test_b.py")
+
+    def test_tests_folder_is_compared_as_a_glob(self):
+        cases = [
+            ("**/tests/**/test_*.py", "a/tests/conftest.py", None),
+            ("**/tests/**/test_*.py", "tests/conftest.py", None),
+            ("services/*/tests/**/test_*.py", "services/a/tests/helpers.py", None),
+            ("services/*/tests/**/test_*.py", "services/a/src/x.py", ""),
+            ("omi-squad/tests/**/test_*.py", "omi-lint/tests/helpers.py", ""),
+        ]
+        for pattern, path, expected in cases:
+            with self.subTest(pattern=pattern, path=path):
+                self.assertEqual(self._command(change_files=[path], related=("pytest -q {tests}", pattern)),
+                                 expected)
+
+    def test_question_mark_matches_one_character_not_a_slash(self):
+        # Catches: `?` matching a slash or more than one character.
+        rel = ("pytest -q {tests}", "spec/test_?.py")
+        self.assertEqual(self._command(files=["spec/test_a.py"], related=rel),
+                         "pytest -q spec/test_a.py")
+        self.assertEqual(self._command(files=["spec/test_ab.py"], related=rel), "")
+        self.assertEqual(self._command(files=["spec/sub/test_a.py"], related=rel), "")
+        self.assertEqual(self._command(files=["spec/test_a.py"],
+                                       related=("pytest -q {tests}", "spec?test_a.py")), "")
+
+    def test_bracket_is_literal(self):
+        # Catches: `[` starting a character class instead of matching the character itself.
+        rel = ("pytest -q {tests}", "spec/test_[a].py")
+        self.assertEqual(self._command(files=["spec/test_[a].py"], related=rel),
+                         "pytest -q 'spec/test_[a].py'")
+        self.assertEqual(self._command(files=["spec/test_a.py"], related=rel), "")
+        self.assertEqual(self._command(files=["spec/test_[.py"], related=rel), "")
+
+    def test_a_sibling_app_with_the_same_prefix_is_ignored(self):
+        # Catches: `app-two/tests/conftest.py` read as inside `app`.
+        rel = ("pytest -q {tests}", "tests/**/test_*.py")
+        self.assertEqual(self._command(files=["app/tests/test_a.py"],
+                                       change_files=["app/tests/test_a.py", "app-two/tests/conftest.py"],
+                                       app="ws/app", repo="ws", related=rel),
+                         "pytest -q tests/test_a.py")
+        self.assertEqual(self._command(change_files=["app-two/tests/conftest.py"],
+                                       app="ws/app", repo="ws", related=rel), "")
+        self.assertEqual(self._command(change_files=["app-two/tests/conftest.py"],
+                                       app="ws/app", repo="ws",
+                                       related=("pytest -q {tests}", "**/*_spec.py")), "")
+
+    def test_a_match_without_a_tests_folder_falls_back_on_tests_helpers(self):
+        self.assertIsNone(self._command(files=["omi-squad/tests/test_a_spec.py"],
+                                        change_files=["omi-squad/tests/test_a_spec.py", "omi-squad/tests/helpers.py"],
+                                        related=("pytest -q {tests}", "**/*_spec.py")))
+
 
 class BrowserCommands(unittest.TestCase):
     def test_web_folder_triggers_browser(self):

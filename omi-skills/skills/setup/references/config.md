@@ -78,12 +78,13 @@ A test that must run alone: with xdist, put it in a group and run with
 Use `related` on an app's `verify` entry when its full suite takes above a minute:
 
 ```json
-{"run": "python3 -m pytest -q {tests}",
+{"run": "python3 -m pytest -q omi-squad/tests",
  "related": {"run": "python3 -m pytest -q {tests}", "match": "omi-squad/tests/**/test_*.py"}}
 ```
 
-`match` is one glob on paths relative to the app folder (`**` also matches no folder), and
-`run` holds `{tests}` once. The squad gate replaces `{tests}` with the sorted, quoted paths of
+`match` is one glob on paths relative to the app folder (`**` also matches no folder); it knows only
+`**`, `*` and `?`, and every other character, `[` too, is literal. `related.run` holds `{tests}` once.
+The squad gate replaces `{tests}` with the sorted, quoted paths of
 the task's Files and the changed test files that match; when no test matches it runs nothing and
 says `no related tests: <command>` in `summary.md`. A folder of tests in Files, or a changed or
 deleted non-test file inside a `tests` folder (`conftest.py`, a helper or a fixture), runs the

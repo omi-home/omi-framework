@@ -41,21 +41,23 @@ def _patch_id(repo, base: str, branch: str) -> str | None:
     return fields[0] if fields else None
 
 
-def _browser_files(repo, branch: str) -> list[str]:
+def _browser_files(tracked: list[str]) -> list[str]:
     """The `*.browser.mjs` files tracked on the branch (repo-relative, in tree order): the gate runs each as a
     browser step for a web task (OMI-361). `git ls-files` reads the gate clone's working tree, which may sit on
     another branch, so list the branch's own tree and keep the suffix."""
-    return [path for path in lines(git(repo, "ls-tree", "-r", "--name-only", f"origin/{branch}"))
-            if path.endswith(".browser.mjs")]
+    return [path for path in tracked if path.endswith(".browser.mjs")]
 
 
 def change(args) -> dict:
     git(args.repo, "fetch", "-q", "--prune", "origin")
-    changed = lines(git(args.repo, "diff", "--name-only", f"origin/{args.base}...origin/{args.branch}"))
-    tracked = set(lines(git(args.repo, "ls-tree", "-r", "--name-only", f"origin/{args.branch}")))
+    changed = lines(git(args.repo, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-only",
+                        f"origin/{args.base}...origin/{args.branch}"))
+    tracked = lines(git(args.repo, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only",
+                        f"origin/{args.branch}"))
+    existing = set(tracked)
     return {"empty": not changed, "patch_id": _patch_id(args.repo, args.base, args.branch),
-            "browser_files": _browser_files(args.repo, args.branch),
-            "files": [p for p in changed if p in tracked], "deleted": [p for p in changed if p not in tracked]}
+            "browser_files": _browser_files(tracked),
+            "files": [p for p in changed if p in existing], "deleted": [p for p in changed if p not in existing]}
 
 
 def _omi_lint(*argv: str) -> tuple[subprocess.CompletedProcess, str]:

@@ -33,14 +33,24 @@ class GateJob(JobRepos):
 
     def test_change_splits_existing_and_deleted_paths(self):
         # Catches: the related command naming a file the branch deleted, or missing a test the branch added.
-        path = self.task_commit("OMI-1", {"tests/test_a.py": "1\n"})
+        self.task_commit("OMI-2", {"tests/test_a.py": "base\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-2")[1]["ok"])
+        path, _ = self.clone("OMI-1")
+        git(path, "mv", "tests/test_a.py", "tests/test_b.py")
         (path / "b.txt").unlink()
         git(path, "add", "-A")
-        git(path, "commit", "-q", "-m", "feat: delete b")
+        git(path, "commit", "-q", "-m", "feat: delete b and rename test")
         job("slot_job", "finish", "--repo", path, "--branch", "task/OMI-1", "--message", "chore: x")
         _, data = self.gate("change", "--branch", "task/OMI-1")
-        self.assertEqual(data["files"], ["tests/test_a.py"])
-        self.assertEqual(data["deleted"], ["b.txt"])
+        self.assertEqual(data["files"], ["tests/test_b.py"])
+        self.assertEqual(data["deleted"], ["b.txt", "tests/test_a.py"])
+
+    def test_change_keeps_non_ascii_names_unquoted(self):
+        # Catches: core.quotepath quoting a changed non-ASCII path so the related command cannot name it.
+        self.task_commit("OMI-1", {"tests/test_é.py": "1\n"})
+        _, data = self.gate("change", "--branch", "task/OMI-1")
+        self.assertEqual(data["files"], ["tests/test_é.py"])
+        self.assertEqual(data["deleted"], [])
 
     def test_change_lists_the_browser_files_of_the_branch(self):
         # Catches: the gate losing the browser steps, or reading them from the clone's working tree.
