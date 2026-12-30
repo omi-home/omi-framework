@@ -235,13 +235,14 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[di
             notes = p.host_docker.clean(key)   # with the previous run's record
             p.host_docker.record(key)
             before = p.host_docker.snapshot()
-        # F1: the previous report must not survive into this run (carried rows are already read above).
-        p.reports.remove_report(key)
         # The cited specs and plans (the `source` before its last `:`) and a board snapshot, for the agent to read.
         cited = sorted({row["source"].rpartition(":")[0] or row["source"]
                         for row in criteria if row["id"] in check_ids and row.get("source")})
         p.reports.copy_context(key, cited)
         p.reports.snapshot_board(key)   # before `review`: a failure here must not strand the chore at review
+        # F1: the previous report must not survive into this run (carried rows are already read above). Only now: a
+        # failure before the agent keeps it.
+        p.reports.remove_report(key)
         rows, kept = None, None
         # F7: stage review while the agent runs.
         # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);

@@ -836,6 +836,18 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual((second.kind, len(self.fake.qc_argvs())), ("failed", agents))
         self.assertIn("OMI-1.2", second.detail)
 
+    def test_a_failed_board_snapshot_keeps_the_partial_report(self):
+        # Catches: the rows a cut-off run kept removed by a next run that stops before its agent starts.
+        self.fake.quality_control = self.stalls_after(lambda key, sha: HEAD + "| OMI-1.1 | PASS | ok |  |  |\n")
+        first = run(self.ports(), self.sq, "sandbox/api")
+        kept = self.report(first.key)
+        self.assertIn("\npartial: ", kept)
+        ports = self.ports()
+        with mock.patch.object(type(ports.reports), "snapshot_board", side_effect=InfraError("disk full")), \
+                self.assertRaises(InfraError):
+            run(ports, self.sq, "sandbox/api")
+        self.assertEqual(self.report(first.key), kept)
+
     def test_a_kept_row_whose_criterion_changed_is_asked_again(self):
         # Catches: a cut-off run's row carried under a criterion text it was never checked against.
         self.fake.quality_control = self.stalls_after(lambda key, sha: HEAD + PASS_ROWS)
