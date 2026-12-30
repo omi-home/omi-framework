@@ -140,6 +140,31 @@ class SlotJob(JobRepos):
         self.assertFalse(data["committed_leftovers"])
         self.assertEqual(data["files"], ["a.txt"])
 
+    def _finish(self, path):
+        code, data = job("slot_job", "finish", "--repo", path, "--branch", "task/OMI-1", "--message", "chore: left")
+        self.assertEqual(code, 0, data)
+        return data
+
+    def test_finish_in_a_rebase_pushes_the_tip_from_before_it(self):
+        # Catches: conflict markers committed as leftovers and the commits still to replay lost on the hub.
+        path, head = self._stopped_mid_rebase(conflict=True)
+        data = self._finish(path)
+        self.assertFalse(data["committed_leftovers"])
+        self.assertEqual((data["head_sha"], git(self.hub, "rev-parse", "task/OMI-1")), (head, head))
+        self.assertNotIn("<<<<<<<", git(self.hub, "show", "task/OMI-1:a.txt"))
+        self.assertEqual(git(self.hub, "show", "task/OMI-1:c.txt"), "c")
+
+    def test_finish_in_a_rebase_leaves_the_conflict_for_the_resumed_session(self):
+        # Catches: the push staging the conflicted file, so a resumed `git rebase --continue` keeps the markers.
+        path, _ = self._stopped_mid_rebase(conflict=True)
+        self._finish(path)
+        self.assertEqual(git(path, "diff", "--name-only", "--diff-filter=U"), "a.txt")
+        (path / "a.txt").write_text("resolved\n", encoding="utf-8")
+        git(path, "add", "a.txt")
+        subprocess.run(["git", "-C", str(path), "-c", "core.editor=true", "rebase", "--continue"], check=True,
+                       capture_output=True)
+        self.assertEqual(git(path, "log", "--format=%s", "origin/develop..HEAD"), "feat: two\nfeat: one")
+
     def test_reset_cleans_slot(self):
         path, _ = self.clone("OMI-1")
         (path / "junk.txt").write_text("x", encoding="utf-8")
