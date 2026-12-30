@@ -17,9 +17,17 @@ def added(path, start, count):
             f"@@ -{start - 1},0 +{start},{count} @@\n" + "+x\n" * count)
 
 
-def change(*parts, head_texts=None):
-    return FakeChangeSource(changed=[p[0] for p in parts], diff="".join(added(*p) for p in parts),
-                            head_texts=head_texts)
+class FolderChangeSource(FakeChangeSource):
+    """A FakeChangeSource whose HEAD folder listing is its head_texts of direct files."""
+
+    def folder(self, path):
+        prefix = f"{path}/" if path else ""
+        return sorted(p for p in self._head if p.startswith(prefix) and "/" not in p[len(prefix):])
+
+
+def change(*parts, head_texts=None, deleted=()):
+    return FolderChangeSource(changed=[p[0] for p in parts] + list(deleted),
+                              diff="".join(added(*p) for p in parts), head_texts=head_texts)
 
 
 def rows(found):
@@ -122,23 +130,31 @@ class Lines(unittest.TestCase):
 
 
 class BuildTag(unittest.TestCase):
+    FOLDER = "services/identity/internal"
     TEST = "services/identity/internal/a_test.go"
     COVERAGE = {"example.com/shop/internal/a.go": {12: 0}}
+    TAG = "//go:build integration\n\npackage internal\n"
+    TAGGED = ('not measured: no test the gate ran covers line 12, and tests behind '
+              'the build tag "integration" may not have run')
+    PLAIN = "no test runs line 12"
 
     def run_with(self, test_text):
         source = change((GO_FILE, 12, 1), (self.TEST, 1, 1), head_texts={**GO_MOD, self.TEST: test_text})
         return rows(find_untested("services/identity", self.COVERAGE, source))
 
+    def rows_for(self, target=GO_FILE, coverage=None, head_texts=(), parts=(), deleted=()):
+        all_parts = [(target, 12, 1), *parts]
+        source = change(*all_parts, head_texts={**GO_MOD, **dict(head_texts)}, deleted=deleted)
+        return rows(find_untested("services/identity", coverage or self.COVERAGE, source))
+
     def test_tagged_test_in_the_folder_changes_the_wording(self):
         # Catches: code called untested when its tests sit behind a tag the gate did not run.
-        found = self.run_with("//go:build integration\n\npackage internal\n")
-        self.assertEqual(found, [(GO_FILE, 12, 'no test the gate ran covers line 12; '
-                                               'tests behind the build tag "integration" were not run')])
+        self.assertEqual(self.run_with(self.TAG), [(GO_FILE, 12, self.TAGGED)])
 
     def test_untagged_test_keeps_today_s_wording(self):
         # Catches: every changed test file taken for a tagged one, or a tag after `package` read.
         self.assertEqual(self.run_with("package internal\n\n//go:build x\n"),
-                         [(GO_FILE, 12, "no test runs line 12")])
+                         [(GO_FILE, 12, self.PLAIN)])
 
     def test_tagged_test_in_another_folder_keeps_today_s_wording(self):
         # Catches: a tag in a neighbouring folder changing the report of this folder.
@@ -146,7 +162,61 @@ class BuildTag(unittest.TestCase):
         source = change((GO_FILE, 12, 1), (other, 1, 1),
                         head_texts={**GO_MOD, other: "//go:build integration\n\npackage other\n"})
         self.assertEqual(rows(find_untested("services/identity", self.COVERAGE, source)),
-                         [(GO_FILE, 12, "no test runs line 12")])
+                         [(GO_FILE, 12, self.PLAIN)])
+
+    def test_build_tag_comes_from_the_folder_at_head(self):
+        # Catches: an untouched tagged test not named, a deleted test named, a tag after `package`
+        # read, or a test in a subfolder judged by its parent's tag.
+        db = f"{self.FOLDER}/db_test.go"
+        a = f"{self.FOLDER}/a_test.go"
+        e2e = ('not measured: no test the gate ran covers line 12, and tests behind '
+               'the build tag "e2e" may not have run')
+        cases = [
+            ("tagged test not in the change", {db: self.TAG}, (), (), self.TAGGED),
+            ("tagged test in the change", {db: self.TAG}, ((db, 1, 1),), (), self.TAGGED),
+            ("tagged test deleted by the change", {}, (), (db,), self.PLAIN),
+            ("only an untagged test", {db: "package internal\n"}, (), (), self.PLAIN),
+            ("untagged and tagged tests", {a: "package internal\n", db: self.TAG}, (), (), self.TAGGED),
+            ("two tagged tests, first by name", {db: self.TAG, a: "//go:build e2e\n\npackage internal\n"},
+             (), (), e2e),
+            ("tagged test in a subfolder", {f"{self.FOLDER}/sub/db_test.go": self.TAG}, (), (), self.PLAIN),
+            ("tag after package", {db: "package internal\n\n//go:build integration\n"}, (), (), self.PLAIN),
+        ]
+        for name, head_texts, parts, deleted, want in cases:
+            with self.subTest(name=name):
+                self.assertEqual(self.rows_for(head_texts=head_texts, parts=parts, deleted=deleted),
+                                 [(GO_FILE, 12, want)])
+
+    def test_python_file_beside_a_tagged_go_test(self):
+        # Catches: the tag of a neighbouring Go test changing the wording for another language.
+        target = f"{self.FOLDER}/a.py"
+        self.assertEqual(self.rows_for(target, {target: {12: 0}}, {f"{self.FOLDER}/db_test.go": self.TAG}),
+                         [(target, 12, self.PLAIN)])
+
+    def test_folder_and_head_text_are_each_read_once(self):
+        # Catches: git started again for another Go file of the same folder or another read of a test.
+        a = f"{self.FOLDER}/a.go"
+        b = f"{self.FOLDER}/b.go"
+        t1 = f"{self.FOLDER}/a_test.go"
+        t2 = f"{self.FOLDER}/b_test.go"
+        source = change((a, 12, 1), (b, 12, 1),
+                        head_texts={**GO_MOD, t1: "package internal\n", t2: "package internal\n"})
+        coverage = {**self.COVERAGE, "example.com/shop/internal/b.go": {12: 0}}
+        with patch.object(source, "folder", wraps=source.folder) as folder, \
+             patch.object(source, "head_text", wraps=source.head_text) as head_text:
+            rows(find_untested("services/identity", coverage, source))
+        self.assertEqual([c.args[0] for c in folder.call_args_list], [self.FOLDER])
+        self.assertEqual([c.args[0] for c in head_text.call_args_list],
+                         [f"{self.FOLDER}/go.mod", "services/identity/go.mod", t1, t2])
+
+    def test_folder_is_not_read_when_no_line_is_untested(self):
+        # Catches: git started for a folder whose Go file has no untested added line.
+        source = change((GO_FILE, 12, 1), head_texts={**GO_MOD, self.TEST: self.TAG})
+        with patch.object(source, "folder", wraps=source.folder) as folder:
+            self.assertEqual(find_untested("services/identity", {"example.com/shop/internal/a.go": {12: 1}},
+                                           source), [])
+        self.assertEqual(folder.call_args_list, [])
+
 
 
 if __name__ == "__main__":

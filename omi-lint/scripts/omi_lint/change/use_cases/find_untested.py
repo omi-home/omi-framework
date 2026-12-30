@@ -40,16 +40,14 @@ def _counts(path: str, app_path: str, coverage: dict,
     return coverage[min(absolute, key=len)] if absolute else {}
 
 
-def _build_tag(path: str, changed: list[str], head_text: Callable[[str], str]) -> str | None:
-    """The `//go:build` expression of a changed test file in the folder of a Go file, if any.
-
-    shortcut: only tagged tests this change touches are seen, list the folder when a report misleads.
-    """
+def _build_tag(path: str, folder: Callable[[str], list[str]],
+               head_text: Callable[[str], str]) -> str | None:
+    """The `//go:build` expression of a `_test.go` file in the folder of a Go file at HEAD, if any."""
     if not path.endswith(".go"):
         return None
-    folder = PurePosixPath(path).parent
-    for other in changed:
-        if other.endswith("_test.go") and PurePosixPath(other).parent == folder:
+    parent = PurePosixPath(path).parent
+    for other in folder("" if parent == PurePosixPath(".") else str(parent)):
+        if other.endswith("_test.go"):
             head = _PACKAGE.split(head_text(other), maxsplit=1)[0]
             if tag := _BUILD_TAG.search(head):
                 return tag[1]
@@ -73,17 +71,19 @@ def find_untested(app_path: str, coverage: dict, source: ChangeSource) -> list[V
     coverage = {name.replace("\\", "/").removeprefix("./"): counts for name, counts in coverage.items()}
     added = added_lines(source.diff())
     head_text = cache(source.head_text)  # each read starts git, and files share their go.mod
+    folder = cache(source.folder)
     found = []
-    changed = source.changed()
-    for path in changed:
+    for path in source.changed():
         if path not in added or is_test_file(path) or (app_path and not path.startswith(app_path + "/")):
             continue
         counts = _counts(path, app_path, coverage, head_text)
-        tag = _build_tag(path, changed, head_text)
-        for first, last in _places([line for line in added[path] if counts.get(line) == 0]):
+        places = _places([line for line in added[path] if counts.get(line) == 0])
+        tag = _build_tag(path, folder, head_text) if places else None
+        for first, last in places:
             where = f"line {first}" if first == last else f"lines {first}-{last}"
             if tag:
-                problem = f'no test the gate ran covers {where}; tests behind the build tag "{tag}" were not run'
+                problem = (f'not measured: no test the gate ran covers {where}, '
+                           f'and tests behind the build tag "{tag}" may not have run')
             else:
                 problem = f"no test runs {where}"
             found.append(Violation("untested-lines", path, first, problem, _FIX))

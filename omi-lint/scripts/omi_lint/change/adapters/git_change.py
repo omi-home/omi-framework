@@ -63,6 +63,21 @@ class GitChange:
     def head_text(self, path: str) -> str:
         return self._show(f"HEAD:{path}")
 
+    def folder(self, path: str) -> list[str]:
+        folder = path.strip("/")
+        if folder == ".":
+            folder = ""
+        args = ["ls-tree", "-z", "HEAD"]
+        if folder:
+            args += ["--", folder + "/"]
+        found = []
+        for entry in self._git(*args).split("\0"):
+            if entry:
+                meta, _, name = entry.partition("\t")
+                if meta.split()[1] == "blob":
+                    found.append(name)
+        return sorted(found)
+
     def has_test(self, name: str) -> bool:
         pattern = rf"(def|class|func( \([^)]*\))?|void|Task) {name}"
         result = subprocess.run(

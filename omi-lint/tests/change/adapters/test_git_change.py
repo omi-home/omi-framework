@@ -132,6 +132,20 @@ class Changed(Repo):
                 self.assertEqual(change.head_text(path), "")
         self.assertEqual(change.head_text("pkg/b.py"), "x = 1\n")
 
+    def test_folder(self):
+        # Catches: subfolder files named as direct files, non-ASCII names quoted, or a missing
+        # folder failing instead of reading as empty.
+        write(self.work, "pkg/b.py", "x = 1\n")
+        write(self.work, "pkg/sub/c.py", "x = 2\n")
+        write(self.work, "pkg/tệp_test.go", "package pkg\n")
+        commit(self.work, "pkg")
+        change = self.change()
+        self.assertEqual(change.folder(""), ["a.py"])
+        self.assertEqual(change.folder("pkg"), ["pkg/b.py", "pkg/tệp_test.go"])
+        self.assertEqual(change.folder("pkg/sub"), ["pkg/sub/c.py"])
+        self.assertEqual(change.folder("tests"), ["tests/test_a.py"])
+        self.assertEqual(change.folder("nope"), [])
+
     def test_has_test(self):
         # Catches: a proof naming a test that exists passing as missing, or naming only a
         # comment/prefix passing as existing.
