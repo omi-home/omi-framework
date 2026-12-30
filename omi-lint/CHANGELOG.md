@@ -1,3 +1,21 @@
+## 0.4.1 (2026-12-30)
+
+### Fixes
+
+- match two characters per relationship end and cut a rollback at the next def
+- read the forward step and more Mermaid forms for the erDiagram check
+- name tests behind a build tag instead of calling code untested
+- a new table must be in the erDiagram
+- an excused file's lost comments leave the change-wide total
+- a folder or gitlink is not a file a proof can name
+- a proof path outside the repo is refused, not a git error
+- a Ruling line and a proof of unchanged code count as the packet says
+
+### Other
+
+- docs edits in the e2e checks hold the erDiagram
+- read the change's paths once per check (F-283)
+
 ## 0.4.0 (2026-12-27)
 
 ### Features

@@ -1,3 +1,11 @@
+## 0.20.1 (2026-12-30)
+
+### Fixes
+
+- a plan names the criteria it covers
+- read the forward step and more Mermaid forms for the erDiagram check
+- name tests behind a build tag instead of calling code untested
+
 ## 0.20.0 (2026-12-27)
 
 ### Features
