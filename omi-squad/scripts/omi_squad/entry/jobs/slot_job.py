@@ -33,7 +33,9 @@ def prepare(args) -> dict:
 
 def finish(args) -> dict:
     repo = args.repo
-    if any((Path(repo) / git(repo, "rev-parse", "--git-path", name)).exists() for name in ("rebase-merge", "rebase-apply")):
+    in_rebase = any((Path(repo) / git(repo, "rev-parse", "--git-path", name)).exists()
+                    for name in ("rebase-merge", "rebase-apply/rebasing"))   # a stopped `git am` is no rebase
+    if in_rebase:
         # Mid-rebase HEAD is detached and the tree holds conflict markers: push the branch's tip from before it.
         return _push(args, f"refs/heads/{args.branch}", False)
     git(repo, "add", "-A")
