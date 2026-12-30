@@ -10,7 +10,9 @@ asks for. At a Go limit OpenCode waits for the reset, hours or days, and prints 
 sees that wait, prints one `GoUsageLimit` error event with the reset time and ends the run, and `parse_result` reads
 it as a usage limit. A plugin makes OpenCode first install `@opencode-ai/plugin` in its config folder (over 40 s);
 it skips that when the folder has `node_modules/` and a package.json and package-lock.json naming the installed
-version, so `files_for` writes them. The plugin relies on OpenCode's event names: check it when VERSION changes."""
+version, so `files_for` writes them. These files stay in a container that an API-key account may use later, so the
+plugin does nothing unless `env_for` set OMI_GO_LIMIT, which it does for a Go account only. The plugin relies on OpenCode's event
+names: check it when VERSION changes."""
 import json
 import re
 import shutil
@@ -35,6 +37,7 @@ GO_LIMIT = "GoUsageLimit"   # the error name the plugin prints
 GO_LIMIT_PLUGIN = """import { writeSync } from "node:fs"
 export const GoLimit = async () => ({
   event: async ({ event }) => {
+    if (process.env.OMI_GO_LIMIT !== "1") return
     const s = event.type === "session.status" ? event.properties.status : null
     if (s?.type !== "retry" || s.action?.reason !== "account_rate_limit") return
     writeSync(1, JSON.stringify({ type: "error", timestamp: Date.now(), sessionID: event.properties.sessionID,
@@ -72,8 +75,11 @@ def resume_cmd(session_id: str, message_file: str, role: str, model: str, effort
 def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
     if account.get("protocol") != PROTOCOL:
         raise ValueError(f"opencode cannot use protocol {account.get('protocol')!r}")
-    return {KEY_ENV: secret, "XDG_CONFIG_HOME": f"{CONFIG}/{role}", "XDG_DATA_HOME": "/home/node/.local/share",
-            "XDG_CACHE_HOME": "/home/node/.cache"}
+    env = {KEY_ENV: secret, "XDG_CONFIG_HOME": f"{CONFIG}/{role}", "XDG_DATA_HOME": "/home/node/.local/share",
+           "XDG_CACHE_HOME": "/home/node/.cache"}
+    if provider_id(account) == "opencode-go":
+        env["OMI_GO_LIMIT"] = "1"
+    return env
 
 
 def files_for(role: str, account: dict, rules: str, model: str, effort: str) -> dict[str, str]:

@@ -1,5 +1,6 @@
 """OpenCode adapter: argv it builds, its config files, and how it reads (or survives) the JSON event stream."""
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -384,12 +385,20 @@ class OpenCode(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIsNone(opencode.parse_result(line + "\n")["usage_limit_text"])
 
+    def test_only_a_go_account_turns_the_plugin_on(self):
+        # Catches: the plugin a Go account left in the container running for an API-key account, or never for Go.
+        env = {"OPENCODE_API_KEY": "sk-1", "XDG_CONFIG_HOME": "/opt/omi/opencode/engineer",
+               "XDG_DATA_HOME": "/home/node/.local/share", "XDG_CACHE_HOME": "/home/node/.cache"}
+        self.assertEqual(opencode.env_for(HUYIDE, "sk-1", "engineer"), env)
+        self.assertEqual(opencode.env_for(GO, "sk-1", "engineer"), {**env, "OMI_GO_LIMIT": "1"})
+
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_go_limit_plugin_ends_the_run(self):
-        # Catches: a plugin that ends a run on another retry, or prints an event `parse_result` does not read.
+        # Catches: a plugin that ends a run on another retry, on another event or for an API-key account, or prints an
+        # event `parse_result` does not read.
         files = opencode.files_for("engineer", GO, "rules", "m1", "high")
-        script = ("const [url, status] = process.argv.slice(-2); const { GoLimit } = await import(url);"
-                  "const hooks = await GoLimit(); await hooks.event({ event: { type: 'session.status',"
+        script = ("const [url, type, status] = process.argv.slice(-3); const { GoLimit } = await import(url);"
+                  "const hooks = await GoLimit(); await hooks.event({ event: { type,"
                   "properties: { sessionID: 'ses_1', status: JSON.parse(status) } } }); console.log('went on')")
         resets = "2027-01-02T00:00:00.000Z"
         status = {"type": "retry", "message": "limit", "action": {"reason": "account_rate_limit"},
@@ -398,8 +407,10 @@ class OpenCode(unittest.TestCase):
             plugin = Path(tmp) / "go-limit.mjs"
             plugin.write_text(files["/opt/omi/opencode/engineer/opencode/plugin/go-limit.js"], encoding="utf-8")
 
-            def run(value):
-                return subprocess.run(["node", "--input-type=module", "-e", script, plugin.as_uri(), json.dumps(value)],
+            def run(value, event_type="session.status", account=GO):
+                env = {k: v for k, v in os.environ.items() if k != "OMI_GO_LIMIT"}
+                return subprocess.run(["node", "--input-type=module", "-e", script, plugin.as_uri(), event_type,
+                                       json.dumps(value)], env={**env, **opencode.env_for(account, "k", "engineer")},
                                       capture_output=True, text=True, encoding="utf-8", timeout=30)
             limited = run(status)
             self.assertEqual(limited.returncode, 1, limited.stderr)
@@ -409,6 +420,8 @@ class OpenCode(unittest.TestCase):
             for other in ({**status, "action": {"reason": "overloaded"}}, {"type": "retry"}, {**status, "type": "busy"}):
                 with self.subTest(other=other):
                     self.assertEqual(run(other).stdout, "went on\n")
+            self.assertEqual(run(status, event_type="session.updated").stdout, "went on\n")
+            self.assertEqual(run(status, account=HUYIDE).stdout, "went on\n")
 
     def test_duration_from_event_timestamps(self):
         # Catches: an OpenCode run recorded with duration_ms null although its events carry timestamps (F-59).
