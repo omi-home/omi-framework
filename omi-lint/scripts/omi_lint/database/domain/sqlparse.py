@@ -227,6 +227,7 @@ def _table_moves(sql: str) -> list[tuple[int, str, str, str]]:
     return moves
 
 
+# shortcut: CREATE TABLE ... AS SELECT (no column list) is not read; add a plain-name regex when a migration uses it.
 def tables_left(sql: str, before: set[str] = frozenset()) -> set[str]:
     """The table names after the statements of `sql` ran in order on `before`, lower case,
     without schema and quotes. CREATE TABLE adds, DROP TABLE removes, a rename replaces
