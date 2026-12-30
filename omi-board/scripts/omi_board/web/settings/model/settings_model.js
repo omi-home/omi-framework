@@ -15,6 +15,8 @@ export const PRESETS = {
   revidapi: { url: `${W}revidapi.com/v1`, protocol: "openai-chat", auth: "bearer" },
   Custom: null,
 };
+export const GO = { id: "opencode-go", label: "OpenCode Go", url: `${W}opencode.ai/inference/go/openai/v1` };
+export const isGo = (a) => (a.base_url || "").replace(/\/+$/, "") === GO.url;
 const ALLOWED = ["allowed", "allowed_warning"];
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -88,7 +90,7 @@ export function profileColumns(profiles, accounts) {
 }
 export function costLabel(profile, accounts) {
   const a = accounts.find((x) => x.name === profile.account);
-  if (!a || a.kind === "subscription") return "subscription";
+  if (!a || a.kind === "subscription" || isGo(a)) return "subscription";
   const { input, output } = a.prices || {};
   return input == null || output == null ? "price unknown" : `$${input} / $${output} per M`;
 }
@@ -220,7 +222,7 @@ export function ago(iso, nowMs) {
 // Preset names for an API provider (e.g. "api:anthropic-messages"), then Custom.
 export const wizPresets = (provider) => [...Object.entries(PRESETS).filter(([, v]) => v && `api:${v.protocol}` === provider).map(([k]) => k), "Custom"];
 
-const WINDOWS = [["five_hour", "5h"], ["hourly", "1h"], ["seven_day", "7d"], ["weekly", "wk"]];
+const WINDOWS = [["five_hour", "5h"], ["hourly", "1h"], ["seven_day", "7d"], ["weekly", "wk"], ["monthly", "mo"]];
 const DAY = 86400e3;
 const num = (n) => n.toLocaleString("en", { maximumFractionDigits: 1 });
 const compact = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : String(+n.toFixed(1));
@@ -251,10 +253,13 @@ export function quotaView(a, nowMs) {
 }
 
 // The first source id whose suggest_hosts holds the URL's host.
+// An entry is a host, or a host and a path the URL's path must be or lie below (whole parts).
 export function suggestSource(url, sources) {
-  let host;
-  try { host = new URL(url).hostname; } catch { return null; }
-  return (sources || []).find((s) => (s.suggest_hosts || []).includes(host))?.id ?? null;
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  const path = u.pathname.replace(/^\/+/, "");
+  const fits = (e) => { const [h, ...rest] = e.split("/"), ep = rest.join("/"); return u.hostname === h && (!ep || `${path}/`.startsWith(`${ep}/`)); };
+  return (sources || []).find((s) => (s.suggest_hosts || []).some(fits))?.id ?? null;
 }
 export const quotaUrlPlaceholder = (source, baseUrl) =>
   source?.default_url ? source.default_url.replace("{base_url}", (baseUrl || "").replace(/\/+$/, "")) : null;
@@ -264,8 +269,19 @@ export const wizardSource = (wiz, sources) => wiz.quota_source !== undefined ? w
   : wiz.provider.startsWith("api:") ? suggestSource(wiz.url, sources) : "claude-subscription";
 // The create body wizardNext posts (the secret is added by the caller).
 export function wizardBody(wiz, sources) {
+  if (wiz.provider === GO.id) return { name: wiz.name, kind: "api", protocol: "openai-chat", auth_header: null, base_url: GO.url, prices: {}, quota_source: GO.id };
   const isApi = wiz.provider.startsWith("api:");
   const body = { name: wiz.name, kind: isApi ? "api" : "subscription", quota_source: wizardSource(wiz, sources) };
   if (isApi) Object.assign(body, { protocol: wiz.provider.slice(4), auth_header: wiz.provider === "api:anthropic-messages" ? wiz.auth : null, base_url: wiz.url || null, prices: {} });
   return body;
 }
+
+// Step 1's choices: the supported subscriptions, OpenCode Go, then the API groups.
+export const wizardProviders = (subscriptions) => [
+  ...subscriptions.map((s) => ({ id: s.id, label: s.label, hint: s.supported ? `subscription · runs on ${s.harness}` : "not supported yet", dis: !s.supported })),
+  { id: GO.id, label: GO.label, hint: "subscription · runs on opencode", dis: false },
+  ...API_GROUPS.map(([id, l]) => ({ id, label: l, hint: "API key", dis: false }))];
+// Step 2's fields: Go asks for the key only; the rest of its account is fixed.
+export const wizardFields = (provider) => provider === GO.id
+  ? { connection: false, keyLabel: "API key", keyHolder: "paste from the OpenCode Console" }
+  : { connection: true, keyLabel: provider.startsWith("api:") ? "API key" : "Setup-token", keyHolder: provider.startsWith("api:") ? "sk-…" : "paste from claude setup-token" };

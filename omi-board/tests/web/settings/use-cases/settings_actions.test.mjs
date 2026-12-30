@@ -152,3 +152,14 @@ test("wizardNext step 2 posts the quota source the host suggests", async () => {
   assert.equal(body.quota_source, "huyide-key-usage");
   assert.equal(body.base_url, "https://gateway.huyide.pro/v1");
 });
+
+test("wizardNext step 2 of OpenCode Go posts the fixed account and fetches the models", async () => {
+  await primeCsrf("tok-go");
+  const calls = stubFetch((path) => path.endsWith("/fetch-models") ? okJson({ models: ["glm-5"] }) : okJson({ ...SHOW, accounts: [{ name: "go1", kind: "api", models: [], enabled: false }] }));
+  const state = { step: 2, provider: "opencode-go", name: "go1", preset: "", url: "", auth: "bearer", models: [], created: null };
+  await wizardNext(state, { accounts: [], profiles: [], subscriptions: [], quota_sources: [] }, "sk-go");
+  const body = JSON.parse(calls[0].opts.body);
+  assert.deepEqual([body.protocol, body.base_url, body.auth_header, body.quota_source], ["openai-chat", "https://opencode.ai/inference/go/openai/v1", null, "opencode-go"]);
+  assert.equal(calls[1].path, "/api/settings/account/go1/fetch-models");
+  assert.deepEqual(state.models, [{ n: "glm-5", on: true }]);
+});

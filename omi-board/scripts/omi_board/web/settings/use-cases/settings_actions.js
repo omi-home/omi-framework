@@ -1,5 +1,5 @@
 // Settings actions: validate with the model, call the api, return the new show (or throw today's message).
-import { PRESETS, validateAccount, wizPresets, wizStep3Models, wizStep3Requests, wizardBody } from "../model/settings_model.js";
+import { GO, PRESETS, validateAccount, wizPresets, wizStep3Models, wizStep3Requests, wizardBody } from "../model/settings_model.js";
 import { fetchModels, call, load } from "../api/settings_api.js";
 
 export async function loadShow() { return load(); }
@@ -71,8 +71,8 @@ export async function wizardNext(state, data, secret) {
     return data;
   }
   if (state.step === 2) {
-    const isApi = state.provider.startsWith("api:");
-    const f = { kind: isApi ? "api" : "subscription", name: state.name, protocol: isApi ? state.provider.slice(4) : null, auth_header: state.auth, base_url: state.url };
+    const go = state.provider === GO.id, isApi = go || state.provider.startsWith("api:");
+    const f = { kind: isApi ? "api" : "subscription", name: state.name, protocol: go ? "openai-chat" : isApi ? state.provider.slice(4) : null, auth_header: state.auth, base_url: go ? GO.url : state.url };
     const bad = validateAccount(f);
     if (bad) throw new Error(bad);
     const body = wizardBody(state, data.quota_sources);

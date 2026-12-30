@@ -1,7 +1,7 @@
 // Settings page: page state, draw, dialogs and event handlers. Pure markup lives in settings_html.js;
 // writes go through use-cases/settings_actions.js (components never import the api layer).
 import { esc } from "../../shared/model/html.js";
-import { HARNESS_LABELS, PRESETS, API_GROUPS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, quotaUrlPlaceholder, suggestSource, tabCounts, wizPresets, wizardSource } from "../model/settings_model.js";
+import { GO, HARNESS_LABELS, PRESETS, API_GROUPS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, quotaUrlPlaceholder, suggestSource, tabCounts, wizPresets, wizardFields, wizardProviders, wizardSource } from "../model/settings_model.js";
 import { DIALOGS, KEYS, TABS, TAB_PANEL_ID, accountsPanel, harnessesPanel, historyList, profilesBoard, providersPanel, squadHelp, squadPanel } from "./settings_html.js";
 import { deleteThing, fetchAccountModels, loadShow, moveAccount, moveProfile, saveAccount as saveAccountAction, saveProfile as saveProfileAction, saveSetting as saveSettingAction, setAccountEnabled, setProfileEnabled, wizardNext } from "../use-cases/settings_actions.js";
 
@@ -138,19 +138,17 @@ async function confirmDelete() {
 }
 
 function wizPaint() {
-  const { step, provider } = wiz, isApi = provider.startsWith("api:"), body = $("#add-b");
+  const { step, provider } = wiz, isApi = provider.startsWith("api:"), fields = wizardFields(provider), body = $("#add-b");
   for (const s of document.querySelectorAll("#add-steps span")) s.classList.toggle("on", Number(s.dataset.s) <= step);
   $("#add-back").hidden = step !== 2; $("#add-next").textContent = step === 3 ? "Add connection" : "Next";
   $("#add-t").textContent = "Add connection";
-  if (step === 1) body.innerHTML = `<p class="full">Which provider is this connection for?</p><div class="pick full">${[
-    ...data.subscriptions.map((s) => ({ id: s.id, label: s.label, hint: s.supported ? `subscription · runs on ${s.harness}` : "not supported yet", dis: !s.supported })),
-    ...API_GROUPS.map(([id, l]) => ({ id, label: l, hint: "API key", dis: false }))].map((o) =>
+  if (step === 1) body.innerHTML = `<p class="full">Which provider is this connection for?</p><div class="pick full">${wizardProviders(data.subscriptions).map((o) =>
     `<label class="${o.dis ? "dis" : ""}"><input type="radio" name="w-prov" value="${esc(o.id)}" ${o.id === provider ? "checked" : ""} ${o.dis ? "disabled" : ""}> ${esc(o.label)}<small>${esc(o.hint)}</small></label>`).join("")}</div>`;
   if (step === 2) body.innerHTML = `<div class="field full"><label for="w-name">Name</label><input id="w-name" autocomplete="off" value="${esc(wiz.name)}"></div>
-    ${isApi ? `<div class="field"><label for="w-pre">Preset</label><select id="w-pre">${wizPresets(provider).map((x) => `<option ${x === wiz.preset ? "selected" : ""}>${esc(x)}</option>`).join("")}</select><span class="hint">fills the base URL</span></div>
+    ${fields.connection ? `${isApi ? `<div class="field"><label for="w-pre">Preset</label><select id="w-pre">${wizPresets(provider).map((x) => `<option ${x === wiz.preset ? "selected" : ""}>${esc(x)}</option>`).join("")}</select><span class="hint">fills the base URL</span></div>
     <div class="field"><label for="w-url">Base URL</label><input id="w-url" value="${esc(wiz.url)}" placeholder="empty = api.anthropic.com (x-api-key only)"></div>` : ""}
-    <div class="field full"><label for="w-qsrc">Quota source</label><select id="w-qsrc">${isApi ? `<option value="">None</option>` : ""}${sources().filter((s) => s.kind === (isApi ? "api" : "subscription")).map((s) => `<option value="${esc(s.id)}" ${s.id === wizardSource(wiz, sources()) ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select><span class="hint">where the board reads this connection's quota or balance</span></div>
-    <div class="field full"><label for="w-tok">${isApi ? "API key" : "Setup-token"}</label><input id="w-tok" type="password" autocomplete="new-password" placeholder="${isApi ? "sk-…" : "paste from claude setup-token"}"><span class="hint">Stored on the board, never shown again.</span></div>
+    <div class="field full"><label for="w-qsrc">Quota source</label><select id="w-qsrc">${isApi ? `<option value="">None</option>` : ""}${sources().filter((s) => s.kind === (isApi ? "api" : "subscription")).map((s) => `<option value="${esc(s.id)}" ${s.id === wizardSource(wiz, sources()) ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select><span class="hint">where the board reads this connection's quota or balance</span></div>` : ""}
+    <div class="field full"><label for="w-tok">${fields.keyLabel}</label><input id="w-tok" type="password" autocomplete="new-password" placeholder="${fields.keyHolder}"><span class="hint">Stored on the board, never shown again.</span></div>
     <p class="err full" id="w-err" role="alert"></p>`;
   if (step === 3) body.innerHTML = `<p class="full">Models this connection may run: tick the ones to keep.</p><div class="pick full">${wiz.models.map((m) =>
     `<label><input type="checkbox" data-wm="${esc(m.n)}" ${m.on ? "checked" : ""}> <span class="mono">${esc(m.n)}</span></label>`).join("") || `<span class="faint">No models yet: fetch or add by hand.</span>`}</div>
@@ -159,7 +157,7 @@ function wizPaint() {
 
 function openWizard(provider) {
   const sup = data.subscriptions.find((s) => s.id === provider);
-  wiz = { step: 1, quota_source: undefined, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", models: [], fetchErr: "", created: null };
+  wiz = { step: 1, quota_source: undefined, provider: sup?.supported || provider === GO.id || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", models: [], fetchErr: "", created: null };
   wizPaint(); $("#dlg-add").showModal();
 }
 function wizPickPreset(p) {
@@ -176,9 +174,10 @@ async function wizNextPage() {
       wizPaint();
     } else if (wiz.step === 2) {
       wiz.name = $("#w-name").value.trim();
-      const isApi = wiz.provider.startsWith("api:");
-      if (isApi) wiz.url = $("#w-url").value.trim();
-      wiz.quota_source = $("#w-qsrc").value || null;
+      if (wizardFields(wiz.provider).connection) {
+        if (wiz.provider.startsWith("api:")) wiz.url = $("#w-url").value.trim();
+        wiz.quota_source = $("#w-qsrc").value || null;
+      }
       const secret = $("#w-tok").value;
       await applyShow(await wizardNext(wiz, data, secret));
       wizPaint();
