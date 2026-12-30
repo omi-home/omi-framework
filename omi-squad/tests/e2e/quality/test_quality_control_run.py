@@ -9,6 +9,7 @@ from unittest import mock
 from fake_ports import FakeWarnings
 from fake_squad import FakeSquad
 from helpers import enable_quality_control, git, run_cli
+from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases import agent_run as agents_agent_run
 from omi_squad.entry import wiring
 from omi_squad.plan.use_cases.next_tasks import next_tasks as plan_next_tasks
@@ -290,6 +291,7 @@ class QualityControlRun(unittest.TestCase):
             run(dataclasses.replace(ports, warnings=warnings), sq, "sandbox/api")
         self.assertEqual(warnings.lines, ["sandbox/api: Docker changed during the run: new container stray"])
         self.assert_only_the_stray_left()
+        self.assertFalse((self.fake.runs(self.qc_item()["key"]) / "acceptance.md").exists())   # no raw agent file
 
     def test_leftovers_of_a_killed_run_go_before_the_agent(self):
         # Catches: a killed run's containers staying for good, or counted as what this run changed.
@@ -885,6 +887,100 @@ class QualityControlRun(unittest.TestCase):
         criteria = (self.fake.runs(stop.key) / "criteria.md").read_text(encoding="utf-8")
         self.assertEqual(criteria.count("- OMI-"), 2, criteria)
         self.assertNotIn("OMI-9", criteria)
+
+    def writes_then(self, rows, end):
+        """A stand-in for the agent run: writes acceptance.md for this sha with `rows`, then calls `end()`."""
+        def agent(*args, **kwargs):
+            (self.fake.runs(self.qc_item()["key"]) / "acceptance.md").write_text(
+                f"develop: {self.sha}\n\n" + HEAD + rows, encoding="utf-8")
+            return end()
+        return agent
+
+    def assert_partial(self, key, results):
+        text = self.report(key)
+        self.assertIn("\npartial: ", text)
+        self.assertEqual({r["id"]: r["result"] for r in parse_report(text)}, results)
+        with self.assertRaises(SquadError):
+            require_accepted(self.ports(), self.sq, "sandbox/api", self.sha)
+
+    def test_a_run_that_stops_for_quota_keeps_its_rows(self):
+        # Catches: the rows of a run that ended without a finished report lost, or its raw file left to pass the gate.
+        with mock.patch.object(agents_agent_run, "agent_run", side_effect=self.writes_then(
+                "| OMI-1.1 | PASS | ran it |  |  |\n", lambda: Outcome("quota", "no profile can run"))):
+            stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(stop.kind, "quota")
+        self.assertIn("1 of 2 criteria kept", stop.detail)
+        self.assert_partial(stop.key, {"OMI-1.1": "PASS", "OMI-1.2": "CANNOT_CHECK"})
+
+    def test_a_run_that_raises_keeps_its_rows(self):
+        def boom():
+            raise InfraError("docker exec: boom")
+        with mock.patch.object(agents_agent_run, "agent_run", side_effect=self.writes_then(
+                "| OMI-1.1 | PASS | ran it |  |  |\n", boom)), \
+                self.assertRaises(InfraError):
+            run(self.ports(), self.sq, "sandbox/api")
+        self.assert_partial(self.qc_item()["key"], {"OMI-1.1": "PASS", "OMI-1.2": "CANNOT_CHECK"})
+
+    def test_a_failed_rewrite_removes_the_raw_report_and_keeps_the_first_error(self):
+        # Catches: the agent's own PASS rows left to pass the release gate, or the rewrite's error hiding the run's.
+        def boom():
+            raise InfraError("docker exec: boom")
+        ports = self.ports()
+        with mock.patch.object(agents_agent_run, "agent_run", side_effect=self.writes_then(PASS_ROWS, boom)), \
+                mock.patch.object(type(ports.reports), "write_report", side_effect=OSError("disk full")), \
+                self.assertRaises(InfraError) as ctx:
+            run(ports, self.sq, "sandbox/api")
+        self.assertIn("boom", str(ctx.exception))
+        self.assertFalse((self.fake.runs(self.qc_item()["key"]) / "acceptance.md").exists())
+
+    def test_a_run_that_writes_nothing_keeps_the_carried_rows(self):
+        # Catches: the carried PASS rows lost when the agent wrote nothing, so the next run asks for all again.
+        self.fake.quality_control = self.fake.quality_control_writes(lambda key, sha: HEAD + PASS_ROWS)
+        first = run(self.ports(), self.sq, "sandbox/api")
+        plan_path = self.sq.root / "docs" / "plans" / "p.md"
+        plan_path.write_text(plan_path.read_text(encoding="utf-8").replace(
+            "Two tasks that share a file.", "Two tasks that share more now."), encoding="utf-8")
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        from fake_squad import result_json
+        self.fake.quality_control = lambda slot, argv, cwd: result_json(session="qc-1")
+        second = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(second.kind, "blocked")
+        self.assertIn("0 of 1 criteria kept", second.detail)
+        asked = []
+
+        def rest(key, sha):
+            asked.append((self.fake.runs(key) / "criteria.md").read_text(encoding="utf-8"))
+            return HEAD + "| OMI-1.1 | PASS | rechecked |  |  |\n"
+        self.fake.quality_control = self.fake.quality_control_writes(rest)
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+        self.assertIn("OMI-1.1", asked[0])
+        self.assertNotIn("OMI-1.2", asked[0])
+        self.assertEqual([r["result"] for r in parse_report(self.report(first.key))], ["PASS", "PASS"])
+
+    def test_a_last_row_cut_after_an_escaped_pipe_is_dropped(self):
+        self.fake.quality_control = self.stalls_after(
+            lambda key, sha: HEAD + "| OMI-1.1 | PASS | ran it |  |  |\n| OMI-1.2 | PASS | ran it |  | a\\|")
+        stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertIn("1 of 2 criteria kept", stop.detail)
+        self.assertEqual({r["id"]: r["result"] for r in parse_report(self.report(stop.key))},
+                         {"OMI-1.1": "PASS", "OMI-1.2": "CANNOT_CHECK"})
+
+    def test_a_row_the_agent_was_not_asked_for_is_not_kept(self):
+        # Catches: a cut-off run's row for a carried criterion replacing the carried row or counted as kept.
+        self.fake.quality_control = self.fake.quality_control_writes(lambda key, sha: HEAD + PASS_ROWS)
+        first = run(self.ports(), self.sq, "sandbox/api")
+        plan_path = self.sq.root / "docs" / "plans" / "p.md"
+        plan_path.write_text(plan_path.read_text(encoding="utf-8").replace(
+            "Two tasks that share a file.", "Two tasks that share more now."), encoding="utf-8")
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.fake.quality_control = self.stalls_after(
+            lambda key, sha: HEAD + "| OMI-1.1 | PASS | rechecked |  |  |\n| OMI-1.2 | FAIL | not asked |  |  |\n")
+        stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertIn("1 of 1 criteria kept", stop.detail)
+        rows = {r["id"]: r for r in parse_report(self.report(first.key))}
+        self.assertEqual((rows["OMI-1.2"]["result"], rows["OMI-1.2"]["evidence"]), ("PASS", "ran the check"))
 
     def second_feature(self):
         """A second done feature, OMI-4 (tasks OMI-5 on b.go and c.go, OMI-6 on c.go), whose plan links the same spec

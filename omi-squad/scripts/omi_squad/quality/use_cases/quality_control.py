@@ -8,7 +8,6 @@ from ..domain.report import _carried_rows, _render_report, parse_report, stand_i
 from ..ports import Board, Ports
 from .bugs import bug_files, create_bug, open_qc_bugs, sync_bug_files
 from .features_since import features_since, unreleased_tasks
-from ...agents.domain.report import Outcome
 from ...pipeline.domain.stops import Stop
 from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.paths import hub_path
@@ -17,7 +16,7 @@ from ...shared.domain.squad import Squad
 ROLE = "quality-control-engineer"
 LABEL = "quality-control"
 NOT_REPORTED = "not reported by the quality control agent"
-PARTIAL = "partial:"   # the header line of the report a run cut off by its time limit left
+PARTIAL = "partial:"   # the header line of the report a run that did not finish left
 
 
 def _chore_key(board: Board, repo: str) -> str:
@@ -83,7 +82,6 @@ def _previous(p: Ports, sq: Squad, key: str, criteria: list[dict], new_sha: str)
     return carried, check
 
 
-
 def _merged_rows(criteria: list[dict], reported: list[dict], carried: list[dict]) -> list[dict]:
     """The rows the agent reported for the ids it checked and the carried PASS rows, in criteria order."""
     checked = {row["id"]: row for row in reported}
@@ -116,20 +114,34 @@ def _whole_rows(text: str) -> list[dict]:
                                   if line.rstrip().endswith("|") and not line.rstrip().endswith("\\|")))
 
 
-def _keep_cut_off(p: Ports, key: str, sha: str, criteria: list[dict], check_ids: set[str], carried: list[dict],
-                  outcome: Outcome) -> Outcome:
-    """A run cut off by its time limit: when its acceptance.md names this sha, its whole rows are written back as a
-    partial report (the next run for this sha asks only for the rest); else that file is not trusted and goes."""
-    if not p.reports.has_report(key):
-        return outcome
-    if p.reports.report_sha(key) != sha:
+def _keep_partial(p: Ports, key: str, sha: str, criteria: list[dict], check_ids: set[str],
+                  carried: list[dict]) -> str | None:
+    """A run that ended with no finished report: its whole rows, when its acceptance.md names this sha, and the
+    carried rows are written back as a partial report, the rest `CANNOT_CHECK` (the next run for this sha asks only
+    for those). Else no row is kept and the agent's file goes. Returns the `<n> of <m> criteria kept` note, None
+    when nothing was kept."""
+    reported = []
+    if p.reports.has_report(key) and p.reports.report_sha(key) == sha:
+        reported = [row for row in _whole_rows(p.reports.report_text(key) or "") if row["id"] in check_ids]
+    if not reported and not carried:
         p.reports.remove_report(key)
-        return outcome
-    reported = [row for row in _whole_rows(p.reports.report_text(key) or "") if row["id"] in check_ids]
+        return None
     kept = f"{len({row['id'] for row in reported})} of {len(check_ids)} criteria kept"
     head, _, rest = _render_report(sha, _merged_rows(criteria, reported, carried)).partition("\n")
     p.reports.write_report(key, f"{head}\n{PARTIAL} {kept}\n{rest}")
-    return Outcome(outcome.kind, _joined(outcome.detail, [kept]))
+    return kept
+
+
+def _keep_partial_or_remove(p: Ports, key: str, *args) -> None:
+    """For a run that raised: `_keep_partial`, or no acceptance.md at all when that fails, so no raw agent file can
+    pass the release gate. Raises nothing: the run's own exception goes on."""
+    try:
+        _keep_partial(p, key, *args)
+    except Exception:
+        try:
+            p.reports.remove_report(key)
+        except Exception:
+            pass   # nothing more to do here; the run's exception says what went wrong
 
 
 def _joined(detail: str, notes: list[str]) -> str:
@@ -230,7 +242,7 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[di
                         for row in criteria if row["id"] in check_ids and row.get("source")})
         p.reports.copy_context(key, cited)
         p.reports.snapshot_board(key)   # before `review`: a failure here must not strand the chore at review
-        rows = None
+        rows, kept = None, None
         # F7: stage review while the agent runs.
         # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
         # _chore_key/reports find the chore whatever its stage.
@@ -245,18 +257,22 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[di
             if outcome.kind == "ok" and p.reports.has_report(key):
                 rows = _merged_rows(criteria, p.reports.rows(key), carried)
                 p.reports.write_report(key, _render_report(sha, rows))
-            elif outcome.kind == "stalled":
-                outcome = _keep_cut_off(p, key, sha, criteria, check_ids, carried, outcome)
+            else:
+                kept = _keep_partial(p, key, sha, criteria, check_ids, carried)
+        except BaseException:
+            _keep_partial_or_remove(p, key, sha, criteria, check_ids, carried)
+            raise
         finally:
             # only after the rewrite: a dead daemon cannot leave the agent's raw file trusted
             try:
                 notes = _leave_docker(p, sq, key, before, notes)
             finally:
                 p.board.move_stage(key, "done")
+        kept_notes = [kept] if kept else []
         if outcome.kind != "ok":
-            return Stop(key, outcome.kind, _joined(outcome.detail, notes))
+            return Stop(key, outcome.kind, _joined(outcome.detail, kept_notes + notes))
         if rows is None:
-            return Stop(key, "blocked", _joined("quality control agent wrote no acceptance.md", notes))
+            return Stop(key, "blocked", _joined("quality control agent wrote no acceptance.md", kept_notes + notes))
         return _stop(p, repo, key, criteria, rows, _stand_in_notes(rows) + notes)
     except BaseException as exc:
         _carry(p, repo, exc, notes)
