@@ -219,6 +219,15 @@ class Skill(unittest.TestCase):
         for word in ("$OMI_QC_SCRATCH", "docker run --rm", "prune", "privileged", "`not on real Docker:`"):
             self.assertIn(word, section)
 
+    def test_quality_control_template_reaches_a_port_on_the_host(self):
+        # Catches: the QC agent unable to reach a port published on the host's 127.0.0.1, or told it may connect
+        # other containers to a network.
+        text = (PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        section = " ".join(text.partition("\n## Docker\n")[2].partition("\n## ")[0].split())
+        for words in ("`127.0.0.1`", '`docker network connect <network> "$(hostname)"`',
+                      "use the service name and the container port", "allowed for your own container only"):
+            self.assertIn(words, section)
+
     def test_reviewer_runs_architecture_check(self):
         # Catches: the reviewer role template no longer running the review skill's Architecture check.
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")

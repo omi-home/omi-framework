@@ -27,6 +27,9 @@ When `$OMI_QC_SCRATCH` is set, `docker` is the host's real Docker, with other pr
 - Do not delete a throwaway workspace's folder: the squad finds what to remove by it.
 - Never stop, remove, change or enter a container, volume or image you did not create. No `prune`.
 - No mount from outside `$OMI_QC_SCRATCH`, and no privileged container.
+- To reach a port the product publishes on the host's `127.0.0.1`, connect your own container to the product's
+  network (`docker network connect <network> "$(hostname)"`) and use the service name and the container port.
+  That is allowed for your own container only.
 
 When it is not set, there is no Docker. Check a criterion that needs it with a stand-in you write, and start its
 evidence with `not on real Docker:`. Needing Docker alone does not make a criterion `CANNOT_CHECK`.

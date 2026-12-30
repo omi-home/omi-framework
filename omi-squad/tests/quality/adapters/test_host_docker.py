@@ -15,6 +15,7 @@ from omi_squad.shared.domain.squad import Squad, label_of
 LISTS = {"container": ("docker", "ps", "-a"), "volume": ("docker", "volume", "ls"),
          "image": ("docker", "image", "ls")}
 REMOVALS = (["docker", "rm"], ["docker", "volume", "rm"], ["docker", "rmi"])
+COMPOSE_LIST = ("docker", "ps", "-a", "--filter", "label=com.docker.compose.project")
 
 
 class HostDockerCase(unittest.TestCase):
@@ -117,7 +118,7 @@ class Clean(HostDockerCase):
         self.assertCountEqual(removed[:2], [["docker", "rm", "-f", "-v", "c1"], ["docker", "rm", "-f", "-v", "c2"]])
         self.assertEqual(removed[2:], [["docker", "volume", "rm", "v2"], ["docker", "rmi", "img:1"],
                                        ["docker", "rmi", "img:2"], ["docker", "rmi", "i3"], ["docker", "rmi", "i4"]])
-        listed = {a for c in self.fake.calls for a in c if a.startswith("label=")}
+        listed = {a for c in self.fake.calls for a in c if a.startswith("label=omi.squad")}
         self.assertEqual(listed, {f"label=omi.squad={one}", f"label=omi.squad={two}"})
         self.assertFalse(self.scratch.exists())
 
@@ -127,7 +128,7 @@ class Clean(HostDockerCase):
         self.assertEqual(host.clean("OMI-9"), [])
         self.scratch.mkdir(parents=True)
         self.assertEqual(host.clean("OMI-9"), [])
-        self.assertEqual(self.fake.calls, [])
+        self.assertEqual([c[:5] for c in self.fake.calls], [list(COMPOSE_LIST)] * 2)   # the Compose stacks only
         self.assertFalse(self.scratch.exists())
 
     def test_a_failed_removal_is_named_and_the_rest_goes_on(self):
@@ -196,6 +197,72 @@ class Clean(HostDockerCase):
         self.scratch.mkdir(parents=True)
         with mock.patch("shutil.rmtree", side_effect=PermissionError("in use")):
             self.assertEqual(self.use({}).clean("OMI-9"), [f"not removed: folder {self.scratch}: in use"])
+
+
+class CleanCompose(HostDockerCase):
+    """A Compose stack the agent started from the scratch folder carries no workspace label: its working folder
+    label ties it to the run."""
+
+    def stacks(self, *rows, project_rows=None):
+        """The host with Compose containers `(id, project, working folder)`, and each project's volume and network
+        `<project>_data` / `<project>_default`. Records whether the scratch folder was still there at each removal."""
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        answers = {COMPOSE_LIST: (0, "".join(f"{id_}\t{id_}-name\t{project}\t{folder}\n"
+                                             for id_, project, folder in rows))}
+        for project in {project for _, project, _ in rows}:
+            only = ("--filter", f"label=com.docker.compose.project={project}")
+            answers[("docker", "volume", "ls", *only)] = (0, f"{project}_data\n")
+            answers[("docker", "network", "ls", *only)] = (0, f"{project}_default\n")
+        host = self.use(answers)
+        fake, self.folder_at_removal = self.fake, []
+
+        def run(argv, **kwargs):
+            if "rm" in argv[1:3]:
+                self.folder_at_removal.append(self.scratch.exists())
+            return fake(argv, **kwargs)
+        patch = mock.patch.object(docker_cli, "run", run)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return host
+
+    def compose_removals(self):
+        return [c for c in self.fake.calls if "rm" in c[1:3]]
+
+    def test_a_stack_from_the_scratch_folder_goes_with_its_volumes_and_networks(self):
+        # Catches: a cut-off run's stack left running for the next one, its data or network kept, a volume removed
+        # while a container still holds it, or the folder gone first.
+        inside = docker_path(self.scratch / "ws1" / "deploy")
+        host = self.stacks(("c1", "app", inside), ("c2", "app", docker_path(self.scratch)))
+        self.assertEqual(host.clean("OMI-9"), [])
+        self.assertEqual(self.compose_removals(), [
+            ["docker", "rm", "-f", "-v", "c1"], ["docker", "rm", "-f", "-v", "c2"],
+            ["docker", "volume", "rm", "app_data"], ["docker", "network", "rm", "app_default"]])
+        self.assertEqual(self.folder_at_removal, [True] * 4)
+        self.assertFalse(self.scratch.exists())
+
+    def test_a_stack_from_elsewhere_or_beside_the_scratch_folder_stays(self):
+        # Catches: another project's stack removed, or a folder that only starts with the scratch folder's name
+        # (`OMI-9-2`, `OMI-90`) taken for it.
+        for folder in ("/home/user/shop", docker_path(self.scratch.parent / "OMI-9-2"),
+                       docker_path(self.scratch.parent / "OMI-90" / "ws"), ""):
+            with self.subTest(folder=folder):
+                host = self.stacks(("c1", "shop", folder))
+                self.assertEqual(host.clean("OMI-9"), [])
+                self.assertEqual(self.compose_removals(), [])
+                self.assertEqual([c for c in self.fake.calls if c[1] in ("volume", "network")], [])
+
+    def test_a_project_name_shared_with_a_stack_elsewhere_keeps_its_volumes_and_networks(self):
+        # Catches: the data of somebody else's stack of the same project name removed with the run's own one.
+        host = self.stacks(("c1", "app", docker_path(self.scratch / "ws1")), ("c3", "app", "/home/user/app"))
+        self.assertEqual(host.clean("OMI-9"), [
+            "Compose project app also runs from outside the scratch folder: only its containers from the scratch "
+            "folder were removed, its volumes and networks stayed"])
+        self.assertEqual(self.compose_removals(), [["docker", "rm", "-f", "-v", "c1"]])
+
+    def test_a_failed_removal_is_named(self):
+        host = self.stacks(("c1", "app", docker_path(self.scratch)))
+        self.fake.answers = {("docker", "network", "rm"): (1, ""), **self.fake.answers}
+        self.assertEqual(host.clean("OMI-9"), ["not removed: network app_default: docker network failed"])
 
 
 if __name__ == "__main__":

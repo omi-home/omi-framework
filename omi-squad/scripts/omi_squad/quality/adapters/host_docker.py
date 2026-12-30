@@ -1,8 +1,8 @@
 """The host's Docker around a quality control run: lists what is there, and removes what the run's throwaway
-workspaces made. Implements the quality HostDocker port."""
+workspaces and Compose stacks made. Implements the quality HostDocker port."""
 import os
 import shutil
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ..domain.docker_changes import Resource
 from ...shared.adapters.docker import cli as docker_cli
@@ -17,6 +17,10 @@ KINDS = {"container": (["docker", "ps", "-a"], "{{.ID}} {{.Names}}", ["docker", 
          "volume": (["docker", "volume", "ls"], "{{.Name}} {{.Name}}", ["docker", "volume", "rm"]),
          "image": (["docker", "image", "ls"], "{{.ID}} {{.Repository}}:{{.Tag}}", ["docker", "rmi"])}
 SQUAD_LABEL = ' {{.Label "omi.squad"}}'
+PROJECT = "com.docker.compose.project"
+# Tabs: a working folder may hold spaces; it comes last, so even a tab in it stays in that field.
+COMPOSE_ROW = "\t".join(["{{.ID}}", "{{.Names}}", f'{{{{.Label "{PROJECT}"}}}}',
+                         f'{{{{.Label "{PROJECT}.working_dir"}}}}'])
 
 
 def _listed(kind: str, squad: str | None = None) -> list[tuple[str, str, str]]:
@@ -30,6 +34,48 @@ def _listed(kind: str, squad: str | None = None) -> list[tuple[str, str, str]]:
         id_, name, owner = [*line.split(" "), "", ""][:3]
         rows.append((id_, id_ if name in ("", "<none>:<none>") else name, owner))
     return rows
+
+
+def _inside(folder: str, scratch: PurePosixPath) -> bool:
+    """`folder` is the scratch folder or below it, compared as whole path parts (`OMI-9-2` is not `OMI-9`)."""
+    return bool(folder) and PurePosixPath(folder).parts[:len(scratch.parts)] == scratch.parts
+
+
+def _remove(kind: str, remove: list[str], target: str, name: str, stayed: list[str]) -> None:
+    try:
+        docker_cli.run([*remove, target])
+    except InfraError as exc:
+        stayed.append(f"not removed: {kind} {name}: {exc}")
+
+
+def _clean_compose(scratch: PurePosixPath) -> list[str]:
+    """Remove each Compose project started from the scratch folder (its working folder label, in the Docker host's
+    form): its containers, then the volumes and networks of its project label. A project name that also runs from
+    elsewhere keeps those, and only its containers from the scratch folder go. Returns a line for what stayed."""
+    projects: dict[str, list[tuple[str, str]]] = {}
+    elsewhere = set()
+    for line in docker_cli.lines(docker_cli.run(["docker", "ps", "-a", "--filter", f"label={PROJECT}",
+                                                 "--format", COMPOSE_ROW])):
+        id_, name, project, folder = [*line.split("\t", 3), "", "", ""][:4]
+        if not project:
+            continue
+        if _inside(folder, scratch):
+            projects.setdefault(project, []).append((id_, name))
+        else:
+            elsewhere.add(project)
+    stayed = []
+    for project, containers in sorted(projects.items()):
+        for id_, name in containers:
+            _remove("container", KINDS["container"][2], id_, name, stayed)
+        if project in elsewhere:
+            stayed.append(f"Compose project {project} also runs from outside the scratch folder: only its containers "
+                          "from the scratch folder were removed, its volumes and networks stayed")
+            continue
+        for kind in ("volume", "network"):
+            for name in docker_cli.lines(docker_cli.run(["docker", kind, "ls", "--filter",
+                                                         f"label={PROJECT}={project}", "--format", "{{.Name}}"])):
+                _remove(kind, ["docker", kind, "rm"], name, name, stayed)
+    return stayed
 
 
 def _remove_tree(folder: Path) -> None:
@@ -67,21 +113,19 @@ class HostDocker:
     def clean(self, key: str) -> list[str]:
         """Remove what the throwaway workspaces of the run's scratch folder made, known by their labels, then the
         folder. Returns a line for each thing that stayed. A second call tries again what stayed the first time,
-        its folder gone or not. A failed listing raises and keeps the folder: a later run finds the labels by it."""
+        its folder gone or not. A failed listing raises and keeps the folder: a later run finds the labels by it.
+        The Compose stacks started from the folder go first: they carry no workspace label."""
         scratch = Path(qc_work_dir(self.sq, key))
         labels = self._labels.setdefault(key, set())
         labels.update(label_of(docker_path(Path(parent)))
                       for parent, dirs, _ in os.walk(scratch) if ".omi" in dirs)
-        stayed = []
+        stayed = _clean_compose(PurePosixPath(docker_path(scratch)))
         for kind, (_, _, remove) in KINDS.items():
             for squad in sorted(labels):
                 for id_, name, _ in _listed(kind, squad):
                     # An image goes by its tag, when it has one: by id, one with two tags needs `-f`.
                     target = name if kind == "image" and "<none>" not in name else id_
-                    try:
-                        docker_cli.run([*remove, target])
-                    except InfraError as exc:
-                        stayed.append(f"not removed: {kind} {name}: {exc}")
+                    _remove(kind, remove, target, name, stayed)
         if scratch.exists():
             try:
                 _remove_tree(scratch)
