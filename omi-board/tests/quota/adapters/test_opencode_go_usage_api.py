@@ -64,7 +64,9 @@ class OpencodeGoUsageApiTest(unittest.TestCase):
         answer = usage()
         del answer["rolling"]
         self.assertEqual(windows({"usage": answer}), ["weekly", "monthly"])
-        self.assertEqual(windows({"usage": usage(weekly=None)}), ["five_hour", "monthly"])
+        for window in (None, "soon", [1]):
+            with self.subTest(window=window):
+                self.assertEqual(windows({"usage": usage(weekly=window)}), ["five_hour", "monthly"])
 
     def test_percent_not_a_number_skips_that_window(self):
         for percent in ("30", None, True, float("nan"), float("inf")):
