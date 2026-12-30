@@ -89,6 +89,18 @@ class Rules(unittest.TestCase):
         self.assertEqual(result.violations, [])
         self.assertEqual([(v.rule, v.path) for v in result.ruled], [("lost-comments", "p/a.py")])
 
+    def test_excused_comment_leaves_the_change_wide_total(self):
+        # Catches: an excused file's lost comment still counted against the others, so a comment that only
+        # moved from b.py to c.py is refused as lost.
+        diff = ("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,1 +1,0 @@\n-# stale note\n"
+                "diff --git a/b.py b/b.py\n--- a/b.py\n+++ b/b.py\n@@ -1,1 +1,0 @@\n-# moved note\n"
+                "diff --git a/c.py b/c.py\n--- a/c.py\n+++ b/c.py\n@@ -0,0 +1,1 @@\n+# moved note\n")
+        result = check_change(task(files=("a.py", "b.py", "c.py")),
+                              FakeChangeSource(changed=["a.py", "b.py", "c.py"], diff=diff),
+                              report="Ruling: comment a.py it named the old limit\n")
+        self.assertEqual(result.violations, [])
+        self.assertEqual([(v.rule, v.path) for v in result.ruled], [("lost-comments", "a.py")])
+
     def test_scope_ruling_does_not_excuse_a_comment(self):
         # Catches: a plain Ruling naming the file excusing its lost comments too.
         result = check_change(task(), FakeChangeSource(changed=["p/a.py"], diff=COMMENT_DIFF),

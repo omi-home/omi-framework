@@ -103,10 +103,12 @@ def check_change(task: LintTask, source: ChangeSource, report: str | None = None
     if "tests" not in task.allow:
         violations += lost_tests(count_tests(diff), task.excused)
     if "comments" not in task.allow:
-        losses = lost_comments(count_comments(diff), task.excused)
+        counts = count_comments(diff)
+        losses = lost_comments(counts, task.excused)
         excused = comments_excused(report or "", [v.path for v in losses if v.rule == "lost-comments"])
         ruled += [v for v in losses if v.rule == "lost-comments" and v.path in excused]
-        violations += [v for v in losses if v not in ruled]
+        # Judged again without the excused files, as `task.excused` is: their loss leaves the total.
+        violations += lost_comments(counts, task.excused | excused)
     duplicates: list[Violation] = []
     hidden: list[Violation] = []
     for path in changed:
