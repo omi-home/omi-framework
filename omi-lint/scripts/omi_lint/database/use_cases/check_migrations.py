@@ -43,6 +43,7 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
         created: dict[str, set[str]] = {}
         left: dict[str, set[str]] = {}
         gone: dict[str, set[str]] = {}
+        forwards: dict[str, str] = {}
         parsed: list[tuple[str, list]] = []
         later_fk: set[tuple[str, str]] = set()
         not_fk: set[tuple[str, str]] = set()
@@ -56,14 +57,18 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
             if rel.endswith(".sql"):
                 left[rel] = tables_left(forward)
                 gone[rel] = tables_gone(forward)
+                forwards[rel] = forward
             else:
                 # shortcut: only .sql migrations read what they leave behind; give .py and .cs the same when one drops or renames.
                 created[rel] = {table.name for table in (PARSERS[PurePath(rel).suffix](forward)[0] if forward else [])
                                 if table.created}
             later_fk |= {(table, column) for table, column, _ in foreign_keys}
         sql_rels = [rel for rel in migration_rels if rel.endswith(".sql")]
+        before: set[str] = set()
         for pos, rel in enumerate(sql_rels):
-            created[rel] = left[rel] - set().union(*(gone[later] for later in sql_rels[pos + 1:]))
+            after = tables_left(forwards[rel], before)
+            created[rel] = (left[rel] | (after - before)) - set().union(*(gone[later] for later in sql_rels[pos + 1:]))
+            before = after
         for rel, tables in parsed:  # a foreign key may be added in a later migration file
             for table in tables:
                 for column in table.columns:

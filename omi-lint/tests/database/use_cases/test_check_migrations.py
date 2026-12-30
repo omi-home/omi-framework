@@ -79,15 +79,19 @@ def test_rollback_written_first_does_not_hide_the_forward_tables():
     assert rollback_case("0001.cs", cs) == ["table 'Orders' is in no erDiagram of the docs"]
 
 
-def migration_case(migrations, texts, drawn):
-    """db-docs problems of the given migration files, the docs' erDiagram naming `drawn`."""
+def migration_violations(migrations, texts, drawn):
     files = FakeMigrationFiles(
         migrations=list(migrations),
         texts={**texts, "d.md": "```mermaid\nerDiagram\n" + "".join(f"    {name}\n" for name in drawn) + "```\n"},
         docs=["d.md"],
     )
     state = FakeStateStore({"apps": {"api": {"migrations": {rel: "old" for rel in migrations}, "docs": {"d.md": "a"}}}})
-    return [v.problem for v in check_migrations(config(), files, state) if v.rule == "db-docs"]
+    return [v for v in check_migrations(config(), files, state) if v.rule == "db-docs"]
+
+
+def migration_case(migrations, texts, drawn):
+    """db-docs problems of the given migration files, the docs' erDiagram naming `drawn`."""
+    return [v.problem for v in migration_violations(migrations, texts, drawn)]
 
 
 def test_sql_rollback_marker_ends_the_forward_text():
@@ -144,3 +148,23 @@ def test_a_drop_in_a_comment_is_not_a_statement():
     text = f"CREATE TABLE a ({T});\n-- DROP TABLE a\n"
     assert migration_case(["0001.sql"], {"0001.sql": text}, ["customers"]) == [
         "table 'a' is in no erDiagram of the docs"]
+
+
+def test_a_table_renamed_in_a_later_file_is_demanded_of_that_file():
+    # Catches: a rename across files demanded of neither file.
+    texts = {"0001.sql": f"CREATE TABLE draft ({T});\n", "0002.sql": "ALTER TABLE draft RENAME TO orders;\n"}
+    found = migration_violations(["0001.sql", "0002.sql"], texts, ["customers"])
+    assert [(v.path, v.problem) for v in found] == [
+        ("0002.sql", "table 'orders' is in no erDiagram of the docs")]
+
+
+def test_a_table_renamed_in_a_later_file_passes_when_drawn():
+    texts = {"0001.sql": f"CREATE TABLE draft ({T});\n", "0002.sql": "ALTER TABLE draft RENAME TO orders;\n"}
+    assert migration_case(["0001.sql", "0002.sql"], texts, ["orders"]) == []
+
+
+def test_a_rebuild_in_a_later_file_keeps_the_earlier_table_drawn():
+    texts = {"0001.sql": f"CREATE TABLE orders ({T});\n",
+             "0002.sql": f"CREATE TABLE orders_new ({T});\nDROP TABLE orders;\n"
+                         "ALTER TABLE orders_new RENAME TO orders;\n"}
+    assert migration_case(["0001.sql", "0002.sql"], texts, ["orders"]) == []
