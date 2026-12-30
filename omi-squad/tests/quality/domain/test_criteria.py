@@ -93,14 +93,22 @@ class CriteriaTests(unittest.TestCase):
         self.assertEqual([r["text"] for r in criteria_for(feature, self.read)], ["From the spec"])
 
     def test_merge_equal_keeps_the_first_of_each_source_and_text(self):
-        # Catches: a criterion two features share checked twice, or a same text of another source dropped.
-        rows = [{"id": "OMI-1.1", "text": "Works", "source": "spec.md:Acceptance criteria"},
-                {"id": "OMI-1.2", "text": "Stops", "source": "spec.md:Acceptance criteria"},
-                {"id": "OMI-2.1", "text": "Works", "source": "spec.md:Acceptance criteria"},
-                {"id": "OMI-2.2", "text": "Works", "source": "plan.md:Acceptance criteria"},
-                {"id": "OMI-3.1", "text": "no written criteria", "source": "none"},
-                {"id": "OMI-4.1", "text": "no written criteria", "source": "none"}]
-        self.assertEqual([r["id"] for r in merge_equal(rows)], ["OMI-1.1", "OMI-1.2", "OMI-2.2", "OMI-3.1", "OMI-4.1"])
+        # Catches: a criterion two features share checked twice, a same text of another source dropped, or the
+        # features of a merged row lost (OMI-651).
+        def row(id_, text, source):
+            return {"id": id_, "feature": id_.rsplit(".", 1)[0], "text": text, "source": source}
+        rows = [row("OMI-1.1", "Works", "spec.md:Acceptance criteria"),
+                row("OMI-1.2", "Stops", "spec.md:Acceptance criteria"),
+                row("OMI-2.1", "Works", "spec.md:Acceptance criteria"),
+                row("OMI-2.2", "Works", "plan.md:Acceptance criteria"),
+                row("OMI-3.1", "Works", "spec.md:Acceptance criteria"),
+                row("OMI-4.1", "no written criteria", "none"),
+                row("OMI-5.1", "no written criteria", "none")]
+        merged = merge_equal(rows)
+        self.assertEqual([(r["id"], r["feature"], r["features"]) for r in merged], [
+            ("OMI-1.1", "OMI-1", ["OMI-1", "OMI-2", "OMI-3"]), ("OMI-1.2", "OMI-1", ["OMI-1"]),
+            ("OMI-2.2", "OMI-2", ["OMI-2"]), ("OMI-4.1", "OMI-4", ["OMI-4"]), ("OMI-5.1", "OMI-5", ["OMI-5"])])
+        self.assertNotIn("features", rows[0])   # the input rows stay as they were
 
     def test_no_written_criteria_fallback(self):
         feature = {"key": "OMI-9", "links": []}

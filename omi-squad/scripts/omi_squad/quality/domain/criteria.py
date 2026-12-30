@@ -77,12 +77,16 @@ def criteria_for(feature: dict, read: Callable[[str], str | None]) -> list[dict]
 
 
 def merge_equal(rows: list[dict]) -> list[dict]:
-    """The first row of each (source, text): a criterion two features share is checked once. A fallback row (source
-    `none`) names its own feature and is never merged."""
-    seen: set[tuple[str, str]] = set()
+    """The first row of each (source, text): a criterion two features share is checked once. It keeps its first
+    `feature` and gains `features`, all of them in order. A fallback row (source `none`) names its own feature and is
+    never merged."""
+    first: dict[tuple[str, str], dict] = {}
     kept = []
     for row in rows:
-        if row["source"] == "none" or (row["source"], row["text"]) not in seen:
-            seen.add((row["source"], row["text"]))
-            kept.append(row)
+        same = first.get((row["source"], row["text"])) if row["source"] != "none" else None
+        if same is None:
+            same = first[(row["source"], row["text"])] = {**row, "features": [row["feature"]]}
+            kept.append(same)
+        elif row["feature"] not in same["features"]:
+            same["features"].append(row["feature"])
     return kept

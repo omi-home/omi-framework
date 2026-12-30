@@ -886,6 +886,42 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(criteria.count("- OMI-"), 2, criteria)
         self.assertNotIn("OMI-9", criteria)
 
+    def second_feature(self):
+        """A second done feature, OMI-4 (tasks OMI-5 on b.go and c.go, OMI-6 on c.go), whose plan links the same spec
+        as OMI-1's; the spec holds the one criterion both share."""
+        (self.sq.root / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        (self.sq.root / "docs" / "specs" / "s.md").write_text("## Acceptance criteria\n- Both features run\n",
+                                                              encoding="utf-8")
+        plan = (self.sq.root / "docs" / "plans" / "p.md").read_text(encoding="utf-8")
+        (self.sq.root / "docs" / "plans" / "q.md").write_text(
+            plan.replace("Create: `a.go`", "Create: `b.go`").replace("Modify: `shared.go`", "Modify: `c.go`")
+                .replace("# Two Tasks Plan", "# Second Plan"), encoding="utf-8")
+        self.assertEqual(self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"],
+                         ["OMI-4", "OMI-5", "OMI-6"])
+        self.board.call("doc", "approve", "docs/plans/q.md")
+        runs = self.fake.runs("OMI-5")
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
+        self.board.move_status("OMI-5", "done")
+        self.board.move_status("OMI-6", "done")
+
+    def test_a_shared_criterion_is_checked_again_after_a_merge_in_any_of_its_features(self):
+        # Catches: a merged criterion carried over because only its first feature was untouched, or its bug given
+        # the Files of that feature alone (OMI-651).
+        self.second_feature()
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: HEAD + "| OMI-1.1 | PASS | ran both |  |  |\n")
+        first = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+        self.fake.push_to_develop({"b.go": "package a // touched\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: HEAD + "| OMI-1.1 | FAIL | the second one fails | runs vs fails |  |\n")
+        second = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(second.kind, "failed")
+        bug = second.detail.split("-> ")[1].split(";")[0].strip()
+        self.assertEqual({f["path"] for f in self.board.show(bug)["files"]}, {"a.go", "shared.go", "b.go", "c.go"})
+
     def test_the_clean_uses_the_last_record_before_the_new_one_is_written(self):
         # Catches: the record written before the clean, so the clean keeps what the previous run made.
         ports, sq = self.docker_on()

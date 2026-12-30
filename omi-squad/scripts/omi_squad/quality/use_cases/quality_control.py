@@ -41,6 +41,11 @@ def _feature_files(board: Board, feature_key: str) -> set[str]:
     return files
 
 
+def _features(row: dict) -> list[str]:
+    """Every feature a criterion stands for: more than one when merge_equal merged it."""
+    return row.get("features") or [row["feature"]]
+
+
 def _same(a: str, b: str) -> bool:
     return " ".join(a.split()) == " ".join(b.split())
 
@@ -69,7 +74,14 @@ def _previous(p: Ports, sq: Squad, key: str, criteria: list[dict], new_sha: str)
             feature_files[feature] = _feature_files(p.board, feature)
         return p.git.touched(hb, prev_sha, new_sha, feature_files[feature])
 
-    return _carried_rows(criteria, prev, p.reports.criterion_texts(key), touched)
+    texts = p.reports.criterion_texts(key)
+    carried, check = [], set()
+    for row in criteria:   # a criterion features share is checked again when any of them saw a merge
+        kept, asked = _carried_rows([row], prev, texts, lambda _, row=row: any(map(touched, _features(row))))
+        carried += kept
+        check |= asked
+    return carried, check
+
 
 
 def _merged_rows(criteria: list[dict], reported: list[dict], carried: list[dict]) -> list[dict]:
@@ -202,7 +214,7 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[di
         # F8: everything carries over; no agent run, just refresh the sha. A cut-off run's rows may hold a FAIL.
         rows = sorted(carried, key=lambda r: [c["id"] for c in criteria].index(r["id"]))
         p.reports.write_report(key, _render_report(sha, rows))
-        return _stop(p, repo, key, rows, _stand_in_notes(rows))
+        return _stop(p, repo, key, criteria, rows, _stand_in_notes(rows))
     before, notes = {}, []
     try:
         if sq.quality_control_docker:
@@ -245,21 +257,34 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[di
             return Stop(key, outcome.kind, _joined(outcome.detail, notes))
         if rows is None:
             return Stop(key, "blocked", _joined("quality control agent wrote no acceptance.md", notes))
-        return _stop(p, repo, key, rows, _stand_in_notes(rows) + notes)
+        return _stop(p, repo, key, criteria, rows, _stand_in_notes(rows) + notes)
     except BaseException as exc:
         _carry(p, repo, exc, notes)
         raise
 
 
-def _stop(p: Ports, repo: str, key: str, rows: list[dict], notes: list[str]) -> Stop:
+def _bug_files(board: Board, crit: dict, row: dict) -> list[dict] | None:
+    """The bug Files of a FAIL row: those of each feature the criterion stands for, without repeats."""
+    files, seen = [], set()
+    for feature in _features(crit):
+        for f in bug_files(board, feature, row) or []:
+            path = f["path"] if isinstance(f, dict) else str(f)
+            if path not in seen:
+                seen.add(path)
+                files.append(f)
+    return files or None
+
+
+def _stop(p: Ports, repo: str, key: str, criteria: list[dict], rows: list[dict], notes: list[str]) -> Stop:
     """The Stop of a finished report: a bug for each FAIL row, the notes after what it says already."""
+    by_id = {crit["id"]: crit for crit in criteria}
     failed = [r for r in rows if r["result"] == "FAIL"]
     cannot = [r for r in rows if r["result"] == "CANNOT_CHECK" and not r.get("accepted")]
     if failed:
         detail_parts = []
         for row in failed:
             # F11: Files come from the owning plan task only; none found -> `needs plan` below.
-            files = bug_files(p.board, row["id"].rsplit(".", 1)[0], row)
+            files = _bug_files(p.board, by_id.get(row["id"], {"feature": row["id"].rsplit(".", 1)[0]}), row)
             bug = create_bug(p.board, repo, row, files)
             if files:
                 sync_bug_files(p.board, bug, files)
