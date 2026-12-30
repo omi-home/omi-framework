@@ -6,7 +6,7 @@ from .review_plan import review_plan
 from .suite_after_merge import has_related, suite_after_merge, suite_key
 from ..domain.stops import ACTIVE, Stop, waits_for_main
 from ..ports import Ports
-from ...shared.domain.errors import InfraError, SquadError
+from ...shared.domain.errors import ConfigError, InfraError, SquadError
 from ...shared.domain.kinds import TASK_KINDS
 from ...shared.domain.squad import Squad
 
@@ -131,11 +131,11 @@ def finish(p: Ports, sq: Squad, result: list[Stop], all_merged: bool = False) ->
         p.containers.stop_all(keep={i["key"] for i in items if i["kind"] not in TASK_KINDS}
                               | {"release"} | {suite_key(repo) for repo in repos})
         for repo in repos:
-            if not has_related(p, sq, repo):
-                continue
             try:
+                if not has_related(p, sq, repo):
+                    continue
                 stop = suite_after_merge(p, sq, repo)
-            except SquadError as exc:
+            except (SquadError, ConfigError) as exc:
                 result.append(Stop(repo, "infra", str(exc)))
                 continue
             if stop:

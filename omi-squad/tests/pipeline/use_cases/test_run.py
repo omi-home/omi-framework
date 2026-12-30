@@ -10,7 +10,7 @@ from fake_squad import PipelineBase
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import run_task as run_task_use
 from omi_squad.pipeline.use_cases.run import _free_unstarted, _safe, finish, run
-from omi_squad.shared.domain.errors import InfraError, SquadError
+from omi_squad.shared.domain.errors import ConfigError, InfraError, SquadError
 
 
 class FinishKeepsPlanGroups(PipelineBase):
@@ -104,6 +104,38 @@ class FinishSuiteAfterMerge(PipelineBase):
                 as suite:
             result = finish(p, sq, [Stop("OMI-2", "merged", "sha")])
         self.assertIn(("sandbox/api", "infra"), self.kinds(result))
+        self.assertIn(("OMI-2", "merged"), self.kinds(result))
+        self.assertIn(("sandbox/web", "suite_fail"), self.kinds(result))
+        self.assertEqual([c.args[2] for c in suite.call_args_list], ["sandbox/api", "sandbox/web"])
+
+    def test_a_bad_related_setting_gives_an_infra_stop_and_keeps_the_run(self):
+        # Catches: `has_related` outside the try aborting `finish` and losing the run's stops and other suites.
+        sq = dataclasses.replace(
+            self.sq, apps=[dict(self.sq.apps[0], path="sandbox/api", verify=[
+                {"run": "pytest -q", "related": {"run": "pytest -q", "match": "tests/**/test_*.py"}}]),
+                           dict(self.sq.apps[0], path="sandbox/web", verify=self.RELATED)])
+        p = self._ports(sq, ("sandbox/api", "sandbox/web"))
+        with mock.patch("omi_squad.pipeline.use_cases.run.suite_after_merge",
+                        return_value=Stop("sandbox/web", "suite_fail", "the full suite fails on develop:\nred")) as suite:
+            result = finish(p, sq, [Stop("OMI-2", "merged", "sha")])
+        self.assertIn(Stop("sandbox/api", "infra",
+                           ".omi/omi-setting.json: sandbox/api: 'verify' entry 1: "
+                           "'related' needs a 'run' with {tests} and a 'match'"), result)
+        self.assertIn(("OMI-2", "merged"), self.kinds(result))
+        self.assertIn(("sandbox/web", "suite_fail"), self.kinds(result))
+        self.assertEqual([c.args[2] for c in suite.call_args_list], ["sandbox/web"])
+
+    def test_a_config_error_from_the_suite_gives_an_infra_stop_and_keeps_the_run(self):
+        # Catches: a bad setting in `full_suite` (OMI_GATE_CPUS) aborting `finish` and losing the run's stops.
+        sq = dataclasses.replace(self.sq, apps=[dict(self.sq.apps[0], path=path, verify=self.RELATED)
+                                                 for path in ("sandbox/api", "sandbox/web")])
+        p = self._ports(sq, ("sandbox/api", "sandbox/web"))
+        with mock.patch("omi_squad.pipeline.use_cases.run.suite_after_merge",
+                        side_effect=[ConfigError("OMI_GATE_CPUS must be a whole number above 0"),
+                                     Stop("sandbox/web", "suite_fail", "the full suite fails on develop:\nred")]) \
+                as suite:
+            result = finish(p, sq, [Stop("OMI-2", "merged", "sha")])
+        self.assertIn(Stop("sandbox/api", "infra", "OMI_GATE_CPUS must be a whole number above 0"), result)
         self.assertIn(("OMI-2", "merged"), self.kinds(result))
         self.assertIn(("sandbox/web", "suite_fail"), self.kinds(result))
         self.assertEqual([c.args[2] for c in suite.call_args_list], ["sandbox/api", "sandbox/web"])
