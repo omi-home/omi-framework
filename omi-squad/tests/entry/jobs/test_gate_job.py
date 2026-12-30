@@ -1,8 +1,13 @@
 """gate_job.py on real git repos: the same script runs inside the containers."""
+import json
+import os
+import subprocess
 import sys
+import threading
 import unittest
+from unittest import mock
 
-from helpers import JobRepos, git, job
+from helpers import JOBS, JobRepos, git, job
 
 
 class GateJob(JobRepos):
@@ -194,6 +199,102 @@ class GateJob(JobRepos):
         code, data = self.gate("rebase", "--branch", "task/missing")
         self.assertEqual(code, 1)
         self.assertIn("error", data)
+
+
+class RunJob(JobRepos):
+    """fake_jobs.run_job: the job scripts in this process answer as their scripts do."""
+
+    def assert_same(self, code, name, *argv, env=None):
+        from fake_jobs import run_job
+        script = subprocess.run([sys.executable, str(JOBS / f"{name}.py"), *map(str, argv)],
+                                capture_output=True, text=True, encoding="utf-8",
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **(env or {})})
+        here = run_job(name, list(map(str, argv)), env)
+        self.assertEqual(script.returncode, code, script.stderr)
+        self.assertEqual((here.returncode, here.stdout, here.stderr),
+                         (script.returncode, script.stdout, script.stderr))
+        return here
+
+    def test_a_job_that_works_is_the_same(self):
+        self.task_commit("OMI-1", {"a.txt": "1\n"})
+        here = self.assert_same(0, "gate_job", "change", "--repo", self.tmp / "OMI-1", "--branch", "task/OMI-1")
+        self.assertFalse(json.loads(here.stdout)["empty"])
+
+    def test_a_job_error_is_exit_1_error_json(self):
+        self.task_commit("OMI-1", {"a.txt": "1\n"})
+        here = self.assert_same(1, "gate_job", "rebase", "--repo", self.tmp / "OMI-1", "--branch", "task/missing")
+        self.assertEqual(json.loads(here.stdout), {"error": "task/missing is not on the hub"})
+
+    def test_an_argparse_usage_error_is_exit_2_on_stderr(self):
+        here = self.assert_same(2, "gate_job", "nosuch")
+        self.assertEqual(here.stdout, "")
+        self.assertIn("invalid choice: 'nosuch'", here.stderr)
+
+    def test_an_unexpected_exception_is_exit_1_with_traceback(self):
+        from fake_jobs import run_job
+        argv = ["verify", "--cwd", str(self.tmp / "missing"), "--log", str(self.tmp / "gate.log"), "--", "echo x"]
+        before = sys.argv, sys.stdout, sys.stderr, dict(os.environ)
+        script = subprocess.run([sys.executable, str(JOBS / "gate_job.py"), *argv], capture_output=True, text=True)
+        here = run_job("gate_job", argv)
+        self.assertEqual(script.returncode, 1)
+        self.assertIn("FileNotFoundError", script.stderr)
+        self.assertEqual((here.returncode, here.stdout), (1, script.stdout))
+        self.assertIn("Traceback", here.stderr)
+        self.assertIn("FileNotFoundError", here.stderr)
+        self.assertEqual((sys.argv, sys.stdout, sys.stderr, os.environ), before)
+
+    def test_env_is_seen_by_the_job_and_restored(self):
+        script = self.tmp / "lint" / "scripts" / "omi-lint.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("import json, os, sys\n"
+                          "print(json.dumps({'change': [], 'seen': os.environ.get('OMI_TEST_ENV')}))\n",
+                          encoding="utf-8")
+        env = {"OMI_LINT_DIR": str(self.tmp / "lint"), "OMI_TEST_ENV": "välue"}
+        before = dict(os.environ)
+        here = self.assert_same(0, "gate_job", "lint", "--root", "/w", "--task", "/r/lint.json", env=env)
+        self.assertEqual(json.loads(here.stdout)["seen"], "välue")
+        self.assertEqual(os.environ, before)
+
+    def test_one_call_at_a_time(self):
+        # Catches: two threads' jobs inside the process together, one restoring the other's streams or argv.
+        from fake_jobs import run_job, runpy
+        active, most, real = [], [], runpy.run_path
+
+        def wrapped(path, **kwargs):
+            active.append(1)
+            most.append(len(active))
+            threading.Event().wait(0.02)
+            active.pop()
+            return real(path, **kwargs)
+
+        with mock.patch.object(runpy, "run_path", wrapped):
+            threads = [threading.Thread(target=lambda n=n: run_job("gate_job", ["nosuch", n])) for n in "abcd"]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(max(most), 1)
+
+    def test_helpers_job_uses_the_process_except_verify(self):
+        # Catches: helpers.job going back to a new Python for every job, or verify holding the job lock.
+        import helpers
+        real = subprocess.run
+        starts = []
+
+        def spy(argv, *args, **kwargs):
+            if argv and any(str(JOBS) in str(a) for a in argv[:2]):
+                starts.append(list(argv))
+            return real(argv, *args, **kwargs)
+
+        self.task_commit("OMI-1", {"a.txt": "1\n"})
+        with mock.patch.object(helpers.subprocess, "run", spy):
+            self.assertEqual(job("gate_job", "change", "--repo", self.tmp / "OMI-1",
+                                 "--branch", "task/OMI-1")[0], 0)
+            self.assertEqual(starts, [])
+            code, data = job("gate_job", "verify", "--cwd", self.tmp, "--log", self.tmp / "gate.log",
+                             "--", f"{sys.executable} -c \"print('ok')\"")
+            self.assertEqual((code, data["ok"]), (0, True))
+            self.assertEqual(len(starts), 1)
 
 
 if __name__ == "__main__":

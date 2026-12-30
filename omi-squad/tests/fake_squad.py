@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from fake_board import SCRIPT, run_board
+from fake_jobs import run_job
 from fake_ports import lint_payload
 from helpers import JOBS, PLUGIN, git, make_repo, make_root
 from omi_squad.agents.domain.report import Outcome
@@ -290,6 +291,13 @@ class FakeSquad:
                     break
                 payload = plan.pop(0) if plan else lint_payload()
                 return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
+        for i, a in enumerate(argv):
+            if a.startswith("/opt/omi/jobs/") and a.endswith(".py") and i + 1 < len(argv) and \
+                    argv[i + 1] != "verify":
+                mapped = [self.map_words(slot, word) for word in argv[i + 1:]]
+                result = run_job(Path(a).stem, mapped,
+                                 {"OMI_LINT_DIR": str(PLUGIN.parent / "omi-lint")})
+                return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
         if argv[0] in ("python3", "git"):
             mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
             result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True,
