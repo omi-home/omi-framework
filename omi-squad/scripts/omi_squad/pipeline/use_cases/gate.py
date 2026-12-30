@@ -1,7 +1,7 @@
 """The gate: rebase the task branch on the base branch and force-push it, then omi-lint on the
 change and the tree, and each app's verify, in the task's gate container."""
 from ..domain.findings import _slug
-from ..domain.lint_result import blocking, gate_text, line, linter_output
+from ..domain.lint_result import blocking, gate_text, line, linter_output, ruled_comments
 from ..domain.rebase_conflict import conflict_text
 from ..domain.stops import Stop, uncollected_stop
 from ..domain.verify_commands import _verify_commands, browser_command, touches_web
@@ -54,6 +54,8 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         linters = linter_output(lint)
         results.append(f"lint: FAIL {len(violations)}" if violations else "lint: ok")
         results.extend(line(v) for v in violations)
+        ruled = ruled_comments(lint)
+        results.extend(f"{text} (explained by a Ruling line)" for text in ruled)
         results.extend(f"{group}: off" for group in lint.get("off", []))
         outside = [v["path"] for v in violations if v["rule"] == "scope"] + lint["auto_scope"]
         if outside:
@@ -103,6 +105,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         # For the review request; an omi-lint from before `clean` gives none.
         state["lint_groups"] = {"clean": lint.get("clean", []), "off": lint.get("off", [])}
         state["untested"] = untested
+        state["ruled_comments"] = ruled
         p.state.save(key, state)
         return True, "", [], None
     finally:

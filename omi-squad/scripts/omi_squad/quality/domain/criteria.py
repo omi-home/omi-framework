@@ -1,4 +1,5 @@
-"""Acceptance criteria of a feature: from its linked spec, else its linked plan (its Acceptance criteria, else Goal and Global Constraints), else a fallback row."""
+"""Acceptance criteria of a feature: its linked plan's Acceptance criteria, else its linked spec's, else the plan's Goal
+and Global Constraints, else a fallback row."""
 import re
 from collections.abc import Callable
 
@@ -31,10 +32,17 @@ def _feature_links(feature: dict, kind: str) -> list[str]:
 
 
 def criteria_for(feature: dict, read: Callable[[str], str | None]) -> list[dict]:
-    """Extract criteria from a linked spec, falling back to the linked plan (its `## Acceptance criteria` before its Goal). `read(rel_path)` is a linked
-    document's text, None when it is not a file."""
+    """Extract criteria from a linked plan's `## Acceptance criteria` (a plan that covers part of its spec names the
+    criteria it covers), else from the linked spec, else from the plan's Goal and Global Constraints.
+    `read(rel_path)` is a linked document's text, None when it is not a file."""
     entries: list[tuple[str, str]] = []
-    for spec in _feature_links(feature, "spec"):
+    plans = [(plan, read(plan)) for plan in _feature_links(feature, "plan")]
+    for plan, text in plans:
+        values = _bullets(_section(text, "Acceptance criteria")) if text is not None else []
+        if values:
+            entries = [(value, f"{plan}:Acceptance criteria") for value in values]
+            break
+    for spec in _feature_links(feature, "spec") if not entries else []:
         text = read(spec)
         if text is None:
             continue
@@ -51,12 +59,6 @@ def criteria_for(feature: dict, read: Callable[[str], str | None]) -> list[dict]
                        [(value, f"{spec}:Goals") for value in _bullets(goals)])
             if entries:
                 break
-    plans = [(plan, read(plan)) for plan in _feature_links(feature, "plan")] if not entries else []
-    for plan, text in plans:
-        values = _bullets(_section(text, "Acceptance criteria")) if text is not None else []
-        if values:
-            entries = [(value, f"{plan}:Acceptance criteria") for value in values]
-            break
     if not entries:
         for plan, text in plans:
             if text is None:
@@ -72,3 +74,19 @@ def criteria_for(feature: dict, read: Callable[[str], str | None]) -> list[dict]
         entries = [("no written criteria", "none")]
     return [{"id": f"{feature['key']}.{index}", "feature": feature["key"], "text": text, "source": source}
             for index, (text, source) in enumerate(entries, 1)]
+
+
+def merge_equal(rows: list[dict]) -> list[dict]:
+    """The first row of each (source, text): a criterion two features share is checked once. It keeps its first
+    `feature` and gains `features`, all of them in order. A fallback row (source `none`) names its own feature and is
+    never merged."""
+    first: dict[tuple[str, str], dict] = {}
+    kept = []
+    for row in rows:
+        same = first.get((row["source"], row["text"])) if row["source"] != "none" else None
+        if same is None:
+            same = first[(row["source"], row["text"])] = {**row, "features": [row["feature"]]}
+            kept.append(same)
+        elif row["feature"] not in same["features"]:
+            same["features"].append(row["feature"])
+    return kept

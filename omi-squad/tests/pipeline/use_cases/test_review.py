@@ -48,6 +48,15 @@ class ProofInRequest(unittest.TestCase):
                 request = self._requests("Status: DONE\n", state).read("OMI-2", "review-request.md")
                 self.assertIn(f"do not re-run them): none\n\n{HEADER}", request)
 
+    def test_request_lists_the_removed_comments(self):
+        # Catches: the reviewer not told which comments the engineer removed with a Ruling line.
+        removed = "a.go: [lost-comments] loses 1 comment or docstring lines (-1 +0) → fix it"
+        request = self._requests("Status: DONE\n", {"ruled_comments": [removed]}).read("OMI-2", "review-request.md")
+        self.assertIn("Comments the engineer removed with a reason (a comment that was still true is a `risk`):\n"
+                      f"- {removed}\n\n{HEADER}", request)
+        self.assertNotIn("Comments the engineer removed", self._requests("Status: DONE\n").read("OMI-2",
+                                                                                                "review-request.md"))
+
     def test_re_review_has_it_in_both_requests(self):
         # Catches: a fresh reviewer of a re-review (session gone) not seeing the proof.
         runs = self._requests(f"Status: DONE\nRulings: none\nProof: {PROOF[0]}\n",

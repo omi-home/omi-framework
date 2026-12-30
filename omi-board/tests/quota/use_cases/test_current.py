@@ -74,7 +74,7 @@ class Current(unittest.TestCase):
         squad = current(quota_ports(self.conn), "A", NOW)["squad"]
         self.assertEqual(squad, {"five_hour": {"tokens": 200, "cost": 0.5},
                                  "seven_day": {"tokens": 220, "cost": 0.75},
-                                 "hourly": None, "weekly": None})
+                                 "hourly": None, "weekly": None, "monthly": None})
 
 
 if __name__ == "__main__":

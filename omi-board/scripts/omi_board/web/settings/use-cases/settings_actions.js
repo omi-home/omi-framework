@@ -71,11 +71,9 @@ export async function wizardNext(state, data, secret) {
     return data;
   }
   if (state.step === 2) {
-    const isApi = state.provider.startsWith("api:");
-    const f = { kind: isApi ? "api" : "subscription", name: state.name, protocol: isApi ? state.provider.slice(4) : null, auth_header: state.auth, base_url: state.url };
-    const bad = validateAccount(f);
+    const body = wizardBody(state, data.quota_sources), isApi = body.kind === "api";
+    const bad = validateAccount(body);
     if (bad) throw new Error(bad);
-    const body = wizardBody(state, data.quota_sources);
     if (secret) body.secret = secret;
     let show = await call("POST", "/api/settings/account", body);
     state.created = state.name;

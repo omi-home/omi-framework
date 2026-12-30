@@ -34,7 +34,8 @@ def build_cmd(packet: str, role: str, model: str, effort: str) -> list[str]:
     return ["claude", "-p", prompt, *OUTPUT, "--model", model, "--effort", effort, *_flags(role)]
 
 
-def resume_cmd(session_id: str, message_file: str, role: str, model: str, effort: str) -> list[str]:
+def resume_cmd(session_id: str, message_file: str, role: str, model: str, effort: str,
+               account: dict | None = None) -> list[str]:
     """`--model`: a session whose first request failed names no model, and the CLI would take its default.
     `--effort`: a resume without it would run at the default (medium)."""
     report = "named in the task packet" if role == "engineer" else "it names"

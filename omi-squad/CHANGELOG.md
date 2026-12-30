@@ -1,3 +1,42 @@
+## 0.23.0 (2026-12-30)
+
+### Features
+
+- run OpenCode Go accounts and move on at their limit
+
+### Fixes
+
+- a run's last clean names what its first Compose clean left
+- delete the Compose retry across commands
+- read the retry list of the run's file without a catch-all
+- the Compose retry list removes only the names on it
+- a record leaves out what an unlisted project made
+- the Compose retry list lives in the run's file
+- a run that stops before its agent keeps the last report
+- a Compose leftover the run made is tried again by the next run
+- every unfinished quality control run leaves a partial report
+- a shared criterion follows every feature it stands for
+- a Compose cleanup keeps what was there before the run
+- quality control keeps its rows at the time limit
+- a new quality control run removes the last one's Compose stacks
+- a plan names the criteria it covers
+- the packet, the gate and the reviewer follow omi-lint's rulings
+- a stopped git am is no rebase for finish (F-285)
+- a push in a stopped rebase commits no conflict markers (F-285)
+- the images ship Docker Compose and the pinned package manager
+- a usage-limit move keeps uncommitted work
+- only a Go account turns the Go limit plugin on
+
+### Other
+
+- an empty record object or list is no record
+- put quality control's stdlib import first
+- the engineer role runs omi-lint after writing the report
+
+### Not verified
+
+- OMI-682.1: Before release, with a real key: one low task runs end to end on Go for each model the user picks; the board shows the three windows and the run's cost. (Accepted by the user: checked by hand on a trial board with a real OpenCode Go key, before OMI-696 and OMI-711 merged. One medium task each on hy4-flash, deepseek-v4.1-flash, glm-5.3 and muse-ember-1.1 merged; the board showed the three windows and each run's cost. The first deepseek-v4.1-flash run errored and the retry passed.)
+
 ## 0.22.0 (2026-12-27)
 
 ### Features

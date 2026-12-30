@@ -158,6 +158,12 @@ class SkillLint(unittest.TestCase):
         self.assertIn("task packet", text)
         self.assertIn("missing or blank", text)
 
+    def test_config_go_coverage_example_uses_coverpkg(self):
+        # Catches: a Go coverage example that counts code run by another package's tests as untested.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        self.assertIn("go test -coverpkg=./... -coverprofile=coverage.out ./...", text)
+        self.assertIn("Without `-coverpkg`", text)
+
     def test_plan_template_has_squad_lines(self):
         # Catches: plans that omi_board.py import-plan cannot read dependencies, risk or designs from.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
@@ -199,6 +205,13 @@ class SkillLint(unittest.TestCase):
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("## Acceptance criteria", text)
         self.assertIn("process rules never go there", text)
+
+    def test_plan_of_a_part_of_its_spec_names_the_criteria_it_covers(self):
+        # Catches: quality control checking a plan that covers part of a spec against the whole spec's list.
+        text = " ".join((SKILLS / "plan/SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("A plan that covers a part of its spec also gets its own `## Acceptance criteria`", text)
+        self.assertIn("quality-control reads the plan's list before the spec's", text)
+        self.assertIn("When the plan covers a part of its spec: the criteria of the spec's list it covers", text)
 
     def test_criteria_are_checkable_in_the_workspace(self):
         # Catches: a criterion quality-control cannot check, because it points outside this workspace.

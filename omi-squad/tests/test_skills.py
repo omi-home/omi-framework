@@ -219,6 +219,25 @@ class Skill(unittest.TestCase):
         for word in ("$OMI_QC_SCRATCH", "docker run --rm", "prune", "privileged", "`not on real Docker:`"):
             self.assertIn(word, section)
 
+    def test_quality_control_template_writes_rows_as_it_goes(self):
+        # Catches: the QC agent writing its report only at the end, so a run cut off by its time limit keeps nothing,
+        # or a time limit in the text that is not the one the squad applies.
+        from omi_squad.agents.use_cases.agent_run import RUN_SECONDS
+        text = " ".join((PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(
+            encoding="utf-8").split())
+        self.assertIn("first the develop sha (`develop: <sha>`) and the table header", text)
+        self.assertIn("then each row as soon as it has its result", text)
+        self.assertIn(f"time limit of {RUN_SECONDS['quality-control-engineer'] // 60} minutes", text)
+
+    def test_quality_control_template_reaches_a_port_on_the_host(self):
+        # Catches: the QC agent unable to reach a port published on the host's 127.0.0.1, or told it may connect
+        # other containers to a network.
+        text = (PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        section = " ".join(text.partition("\n## Docker\n")[2].partition("\n## ")[0].split())
+        for words in ("`127.0.0.1`", '`docker network connect <network> "$(hostname)"`',
+                      "use the service name and the container port", "allowed for your own container only"):
+            self.assertIn(words, section)
+
     def test_reviewer_runs_architecture_check(self):
         # Catches: the reviewer role template no longer running the review skill's Architecture check.
         reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
@@ -248,6 +267,18 @@ class Skill(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn("`Proof:", (PLUGIN / "templates" / name).read_text(encoding="utf-8"))
 
+    def test_proof_may_name_several_lines_or_an_untouched_file(self):
+        # Catches: the engineer or reviewer told a proof names one line of a changed file, which omi-lint no
+        # longer requires.
+        report = (PLUGIN / "templates" / "report.md").read_text(encoding="utf-8")
+        self.assertIn("Proof: <file>:<line>[,<line>] <what was removed or changed> -> <test id> failed\n", report)
+        self.assertIn("Paths are relative to the repo root. In a task that adds only tests, name the production "
+                      "file you broke and restored.", report)
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in reviewer.splitlines() if "`Proof:`" in line)
+        self.assertIn("A proof may name several lines (`a.go:3,7-9`), or a file the diff does not touch when the "
+                      "task adds only tests.", bullet)
+
     def test_reviewer_asks_proof_only_of_requests_that_list_it(self):
         # Catches: a plan review, whose request has no proof section, raising a risk for the missing proof.
         text = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
@@ -274,6 +305,19 @@ class Skill(unittest.TestCase):
         bullet = next(line for line in engineer.splitlines()
                       if "Project Constraints" in line and "NEEDS_DECISION" in line)
         self.assertIn("Global Constraints", bullet)
+
+    def test_engineer_template_runs_omi_lint_after_the_report(self):
+        # Catches: the role telling the engineer to run omi-lint before the report exists, when its Ruling and
+        # Proof lines are what omi-lint judges, or not knowing the comment ruling (OMI-701).
+        engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in engineer.splitlines() if "omi-lint command" in line)
+        self.assertTrue(bullet.startswith("- Commit, write the report, then run the omi-lint command"), bullet[:80])
+        self.assertIn("Only an `uncollected-test` line may stay", bullet)
+        self.assertIn("`Ruling: <path> <reason>`", bullet)
+        self.assertIn("`Ruling: comment <path> <reason>`", bullet)
+        self.assertNotIn("Before you write the report, commit and run", engineer)
+        lines = engineer.splitlines()
+        self.assertLess(lines.index(next(line for line in lines if "`Proof:` line" in line)), lines.index(bullet))
 
     def test_engineer_template_layout_wins_over_feature_folders(self):
         # Catches: the engineer following the backend skill's feature folders over the packet's Layout.

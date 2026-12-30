@@ -2,10 +2,11 @@
 shared.domain.quota_sources.QUOTA_SOURCES (a test pins the same keys)."""
 from .claude_subscription_api import ClaudeSubscriptionApi
 from .huyide_key_usage_api import HuyideKeyUsageApi
+from .opencode_go_usage_api import OpencodeGoUsageApi
 from .revid_account_api import RevidAccountApi
 
 SOURCES = {"claude-subscription": ClaudeSubscriptionApi, "revid-account": RevidAccountApi,
-           "huyide-key-usage": HuyideKeyUsageApi}
+           "huyide-key-usage": HuyideKeyUsageApi, "opencode-go": OpencodeGoUsageApi}
 
 
 class Readers:

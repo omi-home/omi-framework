@@ -21,7 +21,9 @@ def _dispatch_resumable(*args):
 
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
 START_RETRY_SECONDS = (5, 15, 30)   # a start that dies on the shared database lock retries the same pick (OMI-531)
-AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
+AGENT_RUN_SECONDS = 60 * 60   # the limit of a role RUN_SECONDS does not name
+# shortcut: a fixed table of limits by role, move it to a board setting when a workspace needs its own
+RUN_SECONDS = {"quality-control-engineer": 120 * 60}
 RUNNING_FILE = "running.json"   # the meta of the run whose harness is going; only a killed host command leaves it
 
 
@@ -69,8 +71,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     `h`; `session` ({"id", "message", "model", "harness"}) is resumed instead when the picked profile can go on with
     it, and run fresh once when the harness no longer has it (`h.session_gone`). A usage limit rests the account and moves the step to the next pick in the same
     step (at most once per account), in the new pick's container (the engineer's share the task's work volume),
-    resuming the limited session when the new profile can, else rerunning from the pushed branch (its uncommitted
-    leftovers dropped, its commits kept). An engineer slot is prepared with `--keep-work`: work an earlier run
+    resuming the limited session when the new profile can, else rerunning from the pushed branch; with `finish` the
+    work is pushed first, so that branch holds the uncommitted leftovers. An engineer slot is prepared with `--keep-work`: work an earlier run
     never pushed (an infra/quota stop, a collection that never finished) reaches the hub before the branch resets.
     A model that is down or a gateway credential
     error (`h.provider_unavailable`) on a picked, not forced, profile moves the step to the next profile of the level
@@ -85,6 +87,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     level = level or item["effective_level"]
     workdir = f"/ws/{repo}" if repo else "/ws"
     jobs = p.jobs
+    limit = RUN_SECONDS.get(role, AGENT_RUN_SECONDS)
 
     def pick(first: bool) -> dict:
         if profile:
@@ -139,8 +142,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     name = picked
                 resuming = session is not None and _dispatch_resumable(p, answer, run_model, session["model"],
                                                               session.get("harness"))
-                argv = (h.resume_cmd(session["id"], session["message"], role, run_model, run_effort) if resuming
-                        else fresh(h, run_model, run_effort))
+                argv = (h.resume_cmd(session["id"], session["message"], role, run_model, run_effort, answer)
+                        if resuming else fresh(h, run_model, run_effort))
                 if kind == "eng" and n == 1:
                     p.board.assign(key, role)
                 if not (resuming and continued):   # a limited session goes on in the workspace as it is
@@ -186,7 +189,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 try:
                     try:
                         result = p.containers.exec_(name, argv, workdir=workdir, check=False, env=env,
-                                              timeout=AGENT_RUN_SECONDS)
+                                              timeout=limit)
                     finally:
                         p.files.remove(key, RUNNING_FILE)
                 except DockerTimeout as timed_out:
@@ -214,7 +217,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                         keep_run(timed_out.stdout, timed_out.stderr, None, timed_out=True)
                         lint()
                         return None
-                    detail = (f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
+                    detail = (f"{role} run passed {limit // 60} min with no result; "
                               f"see /runs/{key}/{log}")
                     if push_error is not None:
                         detail += f"; push failed: {push_error}"
@@ -249,6 +252,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 if not parsed["ok"] and _usage_limited(p.board, answer["account"], parsed, p.clock.now()):
                     record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
                                         numbered_file(p, key, "limited", ".json"), result.stdout)
+                    if finish:
+                        push()   # as for a model that is down
                     if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
                         session = _session_to_continue(p, key, parsed, run, "usage-limit", "at a usage limit")
                         continued = True

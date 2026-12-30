@@ -51,6 +51,10 @@ class ReadersTest(unittest.TestCase):
         from omi_board.quota.adapters.huyide_key_usage_api import HuyideKeyUsageApi
         self.assertIsInstance(Readers(SqliteQuota(self.conn)).reader_for("huyide-key-usage"), HuyideKeyUsageApi)
 
+    def test_opencode_go_has_a_reader(self):
+        from omi_board.quota.adapters.opencode_go_usage_api import OpencodeGoUsageApi
+        self.assertIsInstance(Readers(SqliteQuota(self.conn)).reader_for("opencode-go"), OpencodeGoUsageApi)
+
     def test_revid_account_has_a_reader(self):
         from omi_board.quota.adapters.revid_account_api import RevidAccountApi
         self.assertIsInstance(Readers(SqliteQuota(self.conn)).reader_for("revid-account"), RevidAccountApi)

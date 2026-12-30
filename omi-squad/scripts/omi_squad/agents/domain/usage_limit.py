@@ -7,10 +7,23 @@ WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")   # datetime.weekda
 REST_WITHOUT_RESET = timedelta(hours=1)   # a usage-limit text without a reset time
 
 
+def _iso_moment(resets: str | None) -> datetime | None:
+    """The moment of an ISO time with a zone; None for any other text."""
+    try:
+        moment = datetime.fromisoformat(resets or "")
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else None
+
+
 def reset_stamp(resets: str | None, now: datetime) -> str:
     """The UTC stamp of a usage-limit text's reset ("3:45pm", "17:30", "5pm (Europe/Berlin)"): the next such time
     in the named zone or else local time; with a weekday ("Mon 12:00am") the next such time on that weekday. A date
-    part is ignored (the reset is a lower bound). None or unreadable: one hour from `now`."""
+    part is ignored (the reset is a lower bound). An ISO time with a zone is that very moment. None, unreadable or an
+    ISO time that is not ahead: one hour from `now`."""
+    if iso := _iso_moment(resets):
+        moment = iso if iso > now else now + REST_WITHOUT_RESET
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     zone = now.tzinfo
     m = re.search(r"\(([^)]+)\)", resets or "")
     if m:

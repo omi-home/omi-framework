@@ -7,7 +7,7 @@ GROUPS = {
     "scope": "files outside the task's Files",
     "losses": "lost tests, assertions, comments and shortcut markers",
     "tests": "duplicate, hidden and uncollected tests",
-    "proof": "each Proof line names a changed file and a real test; not whether every branch has one",
+    "proof": "each Proof line names a real file and a real test; not whether every branch has one",
     "linters": "the project's own linter commands",
 }
 

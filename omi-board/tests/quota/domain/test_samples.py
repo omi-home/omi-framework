@@ -1,7 +1,9 @@
 """omi_board.quota.domain.samples: known windows, pruning, the rest a hit limit asks for, the poller's due rule."""
 import unittest
+from datetime import timedelta
 
-from omi_board.quota.domain.samples import balance_of, is_due, is_low, known, limit, prune_before, resting, sample_out
+from omi_board.quota.domain.samples import (WINDOWS, balance_of, is_due, is_low, known, limit, prune_before,
+                                              resting, sample_out)
 
 NOW = "2026-12-07T10:00:00.000Z"
 LIMITED = {"window": "five_hour", "utilization": 1.0, "resets_at": "2026-12-07T13:00:00.000Z", "status": "rejected"}
@@ -15,6 +17,10 @@ class Samples(unittest.TestCase):
     def test_known_and_prune(self):
         self.assertEqual(known([LIMITED, {**LIMITED, "window": "seven_day_opus"}]), [LIMITED])
         self.assertEqual(prune_before(NOW), "2026-11-29T10:00:00.000Z")
+
+    def test_monthly_is_a_known_window_of_30_days(self):
+        self.assertEqual(known([{**LIMITED, "window": "monthly"}]), [{**LIMITED, "window": "monthly"}])
+        self.assertEqual(WINDOWS["monthly"], timedelta(days=30))
 
     def test_limit(self):
         # Catches: a hit limit shortening a longer rest, or an allowed window resting the account.

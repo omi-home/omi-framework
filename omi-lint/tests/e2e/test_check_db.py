@@ -157,7 +157,7 @@ class DbRules(unittest.TestCase):
         mig.write_text(CLEAN + "-- add index\n", encoding="utf-8")
         got = db(root)
         self.assertEqual([r for r, _ in got], ["db-docs"])
-        doc.write_text("# orders\nupdated\n", encoding="utf-8")
+        doc.write_text("# orders\n```mermaid\nerDiagram\n    orders\n```\n", encoding="utf-8")
         self.assertEqual(db(root), [])
         self.assertEqual(db(root), [])
         # Catches: an unrelated docs edit (a typo fix) letting a later migration through.
@@ -165,7 +165,7 @@ class DbRules(unittest.TestCase):
         self.assertEqual(db(root), [])
         mig.write_text(CLEAN + "-- later\n", encoding="utf-8")
         self.assertEqual([r for r, _ in db(root)], ["db-docs"])
-        doc.write_text("# orders\nupdated for later\n", encoding="utf-8")
+        doc.write_text("# orders\n```mermaid\nerDiagram\n    orders\n```\nupdated for later\n", encoding="utf-8")
         self.assertEqual(db(root), [])
 
     def test_accepted_docs_gap_does_not_hide_later_edits(self):

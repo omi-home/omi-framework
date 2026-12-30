@@ -106,6 +106,8 @@ class ClaudeCode(unittest.TestCase):
         # Catches: a resume dropping the profile's effort to Claude Code's default (medium), or its model to the
         # CLI's default (a session whose first request failed names none).
         argv = claudecode.resume_cmd("s-1", "/runs/OMI-1/fix-1.md", "reviewer", "m-one", "high")
+        self.assertEqual(claudecode.resume_cmd("s-1", "/runs/OMI-1/fix-1.md", "reviewer", "m-one", "high",
+                                               {"kind": "subscription"}), argv)   # the account changes nothing
         self.assertIn("/runs/OMI-1/fix-1.md", argv[2])
         joined = " ".join(argv)
         self.assertIn("--resume s-1 --model m-one", joined)

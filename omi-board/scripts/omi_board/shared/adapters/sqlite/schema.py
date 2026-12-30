@@ -490,6 +490,27 @@ CREATE TABLE live_signs (
     {_STAMPS}
 );
 """,
+    # 17: window samples accept monthly (rebuilt: SQLite cannot widen a CHECK); every row, id and index is kept.
+    f"""
+CREATE TABLE account_usage_samples_new (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    window TEXT NOT NULL CHECK (window IN ('five_hour','seven_day','hourly','weekly','monthly')),
+    utilization REAL NOT NULL,
+    resets_at TEXT,
+    status TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'run' CHECK (source IN ('run','read','endpoint')),
+    {_STAMPS}
+);
+INSERT INTO account_usage_samples_new(id, account_id, window, utilization, resets_at, status, observed_at, source,
+                                      created_at, updated_at)
+SELECT id, account_id, window, utilization, resets_at, status, observed_at, source, created_at, updated_at
+FROM account_usage_samples;
+DROP TABLE account_usage_samples;
+ALTER TABLE account_usage_samples_new RENAME TO account_usage_samples;
+CREATE INDEX account_usage_samples_account_window ON account_usage_samples(account_id, window, observed_at);
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

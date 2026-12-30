@@ -574,6 +574,38 @@ class Schema(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_migration_17_keeps_samples_and_accepts_monthly(self):
+        # Catches: the samples rebuild losing or renumbering rows, their index or their cascade, or refusing monthly.
+        root = make_root(self.tmp)
+        rows = "SELECT * FROM account_usage_samples ORDER BY id"
+        index = "SELECT sql FROM sqlite_master WHERE name='account_usage_samples_account_window'"
+        add = ("INSERT INTO account_usage_samples(account_id, window, utilization, status, observed_at)"
+               " VALUES (1, ?, 0.6, 'allowed', 'o3')")
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:16]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO accounts(name, kind) VALUES ('A', 'subscription')")
+            conn.execute("INSERT INTO account_usage_samples(id, account_id, window, utilization, resets_at, status,"
+                         " observed_at, source, created_at, updated_at) VALUES"
+                         " (3, 1, 'five_hour', 0.2, 'r1', 'allowed', 'o1', 'run', 'c1', 'u1'),"
+                         " (8, 1, 'weekly', 0.7, NULL, 'rejected', 'o2', 'endpoint', 'c2', 'u2')")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(add, ("monthly",))
+            before = [dict(r) for r in conn.execute(rows)]
+            index_before = conn.execute(index).fetchone()[0]
+            conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([dict(r) for r in conn.execute(rows)], before)
+            self.assertEqual([r["id"] for r in before], [3, 8])
+            self.assertEqual(conn.execute(index).fetchone()[0], index_before)
+            conn.execute(add, ("monthly",))
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(add, ("yearly",))
+            conn.execute("DELETE FROM accounts")
+            self.assertEqual(conn.execute(rows).fetchall(), [])
+        finally:
+            conn.close()
+
     def test_older_board_migrates_on_open(self):
         # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
         root = make_root(self.tmp)

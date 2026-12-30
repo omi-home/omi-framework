@@ -21,6 +21,8 @@ def run_lint(argv):
 
 CFG = {"apps": [{"path": "api", "stack": "go"}]}
 
+SCOPE_FIX = 'undo the change, or name the path in a "Ruling:" line of the report with the reason'
+
 TASK_KEYS = {"repo": "work", "base": "develop", "files": ["a.py"], "auto_files": [], "allow": [],
              "excused": [], "test_commands": [], "report": "report.md"}
 
@@ -389,6 +391,106 @@ class TaskMode(unittest.TestCase):
         code, out = run_main(["--root", str(ws), "--task", str(task_file)])
         self.assertEqual(code, 0, out)
         self.assertIn("omi-lint: 1 uncommitted file(s) not checked: commit first", out)
+
+
+class TaskRulings(unittest.TestCase):
+    """A `Ruling:` line of the report: an excused file outside Files and an excused lost comment."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def _run(self, ws, task_file, report, *extra):
+        (ws / "report.md").write_text(report, encoding="utf-8")
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(ws / "report.md")}), encoding="utf-8")
+        return run_lint(["--root", str(ws), "--task", str(task_file), *extra])
+
+    def test_excused_scope_exits_0_and_stays_in_change(self):
+        # Catches: a file the report explains still exiting 1, or dropped from `change`, so the gate would
+        # no longer stop for main.
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})
+        code, out = self._run(ws, task_file, "Rulings: Ruling: b.py the helper lives there\n", "--json")
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual([(v["rule"], v["path"]) for v in payload["change"]], [("scope", "b.py")])
+        self.assertEqual([(v["rule"], v["path"]) for v in payload["ruled"]], [("scope", "b.py")])
+        self.assertNotIn("scope", [c["group"] for c in payload["clean"]])
+        code, out = self._run(ws, task_file, "Rulings: Ruling: b.py the helper lives there\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("b.py: [scope] is outside the task's Files → " + SCOPE_FIX + " (explained by a Ruling line)\n",
+                      out)
+
+    def test_scope_without_a_ruling_exits_1(self):
+        # Catches: any report, or a ruling with no reason, excusing the file.
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})
+        for report in ("Rulings: none\n", "Ruling: b.py\n"):
+            with self.subTest(report=report):
+                code, out = self._run(ws, task_file, report, "--json")
+                self.assertEqual(code, 1, out)
+                self.assertEqual(json.loads(out.strip().splitlines()[-1])["ruled"], [])
+
+    def test_excused_comment_exits_0_and_leaves_change(self):
+        # Catches: a removed comment the report explains still refusing, or kept in `change` for an older
+        # squad to refuse.
+        ws, task_file, work = make_task_repo(self.tmp, extra_files={"a.py": "# a note\nx = 1\n"})
+        git(work, "push", "-q", "origin", "HEAD:develop")
+        (work / "a.py").write_text("x = 1\n", encoding="utf-8")
+        git(work, "commit", "-q", "-am", "drop the note")
+        code, out = self._run(ws, task_file, "Ruling: comment a.py the note named the old limit\n", "--json")
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual(payload["change"], [])
+        self.assertEqual([(v["rule"], v["path"]) for v in payload["ruled"]], [("lost-comments", "a.py")])
+        self.assertNotIn("losses", [c["group"] for c in payload["clean"]])
+        code, out = self._run(ws, task_file, "Rulings: none\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("[lost-comments]", out)
+
+    def _test_only_change(self):
+        """A branch that only changes tests/test_a.py, on a develop holding it and pkg/b.py; Files names it."""
+        ws, task_file, work = make_task_repo(self.tmp, extra_files={
+            "tests/test_a.py": "def test_one():\n    pass\n", "pkg/b.py": "x = 1\n"})
+        git(work, "push", "-q", "origin", "HEAD:develop")
+        (work / "tests/test_a.py").write_text("def test_one():\n    assert True\n", encoding="utf-8")
+        git(work, "commit", "-q", "-am", "test")
+
+        def run(report):
+            (ws / "report.md").write_text(report, encoding="utf-8")
+            task_file.write_text(json.dumps({**TASK_KEYS, "files": ["tests/test_a.py"],
+                                             "report": str(ws / "report.md")}), encoding="utf-8")
+            return run_lint(["--root", str(ws), "--task", str(task_file)])
+        return ws, run
+
+    def test_proof_path_outside_the_repo_is_refused_not_an_error(self):
+        # Catches: an absolute or `../` proof path reaching git, which fails ("outside repository") and
+        # makes the check exit 2, so the task stops for main instead of the engineer fixing the line.
+        ws, run = self._test_only_change()
+        self.assertEqual(run("Proof: pkg/b.py:1 removed -> test_one failed\n"), (0, "omi-lint: the change is OK\n"
+                                                                                   "linters: off\n"))
+        for path in (f"{ws}/work/pkg/b.py", "/etc/hostname", "C:/work/pkg/b.py", "C:\\work\\pkg\\b.py",
+                     "../pkg/b.py", "..\\pkg\\b.py"):
+            with self.subTest(path=path):
+                code, out = run(f"Proof: {path}:1 removed -> test_one failed\n")
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"names {path}, which this change does not touch; paths are relative to the repo "
+                              "root", out)
+
+    def test_proof_naming_a_folder_is_refused(self):
+        # Catches: `git show HEAD:<folder>` printing a listing that passes as a file's text.
+        _, run = self._test_only_change()
+        code, out = run("Proof: pkg:1 removed -> test_one failed\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("names pkg, which this change does not touch", out)
+
+    def test_omi_check_ignores_rulings(self):
+        # Catches: omi-check.py, which never reads the report, gaining the `ruled` key.
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})
+        (ws / "report.md").write_text("Ruling: b.py the helper lives there\n", encoding="utf-8")
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(ws / "report.md")}), encoding="utf-8")
+        done = lint_process("--root", str(ws), "--task", str(task_file), "--json", script="omi-check.py")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertNotIn("ruled", json.loads(done.stdout))
 
 
 def lint_workspace(tmp, command, **app):

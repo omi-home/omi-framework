@@ -53,10 +53,13 @@ export function quotaCell(a, now) {
     const { input, output } = a.prices || {};
     return `<span class="muted">${input == null || output == null ? "per token" : `$${esc(input)} / $${esc(output)} per M`}</span>`;
   }
-  const bars = v.bars.map((b) => `<div class="bar"${b.resetLabel ? ` title="resets ${esc(b.resetLabel)}"` : ""}><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b></div>`).join("");
+  const bars = v.bars.map((b) => `<div class="bar"${b.resetLabel ? ` title="resets ${esc(b.resetLabel)}"` : ""}><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b>${b.resetLabel ? `<span class="rst">resets ${esc(b.resetLabel)}</span>` : ""}</div>`).join("");
   const color = v.tone === "ok" ? "" : ` style="color:${TONE[v.tone]}"`;
   return `${bars}${v.lines.map((l, i) => `<div class="used"${i === 0 ? color : ""}>${esc(l)}</div>`).join("")}`;
 }
+
+// The All models row above a model list (none with no models); settings_page fills its tick state (paintAll).
+export const allModelsRow = (id, models) => models.length ? `<label class="all-row"><input type="checkbox" id="${id}"> All models <span class="all-text faint"></span></label>` : "";
 
 const CHIP_TONE = { ok: "var(--st-done)", warn: "var(--st-progress)", bad: "var(--st-blocked)", off: "var(--text-faint)", accent: "var(--accent)", violet: "var(--st-review)", muted: "var(--text-muted)" };
 const chip = (text, tone = "muted", dot) => `<span class="chip${dot ? " dot" : ""}" style="--c:${CHIP_TONE[tone]}">${esc(text)}</span>`;

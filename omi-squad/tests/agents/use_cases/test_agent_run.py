@@ -195,13 +195,20 @@ class AgentRunFakes(unittest.TestCase):
         "name": "APIError", "data": {"message": "upstream failed", "statusCode": 503}}}) + "\n"
     WORKS = json.dumps({"type": "step_finish", "sessionID": "ses_2", "part": {"reason": "stop"}}) + "\n"
 
-    def _run_opencode(self, picks, outputs, **kwargs):
-        """A run on the real OpenCode adapter; `picks` are (profile, model, account), `outputs` the harness stdouts.
+    GO_ACCOUNTS = {"Go": "https://opencode.ai/inference/go/openai/v1"}
+    GO_LIMIT = json.dumps({"type": "error", "sessionID": "ses_1", "error": {"name": "GoUsageLimit", "data": {
+        "message": "Weekly usage limit reached", "statusCode": 429, "resetsAt": "2026-12-12T08:00:00.000Z"}}}) + "\n"
+
+    def _run_opencode(self, picks, outputs, role="engineer", **kwargs):
+        """A run on the real OpenCode adapter; `picks` are (profile, model, account), `outputs` the harness stdouts;
+        an account in `GO_ACCOUNTS` has the base URL of a Go plan.
         Returns the outcome, the board, the harness argvs and every command of the containers."""
         board = FakeBoard(picks=[{"profile": p, "level": "medium", "harness": "opencode", "model": m, "effort": "low",
-                                  "account": a, "protocol": "openai-chat", "base_url": "https://gw.example/v1"}
+                                  "account": a, "protocol": "openai-chat",
+                                  "base_url": self.GO_ACCOUNTS.get(a, "https://gw.example/v1")}
                                  for p, m, a in picks])
-        containers, commands, outputs = FakeContainers(), [], list(outputs)
+        self.containers = containers = FakeContainers()
+        commands, outputs = [], list(outputs)
 
         def exec_(name, argv, **kw):
             commands.append(list(argv))
@@ -211,9 +218,9 @@ class AgentRunFakes(unittest.TestCase):
         real_job = self.jobs.job
         self.jobs.job = lambda name, job, *a: commands.append([job, *a]) or real_job(name, job, *a)
         ports = fake_ports(board=board, containers=containers, jobs=self.jobs, files=self.files)
-        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer",
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng" if role == "engineer" else "rev", role=role,
                             finish=kwargs.pop("finish", False),
-                            fresh=lambda h, m, e: h.build_cmd("/runs/OMI-2/task.md", "engineer", m, e), **kwargs)
+                            fresh=lambda h, m, e: h.build_cmd("/runs/OMI-2/task.md", role, m, e), **kwargs)
         self.assertEqual(outputs, [])
         return outcome, board, [c for c in commands if c[0] == "opencode"], commands
 
@@ -243,16 +250,37 @@ class AgentRunFakes(unittest.TestCase):
         outcome, _, runs, commands = self._run_opencode([("p1", "m1", "A"), ("p2", "m1", "B")], [self.DOWN, self.WORKS])
         self.assertIsNone(outcome)
         self.assertEqual(runs[1][:6], ["opencode", "run", "--format", "json", "--session", "ses_1"])
-        self.assertIn("Read /runs/OMI-2/model-down-1.md and act on it.", runs[1][6])
+        self.assertIn("Read /runs/OMI-2/model-down-1.md and act on it.", runs[1][-1])
         self.assertIn("Continue the task where you left off", self.files.runs["OMI-2"]["model-down-1.md"])
         self.assertEqual(len(self.jobs.prepared_calls), 1)   # the same workspace, as it is
         self.assertNotIn("git", [c[0] for c in commands])
+
+    def test_go_limit_rests_the_account_and_the_next_profile_resumes(self):
+        # Catches: a weekly Go limit that stops the task, or rests the account for an hour; a session resumed under
+        # the provider it was made with, which the next account's config does not have.
+        outcome, board, runs, _ = self._run_opencode([("p1", "m1", "Go"), ("p2", "m1", "B")],
+                                                     [self.GO_LIMIT, self.WORKS])
+        self.assertIsNone(outcome)
+        rests = [c[1] for c in board.calls if c[0] == "call" and "rest" in c[1]]
+        self.assertEqual([r[3:6] for r in rests], [("Go", "--until", "2026-12-12T08:00:00Z")])
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows],
+                         [("p1", "usage_limit"), ("p2", "running")])
+        self.assertEqual(runs[1][4:8], ["--session", "ses_1", "-m", "omi/m1"])
+        self.assertIn("Read /runs/OMI-2/usage-limit-1.md and act on it.", runs[1][-1])
+
+    def test_session_of_an_api_key_goes_on_under_go(self):
+        # Catches: the picked account not reaching the resume, which then names the provider `omi`.
+        outcome, _, runs, _ = self._run_opencode([("p1", "m1", "A"), ("p2", "m1", "Go")], [self.DOWN, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual(runs[1][4:8], ["--session", "ses_1", "-m", "opencode-go/m1"])
 
     def test_other_model_restarts_from_the_pushed_branch(self):
         # Catches: a session resumed on a model it did not run on, or a rerun on the earlier run's leftovers.
         outcome, _, runs, commands = self._run_opencode([("p1", "m1", "A"), ("p2", "m2", "A")], [self.DOWN, self.WORKS])
         self.assertIsNone(outcome)
-        self.assertEqual(runs[1][4:6], ["-m", "omi/m2"])
+        self.assertNotIn("--session", runs[1])
+        configs = [text for _, path, text in self.containers.written if path.endswith("/opencode.json")]
+        self.assertEqual(json.loads(configs[-1])["model"], "omi/m2")
         self.assertIn(["git", "reset", "-q", "--hard"], commands)
         self.assertEqual(len(self.jobs.kept_calls), 2)
 
@@ -270,6 +298,29 @@ class AgentRunFakes(unittest.TestCase):
         outcome, _, _, commands = self._run_opencode([("p1", "m1", "A")], [self.DOWN], finish=True)
         self.assertEqual(outcome.kind, "infra")
         self.assertEqual([" ".join(c[:2]) for c in commands if c[0].endswith("_job")], ["slot_job finish"])
+
+    def test_usage_limit_pushes_the_work_before_the_next_profile(self):
+        # Catches: the uncommitted work of a run cut off at its limit dropped by the rerun's reset (OMI-627), or linted.
+        outcome, _, _, commands = self._run_opencode(
+            [("p1", "m1", "Go"), ("p2", "m2", "B")], [self.GO_LIMIT, self.WORKS], finish=True)
+        self.assertIsNone(outcome)
+        steps = [" ".join(c[:2]) for c in commands]
+        self.assertLess(steps.index("slot_job finish"), steps.index("git reset"))
+        self.assertEqual(steps[:steps.index("git reset")].count("gate_job lint"), 0)
+
+    def test_usage_limit_with_no_profile_left_pushes_the_work(self):
+        # Catches: the work of the last profile's run left in the slot when the step stops at a limit.
+        outcome, _, _, commands = self._run_opencode([("p1", "m1", "Go")], [self.GO_LIMIT], finish=True)
+        self.assertEqual(outcome.kind, "quota")
+        self.assertEqual([" ".join(c[:2]) for c in commands if c[0].endswith("_job")], ["slot_job finish"])
+
+    def test_usage_limit_of_a_reviewer_pushes_nothing(self):
+        # Catches: a reviewer's scratch files committed to the task branch when its run hits a limit.
+        outcome, board, _, commands = self._run_opencode(
+            [("p1", "m1", "Go"), ("p2", "m2", "B")], [self.GO_LIMIT, self.WORKS], role="reviewer")
+        self.assertIsNone(outcome)
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["usage_limit", "running"])
+        self.assertNotIn("slot_job finish", [" ".join(c[:2]) for c in commands])
 
     def test_forced_profile_still_stops(self):
         # Catches: `run --profile P` moved to another profile when P's model is down.
@@ -632,6 +683,29 @@ class AgentRunFakes(unittest.TestCase):
         outcome = agent_run(ports, self.sq, "OMI-2", kind="rev", role="reviewer", finish=False,
                             fresh=lambda h, m, e: h.build_cmd("", "reviewer", m, e))
         self.assertEqual(outcome.kind, "stalled")
+
+    def test_time_limit_is_per_role(self):
+        # Catches: the quality control agent cut off at the engineer's hour, or its stop naming the wrong limit.
+        self.assertEqual(agent_run_use.RUN_SECONDS["quality-control-engineer"], 120 * 60)
+        for role, minutes in (("quality-control-engineer", 120), ("reviewer", 60), ("engineer", 60)):
+            with self.subTest(role=role):
+                seen = []
+                picks = [{"profile": "p", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                          "account": "A"}]
+                containers = FakeContainers()
+
+                def exec_(name, argv, timeout=None, **kw):
+                    if argv == ["fresh"]:
+                        seen.append(timeout)
+                        raise DockerTimeout("timed out", stdout="", stderr="")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                containers.exec_ = exec_
+                ports = fake_ports(board=FakeBoard(picks=picks), containers=containers,
+                                   harnesses=FakeHarnesses({"fake": _Adapter([])}), files=self.files)
+                outcome = agent_run(ports, self.sq, "OMI-2", kind="rev", role=role, finish=False,
+                                    fresh=lambda h, m, e: h.build_cmd("", role, m, e))
+                self.assertEqual(seen, [minutes * 60])
+                self.assertIn(f"{role} run passed {minutes} min with no result", outcome.detail)
 
     def test_timeout_push_failure_stays_stalled_with_push_failed(self):
         # Catches: a failed push on stall surfacing as infra instead of a stalled outcome.

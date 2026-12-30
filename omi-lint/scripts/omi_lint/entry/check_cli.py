@@ -1,8 +1,9 @@
 """Command line: python omi-check.py [--root DIR] [--warn] [--json] [--summary] [--write-baseline] [--plan PATH] [--task FILE]
 
 Exit codes: 0 clean (or warn mode / --warn), 1 new violations, 2 invalid config. With `--task`
-the committed change of `<root>/<task.repo>` is judged too and blocks in every mode; without an
-`.omi/omi-setting.json` the tree check is skipped but the change is still judged.
+the committed change of `<root>/<task.repo>` is judged too and blocks in every mode, but for what a
+`Ruling:` line of the report excuses (`ruled`); without an `.omi/omi-setting.json` the tree check is
+skipped but the change is still judged.
 """
 import argparse
 import json
@@ -174,10 +175,11 @@ def _run_task(root: Path, task_path: str, args) -> int:
                       file=sys.stderr)
                 return 2
         change = check_change(task, source, report)
+        changed = source.changed()
         # Only `omi-lint.py` runs the project's commands: `omi-check.py` keeps its output and exit code.
-        commands = (touched_commands(result.apps, task.repo, source.changed())
+        commands = (touched_commands(result.apps, task.repo, changed)
                     if args._report_off and result is not None else [])
-        touched = touched_apps(result.apps, task.repo, source.changed()) if result is not None else []
+        touched = touched_apps(result.apps, task.repo, changed) if result is not None else []
     except ConfigError as e:
         print(f"omi-lint: {e}", file=sys.stderr)
         return 2
@@ -185,6 +187,8 @@ def _run_task(root: Path, task_path: str, args) -> int:
         print(f"omi-lint: {change.uncommitted} uncommitted file(s) not checked: commit first", file=sys.stderr)
     # Last, and whatever else the change broke.
     violations = change.violations + run_linters(commands, LocalShell(root))
+    # An excused file outside Files is still in `violations` (the squad stops for main on it), but blocks nothing.
+    refusing = [v for v in violations if v not in change.ruled]
     ran, off = _groups_ran(task, result, report, commands, touched)
     mode = result.mode if result is not None else "block"
     if args.json:
@@ -194,8 +198,9 @@ def _run_task(root: Path, task_path: str, args) -> int:
             payload["new"] = [v.as_dict() for v in result.new]
             payload["baselined"] = result.baselined
         if args._report_off:
-            found = violations + (result.new if result is not None else [])
+            found = violations + change.ruled + (result.new if result is not None else [])
             payload["clean"] = clean_groups(ran, {group_of(v.rule) for v in found})
+            payload["ruled"] = [v.as_dict() for v in change.ruled]
             if off:
                 payload["off"] = off
         print(json.dumps(payload, ensure_ascii=False))
@@ -203,10 +208,10 @@ def _run_task(root: Path, task_path: str, args) -> int:
         if result is not None:
             for v in result.new:
                 print(v.format())
-        for v in violations:
-            print(v.format())
-        if violations:
-            print(f"omi-lint: {len(violations)} violation(s) in the change")
+        for v in violations + [v for v in change.ruled if v not in violations]:
+            print(v.format() + (" (explained by a Ruling line)" if v in change.ruled else ""))
+        if refusing:
+            print(f"omi-lint: {len(refusing)} violation(s) in the change")
         else:
             print("omi-lint: the change is OK")
         if args._report_off:
@@ -215,7 +220,7 @@ def _run_task(root: Path, task_path: str, args) -> int:
                 key = f" (skills.{name})" if result is not None and name in result.off else ""
                 print(f"{name}: off{key}")
     tree_blocks = bool(result is not None and result.new and result.mode == "block" and not args.warn)
-    return 1 if violations or tree_blocks else 0
+    return 1 if refusing or tree_blocks else 0
 
 
 def main(argv: list[str] | None = None, report_off: bool = False) -> int:

@@ -140,6 +140,57 @@ class SlotJob(JobRepos):
         self.assertFalse(data["committed_leftovers"])
         self.assertEqual(data["files"], ["a.txt"])
 
+    def _finish(self, path):
+        code, data = job("slot_job", "finish", "--repo", path, "--branch", "task/OMI-1", "--message", "chore: left")
+        self.assertEqual(code, 0, data)
+        return data
+
+    def test_finish_in_a_rebase_pushes_the_tip_from_before_it(self):
+        # Catches: conflict markers committed as leftovers and the commits still to replay lost on the hub.
+        for options in ((), ("--apply",)):   # the merge and the apply backend keep different state dirs
+            with self.subTest(options=options):
+                self.tearDown()
+                self.setUp()
+                self._finish_in_a_stopped_rebase(*options)
+
+    def _finish_in_a_stopped_rebase(self, *options):
+        path, head = self._stopped_mid_rebase(True, *options)
+        data = self._finish(path)
+        self.assertFalse(data["committed_leftovers"])
+        self.assertEqual((data["head_sha"], git(self.hub, "rev-parse", "task/OMI-1")), (head, head))
+        self.assertNotIn("<<<<<<<", git(self.hub, "show", "task/OMI-1:a.txt"))
+        self.assertEqual(git(self.hub, "show", "task/OMI-1:c.txt"), "c")
+
+    def test_finish_in_a_rebase_leaves_the_conflict_for_the_resumed_session(self):
+        # Catches: the push staging the conflicted file, so a resumed `git rebase --continue` keeps the markers.
+        path, _ = self._stopped_mid_rebase(conflict=True)
+        self._finish(path)
+        self.assertEqual(git(path, "diff", "--name-only", "--diff-filter=U"), "a.txt")
+        (path / "a.txt").write_text("resolved\n", encoding="utf-8")
+        git(path, "add", "a.txt")
+        subprocess.run(["git", "-C", str(path), "-c", "core.editor=true", "rebase", "--continue"], check=True,
+                       capture_output=True)
+        self.assertEqual(git(path, "log", "--format=%s", "origin/develop..HEAD"), "feat: two\nfeat: one")
+
+    def test_finish_in_a_stopped_am_still_pushes_the_leftovers(self):
+        # Catches: `rebase-apply` alone read as a rebase, so a stopped `git am` pushes no leftovers.
+        path, _ = self.clone("OMI-1")
+        dev = self.tmp / "dev"
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.hub), str(dev)], check=True)
+        git(dev, "config", "user.name", "dev")
+        git(dev, "config", "user.email", "dev@localhost")
+        commit(dev, {"b.txt": "theirs\n"}, "feat: patch")
+        patch = self.tmp / "p.patch"
+        patch.write_text(git(dev, "format-patch", "--stdout", "-1") + "\n", encoding="utf-8")
+        commit(path, {"b.txt": "mine\n"}, "feat: one")
+        stopped = subprocess.run(["git", "-C", str(path), "am", str(patch)], capture_output=True)
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertTrue((path / ".git" / "rebase-apply" / "applying").exists())
+        (path / "new.txt").write_text("x\n", encoding="utf-8")
+        data = self._finish(path)
+        self.assertTrue(data["committed_leftovers"])
+        self.assertEqual(git(self.hub, "show", "task/OMI-1:new.txt"), "x")
+
     def test_reset_cleans_slot(self):
         path, _ = self.clone("OMI-1")
         (path / "junk.txt").write_text("x", encoding="utf-8")
@@ -185,7 +236,7 @@ class SlotJob(JobRepos):
         (path / ".git" / "index.lock").write_text("", encoding="utf-8")
         self.assertTrue(self.rescue(path)["pushed"])
 
-    def _stopped_mid_rebase(self, conflict):
+    def _stopped_mid_rebase(self, conflict, *options):
         """A slot whose agent was killed inside `git rebase origin/develop`, its two commits never pushed. Returns
         (slot path, the task branch's sha)."""
         path, _ = self.clone("OMI-1")
@@ -200,7 +251,7 @@ class SlotJob(JobRepos):
         git(dev, "push", "-q")
         git(path, "fetch", "-q", "origin")
         # without a conflict: `--exec false` pauses the rebase after the first commit
-        stopped = subprocess.run(["git", "-C", str(path), "rebase", *([] if conflict else ["--exec", "false"]),
+        stopped = subprocess.run(["git", "-C", str(path), "rebase", *([] if conflict else ["--exec", "false"]), *options,
                                   "origin/develop"], capture_output=True)
         self.assertNotEqual(stopped.returncode, 0)
         self.assertEqual(git(path, "branch", "--show-current"), "")

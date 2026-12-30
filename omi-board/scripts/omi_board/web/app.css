@@ -521,7 +521,8 @@ kbd { font: 11px var(--mono); color: var(--text-faint); border: 1px solid var(--
 .rail .hist .what, .set-hist-narrow .hist .what { grid-column: 1 / -1; margin-top: 0; color: var(--text-muted); }
 .rail .hist .what b, .set-hist-narrow .hist .what b { color: var(--text); font-weight: 500; }
 .bars { display: flex; flex-direction: column; gap: 3px; width: 200px; }
-.bar { display: grid; grid-template-columns: 22px 1fr 34px; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-faint); }
+.bar { display: grid; grid-template-columns: 22px minmax(0, 1fr) 34px auto; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-faint); }
+.bar .rst { white-space: nowrap; }
 .bar .t { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
 .bar .t i { display: block; height: 100%; border-radius: 3px; background: var(--c); }
 .bar b { font: 500 11.5px var(--mono); color: var(--text-muted); text-align: right; }

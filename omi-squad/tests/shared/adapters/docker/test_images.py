@@ -360,7 +360,7 @@ class Images(unittest.TestCase):
 
     def test_browser_variant(self):
         self.assertEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0"),
-                         "omi-agent-go-postgres:11fd4223f2f4")
+                         "omi-agent-go-postgres:4d8ed38aa233")
         self.assertNotEqual(images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0"),
                             images_mod.image_name(self.sq, "0.5.0", "0.1.0", "0.1.0", extra=("browser",)))
         text = images_mod.dockerfile([], extra=("browser",))
@@ -499,12 +499,23 @@ class Images(unittest.TestCase):
         text = images_mod.dockerfile(["go"], extra=("browser", "docker-cli"))
         copies = [line for line in text.splitlines() if line.startswith("COPY --from=docker:")]
         self.assertEqual([line.split()[-1] for line in copies],
-                         ["/usr/local/bin/docker", "/usr/local/libexec/docker/cli-plugins/docker-buildx"])
+                         ["/usr/local/bin/docker", "/usr/local/libexec/docker/cli-plugins/docker-buildx",
+                          "/usr/local/libexec/docker/cli-plugins/docker-compose"])
         for line in copies:
             self.assertRegex(line, r"--from=docker:[\d.]+-cli@sha256:[0-9a-f]{64} ")
             self.assertLess(text.index(line), text.rindex("USER node"))
         for extra in ((), ("browser",)):
             self.assertNotIn("--from=docker", images_mod.dockerfile(["go"], extra=extra))
+
+    def test_base_image_enables_corepack_as_root(self):
+        # Catches: an engineer container without the pinned pnpm (corepack off), or corepack asking
+        # for a download prompt that stops a non-interactive run.
+        text = images_mod.dockerfile([])
+        self.assertIn("RUN corepack enable", text)
+        self.assertIn("ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0", text)
+        self.assertGreater(text.index("RUN corepack enable"), text.index("FROM node:"))
+        self.assertLess(text.index("RUN corepack enable"), text.rindex("USER node"))
+        self.assertLess(text.index("ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0"), text.rindex("USER node"))
 
     def test_waiting_command_skips_build_when_image_appears(self):
         # Catches: the late command rebuilding and removing the early one's containers.

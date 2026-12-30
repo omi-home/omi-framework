@@ -1,8 +1,8 @@
 // Settings page: page state, draw, dialogs and event handlers. Pure markup lives in settings_html.js;
 // writes go through use-cases/settings_actions.js (components never import the api layer).
 import { esc } from "../../shared/model/html.js";
-import { HARNESS_LABELS, PRESETS, API_GROUPS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, quotaUrlPlaceholder, suggestSource, tabCounts, wizPresets, wizardSource } from "../model/settings_model.js";
-import { DIALOGS, KEYS, TABS, TAB_PANEL_ID, accountsPanel, harnessesPanel, historyList, profilesBoard, providersPanel, squadHelp, squadPanel } from "./settings_html.js";
+import { HARNESS_LABELS, PRESETS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, quotaUrlPlaceholder, suggestSource, tabCounts, tickState, wizPresets, wizardFields, wizardProviders, wizardSource } from "../model/settings_model.js";
+import { DIALOGS, KEYS, TABS, TAB_PANEL_ID, accountsPanel, allModelsRow, harnessesPanel, historyList, profilesBoard, providersPanel, squadHelp, squadPanel } from "./settings_html.js";
 import { deleteThing, fetchAccountModels, loadShow, moveAccount, moveProfile, saveAccount as saveAccountAction, saveProfile as saveProfileAction, saveSetting as saveSettingAction, setAccountEnabled, setProfileEnabled, wizardNext } from "../use-cases/settings_actions.js";
 
 let data = null, host = null, flashName = null, editing = null, editingProf = null, kind = "subscription";
@@ -51,8 +51,16 @@ function selectTab(id, focus) {
 }
 
 function drawModels() {
-  $("#a-models").innerHTML = mlist.map((m) => `<label><input type="checkbox" data-m="${esc(m.n)}" ${m.on ? "checked" : ""}>${esc(m.n)}<button type="button" class="star ${mfast === m.n ? "on" : ""}" data-star="${esc(m.n)}" aria-label="Fast model ${esc(m.n)}">★</button></label>`).join("")
+  $("#a-models").innerHTML = allModelsRow("a-all", mlist) + mlist.map((m) => `<label><input type="checkbox" data-m="${esc(m.n)}" ${m.on ? "checked" : ""}>${esc(m.n)}<button type="button" class="star ${mfast === m.n ? "on" : ""}" data-star="${esc(m.n)}" aria-label="Fast model ${esc(m.n)}">★</button></label>`).join("")
     || `<div class="faint" style="padding:8px 10px;font-size:12.5px">No models yet: fetch or add by hand.</div>`;
+  paintAll("a-all", mlist);
+}
+// Fills an All models row from its list: the tick, the indeterminate state and the "<on> of <all>" text.
+function paintAll(id, models) {
+  const row = $(`#${id}`); if (!row) return;
+  const st = tickState(models);
+  row.checked = st.checked; row.indeterminate = st.mixed;
+  row.parentElement.querySelector(".all-text").textContent = st.text;
 }
 const sources = () => data.quota_sources || [];
 const sourceOf = (id) => sources().find((s) => s.id === id);
@@ -138,23 +146,22 @@ async function confirmDelete() {
 }
 
 function wizPaint() {
-  const { step, provider } = wiz, isApi = provider.startsWith("api:"), body = $("#add-b");
+  const { step, provider } = wiz, isApi = provider.startsWith("api:"), fields = wizardFields(provider), body = $("#add-b");
   for (const s of document.querySelectorAll("#add-steps span")) s.classList.toggle("on", Number(s.dataset.s) <= step);
   $("#add-back").hidden = step !== 2; $("#add-next").textContent = step === 3 ? "Add connection" : "Next";
   $("#add-t").textContent = "Add connection";
-  if (step === 1) body.innerHTML = `<p class="full">Which provider is this connection for?</p><div class="pick full">${[
-    ...data.subscriptions.map((s) => ({ id: s.id, label: s.label, hint: s.supported ? `subscription · runs on ${s.harness}` : "not supported yet", dis: !s.supported })),
-    ...API_GROUPS.map(([id, l]) => ({ id, label: l, hint: "API key", dis: false }))].map((o) =>
+  if (step === 1) body.innerHTML = `<p class="full">Which provider is this connection for?</p><div class="pick full">${wizardProviders(data.subscriptions).map((o) =>
     `<label class="${o.dis ? "dis" : ""}"><input type="radio" name="w-prov" value="${esc(o.id)}" ${o.id === provider ? "checked" : ""} ${o.dis ? "disabled" : ""}> ${esc(o.label)}<small>${esc(o.hint)}</small></label>`).join("")}</div>`;
   if (step === 2) body.innerHTML = `<div class="field full"><label for="w-name">Name</label><input id="w-name" autocomplete="off" value="${esc(wiz.name)}"></div>
-    ${isApi ? `<div class="field"><label for="w-pre">Preset</label><select id="w-pre">${wizPresets(provider).map((x) => `<option ${x === wiz.preset ? "selected" : ""}>${esc(x)}</option>`).join("")}</select><span class="hint">fills the base URL</span></div>
+    ${fields.connection ? `${isApi ? `<div class="field"><label for="w-pre">Preset</label><select id="w-pre">${wizPresets(provider).map((x) => `<option ${x === wiz.preset ? "selected" : ""}>${esc(x)}</option>`).join("")}</select><span class="hint">fills the base URL</span></div>
     <div class="field"><label for="w-url">Base URL</label><input id="w-url" value="${esc(wiz.url)}" placeholder="empty = api.anthropic.com (x-api-key only)"></div>` : ""}
-    <div class="field full"><label for="w-qsrc">Quota source</label><select id="w-qsrc">${isApi ? `<option value="">None</option>` : ""}${sources().filter((s) => s.kind === (isApi ? "api" : "subscription")).map((s) => `<option value="${esc(s.id)}" ${s.id === wizardSource(wiz, sources()) ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select><span class="hint">where the board reads this connection's quota or balance</span></div>
-    <div class="field full"><label for="w-tok">${isApi ? "API key" : "Setup-token"}</label><input id="w-tok" type="password" autocomplete="new-password" placeholder="${isApi ? "sk-…" : "paste from claude setup-token"}"><span class="hint">Stored on the board, never shown again.</span></div>
+    <div class="field full"><label for="w-qsrc">Quota source</label><select id="w-qsrc">${isApi ? `<option value="">None</option>` : ""}${sources().filter((s) => s.kind === (isApi ? "api" : "subscription")).map((s) => `<option value="${esc(s.id)}" ${s.id === wizardSource(wiz, sources()) ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select><span class="hint">where the board reads this connection's quota or balance</span></div>` : ""}
+    <div class="field full"><label for="w-tok">${fields.keyLabel}</label><input id="w-tok" type="password" autocomplete="new-password" placeholder="${fields.keyHolder}"><span class="hint">Stored on the board, never shown again.</span></div>
     <p class="err full" id="w-err" role="alert"></p>`;
-  if (step === 3) body.innerHTML = `<p class="full">Models this connection may run: tick the ones to keep.</p><div class="pick full">${wiz.models.map((m) =>
+  if (step === 3) body.innerHTML = `<p class="full">Models this connection may run: tick the ones to keep.</p><div class="pick full">${allModelsRow("w-all", wiz.models)}${wiz.models.map((m) =>
     `<label><input type="checkbox" data-wm="${esc(m.n)}" ${m.on ? "checked" : ""}> <span class="mono">${esc(m.n)}</span></label>`).join("") || `<span class="faint">No models yet: fetch or add by hand.</span>`}</div>
     <p class="err full" id="w-err" role="alert">${esc(wiz.fetchErr || "")}</p>`;
+  paintAll("w-all", wiz.models);
 }
 
 function openWizard(provider) {
@@ -176,9 +183,10 @@ async function wizNextPage() {
       wizPaint();
     } else if (wiz.step === 2) {
       wiz.name = $("#w-name").value.trim();
-      const isApi = wiz.provider.startsWith("api:");
-      if (isApi) wiz.url = $("#w-url").value.trim();
-      wiz.quota_source = $("#w-qsrc").value || null;
+      if (wizardFields(wiz.provider).connection) {
+        if (wiz.provider.startsWith("api:")) wiz.url = $("#w-url").value.trim();
+        wiz.quota_source = $("#w-qsrc").value || null;
+      }
       const secret = $("#w-tok").value;
       await applyShow(await wizardNext(wiz, data, secret));
       wizPaint();
@@ -279,10 +287,20 @@ async function onChange(e) {
     else if (t.id === "w-qsrc") { wiz.qPicked = true; }
     else if (t.id === "p-h") { fillEfforts($("#p-eff").value); fillPins($("#p-acc").value); fillModels(); }
     else if (t.id === "p-acc") fillModels();
-    else if (t.dataset?.wm) wiz.models.find((x) => x.n === t.dataset.wm).on = t.checked;
+    else if (t.id === "w-all") {
+      for (const m of wiz.models) m.on = t.checked;
+      for (const c of document.querySelectorAll("[data-wm]")) c.checked = t.checked;
+      paintAll("w-all", wiz.models);
+    } else if (t.id === "a-all") {
+      for (const m of mlist) m.on = t.checked;
+      for (const c of document.querySelectorAll("#a-models [data-m]")) c.checked = t.checked;
+      paintAll("a-all", mlist);
+    }
+    else if (t.dataset?.wm) { wiz.models.find((x) => x.n === t.dataset.wm).on = t.checked; paintAll("w-all", wiz.models); }
     else if (t.dataset?.m) {
       const m = mlist.find((x) => x.n === t.dataset.m); m.on = t.checked;
       if (!m.on && mfast === m.n) { mfast = null; drawModels(); }
+      paintAll("a-all", mlist);
     }
   } catch (err) { toast(err.message, true); await load(); }
 }

@@ -17,6 +17,8 @@ CHANGED = {"empty": False, "patch_id": "patch", "browser_files": []}        # th
 PASSED = {"ok": True, "exit": 0, "tail": ""}
 SCOPE = violation("scope", "b.go", "is outside the task's Files")
 LOST = violation("lost-tests", "a_test.go", "loses 5 test definitions (-5 +0)")
+COMMENT = violation("lost-comments", "a.go", "loses 1 comment or docstring lines (-1 +0)")
+COMMENT_LINE = "a.go: [lost-comments] loses 1 comment or docstring lines (-1 +0) → fix it"
 UNCOLLECTED = violation("uncollected-test", "tests/web/x.test.mjs", "is run by no verify command")
 
 
@@ -188,6 +190,21 @@ class GateLint(unittest.TestCase):
         run = judged(lint_payload(clean=clean, off=["linters"]))
         self.assertEqual(run.state.load("OMI-2")["lint_groups"], {"clean": clean, "off": ["linters"]})
         self.assertNotIn("lint_groups", judged(lint_payload(LOST, clean=clean)).state.load("OMI-2"))
+
+    def test_excused_lost_comment_is_kept_and_in_the_summary(self):
+        # Catches: a comment removed with a Ruling line hidden from the reviewer, or an omi-lint from before
+        # `ruled` breaking the gate.
+        run = judged(lint_payload(ruled=[COMMENT]))
+        self.assertTrue(run.ok, run.text)
+        self.assertEqual(run.state.load("OMI-2")["ruled_comments"], [COMMENT_LINE])
+        self.assertIn(f"lint: ok\n{COMMENT_LINE} (explained by a Ruling line)\n", run.summary)
+        self.assertEqual(judged(lint_payload()).state.load("OMI-2")["ruled_comments"], [])
+
+    def test_excused_scope_file_still_stops_for_main(self):
+        # Catches: a file outside Files that the report explains passing the gate, so main never widens Files.
+        run = judged(lint_payload(SCOPE, ruled=[SCOPE]))
+        self.assertEqual((run.ok, run.outside, run.stop), (False, ["b.go"], None))
+        self.assertEqual(run.commands, [])
 
     def test_payload_without_clean_still_passes(self):
         # Catches: an omi-lint from before `clean` breaking every gate.

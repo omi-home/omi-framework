@@ -1,3 +1,26 @@
+## 0.23.0 (2026-12-30)
+
+### Features
+
+- tick every model at once and show when a quota resets
+- add an OpenCode Go plan by pasting its key
+- read the usage windows of an OpenCode Go plan
+
+### Fixes
+
+- show the date of a quota reset that is days away
+- check the Go wizard step in the page smoke test and validate the built body
+- suggest the Go quota source only for a Go base URL
+
+### Other
+
+- drop the unused API_GROUPS import from the settings page (F-287)
+- a Go usage window that is not an object is skipped
+
+### Not verified
+
+- OMI-682.1: Before release, with a real key: one low task runs end to end on Go for each model the user picks; the board shows the three windows and the run's cost. (Accepted by the user: checked by hand on a trial board with a real OpenCode Go key, before OMI-696 and OMI-711 merged. One medium task each on hy4-flash, deepseek-v4.1-flash, glm-5.3 and muse-ember-1.1 merged; the board showed the three windows and each run's cost. The first deepseek-v4.1-flash run errored and the retry passed.)
+
 ## 0.22.2 (2026-12-27)
 
 ### Fixes

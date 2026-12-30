@@ -17,6 +17,11 @@ class Groups(unittest.TestCase):
                           {"group": "linters", "checks": "the project's own linter commands"}])
         self.assertEqual(clean_groups(set(), set()), [])
 
+    def test_proof_names_a_real_file(self):
+        # Catches: the reviewer told a proof must name a changed file, which it no longer must.
+        self.assertEqual(GROUPS["proof"],
+                         "each Proof line names a real file and a real test; not whether every branch has one")
+
     def test_every_rule_has_its_group(self):
         rules = {"architecture": ("layers", "flat", "mirror", "sections", "ports"),
                  "layout": ("layout", "naming"),

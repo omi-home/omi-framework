@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, harnessOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, wizStep3Requests, wizStep3Models, quotaView, suggestSource, quotaUrlPlaceholder, wizardBody } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
+import { profileColumns, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, harnessOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, wizStep3Requests, wizStep3Models, quotaView, suggestSource, quotaUrlPlaceholder, wizardBody, wizardProviders, wizardFields, GO, isGo, tickState } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -23,6 +23,27 @@ test("accountStatus", () => {
   assert.equal(accountStatus(acct({ resting_until: "2026-12-07T09:00:00Z" }), NOW).label, "ready");
   assert.equal(accountStatus(acct({ has_secret: false }), NOW).label, "key missing");
   assert.equal(accountStatus(acct({ enabled: false }), NOW).label, "off");
+});
+
+test("a reset days away shows its date, a reset within a day shows only HH:MM", () => {
+  const DAY = 86400e3;
+  const hhmm = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const sample = (ms) => ({ utilization: 0.85, resets_at: new Date(ms).toISOString(), status: "allowed" });
+  const at = (ms) => new Date(ms);
+
+  const three = at(NOW + 21 * DAY);
+  const monthDay = `${three.toLocaleDateString("en", { month: "short" })} ${three.getDate()} ${hhmm(three)}`;
+  assert.equal(accountStatus(acct({ resting_until: three.toISOString() }), NOW).label, `resting until ${monthDay}`);
+  assert.equal(usageBar(sample(three.getTime()), NOW).resetLabel, monthDay);
+
+  const two = at(NOW + 2 * DAY);
+  const weekHm = `${two.toLocaleDateString("en", { weekday: "short" })} ${hhmm(two)}`;
+  assert.equal(accountStatus(acct({ resting_until: two.toISOString() }), NOW).label, `resting until ${weekHm}`);
+  assert.equal(usageBar(sample(two.getTime()), NOW).resetLabel, weekHm);
+
+  const soon = at(NOW + 3600e3);
+  assert.equal(accountStatus(acct({ resting_until: soon.toISOString() }), NOW).label, `resting until ${hhmm(soon)}`);
+  assert.equal(usageBar(sample(soon.getTime()), NOW).resetLabel, hhmm(soon));
 });
 
 test("usageBar", () => {
@@ -336,4 +357,45 @@ test("suggestSource, quotaUrlPlaceholder, wizardBody", () => {
   assert.equal(wizardBody({ provider: "api:openai-chat", name: "huy", url: "https://gateway.huyide.pro/v1" }, SOURCES).quota_source, "huyide-key-usage");
   assert.equal(wizardBody({ provider: "claude-subscription", name: "s" }, SOURCES).quota_source, "claude-subscription");
   assert.equal(wizardBody({ provider: "api:openai-chat", name: "h", url: "https://gateway.huyide.pro/v1", quota_source: null }, SOURCES).quota_source, null);
+});
+
+const GO_SOURCES = [{ id: "opencode-go", kind: "api", suggest_hosts: ["opencode.ai/inference/go"] }];
+test("suggestSource reads a host with a path by whole parts", () => {
+  assert.equal(suggestSource(GO.url, GO_SOURCES), "opencode-go");
+  assert.equal(suggestSource("https://opencode.ai/inference/go", GO_SOURCES), "opencode-go");
+  assert.equal(suggestSource("https://opencode.ai/inference/gopher", GO_SOURCES), null);
+  assert.equal(suggestSource("https://opencode.ai/inference/openai/v1", GO_SOURCES), null);
+});
+test("wizardBody of OpenCode Go", () => {
+  assert.deepEqual(wizardBody({ provider: "opencode-go", name: "go1", url: "ignored" }, SOURCES),
+    { name: "go1", kind: "api", protocol: "openai-chat", auth_header: null, base_url: GO.url, prices: {}, quota_source: "opencode-go" });
+  assert.equal(wizardBody({ provider: "api:openai-chat", name: "o", url: "https://x.example/v1" }, SOURCES).base_url, "https://x.example/v1");
+});
+test("wizard step 1 lists OpenCode Go after the subscriptions, step 2 asks for the key only", () => {
+  const list = wizardProviders([{ id: "codex-subscription", label: "Codex", supported: false, harness: "codex" },
+    { id: "claude-subscription", label: "Claude", supported: true, harness: "claudecode" }]);
+  assert.deepEqual(list.map((o) => o.id), ["claude-subscription", "opencode-go", "codex-subscription", "api:anthropic-messages", "api:openai-chat"]);
+  assert.equal(list[1].label, "OpenCode Go");
+  assert.equal(list[1].hint, "subscription · runs on opencode");
+  assert.deepEqual(wizardFields("opencode-go"), { connection: false, keyLabel: "API key", keyHolder: "paste from the OpenCode Console" });
+  assert.equal(wizardFields("api:openai-chat").connection, true);
+});
+test("costLabel of a Go account is subscription", () => {
+  const accounts = [acct({ name: "go", kind: "api", base_url: GO.url + "/", prices: {} }), acct({ name: "huy", kind: "api", base_url: "https://gateway.huyide.pro/v1", prices: {} })];
+  assert.equal(isGo(accounts[0]), true);
+  assert.equal(costLabel(prof({ account: "go" }), accounts), "subscription");
+  assert.equal(costLabel(prof({ account: "huy" }), accounts), "price unknown");
+});
+test("quotaView shows the monthly window last", () => {
+  const w = { utilization: 0.1, resets_at: DAYS(5), status: "allowed" };
+  const v = quotaView(acct({ quota_source: "opencode-go", usage: { observed_at: "2026-12-07T09:58:00Z", monthly: w, five_hour: w } }), NOW);
+  assert.deepEqual(v.bars.map((b) => b.label), ["5h", "mo"]);
+});
+
+test("tickState: none, some and all ticked, and an empty list has no row state", () => {
+  const m = (on) => ({ n: "x", on });
+  assert.deepEqual(tickState([m(false), m(false)]), { checked: false, mixed: false, text: "0 of 2" });
+  assert.deepEqual(tickState([m(true), m(false)]), { checked: false, mixed: true, text: "1 of 2" });
+  assert.deepEqual(tickState([m(true), m(true)]), { checked: true, mixed: false, text: "2 of 2" });
+  assert.deepEqual(tickState([]), { checked: false, mixed: false, text: "0 of 0" });
 });
