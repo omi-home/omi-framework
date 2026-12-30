@@ -1,3 +1,13 @@
+## 0.24.0 (2026-12-30)
+
+### Features
+
+- line up the quota rows and show the time left
+
+### Fixes
+
+- show the right dot and keep the error of an account that is off
+
 ## 0.23.0 (2026-12-30)
 
 ### Features

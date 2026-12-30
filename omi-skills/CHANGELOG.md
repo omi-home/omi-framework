@@ -1,3 +1,13 @@
+## 0.21.0 (2026-12-30)
+
+### Features
+
+- the gate runs the tests of the task's files
+
+### Fixes
+
+- handle renames, non-ASCII paths and wildcard tests folders
+
 ## 0.20.1 (2026-12-30)
 
 ### Fixes
