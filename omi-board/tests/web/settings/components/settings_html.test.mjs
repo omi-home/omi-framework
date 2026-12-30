@@ -110,6 +110,15 @@ test("providersPanel renders with one account", () => {
   assert.match(html, /data-add="claude-subscription"/);
 });
 
+test("quota window labels say weekly, not 7d", () => {
+  const help = squadHelp("quota_threshold", { quota_threshold: 90 });
+  assert.match(help, /5h or weekly use/);
+  assert.doesNotMatch(help, /7d/);
+  const html = providersPanel(ctx);
+  assert.match(html, /5h \+ weekly windows/);
+  assert.doesNotMatch(html, /7d/);
+});
+
 test("account dialog has the quota source, minimum balance and quota URL fields", () => {
   assert.match(DIALOGS, /<label for="a-qsrc">Quota source<\/label><select id="a-qsrc">/);
   assert.match(DIALOGS, /Minimum balance/);

@@ -539,11 +539,6 @@ i.dot.off { background: transparent; border: 1.5px solid var(--text-faint); }
 .rail .hist .when, .set-hist-narrow .hist .when { font-size: 12px; color: var(--text-faint); text-align: right; }
 .rail .hist .what, .set-hist-narrow .hist .what { grid-column: 1 / -1; margin-top: 0; color: var(--text-muted); }
 .rail .hist .what b, .set-hist-narrow .hist .what b { color: var(--text); font-weight: 500; }
-.bar { display: grid; grid-template-columns: 22px minmax(0, 1fr) 34px auto; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-faint); }
-.bar .t { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
-.bar .t i { display: block; height: 100%; border-radius: 3px; background: var(--c); }
-.bar b { font: 500 11.5px var(--mono); color: var(--text-muted); text-align: right; }
-.bar[title] { cursor: help; }
 .used { font-size: 11.5px; color: var(--text-faint); margin-top: 2px; }
 dialog { background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: 12px; padding: 0; width: min(520px, 92vw); box-shadow: 0 24px 80px -20px #000; }
 dialog::backdrop { background: rgba(5, 7, 10, .65); backdrop-filter: blur(2px); }

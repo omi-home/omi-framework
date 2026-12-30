@@ -46,7 +46,7 @@ export function timeLeft(ms, nowMs) {
   if (d >= 1) return `${d}d ${Math.floor((left % 86400e3) / 3600e3)}h`;
   const h = Math.floor(left / 3600e3);
   if (h >= 1) return `${h}h ${Math.floor((left % 3600e3) / 60e3)}m`;
-  return `${Math.max(1, Math.ceil(left / 60e3))}m`;
+  return `${Math.max(1, Math.floor(left / 60e3))}m`;
 }
 
 export function usageBar(sample, nowMs) {

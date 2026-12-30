@@ -115,6 +115,23 @@ test("a ready account shows a dot, name, age and rows with no state word", async
   assert.doesNotMatch(html, /class="qstate/);
 });
 
+test("a resting account with a last error keeps the rest dot and shows the error", async () => {
+  // Catches: a last error turning a resting account's dot into fail.
+  const sub = { name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true,
+    resting_until: iso(90 * 60e3), last_error: "usage limit: five_hour rejected", usage: { observed_at: iso(-2 * 60e3), five_hour: window5h() } };
+  const html = await render([sub]);
+  assert.match(html, /<i class="dot rest" title="usage limit: five_hour rejected"><\/i>/);
+  assert.match(html, /<div class="qstate fail">usage limit: five_hour rejected<\/div>/);
+  assert.equal((html.match(/class="qrow"/g) || []).length, 1);
+});
+
+test("a ready account's dot is ok without an error and fail with last_error", async () => {
+  const sub = { name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true,
+    usage: { observed_at: iso(-2 * 60e3), five_hour: window5h() } };
+  assert.match(await render([sub]), /<i class="dot ok" title="ready"><\/i>/);
+  assert.match(await render([{ ...sub, last_error: "HTTP 401" }]), /<i class="dot fail" title="HTTP 401"><\/i>/);
+});
+
 test("a resting account says until when under its rows", async () => {
   const sub = { name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true,
     resting_until: iso(90 * 60e3), usage: { observed_at: iso(-2 * 60e3), five_hour: window5h() } };
@@ -171,6 +188,29 @@ test("an off account with no quota source and an API key says per token", async 
   const html = await render([off]);
   assert.match(html, /<i class="dot off"><\/i><b>revid-api<\/b><span>per token<\/span>/);
   assert.match(html, /title="no quota to read"/);
+});
+
+test("an off account's error is the last part of its tooltip", async () => {
+  const off = { name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: false, last_error: "HTTP 401",
+    usage: { observed_at: iso(-2 * 60e3), five_hour: window5h() } };
+  const html = await render([off]);
+  const title = html.match(/<li class="qoff"><div title="([^"]*)"/)[1];
+  assert.ok(title.endsWith("HTTP 401"), title);
+});
+
+test("an off account's error is escaped in its tooltip", async () => {
+  const off = { name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: false, last_error: "<b>bad</b>",
+    usage: { observed_at: iso(-2 * 60e3), source: "read", five_hour: window5h() } };
+  const html = await render([off]);
+  const title = html.match(/<li class="qoff"><div title="([^"]*)"/)[1];
+  assert.match(title, /&lt;b&gt;bad&lt;\/b&gt;/);
+  assert.doesNotMatch(title, /<b>/);
+});
+
+test("an off account with no quota and an error has only the error in its tooltip", async () => {
+  const off = { name: "revid-api", kind: "api", has_secret: true, enabled: false, quota_source: null, last_error: "HTTP 401" };
+  const html = await render([off]);
+  assert.match(html, /<li class="qoff"><div title="HTTP 401"><i class="dot off"><\/i>/);
 });
 
 test("the refresh button shows only with a quota source, and the age is short", async () => {

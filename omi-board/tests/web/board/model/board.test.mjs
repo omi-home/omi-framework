@@ -717,5 +717,6 @@ test("quota rows share one grid, the time left does not wrap, and the old bar ru
   assert.doesNotMatch(css, /\.bars\s*\{/);
   assert.doesNotMatch(css, /\.bar \.rst\s*\{/);
   assert.doesNotMatch(css, /\.set-wrap td \.bar/);
+  assert.doesNotMatch(css, /^\.bar(?![-\w])/m);
   assert.match(css, /\.progress \.bar\s*\{/);
 });

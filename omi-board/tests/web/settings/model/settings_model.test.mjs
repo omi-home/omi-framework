@@ -49,6 +49,7 @@ test("a reset days away shows its date, a reset within a day shows only HH:MM", 
 test("timeLeft", () => {
   const cases = [
     [40e3, "1m"],
+    [59 * 60e3 + 30e3, "59m"],
     [28 * 60e3, "28m"],
     [2 * 3600e3 + 28 * 60e3, "2h 28m"],
     [3 * 3600e3, "3h 0m"],

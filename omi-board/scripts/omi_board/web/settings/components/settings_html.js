@@ -22,7 +22,7 @@ const refreshLabel = (v) => (v === 0 ? "Off" : v === 60 ? "1 h" : `${v} min`);
 
 // Help text of a Squad row; it follows the current value.
 export function squadHelp(key, s) {
-  if (key === "quota_threshold") return s.quota_threshold >= 100 ? "Off: subscriptions are used up to their limit." : `Skip a subscription once its 5h or 7d use passes ${s.quota_threshold}%. 100 = off.`;
+  if (key === "quota_threshold") return s.quota_threshold >= 100 ? "Off: subscriptions are used up to their limit." : `Skip a subscription once its 5h or weekly use passes ${s.quota_threshold}%. 100 = off.`;
   if (key === "quota_refresh_minutes") return s.quota_refresh_minutes ? `Read each subscription's quota every ${s.quota_refresh_minutes} min while idle (~8 input tokens a read).` : "Off: quota updates only from runs and the ⟳ button.";
   if (key === "account_pick") return pickMode(s).hint;
   return "";
@@ -115,7 +115,7 @@ export function providersPanel(ctx) {
     return `<article class="card ${supported ? "" : "off"}">${title(name, sub)}${chipRow(chips)}${warn}
       <div class="foot"><span class="mono">${esc(id)}</span><span class="sp">${n ? goto("acc", "view") : ""}${supported ? `<button class="btn" data-add="${esc(id)}">Add connection</button>` : ""}</span></div></article>`;
   };
-  const subs = ctx.data.subscriptions.map((s) => card(s.id, s.label, `subscription · setup-token · runs on ${s.harness}`, "Subscription", s.supported, s.supported ? "5h + 7d windows" : "—"));
+  const subs = ctx.data.subscriptions.map((s) => card(s.id, s.label, `subscription · setup-token · runs on ${s.harness}`, "Subscription", s.supported, s.supported ? "5h + weekly windows" : "—"));
   const apis = API_GROUPS.map(([p, l]) => card(p, l, `${PROTOCOLS[p.slice(4)]} · base URL + key`, "API", true, "per token"));
   const [first, ...rest] = subs;
   return `<div class="banner">${ICON.info}Providers are built into omi-board. A new one comes with an update; add your connections on the Accounts tab.</div>
