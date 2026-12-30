@@ -21,13 +21,19 @@ const ALLOWED = ["allowed", "allowed_warning"];
 
 const pad = (n) => String(n).padStart(2, "0");
 const hm = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const dayHm = (ms, nowMs) => (ms - nowMs > 86400e3 ? new Date(ms).toLocaleDateString("en", { weekday: "short" }) + " " : "") + hm(ms);
+// Up to a day ahead HH:MM; under six days the weekday; later the month and day.
+const dayHm = (ms, nowMs) => {
+  const ahead = ms - nowMs, d = new Date(ms);
+  if (ahead <= 86400e3) return hm(ms);
+  if (ahead < 6 * 86400e3) return `${d.toLocaleDateString("en", { weekday: "short" })} ${hm(ms)}`;
+  return `${d.toLocaleDateString("en", { month: "short", day: "numeric" })} ${hm(ms)}`;
+};
 
 export function accountStatus(a, nowMs) {
   if (!a.has_secret) return { label: "key missing", tone: "bad" };
   if (!a.enabled) return { label: "off", tone: "off" };
   const until = a.resting_until ? Date.parse(a.resting_until) : NaN;
-  if (until > nowMs) return { label: `resting until ${hm(until)}`, tone: "warn" };
+  if (until > nowMs) return { label: `resting until ${dayHm(until, nowMs)}`, tone: "warn" };
   const b = a.usage?.balance, exp = Date.parse(b?.expires_at);
   if (exp <= nowMs) return { label: "expired", tone: "bad" };
   if (b && a.min_balance != null && b.amount <= a.min_balance) return { label: "low balance", tone: "warn" };

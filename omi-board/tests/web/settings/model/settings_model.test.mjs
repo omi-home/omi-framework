@@ -25,6 +25,27 @@ test("accountStatus", () => {
   assert.equal(accountStatus(acct({ enabled: false }), NOW).label, "off");
 });
 
+test("a reset days away shows its date, a reset within a day shows only HH:MM", () => {
+  const DAY = 86400e3;
+  const hhmm = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const sample = (ms) => ({ utilization: 0.85, resets_at: new Date(ms).toISOString(), status: "allowed" });
+  const at = (ms) => new Date(ms);
+
+  const three = at(NOW + 21 * DAY);
+  const monthDay = `${three.toLocaleDateString("en", { month: "short" })} ${three.getDate()} ${hhmm(three)}`;
+  assert.equal(accountStatus(acct({ resting_until: three.toISOString() }), NOW).label, `resting until ${monthDay}`);
+  assert.equal(usageBar(sample(three.getTime()), NOW).resetLabel, monthDay);
+
+  const two = at(NOW + 2 * DAY);
+  const weekHm = `${two.toLocaleDateString("en", { weekday: "short" })} ${hhmm(two)}`;
+  assert.equal(accountStatus(acct({ resting_until: two.toISOString() }), NOW).label, `resting until ${weekHm}`);
+  assert.equal(usageBar(sample(two.getTime()), NOW).resetLabel, weekHm);
+
+  const soon = at(NOW + 3600e3);
+  assert.equal(accountStatus(acct({ resting_until: soon.toISOString() }), NOW).label, `resting until ${hhmm(soon)}`);
+  assert.equal(usageBar(sample(soon.getTime()), NOW).resetLabel, hhmm(soon));
+});
+
 test("usageBar", () => {
   const reset = "2026-12-07T12:00:00Z";
   const warn = usageBar({ utilization: 0.85, resets_at: reset, status: "allowed" }, NOW);
