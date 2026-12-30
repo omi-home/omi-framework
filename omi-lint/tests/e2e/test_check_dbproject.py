@@ -99,7 +99,7 @@ class DbProject(unittest.TestCase):
         self.assertEqual(len(got), 1, got)
         self.assertEqual(got[0][:2], ("db-docs", DB + "public/tables/customers.sql"))
         self.assertIn("database/shop_db/docs/", got[0][2])
-        (root / DB / "docs/shared.md").write_text("y", encoding="utf-8")
+        (root / DB / "docs/shared.md").write_text("```mermaid\nerDiagram\n    customers\n```\n", encoding="utf-8")
         self.assertEqual(check(root), [])
 
     def test_postgres_entry_rule(self):
