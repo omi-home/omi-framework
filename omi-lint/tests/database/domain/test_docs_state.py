@@ -35,6 +35,10 @@ erDiagram
     users one to many sessions : opens
     badges only one to zero or more perks : gives
     stores zero or one optionally to many stalls : has
+    customers||--o{orders : has
+    customers||--||offers : has
+    clients ||--o{ deals : has
+    clients ||--|| quotes : has
     not a relation at all
 ```
 Also see payments here.
@@ -43,7 +47,7 @@ Also see payments here.
 
 def test_diagram_tables_entity_both_relationship_ends_not_outside_text():
     assert diagram_tables(DOC) == {"orders", "customers", "invoices", "shipments", "refunds", "carts", "cart_items",
-                                   "users", "sessions", "badges", "perks", "stores", "stalls"}
+                                   "users", "sessions", "badges", "perks", "stores", "stalls", "orders", "offers", "clients", "deals", "quotes"}
 
 
 def app():

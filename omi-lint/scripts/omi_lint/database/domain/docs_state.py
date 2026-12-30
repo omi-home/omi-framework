@@ -7,7 +7,7 @@ from omi_lint.shared.domain.violation import Violation
 _BLOCK = re.compile(r"^\s*erDiagram\b(.*?)^\s*```", re.M | re.S)
 _NAME = r'"?([\w.-]+)"?(?:\[[^\]]*\])?(?::::\w+)?'
 _ENTITY = re.compile(rf"^{_NAME}\s*(?:\{{.*)?$")
-_SYMBOLS = r"[|o}{]+(?:--|\.\.)[|o}{]+"
+_SYMBOLS = r"[|o}{]{2}(?:--|\.\.)[|o}{]{2}"
 _WORDS = r"(?:(?:only|zero|one|many|or|more|to|optionally)\s+)+"
 _RELATION = re.compile(rf"^{_NAME}\s*(?:{_SYMBOLS}|{_WORDS})\s*{_NAME}(?:\s*:.*)?$", re.I)
 

@@ -61,6 +61,7 @@ def test_rollback_that_recreates_a_dropped_table_is_accepted():
     cases = {
         "0001.down.sql": f"CREATE TABLE orders ({T});",
         "0001.py": f"def upgrade():\n    op.drop_table('orders')\n\n\ndef downgrade():\n    op.create_table('orders', sa.Column('id', sa.BigInteger))\n",
+        "0002.py": "def upgrade():\n    op.drop_table('orders')\n\n\ndef downgrade():\n    note = \"\"\"\nop.create_table('orders', sa.Column('id', sa.BigInteger))\n\"\"\"\n",
         "0001.cs": "class M { void Up(MigrationBuilder b) { b.DropTable(name: \"Orders\"); }\n"
                    "void Down(MigrationBuilder b) { b.CreateTable(name: \"Orders\", columns: t => new { Id = t.Column<long>() }, constraints: t => { }); } }",
     }

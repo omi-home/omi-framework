@@ -8,7 +8,7 @@ from omi_lint.database.ports import MigrationSource, StateStore
 from omi_lint.shared.domain.violation import Violation
 
 
-_DOWNGRADE = re.compile(r"^def downgrade\b.*?(?=^\S|\Z)", re.M | re.S)
+_DOWNGRADE = re.compile(r"^(?:async\s+)?def downgrade\b.*?(?=^(?:async\s+)?def\b|\Z)", re.M | re.S)
 _DOWN = re.compile(r"void\s+Down\s*\(")
 
 
