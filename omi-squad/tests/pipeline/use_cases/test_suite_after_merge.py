@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import helpers  # noqa: F401
-from fake_ports import FakeMergeLock, FakeRepos, FakeState, pipeline_fake_ports
+from fake_ports import FakeMergeLock, FakeRepos, FakeState, FakeWarnings, pipeline_fake_ports
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import suite_after_merge as suite_use
 from omi_squad.shared.domain.errors import InfraError, SquadError
@@ -45,7 +45,7 @@ class SuiteRun:
         self.state = FakeState(states={KEY: state} if state else None)
         self.lock = lock or FakeMergeLock()
         self.removed, self.events = [], []
-        self.warnings = []
+        self.warnings = FakeWarnings()
 
         def remove(key):
             self.removed.append(key)
@@ -62,10 +62,9 @@ class SuiteRun:
         containers = mock.Mock(remove_group=remove)
         self.p = dataclasses.replace(
             pipeline_fake_ports(state=self.state, merge_lock=self.lock, containers=containers,
-                                release_suite=SimpleNamespace(full_suite=full_suite)),
+                                release_suite=SimpleNamespace(full_suite=full_suite), warnings=self.warnings),
             git=self.git, repos=FakeRepos(REPO))
-        with mock.patch.object(suite_use._StderrWarnings, "warn", side_effect=self.warnings.append):
-            self.stop = suite_use.suite_after_merge(self.p, self.sq, REPO)
+        self.stop = suite_use.suite_after_merge(self.p, self.sq, REPO)
 
 
 class SuiteAfterMerge(unittest.TestCase):
@@ -141,7 +140,7 @@ class SuiteAfterMerge(unittest.TestCase):
         r = SuiteRun(suite=mock.Mock(side_effect=InfraError("docker down")), state=before)
         self.assertEqual((r.stop.key, r.stop.kind, r.stop.detail), (REPO, "infra", "docker down"))
         self.assertEqual(r.state.saved, [])
-        self.assertEqual(r.removed, [KEY])
+        self.assertEqual(r.removed, [KEY, KEY])
         r.suite = mock.Mock(return_value=(True, "pytest -q: ok"))
         r.p = dataclasses.replace(r.p, release_suite=SimpleNamespace(full_suite=r.suite))
         self.assertIsNone(suite_use.suite_after_merge(r.p, r.sq, REPO))
@@ -160,7 +159,15 @@ class SuiteAfterMerge(unittest.TestCase):
         self.assertEqual((r.stop.key, r.stop.kind, r.stop.detail), (REPO, "suite_fail",
                                                                     "the full suite fails on develop:\n" + text))
         self.assertEqual(r.state.load(KEY)["text"], text)
-        self.assertEqual(r.warnings, ["the suite containers were not removed: docker gone"])
+        self.assertEqual(r.warnings.lines, ["the suite containers were not removed: docker gone"])
+
+    def test_a_failed_post_removal_after_an_infra_error_warns_and_keeps_its_message(self):
+        r = SuiteRun(suite=mock.Mock(side_effect=InfraError("docker down")),
+                     remove_group=lambda key, n: (_ for _ in ()).throw(InfraError("docker gone")) if n == 2 else None)
+        self.assertEqual((r.stop.key, r.stop.kind, r.stop.detail), (REPO, "infra", "docker down"))
+        self.assertEqual(r.state.saved, [])
+        self.assertEqual(r.removed, [KEY, KEY])
+        self.assertEqual(r.warnings.lines, ["the suite containers were not removed: docker gone"])
 
     def test_develop_moving_during_the_suite_counts_for_the_sha_read_first(self):
         git = FakeGit("sha2", ["feat: merged meanwhile"])

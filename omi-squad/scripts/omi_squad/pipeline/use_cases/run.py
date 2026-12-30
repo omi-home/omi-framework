@@ -99,7 +99,8 @@ def finish(p: Ports, sq: Squad, result: list[Stop], all_merged: bool = False) ->
     live merges here, its stop joining the result. Then, when nothing runs any more: clean up a task closed
     by hand at `done` or `cancelled` (its group still in Docker), sync every host repo, then stop every
     container (a waiting task's group and volumes stay, so it resumes in them; a merged one already removed
-    its own)."""
+    its own), then run each `related` repo's suite, after `stop_all`, so a command never stops containers
+    after a suite."""
     # drain_queue decides which stops are this run's to report: hand-queued keys (decided per key when it
     # pops one, so a key queued while the drain runs is included) and dead-drainer rows it requeues; the
     # `merge` recovery passes all_merged so it reports every key it merges.
