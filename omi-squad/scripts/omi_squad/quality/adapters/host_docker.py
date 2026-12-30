@@ -115,6 +115,7 @@ class HostDocker:
     def __init__(self, sq: Squad):
         self.sq = sq
         self._labels: dict[str, set[str]] = {}   # run key -> the workspace labels its cleans have seen
+        self._compose_lines: dict[str, list[str]] = {}   # run key -> the Compose lines its cleans gave, as text only
 
     def _record_path(self, key: str) -> Path:
         """Beside the scratch folder, not in it: only the scratch folder is mounted in the agent's container."""
@@ -151,15 +152,20 @@ class HostDocker:
 
     def clean(self, key: str) -> list[str]:
         """Remove what the throwaway workspaces of the run's scratch folder made, known by their labels, then the
-        folder. Returns a line for each thing that stayed. A second call tries again what stayed the first time,
-        its folder gone or not. A failed listing raises and keeps the folder: a later run finds the labels by it.
-        The Compose stacks started from the folder go first: they carry no workspace label. Their volumes and networks
-        go only when the run's `record` exists and does not name them."""
+        folder. Returns a line for each thing that stayed. A second call tries again the workspace-label leftovers,
+        its folder gone or not, and its lines on them replace the first call's. A failed listing raises and keeps the
+        folder: a later run finds the labels by it. The Compose stacks started from the folder go first: they carry no
+        workspace label. Their volumes and networks go only when the run's `record` exists and does not name them;
+        nothing of them is tried again, but the Compose lines of every earlier call of this object for the key come
+        back too, each once."""
         scratch = Path(qc_work_dir(self.sq, key))
         labels = self._labels.setdefault(key, set())
         labels.update(label_of(docker_path(Path(parent)))
                       for parent, dirs, _ in os.walk(scratch) if ".omi" in dirs)
-        stayed = _clean_compose(PurePosixPath(docker_path(scratch)), self._recorded(key))
+        lines = self._compose_lines.setdefault(key, [])
+        lines += [line for line in _clean_compose(PurePosixPath(docker_path(scratch)), self._recorded(key))
+                  if line not in lines]
+        stayed = list(lines)
         for kind, (_, _, remove) in KINDS.items():
             for squad in sorted(labels):
                 for id_, name, _ in _listed(kind, squad):

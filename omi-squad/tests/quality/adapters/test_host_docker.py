@@ -397,5 +397,37 @@ class CleanCompose(HostDockerCase):
         self.assertEqual(self.compose_removals(), [])
 
 
+    def test_a_run_s_last_clean_says_what_its_first_one_left(self):
+        # Catches: the first clean's Compose lines lost, as the last clean's answer replaces them in the run's notes.
+        line = "not removed: volume app_data: docker volume failed"
+        no_record = ("not removed: Compose project app: no record of what was there before the run: volume app_data, "
+                     "network app_default")
+        for case in ("refused", "no record"):
+            with self.subTest(case):
+                host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",),
+                                   record=case != "no record")
+                if case == "no record":
+                    (self.scratch.parent / "OMI-9.docker.json").unlink(missing_ok=True)
+                refused = ("docker", "volume", "rm")
+                if case == "refused":
+                    self.fake.answers = {refused: (1, ""), **self.fake.answers}
+                first = host.clean("OMI-9")
+                self.assertEqual(first, [line] if case == "refused" else [no_record])
+                self.fake.answers.pop(refused, None)
+                self.fake.answers[COMPOSE_LIST] = (0, "")
+                self.host_has("app_data")
+                host.record("OMI-9")
+                self.assertEqual(host.clean("OMI-9"), first)
+                self.assertEqual(host.clean("OMI-8"), [])   # another run key
+                self.assertEqual(self.next_run().clean("OMI-9"), [])   # the next command
+
+    def test_a_line_both_cleans_give_is_returned_once(self):
+        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
+        self.fake.answers = {("docker", "volume", "rm"): (1, ""), **self.fake.answers}
+        line = "not removed: volume app_data: docker volume failed"
+        self.assertEqual(host.clean("OMI-9"), [line])
+        self.assertEqual(host.clean("OMI-9"), [line])
+
+
 if __name__ == "__main__":
     unittest.main()
