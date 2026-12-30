@@ -447,6 +447,35 @@ class TaskRulings(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("[lost-comments]", out)
 
+    def _test_only_change(self):
+        """A branch that only changes tests/test_a.py, on a develop holding it and pkg/b.py; Files names it."""
+        ws, task_file, work = make_task_repo(self.tmp, extra_files={
+            "tests/test_a.py": "def test_one():\n    pass\n", "pkg/b.py": "x = 1\n"})
+        git(work, "push", "-q", "origin", "HEAD:develop")
+        (work / "tests/test_a.py").write_text("def test_one():\n    assert True\n", encoding="utf-8")
+        git(work, "commit", "-q", "-am", "test")
+
+        def run(report):
+            (ws / "report.md").write_text(report, encoding="utf-8")
+            task_file.write_text(json.dumps({**TASK_KEYS, "files": ["tests/test_a.py"],
+                                             "report": str(ws / "report.md")}), encoding="utf-8")
+            return run_lint(["--root", str(ws), "--task", str(task_file)])
+        return ws, run
+
+    def test_proof_path_outside_the_repo_is_refused_not_an_error(self):
+        # Catches: an absolute or `../` proof path reaching git, which fails ("outside repository") and
+        # makes the check exit 2, so the task stops for main instead of the engineer fixing the line.
+        ws, run = self._test_only_change()
+        self.assertEqual(run("Proof: pkg/b.py:1 removed -> test_one failed\n"), (0, "omi-lint: the change is OK\n"
+                                                                                   "linters: off\n"))
+        for path in (f"{ws}/work/pkg/b.py", "/etc/hostname", "C:/work/pkg/b.py", "C:\\work\\pkg\\b.py",
+                     "../pkg/b.py", "..\\pkg\\b.py"):
+            with self.subTest(path=path):
+                code, out = run(f"Proof: {path}:1 removed -> test_one failed\n")
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"names {path}, which this change does not touch; paths are relative to the repo "
+                              "root", out)
+
     def test_omi_check_ignores_rulings(self):
         # Catches: omi-check.py, which never reads the report, gaining the `ruled` key.
         ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})

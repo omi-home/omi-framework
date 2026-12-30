@@ -6,7 +6,7 @@ Violations come out in the rule order of the Global Constraints. `allow` turns r
 report excuses a file outside Files (still a violation, marked `ruled`) and a lost comment (only `ruled`);
 never a lost test, assertion or shortcut marker."""
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
 
 from omi_lint.change.domain.collected import uncollected
 from omi_lint.change.domain.diff_counts import count_comments, count_tests, is_test_file, matches_test_glob
@@ -44,6 +44,12 @@ def _candidates(path: str, repo: str) -> list[str]:
     return found
 
 
+def _in_repo(path: str) -> bool:
+    """False for an absolute path (POSIX or Windows) or one with `..`: git refuses to read it."""
+    windows = PureWindowsPath(path)
+    return not windows.anchor and ".." not in windows.parts
+
+
 def _proof_files(path: str, task: LintTask, source: ChangeSource, changed: list[str]) -> list[str]:
     """The files a proof path names: the changed ones it is or ends, else an unchanged one at HEAD
     when the change touches a test (a task that adds only tests proves on production code)."""
@@ -52,7 +58,7 @@ def _proof_files(path: str, task: LintTask, source: ChangeSource, changed: list[
         if matched := [c for c in changed if c == name or c.endswith("/" + name)]:
             return matched
     if any(is_test_file(c) for c in changed):
-        return [name for name in candidates if source.head_text(name)][:1]
+        return [name for name in candidates if _in_repo(name) and source.head_text(name)][:1]
     return []
 
 
