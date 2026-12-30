@@ -199,7 +199,7 @@ class AgentRunFakes(unittest.TestCase):
     GO_LIMIT = json.dumps({"type": "error", "sessionID": "ses_1", "error": {"name": "GoUsageLimit", "data": {
         "message": "Weekly usage limit reached", "statusCode": 429, "resetsAt": "2026-12-12T08:00:00.000Z"}}}) + "\n"
 
-    def _run_opencode(self, picks, outputs, **kwargs):
+    def _run_opencode(self, picks, outputs, role="engineer", **kwargs):
         """A run on the real OpenCode adapter; `picks` are (profile, model, account), `outputs` the harness stdouts;
         an account in `GO_ACCOUNTS` has the base URL of a Go plan.
         Returns the outcome, the board, the harness argvs and every command of the containers."""
@@ -218,9 +218,9 @@ class AgentRunFakes(unittest.TestCase):
         real_job = self.jobs.job
         self.jobs.job = lambda name, job, *a: commands.append([job, *a]) or real_job(name, job, *a)
         ports = fake_ports(board=board, containers=containers, jobs=self.jobs, files=self.files)
-        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer",
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng" if role == "engineer" else "rev", role=role,
                             finish=kwargs.pop("finish", False),
-                            fresh=lambda h, m, e: h.build_cmd("/runs/OMI-2/task.md", "engineer", m, e), **kwargs)
+                            fresh=lambda h, m, e: h.build_cmd("/runs/OMI-2/task.md", role, m, e), **kwargs)
         self.assertEqual(outputs, [])
         return outcome, board, [c for c in commands if c[0] == "opencode"], commands
 
@@ -298,6 +298,29 @@ class AgentRunFakes(unittest.TestCase):
         outcome, _, _, commands = self._run_opencode([("p1", "m1", "A")], [self.DOWN], finish=True)
         self.assertEqual(outcome.kind, "infra")
         self.assertEqual([" ".join(c[:2]) for c in commands if c[0].endswith("_job")], ["slot_job finish"])
+
+    def test_usage_limit_pushes_the_work_before_the_next_profile(self):
+        # Catches: the uncommitted work of a run cut off at its limit dropped by the rerun's reset (OMI-627), or linted.
+        outcome, _, _, commands = self._run_opencode(
+            [("p1", "m1", "Go"), ("p2", "m2", "B")], [self.GO_LIMIT, self.WORKS], finish=True)
+        self.assertIsNone(outcome)
+        steps = [" ".join(c[:2]) for c in commands]
+        self.assertLess(steps.index("slot_job finish"), steps.index("git reset"))
+        self.assertEqual(steps[:steps.index("git reset")].count("gate_job lint"), 0)
+
+    def test_usage_limit_with_no_profile_left_pushes_the_work(self):
+        # Catches: the work of the last profile's run left in the slot when the step stops at a limit.
+        outcome, _, _, commands = self._run_opencode([("p1", "m1", "Go")], [self.GO_LIMIT], finish=True)
+        self.assertEqual(outcome.kind, "quota")
+        self.assertEqual([" ".join(c[:2]) for c in commands if c[0].endswith("_job")], ["slot_job finish"])
+
+    def test_usage_limit_of_a_reviewer_pushes_nothing(self):
+        # Catches: a reviewer's scratch files committed to the task branch when its run hits a limit.
+        outcome, board, _, commands = self._run_opencode(
+            [("p1", "m1", "Go"), ("p2", "m2", "B")], [self.GO_LIMIT, self.WORKS], role="reviewer")
+        self.assertIsNone(outcome)
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["usage_limit", "running"])
+        self.assertNotIn("slot_job finish", [" ".join(c[:2]) for c in commands])
 
     def test_forced_profile_still_stops(self):
         # Catches: `run --profile P` moved to another profile when P's model is down.

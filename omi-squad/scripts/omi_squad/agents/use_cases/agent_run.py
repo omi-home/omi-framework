@@ -69,8 +69,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     `h`; `session` ({"id", "message", "model", "harness"}) is resumed instead when the picked profile can go on with
     it, and run fresh once when the harness no longer has it (`h.session_gone`). A usage limit rests the account and moves the step to the next pick in the same
     step (at most once per account), in the new pick's container (the engineer's share the task's work volume),
-    resuming the limited session when the new profile can, else rerunning from the pushed branch (its uncommitted
-    leftovers dropped, its commits kept). An engineer slot is prepared with `--keep-work`: work an earlier run
+    resuming the limited session when the new profile can, else rerunning from the pushed branch; with `finish` the
+    work is pushed first, so that branch holds the uncommitted leftovers. An engineer slot is prepared with `--keep-work`: work an earlier run
     never pushed (an infra/quota stop, a collection that never finished) reaches the hub before the branch resets.
     A model that is down or a gateway credential
     error (`h.provider_unavailable`) on a picked, not forced, profile moves the step to the next profile of the level
@@ -249,6 +249,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 if not parsed["ok"] and _usage_limited(p.board, answer["account"], parsed, p.clock.now()):
                     record_usage_limit(p, key, {**run, "slot": role, "role": role}, parsed,
                                         numbered_file(p, key, "limited", ".json"), result.stdout)
+                    if finish:
+                        push()   # as for a model that is down
                     if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
                         session = _session_to_continue(p, key, parsed, run, "usage-limit", "at a usage limit")
                         continued = True
