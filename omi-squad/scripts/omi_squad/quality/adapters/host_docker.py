@@ -55,14 +55,15 @@ def _remove(kind: str, remove: list[str], target: str, name: str, stayed: list[s
 
 def _clean_compose(scratch: PurePosixPath, recorded: dict[str, set[str]] | None,
                    pending: dict[str, set[tuple[str, str]]]) -> list[str]:
-    """Remove each Compose project started from the scratch folder (its working folder label, in the Docker host's
-    form), and each project of `pending` (what an earlier clean left): its containers, then the volumes and networks
-    of its project label that `recorded` (kind -> the names there before the run) does not name; None: no record,
-    so none of them goes. Those are listed before any container goes: when that listing fails, nothing of the project
-    goes. A project name that also runs from elsewhere keeps them, and only its containers from the scratch folder
-    go. `pending` keeps each project with something still to remove, with the (kind, name) the run made and failed
-    to remove. Returns a line for what stayed."""
-    projects: dict[str, list[tuple[str, str]]] = {project: [] for project in pending}
+    """Remove each Compose project with a container from the scratch folder (its working folder label, in the Docker
+    host's form): its containers, then the volumes and networks of its project label that `recorded` (kind -> the
+    names there before the run) does not name; None: no record, so none of them goes. Those are listed before any
+    container goes: when that listing fails, nothing of the project goes. A project name that also runs from
+    elsewhere keeps them, and only its containers from the scratch folder go. `pending` keeps each project with
+    something still to remove, with the (kind, name) the run made and failed to remove; of a project with no
+    container from the scratch folder left, only those go, and one without names stays as it is. Returns a line for
+    what stayed."""
+    projects: dict[str, list[tuple[str, str]]] = {}
     elsewhere = set()
     for line in docker_cli.lines(docker_cli.run(["docker", "ps", "-a", "--filter", f"label={PROJECT}",
                                                  "--format", COMPOSE_ROW])):
@@ -74,6 +75,15 @@ def _clean_compose(scratch: PurePosixPath, recorded: dict[str, set[str]] | None,
         else:
             elsewhere.add(project)
     stayed = []
+    for project in sorted(set(pending) - set(projects)):
+        if not pending[project]:
+            stayed.append(f"not removed: Compose project {project}: no container of it is left in the scratch folder "
+                          "and the names it made are not known")
+            continue
+        pending[project] = {(kind, name) for kind, name in sorted(pending[project])
+                            if not _remove(kind, ["docker", kind, "rm"], name, name, stayed)}
+        if not pending[project]:
+            del pending[project]
     for project, containers in sorted(projects.items()):
         left: set[tuple[str, str]] = set()
         failed = False
@@ -131,16 +141,16 @@ class HostDocker:
         """Beside the scratch folder, not in it: only the scratch folder is mounted in the agent's container."""
         return Path(qc_work_dir(self.sq, key)).with_name(f"{key}.docker.json")
 
-    def _state(self, key: str) -> tuple[dict[str, set[str]] | None, dict[str, set[tuple[str, str]]], list[str]]:
+    def _state(self, key: str) -> tuple[dict[str, set[str]] | None, dict[str, set[tuple[str, str]]]]:
         """The run's file: (recorded kind -> names, None when there is none or it cannot be read; the retry list,
-        Compose project -> the (kind, name) a run made and failed to remove; the notes `record` left for the next
-        `clean`). A file without a retry list or notes has empty ones."""
+        Compose project -> the (kind, name) a run made and failed to remove). A file without a retry list has an
+        empty one."""
         try:
             data = json.loads(self._record_path(key).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return None, {}, []
+            return None, {}
         if not isinstance(data, dict):
-            return None, {}, []
+            return None, {}
         try:
             recorded = {kind: set(data[kind]) for kind in KINDS_RECORDED}
         except (KeyError, TypeError):
@@ -150,44 +160,26 @@ class HostDocker:
                      for project, names in (data.get("retry") or {}).items()}
         except (AttributeError, TypeError):
             retry = {}
-        notes = [str(line) for line in data.get("notes") or []] if isinstance(data.get("notes"), list) else []
-        return recorded, retry, notes
+        return recorded, retry
 
-    def _save(self, key: str, recorded: dict[str, set[str]] | None, retry: dict[str, set[tuple[str, str]]],
-              notes: list[str]) -> None:
+    def _save(self, key: str, recorded: dict[str, set[str]] | None, retry: dict[str, set[tuple[str, str]]]) -> None:
         data: dict = {kind: sorted(recorded[kind]) for kind in KINDS_RECORDED} if recorded is not None else {}
         data["retry"] = {project: {f"{kind}s": sorted(n for k, n in names if k == kind) for kind in KINDS_RECORDED}
                          for project, names in sorted(retry.items())}
-        if notes:
-            data["notes"] = notes
         path = self._record_path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data), encoding="utf-8")
 
     def record(self, key: str) -> None:
         """Write the names of the host's volumes and networks, before the agent starts: `clean` never removes those.
-        What is on the retry list is left out, so the next `clean` tries it again; for a project on it without
-        names (its listing failed) also what carries its project label and the old record does not name. When that
-        listing fails too, the project stays on the list and the next `clean` names it."""
-        old, retry, notes = self._state(key)
+        Only the names on the retry list are left out, so the next `clean` tries them again."""
+        _, retry = self._state(key)
         left_out = set().union(*retry.values())
-        for project, names in sorted(retry.items()):
-            if names or old is None:   # no old record: nothing is known to be a run's
-                continue
-            try:
-                left_out |= {(kind, name) for kind in KINDS_RECORDED
-                             for name in docker_cli.lines(docker_cli.run(
-                                 ["docker", kind, "ls", "--filter", f"label={PROJECT}={project}",
-                                  "--format", "{{.Name}}"]))
-                             if name not in old[kind]}
-            except InfraError as exc:
-                notes.append(f"not listed: Compose project {project}: {exc}; what of it was there then counts as "
-                             "there before the run")
         recorded = {kind: {name for name in docker_cli.lines(docker_cli.run(["docker", kind, "ls", "--format",
                                                                              "{{.Name}}"]))
                            if (kind, name) not in left_out}
                     for kind in KINDS_RECORDED}
-        self._save(key, recorded, retry, notes)
+        self._save(key, recorded, retry)
 
     def snapshot(self) -> dict[str, dict[str, Resource]]:
         """Every container (running or not), volume and image of the host: kind -> id -> resource. Without what
@@ -213,11 +205,11 @@ class HostDocker:
         labels = self._labels.setdefault(key, set())
         labels.update(label_of(docker_path(Path(parent)))
                       for parent, dirs, _ in os.walk(scratch) if ".omi" in dirs)
-        recorded, retry, notes = self._state(key)
+        recorded, retry = self._state(key)
         before = {project: set(names) for project, names in retry.items()}
-        stayed = [*notes, *_clean_compose(PurePosixPath(docker_path(scratch)), recorded, retry)]
-        if retry != before or notes:
-            self._save(key, recorded, retry, [])
+        stayed = _clean_compose(PurePosixPath(docker_path(scratch)), recorded, retry)
+        if retry != before:
+            self._save(key, recorded, retry)
         for kind, (_, _, remove) in KINDS.items():
             for squad in sorted(labels):
                 for id_, name, _ in _listed(kind, squad):
