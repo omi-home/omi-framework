@@ -215,7 +215,8 @@ class FakeSquad:
         self._stack = ExitStack()
 
     def __enter__(self):
-        self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
+        self._stack.enter_context(mock.patch.dict(os.environ, {
+            **IDENTITY, "OMI_LINT_DIR": str(PLUGIN.parent / "omi-lint")}))
         fake_image = lambda sq, *versions, extra=(), **kwargs: \
             f"omi-agent-fake{'-' + '-'.join(extra) if extra else ''}:0"
         patches = [
@@ -295,13 +296,11 @@ class FakeSquad:
             if a.startswith("/opt/omi/jobs/") and a.endswith(".py") and i + 1 < len(argv) and \
                     argv[i + 1] != "verify":
                 mapped = [self.map_words(slot, word) for word in argv[i + 1:]]
-                result = run_job(Path(a).stem, mapped,
-                                 {"OMI_LINT_DIR": str(PLUGIN.parent / "omi-lint")})
+                result = run_job(Path(a).stem, mapped)
                 return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
         if argv[0] in ("python3", "git"):
             mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
-            result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True,
-                                    env={**os.environ, "OMI_LINT_DIR": str(PLUGIN.parent / "omi-lint")})
+            result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True)
             return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
         return subprocess.CompletedProcess(argv, 0, "", "")   # rm of transcripts and the like: recorded only
 
