@@ -38,23 +38,24 @@ def _stop_detail(p: Ports, sq: Squad, repo: str, sha: str, green: str | None, te
 
 
 def suite_after_merge(p: Ports, sq: Squad, repo: str) -> Stop | None:
-    """Run the full suite once for each new develop commit, and remember the result so later idle runs of
-    this command skip it. A failed suite stops with the failing lines and the commits merged since the last
-    green suite; an infra failure is not stored, so the next run tries again."""
+    """Run the full suite on each new develop commit, and again at the end of the next run when the last result
+    was red. A failed suite stops with the failing lines and the commits merged since the last green suite; an
+    infra failure is not stored, so the next run tries again."""
     key = suite_key(repo)
     handle = p.merge_lock.lock_live(key)
     if handle is None:
         return None
     hub = hub_path(sq, repo)
     try:
+        ran_sha, ran_text = None, ""
         while True:
             sha = p.git.run(hub, "rev-parse", f"refs/heads/{sq.base_branch}")
             state = p.state.load(key)
-            if state.get("sha") == sha:
-                if state.get("ok"):
-                    return None
+            if state.get("sha") == sha and state.get("ok"):
+                return None
+            if ran_sha == sha:
                 return Stop(repo, "suite_fail",
-                            _stop_detail(p, sq, repo, sha, state.get("green"), state["text"]))
+                            _stop_detail(p, sq, repo, sha, state.get("green"), ran_text))
             try:
                 p.containers.remove_group(key)
             except InfraError as exc:
@@ -73,6 +74,7 @@ def suite_after_merge(p: Ports, sq: Squad, repo: str) -> Stop | None:
                 return Stop(repo, "infra", error)
             text = _failing_lines(suite)
             green = sha if ok else state.get("green")
-            p.state.save(key, {"sha": sha, "ok": ok, "text": text, "green": green})
+            p.state.save(key, {"sha": sha, "ok": ok, "green": green})
+            ran_sha, ran_text = sha, text
     finally:
         p.merge_lock.unlock(handle)
