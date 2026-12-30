@@ -351,8 +351,9 @@ test("wizardBody of OpenCode Go", () => {
   assert.equal(wizardBody({ provider: "api:openai-chat", name: "o", url: "https://x.example/v1" }, SOURCES).base_url, "https://x.example/v1");
 });
 test("wizard step 1 lists OpenCode Go after the subscriptions, step 2 asks for the key only", () => {
-  const list = wizardProviders([{ id: "claude-subscription", label: "Claude", supported: true, harness: "claudecode" }]);
-  assert.deepEqual(list.map((o) => o.id), ["claude-subscription", "opencode-go", "api:anthropic-messages", "api:openai-chat"]);
+  const list = wizardProviders([{ id: "codex-subscription", label: "Codex", supported: false, harness: "codex" },
+    { id: "claude-subscription", label: "Claude", supported: true, harness: "claudecode" }]);
+  assert.deepEqual(list.map((o) => o.id), ["claude-subscription", "opencode-go", "codex-subscription", "api:anthropic-messages", "api:openai-chat"]);
   assert.equal(list[1].label, "OpenCode Go");
   assert.equal(list[1].hint, "subscription · runs on opencode");
   assert.deepEqual(wizardFields("opencode-go"), { connection: false, keyLabel: "API key", keyHolder: "paste from the OpenCode Console" });

@@ -129,6 +129,17 @@ test("board page smoke",
       await addBtn.click();
       await page.waitForSelector("#dlg-add[open]");
       assert.ok((await page.locator("#add-b").innerText()).includes("Which provider"));
+      // OpenCode Go: step 2 asks for the name and the key only; an empty name stops before any request.
+      const posts = [];
+      page.on("request", (r) => { if (r.method() === "POST") posts.push(r.url()); });
+      await page.check('input[name="w-prov"][value="opencode-go"]');
+      await page.click("#add-next");
+      await page.waitForSelector("#w-name");
+      assert.equal(await page.locator("#w-tok").count(), 1);
+      for (const id of ["w-pre", "w-url", "w-qsrc"]) assert.equal(await page.locator(`#${id}`).count(), 0);
+      await page.click("#add-next");
+      await page.waitForFunction(() => document.querySelector("#w-err")?.textContent === "Name is required.");
+      assert.deepEqual(posts, []);
       await page.click("#dlg-add [data-close]");
       await page.waitForFunction(() => !document.querySelector("#dlg-add")?.open);
 

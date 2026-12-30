@@ -163,3 +163,11 @@ test("wizardNext step 2 of OpenCode Go posts the fixed account and fetches the m
   assert.equal(calls[1].path, "/api/settings/account/go1/fetch-models");
   assert.deepEqual(state.models, [{ n: "glm-5", on: true }]);
 });
+
+test("wizardNext step 2 of OpenCode Go with an empty name posts nothing", async () => {
+  await primeCsrf("tok-go2");
+  const calls = stubFetch(() => okJson(SHOW));
+  const state = { step: 2, provider: "opencode-go", name: "", models: [], created: null };
+  await assert.rejects(wizardNext(state, { accounts: [], profiles: [], subscriptions: [] }, "sk-go"), { message: "Name is required." });
+  assert.equal(calls.length, 0);
+});

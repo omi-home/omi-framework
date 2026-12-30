@@ -276,11 +276,14 @@ export function wizardBody(wiz, sources) {
   return body;
 }
 
-// Step 1's choices: the supported subscriptions, OpenCode Go, then the API groups.
-export const wizardProviders = (subscriptions) => [
-  ...subscriptions.map((s) => ({ id: s.id, label: s.label, hint: s.supported ? `subscription · runs on ${s.harness}` : "not supported yet", dis: !s.supported })),
-  { id: GO.id, label: GO.label, hint: "subscription · runs on opencode", dis: false },
-  ...API_GROUPS.map(([id, l]) => ({ id, label: l, hint: "API key", dis: false }))];
+// Step 1's choices: the supported subscriptions, OpenCode Go, the unsupported subscriptions, then the API groups.
+export const wizardProviders = (subscriptions) => {
+  const sub = (s) => ({ id: s.id, label: s.label, hint: s.supported ? `subscription · runs on ${s.harness}` : "not supported yet", dis: !s.supported });
+  return [...subscriptions.filter((s) => s.supported).map(sub),
+    { id: GO.id, label: GO.label, hint: "subscription · runs on opencode", dis: false },
+    ...subscriptions.filter((s) => !s.supported).map(sub),
+    ...API_GROUPS.map(([id, l]) => ({ id, label: l, hint: "API key", dis: false }))];
+};
 // Step 2's fields: Go asks for the key only; the rest of its account is fixed.
 export const wizardFields = (provider) => provider === GO.id
   ? { connection: false, keyLabel: "API key", keyHolder: "paste from the OpenCode Console" }

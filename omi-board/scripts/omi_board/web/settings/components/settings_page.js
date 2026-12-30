@@ -1,7 +1,7 @@
 // Settings page: page state, draw, dialogs and event handlers. Pure markup lives in settings_html.js;
 // writes go through use-cases/settings_actions.js (components never import the api layer).
 import { esc } from "../../shared/model/html.js";
-import { GO, HARNESS_LABELS, PRESETS, API_GROUPS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, quotaUrlPlaceholder, suggestSource, tabCounts, wizPresets, wizardFields, wizardProviders, wizardSource } from "../model/settings_model.js";
+import { HARNESS_LABELS, PRESETS, API_GROUPS, deleteCheck, harnessOptions, modelOptions, moveNeighbour, pinOptions, quotaUrlPlaceholder, suggestSource, tabCounts, wizPresets, wizardFields, wizardProviders, wizardSource } from "../model/settings_model.js";
 import { DIALOGS, KEYS, TABS, TAB_PANEL_ID, accountsPanel, harnessesPanel, historyList, profilesBoard, providersPanel, squadHelp, squadPanel } from "./settings_html.js";
 import { deleteThing, fetchAccountModels, loadShow, moveAccount, moveProfile, saveAccount as saveAccountAction, saveProfile as saveProfileAction, saveSetting as saveSettingAction, setAccountEnabled, setProfileEnabled, wizardNext } from "../use-cases/settings_actions.js";
 
@@ -157,7 +157,7 @@ function wizPaint() {
 
 function openWizard(provider) {
   const sup = data.subscriptions.find((s) => s.id === provider);
-  wiz = { step: 1, quota_source: undefined, provider: sup?.supported || provider === GO.id || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", models: [], fetchErr: "", created: null };
+  wiz = { step: 1, quota_source: undefined, provider: sup?.supported || provider.startsWith("api:") ? provider : "claude-subscription", name: "", preset: "", url: "", auth: "bearer", models: [], fetchErr: "", created: null };
   wizPaint(); $("#dlg-add").showModal();
 }
 function wizPickPreset(p) {
