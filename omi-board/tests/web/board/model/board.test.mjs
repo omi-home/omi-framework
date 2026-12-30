@@ -707,3 +707,11 @@ test("collapsed selectors stay scoped to the sidebar or the hierarchy chevron", 
   assert.deepEqual([...hidden].sort(), [".lbl", ".txt"]);
   assert.match(css, /\.shell\.collapsed\s*\{[^}]*grid-template-columns/);
 });
+
+test("a quota bar's reset text does not wrap and the track gives way in a narrow rail", async () => {
+  // Catches: the reset text wrapping or cutting, or the track keeping its width and pushing the row out.
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.bar\s*\{[^}]*grid-template-columns:\s*22px minmax\(0,\s*1fr\) 34px auto/);
+  assert.match(css, /\.bar \.rst\s*\{[^}]*white-space:\s*nowrap/);
+});

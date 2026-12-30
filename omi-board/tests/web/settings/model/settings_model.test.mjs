@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, harnessOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, wizStep3Requests, wizStep3Models, quotaView, suggestSource, quotaUrlPlaceholder, wizardBody, wizardProviders, wizardFields, GO, isGo } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
+import { profileColumns, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, harnessOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, wizStep3Requests, wizStep3Models, quotaView, suggestSource, quotaUrlPlaceholder, wizardBody, wizardProviders, wizardFields, GO, isGo, tickState } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -390,4 +390,12 @@ test("quotaView shows the monthly window last", () => {
   const w = { utilization: 0.1, resets_at: DAYS(5), status: "allowed" };
   const v = quotaView(acct({ quota_source: "opencode-go", usage: { observed_at: "2026-12-07T09:58:00Z", monthly: w, five_hour: w } }), NOW);
   assert.deepEqual(v.bars.map((b) => b.label), ["5h", "mo"]);
+});
+
+test("tickState: none, some and all ticked, and an empty list has no row state", () => {
+  const m = (on) => ({ n: "x", on });
+  assert.deepEqual(tickState([m(false), m(false)]), { checked: false, mixed: false, text: "0 of 2" });
+  assert.deepEqual(tickState([m(true), m(false)]), { checked: false, mixed: true, text: "1 of 2" });
+  assert.deepEqual(tickState([m(true), m(true)]), { checked: true, mixed: false, text: "2 of 2" });
+  assert.deepEqual(tickState([]), { checked: false, mixed: false, text: "0 of 0" });
 });

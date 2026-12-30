@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { historyList, KEYS, PICK_MODES, REFRESH_PRESETS, stepper, refreshSeg, thresholdSlider, squadHelp, levelBadge, TABS, TAB_PANEL_ID, DIALOGS, accountsPanel, harnessesPanel, providersPanel, squadPanel } from "../../../../scripts/omi_board/web/settings/components/settings_html.js";
+import { usageBar } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
+import { allModelsRow, quotaCell, historyList, KEYS, PICK_MODES, REFRESH_PRESETS, stepper, refreshSeg, thresholdSlider, squadHelp, levelBadge, TABS, TAB_PANEL_ID, DIALOGS, accountsPanel, harnessesPanel, providersPanel, squadPanel } from "../../../../scripts/omi_board/web/settings/components/settings_html.js";
 
 test("historyList keeps the newest 20, escapes, and has an empty state", () => {
   const now = Date.parse("2026-12-09T10:00:00Z");
@@ -124,4 +125,29 @@ test("squadPanel shows quality_control_docker read-only in Execution", () => {
   assert.ok(row.includes("Gives the quality control agent this machine's Docker, with all it can reach. Change it with <code>squad-config set quality_control_docker on|off</code>."));
   assert.match(row, /<span class="ro">on<\/span>/);
   assert.doesNotMatch(row, /<button|<input|<select/);
+});
+
+test("a card bar shows its reset on the row after the percent, the tooltip stays", () => {
+  // Catches: a window whose reset is only in the tooltip, not on the bar's row.
+  const NOW = Date.parse("2026-12-08T10:00:00Z");
+  const sample = { utilization: 0.62, resets_at: "2026-12-08T12:17:00Z", status: "allowed" };
+  const label = usageBar(sample, NOW).resetLabel;
+  const html = quotaCell({ name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true,
+    usage: { observed_at: "2026-12-08T09:58:00Z", five_hour: sample } }, NOW);
+  assert.match(html, new RegExp(`<b>62%</b><span class="rst">resets ${label}</span>`));
+  assert.match(html, new RegExp(`title="resets ${label}"`));
+});
+
+test("a balance bar shows no reset text", () => {
+  const NOW = Date.parse("2026-12-08T10:00:00Z");
+  const html = quotaCell({ name: "huy", kind: "api", has_secret: true, enabled: true, quota_source: "huyide-key-usage", usage: { observed_at: "2026-12-08T09:58:00Z", source: "read",
+    balance: { amount: 58675905, unit: "tokens", limit: 100000000, plan: "api_token", expires_at: "2027-01-09T00:00:00Z" } } }, NOW);
+  assert.match(html, /<b>41%<\/b>/);
+  assert.doesNotMatch(html, /resets/);
+});
+
+test("the All models row is there only with models, and carries its id", () => {
+  // Catches: an All models row drawn over an empty model list.
+  assert.equal(allModelsRow("a-all", []), "");
+  assert.match(allModelsRow("a-all", [{ n: "m", on: true }]), /<input type="checkbox" id="a-all">/);
 });

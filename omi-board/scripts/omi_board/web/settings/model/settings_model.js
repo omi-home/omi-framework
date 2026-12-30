@@ -49,6 +49,12 @@ export function usageBar(sample, nowMs) {
   return { pct, tone, resetLabel: dayHm(reset, nowMs) };
 }
 
+// The All models row of a model list: `checked` when every model is on, `mixed` when some are, `text` is "<on> of <all>".
+export function tickState(models) {
+  const on = models.filter((m) => m.on).length, all = models.length;
+  return { checked: all > 0 && on === all, mixed: on > 0 && on < all, text: `${on} of ${all}` };
+}
+
 export const providerOf = (a) => a.provider || (a.kind === "subscription" ? "claude-subscription" : `api:${a.protocol}`);
 const usable = (a, providers) => providers.has(providerOf(a));
 

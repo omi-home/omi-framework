@@ -69,3 +69,20 @@ test("showQuota calls onData after a finished probe, not after an overtaken rend
   await Promise.all([first, second]);
   assert.equal(late.length, 0);
 });
+
+test("the rail bar shows its reset on the row after the percent; a balance shows none", async (t) => {
+  // Catches: the rail's bars without the reset text, or a balance bar with one.
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const reset = new Date(Date.now() + 3 * 3600e3).toISOString();
+  const sub = { name: "s", kind: "subscription", quota_source: "claude-subscription", has_secret: true, enabled: true,
+    usage: { observed_at: new Date().toISOString(), five_hour: { utilization: 0.62, resets_at: reset, status: "allowed" } } };
+  const huy = { name: "huy", kind: "api", has_secret: true, enabled: true, quota_source: "huyide-key-usage",
+    usage: { observed_at: new Date().toISOString(), source: "read", balance: { amount: 5, unit: "tokens", limit: 10, expires_at: "2999-01-01T00:00:00Z" } } };
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ accounts: [sub, huy], history: [], csrf: "t" }) });
+  const el = {};
+  await showQuota(el);
+  const label = quotaCard(sub, Date.now()).bars[0].resetLabel;
+  assert.match(el.innerHTML, new RegExp(`<b>62%</b><span class="rst">resets ${label}</span>`));
+  assert.equal((el.innerHTML.match(/class="rst"/g) || []).length, 1);
+});

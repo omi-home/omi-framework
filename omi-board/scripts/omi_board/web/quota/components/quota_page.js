@@ -13,7 +13,7 @@ export function quotaCard(a, nowMs) {
 }
 
 function cardHtml(c, subscription, probing, error) {
-  const bars = (c.bars || []).map((b) => `<div class="bar" ${b.resetLabel ? `title="resets ${esc(b.resetLabel)}"` : ""}><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b></div>`).join("");
+  const bars = (c.bars || []).map((b) => `<div class="bar" ${b.resetLabel ? `title="resets ${esc(b.resetLabel)}"` : ""}><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b>${b.resetLabel ? `<span class="rst">resets ${esc(b.resetLabel)}</span>` : ""}</div>`).join("");
   const probe = subscription ? `<button class="icon-btn" aria-label="Refresh quota of ${esc(c.name)}" data-probe="${esc(c.name)}"${probing ? " disabled" : ""}>⟳</button>` : "";
   return `<li class="qcard"><div class="qhead"><b>${esc(c.name)}</b><span class="chip" style="--c:${TONE[c.state.tone]}">${esc(c.state.label)}</span>${probe}</div>
     ${bars ? `<div class="bars">${bars}</div>` : ""}<div class="used">${esc(c.note)}</div>${error || c.error ? `<div class="error" style="color:var(--st-blocked)">${esc(error || c.error)}</div>` : ""}</li>`;

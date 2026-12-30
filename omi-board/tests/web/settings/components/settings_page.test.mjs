@@ -17,3 +17,13 @@ test("subscription wizard source select has no None option, API wizard keeps it"
   assert.ok(source.includes('function fillSources(selected)'));
   assert.ok(source.includes('<option value="">None</option>'));
 });
+
+test("All models ticks the whole list in the wizard and in the Edit dialog, and shows the tick state", async () => {
+  // Catches: a model list without the All models row, or one whose row does not follow the ticks.
+  const source = await fs.readFile(new URL("../../../../scripts/omi_board/web/settings/components/settings_page.js", import.meta.url), "utf8");
+  assert.match(source, /allModelsRow\("a-all", mlist\)/);
+  assert.match(source, /allModelsRow\("w-all", wiz\.models\)/);
+  assert.match(source, /function paintAll\(id, models\)[\s\S]*tickState\(models\)[\s\S]*\.indeterminate = st\.mixed/);
+  assert.match(source, /t\.id === "a-all"/);
+  assert.match(source, /t\.id === "w-all"/);
+});
