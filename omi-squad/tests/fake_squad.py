@@ -97,7 +97,9 @@ class FakeHost:
     def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
         self.calls.append(list(argv))
         verb, rest, out = argv[1], argv[2:], ""
-        if verb == "ps":
+        if verb == "info":
+            out = "14\n"
+        elif verb == "ps":
             filters = [rest[i + 1].partition("=") for i, a in enumerate(rest) if a == "--filter"]
             wanted = {value for kind, _, value in filters if kind == "label"}
             volumes = {value for kind, _, value in filters if kind == "volume"}

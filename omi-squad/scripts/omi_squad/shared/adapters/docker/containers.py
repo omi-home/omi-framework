@@ -5,6 +5,7 @@ from collections.abc import Collection
 
 from ..harness.registry import adapter
 from ...domain.cpu_limit import cpu_limit
+from ...domain.errors import InfraError
 from ...domain.naming import label, container_name, group
 from ...domain.paths import squad_dir
 from ...domain.squad import Squad
@@ -21,9 +22,10 @@ def _host_cpus() -> int:
     global _CPUS
     if _CPUS is None:
         found = docker_cli.lines(docker_cli.run(["docker", "info", "--format", "{{.NCPU}}"]))
-        if found and found[0].isdigit() and int(found[0]) > 0:
-            _CPUS = int(found[0])
-    return _CPUS if _CPUS is not None else 1
+        if not (found and found[0].isdigit() and int(found[0]) > 0):
+            raise InfraError("docker info: no CPU count")
+        _CPUS = int(found[0])
+    return _CPUS
 
 
 class DockerContainers:

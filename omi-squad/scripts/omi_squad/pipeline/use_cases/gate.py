@@ -22,6 +22,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
     slot = p.agents.claim("gate", key)
     results = []
     linters = []   # ends the summary, and the engineer's text of a refusal
+    total_seconds = 0
     try:
         files = [f["path"] for f in item["files"]]
         # A task touching web files gates in the browser image, so its page smoke test can load (OMI-361).
@@ -91,7 +92,6 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                     cmd, log = browser_command(browser_file)
                     checks.append((log, f"/ws/{repo}", cmd, cmd, None, None))
         untested = []
-        total_seconds = 0
         for log, cwd, cmd, source, app, coverage in checks:
             if not cmd:
                 results.append(f"no related tests: {source}")
@@ -102,8 +102,6 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
             total_seconds += done["seconds"]
             if not done["ok"]:
                 results.append(f"{cmd}: FAIL exit {done['exit']}\n{done['tail']}")
-                if total_seconds > 300:
-                    results.append(f"slow gate: {total_seconds} s, above 300 s")
                 return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
                                f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), [], None
             results.append(f"{cmd}: ok ({done['seconds']} s)\n{done['tail']}")
@@ -114,8 +112,6 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                     results.append(f"untested-lines: not checked for {app}: {found['error']}")
                 untested += found["untested"]
                 results.extend(line(v) for v in found["untested"])
-        if total_seconds > 300:
-            results.append(f"slow gate: {total_seconds} s, above 300 s")
         state = p.state.load(key)
         state["gated_sha"] = rebased["head_sha"]
         state["gated_patch_id"] = change["patch_id"]
@@ -128,6 +124,8 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
     finally:
         stop_gate(p, sq, key)
         p.agents.release(slot)
+        if total_seconds > 300:
+            results.append(f"slow gate: {total_seconds} s, above 300 s")
         p.runs.append(key, "summary.md", "\n## Gate\n\n" + "\n".join(results + linters) + "\n")
 
 
