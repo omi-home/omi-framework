@@ -88,7 +88,7 @@ REFERENCES = re.compile(rf"REFERENCES\s+({IDENT})", re.I)
 SQL_TYPE = re.compile(r'\s*([\w\[\]"]+(?:\s*\([^)]*\))?)')
 DROP_TABLE_SQL = re.compile(rf"DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?({IDENT}(?:\s*,\s*{IDENT})*)", re.I)
 RENAME_TO_SQL = re.compile(rf"ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?({IDENT})\s+RENAME\s+TO\s+({IDENT})", re.I)
-SP_RENAME_SQL = re.compile(r"EXEC\s+sp_rename\s+'([^']*)'\s*,\s*'([^']*)'(?!\s*,)", re.I)
+SP_RENAME_SQL = re.compile(r"EXEC(?:UTE)?\s+(?:sys\.)?sp_rename\s+N?'([^']*)'\s*,\s*N?'([^']*)'(?!\s*,)", re.I)
 
 
 NOT_FK = re.compile(r"not\s+a\s+foreign\s+key\s*:\s*\S", re.I)

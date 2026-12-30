@@ -193,6 +193,19 @@ UPDATE t SET note = 'DROP TABLE real';
         self.assertEqual(tables_left(sql, {"old", "keep", "audit", "real", "old_name"}),
                          {"orderitems", "kept", "log", "real", "old_name"})
 
+    def test_tables_left_reads_the_tsql_spellings_of_sp_rename(self):
+        # Catches: EXECUTE, a sys. prefix and N'...' arguments not read, and a column rename still ignored.
+        create = "CREATE TABLE dbo.Orders_New (id int);\n"
+        cases = {
+            "EXEC sp_rename N'dbo.Orders_New', N'Orders';": {"orders"},
+            "EXECUTE sp_rename 'Orders_New', 'Orders';": {"orders"},
+            "EXEC sys.sp_rename 'dbo.Orders_New', 'Orders';": {"orders"},
+            "EXEC sp_rename N'dbo.Orders_New.Total', N'Amount', N'COLUMN';": {"orders_new"},
+        }
+        for statement, want in cases.items():
+            with self.subTest(statement):
+                self.assertEqual(tables_left(create + statement), want)
+
 
 if __name__ == "__main__":
     unittest.main()
