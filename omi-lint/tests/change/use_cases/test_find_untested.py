@@ -137,7 +137,15 @@ class BuildTag(unittest.TestCase):
 
     def test_untagged_test_keeps_today_s_wording(self):
         # Catches: every changed test file taken for a tagged one, or a tag after `package` read.
-        self.assertEqual(self.run_with("package internal\n// //go:build x\n"),
+        self.assertEqual(self.run_with("package internal\n\n//go:build x\n"),
+                         [(GO_FILE, 12, "no test runs line 12")])
+
+    def test_tagged_test_in_another_folder_keeps_today_s_wording(self):
+        # Catches: a tag in a neighbouring folder changing the report of this folder.
+        other = "services/identity/other/b_test.go"
+        source = change((GO_FILE, 12, 1), (other, 1, 1),
+                        head_texts={**GO_MOD, other: "//go:build integration\n\npackage other\n"})
+        self.assertEqual(rows(find_untested("services/identity", self.COVERAGE, source)),
                          [(GO_FILE, 12, "no test runs line 12")])
 
 

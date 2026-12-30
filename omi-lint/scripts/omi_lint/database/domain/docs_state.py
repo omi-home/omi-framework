@@ -5,8 +5,11 @@ from omi_lint.shared.domain.violation import Violation
 
 
 _BLOCK = re.compile(r"^\s*erDiagram\b(.*?)^\s*```", re.M | re.S)
-_ENTITY = re.compile(r'^"?([\w.-]+)"?\s*(?:\{.*)?$')
-_RELATION = re.compile(r'^"?([\w.-]+)"?\s+\S*(?:--|\.\.)\S*\s+"?([\w.-]+)"?')
+_NAME = r'"?([\w.-]+)"?(?:\[[^\]]*\])?(?::::\w+)?'
+_ENTITY = re.compile(rf"^{_NAME}\s*(?:\{{.*)?$")
+_SYMBOLS = r"[|o}{]+(?:--|\.\.)[|o}{]+"
+_WORDS = r"(?:(?:only|zero|one|many|or|more|to|optionally)\s+)+"
+_RELATION = re.compile(rf"^{_NAME}\s*(?:{_SYMBOLS}|{_WORDS})\s*{_NAME}(?:\s*:.*)?$", re.I)
 
 
 def diagram_tables(text: str) -> set[str]:
@@ -19,7 +22,7 @@ def diagram_tables(text: str) -> set[str]:
             if inside:
                 inside = "}" not in line
             elif relation := _RELATION.match(line):
-                names.update(relation.groups())
+                names.update(relation[i] for i in (1, 2))
             elif entity := _ENTITY.match(line):
                 names.add(entity[1])
                 inside = "{" in line and "}" not in line

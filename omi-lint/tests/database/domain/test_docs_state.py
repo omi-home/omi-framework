@@ -27,13 +27,23 @@ erDiagram
         bigint customer_id
     }
     customers ||--o{ invoices : has
+    shipments[Shipment list]
+    refunds:::money {
+        bigint id
+    }
+    carts||--o{cart_items:holds
+    users one to many sessions : opens
+    badges only one to zero or more perks : gives
+    stores zero or one optionally to many stalls : has
+    not a relation at all
 ```
 Also see payments here.
 """
 
 
 def test_diagram_tables_entity_both_relationship_ends_not_outside_text():
-    assert diagram_tables(DOC) == {"orders", "customers", "invoices"}
+    assert diagram_tables(DOC) == {"orders", "customers", "invoices", "shipments", "refunds", "carts", "cart_items",
+                                   "users", "sessions", "badges", "perks", "stores", "stalls"}
 
 
 def app():

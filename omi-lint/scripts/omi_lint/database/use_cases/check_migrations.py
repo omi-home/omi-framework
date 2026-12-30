@@ -1,3 +1,4 @@
+import re
 from pathlib import PurePath
 
 from omi_lint.database.domain.docs_state import diagram_tables, docs_rule
@@ -5,6 +6,27 @@ from omi_lint.database.domain.sqlparse import declared_not_fk
 from omi_lint.database.domain.table_rules import PARSERS, check_table
 from omi_lint.database.ports import MigrationSource, StateStore
 from omi_lint.shared.domain.violation import Violation
+
+
+_DOWNGRADE = re.compile(r"^def downgrade\b.*?(?=^\S|\Z)", re.M | re.S)
+_DOWN = re.compile(r"void\s+Down\s*\(")
+
+
+def _forward(rel: str, text: str) -> str:
+    """The text of a migration without its rollback: what the migration creates, not what undoing it re-creates."""
+    if rel.endswith(".down.sql"):
+        return ""
+    if rel.endswith(".py"):
+        head = _DOWNGRADE.search(text)
+        return text[:head.start()] + text[head.end():] if head else text
+    if rel.endswith(".cs") and (down := _DOWN.search(text)):
+        depth, end = 0, down.end()
+        for end, char in enumerate(text[down.end():], down.end()):
+            depth += (char == "{") - (char == "}")
+            if char == "}" and depth == 0:
+                break
+        return text[:down.start()] + text[end + 1:]
+    return text
 
 
 def check_migrations(cfg, files: MigrationSource, state: StateStore, update_state: bool = True) -> list[Violation]:
@@ -25,7 +47,9 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
             if rel.endswith(".sql"):
                 not_fk |= declared_not_fk(text)
             parsed.append((rel, tables))
-            created[rel] = {table.name for table in tables if table.created}
+            forward = _forward(rel, text)
+            created[rel] = {table.name for table in (PARSERS[PurePath(rel).suffix](forward)[0] if forward else [])
+                            if table.created}
             later_fk |= {(table, column) for table, column, _ in foreign_keys}
         for rel, tables in parsed:  # a foreign key may be added in a later migration file
             for table in tables:
