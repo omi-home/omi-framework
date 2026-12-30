@@ -248,6 +248,18 @@ class Skill(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn("`Proof:", (PLUGIN / "templates" / name).read_text(encoding="utf-8"))
 
+    def test_proof_may_name_several_lines_or_an_untouched_file(self):
+        # Catches: the engineer or reviewer told a proof names one line of a changed file, which omi-lint no
+        # longer requires.
+        report = (PLUGIN / "templates" / "report.md").read_text(encoding="utf-8")
+        self.assertIn("Proof: <file>:<line>[,<line>] <what was removed or changed> -> <test id> failed\n", report)
+        self.assertIn("Paths are relative to the repo root. In a task that adds only tests, name the production "
+                      "file you broke and restored.", report)
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in reviewer.splitlines() if "`Proof:`" in line)
+        self.assertIn("A proof may name several lines (`a.go:3,7-9`), or a file the diff does not touch when the "
+                      "task adds only tests.", bullet)
+
     def test_reviewer_asks_proof_only_of_requests_that_list_it(self):
         # Catches: a plan review, whose request has no proof section, raising a risk for the missing proof.
         text = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")

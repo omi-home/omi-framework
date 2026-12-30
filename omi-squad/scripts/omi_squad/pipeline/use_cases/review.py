@@ -3,7 +3,7 @@ import re
 import shlex
 
 from ..domain.findings import FINDING, new_findings, unread_verdict
-from ..domain.lint_result import review_lines, untested_lines
+from ..domain.lint_result import removed_comment_lines, review_lines, untested_lines
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...agents.domain.report import parse_report
@@ -85,6 +85,8 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
             lines += [*linted, ""]
         if places := untested_lines(state.get("untested", [])):
             lines += [*places, ""]
+        if removed := removed_comment_lines(state.get("ruled_comments", [])):
+            lines += [*removed, ""]
         lines += ["Engineer's proof that tests fail without the code (do not rerun it; a new check, limit, permission "
                   "or error branch without proof is a `risk`):", *(f"- {line}" for line in proof), ""]
         lines += [f"Write /runs/{key}/review.md in the review skill's quick format, one finding per line:",

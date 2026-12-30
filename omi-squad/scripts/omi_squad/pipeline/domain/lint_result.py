@@ -25,6 +25,20 @@ def returnable(result: dict, rulings: list[str]) -> list[dict]:
             and not (v["rule"] == "scope" and any(names_path(r, v["path"]) for r in rulings))]
 
 
+def ruled_comments(result: dict) -> list[str]:
+    """The lost comments a `Ruling: comment` line of the report excused, as lines; none from an omi-lint
+    before `ruled`. An excused file outside Files is not one: it stays in `change` for main."""
+    return [line(v) for v in result.get("ruled", []) if v["rule"] == "lost-comments"]
+
+
+def removed_comment_lines(lines: list[str]) -> list[str]:
+    """The review request's list of comments the engineer removed with a reason; empty when there are none."""
+    if not lines:
+        return []
+    return ["Comments the engineer removed with a reason (a comment that was still true is a `risk`):",
+            *(f"- {text}" for text in lines)]
+
+
 def gate_text(violations: list[dict]) -> str:
     return "\n".join(["The gate refused the change:", *(f"- {line(v)}" for v in violations), "Fix them and commit."])
 
