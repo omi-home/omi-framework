@@ -32,12 +32,10 @@ class QuotaSources(unittest.TestCase):
     def test_opencode_go_entry(self):
         self.assertEqual(quota_sources.QUOTA_SOURCES["opencode-go"],
                          {"label": "OpenCode Go usage", "shape": "windows", "kind": "api", "read_cost": "free",
-                          "suggest_hosts": ("opencode.ai",),
+                          "suggest_hosts": ("opencode.ai/inference/go",),
                           "default_url": "https://opencode.ai/inference/go/v1/usage"})
         base = "https://opencode.ai/inference/go/openai/v1"
         self.assertEqual(quota_sources.read_url("opencode-go", base, None), "https://opencode.ai/inference/go/v1/usage")
-        self.assertEqual(quota_sources.suggest_source(base), "opencode-go")
-        self.assertIsNone(quota_sources.suggest_source("https://opencode.ai.example.com/inference/go/openai/v1"))
 
     def test_revid_account_entry(self):
         self.assertEqual(quota_sources.QUOTA_SOURCES["revid-account"],
@@ -74,6 +72,18 @@ class QuotaSources(unittest.TestCase):
         self.assertEqual(quota_sources.suggest_source("https://gateway.huyide.pro/v1"), "huyide-key-usage")
         self.assertEqual(quota_sources.suggest_source("https://revidapi.com/v1"), "revid-account")
         self.assertIsNone(quota_sources.suggest_source("https://api.revidapi.com"))
+
+    def test_suggest_source_by_host_and_path(self):
+        # Catches: an OpenCode account that is not on Go being offered Go's quota source.
+        for url in ("https://opencode.ai/inference/go/openai/v1", "https://opencode.ai/inference/go",
+                    "https://opencode.ai/inference/go/", "https://opencode.ai/inference/go?x=1"):
+            with self.subTest(url=url):
+                self.assertEqual(quota_sources.suggest_source(url), "opencode-go")
+        for url in ("https://opencode.ai/inference/openai/v1", "https://opencode.ai/inference/gopher/v1",
+                    "https://opencode.ai", "https://opencode.ai.example.com/inference/go/v1",
+                    "https://opencode.ai/v1?x=/inference/go"):
+            with self.subTest(url=url):
+                self.assertIsNone(quota_sources.suggest_source(url))
 
     def test_suggest_source_none_without_a_host(self):
         self.assertEqual(quota_sources.suggest_source("https://User@Gateway.Huyide.pro:8443/v1?x=1"), "huyide-key-usage")
