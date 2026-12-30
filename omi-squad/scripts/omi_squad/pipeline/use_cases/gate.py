@@ -4,10 +4,10 @@ from ..domain.findings import _slug
 from ..domain.lint_result import blocking, gate_text, line, linter_output, ruled_comments
 from ..domain.rebase_conflict import conflict_text
 from ..domain.stops import Stop, uncollected_stop
-from ..domain.verify_commands import _verify_commands, browser_command, touches_web
+from ..domain.verify_commands import _verify_commands, browser_command, related_command, touches_web
 from ..ports import Ports
 from ...shared.domain import naming
-from ...shared.domain.squad import Squad, coverage_of
+from ...shared.domain.squad import Squad, coverage_of, related_of
 from ...shared.domain.squad_core import lint_job
 
 
@@ -73,8 +73,15 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, files)
         results.extend(f"skipped: {cmd}" for cmd in skipped)
         apps = {app["path"]: app for app in sq.apps}
-        checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd, app, coverage_of(apps[app], cmd))
-                  for i, (app, cmd) in enumerate(selected, start=1)]
+        checks = []
+        for i, (app, cmd) in enumerate(selected, start=1):
+            related = related_of(apps[app], cmd)
+            run = cmd
+            if related:
+                related_run = related_command(app, repo, related, files, change)
+                if related_run is not None:
+                    run = related_run
+            checks.append((f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", run, cmd, app, coverage_of(apps[app], cmd)))
         if extra:
             # Only browser files under a selected app's repo-relative path (F-138), like `covers` maps.
             prefixes = [app.removeprefix(repo).lstrip("/") for app, _ in selected]
@@ -82,9 +89,12 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                 if any(not pre or browser_file == pre or browser_file.startswith(pre + "/")
                        for pre in prefixes):
                     cmd, log = browser_command(browser_file)
-                    checks.append((log, f"/ws/{repo}", cmd, None, None))
+                    checks.append((log, f"/ws/{repo}", cmd, cmd, None, None))
         untested = []
-        for log, cwd, cmd, app, coverage in checks:
+        for log, cwd, cmd, source, app, coverage in checks:
+            if not cmd:
+                results.append(f"no related tests: {source}")
+                continue
             flags = ("--coverage", coverage) if coverage else ()
             done = p.jobs.job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", *flags,
                               "--", cmd)

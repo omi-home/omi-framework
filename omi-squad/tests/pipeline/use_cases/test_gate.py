@@ -90,6 +90,46 @@ class GateSelectsByFiles(PipelineBase):
         self.assertEqual(self._run([{"run": "echo test-web", "paths": ["web"]}]), [])
 
 
+class GateRelated(unittest.TestCase):
+    VERIFY = [{"run": "pytest -q", "related": {"run": "pytest -q {tests}", "match": "tests/**/test_*.py"}}]
+
+    def _gate(self, *results, files=("tests/test_a.py",), verify=None, change=None):
+        return GateRun([REBASED, {**CHANGED, **(change or {})}, lint_payload(), *results],
+                       files=files, verify=verify or self.VERIFY)
+
+    def test_no_related_runs_the_whole_command(self):
+        run = self._gate(PASSED, verify=("pytest -q",))
+        self.assertEqual((run.ok, run.commands), (True, ["pytest -q"]))
+
+    def test_only_the_task_tests_run_and_the_log_name_stays(self):
+        run = self._gate(PASSED, files=("tests/test_a.py", "tests/sub/test_b.py", "other.py"),
+                         change={"files": ["tests/test_a.py", "tests/sub/test_b.py", "other.py"], "deleted": []})
+        self.assertEqual(run.commands, ["pytest -q tests/sub/test_b.py tests/test_a.py"])
+        self.assertEqual(run.logs, ["/runs/OMI-2/gate-sandbox--api-1.log"])
+        self.assertIn("pytest -q tests/sub/test_b.py tests/test_a.py: ok", run.summary)
+
+    def test_no_matching_tests_runs_nothing(self):
+        run = self._gate(files=("other.py",), change={"files": ["other.py"], "deleted": []})
+        self.assertEqual((run.ok, run.commands), (True, []))
+        self.assertIn("no related tests: pytest -q", run.summary)
+
+    def test_a_tests_helper_in_the_change_runs_the_whole_command(self):
+        run = self._gate(PASSED, change={"files": ["tests/conftest.py"], "deleted": []})
+        self.assertEqual(run.commands, ["pytest -q"])
+
+    def test_a_failed_related_command_goes_to_the_engineer(self):
+        run = self._gate({"ok": False, "exit": 2, "tail": "boom"})
+        self.assertEqual((run.ok, run.outside, run.stop), (False, [], None))
+        self.assertIn("`pytest -q tests/test_a.py` exited 2", run.text)
+        self.assertIn("boom", run.text)
+        self.assertIsNone(run.state.load("OMI-2")["gated_sha"])
+
+    def test_coverage_stays_with_the_related_command(self):
+        verify = [dict(self.VERIFY[0], coverage="c.out")]
+        run = self._gate(PASSED, {"untested": [], "error": None}, verify=verify)
+        self.assertEqual(run.jobs.job_calls[3][2][-4:], ("--coverage", "c.out", "--", "pytest -q tests/test_a.py"))
+
+
 class GateLint(unittest.TestCase):
     def test_scope_violations_and_auto_files_are_outside(self):
         # Catches: a changed file outside Files sent to the engineer, or the test files beside it forgotten.

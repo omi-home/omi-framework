@@ -61,6 +61,20 @@ def coverage_of(app: dict, command: str) -> str | None:
                  if isinstance(entry, dict) and entry.get("run") == command and entry.get("coverage")), None)
 
 
+def related_of(app: dict, command: str) -> tuple[str, str] | None:
+    """(run, match) of the `related` command of the `verify` entry that runs `command`, if it has one."""
+    for i, entry in enumerate(app.get("verify", []), 1):
+        if isinstance(entry, dict) and entry.get("run") == command and "related" in entry:
+            related = entry["related"]
+            if (isinstance(related, dict) and isinstance(related.get("run"), str)
+                    and related["run"].count("{tests}") == 1
+                    and isinstance(related.get("match"), str) and related["match"]):
+                return related["run"], related["match"]
+            raise ConfigError(f".omi/omi-setting.json: {app.get('path', '?')}: "
+                              f"'verify' entry {i}: 'related' needs a 'run' with {{tests}} and a 'match'")
+    return None
+
+
 def covers(app_path: str, repo: str, paths: list[str], files: list[str]) -> bool:
     """True when `paths` is empty or a task file (repo-relative) equals or lies under one of them (relative to the
     app folder); a folder entry (ending in `/`) also matches a target inside it."""

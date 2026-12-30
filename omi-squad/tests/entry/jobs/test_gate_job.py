@@ -28,8 +28,19 @@ class GateJob(JobRepos):
         # Catches: a branch with nothing committed passing the gate, then wasting a review and a merge.
         self.task_commit("OMI-1", {"a.txt": "1\n"})
         self.assertEqual(self.gate("change", "--branch", "develop"),
-                         (0, {"empty": True, "patch_id": None, "browser_files": []}))
+                         (0, {"empty": True, "patch_id": None, "browser_files": [], "files": [], "deleted": []}))
         self.assertFalse(self.gate("change", "--branch", "task/OMI-1")[1]["empty"])
+
+    def test_change_splits_existing_and_deleted_paths(self):
+        # Catches: the related command naming a file the branch deleted, or missing a test the branch added.
+        path = self.task_commit("OMI-1", {"tests/test_a.py": "1\n"})
+        (path / "b.txt").unlink()
+        git(path, "add", "-A")
+        git(path, "commit", "-q", "-m", "feat: delete b")
+        job("slot_job", "finish", "--repo", path, "--branch", "task/OMI-1", "--message", "chore: x")
+        _, data = self.gate("change", "--branch", "task/OMI-1")
+        self.assertEqual(data["files"], ["tests/test_a.py"])
+        self.assertEqual(data["deleted"], ["b.txt"])
 
     def test_change_lists_the_browser_files_of_the_branch(self):
         # Catches: the gate losing the browser steps, or reading them from the clone's working tree.

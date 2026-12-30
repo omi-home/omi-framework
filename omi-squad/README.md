@@ -25,6 +25,8 @@ Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every
 
 `omi_squad.py` finds omi-board, omi-skills and omi-lint in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` / `OMI_LINT_DIR` (plugin folders), then the sibling folder in this repo (only a checkout has one), then the workspace's install in `~/.claude/plugins/installed_plugins.json`. Without omi-lint, `run`, `gate`, `fix` and `init` stop before a container starts.
 
+For an app whose full verify suite takes above a minute, `.omi/omi-setting.json` can add `"related": {"run": "python3 -m pytest -q {tests}", "match": "omi-squad/tests/**/test_*.py"}` to a `verify` entry: `match` is one glob on paths relative to the app folder (`**` also matches no folder), and `run` holds `{tests}` once. The gate replaces `{tests}` with the sorted, quoted paths of the task's Files and the changed test files, runs nothing when no test matches (its summary says `no related tests: <command>`), and runs the whole command when a folder of tests or a non-test file in a `tests` folder changed (`conftest.py`, a helper or a fixture). Go needs no `related`: `go test` caches the packages that did not change.
+
 ## Commands
 
 `python omi-squad/scripts/omi_squad.py [--root <workspace>] <command> [--json]`. Exit codes: `0` done; `1` user error; `2` bad root or config; `3` Docker, hub, harness or board unavailable; `10` stopped where main must decide.

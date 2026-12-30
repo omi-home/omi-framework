@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.verify_commands import _verify_commands, browser_command, touches_web
+from omi_squad.pipeline.domain.verify_commands import (_verify_commands, browser_command, related_command,
+                                                       touches_web)
 from omi_squad.shared.domain.squad import Squad
 
 
@@ -27,6 +28,67 @@ class VerifyCommands(unittest.TestCase):
         self.assertEqual(selected, [("sandbox/api", "test-a"), ("sandbox/api", "always")])
         self.assertEqual(skipped, ["test-web"])
 
+
+
+class RelatedCommands(unittest.TestCase):
+    RELATED = ("python3 -m pytest -q {tests}", "omi-squad/tests/**/test_*.py")
+
+    def _command(self, files=(), change_files=(), deleted=(), app="omi-framework", repo="omi-framework",
+                 related=RELATED):
+        return related_command(app, repo, related, list(files), {"files": list(change_files),
+                                                                 "deleted": list(deleted)})
+
+    def test_two_matching_files_and_one_of_another_suite(self):
+        # Catches: a related command running outside the task's tests, or not sorted.
+        self.assertEqual(self._command(
+            files=["omi-squad/tests/shared/domain/test_squad.py", "omi-board/tests/test_board.py",
+                   "omi-squad/tests/pipeline/use_cases/test_gate.py"],
+            change_files=["omi-squad/tests/shared/domain/test_squad.py", "omi-board/tests/test_board.py",
+                          "omi-squad/tests/pipeline/use_cases/test_gate.py"]),
+            "python3 -m pytest -q omi-squad/tests/pipeline/use_cases/test_gate.py "
+            "omi-squad/tests/shared/domain/test_squad.py")
+
+    def test_double_star_matches_no_folder(self):
+        self.assertEqual(self._command(files=["omi-squad/tests/test_root.py"]),
+                         "python3 -m pytest -q omi-squad/tests/test_root.py")
+
+    def test_a_changed_test_the_files_do_not_list(self):
+        self.assertEqual(self._command(files=["omi-squad/tests/test_a.py"],
+                                       change_files=["omi-squad/tests/test_a.py", "omi-squad/tests/test_b.py"]),
+                         "python3 -m pytest -q omi-squad/tests/test_a.py omi-squad/tests/test_b.py")
+
+    def test_no_test_matches(self):
+        self.assertEqual(self._command(files=["omi-squad/README.md"],
+                                       change_files=["omi-squad/scripts/omi_squad/shared/domain/squad.py"]), "")
+
+    def test_a_tests_helper_in_the_change_runs_the_whole_command(self):
+        # Catches: a changed conftest, helper or fixture silently skipped because no test file matched.
+        self.assertEqual(self._command(files=["omi-squad/tests/test_a.py"],
+                                       change_files=["omi-squad/tests/test_a.py", "omi-squad/tests/conftest.py"]), None)
+        self.assertEqual(self._command(deleted=["omi-squad/tests/shared/helpers.py"]), None)
+
+    def test_a_folder_in_files_runs_the_whole_command(self):
+        # Catches: a folder of tests in Files being dropped instead of running the whole suite.
+        self.assertEqual(self._command(files=["omi-squad/tests/e2e/"]), None)
+
+    def test_a_listed_test_the_change_deletes(self):
+        self.assertEqual(self._command(files=["omi-squad/tests/test_a.py", "omi-squad/tests/test_b.py"],
+                                       change_files=["omi-squad/tests/test_b.py"],
+                                       deleted=["omi-squad/tests/test_a.py"]),
+                         "python3 -m pytest -q omi-squad/tests/test_b.py")
+
+    def test_a_listed_test_not_on_the_branch_is_still_named(self):
+        self.assertEqual(self._command(files=["omi-squad/tests/test_gone.py"]),
+                         "python3 -m pytest -q omi-squad/tests/test_gone.py")
+
+    def test_a_path_with_a_space_is_quoted(self):
+        self.assertEqual(self._command(files=["omi-squad/tests/test_a b.py"]),
+                         "python3 -m pytest -q 'omi-squad/tests/test_a b.py'")
+
+    def test_paths_are_relative_to_the_app_folder(self):
+        self.assertEqual(self._command(files=["omi-squad/tests/test_a.py"], app="omi-framework/omi-squad",
+                                       related=("pytest -q {tests}", "tests/**/test_*.py")),
+                         "pytest -q tests/test_a.py")
 
 
 class BrowserCommands(unittest.TestCase):

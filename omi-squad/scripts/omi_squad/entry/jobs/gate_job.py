@@ -51,9 +51,11 @@ def _browser_files(repo, branch: str) -> list[str]:
 
 def change(args) -> dict:
     git(args.repo, "fetch", "-q", "--prune", "origin")
-    changed = git(args.repo, "diff", "--name-only", f"origin/{args.base}...origin/{args.branch}")
+    changed = lines(git(args.repo, "diff", "--name-only", f"origin/{args.base}...origin/{args.branch}"))
+    tracked = set(lines(git(args.repo, "ls-tree", "-r", "--name-only", f"origin/{args.branch}")))
     return {"empty": not changed, "patch_id": _patch_id(args.repo, args.base, args.branch),
-            "browser_files": _browser_files(args.repo, args.branch)}
+            "browser_files": _browser_files(args.repo, args.branch),
+            "files": [p for p in changed if p in tracked], "deleted": [p for p in changed if p not in tracked]}
 
 
 def _omi_lint(*argv: str) -> tuple[subprocess.CompletedProcess, str]:
