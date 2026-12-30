@@ -166,9 +166,23 @@ class HostDocker:
 
     def record(self, key: str) -> None:
         """Write the names of the host's volumes and networks, before the agent starts: `clean` never removes those.
-        What is on the retry list is left out, so the next `clean` tries it again."""
-        _, retry, notes = self._state(key)
+        What is on the retry list is left out, so the next `clean` tries it again; for a project on it without
+        names (its listing failed) also what carries its project label and the old record does not name. When that
+        listing fails too, the project stays on the list and the next `clean` names it."""
+        old, retry, notes = self._state(key)
         left_out = set().union(*retry.values())
+        for project, names in sorted(retry.items()):
+            if names or old is None:   # no old record: nothing is known to be a run's
+                continue
+            try:
+                left_out |= {(kind, name) for kind in KINDS_RECORDED
+                             for name in docker_cli.lines(docker_cli.run(
+                                 ["docker", kind, "ls", "--filter", f"label={PROJECT}={project}",
+                                  "--format", "{{.Name}}"]))
+                             if name not in old[kind]}
+            except InfraError as exc:
+                notes.append(f"not listed: Compose project {project}: {exc}; what of it was there then counts as "
+                             "there before the run")
         recorded = {kind: {name for name in docker_cli.lines(docker_cli.run(["docker", kind, "ls", "--format",
                                                                              "{{.Name}}"]))
                            if (kind, name) not in left_out}

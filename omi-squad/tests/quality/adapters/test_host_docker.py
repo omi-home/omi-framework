@@ -362,6 +362,41 @@ class CleanCompose(HostDockerCase):
         self.assertEqual(run.clean("OMI-9"), [])   # its end
         self.assertIn(["docker", "volume", "rm", "app_data"], self.compose_removals())
 
+    def test_a_record_after_a_failed_listing_leaves_out_what_the_project_made(self):
+        # Catches: a project whose names are unknown, as its listing failed, having its volume taken into the next
+        # record, so it is kept for good.
+        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("old_data", "bridge"))
+        listing = ("docker", "volume", "ls", "--filter", "label=com.docker.compose.project=app")
+        answer = (0, "app_data\nold_data\n")
+        self.fake.answers[listing] = (1, "")
+        line = "not removed: Compose project app: docker volume failed"
+        self.assertEqual(host.clean("OMI-9"), [line])   # the end of the first run
+        run = self.next_run()
+        self.assertEqual(run.clean("OMI-9"), [line])   # the start of the next run: the listing fails again
+        self.fake.answers[listing] = answer
+        self.host_has("app_data", "old_data")
+        run.record("OMI-9")
+        self.assertEqual(self.state()["volume"], ["old_data"])
+        self.fake.calls.clear()
+        self.assertEqual(run.clean("OMI-9"), ["kept: volume old_data: it was there before the run"])
+        removed = [c[-1] for c in self.compose_removals() if c[1] == "volume"]
+        self.assertEqual(removed, ["app_data"])
+
+    def test_a_record_whose_project_listing_fails_names_it(self):
+        # Catches: a project left out of nothing while nobody is told, or dropped from the list.
+        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
+        listing = ("docker", "volume", "ls", "--filter", "label=com.docker.compose.project=app")
+        self.fake.answers[listing] = (1, "")
+        host.clean("OMI-9")
+        run = self.next_run()
+        self.host_has("app_data")
+        run.record("OMI-9")
+        self.assertIn("app", self.state()["retry"])
+        self.assertEqual(run.clean("OMI-9"), [
+            "not listed: Compose project app: docker volume failed; what of it was there then counts as there "
+            "before the run", "not removed: Compose project app: docker volume failed"])
+        self.assertEqual(self.next_run().clean("OMI-9"), ["not removed: Compose project app: docker volume failed"])
+
     def test_a_failed_listing_removes_nothing_of_the_project_and_tries_again(self):
         # Catches: the containers removed while the project's volumes are unknown, so no later clean finds them.
         host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
