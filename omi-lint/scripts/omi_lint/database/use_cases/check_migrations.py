@@ -1,6 +1,6 @@
 from pathlib import PurePath
 
-from omi_lint.database.domain.docs_state import docs_rule
+from omi_lint.database.domain.docs_state import diagram_tables, docs_rule
 from omi_lint.database.domain.sqlparse import declared_not_fk
 from omi_lint.database.domain.table_rules import PARSERS, check_table
 from omi_lint.database.ports import MigrationSource, StateStore
@@ -15,6 +15,7 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
         if not app.database or not app.migrations:
             continue
         migration_rels = files.migration_files(cfg.root, app)
+        created: dict[str, set[str]] = {}
         parsed: list[tuple[str, list]] = []
         later_fk: set[tuple[str, str]] = set()
         not_fk: set[tuple[str, str]] = set()
@@ -24,6 +25,7 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
             if rel.endswith(".sql"):
                 not_fk |= declared_not_fk(text)
             parsed.append((rel, tables))
+            created[rel] = {table.name for table in tables if table.created}
             later_fk |= {(table, column) for table, column, _ in foreign_keys}
         for rel, tables in parsed:  # a foreign key may be added in a later migration file
             for table in tables:
@@ -34,7 +36,10 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
         migration_hashes = files.hashes(cfg.root, migration_rels)
         doc_rels = files.doc_files(cfg.root, app)
         doc_hashes = files.hashes(cfg.root, doc_rels)
-        violations, changed = docs_rule(app, migration_hashes, doc_hashes, current_state)
+        diagram: set[str] = set()
+        for doc in doc_rels:
+            diagram |= diagram_tables(files.read(cfg.root, doc))
+        violations, changed = docs_rule(app, migration_hashes, doc_hashes, current_state, created, diagram)
         out.extend(violations)
         dirty = dirty or changed
     if dirty and update_state:
