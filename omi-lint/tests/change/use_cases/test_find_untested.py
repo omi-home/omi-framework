@@ -121,5 +121,25 @@ class Lines(unittest.TestCase):
                           ("a.ts", 10, "no test runs line 10")])
 
 
+class BuildTag(unittest.TestCase):
+    TEST = "services/identity/internal/a_test.go"
+    COVERAGE = {"example.com/shop/internal/a.go": {12: 0}}
+
+    def run_with(self, test_text):
+        source = change((GO_FILE, 12, 1), (self.TEST, 1, 1), head_texts={**GO_MOD, self.TEST: test_text})
+        return rows(find_untested("services/identity", self.COVERAGE, source))
+
+    def test_tagged_test_in_the_folder_changes_the_wording(self):
+        # Catches: code called untested when its tests sit behind a tag the gate did not run.
+        found = self.run_with("//go:build integration\n\npackage internal\n")
+        self.assertEqual(found, [(GO_FILE, 12, 'no test the gate ran covers line 12; '
+                                               'tests behind the build tag "integration" were not run')])
+
+    def test_untagged_test_keeps_today_s_wording(self):
+        # Catches: every changed test file taken for a tagged one, or a tag after `package` read.
+        self.assertEqual(self.run_with("package internal\n// //go:build x\n"),
+                         [(GO_FILE, 12, "no test runs line 12")])
+
+
 if __name__ == "__main__":
     unittest.main()

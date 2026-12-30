@@ -158,6 +158,12 @@ class SkillLint(unittest.TestCase):
         self.assertIn("task packet", text)
         self.assertIn("missing or blank", text)
 
+    def test_config_go_coverage_example_uses_coverpkg(self):
+        # Catches: a Go coverage example that counts code run by another package's tests as untested.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        self.assertIn("go test -coverpkg=./... -coverprofile=coverage.out ./...", text)
+        self.assertIn("Without `-coverpkg`", text)
+
     def test_plan_template_has_squad_lines(self):
         # Catches: plans that omi_board.py import-plan cannot read dependencies, risk or designs from.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
