@@ -1,6 +1,8 @@
 """Two tasks in one run, and the CLI's stop lines and exit codes."""
 from unittest import mock
 
+import pytest
+
 from fake_squad import PipelineBase
 from helpers import HUB_LOG, git, run_cli
 from omi_squad.pipeline.use_cases import merge
@@ -10,6 +12,7 @@ from omi_squad.shared.adapters.docker import images as docker_images
 from omi_squad.shared.domain.errors import InfraError
 
 
+@pytest.mark.real_board
 class Parallel(PipelineBase):
     plan = "plan-independent.md"
 

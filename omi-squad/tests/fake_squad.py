@@ -13,6 +13,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
+from fake_board import SCRIPT, run_board
 from fake_ports import lint_payload
 from helpers import JOBS, PLUGIN, git, make_repo, make_root
 from omi_squad.agents.domain.report import Outcome
@@ -30,7 +31,6 @@ from omi_squad.shared.domain.errors import InfraError
 
 REAL_STOP_ALL = DockerContainers.stop_all   # the real one runs on the fake host
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 IDENTITY = {"GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@localhost",
             "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@localhost"}
 VERIFY = '''import pathlib, sys
@@ -51,9 +51,7 @@ DEFAULT_PROFILES = ("engineer", "engineer-deep", "reviewer", "reviewer-medium", 
 
 
 def _board(root, *argv, stdin=None):
-    result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), "squad-config", *argv, "--json"],
-                            input=stdin, capture_output=True, text=True, encoding="utf-8",
-                            env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    result = run_board(["--root", str(root), "squad-config", *argv, "--json"], stdin)
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     return result.stdout
