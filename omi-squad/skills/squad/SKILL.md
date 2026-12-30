@@ -52,7 +52,7 @@ session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Need
 | `OMI-n refused: files-check against develop found ...` | fix the plan's Files, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, `init docs/plans/<plan>.md`, then `run OMI-n` (the item is back to ready) |
 | `OMI-n quota: ... resting until <ts>` | tell the user the reset time and the board's quota view (Settings tab); add or re-enable an account, or wait; then `run` again |
 | `OMI-n conflict: ...` / `gate_fail: ...` | an item you hand-queued (drained by `merge` or a live `run`): send the text to the engineer with `fix` (it counts as an attempt) |
-| `OMI-n suite_fail: ...` | a merged task broke a test its gate did not run: add a `bug` task with the failing files, and the missing test to that task's Files |
+| `<repo> suite_fail: ...` / `OMI-n suite_fail: ...` | a merged task broke a test its gate did not run: add a `bug` task with the failing files, and the missing test to its Files; for `OMI-n suite_fail` (from `review-plan`), then `review-plan` again |
 | `quality-control <repo> passed` | `<omi-squad> release <repo>` (its gate finds the accepted report for HEAD). It may carry `not on real Docker: <ids>`: tell the user, the release writes them under `### Not verified` |
 | `quality-control <repo> failed: <ids>` | each FAIL is a `bug` item with Files; run the bugs, then `<omi-squad> quality-control <repo>` again (re-checks only non-PASS criteria) |
 | `quality-control <repo> cannot_check: <ids>` | list them to the user; on acceptance run `<omi-squad> quality-control accept <repo> [--criterion <id> ...] --reason "<text>"`, then release |

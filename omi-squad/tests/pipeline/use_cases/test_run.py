@@ -2,6 +2,7 @@
 folder through `p.runs`."""
 import dataclasses
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
@@ -9,7 +10,7 @@ from fake_squad import PipelineBase
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import run_task as run_task_use
 from omi_squad.pipeline.use_cases.run import _free_unstarted, _safe, finish, run
-from omi_squad.shared.domain.errors import InfraError
+from omi_squad.shared.domain.errors import InfraError, SquadError
 
 
 class FinishKeepsPlanGroups(PipelineBase):
@@ -45,6 +46,13 @@ class FinishSuiteAfterMerge(PipelineBase):
     def _related_sq(self):
         return dataclasses.replace(self.sq, apps=[dict(self.sq.apps[0], verify=self.RELATED)])
 
+    def _ports(self, sq, repos=("sandbox/api",)):
+        """The workspace's ports with `plan.repos` and `repos.repo_of` for the given repos."""
+        by_app = {app["path"]: "/".join(app["path"].split("/")[:2]) for app in sq.apps}
+        return dataclasses.replace(self.ports(),
+                                   plan=SimpleNamespace(repos=lambda: list(repos), sync=lambda repo: None),
+                                   repos=SimpleNamespace(repo_of=lambda path: by_app[path]))
+
     def test_finish_does_not_run_the_suite_without_related(self):
         # Catches: the full suite running after a wave in a workspace whose gates run the whole command.
         with mock.patch("omi_squad.pipeline.use_cases.run.suite_after_merge") as suite:
@@ -63,6 +71,42 @@ class FinishSuiteAfterMerge(PipelineBase):
             stops = finish(self.ports(), sq, [])
             self.assertIn(("sandbox/api", "suite_fail"), self.kinds(stops))
         self.assertEqual((suite.call_args.args[1], suite.call_args.args[2]), (sq, "sandbox/api"))
+
+    def test_stop_all_runs_before_the_suite_and_never_after_it(self):
+        # Catches: a suite starting before `stop_all`, or a second `stop_all` stopping the suite's containers.
+        sq = self._related_sq()
+        seen = []
+        with mock.patch("omi_squad.pipeline.use_cases.run.suite_after_merge",
+                        side_effect=lambda p, s, repo: seen.append(len(self.fake.stop_alls))):
+            finish(self.ports(), sq, [])
+        self.assertEqual(seen, [1])
+        self.assertEqual(len(self.fake.stop_alls), 1)
+
+    def test_keep_holds_every_repos_suite_group(self):
+        # Catches: `stop_all` killing another repo's suite group, or two repos sharing one group/owner.
+        sq = dataclasses.replace(self.sq, apps=[dict(self.sq.apps[0], path=path, verify=self.RELATED)
+                                                for path in ("sandbox/api", "sandbox/web")])
+        p = self._ports(sq, ("sandbox/api", "sandbox/web"))
+        with mock.patch("omi_squad.pipeline.use_cases.run.suite_after_merge", return_value=None) as suite:
+            finish(p, sq, [])
+        self.assertIn("suite-sandbox--api", self.fake.stop_keeps[-1])
+        self.assertIn("suite-sandbox--web", self.fake.stop_keeps[-1])
+        self.assertEqual([c.args[2] for c in suite.call_args_list], ["sandbox/api", "sandbox/web"])
+
+    def test_a_squad_error_from_one_suite_keeps_other_stops_and_runs_the_next(self):
+        # Catches: a repo without a hub breaking `finish`, losing the run's merged stops or the other suites.
+        sq = dataclasses.replace(self.sq, apps=[dict(self.sq.apps[0], path=path, verify=self.RELATED)
+                                                for path in ("sandbox/api", "sandbox/web")])
+        p = self._ports(sq, ("sandbox/api", "sandbox/web"))
+        with mock.patch("omi_squad.pipeline.use_cases.run.suite_after_merge",
+                        side_effect=[SquadError("sandbox/api: no hub"),
+                                     Stop("sandbox/web", "suite_fail", "the full suite fails on develop:\nred")]) \
+                as suite:
+            result = finish(p, sq, [Stop("OMI-2", "merged", "sha")])
+        self.assertIn(("sandbox/api", "infra"), self.kinds(result))
+        self.assertIn(("OMI-2", "merged"), self.kinds(result))
+        self.assertIn(("sandbox/web", "suite_fail"), self.kinds(result))
+        self.assertEqual([c.args[2] for c in suite.call_args_list], ["sandbox/api", "sandbox/web"])
 
 
 class UnlockingBoard(FakeBoard):

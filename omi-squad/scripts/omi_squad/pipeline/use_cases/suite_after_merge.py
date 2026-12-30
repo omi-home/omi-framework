@@ -1,9 +1,19 @@
 """Run the full suite once on develop after the merges, when a run goes idle."""
+import re
+
 from ..domain.stops import Stop
 from ..ports import Ports
+from ...shared.adapters.stderr_warnings import StderrWarnings
 from ...shared.domain.errors import InfraError
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad, related_of, verify_entries
+
+_OK = re.compile(r": ok(?: \(\d+ s\))?$")
+
+
+def suite_key(repo: str) -> str:
+    """The lock, state and container group name of a repo's suite."""
+    return f"suite-{repo.replace('/', '--')}"
 
 
 def has_related(p: Ports, sq: Squad, repo: str) -> bool:
@@ -13,39 +23,48 @@ def has_related(p: Ports, sq: Squad, repo: str) -> bool:
                for cmd, _ in verify_entries(app))
 
 
+def _failing_lines(text: str) -> str:
+    """The suite's lines except the ones reporting a passed command; keep the whole text when none fail."""
+    lines = [line for line in text.splitlines() if not _OK.search(line.rstrip())]
+    return "\n".join(lines) or text
+
+
 def _stop_detail(p: Ports, sq: Squad, repo: str, sha: str, green: str | None, text: str) -> str:
     detail = f"the full suite fails on develop:\n{text}"
     if green:
-        subjects = p.git.run(hub_path(sq, repo), "log", "--format=%s", f"{green}..{sha}")
+        subjects = p.git.run(hub_path(sq, repo), "log", "--format=%s", f"{green}..{sha}", check=False)
         if subjects:
             detail += "\nmerged since the last green suite: " + ", ".join(subjects.splitlines())
     return detail
 
 
 def suite_after_merge(p: Ports, sq: Squad, repo: str) -> Stop | None:
-    """Run the full suite once for the current develop commit, and remember the result so later idle runs of
+    """Run the full suite once for each new develop commit, and remember the result so later idle runs of
     this command skip it. A failed suite stops with the failing lines and the commits merged since the last
     green suite; an infra failure is not stored, so the next run tries again."""
-    key = f"suite-{repo.replace('/', '--')}"
+    key = suite_key(repo)
     handle = p.merge_lock.lock_live(key)
     if handle is None:
         return None
+    hub = hub_path(sq, repo)
     try:
-        sha = p.git.run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}")
-        state = p.state.load(key)
-        if state.get("sha") == sha:
-            return None if state.get("ok") else Stop(
-                repo, "suite_fail", _stop_detail(p, sq, repo, sha, state.get("green"), state["text"]))
-        try:
-            ok, text = p.release_suite.full_suite(sq, repo, owner="suite")
-        except InfraError as exc:
-            return Stop(repo, "infra", str(exc))
-        finally:
-            p.containers.remove_group("suite")
-        green = sha if ok else state.get("green")
-        p.state.save(key, {"sha": sha, "ok": ok, "text": text, "green": green})
-        if ok:
-            return None
-        return Stop(repo, "suite_fail", _stop_detail(p, sq, repo, sha, green, text))
+        while True:
+            sha = p.git.run(hub, "rev-parse", f"refs/heads/{sq.base_branch}")
+            state = p.state.load(key)
+            if state.get("sha") == sha and not state.get("ok"):
+                return Stop(
+                    repo, "suite_fail", _stop_detail(p, sq, repo, sha, state.get("green"), state["text"]))
+            try:
+                p.containers.remove_group(key)
+                ok, suite = p.release_suite.full_suite(sq, repo, owner=key)
+            except InfraError as exc:
+                return Stop(repo, "infra", str(exc))
+            text = _failing_lines(suite)
+            green = sha if ok else state.get("green")
+            p.state.save(key, {"sha": sha, "ok": ok, "text": text, "green": green})
+            try:
+                p.containers.remove_group(key)
+            except InfraError as exc:
+                getattr(p, "warnings", StderrWarnings()).warn(f"the suite containers were not removed: {exc}")
     finally:
         p.merge_lock.unlock(handle)

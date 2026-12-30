@@ -8,8 +8,9 @@ from unittest import mock
 import helpers  # noqa: F401
 from fake_ports import FakeMergeLock, FakeRepos, FakeState, pipeline_fake_ports
 from omi_squad.pipeline.domain.stops import Stop
-from omi_squad.pipeline.use_cases.suite_after_merge import suite_after_merge
-from omi_squad.shared.domain.errors import InfraError
+from omi_squad.pipeline.use_cases import suite_after_merge as suite_use
+from omi_squad.shared.adapters.stderr_warnings import StderrWarnings
+from omi_squad.shared.domain.errors import InfraError, SquadError
 
 REPO = "sandbox/api"
 KEY = "suite-sandbox--api"
@@ -17,54 +18,76 @@ VERIFY = [{"run": "pytest -q", "related": {"run": "pytest -q {tests}", "match": 
 
 
 class FakeGit:
-    def __init__(self, sha="sha2", subjects=()):
+    def __init__(self, sha="sha2", subjects=(), log=None):
         self.sha, self.subjects, self.calls = sha, list(subjects), []
+        self.log = log
 
     def run(self, repo, *args, check=True):
-        self.calls.append((str(repo), args))
+        self.calls.append((str(repo), args, check))
         if args[0] == "rev-parse":
             return self.sha
         if args[0] == "log":
-            return "\n".join(self.subjects)
+            if self.log == "" and check:
+                raise SquadError("git log: fatal: bad revision")
+            return "\n".join(self.subjects) if self.log is None else self.log
         raise AssertionError(args)
 
 
 class SuiteRun:
-    def __init__(self, suite=None, state=None, sha="sha2", subjects=(), lock=None, git=None):
-        self.git = git or FakeGit(sha, subjects)
-        self.suite = mock.Mock(return_value=(True, "verify: ok")) if suite is None else suite
+    def __init__(self, suite=None, state=None, sha="sha2", subjects=(), lock=None, git=None,
+                 remove_group=None, log=None):
+        self.git = git or FakeGit(sha, subjects, log)
+        if isinstance(suite, mock.Mock):
+            self.suite = suite
+        elif suite is None:
+            self.suite = mock.Mock(return_value=(True, "pytest -q: ok"))
+        else:
+            self.suite = mock.Mock(side_effect=suite)
         self.state = FakeState(states={KEY: state} if state else None)
         self.lock = lock or FakeMergeLock()
-        self.removed = []
-        containers = mock.Mock(remove_group=self.removed.append)
+        self.removed, self.events = [], []
+        self.warnings = []
+
+        def remove(key):
+            self.removed.append(key)
+            self.events.append(("remove", key))
+            if remove_group:
+                return remove_group(key, len(self.removed))
+
+        def full_suite(sq, repo, owner):
+            self.events.append(("suite", owner))
+            return self.suite(sq, repo, owner=owner)
+
         self.sq = SimpleNamespace(root=PurePosixPath("/w"), label="abcdef1234", base_branch="develop",
                                   apps=[{"path": REPO, "verify": VERIFY}])
+        containers = mock.Mock(remove_group=remove)
         self.p = dataclasses.replace(
             pipeline_fake_ports(state=self.state, merge_lock=self.lock, containers=containers,
-                                release_suite=SimpleNamespace(full_suite=self.suite)),
+                                release_suite=SimpleNamespace(full_suite=full_suite)),
             git=self.git, repos=FakeRepos(REPO))
-        self.stop = suite_after_merge(self.p, self.sq, REPO)
+        with mock.patch.object(StderrWarnings, "warn", side_effect=self.warnings.append):
+            self.stop = suite_use.suite_after_merge(self.p, self.sq, REPO)
 
 
 class SuiteAfterMerge(unittest.TestCase):
     def test_first_run_runs_the_full_suite_and_removes_the_group(self):
         r = SuiteRun()
         self.assertIsNone(r.stop)
-        r.suite.assert_called_once_with(r.sq, REPO, owner="suite")
-        self.assertEqual(r.removed, ["suite"])
+        self.assertEqual(r.events, [("remove", KEY), ("suite", KEY), ("remove", KEY)])
+        self.assertEqual(r.removed, [KEY, KEY])
         state = r.state.load(KEY)
         self.assertEqual((state["sha"], state["ok"], state["text"], state["green"]),
-                         ("sha2", True, "verify: ok", "sha2"))
+                         ("sha2", True, "pytest -q: ok", "sha2"))
         self.assertEqual(r.lock.calls, [("lock_live", KEY), ("lock", KEY), ("unlock", KEY)])
 
     def test_develop_moved_since_the_last_run_runs_again(self):
-        r = SuiteRun(state={"sha": "sha1", "ok": True, "text": "verify: ok", "green": "sha1"})
+        r = SuiteRun(state={"sha": "sha1", "ok": True, "text": "pytest -q: ok", "green": "sha1"})
         self.assertIsNone(r.stop)
-        r.suite.assert_called_once()
+        r.suite.assert_called_once_with(r.sq, REPO, owner=KEY)
         self.assertEqual(r.state.load(KEY)["sha"], "sha2")
 
     def test_unchanged_and_ok_does_nothing(self):
-        r = SuiteRun(state={"sha": "sha2", "ok": True, "text": "verify: ok", "green": "sha2"})
+        r = SuiteRun(state={"sha": "sha2", "ok": True, "text": "pytest -q: ok", "green": "sha2"})
         self.assertIsNone(r.stop)
         r.suite.assert_not_called()
         self.assertEqual(r.removed, [])
@@ -82,12 +105,12 @@ class SuiteAfterMerge(unittest.TestCase):
         r = SuiteRun(state={"sha": "sha1", "ok": False, "text": "pytest -q: FAIL", "green": "sha0"})
         self.assertIsNone(r.stop)
         self.assertEqual(r.state.load(KEY)["green"], "sha2")
-        self.assertEqual(r.state.load(KEY)["text"], "verify: ok")
+        self.assertEqual(r.state.load(KEY)["text"], "pytest -q: ok")
 
     def test_fail_keeps_green_and_names_the_commits_merged_since_it(self):
         text = "pytest -q: FAIL exit 1 (full log /runs/suite-sandbox--api-1.log)"
         r = SuiteRun(suite=mock.Mock(return_value=(False, text)),
-                     state={"sha": "sha1", "ok": True, "text": "ok", "green": "sha1"},
+                     state={"sha": "sha1", "ok": True, "text": "pytest -q: ok", "green": "sha1"},
                      subjects=["feat: a", "fix: b"])
         self.assertEqual((r.stop.key, r.stop.kind), (REPO, "suite_fail"))
         self.assertEqual(r.stop.detail, "the full suite fails on develop:\n" + text +
@@ -95,39 +118,112 @@ class SuiteAfterMerge(unittest.TestCase):
         state = r.state.load(KEY)
         self.assertEqual((state["sha"], state["ok"], state["text"], state["green"]),
                          ("sha2", False, text, "sha1"))
-        self.assertEqual(r.removed, ["suite"])
+        self.assertEqual(r.removed, [KEY, KEY])
         self.assertEqual(r.git.calls[-1], ("/w/.omi/squad/hub/sandbox--api.git",
-                                          ("log", "--format=%s", "sha1..sha2")))
+                                          ("log", "--format=%s", "sha1..sha2"), False))
 
     def test_first_fail_without_a_green_omits_the_merged_line(self):
         text = "pytest -q: FAIL exit 1"
         r = SuiteRun(suite=mock.Mock(return_value=(False, text)))
         self.assertEqual(r.stop.detail, "the full suite fails on develop:\n" + text)
         self.assertIsNone(r.state.load(KEY)["green"])
-        self.assertEqual([args for _, args in r.git.calls if args[0] == "log"], [])
+        self.assertEqual([args for _, args, _ in r.git.calls if args[0] == "log"], [])
+
+    def test_green_gone_from_the_hub_omits_the_merged_line(self):
+        text = "pytest -q: FAIL exit 1"
+        r = SuiteRun(suite=mock.Mock(return_value=(False, text)),
+                     state={"sha": "sha1", "ok": True, "text": "pytest -q: ok", "green": "sha1"},
+                     log="")
+        self.assertEqual(r.stop.detail, "the full suite fails on develop:\n" + text)
+        self.assertEqual(r.git.calls[-1][2], False)
 
     def test_infra_error_returns_an_infra_stop_and_stores_nothing(self):
-        before = {"sha": "sha1", "ok": True, "text": "ok", "green": "sha1"}
+        before = {"sha": "sha1", "ok": True, "text": "pytest -q: ok", "green": "sha1"}
         r = SuiteRun(suite=mock.Mock(side_effect=InfraError("docker down")), state=before)
         self.assertEqual((r.stop.key, r.stop.kind, r.stop.detail), (REPO, "infra", "docker down"))
         self.assertEqual(r.state.saved, [])
-        self.assertEqual(r.removed, ["suite"])
-        r.suite = mock.Mock(return_value=(True, "verify: ok"))
+        self.assertEqual(r.removed, [KEY])
+        r.suite = mock.Mock(return_value=(True, "pytest -q: ok"))
         r.p = dataclasses.replace(r.p, release_suite=SimpleNamespace(full_suite=r.suite))
-        self.assertIsNone(suite_after_merge(r.p, r.sq, REPO))
-        r.suite.assert_called_once()
+        self.assertIsNone(suite_use.suite_after_merge(r.p, r.sq, REPO))
+        r.suite.assert_called_once_with(r.sq, REPO, owner=KEY)
+
+    def test_a_failed_pre_removal_returns_an_infra_stop_without_running_the_suite(self):
+        r = SuiteRun(remove_group=lambda key, n: (_ for _ in ()).throw(InfraError("docker gone")))
+        self.assertEqual((r.stop.key, r.stop.kind, r.stop.detail), (REPO, "infra", "docker gone"))
+        r.suite.assert_not_called()
+        self.assertEqual(r.state.saved, [])
+
+    def test_a_failed_post_removal_warns_and_keeps_the_result(self):
+        text = "pytest -q: FAIL exit 1"
+        r = SuiteRun(suite=mock.Mock(return_value=(False, text)),
+                     remove_group=lambda key, n: (_ for _ in ()).throw(InfraError("docker gone")) if n == 2 else None)
+        self.assertEqual((r.stop.key, r.stop.kind, r.stop.detail), (REPO, "suite_fail",
+                                                                    "the full suite fails on develop:\n" + text))
+        self.assertEqual(r.state.load(KEY)["text"], text)
+        self.assertEqual(r.warnings, ["the suite containers were not removed: docker gone"])
 
     def test_develop_moving_during_the_suite_counts_for_the_sha_read_first(self):
-        git = FakeGit("sha2")
+        git = FakeGit("sha2", ["feat: merged meanwhile"])
+        results = iter([(True, "pytest -q: ok"), (True, "pytest -q: ok")])
 
-        def slow_suite(sq, repo, owner):
-            git.sha = "sha3"
-            return True, "verify: ok"
+        def suite(sq, repo, owner):
+            result = next(results)
+            if git.sha == "sha2":
+                git.sha = "sha3"
+            return result
 
-        r = SuiteRun(suite=slow_suite, git=git)
+        r = SuiteRun(suite=suite, git=git)
         self.assertIsNone(r.stop)
-        self.assertEqual(r.state.load(KEY)["sha"], "sha2")
+        self.assertEqual(r.suite.call_count, 2)
+        self.assertEqual(r.state.load(KEY)["sha"], "sha3")
+        self.assertEqual(r.state.load(KEY)["green"], "sha3")
+
+    def test_develop_moves_once_first_fails_second_passes(self):
+        git = FakeGit("sha2")
+        results = iter([(False, "pytest -q: FAIL exit 1"), (True, "pytest -q: ok")])
+
+        def suite(sq, repo, owner):
+            result = next(results)
+            if git.sha == "sha2":
+                git.sha = "sha3"
+            return result
+
+        r = SuiteRun(suite=suite, git=git)
+        self.assertIsNone(r.stop)
+        self.assertEqual(r.suite.call_count, 2)
+        self.assertEqual(r.state.load(KEY)["green"], "sha3")
+        self.assertTrue(r.state.load(KEY)["ok"])
+
+    def test_develop_moves_once_first_passes_second_fails(self):
+        git = FakeGit("sha2", ["feat: x"])
+        results = iter([(True, "pytest -q: ok"), (False, "pytest -q: FAIL exit 1")])
+
+        def suite(sq, repo, owner):
+            result = next(results)
+            if git.sha == "sha2":
+                git.sha = "sha3"
+            return result
+
+        r = SuiteRun(suite=suite, git=git)
+        self.assertEqual((r.stop.key, r.stop.kind), (REPO, "suite_fail"))
+        self.assertEqual(r.stop.detail, "the full suite fails on develop:\npytest -q: FAIL exit 1\n"
+                                        "merged since the last green suite: feat: x")
+        self.assertEqual(r.suite.call_count, 2)
         self.assertEqual(r.state.load(KEY)["green"], "sha2")
+
+    def test_failing_lines_only_are_stored_and_reported(self):
+        text = "pytest -q: ok (3 s)\nmake lint: ok\npytest -q tests/test_a.py: FAIL exit 1 (full log /runs/x.log)"
+        r = SuiteRun(suite=mock.Mock(return_value=(False, text)))
+        self.assertEqual(r.state.load(KEY)["text"], "pytest -q tests/test_a.py: FAIL exit 1 (full log /runs/x.log)")
+        self.assertEqual(r.stop.detail, "the full suite fails on develop:\n"
+                                        "pytest -q tests/test_a.py: FAIL exit 1 (full log /runs/x.log)")
+
+    def test_when_no_failing_line_the_whole_text_is_kept(self):
+        text = "pytest -q: ok (3 s)"
+        r = SuiteRun(suite=mock.Mock(return_value=(False, text)))
+        self.assertEqual(r.state.load(KEY)["text"], text)
+        self.assertEqual(r.stop.detail, "the full suite fails on develop:\n" + text)
 
     def test_held_suite_lock_returns_none_without_running(self):
         r = SuiteRun(lock=FakeMergeLock(held={KEY}))
