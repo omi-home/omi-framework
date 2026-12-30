@@ -94,6 +94,14 @@ class GateJob(JobRepos):
         _, data = self._lint(noise + "print(json.dumps({'change': [{'rule': 'scope'}]}))\nsys.exit(1)\n")
         self.assertNotIn("linter_output", data)
 
+    def test_linter_output_cannot_close_the_engineer_code_fence(self):
+        # Catches: a linter printing ``` closing the gate's `linter_output` fence early (F-284).
+        noise = "sys.stderr.write('line 1\\n```\\nline 3\\n')\n"
+        _, data = self._lint(noise + "print(json.dumps({'change': [{'rule': 'linters'}]}))\nsys.exit(1)\n")
+        self.assertNotIn("```", data["linter_output"])
+        self.assertIn("line 1", data["linter_output"])
+        self.assertIn("line 3", data["linter_output"])
+
     def test_rebase_noop_and_linear(self):
         self.task_commit("OMI-1", {"a.txt": "1\n"})
         _, data = self.gate("rebase", "--branch", "task/OMI-1")
