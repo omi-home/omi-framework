@@ -9,7 +9,6 @@ import helpers  # noqa: F401
 from fake_ports import FakeMergeLock, FakeRepos, FakeState, pipeline_fake_ports
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import suite_after_merge as suite_use
-from omi_squad.shared.adapters.stderr_warnings import StderrWarnings
 from omi_squad.shared.domain.errors import InfraError, SquadError
 
 REPO = "sandbox/api"
@@ -65,7 +64,7 @@ class SuiteRun:
             pipeline_fake_ports(state=self.state, merge_lock=self.lock, containers=containers,
                                 release_suite=SimpleNamespace(full_suite=full_suite)),
             git=self.git, repos=FakeRepos(REPO))
-        with mock.patch.object(StderrWarnings, "warn", side_effect=self.warnings.append):
+        with mock.patch.object(suite_use._StderrWarnings, "warn", side_effect=self.warnings.append):
             self.stop = suite_use.suite_after_merge(self.p, self.sq, REPO)
 
 

@@ -1,14 +1,19 @@
 """Run the full suite once on develop after the merges, when a run goes idle."""
 import re
+import sys
 
 from ..domain.stops import Stop
 from ..ports import Ports
-from ...shared.adapters.stderr_warnings import StderrWarnings
 from ...shared.domain.errors import InfraError
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad, related_of, verify_entries
 
 _OK = re.compile(r": ok(?: \(\d+ s\))?$")
+
+
+class _StderrWarnings:
+    def warn(self, text: str) -> None:
+        print(f"omi-squad: {text}", file=sys.stderr)
 
 
 def suite_key(repo: str) -> str:
@@ -51,9 +56,11 @@ def suite_after_merge(p: Ports, sq: Squad, repo: str) -> Stop | None:
         while True:
             sha = p.git.run(hub, "rev-parse", f"refs/heads/{sq.base_branch}")
             state = p.state.load(key)
-            if state.get("sha") == sha and not state.get("ok"):
-                return Stop(
-                    repo, "suite_fail", _stop_detail(p, sq, repo, sha, state.get("green"), state["text"]))
+            if state.get("sha") == sha:
+                if state.get("ok"):
+                    return None
+                return Stop(repo, "suite_fail",
+                            _stop_detail(p, sq, repo, sha, state.get("green"), state["text"]))
             try:
                 p.containers.remove_group(key)
                 ok, suite = p.release_suite.full_suite(sq, repo, owner=key)
@@ -65,6 +72,7 @@ def suite_after_merge(p: Ports, sq: Squad, repo: str) -> Stop | None:
             try:
                 p.containers.remove_group(key)
             except InfraError as exc:
-                getattr(p, "warnings", StderrWarnings()).warn(f"the suite containers were not removed: {exc}")
+                getattr(p, "warnings", _StderrWarnings()).warn(
+                    f"the suite containers were not removed: {exc}")
     finally:
         p.merge_lock.unlock(handle)
