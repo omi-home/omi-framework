@@ -8,7 +8,7 @@ from ...shared.domain.stamps import parse_stamp, stamp, utc_stamp
 KEEP_SAMPLES = timedelta(days=8)
 REST_WITHOUT_RESET = timedelta(hours=1)
 WINDOWS = {"five_hour": timedelta(hours=5), "seven_day": timedelta(days=7), "hourly": timedelta(hours=1),
-           "weekly": timedelta(days=7)}
+           "weekly": timedelta(days=7), "monthly": timedelta(days=30)}
 
 
 def known(samples: list[dict]) -> list[dict]:

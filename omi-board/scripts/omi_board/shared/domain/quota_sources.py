@@ -11,6 +11,8 @@ QUOTA_SOURCES: dict[str, dict] = {
     # shortcut: the web page's own API, not documented; on a shape change the read fails into last_error
     "huyide-key-usage": {"label": "HuyIDE key usage", "shape": "balance", "kind": "api", "read_cost": "free",
                          "suggest_hosts": ("gateway.huyide.pro",), "default_url": "https://www.huyide.pro/api/key-usage"},
+    "opencode-go": {"label": "OpenCode Go usage", "shape": "windows", "kind": "api", "read_cost": "free",
+                    "suggest_hosts": ("opencode.ai",), "default_url": "https://opencode.ai/inference/go/v1/usage"},
 }
 
 

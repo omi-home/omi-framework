@@ -29,6 +29,16 @@ class QuotaSources(unittest.TestCase):
         self.assertEqual(quota_sources.read_url("huyide-key-usage", "https://gateway.huyide.pro/v1", None),
                          "https://www.huyide.pro/api/key-usage")
 
+    def test_opencode_go_entry(self):
+        self.assertEqual(quota_sources.QUOTA_SOURCES["opencode-go"],
+                         {"label": "OpenCode Go usage", "shape": "windows", "kind": "api", "read_cost": "free",
+                          "suggest_hosts": ("opencode.ai",),
+                          "default_url": "https://opencode.ai/inference/go/v1/usage"})
+        base = "https://opencode.ai/inference/go/openai/v1"
+        self.assertEqual(quota_sources.read_url("opencode-go", base, None), "https://opencode.ai/inference/go/v1/usage")
+        self.assertEqual(quota_sources.suggest_source(base), "opencode-go")
+        self.assertIsNone(quota_sources.suggest_source("https://opencode.ai.example.com/inference/go/openai/v1"))
+
     def test_revid_account_entry(self):
         self.assertEqual(quota_sources.QUOTA_SOURCES["revid-account"],
                          {"label": "revid account balance", "shape": "balance", "kind": "api", "read_cost": "free",

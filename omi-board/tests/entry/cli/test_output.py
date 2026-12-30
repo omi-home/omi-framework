@@ -39,6 +39,11 @@ class Output(unittest.TestCase):
                  "seven_day": {"utilization": 0.2, "resets_at": "b"}, "weekly": None, "balance": None}
         self.assertEqual(_usage_text("huy", usage), "huy: five_hour 50% resets a, seven_day 20% resets b")
 
+    def test_usage_text_monthly(self):
+        # Catches: the monthly window of an OpenCode Go plan missing from the CLI's quota line.
+        usage = {"weekly": {"utilization": 0.2, "resets_at": "b"}, "monthly": {"utilization": 0.6, "resets_at": "c"}}
+        self.assertEqual(_usage_text("go", usage), "go: weekly 20% resets b, monthly 60% resets c")
+
     def test_usage_text_unknown(self):
         usage = {"five_hour": None, "hourly": None, "seven_day": None, "weekly": None, "balance": None}
         self.assertEqual(_usage_text("huy", usage), "huy: unknown")

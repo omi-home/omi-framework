@@ -4,7 +4,7 @@ from ...items.domain import catalog
 
 _OFF_HINT = ("{name} is off until it has models and is enabled: "
              "account models {name} --add <model>, then account edit {name} --enable")
-_WINDOWS = ("five_hour", "seven_day", "hourly", "weekly")
+_WINDOWS = ("five_hour", "seven_day", "hourly", "weekly", "monthly")
 
 
 def _table(rows: list[dict]) -> str:

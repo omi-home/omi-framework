@@ -1,5 +1,6 @@
 """omi_board.quota.use_cases.refresh: read an account's quota from its provider now."""
 import dataclasses
+import io
 import json
 import sqlite3
 import tempfile
@@ -256,6 +257,22 @@ class Refresh(unittest.TestCase):
         refresh(quota_ports(self.conn, opener=opener), "hy", "t", NOW)
         self.assertEqual(seen, [("https://www.huyide.pro/api/key-usage", "POST")])
         self.assertEqual(current(quota_ports(self.conn), "hy", NOW)["balance"]["amount"], 58675905)
+
+    def test_refresh_rests_a_go_account_until_its_monthly_reset(self):
+        # Catches: a monthly limit resting the account an hour, or the monthly sample not stored.
+        reset = "2027-01-01T00:00:00.000Z"
+        ok = {"status": "ok", "percent": 10, "resetsAt": "2026-12-07T13:00:00.000Z"}
+        answer = {"usage": {"rolling": ok, "weekly": ok,
+                            "monthly": {"status": "rate-limited", "percent": 100, "resetsAt": reset}}}
+        self.do(add_account_case, "go", "api", "t", protocol="openai-chat",
+                base_url="https://opencode.ai/inference/go/openai/v1", secret="k", quota_source="opencode-go")
+        result = refresh(quota_ports(self.conn, opener=lambda req, timeout: io.BytesIO(json.dumps(answer).encode())),
+                         "go", "t", NOW)
+        self.assertEqual((result["limited"], result["resets_at"]), (True, reset))
+        self.assertEqual((result["usage"]["monthly"]["utilization"], result["usage"]["monthly"]["status"]),
+                         (1.0, "rejected"))
+        row = self.conn.execute("SELECT resting_until, last_error FROM accounts WHERE name='go'").fetchone()
+        self.assertEqual(tuple(row), (reset, "usage limit: monthly rejected"))
 
     def test_refresh_401_sets_last_error(self):
         # Catches: a revoked token failing silently, so the rail never shows why the quota went stale.
