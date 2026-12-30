@@ -287,6 +287,19 @@ class Skill(unittest.TestCase):
                       if "Project Constraints" in line and "NEEDS_DECISION" in line)
         self.assertIn("Global Constraints", bullet)
 
+    def test_engineer_template_runs_omi_lint_after_the_report(self):
+        # Catches: the role telling the engineer to run omi-lint before the report exists, when its Ruling and
+        # Proof lines are what omi-lint judges, or not knowing the comment ruling (OMI-701).
+        engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        bullet = next(line for line in engineer.splitlines() if "omi-lint command" in line)
+        self.assertTrue(bullet.startswith("- Commit, write the report, then run the omi-lint command"), bullet[:80])
+        self.assertIn("Only an `uncollected-test` line may stay", bullet)
+        self.assertIn("`Ruling: <path> <reason>`", bullet)
+        self.assertIn("`Ruling: comment <path> <reason>`", bullet)
+        self.assertNotIn("Before you write the report, commit and run", engineer)
+        lines = engineer.splitlines()
+        self.assertLess(lines.index(next(line for line in lines if "`Proof:` line" in line)), lines.index(bullet))
+
     def test_engineer_template_layout_wins_over_feature_folders(self):
         # Catches: the engineer following the backend skill's feature folders over the packet's Layout.
         engineer = (PLUGIN / "templates" / "engineer" / "AGENTS.md").read_text(encoding="utf-8")
