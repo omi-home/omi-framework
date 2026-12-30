@@ -1,9 +1,9 @@
 """quality-control <repo>: write the criteria of the features since the last release, run the quality control
 agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows)."""
-from ..domain.criteria import criteria_for, merge_equal
-from ..domain.docker_changes import Resource, changes
 import re
 
+from ..domain.criteria import criteria_for, merge_equal
+from ..domain.docker_changes import Resource, changes
 from ..domain.report import _carried_rows, _render_report, parse_report, stand_in
 from ..ports import Board, Ports
 from .bugs import bug_files, create_bug, open_qc_bugs, sync_bug_files
