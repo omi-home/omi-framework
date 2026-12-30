@@ -21,7 +21,9 @@ def _dispatch_resumable(*args):
 
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
 START_RETRY_SECONDS = (5, 15, 30)   # a start that dies on the shared database lock retries the same pick (OMI-531)
-AGENT_RUN_SECONDS = 60 * 60   # shortcut: one limit for every role, move to a board setting when a role needs its own
+AGENT_RUN_SECONDS = 60 * 60   # the limit of a role RUN_SECONDS does not name
+# shortcut: a fixed table of limits by role, move it to a board setting when a workspace needs its own
+RUN_SECONDS = {"quality-control-engineer": 120 * 60}
 RUNNING_FILE = "running.json"   # the meta of the run whose harness is going; only a killed host command leaves it
 
 
@@ -85,6 +87,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     level = level or item["effective_level"]
     workdir = f"/ws/{repo}" if repo else "/ws"
     jobs = p.jobs
+    limit = RUN_SECONDS.get(role, AGENT_RUN_SECONDS)
 
     def pick(first: bool) -> dict:
         if profile:
@@ -186,7 +189,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 try:
                     try:
                         result = p.containers.exec_(name, argv, workdir=workdir, check=False, env=env,
-                                              timeout=AGENT_RUN_SECONDS)
+                                              timeout=limit)
                     finally:
                         p.files.remove(key, RUNNING_FILE)
                 except DockerTimeout as timed_out:
@@ -214,7 +217,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                         keep_run(timed_out.stdout, timed_out.stderr, None, timed_out=True)
                         lint()
                         return None
-                    detail = (f"{role} run passed {AGENT_RUN_SECONDS // 60} min with no result; "
+                    detail = (f"{role} run passed {limit // 60} min with no result; "
                               f"see /runs/{key}/{log}")
                     if push_error is not None:
                         detail += f"; push failed: {push_error}"

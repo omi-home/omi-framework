@@ -19,7 +19,7 @@ from omi_squad.quality.use_cases import quality_control
 from omi_squad.quality.use_cases.quality_control import run
 from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.adapters.docker.host_access import docker_path
-from omi_squad.shared.domain.errors import InfraError, SquadError
+from omi_squad.shared.domain.errors import DockerTimeout, InfraError, SquadError
 from omi_squad.shared.domain.paths import qc_work_dir
 from omi_squad.shared.domain.squad import label_of
 
@@ -776,6 +776,102 @@ class QualityControlRun(unittest.TestCase):
         before = len(self.fake.qc_argvs())
         self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), before)
+
+    def stalls_after(self, render):
+        """A quality control agent that writes acceptance.md as `render(key, sha)` says, then hits its time limit."""
+        agent = self.fake.quality_control_writes(render)
+
+        def stalled(slot, argv, cwd):
+            agent(slot, argv, cwd)
+            raise DockerTimeout("docker exec timed out after 7200 s", stdout="", stderr="")
+        return stalled
+
+    def report(self, key):
+        return (self.fake.runs(key) / "acceptance.md").read_text(encoding="utf-8")
+
+    def test_a_cut_off_run_keeps_its_whole_rows_and_the_next_asks_for_the_rest(self):
+        # Catches: the rows of a run cut off by its time limit lost, a row cut in the middle trusted, a FAIL of
+        # the cut-off run never turned into a bug, or the next run asked for every criterion again (OMI-649).
+        self.fake.quality_control = self.stalls_after(
+            lambda key, sha: HEAD + "| OMI-1.1 | FAIL | ran the CLI, it crashed | runs vs crash | a.go |\n"
+                                    "| OMI-1.2 | PASS | ran the check |  | sha")
+        first = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(first.kind, "stalled")
+        self.assertIn("1 of 2 criteria kept", first.detail)
+        rows = {r["id"]: r for r in parse_report(self.report(first.key))}
+        self.assertEqual((rows["OMI-1.1"]["result"], rows["OMI-1.1"]["evidence"]),
+                         ("FAIL", "ran the CLI, it crashed"))
+        self.assertEqual((rows["OMI-1.2"]["result"], rows["OMI-1.2"]["evidence"]),
+                         ("CANNOT_CHECK", "not reported by the quality control agent"))
+        self.assertTrue(self.report(first.key).startswith(f"develop: {self.sha}\n"))
+        self.assertEqual(open_bugs := [i for i in self.board.call("list") if i["kind"] == "bug"], [], open_bugs)
+        asked = []
+
+        def rest(key, sha):
+            asked.append((self.fake.runs(key) / "criteria.md").read_text(encoding="utf-8"))
+            return HEAD + "| OMI-1.2 | PASS | ran the check |  |  |\n"
+        self.fake.quality_control = self.fake.quality_control_writes(rest)
+        second = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(len(asked), 1)
+        self.assertNotIn("OMI-1.1", asked[0])
+        self.assertIn("OMI-1.2", asked[0])
+        self.assertEqual(second.kind, "failed")
+        self.assertIn("OMI-1.1", second.detail)
+        rows = {r["id"]: r for r in parse_report(self.report(first.key))}
+        self.assertEqual((rows["OMI-1.1"]["result"], rows["OMI-1.2"]["result"]), ("FAIL", "PASS"))
+        self.assertNotIn("partial:", self.report(first.key))
+
+    def test_a_cut_off_run_with_every_row_needs_no_agent_next_time(self):
+        # Catches: a run that wrote all its rows before the harness hung checked again from the start, or its FAIL
+        # read as a pass when nothing is left to check.
+        self.fake.quality_control = self.stalls_after(
+            lambda key, sha: HEAD + "| OMI-1.1 | PASS | ok |  |  |\n| OMI-1.2 | FAIL | crashed | runs vs crash | a.go |\n")
+        first = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(first.kind, "stalled")
+        self.assertIn("2 of 2 criteria kept", first.detail)
+        agents = len(self.fake.qc_argvs())
+        second = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual((second.kind, len(self.fake.qc_argvs())), ("failed", agents))
+        self.assertIn("OMI-1.2", second.detail)
+
+    def test_a_kept_row_whose_criterion_changed_is_asked_again(self):
+        # Catches: a cut-off run's row carried under a criterion text it was never checked against.
+        self.fake.quality_control = self.stalls_after(lambda key, sha: HEAD + PASS_ROWS)
+        first = run(self.ports(), self.sq, "sandbox/api")
+        plan_path = self.sq.root / "docs" / "plans" / "p.md"
+        plan_path.write_text(plan_path.read_text(encoding="utf-8").replace(
+            "Two tasks that share a file.", "Two tasks that share more now."), encoding="utf-8")
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: HEAD + "| OMI-1.1 | PASS | rechecked |  |  |\n")
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+        criteria = (self.fake.runs(first.key) / "criteria.md").read_text(encoding="utf-8")
+        self.assertIn("OMI-1.1", criteria)
+        self.assertNotIn("OMI-1.2", criteria)
+
+    def test_a_cut_off_report_of_another_sha_is_not_trusted(self):
+        # Catches: rows written under another develop commit kept, or carried over by the next run.
+        self.fake.quality_control = self.stalls_after(lambda key, sha: f"develop: {'0' * 40}\n\n" + HEAD + PASS_ROWS)
+        first = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(first.kind, "stalled")
+        self.assertNotIn("kept", first.detail)
+        self.assertFalse((self.fake.runs(first.key) / "acceptance.md").exists())
+        asked = []
+
+        def again(key, sha):
+            asked.append((self.fake.runs(key) / "criteria.md").read_text(encoding="utf-8"))
+            return HEAD + PASS_ROWS
+        self.fake.quality_control = self.fake.quality_control_writes(again)
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+        self.assertIn("OMI-1.1", asked[0])
+        self.assertIn("OMI-1.2", asked[0])
+
+    def test_a_finished_report_of_the_same_sha_is_checked_again_in_full(self):
+        # Catches: a finished run's CANNOT_CHECK carried for good, as only a cut-off run's rows may be.
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: HEAD + "| OMI-1.1 | CANNOT_CHECK | no browser |  |  |\n| OMI-1.2 | PASS | ok |  |  |\n")
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "cannot_check")
+        self.fake.quality_control = self.fake.quality_control_writes(lambda key, sha: HEAD + PASS_ROWS)
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
 
     def test_a_criterion_two_features_share_is_checked_once(self):
         # Catches: the same line of one plan checked, and reported, once for each feature that links it.

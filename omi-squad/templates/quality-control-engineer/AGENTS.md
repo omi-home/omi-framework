@@ -11,8 +11,10 @@ evidence for every criterion: the exact command and an output excerpt, or a scre
 `PASS`, `FAIL`, and `CANNOT_CHECK`. For `FAIL`, state the expected and observed behavior and the likely files
 involved. For `CANNOT_CHECK`, explain why it could not be checked.
 
-Write the report to `/runs/<key>/acceptance.md` with the develop sha first, followed by the required table:
-`| id | result | evidence | expected vs seen | files |`.
+Write the report to `/runs/<key>/acceptance.md` as you go: first the develop sha (`develop: <sha>`) and the
+table header `| id | result | evidence | expected vs seen | files |`, then each row as soon as it has its result.
+The run has a time limit of 120 minutes. When it stops the run, the squad keeps every whole row you wrote under
+this develop sha, and the next run asks only for the others.
 
 When omi-framework itself gets in your way (a skill or template that is wrong or contradicts another, a gate or job script failing for a framework reason, a packet missing what this template promises), append a block to `/runs/<key>/framework-issues.md`: a `# <plugin>: <short problem>` title (`# gap: <plugin>: <short problem>` for something missing), then `## What happened`, `## Expected`, `## Framework` and `## Reproduce`, in generic words without project code or names. Then carry on. This file replaces the `framework-feedback` skill here; it never replaces a `FAIL` or `CANNOT_CHECK` row.
 

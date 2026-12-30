@@ -56,6 +56,13 @@ class ReportFiles:
     def remove_report(self, key: str) -> None:
         self._acceptance(key).unlink(missing_ok=True)
 
+    def report_text(self, key: str) -> str | None:
+        """The chore's acceptance.md as written; None without a report."""
+        try:
+            return self._acceptance(key).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+
     def report_sha(self, key: str) -> str | None:
         """The `develop: <sha>` header of the chore's acceptance.md; None without a report or header."""
         try:

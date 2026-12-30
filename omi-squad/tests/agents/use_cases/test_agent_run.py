@@ -684,6 +684,29 @@ class AgentRunFakes(unittest.TestCase):
                             fresh=lambda h, m, e: h.build_cmd("", "reviewer", m, e))
         self.assertEqual(outcome.kind, "stalled")
 
+    def test_time_limit_is_per_role(self):
+        # Catches: the quality control agent cut off at the engineer's hour, or its stop naming the wrong limit.
+        self.assertEqual(agent_run_use.RUN_SECONDS["quality-control-engineer"], 120 * 60)
+        for role, minutes in (("quality-control-engineer", 120), ("reviewer", 60), ("engineer", 60)):
+            with self.subTest(role=role):
+                seen = []
+                picks = [{"profile": "p", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                          "account": "A"}]
+                containers = FakeContainers()
+
+                def exec_(name, argv, timeout=None, **kw):
+                    if argv == ["fresh"]:
+                        seen.append(timeout)
+                        raise DockerTimeout("timed out", stdout="", stderr="")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                containers.exec_ = exec_
+                ports = fake_ports(board=FakeBoard(picks=picks), containers=containers,
+                                   harnesses=FakeHarnesses({"fake": _Adapter([])}), files=self.files)
+                outcome = agent_run(ports, self.sq, "OMI-2", kind="rev", role=role, finish=False,
+                                    fresh=lambda h, m, e: h.build_cmd("", role, m, e))
+                self.assertEqual(seen, [minutes * 60])
+                self.assertIn(f"{role} run passed {minutes} min with no result", outcome.detail)
+
     def test_timeout_push_failure_stays_stalled_with_push_failed(self):
         # Catches: a failed push on stall surfacing as infra instead of a stalled outcome.
         class FailingJobs(FakeJobs):

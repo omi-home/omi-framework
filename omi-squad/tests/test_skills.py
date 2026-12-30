@@ -219,6 +219,16 @@ class Skill(unittest.TestCase):
         for word in ("$OMI_QC_SCRATCH", "docker run --rm", "prune", "privileged", "`not on real Docker:`"):
             self.assertIn(word, section)
 
+    def test_quality_control_template_writes_rows_as_it_goes(self):
+        # Catches: the QC agent writing its report only at the end, so a run cut off by its time limit keeps nothing,
+        # or a time limit in the text that is not the one the squad applies.
+        from omi_squad.agents.use_cases.agent_run import RUN_SECONDS
+        text = " ".join((PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(
+            encoding="utf-8").split())
+        self.assertIn("first the develop sha (`develop: <sha>`) and the table header", text)
+        self.assertIn("then each row as soon as it has its result", text)
+        self.assertIn(f"time limit of {RUN_SECONDS['quality-control-engineer'] // 60} minutes", text)
+
     def test_quality_control_template_reaches_a_port_on_the_host(self):
         # Catches: the QC agent unable to reach a port published on the host's 127.0.0.1, or told it may connect
         # other containers to a network.
