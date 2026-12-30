@@ -19,7 +19,7 @@ KINDS = {"container": (["docker", "ps", "-a"], "{{.ID}} {{.Names}}", ["docker", 
          "image": (["docker", "image", "ls"], "{{.ID}} {{.Repository}}:{{.Tag}}", ["docker", "rmi"])}
 SQUAD_LABEL = ' {{.Label "omi.squad"}}'
 PROJECT = "com.docker.compose.project"
-KINDS_RECORDED = ("volume", "network")   # what a run's record names, and its retry list holds
+KINDS_RECORDED = ("volume", "network")   # what a run's record names
 # Tabs: a working folder may hold spaces; it comes last, so even a tab in it stays in that field.
 COMPOSE_ROW = "\t".join(["{{.ID}}", "{{.Names}}", f'{{{{.Label "{PROJECT}"}}}}',
                          f'{{{{.Label "{PROJECT}.working_dir"}}}}'])
@@ -43,26 +43,21 @@ def _inside(folder: str, scratch: PurePosixPath) -> bool:
     return bool(folder) and PurePosixPath(folder).parts[:len(scratch.parts)] == scratch.parts
 
 
-def _remove(kind: str, remove: list[str], target: str, name: str, stayed: list[str]) -> bool:
-    """Remove one thing; False, with a line in `stayed`, when it stayed."""
+def _remove(kind: str, remove: list[str], target: str, name: str, stayed: list[str]) -> None:
+    """Remove one thing; a line in `stayed` when it stayed."""
     try:
         docker_cli.run([*remove, target])
     except InfraError as exc:
         stayed.append(f"not removed: {kind} {name}: {exc}")
-        return False
-    return True
 
 
-def _clean_compose(scratch: PurePosixPath, recorded: dict[str, set[str]] | None,
-                   pending: dict[str, set[tuple[str, str]]]) -> list[str]:
+def _clean_compose(scratch: PurePosixPath, recorded: dict[str, set[str]] | None) -> list[str]:
     """Remove each Compose project with a container from the scratch folder (its working folder label, in the Docker
     host's form): its containers, then the volumes and networks of its project label that `recorded` (kind -> the
     names there before the run) does not name; None: no record, so none of them goes. Those are listed before any
     container goes: when that listing fails, nothing of the project goes. A project name that also runs from
-    elsewhere keeps them, and only its containers from the scratch folder go. `pending` keeps each project with
-    something still to remove, with the (kind, name) the run made and failed to remove; of a project with no
-    container from the scratch folder left, only those go, and one without names stays as it is. Returns a line for
-    what stayed."""
+    elsewhere keeps them, and only its containers from the scratch folder go. Nothing is kept for a later call: what
+    stays is named here and the next `record` names it as anything else there. Returns a line for what stayed."""
     projects: dict[str, list[tuple[str, str]]] = {}
     elsewhere = set()
     for line in docker_cli.lines(docker_cli.run(["docker", "ps", "-a", "--filter", f"label={PROJECT}",
@@ -75,46 +70,30 @@ def _clean_compose(scratch: PurePosixPath, recorded: dict[str, set[str]] | None,
         else:
             elsewhere.add(project)
     stayed = []
-    for project in sorted(set(pending) - set(projects)):
-        if not pending[project]:
-            stayed.append(f"not removed: Compose project {project}: no container of it is left in the scratch folder "
-                          "and the names it made are not known")
-            continue
-        pending[project] = {(kind, name) for kind, name in sorted(pending[project])
-                            if not _remove(kind, ["docker", kind, "rm"], name, name, stayed)}
-        if not pending[project]:
-            del pending[project]
     for project, containers in sorted(projects.items()):
-        left: set[tuple[str, str]] = set()
-        failed = False
         listed: list[tuple[str, str]] = []
         if project not in elsewhere:
             try:
-                listed = [(kind, name) for kind in ("volume", "network")
+                listed = [(kind, name) for kind in KINDS_RECORDED
                           for name in docker_cli.lines(docker_cli.run(
                               ["docker", kind, "ls", "--filter", f"label={PROJECT}={project}",
                                "--format", "{{.Name}}"]))]
             except InfraError as exc:
                 stayed.append(f"not removed: Compose project {project}: {exc}")
-                pending[project] = pending.get(project, set())
                 continue
         for id_, name in containers:
-            failed = not _remove("container", KINDS["container"][2], id_, name, stayed) or failed
+            _remove("container", KINDS["container"][2], id_, name, stayed)
         if project in elsewhere:
             stayed.append(f"Compose project {project} also runs from outside the scratch folder: only its containers "
                           "from the scratch folder were removed, its volumes and networks stayed")
-        for kind, name in listed:
-            if recorded is None:
-                stayed.append(f"not removed: {kind} {name}: no record of what was there before the run")
-                failed = True   # not known to be the run's: never left out of a record
-            elif name in recorded[kind]:
+        elif recorded is None and listed:
+            stayed.append(f"not removed: Compose project {project}: no record of what was there before the run: "
+                          + ", ".join(f"{kind} {name}" for kind, name in listed))
+        for kind, name in listed if recorded is not None else ():
+            if name in recorded[kind]:
                 stayed.append(f"kept: {kind} {name}: it was there before the run")
-            elif not _remove(kind, ["docker", kind, "rm"], name, name, stayed):
-                left.add((kind, name))
-        if left or failed:
-            pending[project] = left
-        else:
-            pending.pop(project, None)
+            else:
+                _remove(kind, ["docker", kind, "rm"], name, name, stayed)
     return stayed
 
 
@@ -141,42 +120,21 @@ class HostDocker:
         """Beside the scratch folder, not in it: only the scratch folder is mounted in the agent's container."""
         return Path(qc_work_dir(self.sq, key)).with_name(f"{key}.docker.json")
 
-    def _state(self, key: str) -> tuple[dict[str, set[str]] | None, dict[str, set[tuple[str, str]]]]:
-        """The run's file: (recorded kind -> names, None when there is none or it cannot be read; the retry list,
-        Compose project -> the (kind, name) a run made and failed to remove). A file without a retry list has an
-        empty one."""
-        try:
-            data = json.loads(self._record_path(key).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None, {}
-        if not isinstance(data, dict):
-            return None, {}
-        try:
-            recorded = {kind: set(data[kind]) for kind in KINDS_RECORDED}
-        except (KeyError, TypeError):
-            recorded = None
-        retry = {project: {(kind, name) for kind in KINDS_RECORDED for name in names.get(f"{kind}s", [])}
-                 for project, names in data.get("retry", {}).items()}
-        return recorded, retry
-
-    def _save(self, key: str, recorded: dict[str, set[str]] | None, retry: dict[str, set[tuple[str, str]]]) -> None:
-        data: dict = {kind: sorted(recorded[kind]) for kind in KINDS_RECORDED} if recorded is not None else {}
-        data["retry"] = {project: {f"{kind}s": sorted(n for k, n in names if k == kind) for kind in KINDS_RECORDED}
-                         for project, names in sorted(retry.items())}
+    def record(self, key: str) -> None:
+        """Write the names of the host's volumes and networks, before the agent starts: `clean` never removes those."""
+        names = {kind: docker_cli.lines(docker_cli.run(["docker", kind, "ls", "--format", "{{.Name}}"]))
+                 for kind in KINDS_RECORDED}
         path = self._record_path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data), encoding="utf-8")
+        path.write_text(json.dumps(names), encoding="utf-8")
 
-    def record(self, key: str) -> None:
-        """Write the names of the host's volumes and networks, before the agent starts: `clean` never removes those.
-        Only the names on the retry list are left out, so the next `clean` tries them again."""
-        _, retry = self._state(key)
-        left_out = set().union(*retry.values())
-        recorded = {kind: {name for name in docker_cli.lines(docker_cli.run(["docker", kind, "ls", "--format",
-                                                                             "{{.Name}}"]))
-                           if (kind, name) not in left_out}
-                    for kind in KINDS_RECORDED}
-        self._save(key, recorded, retry)
+    def _recorded(self, key: str) -> dict[str, set[str]] | None:
+        """The run's record, kind -> names; None when there is none or it cannot be read."""
+        try:
+            names = json.loads(self._record_path(key).read_text(encoding="utf-8"))
+            return {kind: set(names[kind]) for kind in KINDS_RECORDED}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
     def snapshot(self) -> dict[str, dict[str, Resource]]:
         """Every container (running or not), volume and image of the host: kind -> id -> resource. Without what
@@ -196,17 +154,12 @@ class HostDocker:
         folder. Returns a line for each thing that stayed. A second call tries again what stayed the first time,
         its folder gone or not. A failed listing raises and keeps the folder: a later run finds the labels by it.
         The Compose stacks started from the folder go first: they carry no workspace label. Their volumes and networks
-        go only when the run's `record` exists and does not name them; what of them stays goes on the retry list of
-        the run's file, read again by the next `clean` whatever process runs it."""
+        go only when the run's `record` exists and does not name them."""
         scratch = Path(qc_work_dir(self.sq, key))
         labels = self._labels.setdefault(key, set())
         labels.update(label_of(docker_path(Path(parent)))
                       for parent, dirs, _ in os.walk(scratch) if ".omi" in dirs)
-        recorded, retry = self._state(key)
-        before = {project: set(names) for project, names in retry.items()}
-        stayed = _clean_compose(PurePosixPath(docker_path(scratch)), recorded, retry)
-        if retry != before:
-            self._save(key, recorded, retry)
+        stayed = _clean_compose(PurePosixPath(docker_path(scratch)), self._recorded(key))
         for kind, (_, _, remove) in KINDS.items():
             for squad in sorted(labels):
                 for id_, name, _ in _listed(kind, squad):

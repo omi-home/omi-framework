@@ -299,11 +299,9 @@ class CleanCompose(HostDockerCase):
         """The squad of the next run: a new process, so nothing but what is on disk is known."""
         return HostDocker(self.sq)
 
-    def state(self):
-        return json.loads((self.scratch.parent / "OMI-9.docker.json").read_text(encoding="utf-8"))
-
     def test_no_record_removes_no_volume_and_no_network(self):
-        # Catches: a volume removed although nothing says it was not there before the run.
+        # Catches: a volume removed although nothing says it was not there before the run, or something stored for a
+        # next command.
         for text in (None, "not json", "{}", "[]"):
             with self.subTest(text=text):
                 host = self.stacks(("c1", "app", docker_path(self.scratch)), record=False)
@@ -311,58 +309,19 @@ class CleanCompose(HostDockerCase):
                 record.unlink(missing_ok=True)
                 if text:
                     record.write_text(text, encoding="utf-8")
-                lines = ["not removed: volume app_data: no record of what was there before the run",
-                         "not removed: network app_default: no record of what was there before the run"]
-                self.assertEqual(host.clean("OMI-9"), lines)
+                self.assertEqual(host.clean("OMI-9"), [
+                    "not removed: Compose project app: no record of what was there before the run: volume app_data, "
+                    "network app_default"])
                 self.assertEqual(self.compose_removals(), [["docker", "rm", "-f", "-v", "c1"]])
-                self.fake.answers[COMPOSE_LIST] = (0, "")   # its containers went: still named, nothing removed
+                self.fake.answers[COMPOSE_LIST] = (0, "")   # its containers went: the next command says nothing
                 self.fake.calls.clear()
-                self.assertEqual(self.next_run().clean("OMI-9"), ["not removed: Compose project app: no container of it is left in the scratch folder and the names it made are not known"])
+                self.assertEqual(self.next_run().clean("OMI-9"), [])
                 self.assertEqual(self.compose_removals(), [])
-
-    def test_a_failed_volume_removal_is_tried_again_once_the_containers_are_gone(self):
-        # Catches: a volume that stayed forgotten once its project's containers were removed, or the list only in
-        # the process that failed.
-        host = self.stacks(("c1", "app", docker_path(self.scratch)))
-        refused = ("docker", "volume", "rm")
-        self.fake.answers = {refused: (1, ""), **self.fake.answers}
-        line = "not removed: volume app_data: docker volume failed"
-        self.assertEqual(host.clean("OMI-9"), [line])
-        self.assertEqual(self.state()["retry"], {"app": {"volumes": ["app_data"], "networks": []}})
-        self.fake.answers[COMPOSE_LIST] = (0, "")   # its containers went the first time
-        self.assertEqual(self.next_run().clean("OMI-9"), [line])   # failed twice: still named
-        del self.fake.answers[refused]
-        self.fake.calls.clear()
-        self.assertEqual(self.next_run().clean("OMI-9"), [])
-        self.assertIn(["docker", "volume", "rm", "app_data"], self.compose_removals())
-        self.assertEqual(self.state()["retry"], {})
-        self.fake.calls.clear()
-        self.assertEqual(self.next_run().clean("OMI-9"), [])   # gone: no longer tried
-        self.assertEqual([c for c in self.fake.calls if c[1] == "volume"], [])
 
     def host_has(self, *volumes):
         """The host's volumes a new `record` lists (no network beside the default one)."""
         self.fake.answers[("docker", "volume", "ls", "--format")] = (0, "".join(f"{v}\n" for v in volumes))
         self.fake.answers[("docker", "network", "ls", "--format")] = (0, "bridge\n")
-
-    def test_a_volume_the_run_failed_to_remove_is_left_out_of_the_next_record(self):
-        # Catches: the next run's record naming the volume the last run made, so it is kept for good.
-        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
-        refused = ("docker", "volume", "rm")
-        self.fake.answers = {refused: (1, ""), **self.fake.answers}
-        line = "not removed: volume app_data: docker volume failed"
-        self.assertEqual(host.clean("OMI-9"), [line])   # the end of the first run
-        self.fake.answers[COMPOSE_LIST] = (0, "")   # its containers went
-        run = self.next_run()
-        self.assertEqual(run.clean("OMI-9"), [line])   # the start of the next run
-        self.host_has("app_data")
-        run.record("OMI-9")
-        self.assertNotIn("app_data", self.state()["volume"])
-        self.assertEqual(self.state()["retry"], {"app": {"volumes": ["app_data"], "networks": []}})
-        del self.fake.answers[refused]
-        self.fake.calls.clear()
-        self.assertEqual(run.clean("OMI-9"), [])   # its end
-        self.assertIn(["docker", "volume", "rm", "app_data"], self.compose_removals())
 
     def test_a_failed_listing_removes_nothing_of_the_project_and_tries_again(self):
         # Catches: the containers removed while the project's volumes are unknown, so no later clean finds them.
@@ -385,129 +344,57 @@ class CleanCompose(HostDockerCase):
         self.assertEqual(run.clean("OMI-9"), [])
         self.assertEqual(self.compose_removals(), [])
 
-    def test_a_failed_listing_keeps_the_project_with_no_container_left(self):
-        # Catches: a project forgotten after a failed listing once its containers went by themselves.
+    def left_over(self, kind):
+        """Run 1 leaves its project's `kind` over (its removal refused); then its containers are gone."""
         host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
-        listing = ("docker", "volume", "ls", "--filter", "label=com.docker.compose.project=app")
-        answer = self.fake.answers[listing]
-        self.fake.answers[listing] = (1, "")
-        self.assertEqual(host.clean("OMI-9"), ["not removed: Compose project app: docker volume failed"])
-        self.fake.answers[listing] = answer
+        refused = ("docker", kind, "rm")
+        self.fake.answers = {refused: (1, ""), **self.fake.answers}
+        self.assertEqual(host.clean("OMI-9"), [f"not removed: {kind} app_{'data' if kind == 'volume' else 'default'}: "
+                                               f"docker {kind} failed"])
+        del self.fake.answers[refused]
         self.fake.answers[COMPOSE_LIST] = (0, "")
         self.fake.calls.clear()
-        self.assertEqual(self.next_run().clean("OMI-9"), ["not removed: Compose project app: no container of it is left in the scratch folder and the names it made are not known"])
-        self.assertEqual(self.compose_removals(), [])
-        self.assertEqual([c for c in self.fake.calls if c[1] in ("volume", "network")], [])
-        self.assertEqual(self.state()["retry"], {"app": {"volumes": [], "networks": []}})
 
-    def test_a_volume_there_before_the_first_run_stays_through_the_runs(self):
-        # Catches: the retry list taking along a recorded volume of the same project label.
-        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("old_data", "bridge"))
-        only = ("--filter", "label=com.docker.compose.project=app")
-        self.fake.answers[("docker", "volume", "ls", *only)] = (0, "app_data\nold_data\n")
-        refused = ("docker", "volume", "rm")
-        self.fake.answers = {refused: (1, ""), **self.fake.answers}
-        host.clean("OMI-9")
-        self.fake.answers[COMPOSE_LIST] = (0, "")
+    def next_command_in_order(self, users):
+        """The next run's `clean`, `record` (with the user's `users` there) and, with the run's own `app` stack back
+        in the scratch folder, its last `clean`; returns the lines of both cleans."""
         run = self.next_run()
-        run.clean("OMI-9")
-        self.host_has("app_data", "old_data")
+        first = run.clean("OMI-9")
+        self.host_has(*users)
+        self.fake.answers[("docker", "network", "ls", "--format")] = (0, "bridge\napp_default\n")
         run.record("OMI-9")
-        del self.fake.answers[refused]
+        self.fake.answers[COMPOSE_LIST] = (0, f"c2\tc2-name\tapp\t{docker_path(self.scratch)}\n")
+        return first, run.clean("OMI-9")
+
+    def test_a_leftover_network_the_users_stack_adopted_stays(self):
+        # Catches: a network the run left over removed by a later command after the user's own stack took it.
+        self.left_over("network")
+        self.fake.answers[COMPOSE_LIST] = (0, "u1\tu1-name\tapp\t/home/user/app\n")   # the user's, stopped
+        run = self.next_run()
         self.assertEqual(run.clean("OMI-9"), [])
-        removed = [c[-1] for c in self.compose_removals() if c[:3] == ["docker", "volume", "rm"]]
-        self.assertNotIn("old_data", removed)
-        self.assertIn("app_data", removed)
-
-    def failed_end_of_run_1(self, refused_kind="volume", listed=None):
-        """Run 1: its stack in the scratch folder, a refused removal of `refused_kind` at its end clean; then its
-        containers are gone. `listed`: what the project label lists from then on."""
-        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
-        refused = ("docker", refused_kind, "rm")
-        self.fake.answers = {refused: (1, ""), **self.fake.answers}
-        host.clean("OMI-9")
-        self.fake.answers[COMPOSE_LIST] = (0, "")
-        only = ("--filter", "label=com.docker.compose.project=app")
-        for kind in ("volume", "network"):
-            if listed is not None:
-                self.fake.answers[("docker", kind, "ls", *only)] = (0, "".join(
-                    f"{n}\n" for k, n in listed if k == kind))
-        self.fake.calls.clear()
-        return refused
-
-    def test_a_project_cleaned_by_its_label_leaves_the_list(self):
-        # Catches: a project kept on the retry list after its label clean removed everything, so a later clean
-        # tries names that are gone and names them for good.
-        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
-        refused = ("docker", "volume", "rm")
-        self.fake.answers = {refused: (1, ""), **self.fake.answers}
-        host.clean("OMI-9")
-        del self.fake.answers[refused]
-        self.assertEqual(self.next_run().clean("OMI-9"), [])   # its containers are still there: by its label
-        self.assertEqual(self.state()["retry"], {})
-
-    def test_a_retry_with_no_container_removes_only_its_names(self):
-        # Catches: the retry list taken as a licence for every volume of the project label.
-        refused = self.failed_end_of_run_1(listed=[("volume", "app_data"), ("volume", "app_cache"),
-                                                    ("network", "app_default")])
-        del self.fake.answers[refused]
-        self.assertEqual(self.next_run().clean("OMI-9"), [])
-        self.assertEqual(self.compose_removals(), [["docker", "volume", "rm", "app_data"]])
-        self.assertEqual([c for c in self.fake.calls if c[2:3] == ["ls"]], [])
-
-    def test_a_failed_network_is_retried_and_a_later_volume_of_its_label_stays(self):
-        # Catches: the user's own volume, made later under the same project label, removed with the run's leftover.
-        refused = self.failed_end_of_run_1("network", listed=[("volume", "app_data"), ("network", "app_default")])
-        run = self.next_run()
-        self.assertEqual(run.clean("OMI-9"), ["not removed: network app_default: docker network failed"])
-        self.host_has("app_data")
+        self.host_has()
+        self.fake.answers[("docker", "network", "ls", "--format")] = (0, "bridge\napp_default\n")
         run.record("OMI-9")
-        self.assertEqual(self.state()["volume"], ["app_data"])
-        del self.fake.answers[refused]
+        self.assertIn("app_default", json.loads((self.scratch.parent / "OMI-9.docker.json").read_text())["network"])
         self.assertEqual(run.clean("OMI-9"), [])
-        self.assertEqual(self.compose_removals(), [["docker", "network", "rm", "app_default"],
-                                                   ["docker", "network", "rm", "app_default"]])
+        self.assertNotIn(["docker", "network", "rm", "app_default"], self.compose_removals())
 
-    def test_a_record_leaves_out_only_the_names_on_the_list(self):
-        self.failed_end_of_run_1(listed=[("volume", "app_data"), ("volume", "app_cache")])
-        self.host_has("app_data", "app_cache")
-        self.next_run().record("OMI-9")
-        self.assertEqual(self.state()["volume"], ["app_cache"])
+    def test_a_leftover_volume_the_user_made_again_stays(self):
+        # Catches: the user's own volume, made under the name the run left over and the user removed, removed later.
+        self.left_over("volume")
+        first, last = self.next_command_in_order(("app_data",))
+        self.assertEqual(first, [])
+        self.assertEqual(last, ["kept: volume app_data: it was there before the run",
+                                "kept: network app_default: it was there before the run"])
+        self.assertNotIn(["docker", "volume", "rm", "app_data"], self.compose_removals())
 
-    def test_a_record_keeps_the_users_volume_of_an_unlisted_project(self):
-        # Catches: a project on the list without names taking the user's volume of its label out of the record.
-        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
-        listing = ("docker", "volume", "ls", "--filter", "label=com.docker.compose.project=app")
-        answer = self.fake.answers[listing]
-        self.fake.answers[listing] = (1, "")
-        host.clean("OMI-9")
-        self.fake.answers[COMPOSE_LIST] = (0, "")
-        run = self.next_run()
-        self.assertEqual(run.clean("OMI-9"), ["not removed: Compose project app: no container of it is left in the scratch folder and the names it made are not known"])
-        self.fake.answers[listing] = answer
-        self.host_has("app_data", "app_default")
-        run.record("OMI-9")
-        self.assertIn("app_data", self.state()["volume"])
-        self.fake.answers[COMPOSE_LIST] = (0, f"c2\tc2-name\tapp\t{docker_path(self.scratch)}\n")   # the run's stack
-        self.fake.calls.clear()
-        self.assertEqual(run.clean("OMI-9"), ["kept: volume app_data: it was there before the run"])
-        self.assertEqual(self.compose_removals(), [["docker", "rm", "-f", "-v", "c2"],
-                                                   ["docker", "network", "rm", "app_default"]])
-
-    def test_a_record_with_an_unlisted_project_and_no_readable_record_leaves_nothing_out(self):
+    def test_a_name_on_an_old_retry_list_is_ignored(self):
         self.stacks(record=False)
-        path = self.scratch.parent / "OMI-9.docker.json"
-        path.write_text(json.dumps({"retry": {"app": {}}}), encoding="utf-8")
-        self.host_has("app_data")
-        self.next_run().record("OMI-9")
-        self.assertEqual(self.state()["volume"], ["app_data"])
-
-    def test_an_older_record_without_a_retry_list_reads_as_an_empty_one(self):
-        self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
-        path = self.scratch.parent / "OMI-9.docker.json"
-        path.write_text(json.dumps({"volume": ["bridge"], "network": ["bridge"]}), encoding="utf-8")
+        (self.scratch.parent / "OMI-9.docker.json").write_text(json.dumps(
+            {"volume": ["bridge"], "network": ["bridge"], "retry": {"app": {"volumes": ["app_data"]}}}),
+            encoding="utf-8")
         self.assertEqual(self.next_run().clean("OMI-9"), [])
-        self.assertIn(["docker", "volume", "rm", "app_data"], self.compose_removals())
+        self.assertEqual(self.compose_removals(), [])
 
 
 if __name__ == "__main__":
