@@ -39,6 +39,32 @@ class FinishKeepsPlanGroups(PipelineBase):
         self.assertIn("release", self.fake.stop_keeps[-1])
 
 
+class FinishSuiteAfterMerge(PipelineBase):
+    RELATED = [{"run": "pytest -q", "related": {"run": "pytest -q {tests}", "match": "tests/**/test_*.py"}}]
+
+    def _related_sq(self):
+        return dataclasses.replace(self.sq, apps=[dict(self.sq.apps[0], verify=self.RELATED)])
+
+    def test_finish_does_not_run_the_suite_without_related(self):
+        # Catches: the full suite running after a wave in a workspace whose gates run the whole command.
+        with mock.patch("omi_squad.pipeline.use_cases.run.suite_after_merge") as suite:
+            self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "merged")])
+            suite.assert_not_called()
+
+    def test_finish_defers_the_suite_while_a_task_is_still_running(self):
+        # Catches: a command ending while another task runs running the suite, instead of the last command to end.
+        sq = self._related_sq()
+        self.board.move_stage("OMI-3", "gate")
+        with mock.patch("omi_squad.pipeline.use_cases.run.suite_after_merge") as suite:
+            self.assertEqual(self.kinds(run(self.ports(), sq, ["OMI-2"])), [("OMI-2", "merged")])
+            suite.assert_not_called()
+            suite.return_value = Stop("sandbox/api", "suite_fail", "the full suite fails on develop:\nred")
+            self.board.move_stage("OMI-3", "done")
+            stops = finish(self.ports(), sq, [])
+            self.assertIn(("sandbox/api", "suite_fail"), self.kinds(stops))
+        self.assertEqual((suite.call_args.args[1], suite.call_args.args[2]), (sq, "sandbox/api"))
+
+
 class UnlockingBoard(FakeBoard):
     def unlock(self, key):
         self.calls.append(("unlock", key))

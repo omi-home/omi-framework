@@ -3,6 +3,7 @@
 from . import merge
 from . import run_task as run_task_use
 from .review_plan import review_plan
+from .suite_after_merge import has_related, suite_after_merge
 from ..domain.stops import ACTIVE, Stop, waits_for_main
 from ..ports import Ports
 from ...shared.domain.errors import InfraError, SquadError
@@ -123,6 +124,11 @@ def finish(p: Ports, sq: Squad, result: list[Stop], all_merged: bool = False) ->
                 p.plan.sync(repo)
             except SquadError as exc:
                 result.append(Stop(repo, "sync", str(exc)))
+        for repo in p.plan.repos():
+            if has_related(p, sq, repo):
+                stop = suite_after_merge(p, sq, repo)
+                if stop:
+                    result.append(stop)
         # A plan-level item's group still running is a review-plan in progress (it removes its group when done).
         p.containers.stop_all(keep={i["key"] for i in items if i["kind"] not in TASK_KINDS} | {"release"})
     return result
