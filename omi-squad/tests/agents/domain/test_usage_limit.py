@@ -37,6 +37,24 @@ class ResetStamp(unittest.TestCase):
         self.assertEqual(usage_limit.reset_stamp("3pm (Europe/Monaco)", now), "2026-12-08T14:00:00Z")   # passed: tomorrow
         self.assertEqual(usage_limit.reset_stamp("Mon 12:00am (America/Montreal)", now), "2026-12-14T05:00:00Z")
 
+    def test_reset_stamp_iso_days_ahead(self):
+        # Catches: a weekly or monthly Go limit read as a time of day, resting the account until tomorrow at most.
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))
+        self.assertEqual(usage_limit.reset_stamp("2026-12-31T09:30:00.000Z", now), "2026-12-31T09:30:00Z")
+        self.assertEqual(usage_limit.reset_stamp("2026-12-31T09:30:00+02:00", now), "2026-12-31T07:30:00Z")
+
+    def test_reset_stamp_iso_in_the_past_is_one_hour(self):
+        # Catches: an account rested until a moment that has passed, so the next pick takes it again at once.
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone(timedelta(hours=1)))
+        self.assertEqual(usage_limit.reset_stamp("2026-12-07T14:59:00Z", now), "2026-12-07T16:00:00Z")
+        self.assertEqual(usage_limit.reset_stamp("2026-12-07T15:00:00Z", now), "2026-12-07T16:00:00Z")   # this moment
+
+    def test_reset_stamp_iso_without_a_zone_is_unreadable(self):
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 7, 16, 0, tzinfo=timezone.utc)
+        self.assertEqual(usage_limit.reset_stamp("2026-12-31T09:30:00", now), "2026-12-07T17:00:00Z")
 
 
 if __name__ == '__main__':

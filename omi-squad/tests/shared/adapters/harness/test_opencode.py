@@ -1,12 +1,56 @@
 """OpenCode adapter: argv it builds, its config files, and how it reads (or survives) the JSON event stream."""
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
 from omi_squad.shared.adapters.harness import opencode
 
+GO = {"kind": "api", "protocol": "openai-chat", "base_url": "https://opencode.ai/inference/go/openai/v1"}
+HUYIDE = {"kind": "api", "protocol": "openai-chat", "base_url": "https://api.huyide.example/v1"}
+HUYIDE_CONFIG = """{
+  "$schema": "https://opencode.ai/config.json",
+  "autoupdate": false,
+  "share": "disabled",
+  "instructions": [
+    "/opt/omi/opencode/engineer/opencode/core.md"
+  ],
+  "permission": {
+    "edit": "allow",
+    "bash": "allow",
+    "external_directory": "allow",
+    "webfetch": "deny"
+  },
+  "provider": {
+    "omi": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "omi",
+      "options": {
+        "baseURL": "https://api.huyide.example/v1",
+        "apiKey": "{env:OPENCODE_API_KEY}"
+      },
+      "models": {
+        "muse/muse-ember-1.1": {
+          "options": {
+            "reasoningEffort": "high"
+          }
+        }
+      }
+    }
+  },
+  "model": "omi/muse/muse-ember-1.1"
+}
+"""
+IMAGE_LAYER = """ARG OPENCODE_VERSION=1.19.6
+RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/*
+RUN npm install -g opencode-ai@${OPENCODE_VERSION}
+RUN mkdir -p /home/node/.local/share/opencode /opt/omi/opencode \\
+    && chown -R node:node /home/node /opt/omi/opencode
+"""
 FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "opencode-ok.jsonl"
 
 
@@ -204,11 +248,11 @@ class OpenCode(unittest.TestCase):
                                                 "Error: Unexpected error\nFailed query: CREATE TABLE session\n"))
 
     def test_cmds(self):
-        self.assertEqual(opencode.build_cmd("/runs/K/task.md", "engineer", "vendor/m1", "high")[:6],
-                         ["opencode", "run", "--format", "json", "-m", "omi/vendor/m1"])
-        # `model` and `effort` are accepted; the argv is unchanged (the config `files_for` writes carries both).
+        self.assertEqual(opencode.build_cmd("/runs/K/task.md", "engineer", "vendor/m1", "high")[:4],
+                         ["opencode", "run", "--format", "json"])
+        # `effort` is accepted; the argv has none (the config `files_for` writes carries it).
         self.assertEqual(opencode.resume_cmd("ses_abc", "/runs/K/fix-1.md", "engineer", "m-one", "xhigh"),
-                         ["opencode", "run", "--format", "json", "--session", "ses_abc",
+                         ["opencode", "run", "--format", "json", "--session", "ses_abc", "-m", "omi/m-one",
                           "Read /runs/K/fix-1.md and act on it. "
                           "Read the task packet again first: it may have changed. "
                           "Update the report file named in the task packet before you finish."])
@@ -243,6 +287,128 @@ class OpenCode(unittest.TestCase):
                                              "webfetch": "deny"})
         with self.assertRaisesRegex(ValueError, "opencode cannot use protocol"):
             opencode.env_for({**acc, "protocol": "anthropic-messages"}, "k", "engineer")
+
+    def _config(self, account, model="muse/muse-ember-1.1"):
+        files = opencode.files_for("engineer", account, "rules", model, "high")
+        return json.loads(files["/opt/omi/opencode/engineer/opencode/opencode.json"])
+
+    def test_go_account_runs_under_opencode_go(self):
+        # Catches: a Go run under our own id, which OpenCode sends without the session header Go asks for.
+        self.assertEqual(opencode.provider_id(GO), "opencode-go")
+        cfg = self._config(GO)
+        self.assertEqual(cfg["model"], "opencode-go/muse/muse-ember-1.1")
+        self.assertEqual(list(cfg["provider"]), ["opencode-go"])
+        provider = cfg["provider"]["opencode-go"]
+        self.assertEqual(provider["npm"], "@ai-sdk/openai-compatible")
+        self.assertEqual(provider["options"], {"baseURL": GO["base_url"], "apiKey": "{env:OPENCODE_API_KEY}"})
+        self.assertEqual(provider["models"], {"muse/muse-ember-1.1": {"options": {"reasoningEffort": "high"}}})
+
+    def test_other_hosts_keep_omi(self):
+        # Catches: an API-key account taken for a Go plan by a loose match of its base URL.
+        for url in (HUYIDE["base_url"], "https://opencode.ai.example.com/inference/go/openai/v1",
+                    "https://opencode.ai/inference/openai/v1", "https://opencode.ai/inference/gopher/v1",
+                    "https://opencode.ai@gw.example/inference/go/openai/v1"):
+            with self.subTest(url=url):
+                account = {**GO, "base_url": url}
+                self.assertEqual(opencode.provider_id(account), "omi")
+                self.assertEqual(self._config(account)["model"], "omi/muse/muse-ember-1.1")
+                self.assertEqual(len(opencode.files_for("engineer", account, "rules", "m1", "high")), 2)
+
+    def test_go_files_skip_the_install(self):
+        # Catches: a Go run that waits over 40 s for OpenCode's background install, or a version bump of the image
+        # that leaves the old one here.
+        base = "/opt/omi/opencode/reviewer/opencode"
+        files = opencode.files_for("reviewer", GO, "rules", "m1", "high")
+        self.assertEqual(set(files), {f"{base}/{name}" for name in (
+            "AGENTS.md", "opencode.json", "plugin/go-limit.js", "node_modules/.keep", "package.json",
+            "package-lock.json")})
+        version = opencode.IMAGE_LAYER.splitlines()[0].removeprefix("ARG OPENCODE_VERSION=")
+        named = {"@opencode-ai/plugin": version}
+        self.assertEqual(json.loads(files[f"{base}/package.json"])["dependencies"], named)
+        packages = json.loads(files[f"{base}/package-lock.json"])["packages"]
+        self.assertEqual(packages[""]["dependencies"], named)
+        self.assertEqual(packages["node_modules/@opencode-ai/plugin"]["version"], version)
+
+    def test_api_key_account_files_are_unchanged(self):
+        # Catches: an API-key account (HuyIDE, revid) getting the Go plugin or another config.
+        base = "/opt/omi/opencode/engineer/opencode"
+        self.assertEqual(opencode.files_for("engineer", HUYIDE, "rules", "muse/muse-ember-1.1", "high"),
+                         {f"{base}/AGENTS.md": "rules", f"{base}/opencode.json": HUYIDE_CONFIG})
+
+    def test_image_layer_text_is_unchanged(self):
+        # Catches: an edit of the layer's text that rebuilds every image.
+        self.assertEqual(opencode.IMAGE_LAYER, IMAGE_LAYER)
+
+    def test_build_cmd_leaves_the_model_to_the_config(self):
+        # Catches: a fresh run naming a provider that the config of a Go account does not have.
+        argv = opencode.build_cmd("/runs/K/task.md", "engineer", "m1", "high")
+        self.assertNotIn("-m", argv)
+        self.assertEqual(len(argv), 5)
+        self.assertIn("/runs/K/task.md", argv[-1])
+
+    def test_resume_names_provider_and_model(self):
+        # Catches: a session made on an API key resumed on Go under the provider it remembers, which Go's config lacks.
+        argv = opencode.resume_cmd("ses_1", "/runs/K/fix-1.md", "engineer", "m1", "high", GO)
+        self.assertEqual(argv[4:8], ["--session", "ses_1", "-m", "opencode-go/m1"])
+
+    def test_api_key_resume_uses_omi(self):
+        argv = opencode.resume_cmd("ses_1", "/runs/K/fix-1.md", "engineer", "muse/muse-ember-1.1", "high", HUYIDE)
+        self.assertEqual(argv[4:8], ["--session", "ses_1", "-m", "omi/muse/muse-ember-1.1"])
+
+    GO_LIMIT = json.dumps({"type": "error", "timestamp": 1, "sessionID": "ses_1", "error": {
+        "name": "GoUsageLimit", "data": {"message": "Weekly usage limit reached", "statusCode": 429,
+                                         "resetsAt": "2027-01-02T00:00:00.000Z"}}})
+
+    def test_go_limit_event_is_a_usage_limit(self):
+        # Catches: a Go limit read as a plain failure, which stops the task instead of moving it on.
+        r = opencode.parse_result(self.GO_LIMIT + "\n")
+        self.assertEqual(r["usage_limit_text"], {"resets": "2027-01-02T00:00:00.000Z"})
+        self.assertEqual((r["ok"], r["session_id"]), (False, "ses_1"))
+        self.assertIn("Weekly usage limit reached", r["error"])
+        self.assertFalse(opencode.provider_unavailable(self.GO_LIMIT, ""))
+
+    def test_go_limit_without_a_reset_time(self):
+        for data in ({}, None, {"resetsAt": 5}):
+            with self.subTest(data=data):
+                event = json.dumps({"type": "error", "error": {"name": "GoUsageLimit", "data": data}})
+                self.assertEqual(opencode.parse_result(event)["usage_limit_text"], {"resets": None})
+
+    def test_quoted_limit_in_tool_output_is_not(self):
+        # Catches: an agent that reads this very code or a log of a limited run resting its account.
+        quoted = json.dumps({"type": "tool_use", "error": json.loads(self.GO_LIMIT)["error"], "part": {
+            "tool": "bash", "state": {"output": self.GO_LIMIT}}})
+        in_part = json.dumps({"type": "error", "part": json.loads(self.GO_LIMIT)["error"]})
+        failed = json.dumps({"type": "error", "error": {"name": "APIError", "data": {"message": self.GO_LIMIT}}})
+        text = json.dumps({"type": "error", "error": "GoUsageLimit"})
+        for line in (quoted, in_part, failed, text):
+            with self.subTest(line=line):
+                self.assertIsNone(opencode.parse_result(line + "\n")["usage_limit_text"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_go_limit_plugin_ends_the_run(self):
+        # Catches: a plugin that ends a run on another retry, or prints an event `parse_result` does not read.
+        files = opencode.files_for("engineer", GO, "rules", "m1", "high")
+        script = ("const [url, status] = process.argv.slice(-2); const { GoLimit } = await import(url);"
+                  "const hooks = await GoLimit(); await hooks.event({ event: { type: 'session.status',"
+                  "properties: { sessionID: 'ses_1', status: JSON.parse(status) } } }); console.log('went on')")
+        resets = "2027-01-02T00:00:00.000Z"
+        status = {"type": "retry", "message": "limit", "action": {"reason": "account_rate_limit"},
+                  "next": datetime(2027, 1, 2, tzinfo=timezone.utc).timestamp() * 1000}
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin = Path(tmp) / "go-limit.mjs"
+            plugin.write_text(files["/opt/omi/opencode/engineer/opencode/plugin/go-limit.js"], encoding="utf-8")
+
+            def run(value):
+                return subprocess.run(["node", "--input-type=module", "-e", script, plugin.as_uri(), json.dumps(value)],
+                                      capture_output=True, text=True, encoding="utf-8", timeout=30)
+            limited = run(status)
+            self.assertEqual(limited.returncode, 1, limited.stderr)
+            r = opencode.parse_result(limited.stdout)
+            self.assertEqual((r["session_id"], r["usage_limit_text"]), ("ses_1", {"resets": resets}))
+            self.assertNotIn("went on", limited.stdout)
+            for other in ({**status, "action": {"reason": "overloaded"}}, {"type": "retry"}, {**status, "type": "busy"}):
+                with self.subTest(other=other):
+                    self.assertEqual(run(other).stdout, "went on\n")
 
     def test_duration_from_event_timestamps(self):
         # Catches: an OpenCode run recorded with duration_ms null although its events carry timestamps (F-59).

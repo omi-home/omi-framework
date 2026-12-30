@@ -3,11 +3,19 @@ event stream. Everything that depends on OpenCode's flags or JSON shape lives he
 
 shortcut: the effort goes to the provider as is; a provider that rejects a value (e.g. max) fails the run as
 infra, map values per provider when one does. It rides in the config `files_for` writes before every run and
-resume (the model entry's `options.reasoningEffort`); `--variant` alone sends nothing."""
+resume (the model entry's `options.reasoningEffort`); `--variant` alone sends nothing.
+
+An account of an OpenCode Go plan (`provider_id`) runs under OpenCode's own provider id, for the session header Go
+asks for. At a Go limit OpenCode waits for the reset, hours or days, and prints nothing: the plugin `GO_LIMIT_PLUGIN`
+sees that wait, prints one `GoUsageLimit` error event with the reset time and ends the run, and `parse_result` reads
+it as a usage limit. A plugin makes OpenCode first install `@opencode-ai/plugin` in its config folder (over 40 s);
+it skips that when the folder has `node_modules/` and a package.json and package-lock.json naming the installed
+version, so `files_for` writes them. The plugin relies on OpenCode's event names: check it when VERSION changes."""
 import json
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ...domain.model_down import MODEL_DOWN
 
@@ -17,28 +25,48 @@ RESUME_ACROSS_ACCOUNTS = True
 KEY_ENV = "OPENCODE_API_KEY"
 CONFIG = "/opt/omi/opencode"
 PROTOCOL = "openai-chat"
-IMAGE_LAYER = """ARG OPENCODE_VERSION=1.19.6
-RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/*
+VERSION = "1.19.6"
+IMAGE_LAYER = f"ARG OPENCODE_VERSION={VERSION}\n" + """RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/*
 RUN npm install -g opencode-ai@${OPENCODE_VERSION}
 RUN mkdir -p /home/node/.local/share/opencode /opt/omi/opencode \\
     && chown -R node:node /home/node /opt/omi/opencode
 """
+GO_LIMIT = "GoUsageLimit"   # the error name the plugin prints
+GO_LIMIT_PLUGIN = """import { writeSync } from "node:fs"
+export const GoLimit = async () => ({
+  event: async ({ event }) => {
+    const s = event.type === "session.status" ? event.properties.status : null
+    if (s?.type !== "retry" || s.action?.reason !== "account_rate_limit") return
+    writeSync(1, JSON.stringify({ type: "error", timestamp: Date.now(), sessionID: event.properties.sessionID,
+      error: { name: "GoUsageLimit", data: { message: s.message, statusCode: 429, resetsAt: new Date(s.next).toISOString() } } }) + "\\n")
+    process.exit(1)
+  },
+})
+"""
+
+
+def provider_id(account: dict | None) -> str:
+    """`opencode-go` for an account of an OpenCode Go plan, by its base URL; `omi` for every other one."""
+    url = urlsplit((account or {}).get("base_url") or "")
+    return "opencode-go" if url.hostname == "opencode.ai" and url.path.startswith("/inference/go/") else "omi"
 
 
 def build_cmd(packet: str, role: str, model: str, effort: str) -> list[str]:
-    """`effort` rides in the config `files_for` writes before every run and resume; the argv is unchanged."""
+    """`model` and `effort` ride in the config `files_for` writes before every run and resume."""
     prompt = f"Read {packet} and do the task it describes. Write the report file it names before you finish."
-    return ["opencode", "run", "--format", "json", "-m", f"omi/{model}", prompt]
+    return ["opencode", "run", "--format", "json", prompt]
 
 
-def resume_cmd(session_id: str, message_file: str, role: str, model: str, effort: str) -> list[str]:
-    """`model` and `effort` are accepted for the shared adapter contract; the resume reads the config `files_for`
-    rewrote before it, which names the model and carries the new effort."""
+def resume_cmd(session_id: str, message_file: str, role: str, model: str, effort: str,
+               account: dict | None = None) -> list[str]:
+    """`-m`: a session remembers the provider it was made under and fails when the config lacks it. `effort` rides
+    in the config `files_for` rewrote before the resume."""
     report = "named in the task packet" if role == "engineer" else "it names"
     again = "Read the task packet again first: it may have changed. " if role in ("engineer", "reviewer") else ""
     prompt = (f"Read {message_file} and act on it. {again}"
               f"Update the report file {report} before you finish.")
-    return ["opencode", "run", "--format", "json", "--session", session_id, prompt]
+    return ["opencode", "run", "--format", "json", "--session", session_id,
+            "-m", f"{provider_id(account)}/{model}", prompt]
 
 
 def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
@@ -49,15 +77,24 @@ def env_for(account: dict, secret: str, role: str) -> dict[str, str]:
 
 
 def files_for(role: str, account: dict, rules: str, model: str, effort: str) -> dict[str, str]:
+    provider = provider_id(account)
     config = {"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled",
               "instructions": [f"{CONFIG}/{role}/opencode/core.md"],
               "permission": {"edit": "allow", "bash": "allow", "external_directory": "allow", "webfetch": "deny"},
-              "provider": {"omi": {"npm": "@ai-sdk/openai-compatible", "name": "omi",
-                                   "options": {"baseURL": account["base_url"], "apiKey": "{env:" + KEY_ENV + "}"},
-                                   "models": {model: {"options": {"reasoningEffort": effort}}}}},
-              "model": f"omi/{model}"}
+              "provider": {provider: {"npm": "@ai-sdk/openai-compatible", "name": provider,
+                                      "options": {"baseURL": account["base_url"], "apiKey": "{env:" + KEY_ENV + "}"},
+                                      "models": {model: {"options": {"reasoningEffort": effort}}}}},
+              "model": f"{provider}/{model}"}
     base = f"{CONFIG}/{role}/opencode"
-    return {f"{base}/AGENTS.md": rules, f"{base}/opencode.json": json.dumps(config, indent=2) + "\n"}
+    files = {f"{base}/AGENTS.md": rules, f"{base}/opencode.json": json.dumps(config, indent=2) + "\n"}
+    if provider == "omi":
+        return files
+    named = {"dependencies": {"@opencode-ai/plugin": VERSION}}
+    lock = {"lockfileVersion": 3, "requires": True,
+            "packages": {"": named, "node_modules/@opencode-ai/plugin": {"version": VERSION}}}
+    return {**files, f"{base}/plugin/go-limit.js": GO_LIMIT_PLUGIN, f"{base}/node_modules/.keep": "",
+            f"{base}/package.json": json.dumps(named, indent=2) + "\n",
+            f"{base}/package-lock.json": json.dumps(lock, indent=2) + "\n"}
 
 
 def pack_skills(role_dir: Path, role: str, dest: Path) -> None:
@@ -146,6 +183,18 @@ def provider_unavailable(stdout: str, stderr: str) -> bool:
     return bool(_unavailable_events(_events(stdout)) or PROVIDER_UNAVAILABLE.search(stderr or ""))
 
 
+def _go_limit(events: list[dict]) -> dict | None:
+    """The usage limit the Go plugin printed. Only an error event's own `error` counts: a tool's output may quote
+    anything."""
+    for event in events:
+        err = event.get("error")
+        if event.get("type") == "error" and isinstance(err, dict) and err.get("name") == GO_LIMIT:
+            data = err.get("data")
+            resets = data.get("resetsAt") if isinstance(data, dict) else None
+            return {"resets": resets if isinstance(resets, str) else None}
+    return None
+
+
 def parse_result(stdout: str, model: str | None = None) -> dict:
     """The run's totals and its error; `model` is the one it ran on, which no event names, for the error text."""
     events = _events(stdout)
@@ -195,7 +244,7 @@ def parse_result(stdout: str, model: str | None = None) -> dict:
             "output_tokens": totals["output"], "cache_read_tokens": totals["read"],
             "cache_creation_tokens": totals["write"], "cost_usd": totals["cost"] if totals["cost"] > 0 else None,
             "turns": len(finishes), "skills": skills, "cut_off": cut_off,
-            "error": error}
+            "error": error, "usage_limit_text": _go_limit(events)}
 
 
 def transcript_glob(session_id: str) -> str:

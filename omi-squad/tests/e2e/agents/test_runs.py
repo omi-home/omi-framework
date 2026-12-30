@@ -308,9 +308,9 @@ class Runs(unittest.TestCase):
         seen = {}
         real_resume, real_files = claudecode.resume_cmd, claudecode.files_for
 
-        def resume_cmd(session_id, message_file, role, *args):
-            seen["resume"] = args
-            return real_resume(session_id, message_file, role, *args)
+        def resume_cmd(session_id, message_file, role, model, effort, account=None):
+            seen["resume"] = (model, effort)
+            return real_resume(session_id, message_file, role, model, effort, account)
 
         def files_for(role, account, rules, model, *args):
             seen["files"] = args

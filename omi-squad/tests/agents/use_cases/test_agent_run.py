@@ -195,13 +195,20 @@ class AgentRunFakes(unittest.TestCase):
         "name": "APIError", "data": {"message": "upstream failed", "statusCode": 503}}}) + "\n"
     WORKS = json.dumps({"type": "step_finish", "sessionID": "ses_2", "part": {"reason": "stop"}}) + "\n"
 
+    GO_ACCOUNTS = {"Go": "https://opencode.ai/inference/go/openai/v1"}
+    GO_LIMIT = json.dumps({"type": "error", "sessionID": "ses_1", "error": {"name": "GoUsageLimit", "data": {
+        "message": "Weekly usage limit reached", "statusCode": 429, "resetsAt": "2026-12-12T08:00:00.000Z"}}}) + "\n"
+
     def _run_opencode(self, picks, outputs, **kwargs):
-        """A run on the real OpenCode adapter; `picks` are (profile, model, account), `outputs` the harness stdouts.
+        """A run on the real OpenCode adapter; `picks` are (profile, model, account), `outputs` the harness stdouts;
+        an account in `GO_ACCOUNTS` has the base URL of a Go plan.
         Returns the outcome, the board, the harness argvs and every command of the containers."""
         board = FakeBoard(picks=[{"profile": p, "level": "medium", "harness": "opencode", "model": m, "effort": "low",
-                                  "account": a, "protocol": "openai-chat", "base_url": "https://gw.example/v1"}
+                                  "account": a, "protocol": "openai-chat",
+                                  "base_url": self.GO_ACCOUNTS.get(a, "https://gw.example/v1")}
                                  for p, m, a in picks])
-        containers, commands, outputs = FakeContainers(), [], list(outputs)
+        self.containers = containers = FakeContainers()
+        commands, outputs = [], list(outputs)
 
         def exec_(name, argv, **kw):
             commands.append(list(argv))
@@ -243,16 +250,37 @@ class AgentRunFakes(unittest.TestCase):
         outcome, _, runs, commands = self._run_opencode([("p1", "m1", "A"), ("p2", "m1", "B")], [self.DOWN, self.WORKS])
         self.assertIsNone(outcome)
         self.assertEqual(runs[1][:6], ["opencode", "run", "--format", "json", "--session", "ses_1"])
-        self.assertIn("Read /runs/OMI-2/model-down-1.md and act on it.", runs[1][6])
+        self.assertIn("Read /runs/OMI-2/model-down-1.md and act on it.", runs[1][-1])
         self.assertIn("Continue the task where you left off", self.files.runs["OMI-2"]["model-down-1.md"])
         self.assertEqual(len(self.jobs.prepared_calls), 1)   # the same workspace, as it is
         self.assertNotIn("git", [c[0] for c in commands])
+
+    def test_go_limit_rests_the_account_and_the_next_profile_resumes(self):
+        # Catches: a weekly Go limit that stops the task, or rests the account for an hour; a session resumed under
+        # the provider it was made with, which the next account's config does not have.
+        outcome, board, runs, _ = self._run_opencode([("p1", "m1", "Go"), ("p2", "m1", "B")],
+                                                     [self.GO_LIMIT, self.WORKS])
+        self.assertIsNone(outcome)
+        rests = [c[1] for c in board.calls if c[0] == "call" and "rest" in c[1]]
+        self.assertEqual([r[3:6] for r in rests], [("Go", "--until", "2026-12-12T08:00:00Z")])
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows],
+                         [("p1", "usage_limit"), ("p2", "running")])
+        self.assertEqual(runs[1][4:8], ["--session", "ses_1", "-m", "omi/m1"])
+        self.assertIn("Read /runs/OMI-2/usage-limit-1.md and act on it.", runs[1][-1])
+
+    def test_session_of_an_api_key_goes_on_under_go(self):
+        # Catches: the picked account not reaching the resume, which then names the provider `omi`.
+        outcome, _, runs, _ = self._run_opencode([("p1", "m1", "A"), ("p2", "m1", "Go")], [self.DOWN, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual(runs[1][4:8], ["--session", "ses_1", "-m", "opencode-go/m1"])
 
     def test_other_model_restarts_from_the_pushed_branch(self):
         # Catches: a session resumed on a model it did not run on, or a rerun on the earlier run's leftovers.
         outcome, _, runs, commands = self._run_opencode([("p1", "m1", "A"), ("p2", "m2", "A")], [self.DOWN, self.WORKS])
         self.assertIsNone(outcome)
-        self.assertEqual(runs[1][4:6], ["-m", "omi/m2"])
+        self.assertNotIn("--session", runs[1])
+        configs = [text for _, path, text in self.containers.written if path.endswith("/opencode.json")]
+        self.assertEqual(json.loads(configs[-1])["model"], "omi/m2")
         self.assertIn(["git", "reset", "-q", "--hard"], commands)
         self.assertEqual(len(self.jobs.kept_calls), 2)
 
