@@ -3,8 +3,10 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from helpers import JOBS, JobRepos, git, job
@@ -255,6 +257,45 @@ class RunJob(JobRepos):
         self.assertEqual(json.loads(here.stdout)["seen"], "välue")
         self.assertEqual(os.environ, before)
 
+    def _lint_script(self, body):
+        script = self.tmp / "lint" / "scripts" / "omi-lint.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("import json, os, sys\n" + body, encoding="utf-8")
+        return {"OMI_LINT_DIR": str(self.tmp / "lint")}
+
+    def test_env_sets_a_new_key_only_for_the_job(self):
+        env = self._lint_script("print(json.dumps({'change': [], 'seen': os.environ.get('OMI_NEW_KEY')}))\n")
+        env["OMI_NEW_KEY"] = "välue"
+        code, data = job("gate_job", "lint", "--root", "/w", "--task", "/r/lint.json", env=env)
+        self.assertEqual((code, data["seen"]), (0, "välue"))
+        self.assertNotIn("OMI_NEW_KEY", os.environ)
+
+    def test_env_replaces_an_existing_key_only_for_the_job(self):
+        env = self._lint_script("print(json.dumps({'change': [], 'seen': os.environ['OMI_EXISTING_KEY']}))\n")
+        with mock.patch.dict(os.environ, {"OMI_EXISTING_KEY": "old"}):
+            env["OMI_EXISTING_KEY"] = "new"
+            code, data = job("gate_job", "lint", "--root", "/w", "--task", "/r/lint.json", env=env)
+            self.assertEqual((code, data["seen"]), (0, "new"))
+            self.assertEqual(os.environ["OMI_EXISTING_KEY"], "old")
+
+    def test_env_leaves_other_changes_made_during_the_job(self):
+        # Catches: restoring os.environ by clearing and refilling a snapshot, losing another thread's variable.
+        import fake_jobs
+        os.environ.pop("OMI_SIDE_EFFECT", None)
+        self.addCleanup(os.environ.pop, "OMI_SIDE_EFFECT", None)
+        real = fake_jobs.runpy.run_path
+
+        def during(path, **kwargs):
+            os.environ["OMI_SIDE_EFFECT"] = "kept"
+            return real(path, **kwargs)
+
+        with mock.patch.object(fake_jobs.runpy, "run_path", during):
+            code, _ = job("slot_job", "prepare", "--repo", self.tmp / "fresh", "--hub", self.hub,
+                          "--branch", "develop", env={"OMI_TEST_ENV": "x"})
+        self.assertEqual(code, 0)
+        self.assertEqual(os.environ["OMI_SIDE_EFFECT"], "kept")
+        self.assertNotIn("OMI_TEST_ENV", os.environ)
+
     def test_one_call_at_a_time(self):
         # Catches: two threads' jobs inside the process together, one restoring the other's streams or argv.
         from fake_jobs import run_job, runpy
@@ -295,6 +336,39 @@ class RunJob(JobRepos):
                              "--", f"{sys.executable} -c \"print('ok')\"")
             self.assertEqual((code, data["ok"]), (0, True))
             self.assertEqual(len(starts), 1)
+
+    def test_fake_squad_exec_uses_run_job_except_verify(self):
+        # Catches: FakeSquad.exec_ going back to a new Python for every job, or verify holding the job lock.
+        import fake_squad
+        from fake_squad import FakeSquad
+        real = subprocess.run
+        starts = []
+
+        def spy(argv, *args, **kwargs):
+            if argv and any(str(JOBS) in str(a) for a in argv[:2]):
+                starts.append(list(argv))
+            return real(argv, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeSquad(Path(tmp))
+            slot = fake.cname("gate")
+            with mock.patch.object(fake_squad, "run_job", wraps=fake_squad.run_job) as runs, \
+                    mock.patch.object(subprocess, "run", spy):
+                prepared = fake.exec_(slot, ["python3", "/opt/omi/jobs/slot_job.py", "prepare",
+                                             "--repo", "/ws/sandbox/api", "--hub", str(self.hub),
+                                             "--branch", "develop"], check=False)
+                self.assertEqual(prepared.returncode, 0, prepared.stderr)
+                changed = fake.exec_(slot, ["python3", "/opt/omi/jobs/gate_job.py", "change",
+                                            "--repo", "/ws/sandbox/api", "--branch", "develop"], check=False)
+                self.assertEqual(changed.returncode, 0, changed.stderr)
+                self.assertEqual(runs.call_count, 2)
+                self.assertEqual(starts, [])
+                verified = fake.exec_(slot, ["python3", "/opt/omi/jobs/gate_job.py", "verify",
+                                             "--cwd", "/ws", "--log", "/runs/v.log", "--",
+                                             f'{sys.executable} -c "print(1)"'], check=False)
+                self.assertEqual(verified.returncode, 0, verified.stderr)
+                self.assertEqual(runs.call_count, 2)
+                self.assertEqual(len(starts), 1)
 
 
 if __name__ == "__main__":
