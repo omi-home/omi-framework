@@ -60,18 +60,15 @@ def suite_after_merge(p: Ports, sq: Squad, repo: str) -> Stop | None:
                 p.containers.remove_group(key)
             except InfraError as exc:
                 return Stop(repo, "infra", str(exc))
-            error = None
             try:
                 ok, suite = p.release_suite.full_suite(sq, repo, owner=key)
             except InfraError as exc:
-                error = str(exc)
+                return Stop(repo, "infra", str(exc))
             finally:
                 try:
                     p.containers.remove_group(key)
                 except InfraError as exc:
                     p.warnings.warn(f"the suite containers were not removed: {exc}")
-            if error is not None:
-                return Stop(repo, "infra", error)
             text = _failing_lines(suite)
             green = sha if ok else state.get("green")
             p.state.save(key, {"sha": sha, "ok": ok, "green": green})
