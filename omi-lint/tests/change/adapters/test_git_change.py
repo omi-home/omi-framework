@@ -114,15 +114,23 @@ class Changed(Repo):
         with self.assertRaises(ConfigError):
             self.change().head_text("../outside.py")
 
-    def test_gitlink_head_text_is_a_config_error(self):
-        # Catches: a `git show` failure that is not a missing path silently passing as "".
-        # A gitlink is listed by ls-tree but `git show HEAD:sub` fails.
+    def test_gitlink_head_text_is_not_a_file(self):
+        # Catches: a gitlink, which `git show HEAD:sub` cannot print, failing the check instead of reading as
+        # "not a file".
         git(self.work, "update-index", "--add", "--cacheinfo",
             "160000,1111111111111111111111111111111111111111,sub")
         git(self.work, "commit", "-q", "-m", "gitlink")
-        with self.assertRaises(ConfigError) as caught:
-            self.change().head_text("sub")
-        self.assertTrue(str(caught.exception).startswith("git show"), str(caught.exception))
+        self.assertEqual(self.change().head_text("sub"), "")
+
+    def test_folder_head_text_is_not_a_file(self):
+        # Catches: `git show HEAD:<folder>` printing the folder's listing, so a folder passes as a file.
+        write(self.work, "pkg/b.py", "x = 1\n")
+        commit(self.work, "pkg")
+        change = self.change()
+        for path in ("pkg", "pkg/"):
+            with self.subTest(path=path):
+                self.assertEqual(change.head_text(path), "")
+        self.assertEqual(change.head_text("pkg/b.py"), "x = 1\n")
 
     def test_has_test(self):
         # Catches: a proof naming a test that exists passing as missing, or naming only a

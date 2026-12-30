@@ -25,10 +25,12 @@ class GitChange:
         return result.stdout
 
     def _show(self, ref_path: str) -> str:
-        # A missing path is "" (the file is not there); any other failure is a ConfigError.
-        # `ls-tree` decides existence without matching git's (translated) error text.
+        # A path that is not a file there (missing, a folder, a gitlink) is ""; any other failure is a
+        # ConfigError. `ls-tree` decides it without matching git's (translated) error text.
         ref, _, path = ref_path.partition(":")
-        if not self._git("ls-tree", "--name-only", ref, "--", path).strip():
+        entry = [e for e in self._git("ls-tree", "-z", ref, "--", path).split("\0") if e]
+        # `<mode> <type> <object>\t<path>`, unquoted; a folder named with `/` lists its content, never itself.
+        if len(entry) != 1 or entry[0].split("\t", 1)[-1] != path or entry[0].split()[1] != "blob":
             return ""
         return self._git("show", ref_path)
 

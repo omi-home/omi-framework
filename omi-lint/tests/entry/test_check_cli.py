@@ -476,6 +476,13 @@ class TaskRulings(unittest.TestCase):
                 self.assertIn(f"names {path}, which this change does not touch; paths are relative to the repo "
                               "root", out)
 
+    def test_proof_naming_a_folder_is_refused(self):
+        # Catches: `git show HEAD:<folder>` printing a listing that passes as a file's text.
+        _, run = self._test_only_change()
+        code, out = run("Proof: pkg:1 removed -> test_one failed\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("names pkg, which this change does not touch", out)
+
     def test_omi_check_ignores_rulings(self):
         # Catches: omi-check.py, which never reads the report, gaining the `ruled` key.
         ws, task_file, _ = make_task_repo(self.tmp, extra_files={"b.py": "y = 2\n"})
