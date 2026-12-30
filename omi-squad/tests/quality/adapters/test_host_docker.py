@@ -494,6 +494,14 @@ class CleanCompose(HostDockerCase):
         self.assertEqual(self.compose_removals(), [["docker", "rm", "-f", "-v", "c2"],
                                                    ["docker", "network", "rm", "app_default"]])
 
+    def test_a_record_with_an_unlisted_project_and_no_readable_record_leaves_nothing_out(self):
+        self.stacks(record=False)
+        path = self.scratch.parent / "OMI-9.docker.json"
+        path.write_text(json.dumps({"retry": {"app": {}}}), encoding="utf-8")
+        self.host_has("app_data")
+        self.next_run().record("OMI-9")
+        self.assertEqual(self.state()["volume"], ["app_data"])
+
     def test_an_older_record_without_a_retry_list_reads_as_an_empty_one(self):
         self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
         path = self.scratch.parent / "OMI-9.docker.json"

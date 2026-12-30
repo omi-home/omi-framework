@@ -155,11 +155,8 @@ class HostDocker:
             recorded = {kind: set(data[kind]) for kind in KINDS_RECORDED}
         except (KeyError, TypeError):
             recorded = None
-        try:
-            retry = {project: {(kind, name) for kind in KINDS_RECORDED for name in names.get(f"{kind}s", [])}
-                     for project, names in (data.get("retry") or {}).items()}
-        except (AttributeError, TypeError):
-            retry = {}
+        retry = {project: {(kind, name) for kind in KINDS_RECORDED for name in names.get(f"{kind}s", [])}
+                 for project, names in data.get("retry", {}).items()}
         return recorded, retry
 
     def _save(self, key: str, recorded: dict[str, set[str]] | None, retry: dict[str, set[tuple[str, str]]]) -> None:
