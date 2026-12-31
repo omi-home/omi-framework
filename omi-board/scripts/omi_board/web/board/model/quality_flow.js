@@ -1,6 +1,6 @@
 // Pure page logic for the quality control chore's steps. No DOM access.
 
-import { isStopped, modelOf, waitsForSlot } from "./board.js";
+import { isStopped, modelOf } from "./board.js";
 
 export const QC_LABEL = "quality-control";
 
@@ -29,15 +29,13 @@ export function qualitySteps(item, nowMs) {
   const started = qualityStarted(item);
   const cur = item.status === "done" ? QC_STEPS.length : started || item.stage === "review" ? 1 : 0;
   const stopped = isStopped(item, nowMs);
-  const slotWait = !stopped && !item.queued && waitsForSlot(item, nowMs);
   const qa = item.agents?.quality;
   const count = qualityCount(item);
   return QC_STEPS.map(([id, label], i) => {
     const isCur = i === cur;
     const state = i < cur ? "done" : i > cur ? "todo"
       : isCur && item.status === "blocked" ? "fail"
-      : isCur && stopped ? "stopped"
-      : isCur && slotWait ? "wait" : "now";
+      : isCur && stopped ? "stopped" : "now";
     const step = {
       id, label, agent: "", profile: "", model: "", harness: "", account: "", duration: "",
       sentBack: 0, state,

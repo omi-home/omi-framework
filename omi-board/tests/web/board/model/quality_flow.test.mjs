@@ -78,6 +78,23 @@ test("a zero total gives no count", () => {
   assert.equal(s[1].count, null);
 });
 
+test("a done quality chore has all three steps done", () => {
+  const s = qualitySteps(qc({ status: "done", stage: "done", agents: { quality: AGENT }, live: LIVE }), NOW);
+  assert.deepEqual(s.map((x) => x.state), ["done", "done", "done"]);
+});
+
+test("a blocked quality chore fails at its current step", () => {
+  const atCheck = qualitySteps(qc({ status: "blocked", agents: { quality: AGENT }, live: LIVE }), NOW);
+  assert.deepEqual(atCheck.map((x) => x.state), ["done", "fail", "todo"]);
+  const atPrepare = qualitySteps(qc({ status: "blocked" }), NOW);
+  assert.deepEqual(atPrepare.map((x) => x.state), ["fail", "todo", "todo"]);
+});
+
+test("a quality chore never waits for a slot", () => {
+  const s = qualitySteps(qc({ agents: { quality: AGENT }, live: { state: "waiting_slot", at: LIVE.at } }), NOW);
+  assert.equal(s[1].state, "now");
+});
+
 test("a normal task keeps its own steps", () => {
   const s = flowSteps(it("OMI-699", { status: "in_progress", stage: "running" }), NOW);
   assert.deepEqual(s.map((x) => x.id), ["ready", "running", "gate", "review", "merging", "done"]);
