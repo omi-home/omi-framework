@@ -419,7 +419,8 @@ test("in the browser a dependency that becomes done moves its card from Waiting 
       page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
       await page.goto(server.url, { waitUntil: "load" });
       await page.waitForSelector(`.col.dep [data-key="${waiting}"]`);
-      assert.ok((await page.locator(`[data-key="${waiting}"]`).innerText()).includes(`waits for ${dep}`));
+      const cardText = (await page.locator(`.col.dep [data-key="${waiting}"]`).innerText()).replace(/\s+/g, " ");
+      assert.ok(cardText.includes(`waits for ${dep}`));
       await page.evaluate(() => { window.__noReload = true; });
       cli(root, ["move", dep, "--status", "done"]);
       await page.waitForSelector(`.col.ready [data-key="${waiting}"]`);
