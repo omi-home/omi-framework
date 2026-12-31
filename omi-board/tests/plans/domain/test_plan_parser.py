@@ -142,6 +142,35 @@ class Fixes(unittest.TestCase):
         task = parse_plan(self.TASK.format(extra="**Depends:** none"))["tasks"][0]
         self.assertEqual(task["fixes"], [])
 
+    def test_fixes_after_a_middle_dot(self):
+        text = self.TASK.format(extra="**Depends:** none · **Risk:** low · **Fixes:** FB-1, FB-2")
+        task = parse_plan(text)["tasks"][0]
+        self.assertEqual(task["fixes"], ["FB-1", "FB-2"])
+
+    def test_fixes_before_a_middle_dot(self):
+        text = self.TASK.format(extra="**Fixes:** FB-1 · **Risk:** low")
+        task = parse_plan(text)["tasks"][0]
+        self.assertEqual(task["fixes"], ["FB-1"])
+
+    def test_indented_fixes_line(self):
+        task = parse_plan(self.TASK.format(extra="  **Fixes:** FB-1"))["tasks"][0]
+        self.assertEqual(task["fixes"], ["FB-1"])
+
+    def test_fixes_in_prose_bullet_is_ignored(self):
+        prose = "- the first `**Fixes:**` in the task outside a fence"
+        task = parse_plan(self.TASK.format(extra=prose))["tasks"][0]
+        self.assertEqual(task["fixes"], [])
+
+    def test_fixes_in_heading_backticks_is_ignored(self):
+        text = "### Task 4: a plan's `**Fixes:**` line\n\n**Depends:** none\n"
+        task = parse_plan(text)["tasks"][0]
+        self.assertEqual(task["fixes"], [])
+
+    def test_fixes_line_after_prose_bullet_is_read(self):
+        prose = "- the first `**Fixes:**` in the task outside a fence\n**Fixes:** FB-3"
+        task = parse_plan(self.TASK.format(extra=prose))["tasks"][0]
+        self.assertEqual(task["fixes"], ["FB-3"])
+
 
 class RepoAndFilesGuards(unittest.TestCase):
     def test_indented_continuation_is_allowed(self):
