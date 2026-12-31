@@ -20,7 +20,7 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 - `<workspace>/.omi/board/backups/board-before-v<n>-<UTC time>.db`: made before the first command upgrades an older board to schema v`<n>`; the stderr notice gives the path. These copies are never rotated out by `backup`.
 - Item keys are `<prefix>-<n>` (`OMI-12`), findings `F-<n>`, feedback `FB-<n>`; numbers are never reused. The prefix is `board.idPrefix` in `.omi/omi-setting.json` (default `OMI`, 2–10 capital letters or digits).
 
-To go back: stop every omi-board and squad command, install the older plugins, delete `board.db-wal` and `board.db-shm`, then copy the file over `board.db` (use the path from the notice in place of the example below). When several board-before-v<n> copies come from one upgrade, restore the oldest: the later ones were made of a board that was already partly upgraded.
+To go back: stop every omi-board and squad command, install the older plugins, delete `board.db-wal` and `board.db-shm`, then copy the file over `board.db` (use the path from the notice in place of the example below). When several `board-before-v<n>` copies come from one upgrade, restore the oldest: the later ones were made of a board that was already partly upgraded.
 
 PowerShell:
 
