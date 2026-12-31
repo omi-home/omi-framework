@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from helpers import workspace
 
-from omi_board.entry.wiring import items_ports, plans_ports
+from omi_board.entry.wiring import field_feedback_ports, items_ports, plans_ports
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.items.use_cases.show_item import get_item
 from omi_board.plans.use_cases.import_plan import import_plan
@@ -167,3 +167,125 @@ def test_import_plan_outside_docs_records_no_documents(board):
     out = _import(conn, root, FIXTURE, repo="r")
     assert out["documents"] == {"added": [], "versioned": [], "missing": []}
     assert get_item(items_ports(conn), "OMI-1")["repo_path"] == "r"
+
+
+def _add_report(conn, status=None):
+    reports = field_feedback_ports(conn).reports
+    with transaction(conn):
+        key = reports.add("bug", "omi-board", "gate fails", "body", False)
+        if status == "dismissed":
+            reports.update(key, status="dismissed", reason="not a bug")
+    return key
+
+
+def _report(conn, key):
+    return field_feedback_ports(conn).reports.get(key)
+
+
+def _plan_with_fixes(root, plan, fixes_by_task):
+    sections = []
+    for number, fixes in fixes_by_task.items():
+        fixes_line = f"**Fixes:** {', '.join(fixes)}\n" if fixes else ""
+        sections.append(f"### Task {number}: Task {number}\n\n{fixes_line}**Depends:** none · **Risk:** low\n\n"
+                        f"**Files:**\n- Create: `f{number}.py`\n")
+    plan.write_text("# Shop Implementation Plan\n\n**Goal:** Sell things online.\n\n" + "".join(sections),
+                    encoding="utf-8")
+
+
+def _nothing_written(conn):
+    return conn.execute("SELECT count(*) FROM items").fetchone()[0] == 0
+
+
+def test_import_plan_refuses_a_word_that_is_not_a_feedback_key(board):
+    conn, root, plan = board
+    _plan_with_fixes(root, plan, {1: ["OMI-9"]})
+    with pytest.raises(BoardError, match="Task 1: Fixes: 'OMI-9' is not a feedback key"):
+        _import(conn, root, plan)
+    assert _nothing_written(conn)
+
+
+def test_import_plan_refuses_an_unknown_feedback_key(board):
+    conn, root, plan = board
+    _plan_with_fixes(root, plan, {1: ["FB-9"]})
+    with pytest.raises(BoardError, match="Task 1: Fixes: unknown feedback FB-9"):
+        _import(conn, root, plan)
+    assert _nothing_written(conn)
+
+
+def test_import_plan_refuses_a_dismissed_feedback_key(board):
+    conn, root, plan = board
+    key = _add_report(conn, status="dismissed")
+    _plan_with_fixes(root, plan, {1: [key]})
+    with pytest.raises(BoardError, match=f"Task 1: Fixes: {key} is dismissed"):
+        _import(conn, root, plan)
+    assert _nothing_written(conn)
+
+
+def test_import_plan_sets_a_planned_report_and_accepts_it_when_done(board):
+    conn, root, plan = board
+    key = _add_report(conn)
+    _plan_with_fixes(root, plan, {1: [key]})
+    out = _import(conn, root, plan)
+    assert (_report(conn, key)["status"], _report(conn, key)["fixes"]) == ("planned", [out["created"][1]])
+    _move_stage(board, out["created"][1], "done")
+    assert _report(conn, key)["status"] == "done"
+    again = _import(conn, root, plan)
+    assert (again["created"], again["updated"]) == ([], [])
+    assert _report(conn, key)["status"] == "done"
+
+
+def test_import_plan_taking_a_key_out_of_the_plan_makes_the_report_new(board):
+    conn, root, plan = board
+    key = _add_report(conn)
+    _plan_with_fixes(root, plan, {1: [key]})
+    out = _import(conn, root, plan)
+    _plan_with_fixes(root, plan, {1: []})
+    again = _import(conn, root, plan)
+    assert out["created"][1] in again["updated"]
+    assert (_report(conn, key)["status"], _report(conn, key)["fixes"]) == ("new", [])
+
+
+def test_import_plan_keeps_a_hand_fix(board):
+    conn, root, plan = board
+    key = _add_report(conn)
+    other = _add_report(conn)
+    _plan_with_fixes(root, plan, {1: [key]})
+    out = _import(conn, root, plan)
+    task_key, feature_key = out["created"][1], out["feature"]
+    reports = field_feedback_ports(conn).reports
+    with transaction(conn):
+        reports.add_fix(key, feature_key, "hand")
+        reports.add_fix(other, task_key, "hand")
+    _plan_with_fixes(root, plan, {1: []})
+    _import(conn, root, plan)
+    assert _report(conn, key)["status"] == "planned"
+    assert (_report(conn, key)["fixes"], _report(conn, other)["fixes"]) == ([feature_key], [task_key])
+    origins = dict(conn.execute("SELECT r.key, f.origin FROM feedback_fixes f JOIN feedback_reports r"
+                                " ON r.id=f.report_id JOIN items i ON i.id=f.item_id WHERE i.key=?", (task_key,))
+                   .fetchall())
+    assert origins == {other: "hand"}
+
+
+def test_two_tasks_of_a_plan_fix_one_report_only_when_both_are_done(board):
+    conn, root, plan = board
+    key = _add_report(conn)
+    _plan_with_fixes(root, plan, {1: [key], 2: [key]})
+    out = _import(conn, root, plan)
+    assert (_report(conn, key)["status"], _report(conn, key)["fixes"]) == (
+        "planned", [out["created"][1], out["created"][2]])
+    _move_stage(board, out["created"][1], "done")
+    assert _report(conn, key)["status"] == "planned"
+    _move_stage(board, out["created"][2], "done")
+    assert _report(conn, key)["status"] == "done"
+
+
+def test_cancelling_both_tasks_of_a_report_makes_it_new(board):
+    conn, root, plan = board
+    key = _add_report(conn)
+    _plan_with_fixes(root, plan, {1: [key], 2: [key]})
+    out = _import(conn, root, plan)
+    for task_key in out["created"][1:]:
+        with transaction(conn):
+            set_fields(items_ports(conn), task_key, "main", status="cancelled", reason="dropped")
+    assert _report(conn, key)["status"] == "new"
+    assert set(_report(conn, key)["fixes"]) == set(out["created"][1:])

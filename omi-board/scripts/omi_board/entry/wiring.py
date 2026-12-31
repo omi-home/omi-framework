@@ -193,7 +193,8 @@ def plans_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Pa
     root = root if root is not None else _root_of(conn)
     return PlansPorts(plans=SqlitePlans(conn), files=RepoFiles(root, repo_dir), items=_PlansItems(conn),
                       milestones=_MilestoneNames(conn),
-                      documents=_DocumentsSyncer(lambda: documents_ports(conn, root)))
+                      documents=_DocumentsSyncer(lambda: documents_ports(conn, root)),
+                      feedback=field_feedback_ports(conn).reports)
 
 
 def _read_cost(source: str | None):

@@ -62,6 +62,7 @@ def test_plans_ports_binds_sqlite_files_and_bridges(conn, tmp_path):
     assert isinstance(pp.files, RepoFiles) and not pp.files.has_repo()
     assert not isinstance(pp.items, SqliteItems) and hasattr(pp.items, "set_files")
     assert hasattr(pp.milestones, "exists") and hasattr(pp.documents, "sync")
+    assert hasattr(pp.feedback, "status_of") and hasattr(pp.feedback, "set_plan_fixes")
     with transaction(conn):
         key = pp.items.add_item("OMI", "task", "T", body="", risk=None, level=None, repo=None, parent=None,
                                 actor="main")

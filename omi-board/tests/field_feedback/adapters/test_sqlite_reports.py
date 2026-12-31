@@ -134,3 +134,35 @@ def test_list_reads_all_fixes_in_one_query(board):
         board.set_trace_callback(None)
     assert len(selects) == 2
     assert d["same_as"] == "FB-4"
+
+
+def test_set_plan_fixes_replaces_only_plan_origin_and_status_of_reads_worked_out_status(board):
+    reports = SqliteReports(board)
+    first = _add(reports, title="first")
+    second = _add(reports, title="second")
+    item = _fix_item(board, "Fix A", "todo")
+    other = _fix_item(board, "Fix B", "todo")
+    key = board.execute("SELECT key FROM items WHERE id=?", (item,)).fetchone()[0]
+    other_key = board.execute("SELECT key FROM items WHERE id=?", (other,)).fetchone()[0]
+    assert reports.status_of(first) == "new"
+    assert reports.status_of("FB-99") is None
+    with transaction(board):
+        reports.add_fix(second, key, "hand")
+        assert reports.set_plan_fixes(key, [first, second]) is True
+        assert reports.set_plan_fixes(key, [first, second]) is False
+        assert reports.set_plan_fixes(key, [first]) is False
+        assert reports.set_plan_fixes(key, [second]) is True
+        assert reports.set_plan_fixes(key, [second]) is False
+        assert reports.set_plan_fixes(other_key, [first]) is True
+    origins = dict(board.execute("SELECT f.report_id, f.origin FROM feedback_fixes f JOIN feedback_reports r"
+                                 " ON r.id=f.report_id JOIN items i ON i.id=f.item_id WHERE i.key=?", (key,))
+                   .fetchall())
+    first_id = board.execute("SELECT id FROM feedback_reports WHERE key=?", (first,)).fetchone()[0]
+    second_id = board.execute("SELECT id FROM feedback_reports WHERE key=?", (second,)).fetchone()[0]
+    assert origins == {second_id: "hand"}
+    assert reports.status_of(first) == "planned"
+    assert reports.status_of(second) == "planned"
+    with pytest.raises(BoardError, match="unknown item OMI-9"):
+        reports.set_plan_fixes("OMI-9", [first])
+    with pytest.raises(BoardError, match="unknown feedback FB-99"):
+        reports.set_plan_fixes(key, ["FB-99"])

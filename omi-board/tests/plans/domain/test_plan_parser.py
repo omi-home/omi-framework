@@ -118,6 +118,31 @@ class Unaffected(unittest.TestCase):
         self.assertEqual(task["unaffected"], [])
 
 
+class Fixes(unittest.TestCase):
+    TASK = "### Task 1: A\n\n{extra}\n"
+
+    def test_fixes_line_alone(self):
+        task = parse_plan(self.TASK.format(extra="**Fixes:** FB-81, FB-90"))["tasks"][0]
+        self.assertEqual(task["fixes"], ["FB-81", "FB-90"])
+
+    def test_fixes_beside_depends_with_middle_dot(self):
+        text = self.TASK.format(extra="**Depends:** none · **Fixes:** FB-7 · **Risk:** low")
+        task = parse_plan(text)["tasks"][0]
+        self.assertEqual((task["depends"], task["fixes"], task["risk"]), ([], ["FB-7"], "low"))
+
+    def test_fixes_in_fence_is_ignored(self):
+        task = parse_plan(self.TASK.format(extra="```\n**Fixes:** FB-7\n```"))["tasks"][0]
+        self.assertEqual(task["fixes"], [])
+
+    def test_each_key_once_in_order(self):
+        task = parse_plan(self.TASK.format(extra="**Fixes:** FB-7, FB-3, FB-7"))["tasks"][0]
+        self.assertEqual(task["fixes"], ["FB-7", "FB-3"])
+
+    def test_no_fixes_line_gives_an_empty_list(self):
+        task = parse_plan(self.TASK.format(extra="**Depends:** none"))["tasks"][0]
+        self.assertEqual(task["fixes"], [])
+
+
 class RepoAndFilesGuards(unittest.TestCase):
     def test_indented_continuation_is_allowed(self):
         text = "### Task 1: A\n\n**Files:**\n- Create: `a.py`\n  more words\n- Test: `t.py`\n"

@@ -17,6 +17,12 @@ class SqliteReports:
             raise BoardError(f"unknown feedback {key}")
         return row
 
+    def status_of(self, key):
+        try:
+            return self.get(key)["status"]
+        except BoardError:
+            return None
+
     def add(self, kind, plugin, title, body, blocked):
         number = self.conn.execute(
             "SELECT coalesce(max(number), 0) + 1 FROM feedback_reports WHERE project_id=1").fetchone()[0]
@@ -47,6 +53,24 @@ class SqliteReports:
             "INSERT OR IGNORE INTO feedback_fixes(report_id, item_id, origin)"
             " SELECT ?, item_id, origin FROM feedback_fixes WHERE report_id=?",
             (target["id"], source["id"]))
+
+    def set_plan_fixes(self, item_key, keys):
+        item = self.conn.execute("SELECT id FROM items WHERE key=?", (item_key,)).fetchone()
+        if item is None:
+            raise BoardError(f"unknown item {item_key}")
+        wanted = {self.require(key)["id"] for key in keys}
+        current = {r[0] for r in self.conn.execute(
+            "SELECT report_id FROM feedback_fixes WHERE item_id=? AND origin='plan'", (item["id"],))}
+        changed = False
+        for report_id in sorted(current - wanted):
+            self.conn.execute("DELETE FROM feedback_fixes WHERE report_id=? AND item_id=? AND origin='plan'",
+                              (report_id, item["id"]))
+            changed = True
+        for report_id in sorted(wanted - current):
+            cur = self.conn.execute("INSERT OR IGNORE INTO feedback_fixes(report_id, item_id, origin)"
+                                    " VALUES (?,?, 'plan')", (report_id, item["id"]))
+            changed |= cur.rowcount > 0
+        return changed
 
     def update(self, key, **fields):
         if "same_as" in fields:

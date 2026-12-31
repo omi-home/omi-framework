@@ -48,6 +48,11 @@ class Documents(Protocol):
     def sync(self, paths=None, actor="main") -> dict: ...
 
 
+class Feedback(Protocol):
+    def status_of(self, key: str) -> str | None: ...
+    def set_plan_fixes(self, item_key: str, keys: list[str]) -> bool: ...
+
+
 @dataclass(frozen=True)
 class Ports:
     plans: PlansRepo
@@ -55,3 +60,4 @@ class Ports:
     items: Items
     milestones: Milestones
     documents: Documents
+    feedback: Feedback

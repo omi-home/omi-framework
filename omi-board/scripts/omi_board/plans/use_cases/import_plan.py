@@ -16,6 +16,7 @@ from ..domain.plan_parser import PLAN_KINDS, parse_plan
 from ..ports import Ports
 
 _BACKTICK = re.compile(r"`([^`]+)`")
+_FEEDBACK_KEY = re.compile(r"FB-\d+")
 _KEEP = object()   # a field the plan does not set: left as it is
 
 
@@ -94,6 +95,19 @@ def _refuse_renumbering(p: Ports, plan_rel: str, tasks: list[dict]) -> None:
                 " Keep each task's number; drop a task by deleting its section")
 
 
+def _validate_fixes(p: Ports, tasks: list[dict]) -> None:
+    """Check every `**Fixes:**` word before anything is written."""
+    for task in tasks:
+        for word in task["fixes"]:
+            if not _FEEDBACK_KEY.fullmatch(word):
+                raise BoardError(f"Task {task['number']}: Fixes: '{word}' is not a feedback key")
+            status = p.feedback.status_of(word)
+            if status is None:
+                raise BoardError(f"Task {task['number']}: Fixes: unknown feedback {word}")
+            if status == "dismissed":
+                raise BoardError(f"Task {task['number']}: Fixes: {word} is dismissed")
+
+
 def _header_values(p: Ports, plan: dict) -> tuple[str, object, object]:
     """(feature kind, epic key or _KEEP, milestone name or _KEEP), checked before anything is written."""
     kind = (plan["type"] or "feature").strip("`*. ").lower()
@@ -162,6 +176,7 @@ def import_plan(p: Ports, plan_path, *, repo: str | None, actor: str) -> dict:
         for on in task["depends"]:
             if on not in numbers or on == task["number"]:
                 raise BoardError(f"Task {task['number']} depends on Task {on}, which the plan does not have")
+    _validate_fixes(p, plan["tasks"])
 
     prefix = p.files.id_prefix()
     _refuse_renumbering(p, plan_rel, plan["tasks"])
@@ -194,6 +209,7 @@ def import_plan(p: Ports, plan_path, *, repo: str | None, actor: str) -> dict:
         did |= p.items.set_files(key, task["files"], actor)
         did |= _sync_links(p, key, base_links | ({("design", task["design"])} if task["design"] else set()), actor)
         did |= (p.items.add_label if task["design"] else p.items.remove_label)(key, "ui", actor)
+        did |= p.feedback.set_plan_fixes(key, task["fixes"])
         record(key, created, did)
         task_keys[task["number"]] = key
         paths = {path for _, path in task["files"]}
