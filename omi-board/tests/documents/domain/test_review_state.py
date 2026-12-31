@@ -92,7 +92,7 @@ def test_finding_without_answer_wins():
 
 def test_round_one_with_all_findings_answered_waits_for_round_two():
     review = _review(round=1, findings=[_finding(1, 3, "fixed")])
-    assert next_step(review, BASE, None, BASE) == Step("round2", "answered", 0, None)
+    assert next_step(review, BASE, None, BASE) == Step("round2", "answered", 0, PlanChanges())
 
 
 def test_skipped_review_with_no_changes_then_changes():
@@ -133,3 +133,53 @@ def test_review_compares_reviewed_version_not_approved_version():
     review = _review()
     approved = _interfaces_changed(BASE, 2)
     assert next_step(review, BASE, approved, approved) == Step("review", "clean", 0, PlanChanges((2,), (), ()))
+
+
+def test_round_one_carries_changes_no_finding_names():
+    review = _review(round=1, findings=[_finding(1, 2, "fixed")])
+    assert next_step(review, BASE, None, _interfaces_changed(BASE, 2)) == Step("round2", "answered", 0, PlanChanges())
+    assert next_step(review, BASE, None, _interfaces_changed(BASE, 3)) == Step(
+        "round2", "answered", 0, PlanChanges((3,), (), ()))
+    new_task = BASE.replace("## Acceptance criteria",
+                            "### Task 9: Ninth\n\n**Interfaces:**\n- `n()`\n\n## Acceptance criteria")
+    assert next_step(review, BASE, None, new_task) == Step("round2", "answered", 0,
+                                                           PlanChanges((), (9,), ()))
+    part = BASE.replace("- stdlib only.", "- stdlib only and nothing else.")
+    assert next_step(review, BASE, None, part) == Step("round2", "answered", 0,
+                                                       PlanChanges((), (), ("Global Constraints",)))
+
+
+UNREADABLE = _edit_task(BASE, 3, "- Modify: `c.py`", "- Changed: a.py")
+
+
+def test_unreadable_compared_text_asks_for_review_in_every_state():
+    cases = [
+        (None, "-"),
+        (_review(kind="skipped"), "skipped"),
+        (_review(), "clean"),
+        (_review(round=1, findings=[_finding(1, 3, "fixed")]), "answered"),
+        (_review(round=2, findings=[_finding(1, 3, "fixed")]), "answered"),
+    ]
+    for review, state in cases:
+        want = Step("review", state, 0, None)
+        assert next_step(review, UNREADABLE, None, BASE) == want
+        assert next_step(review, BASE, None, UNREADABLE) == want
+    assert next_step(None, None, UNREADABLE, BASE) == Step("review", "-", 0, None)
+    assert next_step(None, None, BASE, UNREADABLE) == Step("review", "-", 0, None)
+
+
+def test_unreadable_equal_texts_are_not_parsed():
+    assert next_step(None, None, UNREADABLE, UNREADABLE) == Step("none", "-", 0, PlanChanges())
+    assert next_step(_review(kind="skipped"), UNREADABLE, None, UNREADABLE) == Step(
+        "none", "skipped", 0, PlanChanges())
+    assert next_step(_review(), UNREADABLE, None, UNREADABLE) == Step("none", "clean", 0, PlanChanges())
+    assert next_step(_review(round=1, findings=[_finding(1, 3, "fixed")]), UNREADABLE, None, UNREADABLE) == Step(
+        "round2", "answered", 0, PlanChanges())
+    assert next_step(_review(round=2, findings=[_finding(1, 3, "fixed")]), UNREADABLE, None, UNREADABLE) == Step(
+        "none", "answered", 0, PlanChanges())
+
+
+def test_unanswered_finding_does_not_compare_unreadable_texts():
+    review = _review(findings=[_finding(1, 3, None)])
+    assert next_step(review, UNREADABLE, None, UNREADABLE) == Step("answer", "open 1", 1, None)
+    assert next_step(review, BASE, None, UNREADABLE) == Step("answer", "open 1", 1, None)

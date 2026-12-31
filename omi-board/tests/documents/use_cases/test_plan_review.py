@@ -124,7 +124,7 @@ def test_record_for_version_one_while_version_two_exists_keeps_version_one(board
     data = show(p, PLAN)
     assert data["next"] == "round2"
     assert data["state"] == "answered"
-    assert data["changed"] == {"tasks": [], "new_tasks": [], "parts": []}
+    assert data["changed"] == {"tasks": [3], "new_tasks": [], "parts": []}
     record(p, PLAN, version=1, round=2, findings=[])
     data = show(p, PLAN)
     assert data["reviewed_version"] == 1
@@ -173,6 +173,22 @@ def test_answer_all_or_none_then_show_round_two(board):
     assert data["spec"] == SPEC
     assert data["designs"] == ["docs/design/shop"]
     assert data["high"] is True
+
+
+def test_show_before_round_two_carries_a_new_task(board):
+    root, _, p = board
+    record(p, PLAN, version=1, round=1, findings=parse_quick(
+        quick(line_of("- `a()` in `a.py`"), "bug", "one"), PLAN))
+    (root / PLAN).write_text(BASE + "\n### Task 9: Ninth\n\n**Files:**\n"
+                             "- Create: `n.py`\n\n"
+                             "**Depends:** Task 3 · **Risk:** low · **Level:** low\n\n"
+                             "**Interfaces:**\n- `n()` in `n.py`\n\n"
+                             "- [ ] **Step 1: Do n**\n", encoding="utf-8")
+    answer(p, PLAN, "1: fixed\n")
+    data = show(p, PLAN)
+    assert data["next"] == "round2"
+    assert data["state"] == "answered"
+    assert data["changed"] == {"tasks": [], "new_tasks": [9], "parts": []}
 
 
 def test_show_of_approved_plan_without_review(board):

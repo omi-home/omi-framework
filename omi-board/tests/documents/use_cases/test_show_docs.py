@@ -87,6 +87,20 @@ class ShowDocs(unittest.TestCase):
         approve(self.p, PLAN, no_review="no quota")
         self.assertEqual([d["review"] for d in list_docs(self.p, kind="plan")], ["skipped (no quota)"])
 
+    def test_list_docs_with_an_unreadable_approved_text_and_a_newer_version(self):
+        unreadable = "# P\n\n### Task 1: A\n\n**Files:**\n- Changed: a.py\n"
+        readable = "# P\n\n### Task 1: A\n\n**Interfaces:**\n- `a()`\n"
+        other = "docs/plans/q.md"
+        self.write(PLAN, unreadable)
+        sync(self.p)
+        doc_id = self.p.documents.require(PLAN)["id"]
+        self.p.documents.set_approved(doc_id, self.p.documents.latest_version(doc_id), "user")
+        self.write(PLAN, readable)
+        self.write(other, readable)
+        sync(self.p)
+        rows = {d["path"]: d["review"] for d in list_docs(self.p, kind="plan")}
+        self.assertEqual(rows, {PLAN: "-", other: "-"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -252,6 +252,28 @@ class Approve(unittest.TestCase):
         self.assertEqual(data["approved_number"], 2)
         self.assertEqual(self.p.reviews.latest(doc_id)["version"], 1)
 
+    def test_unreadable_compared_text_refuses_with_cannot_be_compared(self):
+        unreadable = PLAN_TEXT.replace("- Create: `a.py`", "- Changed: a.py")
+        self.reviewed_plan(text=unreadable, kind=None, approve=True)
+        self.write(PLAN, PLAN_TEXT)
+        want = (f"{PLAN} changed since its review, and the earlier text cannot be compared: "
+                f"run omi_squad.py review-draft {PLAN} --repo ")
+        for repo, name in (("r", "r"), (None, "<repo>")):
+            with self.assertRaises(BoardError) as caught:
+                approve(self.p, PLAN, repo=repo)
+            self.assertEqual(str(caught.exception), want + name)
+        doc_id = self.p.documents.require(PLAN)["id"]
+        self.assertEqual(self.p.documents.require(PLAN)["approved_version_id"],
+                         self.p.documents.version_id(doc_id, 1))
+        self.assertEqual(self.p.documents.latest_version(doc_id), 1)
+
+    def test_legacy_approved_plan_with_unreadable_unchanged_text_is_approved(self):
+        unreadable = PLAN_TEXT.replace("- Create: `a.py`", "- Changed: a.py")
+        self.reviewed_plan(text=unreadable, kind=None, approve=True)
+        data = approve(self.p, PLAN)
+        self.assertEqual(data["status"], "approved")
+        self.assertEqual(data["approved_number"], 1)
+
     def test_legacy_approved_plan_allows_a_path_and_refuses_a_task(self):
         doc_id = self.reviewed_plan(kind=None, approve=True)
         paths_added = PLAN_TEXT.replace("- Create: `a.py`", "- Create: `a.py`\n- Test: `tests/test_a.py`")

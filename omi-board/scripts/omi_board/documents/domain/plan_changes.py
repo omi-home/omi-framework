@@ -54,6 +54,8 @@ def _parts(text: str) -> dict[str, tuple[str, ...]]:
 
 
 def changes(old: str, new: str) -> PlanChanges:
+    if old == new:
+        return PlanChanges()
     old_tasks = {t["number"]: t for t in parse_plan(old)["tasks"]}
     new_tasks = {t["number"]: t for t in parse_plan(new)["tasks"]}
     old_parts, new_parts = _parts(old), _parts(new)

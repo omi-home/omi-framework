@@ -23,6 +23,8 @@ def _review_refusal(p: Ports, rel: str, repo: str | None, current: str) -> str |
         return f"{rel} waits for its second review: run {command}"
     if review is None and approved is None:
         return f"{rel} was never reviewed: run {command}"
+    if step.changes is None:
+        return f"{rel} changed since its review, and the earlier text cannot be compared: run {command}"
     ch = step.changes
     what = ", ".join([*(f"Task {n}" for n in ch.tasks), *(f"new Task {n}" for n in ch.new_tasks), *ch.parts])
     return f"{rel} changed since its review ({what}): run {command}"

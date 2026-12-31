@@ -5,14 +5,14 @@ from omi_board.plans.domain.plan_parser import parse_plan
 from omi_board.plans.domain.task_size import size_warnings
 
 
-def _plan(files=(), interfaces=(), size=None, number=3):
+def _plan(files=(), interfaces=(), size=None, number=3, interfaces_line="**Interfaces:**"):
     lines = ["# P Plan", "", f"### Task {number}: T", "", "**Files:**"]
     lines += [f"- Modify: `{p}`" for p in files]
     lines += ["", "**Depends:** none · **Risk:** low · **Level:** low", ""]
     if size is not None:
         lines += [size, ""]
     if interfaces:
-        lines += ["**Interfaces:**", *interfaces, ""]
+        lines += [interfaces_line, *interfaces, ""]
     lines += ["- [ ] **Step 1: Do it**", ""]
     return parse_plan("\n".join(lines))
 
@@ -58,6 +58,10 @@ class TaskSize(unittest.TestCase):
         self.assertEqual(size_warnings(_plan(_sources(1), interfaces)), [])
         self.assertEqual(size_warnings(_plan(_sources(1), interfaces + ["- `extra()`"])),
                          [_warning(3, 1, 13)])
+
+    def test_interfaces_line_with_text_starts_the_rules_and_counts_as_none(self):
+        plan = _plan(_sources(1), _rules(13), interfaces_line="**Interfaces:** short sentences.")
+        self.assertEqual(size_warnings(plan), [_warning(3, 1, 13)])
 
     def test_fenced_lines_and_steps_do_not_count_as_rules(self):
         interfaces = _rules(12) + ["```python", "- `f13()`", "* `f14()`", "```"]

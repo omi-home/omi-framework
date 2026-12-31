@@ -232,3 +232,11 @@ def test_interfaces_after_fenced_task_heading_in_task_3():
     )
     new = text.replace("- `c()` in `c.py`", "- `c(x)` in `c.py`")
     assert changes(text, new) == PlanChanges((3,), (), ())
+
+
+UNREADABLE = _edit_task(BASE, 3, "- Modify: `c.py`", "- Changed: a.py")
+
+
+def test_equal_unreadable_texts_are_empty_without_parsing():
+    assert changes(UNREADABLE, UNREADABLE) == PlanChanges()
+    assert not changes(UNREADABLE, UNREADABLE)

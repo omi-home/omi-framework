@@ -18,7 +18,7 @@ def _source_files(task: dict) -> int:
 
 def _rules(body: str) -> int:
     lines = body.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == "**Interfaces:**"), None)
+    start = next((i for i, line in enumerate(lines) if line.startswith("**Interfaces:**")), None)
     if start is None:
         return 0
     count, in_table, separator = 0, False, False
