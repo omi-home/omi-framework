@@ -125,6 +125,28 @@ class ReviewDraftCli(unittest.TestCase):
         self.assertEqual(code, 0, (out, err))
         self.assertEqual(out.strip(), f"warning: {data['warnings'][0]}\n{PLAN} reviewed: clean")
 
+    def test_design_folder_is_copied_over_an_older_copy(self):
+        design = self.fake.root / "docs" / "design" / "mod"
+        design.mkdir(parents=True)
+        (design / "index.html").write_text("<h1>old</h1>\n", encoding="utf-8")
+        (self.fake.root / PLAN).write_text(TEXT.replace(
+            "**Depends:** none · **Risk:** medium\n",
+            "**Depends:** none · **Risk:** medium\n**Design:** `docs/design/mod/index.html`\n"), encoding="utf-8")
+        self.board.call("import-plan", PLAN, "--repo", REPO)
+        self.fake.reviewer = self.fake.reviewer_writes(FINDING, "No findings.")
+        code, out, err = self.review()
+        self.assertEqual(code, 10, (out, err))
+        key = next(i["key"] for i in self.board.call("list")
+                   if i["title"] == f"Plan reviews of {REPO}")
+        folder = self.fake.runs(key) / "design" / "mod"
+        self.assertEqual((folder / "index.html").read_text(encoding="utf-8"), "<h1>old</h1>\n")
+        (design / "index.html").write_text("<h1>new</h1>\n", encoding="utf-8")
+        (folder / "old.txt").write_text("old\n", encoding="utf-8")
+        code, out, err = self.review("--answers", str(self.answers))
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["index.html"])
+        self.assertEqual((folder / "index.html").read_text(encoding="utf-8"), "<h1>new</h1>\n")
+
     def test_missing_answers_file_and_plan_file(self):
         answer = self.fake.tmp / "gone.md"
         code, _, err = self.review("--answers", str(answer))
