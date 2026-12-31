@@ -104,6 +104,8 @@ def _print_summary(result: CheckResult, examples: int = 3, report_off: bool = Fa
 
 def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[int] | None = None) -> int:
     """`--plan PATH`: print one line per finding; exit 1 when there is one."""
+    if repo in ("", ".", "./"):
+        repo = None
     cfg = load_config(root)
     if cfg is None:
         print("architecture rules off")

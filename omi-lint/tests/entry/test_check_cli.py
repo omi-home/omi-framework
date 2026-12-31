@@ -216,6 +216,17 @@ class PlanVerdict(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out.strip(), "architecture rules off")
 
+    def test_repo_dot_and_dot_slash_count_as_no_repo(self):
+        # Catches: a plan for a repo at `.` being prefixed with `./`, so no app matches it.
+        root = make_project(self.tmp, {"apps": [{"path": ".", "stack": "nextjs"}], "architecture": True},
+                            {".keep": ""})
+        plan_file = self._plan("- Create: `src/features/orders/components/OrderList.tsx`")
+        for repo in (".", "./", ""):
+            with self.subTest(repo=repo):
+                code, out = run_main(["--root", str(root), "--plan", str(plan_file), "--repo", repo])
+                self.assertEqual(code, 0, out)
+                self.assertEqual(out.strip(), "")
+
     def test_a_named_path_does_not_hide_a_folder_finding_on_the_next_path(self):
         root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}], "architecture": True},
                             {"api/go.mod": f"module {MOD}\n"})

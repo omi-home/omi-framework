@@ -45,8 +45,10 @@ def path_finding(stack: str, rel: str, exists: Callable[[str], bool],
             in_layer = bool(place and place.layer in GO_LAYERS)
         if in_layer:
             test = go_expected_test(rel)
-            if test is not None and not exists(test):
-                return missing_test(prefix + test)
+            if test is not None:
+                internal_test = test.removesuffix("_test.go") + "_internal_test.go"
+                if not any(exists(t) for t in (test, internal_test)):
+                    return missing_test(prefix + test)
     return None
 
 
