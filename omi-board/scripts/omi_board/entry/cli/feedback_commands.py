@@ -12,12 +12,13 @@ from .. import wiring
 
 
 class _AdoptItems(SqliteItems):
-    def sync_feature(self, parent_id, adopted_id):
+    def sync_feature(self, parent_id):
         closed = SimpleNamespace(
             get_item=self.get_item, key_of=self.key_of,
             child_statuses=lambda pid: self.child_statuses(pid) + ["done"],
             log_event=self.log_event, update_item=self.update_item)
         close_parent.sync_feature(SimpleNamespace(items=closed), parent_id)
+
 
 _FIELDS = ("key", "kind", "status", "plugin", "title", "blocked", "reason", "same_as", "former_item",
            "fixes", "created_at")

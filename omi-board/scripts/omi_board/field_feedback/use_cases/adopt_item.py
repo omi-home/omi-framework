@@ -26,5 +26,5 @@ def adopt_item(p: Ports, key: str, *, kind=None, plugin=None) -> str:
         blocked=item["priority"] in ("p0", "p1"),
         status=status, reason=reason)
     if item["parent_item_id"] is not None:
-        p.items.sync_feature(item["parent_item_id"], item["id"])
+        p.items.sync_feature(item["parent_item_id"])
     return feedback
