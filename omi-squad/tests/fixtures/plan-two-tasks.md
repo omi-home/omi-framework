@@ -21,7 +21,7 @@
 **Depends:** none · **Risk:** low
 
 **Files:**
-- Create: `a.go`
+- Modify: `a.go`
 - Modify: `shared.go`
 
 - [ ] **Step 1: Write the failing test.**

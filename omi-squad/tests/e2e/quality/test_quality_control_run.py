@@ -540,7 +540,7 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(bugs[0]["repo"], "sandbox/api")
         self.assertIn("OMI-1.2", bugs[0]["title"] + bugs[0].get("body", ""))
         self.assertEqual([f["path"] for f in bugs[0]["files"]], ["a.go", "shared.go"])
-        self.assertEqual(bugs[0]["files"][0]["action"], "create")
+        self.assertEqual(bugs[0]["files"][0]["action"], "modify")
         # Catches (F-69): Files set with raw SQL (no `files` event) instead of board `edit --file`.
         history = self.board.call("history", bugs[0]["key"])
         self.assertIn("files", [e["field"] for e in history])
@@ -1002,7 +1002,7 @@ class QualityControlRun(unittest.TestCase):
                                                               encoding="utf-8")
         plan = (self.sq.root / "docs" / "plans" / "p.md").read_text(encoding="utf-8")
         (self.sq.root / "docs" / "plans" / "q.md").write_text(
-            plan.replace("Create: `a.go`", "Create: `b.go`").replace("Modify: `shared.go`", "Modify: `c.go`")
+            plan.replace("Modify: `a.go`", "Modify: `b.go`").replace("Modify: `shared.go`", "Modify: `c.go`")
                 .replace("# Two Tasks Plan", "# Second Plan"), encoding="utf-8")
         self.assertEqual(self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"],
                          ["OMI-4", "OMI-5", "OMI-6"])
