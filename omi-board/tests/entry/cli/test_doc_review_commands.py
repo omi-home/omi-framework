@@ -5,9 +5,6 @@ from unittest import mock
 import pytest
 from helpers import make_root, run_cli, run_cli_json
 
-from omi_board.entry.wiring import documents_ports
-from omi_board.shared.adapters.sqlite.connection import open_board
-
 PLAN = "docs/plans/shop.md"
 SPEC = "docs/specs/shop.md"
 BASE = """# Shop Implementation Plan
@@ -180,11 +177,3 @@ def test_review_add_with_no_finding_line_records_a_clean_review(root):
     code, out, _ = run_cli(root, "doc", "review-show", PLAN)
     assert code == 0
     assert "clean" in out
-
-
-def test_review_commands_read_the_board_through_wiring(root):
-    conn = open_board(root)
-    try:
-        assert hasattr(documents_ports(conn, root).reviews, "latest")
-    finally:
-        conn.close()

@@ -51,6 +51,11 @@ class SqliteDocuments:
                                 (doc_id, number)).fetchone()
         return row[0] if row else None
 
+    def version_id(self, doc_id: int, number: int) -> int | None:
+        row = self.conn.execute("SELECT id FROM document_versions WHERE document_id=? AND number=?",
+                                (doc_id, number)).fetchone()
+        return row[0] if row else None
+
     def doc_dict(self, row) -> dict:
         latest = self.conn.execute("SELECT max(number) FROM document_versions WHERE document_id=?", (row["id"],)).fetchone()[0]
         latest_sha = self.conn.execute("SELECT sha256 FROM document_versions WHERE document_id=? AND number=?",

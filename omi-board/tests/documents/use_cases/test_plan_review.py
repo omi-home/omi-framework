@@ -173,3 +173,46 @@ def test_answer_all_or_none_then_show_round_two(board):
     assert data["spec"] == SPEC
     assert data["designs"] == ["docs/design/shop"]
     assert data["high"] is True
+
+
+def test_show_of_approved_plan_without_review(board):
+    _, _, p = board
+    show(p, PLAN)
+    doc_id = p.documents.require(PLAN)["id"]
+    p.documents.set_approved(doc_id, p.documents.latest_version(doc_id), "user")
+    data = show(p, PLAN)
+    assert data["next"] == "none"
+    assert data["state"] == "-"
+    assert data["open"] == 0
+    assert data["round"] is None
+    assert data["reviewed_version"] is None
+    assert data["findings"] == []
+    assert data["changed"] == {"tasks": [], "new_tasks": [], "parts": []}
+    (board[0] / PLAN).write_text(BASE + "\n### Task 9: Ninth\n\n**Files:**\n"
+                                 "- Create: `n.py`\n\n"
+                                 "**Depends:** Task 3 · **Risk:** low · **Level:** low\n\n"
+                                 "**Interfaces:**\n- `n()` in `n.py`\n\n"
+                                 "- [ ] **Step 1: Do n**\n", encoding="utf-8")
+    data = show(p, PLAN)
+    assert data["version"] == 2
+    assert data["next"] == "review"
+    assert data["changed"] == {"tasks": [], "new_tasks": [9], "parts": []}
+
+
+def test_show_spec_line_without_backticks_or_absent(board):
+    root, _, p = board
+    (root / PLAN).write_text(BASE.replace("**Spec:** `docs/specs/shop.md`\n\n", ""), encoding="utf-8")
+    assert show(p, PLAN)["spec"] is None
+    (root / PLAN).write_text(BASE.replace("**Spec:** `docs/specs/shop.md`", "**Spec:** docs/specs/a.md"),
+                             encoding="utf-8")
+    assert show(p, PLAN)["spec"] == "docs/specs/a.md"
+
+
+def test_answer_refuses_a_number_answered_twice(board):
+    _, _, p = board
+    record(p, PLAN, version=1, round=1, findings=parse_quick("\n".join(
+        quick(line_of("- `a()` in `a.py`"), "bug", f"finding {n}") for n in (1, 2)), PLAN))
+    with pytest.raises(BoardError) as err:
+        answer(p, PLAN, "1: fixed\n1: rejected: no\n2: fixed\n")
+    assert str(err.value) == "finding 1 is answered twice"
+    assert [f["answer"] for f in p.reviews.latest(p.documents.require(PLAN)["id"])["findings"]] == [None, None]

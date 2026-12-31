@@ -51,6 +51,8 @@ def answer(p: Ports, rel: str, text: str) -> dict:
         number = int(m.group(1))
         if number not in numbers:
             raise BoardError(f"the review has no finding {number}")
+        if number in given:
+            raise BoardError(f"finding {number} is answered twice")
         given[number] = m.group(2)
     missing = [n for n in sorted(numbers) if n not in given]
     if missing:

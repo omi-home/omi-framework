@@ -109,15 +109,8 @@ class _DocumentsPlans:
         return files_check_case(plans_ports(self.conn, base, base / repo if base is not None else None), plan)
 
 
-class _Documents(SqliteDocuments):
-    def version_id(self, doc_id, number):
-        row = self.conn.execute("SELECT id FROM document_versions WHERE document_id=? AND number=?",
-                                (doc_id, number)).fetchone()
-        return row[0] if row else None
-
-
 def documents_ports(conn: sqlite3.Connection, root: Path | None = None) -> DocumentsPorts:
-    docs = _Documents(conn)
+    docs = SqliteDocuments(conn)
     files = DocFiles(root if root is not None else _root_of(conn))
     ports = DocumentsPorts(docs, files, syncer=_DocumentsSyncer(lambda: ports),
                            items=_DocumentsItems(conn), plans=_DocumentsPlans(conn, root),
