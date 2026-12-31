@@ -29,6 +29,7 @@ def fix_round(p: Ports, sq: Squad, key: str, message_file: str, count: bool = Tr
     if count:
         if profile:
             state["named_profile"] = profile
+            state.pop("round_failed_profile", None)
         else:
             prefer = next_profile_use.next_profile(p, key)
             state = p.state.load(key)
