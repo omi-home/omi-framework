@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path, PurePosixPath
 
 from jobkit import JobError, git, lines, ok, run
@@ -41,19 +42,23 @@ def _patch_id(repo, base: str, branch: str) -> str | None:
     return fields[0] if fields else None
 
 
-def _browser_files(repo, branch: str) -> list[str]:
+def _browser_files(tracked: list[str]) -> list[str]:
     """The `*.browser.mjs` files tracked on the branch (repo-relative, in tree order): the gate runs each as a
     browser step for a web task (OMI-361). `git ls-files` reads the gate clone's working tree, which may sit on
     another branch, so list the branch's own tree and keep the suffix."""
-    return [path for path in lines(git(repo, "ls-tree", "-r", "--name-only", f"origin/{branch}"))
-            if path.endswith(".browser.mjs")]
+    return [path for path in tracked if path.endswith(".browser.mjs")]
 
 
 def change(args) -> dict:
     git(args.repo, "fetch", "-q", "--prune", "origin")
-    changed = git(args.repo, "diff", "--name-only", f"origin/{args.base}...origin/{args.branch}")
+    changed = lines(git(args.repo, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-only",
+                        f"origin/{args.base}...origin/{args.branch}"))
+    tracked = lines(git(args.repo, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only",
+                        f"origin/{args.branch}"))
+    existing = set(tracked)
     return {"empty": not changed, "patch_id": _patch_id(args.repo, args.base, args.branch),
-            "browser_files": _browser_files(args.repo, args.branch)}
+            "browser_files": _browser_files(tracked),
+            "files": [p for p in changed if p in existing], "deleted": [p for p in changed if p not in existing]}
 
 
 def _omi_lint(*argv: str) -> tuple[subprocess.CompletedProcess, str]:
@@ -78,7 +83,7 @@ def lint(args) -> dict:
         # Before `--task` existed, argparse read it as short for `--tasks` and checked only the tree.
         raise JobError(f"omi-lint: it does not know --task{LINT_UPDATE}")
     if any(v.get("rule") == "linters" for v in payload["change"]):   # the linters print to stderr
-        payload["linter_output"] = "\n".join(result.stderr.splitlines()[-40:])
+        payload["linter_output"] = "\n".join(l.replace("```", "'''") for l in result.stderr.splitlines()[-40:])
     return {"ok": result.returncode == 0, **payload}
 
 
@@ -98,13 +103,16 @@ def verify(args) -> dict:
     if args.coverage:   # one left by an earlier run must not be read as this run's
         (Path(args.cwd) / args.coverage).unlink(missing_ok=True)
     command = " ".join(args.cmd)
+    start = time.monotonic()
     result = subprocess.run(command, shell=True, cwd=args.cwd, capture_output=True, text=True, encoding="utf-8",
                             errors="replace")
+    seconds = int(time.monotonic() - start)
     output = result.stdout + result.stderr
     log = Path(args.log)
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text(f"$ {command}\n{output}\nexit {result.returncode}\n", encoding="utf-8")
-    return {"ok": result.returncode == 0, "exit": result.returncode, "tail": "\n".join(output.splitlines()[-40:])}
+    return {"ok": result.returncode == 0, "exit": result.returncode, "seconds": seconds,
+            "tail": "\n".join(output.splitlines()[-40:])}
 
 
 def _regenerate(repo, paths: list[str]) -> None:

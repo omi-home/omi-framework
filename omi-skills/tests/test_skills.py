@@ -351,6 +351,14 @@ class SkillLint(unittest.TestCase):
                 if "omi-check.py" in line:
                     self.fail(f"{f.relative_to(SKILLS)}:{n} names omi-check.py: {line.strip()}")
 
+    def test_config_related_example_uses_the_whole_suite_in_run(self):
+        # Catches: the outer `run` of the related example holding {tests} instead of the full suite.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        self.assertIn('{"run": "python3 -m pytest -q omi-squad/tests",', text)
+        self.assertIn('"related": {"run": "python3 -m pytest -q {tests}", "match": "omi-squad/tests/**/test_*.py"}',
+                      text)
+        self.assertIn("`?`, and every other character, `[` too, is literal", text)
+
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.
         import helpers  # noqa: F401  (puts scripts/ on sys.path)

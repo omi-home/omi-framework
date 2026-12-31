@@ -1,3 +1,32 @@
+## 0.24.0 (2026-12-30)
+
+### Features
+
+- run the whole suite once after the merges
+- limit the CPUs of a gate and show its time
+- the gate runs the tests of the task's files
+
+### Fixes
+
+- compare a Files folder with the app path inside the repo (fix-1)
+- a red suite runs again
+- a bad setting keeps the stops of a run
+- a listed helper no longer runs the whole suite
+- clean the suite group after an infra error
+- complete the suite-after-merge idle loop
+- refuse a bad Docker CPU count and keep the slow gate line once
+- handle renames, non-ASCII paths and wildcard tests folders
+- keep a linter's fence from closing the gate's code block (F-284)
+
+### Other
+
+- drop the unused error variable (F-292)
+- leftovers of OMI-734
+- set OMI_LINT_DIR once per fake squad (F-290)
+- fix the job runner's environment and cover FakeSquad.exec_
+- the tests run the job scripts in their own process
+- the tests call the board in their own process
+
 ## 0.23.0 (2026-12-30)
 
 ### Features

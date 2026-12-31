@@ -112,9 +112,14 @@ class FakeDocker:
 
 
 def job(name, *args, env=None):
-    """Run a container job on the host; return (exit code, parsed JSON stdout)."""
-    result = subprocess.run([sys.executable, str(JOBS / f"{name}.py"), *map(str, args)], capture_output=True,
-                            text=True, env={**os.environ, **(env or {})})
+    """Run a container job on the host; return (exit code, parsed JSON stdout). `verify` keeps its process."""
+    argv = list(map(str, args))
+    if argv[:1] == ["verify"]:
+        result = subprocess.run([sys.executable, str(JOBS / f"{name}.py"), *argv], capture_output=True,
+                                text=True, env={**os.environ, **(env or {})})
+    else:
+        from fake_jobs import run_job
+        result = run_job(name, argv, env)
     try:
         data = json.loads(result.stdout)
     except ValueError:

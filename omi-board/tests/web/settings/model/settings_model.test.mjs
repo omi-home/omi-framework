@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileColumns, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, pinOptions, harnessOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, wizStep3Requests, wizStep3Models, quotaView, suggestSource, quotaUrlPlaceholder, wizardBody, wizardProviders, wizardFields, GO, isGo, tickState } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
+import { profileColumns, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, timeLeft, pinOptions, harnessOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, wizStep3Requests, wizStep3Models, quotaView, suggestSource, quotaUrlPlaceholder, wizardBody, wizardProviders, wizardFields, GO, isGo, tickState } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -46,10 +46,24 @@ test("a reset days away shows its date, a reset within a day shows only HH:MM", 
   assert.equal(usageBar(sample(soon.getTime()), NOW).resetLabel, hhmm(soon));
 });
 
+test("timeLeft", () => {
+  const cases = [
+    [40e3, "1m"],
+    [59 * 60e3 + 30e3, "59m"],
+    [28 * 60e3, "28m"],
+    [2 * 3600e3 + 28 * 60e3, "2h 28m"],
+    [3 * 3600e3, "3h 0m"],
+    [3 * 86400e3 + 20 * 3600e3 + 10 * 60e3, "3d 20h"],
+    [30 * 86400e3 + 22 * 3600e3, "30d 22h"],
+  ];
+  for (const [ms, want] of cases) assert.equal(timeLeft(NOW + ms, NOW), want);
+});
+
 test("usageBar", () => {
   const reset = "2026-12-07T12:00:00Z";
   const warn = usageBar({ utilization: 0.85, resets_at: reset, status: "allowed" }, NOW);
   assert.equal(warn.pct, 85); assert.equal(warn.tone, "warn"); assert.match(warn.resetLabel, /\d\d:\d\d/);
+  assert.equal(warn.left, "2h 0m");
   assert.equal(usageBar({ utilization: 0.2, resets_at: reset, status: "allowed" }, NOW).tone, "ok");
   assert.equal(usageBar({ utilization: 0.5, resets_at: reset, status: "rate_limited" }, NOW).tone, "bad");
   assert.equal(usageBar({ utilization: 0.5, resets_at: "2026-12-07T09:00:00Z", status: "allowed" }, NOW), null);
@@ -317,7 +331,7 @@ const huy = (o = {}, b = {}) => acct({ kind: "api", quota_source: "huyide-key-us
 test("quotaView of a HuyIDE balance", () => {
   const v = quotaView(huy(), NOW);
   assert.equal(v.lines[0], "58.7M tokens left of 100M");
-  assert.deepEqual(v.bars.map((b) => [b.label, b.pct]), [["used", 41]]);
+  assert.deepEqual(v.bars.map((b) => [b.label, b.pct]), [["Used", 41]]);
   assert.equal(v.tone, "ok");
   assert.equal(v.lines[1], "api_token · expires in 29 days");
   assert.equal(v.lines.at(-1), "updated 2 min ago · from read");
@@ -344,7 +358,7 @@ test("quotaView windows", () => {
   const a = acct({ quota_source: "huyide-key-usage", usage: { observed_at: "2026-12-07T09:58:00Z", hourly: w } });
   assert.deepEqual(quotaView(a, NOW).bars.map((b) => [b.label, b.pct]), [["1h", 50]]);
   const s = acct({ quota_source: "claude-subscription", usage: { observed_at: "2026-12-07T09:58:00Z", five_hour: w, seven_day: { ...w, utilization: 0.85 } } });
-  assert.deepEqual(quotaView(s, NOW).bars.map((b) => [b.label, b.pct, b.tone]), [["5h", 50, "ok"], ["7d", 85, "warn"]]);
+  assert.deepEqual(quotaView(s, NOW).bars.map((b) => [b.label, b.pct, b.tone]), [["5h", 50, "ok"], ["Week", 85, "warn"]]);
   assert.equal(quotaView(acct({ quota_source: "claude-subscription", usage: {} }), NOW).lines.at(-1), "unknown");
   assert.equal(quotaView(acct({ quota_source: null }), NOW), null);
 });
@@ -389,7 +403,7 @@ test("costLabel of a Go account is subscription", () => {
 test("quotaView shows the monthly window last", () => {
   const w = { utilization: 0.1, resets_at: DAYS(5), status: "allowed" };
   const v = quotaView(acct({ quota_source: "opencode-go", usage: { observed_at: "2026-12-07T09:58:00Z", monthly: w, five_hour: w } }), NOW);
-  assert.deepEqual(v.bars.map((b) => b.label), ["5h", "mo"]);
+  assert.deepEqual(v.bars.map((b) => b.label), ["5h", "Month"]);
 });
 
 test("tickState: none, some and all ticked, and an empty list has no row state", () => {

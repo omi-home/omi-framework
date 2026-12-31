@@ -6,7 +6,8 @@ from pathlib import PurePath
 import helpers  # noqa: F401
 from omi_squad.shared.domain.errors import ConfigError
 from omi_squad.shared.domain import squad
-from omi_squad.shared.domain.squad import Squad, coverage_of, covers, label_of, lint_entries, verify_entries
+from omi_squad.shared.domain.squad import (Squad, coverage_of, covers, label_of, lint_entries, related_of,
+                                           verify_entries)
 
 
 class VerifyEntries(unittest.TestCase):
@@ -23,6 +24,24 @@ class VerifyEntries(unittest.TestCase):
     def test_coverage_of(self):
         app = {"path": "fw", "verify": ["a", {"run": "b", "coverage": "c.out"}, {"run": "d"}]}
         self.assertEqual([coverage_of(app, c) for c in ("a", "b", "d", "other")], [None, "c.out", None, None])
+
+    def test_related_of(self):
+        app = {"path": "fw", "verify": [
+            "a", {"run": "b", "related": {"run": "pytest -q {tests}", "match": "tests/**/test_*.py"}},
+            {"run": "c", "related": {"run": "go test {tests}", "match": "*.go"}}, "d"]}
+        self.assertEqual([related_of(app, c) for c in ("a", "b", "c", "other")],
+                         [None, ("pytest -q {tests}", "tests/**/test_*.py"), ("go test {tests}", "*.go"), None])
+
+    def test_related_of_rejects_bad_related(self):
+        # Catches: a broken `related` reaching the gate as a KeyError or a command with an empty test list.
+        for related in ({"run": "pytest -q {tests}", "match": ""}, {"run": "pytest -q", "match": "t.py"},
+                        {"run": "pytest -q {tests} {tests}", "match": "t.py"}, {"match": "t.py"},
+                        "pytest -q {tests}", 42):
+            with self.subTest(related=related):
+                app = {"path": "fw", "verify": ["ok", {"run": "pytest -q", "related": related}]}
+                with self.assertRaisesRegex(ConfigError, r"\.omi/omi-setting\.json: fw: 'verify' entry 2: "
+                                            r"'related' needs a 'run' with \{tests\} and a 'match'"):
+                    related_of(app, "pytest -q")
 
     def test_lint_entries(self):
         app = {"path": "fw", "verify": ["v"], "lint": ["a", {"run": "b", "paths": ["./x/"]}]}

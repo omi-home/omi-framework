@@ -107,6 +107,11 @@ class MergeLock(Protocol):
     def unlock(self, handle) -> None: ...
 
 
+class Warnings(Protocol):
+    """A line the user sees that stops nothing."""
+    def warn(self, text: str) -> None: ...
+
+
 class Parallel(Protocol):
     def each(self, work: Callable[[str], Stop], keys: list[str], done: Callable[[str, Stop], None]) -> None:
         """`work(key)` for every key at once; `done(key, stop)` one call at a time as each ends; returns when
@@ -130,3 +135,4 @@ class Ports:
     runs: Runs
     merge_lock: MergeLock
     parallel: Parallel
+    warnings: Warnings

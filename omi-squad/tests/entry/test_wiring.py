@@ -21,6 +21,12 @@ class WiringTests(PipelineBase):
         text = (self.sq.root / ".omi" / "squad" / "runs" / "OMI-2" / "task.md").read_text(encoding="utf-8")
         self.assertIn("A brand new body", text)
 
+    def test_pipeline_ports_get_stderr_warnings(self):
+        # Catches: pipeline Ports without the StderrWarnings adapter the suite warning needs.
+        from omi_squad.entry import wiring
+        from omi_squad.shared.adapters.stderr_warnings import StderrWarnings
+        self.assertIsInstance(wiring.pipeline_ports(self.sq, self.board).warnings, StderrWarnings)
+
     def test_pipeline_lock_and_agents_share_one_live_signs(self):
         # Catches: the pipeline's MergeLock and its agents signing through different LiveSigns, so a gate
         # wait is written by a thread that never started the key.

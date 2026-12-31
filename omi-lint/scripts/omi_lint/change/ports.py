@@ -25,6 +25,10 @@ class ChangeSource(Protocol):
         """The file's text at HEAD, or "" when it is not there."""
         ...
 
+    def folder(self, path: str) -> list[str]:
+        """The repo-relative paths of the files directly in folder `path` at HEAD, sorted; "" for the root."""
+        ...
+
     def uncommitted(self) -> int:
         """How many files differ from HEAD without being committed."""
         ...

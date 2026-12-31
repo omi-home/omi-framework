@@ -25,6 +25,10 @@ Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every
 
 `omi_squad.py` finds omi-board, omi-skills and omi-lint in this order: the variables `OMI_BOARD_DIR` / `OMI_SKILLS_DIR` / `OMI_LINT_DIR` (plugin folders), then the sibling folder in this repo (only a checkout has one), then the workspace's install in `~/.claude/plugins/installed_plugins.json`. Without omi-lint, `run`, `gate`, `fix` and `init` stop before a container starts.
 
+For an app whose full verify suite takes above a minute, `.omi/omi-setting.json` can add `"related": {"run": "python3 -m pytest -n ${OMI_CPUS:-4} -q {tests}", "match": "omi-squad/tests/**/test_*.py"}` to a `verify` entry: `match` is one glob on paths relative to the app folder (`**` also matches no folder), and `run` holds `{tests}` once. The gate replaces `{tests}` with the sorted, quoted paths of the task's Files and the changed test files, runs nothing when no test matches (its summary says `no related tests: <command>`), and runs the whole command when a folder of tests or a non-test file in a `tests` folder changed (`conftest.py`, a helper or a fixture). Go needs no `related`: `go test` caches the packages that did not change. When a run goes idle, each repo with a `related` entry gets the full suite once on `develop` (after the sync and `stop_all`, in its own `suite-<repo>` group), keyed by the `develop` commit; if `develop` moved while it ran, it runs again on the new commit, and a second idle run with nothing merged skips it unless the last result was red: a red suite runs again at the end of the next run. A failure prints `suite_fail` with the failing lines and the commits merged since the last green suite.
+
+Each gate container is limited to 2 to 4 CPUs of the host's share across the gate slots (never above the host's CPUs), in `--cpus` and `OMI_CPUS`. Set `OMI_GATE_CPUS` in the host environment to choose another limit for new gate containers (a whole number above 0, capped at the host's CPUs); a gate container that already exists keeps its limit. A pytest verify command can spread its tests with `-n ${OMI_CPUS:-4}`; the gate's summary shows each passed verify command's time and adds `slow gate: <n> s, above 300 s` when the commands of one gate take more than 300 s together (it never fails the gate).
+
 ## Commands
 
 `python omi-squad/scripts/omi_squad.py [--root <workspace>] <command> [--json]`. Exit codes: `0` done; `1` user error; `2` bad root or config; `3` Docker, hub, harness or board unavailable; `10` stopped where main must decide.
@@ -43,7 +47,7 @@ Migration from 0.2: a leftover `squad` section in `omi-setting.json` stops every
 | `clean [--all]` | remove everything labelled for this workspace in Docker (`--all`: images and build cache too) |
 | `collect <KEY>` / `gate <KEY>` / `merge` / `sync [<repo>]` | recovery steps of `run`, one at a time (`gate <KEY>` first rebases `task/<KEY>` on the base branch and force-pushes it) |
 
-`run`, `fix` and `review-plan` print one line per stop: `merged`, `needs_decision`, `blocked`, `findings`, `max_attempts`, `infra`, `refused` or `sync`.
+`run`, `fix` and `review-plan` print one line per stop: `merged`, `needs_decision`, `blocked`, `findings`, `max_attempts`, `infra`, `refused`, `sync` or `suite_fail`.
 
 ## Layout
 

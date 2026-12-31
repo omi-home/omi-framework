@@ -195,7 +195,8 @@ def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
     return PipelinePorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers), state=RunState(sq),
                          agents=_Agents(sq, board, signs=signs), repos=_AppRepos(sq), release_suite=_ReleaseSuite(sq, board), git=Git(),
                          plan=_Plan(sq, board), harnesses=_Harnesses(), images=_Images(sq), files=_RunFiles(),
-                         runs=RunFiles(sq), merge_lock=MergeLock(sq, signs=signs), parallel=_Threads())
+                         runs=RunFiles(sq), merge_lock=MergeLock(sq, signs=signs), parallel=_Threads(),
+                         warnings=StderrWarnings())
 
 
 def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:

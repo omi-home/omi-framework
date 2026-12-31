@@ -1,6 +1,7 @@
 // Settings markup: every HTML builder for the Settings page (pure string functions over the show payload).
 import { esc } from "../../shared/model/html.js";
 import { PROTOCOLS, HARNESS_LABELS, API_GROUPS, TONE, accountChips, accountStatus, accountsByProvider, ago, costLabel, groupProfiles, groupWarning, harnessEntries, isOff, profileColumns, providerOf, quotaView } from "../model/settings_model.js";
+import { quotaRows } from "./quota_rows.js";
 
 const I = (d, extra = "") => `<svg class="i" viewBox="0 0 24 24" ${extra}><path d="${d}"/></svg>`;
 export const ICON = {
@@ -21,7 +22,7 @@ const refreshLabel = (v) => (v === 0 ? "Off" : v === 60 ? "1 h" : `${v} min`);
 
 // Help text of a Squad row; it follows the current value.
 export function squadHelp(key, s) {
-  if (key === "quota_threshold") return s.quota_threshold >= 100 ? "Off: subscriptions are used up to their limit." : `Skip a subscription once its 5h or 7d use passes ${s.quota_threshold}%. 100 = off.`;
+  if (key === "quota_threshold") return s.quota_threshold >= 100 ? "Off: subscriptions are used up to their limit." : `Skip a subscription once its 5h or weekly use passes ${s.quota_threshold}%. 100 = off.`;
   if (key === "quota_refresh_minutes") return s.quota_refresh_minutes ? `Read each subscription's quota every ${s.quota_refresh_minutes} min while idle (~8 input tokens a read).` : "Off: quota updates only from runs and the ⟳ button.";
   if (key === "account_pick") return pickMode(s).hint;
   return "";
@@ -53,9 +54,11 @@ export function quotaCell(a, now) {
     const { input, output } = a.prices || {};
     return `<span class="muted">${input == null || output == null ? "per token" : `$${esc(input)} / $${esc(output)} per M`}</span>`;
   }
-  const bars = v.bars.map((b) => `<div class="bar"${b.resetLabel ? ` title="resets ${esc(b.resetLabel)}"` : ""}><span>${b.label}</span><span class="t"><i style="width:${b.pct}%;--c:${TONE[b.tone]}"></i></span><b>${b.pct}%</b>${b.resetLabel ? `<span class="rst">resets ${esc(b.resetLabel)}</span>` : ""}</div>`).join("");
   const color = v.tone === "ok" ? "" : ` style="color:${TONE[v.tone]}"`;
-  return `${bars}${v.lines.map((l, i) => `<div class="used"${i === 0 ? color : ""}>${esc(l)}</div>`).join("")}`;
+  const lines = v.lines.filter((l) => !l.startsWith("updated "));
+  const cost = a.usage?.squad?.five_hour?.cost;
+  const squad = cost != null ? `<div class="qstate">squad $${cost.toFixed(2)} in 5h</div>` : "";
+  return `${quotaRows(v.bars)}${lines.map((l, i) => `<div class="used"${i === 0 ? color : ""}>${esc(l)}</div>`).join("")}${squad}`;
 }
 
 // The All models row above a model list (none with no models); settings_page fills its tick state (paintAll).
@@ -112,7 +115,7 @@ export function providersPanel(ctx) {
     return `<article class="card ${supported ? "" : "off"}">${title(name, sub)}${chipRow(chips)}${warn}
       <div class="foot"><span class="mono">${esc(id)}</span><span class="sp">${n ? goto("acc", "view") : ""}${supported ? `<button class="btn" data-add="${esc(id)}">Add connection</button>` : ""}</span></div></article>`;
   };
-  const subs = ctx.data.subscriptions.map((s) => card(s.id, s.label, `subscription · setup-token · runs on ${s.harness}`, "Subscription", s.supported, s.supported ? "5h + 7d windows" : "—"));
+  const subs = ctx.data.subscriptions.map((s) => card(s.id, s.label, `subscription · setup-token · runs on ${s.harness}`, "Subscription", s.supported, s.supported ? "5h + weekly windows" : "—"));
   const apis = API_GROUPS.map(([p, l]) => card(p, l, `${PROTOCOLS[p.slice(4)]} · base URL + key`, "API", true, "per token"));
   const [first, ...rest] = subs;
   return `<div class="banner">${ICON.info}Providers are built into omi-board. A new one comes with an update; add your connections on the Accounts tab.</div>

@@ -13,6 +13,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
+from fake_board import SCRIPT, run_board
+from fake_jobs import run_job
 from fake_ports import lint_payload
 from helpers import JOBS, PLUGIN, git, make_repo, make_root
 from omi_squad.agents.domain.report import Outcome
@@ -30,7 +32,6 @@ from omi_squad.shared.domain.errors import InfraError
 
 REAL_STOP_ALL = DockerContainers.stop_all   # the real one runs on the fake host
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 IDENTITY = {"GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@localhost",
             "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@localhost"}
 VERIFY = '''import pathlib, sys
@@ -51,9 +52,7 @@ DEFAULT_PROFILES = ("engineer", "engineer-deep", "reviewer", "reviewer-medium", 
 
 
 def _board(root, *argv, stdin=None):
-    result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), "squad-config", *argv, "--json"],
-                            input=stdin, capture_output=True, text=True, encoding="utf-8",
-                            env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    result = run_board(["--root", str(root), "squad-config", *argv, "--json"], stdin)
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     return result.stdout
@@ -98,7 +97,9 @@ class FakeHost:
     def __call__(self, argv, *, input=None, check=True, timeout=None, env=None):
         self.calls.append(list(argv))
         verb, rest, out = argv[1], argv[2:], ""
-        if verb == "ps":
+        if verb == "info":
+            out = "14\n"
+        elif verb == "ps":
             filters = [rest[i + 1].partition("=") for i, a in enumerate(rest) if a == "--filter"]
             wanted = {value for kind, _, value in filters if kind == "label"}
             volumes = {value for kind, _, value in filters if kind == "volume"}
@@ -216,7 +217,8 @@ class FakeSquad:
         self._stack = ExitStack()
 
     def __enter__(self):
-        self._stack.enter_context(mock.patch.dict(os.environ, IDENTITY))
+        self._stack.enter_context(mock.patch.dict(os.environ, {
+            **IDENTITY, "OMI_LINT_DIR": str(PLUGIN.parent / "omi-lint")}))
         fake_image = lambda sq, *versions, extra=(), **kwargs: \
             f"omi-agent-fake{'-' + '-'.join(extra) if extra else ''}:0"
         patches = [
@@ -292,10 +294,15 @@ class FakeSquad:
                     break
                 payload = plan.pop(0) if plan else lint_payload()
                 return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
+        for i, a in enumerate(argv):
+            if a.startswith("/opt/omi/jobs/") and a.endswith(".py") and i + 1 < len(argv) and \
+                    argv[i + 1] != "verify":
+                mapped = [self.map_words(slot, word) for word in argv[i + 1:]]
+                result = run_job(Path(a).stem, mapped)
+                return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
         if argv[0] in ("python3", "git"):
             mapped = [sys.executable if argv[0] == "python3" else "git"] + [self.map_words(slot, a) for a in argv[1:]]
-            result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True,
-                                    env={**os.environ, "OMI_LINT_DIR": str(PLUGIN.parent / "omi-lint")})
+            result = subprocess.run(mapped, cwd=cwd, capture_output=True, text=True)
             return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
         return subprocess.CompletedProcess(argv, 0, "", "")   # rm of transcripts and the like: recorded only
 

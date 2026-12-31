@@ -4,6 +4,8 @@ import subprocess
 from collections.abc import Collection
 
 from ..harness.registry import adapter
+from ...domain.cpu_limit import cpu_limit
+from ...domain.errors import InfraError
 from ...domain.naming import label, container_name, group
 from ...domain.paths import squad_dir
 from ...domain.squad import Squad
@@ -11,6 +13,19 @@ from . import cli as docker_cli
 from . import host_access
 from . import images as images_mod
 from . import volumes as volumes_mod
+
+_CPUS: int | None = None
+
+
+def _host_cpus() -> int:
+    """The host's CPUs from Docker, read once per process."""
+    global _CPUS
+    if _CPUS is None:
+        found = docker_cli.lines(docker_cli.run(["docker", "info", "--format", "{{.NCPU}}"]))
+        if not (found and found[0].isdigit() and int(found[0]) > 0):
+            raise InfraError("docker info: no CPU count")
+        _CPUS = int(found[0])
+    return _CPUS
 
 
 class DockerContainers:
@@ -69,10 +84,15 @@ class DockerContainers:
             volumes.append((volume, "/ws"))
         labels = [label(sq), f"omi.task={owner}", f"com.docker.compose.project={grp}",
                   f"com.docker.compose.service={display}"]
+        limit = []
+        if display == "gate":
+            cpus = cpu_limit(_host_cpus(), sq.gate_slots, os.environ.get("OMI_GATE_CPUS"))
+            limit = ["--cpus", str(cpus), "-e", f"OMI_CPUS={cpus}"]
         image = images_mod.ensure_image(sq, harness, extra) if extra else self._image(harness)
         access = host_access.run_args(sq, owner, image) if host_access.LAYER in extra else []
         docker_cli.run(["docker", "run", "-d", "--name", name, "--init",
                         *[x for entry in labels for x in ("--label", entry)],
+                        *limit,
                         *self._mounts(), *[x for volume, mount in volumes for x in ("-v", f"{volume}:{mount}")],
                         *access, image, "sleep", "infinity"])
         return name

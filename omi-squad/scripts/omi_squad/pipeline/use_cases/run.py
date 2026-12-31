@@ -3,9 +3,10 @@
 from . import merge
 from . import run_task as run_task_use
 from .review_plan import review_plan
+from .suite_after_merge import has_related, suite_after_merge, suite_key
 from ..domain.stops import ACTIVE, Stop, waits_for_main
 from ..ports import Ports
-from ...shared.domain.errors import InfraError, SquadError
+from ...shared.domain.errors import ConfigError, InfraError, SquadError
 from ...shared.domain.kinds import TASK_KINDS
 from ...shared.domain.squad import Squad
 
@@ -98,7 +99,8 @@ def finish(p: Ports, sq: Squad, result: list[Stop], all_merged: bool = False) ->
     live merges here, its stop joining the result. Then, when nothing runs any more: clean up a task closed
     by hand at `done` or `cancelled` (its group still in Docker), sync every host repo, then stop every
     container (a waiting task's group and volumes stay, so it resumes in them; a merged one already removed
-    its own)."""
+    its own), then run each `related` repo's suite, after `stop_all`, so a command never stops containers
+    after a suite."""
     # drain_queue decides which stops are this run's to report: hand-queued keys (decided per key when it
     # pops one, so a key queued while the drain runs is included) and dead-drainer rows it requeues; the
     # `merge` recovery passes all_merged so it reports every key it merges.
@@ -115,8 +117,9 @@ def finish(p: Ports, sq: Squad, result: list[Stop], all_merged: bool = False) ->
         for item in tasks:
             if (item["stage"] == "done" or item["status"] == "cancelled") and item["key"] in held:
                 merge._cleanup(p, sq, item["key"], note="at finish")
+        repos = p.plan.repos()
         synced = {s.key for s in result if s.kind == "sync"}   # a repo the per-merge sync already reported
-        for repo in p.plan.repos():
+        for repo in repos:
             if repo in synced:
                 continue
             try:
@@ -124,5 +127,17 @@ def finish(p: Ports, sq: Squad, result: list[Stop], all_merged: bool = False) ->
             except SquadError as exc:
                 result.append(Stop(repo, "sync", str(exc)))
         # A plan-level item's group still running is a review-plan in progress (it removes its group when done).
-        p.containers.stop_all(keep={i["key"] for i in items if i["kind"] not in TASK_KINDS} | {"release"})
+        # Another command's suite may be running in its repo's suite group.
+        p.containers.stop_all(keep={i["key"] for i in items if i["kind"] not in TASK_KINDS}
+                              | {"release"} | {suite_key(repo) for repo in repos})
+        for repo in repos:
+            try:
+                if not has_related(p, sq, repo):
+                    continue
+                stop = suite_after_merge(p, sq, repo)
+            except (SquadError, ConfigError) as exc:
+                result.append(Stop(repo, "infra", str(exc)))
+                continue
+            if stop:
+                result.append(stop)
     return result

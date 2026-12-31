@@ -4,10 +4,10 @@ from ..domain.findings import _slug
 from ..domain.lint_result import blocking, gate_text, line, linter_output, ruled_comments
 from ..domain.rebase_conflict import conflict_text
 from ..domain.stops import Stop, uncollected_stop
-from ..domain.verify_commands import _verify_commands, browser_command, touches_web
+from ..domain.verify_commands import _verify_commands, browser_command, related_command, touches_web
 from ..ports import Ports
 from ...shared.domain import naming
-from ...shared.domain.squad import Squad, coverage_of
+from ...shared.domain.squad import Squad, coverage_of, related_of
 from ...shared.domain.squad_core import lint_job
 
 
@@ -22,6 +22,7 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
     slot = p.agents.claim("gate", key)
     results = []
     linters = []   # ends the summary, and the engineer's text of a refusal
+    total_seconds = 0
     try:
         files = [f["path"] for f in item["files"]]
         # A task touching web files gates in the browser image, so its page smoke test can load (OMI-361).
@@ -73,8 +74,15 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
         selected, skipped = _verify_commands(sq, repo, p.repos.repo_of, files)
         results.extend(f"skipped: {cmd}" for cmd in skipped)
         apps = {app["path"]: app for app in sq.apps}
-        checks = [(f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", cmd, app, coverage_of(apps[app], cmd))
-                  for i, (app, cmd) in enumerate(selected, start=1)]
+        checks = []
+        for i, (app, cmd) in enumerate(selected, start=1):
+            related = related_of(apps[app], cmd)
+            run = cmd
+            if related:
+                related_run = related_command(app, repo, related, files, change)
+                if related_run is not None:
+                    run = related_run
+            checks.append((f"gate-{_slug(app)}-{i}.log", f"/ws/{app}", run, cmd, app, coverage_of(apps[app], cmd)))
         if extra:
             # Only browser files under a selected app's repo-relative path (F-138), like `covers` maps.
             prefixes = [app.removeprefix(repo).lstrip("/") for app, _ in selected]
@@ -82,16 +90,21 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
                 if any(not pre or browser_file == pre or browser_file.startswith(pre + "/")
                        for pre in prefixes):
                     cmd, log = browser_command(browser_file)
-                    checks.append((log, f"/ws/{repo}", cmd, None, None))
+                    checks.append((log, f"/ws/{repo}", cmd, cmd, None, None))
         untested = []
-        for log, cwd, cmd, app, coverage in checks:
+        for log, cwd, cmd, source, app, coverage in checks:
+            if not cmd:
+                results.append(f"no related tests: {source}")
+                continue
             flags = ("--coverage", coverage) if coverage else ()
             done = p.jobs.job(name, "gate_job", "verify", "--cwd", cwd, "--log", f"/runs/{key}/{log}", *flags,
                               "--", cmd)
-            results.append(f"{cmd}: {'ok' if done['ok'] else 'FAIL exit ' + str(done['exit'])}\n{done['tail']}")
+            total_seconds += done["seconds"]
             if not done["ok"]:
+                results.append(f"{cmd}: FAIL exit {done['exit']}\n{done['tail']}")
                 return False, (f"The gate failed: `{cmd}` exited {done['exit']} (full log /runs/{key}/{log}).\n\n"
                                f"Last lines:\n```\n{done['tail']}\n```\n\nFix it and commit."), [], None
+            results.append(f"{cmd}: ok ({done['seconds']} s)\n{done['tail']}")
             if coverage:
                 found = p.jobs.job(name, "gate_job", "untested", "--root", "/ws", "--task", f"/runs/{key}/lint.json",
                                    "--app", app, "--coverage", f"{cwd}/{coverage}")
@@ -111,6 +124,8 @@ def gate(p: Ports, sq: Squad, key: str) -> tuple[bool, str, list[str], Stop | No
     finally:
         stop_gate(p, sq, key)
         p.agents.release(slot)
+        if total_seconds > 300:
+            results.append(f"slow gate: {total_seconds} s, above 300 s")
         p.runs.append(key, "summary.md", "\n## Gate\n\n" + "\n".join(results + linters) + "\n")
 
 

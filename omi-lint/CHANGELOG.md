@@ -1,3 +1,17 @@
+## 0.4.2 (2026-12-30)
+
+### Fixes
+
+- name the build tag of a test the change does not touch
+- read the T-SQL spellings of sp_rename
+- a rename across files demands the table of the file that renames
+- the docs check follows rollbacks, dropped and renamed tables
+
+### Other
+
+- read the string spans of tables_left with one regex
+- mark the CREATE TABLE AS SELECT limit of tables_left
+
 ## 0.4.1 (2026-12-30)
 
 ### Fixes

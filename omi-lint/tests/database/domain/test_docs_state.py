@@ -77,3 +77,14 @@ def test_old_missing_table_is_not_judged_by_an_unrelated_migration():
     violations, _ = docs_rule(app(), {"m1.sql": "old", "m2.sql": "same", "m3.sql": "new"}, {"d.md": "b"}, state,
                               {"m1.sql": {"payments"}, "m3.sql": set()}, set())
     assert violations == []
+
+
+def test_schema_qualified_diagram_name_stands_for_its_table():
+    # Catches: `sales.orders` in the diagram not standing for the `orders` a migration creates.
+    assert docs_rule(app(), {"m1.sql": "new"}, {"d.md": "b"}, saved(),
+                     {"m1.sql": {"orders"}}, {"sales.orders"}) == ([], True)
+
+
+def test_plain_diagram_name_still_stands_for_its_table():
+    assert docs_rule(app(), {"m1.sql": "new"}, {"d.md": "b"}, saved(),
+                     {"m1.sql": {"orders"}}, {"orders"}) == ([], True)

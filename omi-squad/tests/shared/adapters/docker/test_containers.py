@@ -10,12 +10,14 @@ from unittest import mock
 from helpers import PLUGIN, FakeDocker, make_root
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.docker import cli as docker_cli
+from omi_squad.shared.adapters.docker import containers as containers_mod
 from omi_squad.shared.adapters.docker import images as images_mod
 from omi_squad.shared.adapters.docker import volumes as volumes_mod
 from omi_squad.shared.adapters.docker.containers import DockerContainers
 from omi_squad.shared.adapters.harness import claudecode
 from omi_squad.shared.adapters.harness import registry as harness
 from omi_squad.shared.domain import naming
+from omi_squad.shared.domain.errors import InfraError
 
 SKILLS = PLUGIN.parent / "omi-skills"
 LAYER = "RUN echo other-harness-layer"
@@ -107,7 +109,8 @@ class Containers(unittest.TestCase):
 
     def test_container_name_is_what_ensure_creates(self):
         # Catches: callers (stop, rm) building a name by hand that drifts from the one `ensure` creates.
-        with mock.patch.object(docker_cli, "run", FakeDocker({("docker", "ps"): (0, "")})):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
+        with mock.patch.object(docker_cli, "run", fake):
             name = self.containers().ensure("OMI-104", "gate", home=None, work=False)
         self.assertEqual(name, naming.container_name(self.sq, "OMI-104", "gate"))
 
@@ -136,7 +139,7 @@ class Containers(unittest.TestCase):
                           f"omi-{h}-omi-104-work"])
 
     def test_ensure_gate_mounts_no_home_or_work(self):
-        fake = FakeDocker({("docker", "ps"): (0, "")})
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
         with mock.patch.object(docker_cli, "run", fake):
             name = self.containers().ensure("OMI-7", "gate", home=None, work=False)
         self.assertEqual(name, f"omi-7-ws-gate-{self.sq.label[:6]}")
@@ -144,6 +147,64 @@ class Containers(unittest.TestCase):
         mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
         self.assertEqual([m.split(":")[-1] for m in mounts], ["/hub", "/runs"])
         self.assertEqual(fake.named("volume create"), [])
+
+    def test_gate_gets_a_cpu_limit(self):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
+        with mock.patch.object(containers_mod, "_CPUS", None), \
+                mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(docker_cli, "run", fake):
+            os.environ.pop("OMI_GATE_CPUS", None)
+            self.containers().ensure("OMI-7", "gate", home=None, work=False)
+        argv = fake.named("run")[0]
+        at = argv.index("--cpus")
+        self.assertEqual(argv[at:at + 4], ["--cpus", "4", "-e", "OMI_CPUS=4"])
+        self.assertEqual(fake.named("info"), [["docker", "info", "--format", "{{.NCPU}}"]])
+
+    def test_gate_cpu_limit_can_be_set_from_the_host(self):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
+        with mock.patch.object(containers_mod, "_CPUS", None), \
+                mock.patch.dict(os.environ, {"OMI_GATE_CPUS": "6"}), \
+                mock.patch.object(docker_cli, "run", fake):
+            self.containers().ensure("OMI-7", "gate", home=None, work=False)
+        argv = fake.named("run")[0]
+        at = argv.index("--cpus")
+        self.assertEqual(argv[at:at + 4], ["--cpus", "6", "-e", "OMI_CPUS=6"])
+
+    def test_engineer_gets_no_cpu_limit(self):
+        for display, kwargs in (("engineer-x", {"home": "eng", "work": True}),
+                                ("reviewer-x", {"home": "rev", "work": False})):
+            with self.subTest(display=display):
+                fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
+                with mock.patch.object(containers_mod, "_CPUS", None), \
+                        mock.patch.object(docker_cli, "run", fake):
+                    self.containers().ensure("OMI-7", display, **kwargs)
+                argv = fake.named("run")[0]
+                self.assertNotIn("--cpus", argv)
+                self.assertFalse(any(a.startswith("OMI_CPUS=") for a in argv))
+                self.assertEqual(fake.named("info"), [])
+
+    def test_host_cpus_reads_a_whole_number_from_docker_info(self):
+        fake = FakeDocker({("docker", "info"): (0, "14\n")})
+        with mock.patch.object(containers_mod, "_CPUS", None), mock.patch.object(docker_cli, "run", fake):
+            self.assertEqual(containers_mod._host_cpus(), 14)
+        self.assertEqual(fake.calls, [["docker", "info", "--format", "{{.NCPU}}"]])
+
+    def test_host_cpus_rejects_a_bad_docker_info(self):
+        for output in ("", "0", "x"):
+            with self.subTest(output=output):
+                fake = FakeDocker({("docker", "info"): (0, output)})
+                with mock.patch.object(containers_mod, "_CPUS", None), \
+                        mock.patch.object(docker_cli, "run", fake):
+                    with self.assertRaisesRegex(InfraError, "^docker info: no CPU count$"):
+                        containers_mod._host_cpus()
+
+    def test_host_cpus_are_read_once(self):
+        fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
+        with mock.patch.object(containers_mod, "_CPUS", None), \
+                mock.patch.object(docker_cli, "run", fake):
+            self.containers().ensure("OMI-7", "gate", home=None, work=False)
+            self.containers().ensure("OMI-8", "gate", home=None, work=False)
+        self.assertEqual(len(fake.named("info")), 1)
 
     def test_ensure_reuses_running_and_starts_stopped(self):
         name = f"omi-104-ws-engineer-sonnet-5-5-medium-{self.sq.label[:6]}"
@@ -292,7 +353,7 @@ class Containers(unittest.TestCase):
                                     ("quality-control-engineer-x", {"home": "rev", "work": False,
                                                                     "extra": ("browser",)})):
                 with self.subTest(on=on, display=display, **kwargs):
-                    fake = FakeDocker({("docker", "ps"): (0, "")})
+                    fake = FakeDocker({("docker", "ps"): (0, ""), ("docker", "info"): (0, "14\n")})
                     with mock.patch.object(docker_cli, "run", fake):
                         DockerContainers(sq).ensure("OMI-9", display, **kwargs)
                     self.assertEqual(len(fake.named("run")), 1)
@@ -306,6 +367,7 @@ class Containers(unittest.TestCase):
         name = f"omi-104-ws-gate-{self.sq.label[:6]}"
         expected = images_mod.image_name(self.sq, *images_mod.versions(self.sq), "claudecode", ("browser",))
         fake = FakeDocker({("docker", "ps", "-a"): (0, f"{name}\n"), ("docker", "ps"): (0, f"{name}\n"),
+                           ("docker", "info"): (0, "14\n"),
                            ("docker", "inspect"): (0, f"{self.image}\n"),
                            ("docker", "image", "inspect"): (0, "")})
         with mock.patch.object(docker_cli, "run", fake):
@@ -321,6 +383,7 @@ class Containers(unittest.TestCase):
         name = f"omi-104-ws-gate-{self.sq.label[:6]}"
         expected = images_mod.image_name(self.sq, *images_mod.versions(self.sq), "claudecode", ("browser",))
         fake = FakeDocker({("docker", "ps", "-a"): (0, f"{name}\n"), ("docker", "ps"): (0, f"{name}\n"),
+                           ("docker", "info"): (0, "14\n"),
                            ("docker", "inspect"): (0, ""),
                            ("docker", "image", "inspect"): (0, "")})
         with mock.patch.object(docker_cli, "run", fake):
@@ -340,7 +403,6 @@ class Containers(unittest.TestCase):
 
     def test_ensure_daemon_raises_when_down(self):
         # Catches: plan init starting against a stopped Docker daemon instead of refusing.
-        from omi_squad.shared.domain.errors import InfraError
         fake = FakeDocker({("docker", "info"): (1, "")})
         with mock.patch.object(docker_cli, "run", fake):
             with self.assertRaises(InfraError):

@@ -1,8 +1,15 @@
 """gate_job.py on real git repos: the same script runs inside the containers."""
+import json
+import os
+import subprocess
 import sys
+import tempfile
+import threading
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from helpers import JobRepos, git, job
+from helpers import JOBS, JobRepos, git, job
 
 
 class GateJob(JobRepos):
@@ -21,8 +28,29 @@ class GateJob(JobRepos):
         # Catches: a branch with nothing committed passing the gate, then wasting a review and a merge.
         self.task_commit("OMI-1", {"a.txt": "1\n"})
         self.assertEqual(self.gate("change", "--branch", "develop"),
-                         (0, {"empty": True, "patch_id": None, "browser_files": []}))
+                         (0, {"empty": True, "patch_id": None, "browser_files": [], "files": [], "deleted": []}))
         self.assertFalse(self.gate("change", "--branch", "task/OMI-1")[1]["empty"])
+
+    def test_change_splits_existing_and_deleted_paths(self):
+        # Catches: the related command naming a file the branch deleted, or missing a test the branch added.
+        self.task_commit("OMI-2", {"tests/test_a.py": "base\n"})
+        self.assertTrue(self.gate("ff", "--branch", "task/OMI-2")[1]["ok"])
+        path, _ = self.clone("OMI-1")
+        git(path, "mv", "tests/test_a.py", "tests/test_b.py")
+        (path / "b.txt").unlink()
+        git(path, "add", "-A")
+        git(path, "commit", "-q", "-m", "feat: delete b and rename test")
+        job("slot_job", "finish", "--repo", path, "--branch", "task/OMI-1", "--message", "chore: x")
+        _, data = self.gate("change", "--branch", "task/OMI-1")
+        self.assertEqual(data["files"], ["tests/test_b.py"])
+        self.assertEqual(data["deleted"], ["b.txt", "tests/test_a.py"])
+
+    def test_change_keeps_non_ascii_names_unquoted(self):
+        # Catches: core.quotepath quoting a changed non-ASCII path so the related command cannot name it.
+        self.task_commit("OMI-1", {"tests/test_é.py": "1\n"})
+        _, data = self.gate("change", "--branch", "task/OMI-1")
+        self.assertEqual(data["files"], ["tests/test_é.py"])
+        self.assertEqual(data["deleted"], [])
 
     def test_change_lists_the_browser_files_of_the_branch(self):
         # Catches: the gate losing the browser steps, or reading them from the clone's working tree.
@@ -75,6 +103,14 @@ class GateJob(JobRepos):
         self.assertEqual(data["linter_output"], "\n".join(f"line {n}" for n in range(5, 45)))
         _, data = self._lint(noise + "print(json.dumps({'change': [{'rule': 'scope'}]}))\nsys.exit(1)\n")
         self.assertNotIn("linter_output", data)
+
+    def test_linter_output_cannot_close_the_engineer_code_fence(self):
+        # Catches: a linter printing ``` closing the gate's `linter_output` fence early (F-284).
+        noise = "sys.stderr.write('line 1\\n```\\nline 3\\n')\n"
+        _, data = self._lint(noise + "print(json.dumps({'change': [{'rule': 'linters'}]}))\nsys.exit(1)\n")
+        self.assertNotIn("```", data["linter_output"])
+        self.assertIn("line 1", data["linter_output"])
+        self.assertIn("line 3", data["linter_output"])
 
     def test_rebase_noop_and_linear(self):
         self.task_commit("OMI-1", {"a.txt": "1\n"})
@@ -151,6 +187,15 @@ class GateJob(JobRepos):
         self.assertIn("x", data["tail"])
         self.assertIn("x", log.read_text(encoding="utf-8"))
 
+    def test_verify_reports_the_seconds_it_took(self):
+        log = self.tmp / "gate.log"
+        code, data = job("gate_job", "verify", "--cwd", self.tmp, "--log", log, "--",
+                         f"{sys.executable} -c \"import time; time.sleep(1.1)\"")
+        self.assertEqual(code, 0)
+        self.assertTrue(data["ok"])
+        self.assertIsInstance(data["seconds"], int)
+        self.assertGreaterEqual(data["seconds"], 1)
+
     def test_verify_deletes_an_old_coverage_file(self):
         # Catches: a coverage file left by an earlier run read as this run's.
         (self.tmp / "app").mkdir()
@@ -194,6 +239,174 @@ class GateJob(JobRepos):
         code, data = self.gate("rebase", "--branch", "task/missing")
         self.assertEqual(code, 1)
         self.assertIn("error", data)
+
+
+class RunJob(JobRepos):
+    """fake_jobs.run_job: the job scripts in this process answer as their scripts do."""
+
+    def assert_same(self, code, name, *argv, env=None):
+        from fake_jobs import run_job
+        script = subprocess.run([sys.executable, str(JOBS / f"{name}.py"), *map(str, argv)],
+                                capture_output=True, text=True, encoding="utf-8",
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **(env or {})})
+        here = run_job(name, list(map(str, argv)), env)
+        self.assertEqual(script.returncode, code, script.stderr)
+        self.assertEqual((here.returncode, here.stdout, here.stderr),
+                         (script.returncode, script.stdout, script.stderr))
+        return here
+
+    def test_a_job_that_works_is_the_same(self):
+        self.task_commit("OMI-1", {"a.txt": "1\n"})
+        here = self.assert_same(0, "gate_job", "change", "--repo", self.tmp / "OMI-1", "--branch", "task/OMI-1")
+        self.assertFalse(json.loads(here.stdout)["empty"])
+
+    def test_a_job_error_is_exit_1_error_json(self):
+        self.task_commit("OMI-1", {"a.txt": "1\n"})
+        here = self.assert_same(1, "gate_job", "rebase", "--repo", self.tmp / "OMI-1", "--branch", "task/missing")
+        self.assertEqual(json.loads(here.stdout), {"error": "task/missing is not on the hub"})
+
+    def test_an_argparse_usage_error_is_exit_2_on_stderr(self):
+        here = self.assert_same(2, "gate_job", "nosuch")
+        self.assertEqual(here.stdout, "")
+        self.assertIn("invalid choice: 'nosuch'", here.stderr)
+
+    def test_an_unexpected_exception_is_exit_1_with_traceback(self):
+        from fake_jobs import run_job
+        argv = ["verify", "--cwd", str(self.tmp / "missing"), "--log", str(self.tmp / "gate.log"), "--", "echo x"]
+        before = sys.argv, sys.stdout, sys.stderr, dict(os.environ)
+        script = subprocess.run([sys.executable, str(JOBS / "gate_job.py"), *argv], capture_output=True, text=True)
+        here = run_job("gate_job", argv)
+        self.assertEqual(script.returncode, 1)
+        self.assertIn("FileNotFoundError", script.stderr)
+        self.assertEqual((here.returncode, here.stdout), (1, script.stdout))
+        self.assertIn("Traceback", here.stderr)
+        self.assertIn("FileNotFoundError", here.stderr)
+        self.assertEqual((sys.argv, sys.stdout, sys.stderr, os.environ), before)
+
+    def test_env_is_seen_by_the_job_and_restored(self):
+        script = self.tmp / "lint" / "scripts" / "omi-lint.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("import json, os, sys\n"
+                          "print(json.dumps({'change': [], 'seen': os.environ.get('OMI_TEST_ENV')}))\n",
+                          encoding="utf-8")
+        env = {"OMI_LINT_DIR": str(self.tmp / "lint"), "OMI_TEST_ENV": "välue"}
+        before = dict(os.environ)
+        here = self.assert_same(0, "gate_job", "lint", "--root", "/w", "--task", "/r/lint.json", env=env)
+        self.assertEqual(json.loads(here.stdout)["seen"], "välue")
+        self.assertEqual(os.environ, before)
+
+    def _lint_script(self, body):
+        script = self.tmp / "lint" / "scripts" / "omi-lint.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("import json, os, sys\n" + body, encoding="utf-8")
+        return {"OMI_LINT_DIR": str(self.tmp / "lint")}
+
+    def test_env_sets_a_new_key_only_for_the_job(self):
+        env = self._lint_script("print(json.dumps({'change': [], 'seen': os.environ.get('OMI_NEW_KEY')}))\n")
+        env["OMI_NEW_KEY"] = "välue"
+        code, data = job("gate_job", "lint", "--root", "/w", "--task", "/r/lint.json", env=env)
+        self.assertEqual((code, data["seen"]), (0, "välue"))
+        self.assertNotIn("OMI_NEW_KEY", os.environ)
+
+    def test_env_replaces_an_existing_key_only_for_the_job(self):
+        env = self._lint_script("print(json.dumps({'change': [], 'seen': os.environ['OMI_EXISTING_KEY']}))\n")
+        with mock.patch.dict(os.environ, {"OMI_EXISTING_KEY": "old"}):
+            env["OMI_EXISTING_KEY"] = "new"
+            code, data = job("gate_job", "lint", "--root", "/w", "--task", "/r/lint.json", env=env)
+            self.assertEqual((code, data["seen"]), (0, "new"))
+            self.assertEqual(os.environ["OMI_EXISTING_KEY"], "old")
+
+    def test_env_leaves_other_changes_made_during_the_job(self):
+        # Catches: restoring os.environ by clearing and refilling a snapshot, losing another thread's variable.
+        import fake_jobs
+        os.environ.pop("OMI_SIDE_EFFECT", None)
+        self.addCleanup(os.environ.pop, "OMI_SIDE_EFFECT", None)
+        real = fake_jobs.runpy.run_path
+
+        def during(path, **kwargs):
+            os.environ["OMI_SIDE_EFFECT"] = "kept"
+            return real(path, **kwargs)
+
+        with mock.patch.object(fake_jobs.runpy, "run_path", during):
+            code, _ = job("slot_job", "prepare", "--repo", self.tmp / "fresh", "--hub", self.hub,
+                          "--branch", "develop", env={"OMI_TEST_ENV": "x"})
+        self.assertEqual(code, 0)
+        self.assertEqual(os.environ["OMI_SIDE_EFFECT"], "kept")
+        self.assertNotIn("OMI_TEST_ENV", os.environ)
+
+    def test_one_call_at_a_time(self):
+        # Catches: two threads' jobs inside the process together, one restoring the other's streams or argv.
+        from fake_jobs import run_job, runpy
+        active, most, real = [], [], runpy.run_path
+
+        def wrapped(path, **kwargs):
+            active.append(1)
+            most.append(len(active))
+            threading.Event().wait(0.02)
+            active.pop()
+            return real(path, **kwargs)
+
+        with mock.patch.object(runpy, "run_path", wrapped):
+            threads = [threading.Thread(target=lambda n=n: run_job("gate_job", ["nosuch", n])) for n in "abcd"]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(max(most), 1)
+
+    def test_helpers_job_uses_the_process_except_verify(self):
+        # Catches: helpers.job going back to a new Python for every job, or verify holding the job lock.
+        import helpers
+        real = subprocess.run
+        starts = []
+
+        def spy(argv, *args, **kwargs):
+            if argv and any(str(JOBS) in str(a) for a in argv[:2]):
+                starts.append(list(argv))
+            return real(argv, *args, **kwargs)
+
+        self.task_commit("OMI-1", {"a.txt": "1\n"})
+        with mock.patch.object(helpers.subprocess, "run", spy):
+            self.assertEqual(job("gate_job", "change", "--repo", self.tmp / "OMI-1",
+                                 "--branch", "task/OMI-1")[0], 0)
+            self.assertEqual(starts, [])
+            code, data = job("gate_job", "verify", "--cwd", self.tmp, "--log", self.tmp / "gate.log",
+                             "--", f"{sys.executable} -c \"print('ok')\"")
+            self.assertEqual((code, data["ok"]), (0, True))
+            self.assertEqual(len(starts), 1)
+
+    def test_fake_squad_exec_uses_run_job_except_verify(self):
+        # Catches: FakeSquad.exec_ going back to a new Python for every job, or verify holding the job lock.
+        import fake_squad
+        from fake_squad import FakeSquad
+        real = subprocess.run
+        starts = []
+
+        def spy(argv, *args, **kwargs):
+            if argv and any(str(JOBS) in str(a) for a in argv[:2]):
+                starts.append(list(argv))
+            return real(argv, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeSquad(Path(tmp))
+            slot = fake.cname("gate")
+            with mock.patch.object(fake_squad, "run_job", wraps=fake_squad.run_job) as runs, \
+                    mock.patch.object(subprocess, "run", spy):
+                prepared = fake.exec_(slot, ["python3", "/opt/omi/jobs/slot_job.py", "prepare",
+                                             "--repo", "/ws/sandbox/api", "--hub", str(self.hub),
+                                             "--branch", "develop"], check=False)
+                self.assertEqual(prepared.returncode, 0, prepared.stderr)
+                changed = fake.exec_(slot, ["python3", "/opt/omi/jobs/gate_job.py", "change",
+                                            "--repo", "/ws/sandbox/api", "--branch", "develop"], check=False)
+                self.assertEqual(changed.returncode, 0, changed.stderr)
+                self.assertEqual(runs.call_count, 2)
+                self.assertEqual(starts, [])
+                verified = fake.exec_(slot, ["python3", "/opt/omi/jobs/gate_job.py", "verify",
+                                             "--cwd", "/ws", "--log", "/runs/v.log", "--",
+                                             f'{sys.executable} -c "print(1)"'], check=False)
+                self.assertEqual(verified.returncode, 0, verified.stderr)
+                self.assertEqual(runs.call_count, 2)
+                self.assertEqual(len(starts), 1)
 
 
 if __name__ == "__main__":
