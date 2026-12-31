@@ -203,7 +203,7 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
                     parents.append(label)
             raise SquadError(f"{repo}: {len(unreleased)} task(s) merged since the last release but no criteria to "
                              f"check: {', '.join(t['key'] for t in unreleased)}. "
-                             f"Each needs a done feature with a spec or plan: {', '.join(parents)}")
+                             f"Each needs a feature in review, in QC or done with a spec or plan: {', '.join(parents)}")
     # Held for the whole run: `status` sees the chore as live, not orphaned, and a second command cannot touch this
     # one's container, scratch folder or run files.
     handle = p.locks.lock_live(f"live-{key}")

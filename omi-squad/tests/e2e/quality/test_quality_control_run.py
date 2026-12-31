@@ -155,7 +155,7 @@ class QualityControlRun(unittest.TestCase):
             run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(str(ctx.exception),
                          "sandbox/api: 2 task(s) merged since the last release but no criteria to check: "
-                         f"OMI-2, {orphan}. Each needs a done feature with a spec or plan: OMI-1 (todo), none")
+                         f"OMI-2, {orphan}. Each needs a feature in review, in QC or done with a spec or plan: OMI-1 (todo), none")
         self.assertEqual(self.fake.qc_argvs(), [])
         self.assertFalse(list((self.fake.root / ".omi/squad/runs").glob("*/acceptance.md")))
 
