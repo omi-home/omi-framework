@@ -801,6 +801,21 @@ test("a quality pill is In QC with the count and the qc colour", () => {
   assert.doesNotMatch(plain, /\d+ \/ \d+/);
 });
 
+test("a quality chore that is not running on shows its own status, not In QC", () => {
+  // Catches: a done, cancelled, ready or blocked quality chore still wearing the In QC pill.
+  const cases = [
+    [{ status: "done", stage: "done" }, /class="pill s-done[^"]*".*>Done/],
+    [{ status: "cancelled", stage: null }, /class="pill s-cancelled[^"]*".*>Cancelled/],
+    [{ status: "todo", stage: "ready" }, /class="pill s-ready[^"]*".*>Ready/],
+    [{ status: "blocked", stage: "running" }, /class="pill s-blocked[^"]*".*>Blocked/],
+  ];
+  for (const [patch, want] of cases) {
+    const html = pill(qcItem(patch), patch.stage, QC_NOW);
+    assert.match(html, want, JSON.stringify(patch));
+    assert.doesNotMatch(html, /In QC/, JSON.stringify(patch));
+  }
+});
+
 test("quality control has the prototype's badge and bar CSS", async () => {
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");

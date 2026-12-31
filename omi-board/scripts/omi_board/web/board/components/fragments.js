@@ -15,7 +15,7 @@ export function pill(x, since = x.stage_since, nowMs = Date.now(), tip = "") {
   if (isWaiting(x)) {
     return `<span class="pill s-waiting"${title}><span class="d"></span>${waitingLabel({ ...x, stage_since: null })}${since ? ` · <span data-since="${esc(since)}">${clock(since)}</span>` : ""}</span>`;
   }
-  if (isQuality(x)) {
+  if (isQuality(x) && x.status !== "blocked" && ACTIVE_STAGES.includes(x.stage)) {
     const count = qualityCount(x);
     const stopped = isStopped(x, nowMs);
     const label = "In QC" + (count ? ` · ${count.done} / ${count.total}` : "") + (stopped ? " · stopped" : "");
