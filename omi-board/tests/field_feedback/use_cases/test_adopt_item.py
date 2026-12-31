@@ -151,8 +151,7 @@ def test_adopt_allows_a_fix_of_a_closed_report(board, status):
     report = p.reports.add("bug", "omi-squad", "a report", "text", False)
     with transaction(conn):
         p.reports.add_fix(report, key, "hand")
-        if status != "open":
-            p.reports.update(report, status=status, reason="reason" if status == "dismissed" else None)
+        p.reports.update(report, status=status, reason="reason" if status == "dismissed" else None)
     assert adopt_item(p, key) == "FB-2"
 
 
