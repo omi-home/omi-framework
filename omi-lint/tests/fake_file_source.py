@@ -1,6 +1,8 @@
 """In-memory FileSource + ImportReader fakes for the architecture use-case tests."""
 from pathlib import Path
 
+from omi_lint.shared.adapters.file_walk import is_ignored
+
 
 class FakeFileSource:
     """FileSource over a {project-relative path: text} dict, returning app-relative files."""
@@ -33,6 +35,11 @@ class FakeFileSource:
 
     def exists(self, path):
         return self._key(path) in self._texts
+
+    def ignored(self, cfg, project_path: str) -> bool:
+        parts = project_path.split("/")
+        return any(is_ignored("/".join(parts[:i]), cfg.ignore)
+                   for i in range(1, len(parts) + 1))
 
     def _key(self, path):
         p = Path(path)

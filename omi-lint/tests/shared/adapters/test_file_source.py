@@ -1,6 +1,7 @@
 """FileSource: the real adapter over `walk.iter_files` and the filesystem."""
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 from helpers import make_project
 
@@ -44,6 +45,26 @@ class FileSourceTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 src.read(root / "plug/missing.py")
             self.assertEqual(cfg.apps[0].stack, "plugin")
+
+    def test_ignored_matches_the_path_glob(self):
+        # Catches: a created path under an ignore glob still checked.
+        cfg = SimpleNamespace(ignore=["web/legacy/**"])
+        self.assertTrue(FileSource().ignored(cfg, "web/legacy/x/A.tsx"))
+
+    def test_ignored_matches_an_ignored_parent_folder(self):
+        # Catches: the walk prunes at an ignored folder, so its children are never seen.
+        cfg = SimpleNamespace(ignore=["web/legacy"])
+        self.assertTrue(FileSource().ignored(cfg, "web/legacy/x/A.tsx"))
+
+    def test_ignored_does_not_match_a_sibling_path(self):
+        # Catches: an ignore glob for one folder ignoring everything else too.
+        cfg = SimpleNamespace(ignore=["web/legacy/**"])
+        self.assertFalse(FileSource().ignored(cfg, "web/src/A.tsx"))
+
+    def test_ignored_with_no_globs_is_false(self):
+        # Catches: every created path refused when no ignores are configured.
+        cfg = SimpleNamespace(ignore=[])
+        self.assertFalse(FileSource().ignored(cfg, "web/legacy/x/A.tsx"))
 
 
 if __name__ == "__main__":

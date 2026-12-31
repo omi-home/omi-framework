@@ -18,3 +18,7 @@ class FileSource(Protocol):
     def exists(self, path: Path) -> bool:
         """Whether a file is there (the plan check's on-disk probe)."""
         ...
+
+    def ignored(self, cfg, project_path: str) -> bool:
+        """Whether the walk prunes at `project_path` or one of its parent folders."""
+        ...
