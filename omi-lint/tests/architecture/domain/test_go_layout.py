@@ -3,7 +3,9 @@ import unittest
 
 import helpers  # noqa: F401
 
-from omi_lint.architecture.domain.go_layout import GoPlace, go_flat_fix, go_expected_test, go_place, go_test_source
+from omi_lint.architecture.domain.go_layout import (
+    GoPlace, go_flat_fix, go_expected_test, go_place, go_test_sources, has_build_tag,
+)
 
 
 class GoPlaceTest(unittest.TestCase):
@@ -46,15 +48,40 @@ class FlatTest(unittest.TestCase):
 
 class TestSourceTest(unittest.TestCase):
     def test_source(self):
-        self.assertEqual(go_test_source("internal/orders/usecase/create_order_test.go"),
-                         "internal/orders/usecase/create_order.go")
+        self.assertEqual(go_test_sources("internal/orders/usecase/create_order_test.go"),
+                         ["internal/orders/usecase/create_order.go"])
+
+    def test_internal_test_sources(self):
+        self.assertEqual(go_test_sources("internal/a/domain/x_internal_test.go"),
+                         ["internal/a/domain/x_internal.go", "internal/a/domain/x.go"])
+
+    def test_internal_name_source(self):
+        self.assertEqual(go_test_sources("internal/a/domain/internal_test.go"),
+                         ["internal/a/domain/internal.go"])
 
     def test_none(self):
         for rel in ("internal/orders/usecase/create_order.go", "cmd/api/main_test.go",
                     "internal/a/domain/export_test.go", "internal/a/domain/helpers_test.go",
                     "internal/a/domain/fake_repo_test.go", "internal/a/e2e/flow_test.go"):
             with self.subTest(rel):
-                self.assertIsNone(go_test_source(rel))
+                self.assertEqual(go_test_sources(rel), [])
+
+
+class BuildTagTest(unittest.TestCase):
+    def test_tag_before_package(self):
+        for text in ("//go:build integration\npackage domain\n",
+                     "// Copyright x\n//go:build integration && linux\n\npackage domain\n"):
+            with self.subTest(text=text):
+                self.assertTrue(has_build_tag(text))
+
+    def test_no_tag(self):
+        for text in ("package domain\n",
+                     "package domain\nvar s = \"//go:build x\"\n",
+                     "package domain\n//go:build x\n",
+                     " //go:build x\npackage domain\n",
+                     "//go:buildx\npackage domain\n"):
+            with self.subTest(text=text):
+                self.assertFalse(has_build_tag(text))
 
 
 class GoExpectedTestTest(unittest.TestCase):

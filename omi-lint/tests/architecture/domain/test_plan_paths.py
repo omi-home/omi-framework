@@ -37,6 +37,19 @@ class PathFinding(unittest.TestCase):
         self.assertTrue(problem.endswith(": mirror"))
         self.assertIsNone(path_finding("go", rel, lambda p: p == "internal/orders/usecase/create_order.go"))
 
+    def test_go_internal_test_accepts_either_source(self):
+        rel = "internal/a/domain/x_internal_test.go"
+        self.assertIsNone(path_finding("go", rel, lambda p: p == "internal/a/domain/x.go"))
+        self.assertIsNone(path_finding("go", rel, lambda p: p == "internal/a/domain/x_internal.go"))
+
+    def test_go_internal_test_without_sources(self):
+        problem, _ = path_finding("go", "internal/a/domain/x_internal_test.go", NONE, "app/")
+        self.assertEqual(
+            problem,
+            "test does not mirror an existing file (expected "
+            "app/internal/a/domain/x_internal.go or app/internal/a/domain/x.go): mirror",
+        )
+
     def test_web_flat_refused_for_react_and_next(self):
         for stack in ("react", "nextjs"):
             problem, _ = path_finding(stack, "src/features/orders/OrderList.tsx", NONE)

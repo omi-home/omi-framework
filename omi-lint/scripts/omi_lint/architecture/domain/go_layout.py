@@ -1,10 +1,12 @@
 """Where a Go file or package sits: area, feature, layer, technology (pure)."""
+import re
 from dataclasses import dataclass
 
 GO_LAYERS = ("domain", "usecase", "adapter")
 _EXEMPT_TESTS = ("main_test.go", "export_test.go", "helpers_test.go")
 _NO_TEST_NAMES = ("ports.go", "doc.go")
 _GENERATED = (".gen.go", "_gen.go", ".sql.go", ".pb.go")
+_BUILD_TAG = re.compile(r"^//go:build ")
 
 
 @dataclass(frozen=True)
@@ -51,15 +53,29 @@ def go_flat_fix(rel: str) -> str | None:
     return None
 
 
-def go_test_source(rel: str) -> str | None:
-    """The source a `_test.go` file needs beside it; None for no test or an exempt one."""
+def go_test_sources(rel: str) -> list[str]:
+    """The sources one of which must sit beside a `_test.go` file; [] for no test or an exempt one."""
     parts = _parts(rel)
     name = parts[-1] if parts else ""
     if not name.endswith("_test.go") or name in _EXEMPT_TESTS:
-        return None
+        return []
     if name.startswith("fake_") or "e2e" in parts[:-1]:
-        return None
-    return "/".join(parts[:-1] + [name.removesuffix("_test.go") + ".go"])
+        return []
+    base = name.removesuffix("_test.go")
+    sources = [base]
+    if base.endswith("_internal") and (short := base.removesuffix("_internal")):
+        sources.append(short)
+    return ["/".join(parts[:-1] + [s + ".go"]) for s in sources]
+
+
+def has_build_tag(text: str) -> bool:
+    """True when a `//go:build ` line comes before `package`."""
+    for line in text.splitlines():
+        if line.startswith("package ") or line == "package":
+            return False
+        if _BUILD_TAG.match(line.rstrip()):
+            return True
+    return False
 
 
 def go_expected_test(rel: str) -> str | None:

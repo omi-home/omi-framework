@@ -172,6 +172,46 @@ class CheckGo(unittest.TestCase):
         files["internal/orders/domain/order_test.go"] = 'package domain\nimport "net/http"\n'
         self.assertEqual(self.both(files), [])
 
+    def test_internal_test_accepts_named_source(self):
+        files = clean("")
+        files["internal/a/domain/x.go"] = "package domain\n"
+        files["internal/a/domain/x_internal_test.go"] = "package domain\n"
+        self.assertEqual(self.both(files), [])
+
+    def test_internal_test_accepts_exact_source(self):
+        files = clean("")
+        files["internal/a/domain/x_internal.go"] = "package domain\n"
+        files["internal/a/domain/x_internal_test.go"] = "package domain\n"
+        self.assertEqual(self.both(files), [])
+
+    def test_internal_test_without_sources(self):
+        files = clean("")
+        files["internal/a/domain/x_internal_test.go"] = "package domain\n"
+        (v,) = self.both(files)
+        self.assertEqual((v.rule, v.path), ("mirror", "internal/a/domain/x_internal_test.go"))
+        self.assertIn("internal/a/domain/x_internal.go or internal/a/domain/x.go", v.problem)
+        self.assertIn("internal/a/domain/x_internal.go", v.fix)
+
+    def test_build_tagged_test_without_source(self):
+        files = clean("")
+        files["internal/a/domain/flow_test.go"] = "//go:build integration\n\npackage domain\n"
+        self.assertEqual(self.both(files), [])
+
+    def test_build_tag_in_string_after_package_is_not_a_tag(self):
+        files = clean("")
+        files["internal/a/domain/flow_test.go"] = 'package domain\nvar s = "//go:build x"\n'
+        (v,) = self.both(files)
+        self.assertEqual((v.rule, v.path), ("mirror", "internal/a/domain/flow_test.go"))
+        self.assertIn("flow.go", v.fix)
+
+    def test_internal_test_file_name_only(self):
+        files = clean("")
+        files["internal/a/domain/internal_test.go"] = "package domain\n"
+        (v,) = self.both(files)
+        self.assertEqual((v.rule, v.path), ("mirror", "internal/a/domain/internal_test.go"))
+        self.assertIn("expected internal/a/domain/internal.go)", v.problem)
+        self.assertNotIn(" or ", v.problem)
+
     def test_section_divider(self):
         files = clean("")
         files["internal/orders/domain/order.go"] = "package domain\n// ------ part two\n"

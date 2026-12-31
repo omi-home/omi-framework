@@ -3,7 +3,7 @@ from typing import Callable
 
 from omi_lint.shared.domain.layer_table import LayerTable
 
-from .go_layout import GO_LAYERS, go_expected_test, go_flat_fix, go_place, go_test_source
+from .go_layout import GO_LAYERS, go_expected_test, go_flat_fix, go_place, go_test_sources
 from .go_layers import flat_fix as go_declared_flat_fix
 from .go_layers import layer_of
 from .web_layout import web_flat_fix, web_test_sources
@@ -23,7 +23,7 @@ def path_finding(stack: str, rel: str, exists: Callable[[str], bool],
     listed layer needs its `_test.go` as in the feature layout."""
     if stack == "go":
         fix = go_declared_flat_fix(layers, rel) if layers is not None else go_flat_fix(rel)
-        sources = [s] if (s := go_test_source(rel)) else []
+        sources = go_test_sources(rel)
         what = "Go file"
     elif stack in PLAN_STACKS:
         fix = web_flat_fix(rel, stack)
