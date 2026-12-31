@@ -20,6 +20,7 @@ erDiagram
     items ||--o{ item_events : "history of"
     items |o--o{ findings : "found in (found_in_item_id)"
     items |o--o{ findings : "fixed by (fixed_by_item_id)"
+    projects ||--o{ deleted_items : "record of"
     projects ||--o{ feedback_reports : has
     items |o--o| feedback_reports : "moved to (former_item_id)"
     feedback_reports |o--o{ feedback_reports : "same as (same_as_id)"
@@ -68,6 +69,25 @@ erDiagram
         integer milestone_id FK
         text plan_path
         integer plan_task_number
+        text plan_review "running|open|clean"
+        integer plan_review_findings
+    }
+    deleted_items {
+        integer project_id FK
+        integer number
+        text key UK
+        text kind
+        text title
+        text parent_key
+        text reason
+        text actor
+        text deleted_at
+        integer runs
+        integer input_tokens
+        integer output_tokens
+        integer cache_read_tokens
+        integer cache_creation_tokens
+        real cost_usd
     }
     item_labels {
         integer item_id FK
@@ -101,6 +121,8 @@ erDiagram
         integer item_id FK
         text state "working|waiting_slot"
         text signed_at
+        integer done_count
+        integer total_count
     }
     agent_runs {
         integer item_id FK
@@ -272,13 +294,14 @@ erDiagram
 - `schema_version`: one row per applied migration version.
 - `projects`: the workspace's project; v1 creates row 1 named after the workspace folder.
 - `milestones`: name (unique per project), due date, `open|closed`.
-- `items`: work items, key `<prefix>-<n>` (numbers never reused); kind `epic|feature|nfr|change|task|bug|chore` (shown as Epic, FR, NFR, CR, Task, Bug, Chore; v2 widened it from `feature|task|bug|chore` by rebuilding the table), status `todo|in_progress|in_review|done|blocked|cancelled` (v12 rebuilt `items` to add `cancelled`, every row kept), stage `ready|running|gate|review|merging|done|fixing|waiting` or null (`waiting` = stopped where main must act; the status is kept; v4 rebuilt `items` to widen the CHECK), priority `p0..p3`, risk `low|medium|high` or null (v6 rebuilt `items` to add `medium`, every row kept), level `low|medium|high` or null (v4; set by the plan's `**Level:**`; null runs at the task's risk, or `low` when risk is null too); `(plan_path, plan_task_number)` identifies an imported plan task (0 = the plan's feature); `parent_item_id` of an epic is null and an epic's children are `feature|nfr|change` (checked by the CLI).
+- `items`: work items, key `<prefix>-<n>` (numbers never reused); kind `epic|feature|nfr|change|task|bug|chore` (shown as Epic, FR, NFR, CR, Task, Bug, Chore; v2 widened it from `feature|task|bug|chore` by rebuilding the table), status `todo|in_progress|in_review|in_qc|done|blocked|cancelled` (v12 rebuilt `items` to add `cancelled`, v20 to add `in_qc`, for a parent under quality control, every row kept; v20 also gave each parent with children that was not `done` or `cancelled` the status of its children, logged as actor `board`), stage `ready|running|gate|review|merging|done|fixing|waiting` or null (`waiting` = stopped where main must act; the status is kept; v4 rebuilt `items` to widen the CHECK), priority `p0..p3`, risk `low|medium|high` or null (v6 rebuilt `items` to add `medium`, every row kept), level `low|medium|high` or null (v4; set by the plan's `**Level:**`; null runs at the task's risk, or `low` when risk is null too); `(plan_path, plan_task_number)` identifies an imported plan task (0 = the plan's feature); `plan_review` `running|open|clean` or null (v20; the state of a parent's plan review, null = not known or to come) and `plan_review_findings` (its open findings); `parent_item_id` of an epic is null and an epic's children are `feature|nfr|change` (checked by the CLI).
+- `deleted_items`: the record of each deleted item (v20): number (unique per project) and key, never used again, kind, title, the parent's key, reason, `actor`, `deleted_at`, and the count, tokens and cost of its runs. The keys are kept as history, not foreign keys: the items are gone.
 - `item_labels`: free labels per item.
 - `item_files`: the task's files from the plan (`create|modify|test`), POSIX paths relative to the repo; used for file locks and finding match. `origin` (v13) is `plan` (from the plan) or `scope` (a test or doc file the squad added to Files during a run); a plan re-import replaces the plan files and drops `scope` rows of a `done`/`cancelled` item, but keeps them while the item is open.
 - `item_dependencies`: item depends on another item; no self-dependency, no cycles (checked by the CLI).
 - `item_links`: `spec|plan|design|branch|pr` targets.
 - `file_locks`: files held by an item, unique per `(repo_path, path)`; `repo_path` is `''` when the item has no repo.
-- `live_signs`: one sign of life per item the squad works on (v16): `working|waiting_slot` and `signed_at`, rewritten every 30 seconds while the command holds the item and removed when it lets go; no item event is written.
+- `live_signs`: one sign of life per item the squad works on (v16): `working|waiting_slot`, `signed_at` and (v20) an optional progress count, `done_count` of `total_count`, rewritten every 30 seconds while the command holds the item and removed when it lets go; no item event is written.
 - `merge_queue`: one row per queued item, `queued|merging`; order = row id (requeue re-inserts at the end).
 - `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome, and (v4) the name of the account it used (`account`, kept as history, not a foreign key: accounts may be deleted), and (v4) the skills it used (`skills`, a JSON object of skill name → count such as `{"omi-skills:execute": 1}`, null when unknown).
 - `item_events`: history of every item field change (actor, field, old → new).

@@ -6,7 +6,8 @@ _STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NU
 
 # items rebuilt with `waiting` in the stage CHECK (SQLite cannot widen a CHECK) and the level column last, as
 # ALTER TABLE ADD COLUMN placed it. Used by migration 4, with risk widened by migration 6, with status widened by
-# migration 12, and by _widen_stage for a dev board that applied a draft of it.
+# migration 12, with status widened and the plan review added by migration 20, and by _widen_stage for a dev board
+# that applied a draft of migration 4.
 _ITEMS_REBUILD = f"""
 CREATE TABLE items_new (
     id INTEGER PRIMARY KEY,
@@ -37,6 +38,27 @@ DROP TABLE items;
 ALTER TABLE items_new RENAME TO items;
 CREATE INDEX items_parent_item_id ON items(parent_item_id);
 CREATE INDEX items_milestone_id ON items(milestone_id);
+"""
+
+# Migration 20 gives the open parents of these kinds the status their children have, and logs it as `board`. A copy of
+# the rule at that version: a migration does not import a use case.
+_PARENTS_FOLLOW_CHILDREN = f"""
+CREATE TEMP TABLE parent_status AS
+SELECT p.id, p.status AS old_status,
+       CASE WHEN sum(c.status NOT IN ('done','cancelled')) = 0 THEN
+                CASE WHEN p.kind <> 'epic' AND p.plan_path IS NOT NULL AND sum(c.status = 'done') > 0
+                     THEN 'in_review' ELSE 'done' END
+            WHEN sum(c.status NOT IN ('todo','cancelled')) > 0 THEN 'in_progress'
+            ELSE 'todo' END AS new_status
+FROM items p JOIN items c ON c.parent_item_id = p.id
+WHERE p.kind IN ({{kinds}}) AND p.status NOT IN ('done','cancelled')
+GROUP BY p.id;
+DELETE FROM temp.parent_status WHERE new_status = old_status;
+INSERT INTO item_events(item_id, actor, field, old_value, new_value)
+SELECT id, 'board', 'status', old_status, new_status FROM temp.parent_status ORDER BY id;
+UPDATE items SET status = (SELECT new_status FROM temp.parent_status s WHERE s.id = items.id), updated_at = {_NOW}
+WHERE id IN (SELECT id FROM temp.parent_status);
+DROP TABLE temp.parent_status;
 """
 
 MIGRATIONS: list[str] = [
@@ -585,6 +607,50 @@ FROM (
       AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_item_id = i.id)
 ) ORDER BY position;
 """,
+    # 20: status accepts in_qc, and a parent keeps the state of its plan review (items rebuilt: SQLite cannot widen a
+    # CHECK); a sign of life may carry a count; a record of each deleted item. Every row, id and index is kept, then
+    # the open parents get the status of their children, the epics last: they read the new status of their features.
+    _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").replace(
+        "status IN ('todo','in_progress','in_review','done','blocked')",
+        "status IN ('todo','in_progress','in_review','in_qc','done','blocked','cancelled')").replace(
+        "    level TEXT CHECK (level IN ('low','medium','high')),\n",
+        "    level TEXT CHECK (level IN ('low','medium','high')),\n"
+        "    plan_review TEXT CHECK (plan_review IN ('running','open','clean')),\n"
+        "    plan_review_findings INTEGER,\n").format(fill=", NULL, NULL") + f"""
+CREATE TABLE live_signs_new (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL UNIQUE REFERENCES items(id),
+    state TEXT NOT NULL CHECK (state IN ('working','waiting_slot')),
+    signed_at TEXT NOT NULL,
+    done_count INTEGER,
+    total_count INTEGER,
+    {_STAMPS}
+);
+INSERT INTO live_signs_new(id, item_id, state, signed_at, created_at, updated_at)
+SELECT id, item_id, state, signed_at, created_at, updated_at FROM live_signs;
+DROP TABLE live_signs;
+ALTER TABLE live_signs_new RENAME TO live_signs;
+CREATE TABLE deleted_items (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    parent_key TEXT,
+    reason TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    runs INTEGER,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_creation_tokens INTEGER,
+    cost_usd REAL,
+    {_STAMPS},
+    UNIQUE (project_id, number)
+);
+""" + _PARENTS_FOLLOW_CHILDREN.format(kinds="'feature','nfr','change'") + _PARENTS_FOLLOW_CHILDREN.format(kinds="'epic'"),
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
