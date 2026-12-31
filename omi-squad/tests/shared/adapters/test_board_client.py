@@ -145,6 +145,15 @@ class BoardClientTests(unittest.TestCase):
         self.assertEqual(argv[pos:pos + 4], ["live", "beat", "OMI-1=working", "OMI-2=waiting_slot"])
         self.assertEqual(run.call_args.kwargs.get("timeout"), 10)
 
+    def test_live_beat_with_count_argv(self):
+        # Catches: a beat with a count losing its `:<done>/<total>` in the board argv.
+        ok = subprocess.CompletedProcess([], 0, '{"states": {}}', "")
+        with mock.patch.object(board_mod.subprocess, "run", return_value=ok) as run:
+            self.board.live_beat({"OMI-1": ("working", (14, 36)), "OMI-2": "waiting_slot"})
+        argv = run.call_args.args[0]
+        pos = argv.index("live")
+        self.assertEqual(argv[pos:pos + 4], ["live", "beat", "OMI-1=working:14/36", "OMI-2=waiting_slot"])
+
     def test_live_clear_argv(self):
         # Catches: the clear argv naming the wrong key or action.
         ok = subprocess.CompletedProcess([], 0, '{"keys": ["OMI-1"]}', "")

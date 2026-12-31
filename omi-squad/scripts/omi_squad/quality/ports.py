@@ -1,4 +1,5 @@
 """Quality ports: the outside capabilities the quality use cases call (protocols + the Ports bundle)."""
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -90,6 +91,11 @@ class Warnings(Protocol):
     def warn(self, text: str) -> None: ...
 
 
+class Signs(Protocol):
+    """Live signs of life, with an optional count of what a run has finished."""
+    def progress(self, key: str, read: Callable[[], tuple[int, int] | None]) -> None: ...
+
+
 @dataclass(frozen=True)
 class Ports:
     board: Board
@@ -104,3 +110,4 @@ class Ports:
     locks: Locks
     host_docker: HostDocker
     warnings: Warnings
+    signs: Signs

@@ -1,5 +1,7 @@
 """quality-control <repo>: write the criteria of the features since the last release, run the quality control
 agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows)."""
+from collections.abc import Callable
+
 from ..domain.criteria import criteria_for, merge_equal
 from ..domain.docker_changes import Resource, changes
 from ..domain.report import (PARTIAL, _carried_rows, _render_report, _with_partial, parse_report, partial_line,
@@ -129,6 +131,18 @@ def _keep_partial(p: Ports, key: str, sha: str, criteria: list[dict], check_ids:
     return kept
 
 
+def _progress(p: Ports, key: str, criteria: list[dict], check_ids: set[str],
+              carried: list[dict]) -> Callable[[], tuple[int, int]]:
+    """What a beat reports: the carried PASS rows plus the whole rows of asked criteria in acceptance.md."""
+    total = len(criteria)
+
+    def read() -> tuple[int, int]:
+        written = {row["id"] for row in _whole_rows(p.reports.report_text(key) or "") if row["id"] in check_ids}
+        return len(carried) + len(written), total
+
+    return read
+
+
 def _keep_partial_or_remove(p: Ports, key: str, *args) -> None:
     """For a run that raised: `_keep_partial`, or no acceptance.md at all when that fails, so no raw agent file can
     pass the release gate. Raises nothing: the run's own exception goes on."""
@@ -252,6 +266,8 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str,
         return None, rows, []
     before, notes = {}, []
     try:
+        # Show the preparation on the board before the Docker clean, and end done in every case.
+        p.board.move_stage(key, "running")
         if sq.quality_control_docker:
             # What a killed run left goes first. Before the report goes: it raises when Docker is away.
             p.containers.remove_group(key)
@@ -262,16 +278,13 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str,
         cited = sorted({row["source"].rpartition(":")[0] or row["source"]
                         for row in criteria if row["id"] in check_ids and row.get("source")})
         p.reports.copy_context(key, cited)
-        p.reports.snapshot_board(key)   # before `review`: a failure here must not strand the chore at review
+        p.reports.snapshot_board(key)
         # F1: the previous report must not survive into this run (carried rows are already read above). Only now: a
         # failure before the agent keeps it.
         p.reports.remove_report(key)
         rows, kept = None, None
-        # F7: stage review while the agent runs.
-        # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
-        # _chore_key/reports find the chore whatever its stage.
         try:
-            p.board.move_stage(key, "review")
+            p.signs.progress(key, _progress(p, key, criteria, check_ids, carried))
             # The container is created from the browser image, not the base one (F-68); "docker-cli" also gives it
             # the host's Docker, which only this role may get.
             extra = ("browser", "docker-cli") if sq.quality_control_docker else ("browser",)
@@ -288,10 +301,7 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str,
             raise
         finally:
             # only after the rewrite: a dead daemon cannot leave the agent's raw file trusted
-            try:
-                notes = _leave_docker(p, sq, key, before, notes)
-            finally:
-                p.board.move_stage(key, "done")
+            notes = _leave_docker(p, sq, key, before, notes)
         kept_notes = [kept] if kept else []
         if outcome.kind != "ok":
             return Stop(key, outcome.kind, _joined(outcome.detail, kept_notes + notes)), [], []
@@ -302,6 +312,10 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str,
     except BaseException as exc:
         _carry(p, repo, exc, notes)
         raise
+    finally:
+        # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
+        # _chore_key/reports find the chore whatever its stage.
+        p.board.move_stage(key, "done")
 
 
 def _bug_files(board: Board, crit: dict, row: dict) -> list[dict] | None:

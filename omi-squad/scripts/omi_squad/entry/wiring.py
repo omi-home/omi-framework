@@ -223,8 +223,8 @@ def quality_ports(sq: Squad, board: BoardClient) -> QualityPorts:
     signs = LiveSigns(board)
     return QualityPorts(board=board, agents=_Agents(sq, board, signs=signs), containers=DockerContainers(sq), plan=_Plan(sq, board),
                         release=PluginFiles(sq), reports=files, docs=files, git=files, state=files,
-                        locks=MergeLock(sq, signs=signs), host_docker=HostDocker(sq),
-                        warnings=StderrWarnings())
+                         locks=MergeLock(sq, signs=signs), host_docker=HostDocker(sq),
+                         warnings=StderrWarnings(), signs=signs)
 
 
 class _Quality:

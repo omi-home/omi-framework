@@ -392,6 +392,75 @@ class LiveSignsTest(unittest.TestCase):
         signs.stop("OMI-1")
         signs.stop("OMI-2")
 
+    def test_progress_is_read_on_each_beat_outside_the_lock(self):
+        # Catches: a count read only once, or read under the lock so another sign change waits for it.
+        board = FakeBoard()
+        entered, release = threading.Event(), threading.Event()
+        reads = []
+
+        def read():
+            reads.append(1)
+            if len(reads) == 1:
+                entered.set()
+                release.wait(timeout=5)
+            return 14, 36
+
+        _, signs = self.make(board=board, interval=0.02)
+        self.addCleanup(release.set)
+        signs.start("OMI-1")
+        self.assertTrue(wait_for(lambda: board.snapshot()[0] == [{"OMI-1": "working"}]))
+        signs.progress("OMI-1", read)
+        self.assertTrue(entered.wait(timeout=5), board.snapshot())
+        began = time.time()
+        signs.waiting("OMI-1")
+        self.assertLess(time.time() - began, 2)
+        release.set()
+        self.assertTrue(wait_for(lambda: board.snapshot()[0][-1:] == [{"OMI-1": ("waiting_slot", (14, 36))}],
+                                 timeout=5), board.snapshot())
+        self.assertTrue(wait_for(lambda: len(reads) >= 2, timeout=2))
+        signs.stop("OMI-1")
+
+    def test_progress_does_not_beat_oftener_than_the_interval(self):
+        # Catches: setting a read waking the writer at once, so a beat arrives sooner than every 30 s.
+        board, signs = self.make(interval=30)
+        signs.start("OMI-1")
+        self.assertTrue(wait_for(lambda: board.snapshot()[0] == [{"OMI-1": "working"}]))
+        signs.progress("OMI-1", lambda: (14, 36))
+        time.sleep(0.2)
+        self.assertEqual(board.snapshot()[0], [{"OMI-1": "working"}])
+        signs.stop("OMI-1")
+
+    def test_stop_forgets_the_progress(self):
+        # Catches: a restarted key still sending the old count after stop.
+        board, signs = self.make(interval=0.02)
+        signs.start("OMI-1")
+        signs.progress("OMI-1", lambda: (14, 36))
+        self.assertTrue(wait_for(lambda: board.snapshot()[0][-1:] == [{"OMI-1": ("working", (14, 36))}]))
+        signs.stop("OMI-1")
+        self.assertTrue(wait_for(lambda: board.snapshot()[1] == ["OMI-1"]))
+        signs.start("OMI-1")
+        self.assertTrue(wait_for(lambda: board.snapshot()[0][-1:] == [{"OMI-1": "working"}]))
+        signs.stop("OMI-1")
+
+    def test_progress_read_that_raises_sends_the_beat_without_a_count(self):
+        # Catches: a broken read stopping the beat or killing the writer thread.
+        board, signs = self.make(interval=0.02)
+        signs.start("OMI-1")
+        self.assertIsNone(signs.progress("OMI-1", lambda: 1 / 0))
+        self.assertTrue(wait_for(lambda: len(board.snapshot()[0]) >= 2, timeout=2))
+        self.assertTrue(all(b == {"OMI-1": "working"} for b in board.snapshot()[0]))
+        signs.stop("OMI-1")
+
+    def test_progress_of_an_unknown_key_never_raises(self):
+        # Catches: `progress` starting a sign nobody started here, or raising on it.
+        board, signs = self.make(interval=30)
+        signs.progress("OMI-9", lambda: (1, 2))
+        signs.stop("OMI-9")
+        self.assertEqual(board.snapshot(), ([], []))
+        signs.start("OMI-1")
+        self.assertTrue(wait_for(lambda: board.snapshot()[0] == [{"OMI-1": "working"}]))
+        signs.stop("OMI-1")
+
 
 if __name__ == "__main__":
     unittest.main()
