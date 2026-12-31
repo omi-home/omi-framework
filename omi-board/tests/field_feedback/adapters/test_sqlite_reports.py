@@ -98,9 +98,18 @@ def test_list_is_by_number_with_worked_out_status_and_fixes_by_number(board):
 
 def test_list_reads_all_fixes_in_one_query(board):
     reports = SqliteReports(board)
+    keys = []
     for n in range(3):
         key = _add(reports, title=f"problem {n}")
         _link(board, key, _fix_item(board, f"Fix {n}", "todo"))
+        keys.append(key)
+    former_item_id = _fix_item(board, "Former report", "done")
+    with transaction(board):
+        board.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                      " former_item_id) VALUES (1, 4, 'FB-4', 'bug', '', 'former', 'body', ?)", (former_item_id,))
+        first_id = board.execute("SELECT id FROM feedback_reports WHERE key=?", (keys[0],)).fetchone()[0]
+        former_id = board.execute("SELECT id FROM feedback_reports WHERE key='FB-4'").fetchone()[0]
+        board.execute("UPDATE feedback_reports SET same_as_id=? WHERE id=?", (former_id, first_id))
     selects = []
 
     def trace(sql):
@@ -111,5 +120,17 @@ def test_list_reads_all_fixes_in_one_query(board):
         rows = reports.list()
     finally:
         board.set_trace_callback(None)
-    assert len(rows) == 3
+    assert len(rows) == 4
     assert sum("feedback_fixes" in s for s in selects) == 1
+    assert len(selects) == 2
+    by_key = {r["key"]: r for r in rows}
+    assert by_key["FB-4"]["former_item"] == "OMI-4"
+    assert by_key[keys[0]]["same_as"] == "FB-4"
+    selects.clear()
+    board.set_trace_callback(trace)
+    try:
+        d = reports.get(keys[0])
+    finally:
+        board.set_trace_callback(None)
+    assert len(selects) == 2
+    assert d["same_as"] == "FB-4"
