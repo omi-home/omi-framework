@@ -27,7 +27,7 @@ def board(tmp_path):
 def test_beat_two_items_and_second_beat_replaces_state(board):
     conn, _, cp = board
     with transaction(conn):
-        beat(cp, {"OMI-1": "working", "OMI-2": "waiting_slot"})
+        beat(cp, {"OMI-1": ("working", None, None), "OMI-2": ("waiting_slot", None, None)})
     signs = live_signs(cp)
     assert set(signs) == {"OMI-1", "OMI-2"}
     assert signs["OMI-1"]["state"] == "working"
@@ -35,7 +35,7 @@ def test_beat_two_items_and_second_beat_replaces_state(board):
     assert re.match(STAMP, signs["OMI-1"]["at"])
     first_at = signs["OMI-1"]["at"]
     with transaction(conn):
-        beat(cp, {"OMI-1": "waiting_slot"})
+        beat(cp, {"OMI-1": ("waiting_slot", None, None)})
     # timestamps are millisecond stamps; the second beat may share the first one's
     # millisecond when the calls run back to back, so only the state change is strict here.
     signs = live_signs(cp)
@@ -48,7 +48,7 @@ def test_beat_two_items_and_second_beat_replaces_state(board):
 def test_clear_one_and_key_without_sign(board):
     conn, _, cp = board
     with transaction(conn):
-        beat(cp, {"OMI-1": "working", "OMI-2": "working"})
+        beat(cp, {"OMI-1": ("working", None, None), "OMI-2": ("working", None, None)})
         clear(cp, ["OMI-1"])
     assert set(live_signs(cp)) == {"OMI-2"}
     with transaction(conn):
@@ -63,7 +63,7 @@ def test_unknown_state_errors_and_writes_nothing(board):
     conn, _, cp = board
     with transaction(conn):
         with pytest.raises(BoardError) as exc:
-            beat(cp, {"OMI-1": "idle"})
+            beat(cp, {"OMI-1": ("idle", None, None)})
     assert str(exc.value) == "unknown live state 'idle'; known: working, waiting_slot"
     assert live_signs(cp) == {}
 
@@ -72,7 +72,7 @@ def test_unknown_key_with_good_one_writes_nothing(board):
     conn, _, cp = board
     with transaction(conn):
         with pytest.raises(BoardError):
-            beat(cp, {"OMI-1": "working", "OMI-9": "working"})
+            beat(cp, {"OMI-1": ("working", None, None), "OMI-9": ("working", None, None)})
     assert live_signs(cp) == {}
 
 
@@ -80,6 +80,19 @@ def test_no_item_event(board):
     conn, ip, cp = board
     before = {k: len(history(ip, k)) for k in ("OMI-1", "OMI-2")}
     with transaction(conn):
-        beat(cp, {"OMI-1": "working"})
+        beat(cp, {"OMI-1": ("working", None, None)})
         clear(cp, ["OMI-1"])
     assert {k: len(history(ip, k)) for k in ("OMI-1", "OMI-2")} == before
+
+
+def test_beat_carries_a_count_and_a_later_beat_without_it_clears_it(board):
+    # Catches: a sign dropping its count or keeping an old count after a beat without one.
+    conn, _, cp = board
+    with transaction(conn):
+        beat(cp, {"OMI-1": ("working", 14, 36)})
+    sign = live_signs(cp)["OMI-1"]
+    assert (sign["state"], sign["done"], sign["total"]) == ("working", 14, 36)
+    with transaction(conn):
+        beat(cp, {"OMI-1": ("working", None, None)})
+    sign = live_signs(cp)["OMI-1"]
+    assert (sign["state"], sign["done"], sign["total"]) == ("working", None, None)

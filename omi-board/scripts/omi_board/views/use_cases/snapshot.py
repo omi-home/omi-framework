@@ -71,7 +71,8 @@ def _item_extra(p: Ports, row, stage_events, queued_keys, signs, waits) -> dict:
         if last else None,
         open_findings=p.views.open_findings_count(item_id),
         trail=trail, reworks=reworks,
-        agents={"engineer": agent(runs, "eng"), "review": agent(runs, "rev")})
+        agents={"engineer": agent(runs, "eng"), "review": agent(runs, "rev"),
+                "quality": agent(runs, "quality-control-engineer")})
     return data
 
 

@@ -274,16 +274,31 @@ class Snapshot(unittest.TestCase):
             self.assertEqual({k: got[key][k] for k in expected}, expected)
 
     def test_live_sign(self):
-        # Catches: an item's sign of life (or its absence) missing from the snapshot.
+        # Catches: an item's sign of life (or its absence) or its count missing from the snapshot.
         self.assertIsNone(self.items()[self.t1]["live"])
-        run_cli(self.root, "live", "beat", self.t1 + "=working", self.t3 + "=waiting_slot")
+        run_cli(self.root, "live", "beat", self.t1 + "=working:14/36", self.t3 + "=waiting_slot")
         items = self.items()
         self.assertEqual(items[self.t1]["live"]["state"], "working")
         self.assertTrue(items[self.t1]["live"]["at"])
+        self.assertEqual((items[self.t1]["live"]["done"], items[self.t1]["live"]["total"]), (14, 36))
         self.assertEqual(items[self.t3]["live"]["state"], "waiting_slot")
+        self.assertEqual((items[self.t3]["live"]["done"], items[self.t3]["live"]["total"]), (None, None))
         self.assertIsNone(items[self.t2]["live"])
         run_cli(self.root, "live", "clear", self.t1)
         self.assertIsNone(self.items()[self.t1]["live"])
+
+    def test_quality_agent_in_snapshot(self):
+        # Catches: a quality control run missing from agents, or an item without one showing a quality agent.
+        chore = run_cli_json(self.root, "add", "chore", "Quality control")["key"]
+        run_cli(self.root, "agent-run", "add", chore, "--slot", "quality-control-engineer",
+                "--profile", "quality-control-engineer", "--model", "opus", "--harness", "claudecode",
+                "--outcome", "pass")
+        items = self.items()
+        quality = items[chore]["agents"]["quality"]
+        self.assertEqual((quality["slot"], quality["profile"], quality["model"], quality["harness"]),
+                         ("quality-control-engineer", "quality-control-engineer", "opus", "claudecode"))
+        self.assertTrue(quality["at"])
+        self.assertIsNone(items[self.t1]["agents"]["quality"])
 
     def test_first_fixing_is_not_a_rework_from_the_newest_event(self):
         # Catches: a first hand-placed `fixing` reading the newest event as its predecessor, so an item
@@ -385,7 +400,7 @@ class SnapshotWholeDict(unittest.TestCase):
                  "live": None,
                  "stage_since": None, "stage_before": None, "cost_usd": 0, "runs": 0, "last_run": None,
                  "open_findings": 0, "trail": {}, "reworks": {},
-                 "agents": {"engineer": None, "review": None}},
+                 "agents": {"engineer": None, "review": None, "quality": None}},
                 {"key": "OMI-2", "kind": "task", "title": "Build it", "status": "todo", "stage": None,
                  "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
                  "estimate": None, "repo": None, "plan_task_number": None, "parent": "OMI-1", "milestone": None,
@@ -397,7 +412,7 @@ class SnapshotWholeDict(unittest.TestCase):
                  "open_findings": 1, "trail": {}, "reworks": {},
                  "agents": {"engineer": {"slot": "eng-1", "model": "opus", "effort": None, "profile": None,
                                          "harness": None, "account": None, "outcome": "pass", "at": "T"},
-                            "review": None}},
+                            "review": None, "quality": None}},
             ],
             "locks": [],
             "queue": [],
