@@ -106,6 +106,9 @@ def test_review_and_finding_constraints(board):
         conn.execute("INSERT INTO plan_reviews(document_id, version_id, round, kind) VALUES (?,?,1,'reviewed')",
                      (999, v1))
     with pytest.raises(sqlite3.IntegrityError), transaction(conn):
+        conn.execute("INSERT INTO plan_reviews(document_id, version_id, round, kind) VALUES (?,?,1,'reviewed')",
+                     (doc_id, 999))
+    with pytest.raises(sqlite3.IntegrityError), transaction(conn):
         conn.execute("INSERT INTO plan_reviews(document_id, version_id, round, kind) VALUES (?,?,1,'unknown')",
                      (doc_id, v1))
     with pytest.raises(sqlite3.IntegrityError), transaction(conn):

@@ -1,12 +1,9 @@
-from omi_board.shared.adapters.sqlite.connection import NOW_SQL, transaction
+from omi_board.shared.adapters.sqlite.connection import NOW_SQL
 
 
 class SqlitePlanReviews:
     def __init__(self, conn):
         self.conn = conn
-
-    def transaction(self):
-        return transaction(self.conn)
 
     def add(self, document_id, version_id, round, kind, reason, findings: list[dict]) -> int:
         review_id = self.conn.execute(
