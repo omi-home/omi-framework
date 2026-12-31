@@ -26,6 +26,7 @@ def add_report(p: Ports, *, kind, title, body, project: str | None, blocked: boo
         key = p.reports.add(kind, plugin.strip(), rest.strip(), body=body, blocked=blocked)
         new = True
     else:
+        match = p.reports.get(match["key"])
         key, body, new = match["key"], add_occurrence(match["body"], line), False
         fields = {"body": body}
         if blocked and not match["blocked"]:
