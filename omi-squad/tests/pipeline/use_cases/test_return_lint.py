@@ -21,7 +21,7 @@ class Engineer:
     def refresh_packet(self, key):
         pass
 
-    def resume(self, key, message_file, profile=None):
+    def resume(self, key, message_file, profile=None, prefer=None):
         self.resumed.append((message_file, profile))
         result = self.results.pop(0) if self.results else None
         if result is not None:
@@ -126,7 +126,7 @@ class ReturnLint(unittest.TestCase):
     def test_infra_error_is_not_counted(self):
         # Catches: a return counted before its resume, so a failed resume uses up one of the two returns.
         class Broken(Engineer):
-            def resume(self, key, message_file, profile=None):
+            def resume(self, key, message_file, profile=None, prefer=None):
                 self.resumed.append((message_file, profile))
                 raise InfraError("resume cut off")
 

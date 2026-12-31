@@ -12,6 +12,13 @@ class WiringTests(PipelineBase):
             wiring._Agents(self.sq, self.board).resume("OMI-2", "/runs/OMI-2/fix-1.md", "eng-b")
         self.assertEqual(resume.call_args.kwargs["profile"], "eng-b")
 
+    def test_agents_bridge_forwards_prefer(self):
+        # Catches: the wiring bridge dropping `prefer` before agents' resume.
+        from omi_squad.entry import wiring
+        with mock.patch.object(wiring.agents_dispatch, "resume") as resume:
+            wiring._Agents(self.sq, self.board).resume("OMI-2", "/runs/OMI-2/fix-1.md", prefer="eng-b")
+        self.assertEqual(resume.call_args.kwargs["prefer"], "eng-b")
+
     def test_agents_bridge_forwards_finished(self):
         # Catches: the wiring bridge dropping `finished` before agents' collect.
         from omi_squad.entry import wiring

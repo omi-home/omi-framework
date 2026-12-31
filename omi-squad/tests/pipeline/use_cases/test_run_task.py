@@ -18,6 +18,28 @@ from omi_squad.shared.domain.errors import InfraError
 from omi_squad.shared.domain.paths import runs_dir
 
 
+class FailedRoundsProfile(PipelineBase):
+    """Two failed gate rounds move the next engineer run to another profile of the level, unless main named one."""
+
+    def _two_gate_failures(self, profile=None):
+        self.board.call("squad-config", "profile", "add", "eng-b", "--role", "engineer",
+                        "--model", "sonnet", "--effort", "low", "--level", "low")
+        self.fake.verify_plan.write_text("1 1")
+        stop = run_task(self.ports(), self.sq, "OMI-2", profile=profile)
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        return [r["profile"] for r in self.board.call("agent-run", "list", "OMI-2")["runs"]
+                if r["slot"] == "engineer"]
+
+    def test_two_gate_failures_move_the_third_engineer_run_to_the_other_profile(self):
+        # Catches: the third engineer run staying on the profile that failed twice.
+        self.assertEqual(self._two_gate_failures(), ["engineer-low", "engineer-low", "eng-b"])
+
+    def test_named_profile_stays_after_two_gate_failures(self):
+        # Catches: `run --profile A` not recorded in state, so the gate rounds switch away from A.
+        self.assertEqual(self._two_gate_failures(profile="engineer-low"),
+                         ["engineer-low", "engineer-low", "engineer-low"])
+
+
 class ReportNudge(PipelineBase):
     """An engineer run without a valid report gets one resume to write it, never counted."""
 
@@ -94,7 +116,7 @@ class ReportNudge(PipelineBase):
                 self.dispatched += 1
                 return self.outcomes.pop(0)
 
-            def resume(self, key, message_file, profile=None):
+            def resume(self, key, message_file, profile=None, prefer=None):
                 self.resumed.append(message_file)
                 return self.outcomes.pop(0)
 
@@ -106,7 +128,7 @@ class ReportNudge(PipelineBase):
         # Catches: `fix --profile` dropped between run_task's fix start and the agents port.
         ports, agents = self._cut_off_ports([Outcome("infra", "stop here")])
         seen = []
-        agents.resume = lambda key, message_file, profile=None: seen.append(profile) or Outcome("infra", "x")
+        agents.resume = lambda key, message_file, profile=None, prefer=None: seen.append(profile) or Outcome("infra", "x")
         self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("again\n", encoding="utf-8")
         run_task(ports, self.sq, "OMI-2", start="fix", profile="eng-b", message_file="/runs/OMI-2/fix-1.md")
@@ -119,7 +141,7 @@ class ReportNudge(PipelineBase):
         ports, agents = self._cut_off_ports([Outcome("cut_off", self.CUT_OFF), Outcome("ok", "")])
         seen = []
 
-        def resume(key, message_file, profile=None):
+        def resume(key, message_file, profile=None, prefer=None):
             seen.append((message_file, (self.fake.runs("OMI-2") / "cutoff-resume.md").read_text(encoding="utf-8")))
             cwd = self.fake.host
             (cwd / "a.go").write_text("package a // mine\n", encoding="utf-8")
@@ -155,7 +177,7 @@ class ReportNudge(PipelineBase):
         # The first resume (the counted round itself) is cut_off; the free cut-off resume hits quota.
         seen = []
 
-        def resume(key, message_file, profile=None):
+        def resume(key, message_file, profile=None, prefer=None):
             seen.append(message_file)
             return agents.outcomes.pop(0)
 
@@ -437,7 +459,7 @@ class RescueFirst(PipelineBase):
                 if report:
                     (folder / "report.md").write_text(report, encoding="utf-8")
 
-            def resume(self, key, message_file, profile=None):
+            def resume(self, key, message_file, profile=None, prefer=None):
                 seen.append(message_file)
                 return resumed
         return dataclasses.replace(ports, agents=Agents())
@@ -484,7 +506,7 @@ class RescueFirst(PipelineBase):
             with self.subTest(killed=killed):
                 self.board.move_stage("OMI-2", "running")
                 want, profiles, ports = ["eng-b"] * len(outcomes), [], self._ports()
-                ports.agents.resume = lambda key, message_file, profile=None: \
+                ports.agents.resume = lambda key, message_file, profile=None, prefer=None: \
                     profiles.append(profile) or Outcome(outcomes.pop(0), "x")
                 with mock.patch.object(run_task_use, "_collect_killed", return_value=Stop("OMI-2", killed, "x")):
                     self._run(ports, profile="eng-b")
@@ -501,7 +523,7 @@ class RescueFirst(PipelineBase):
                 self.board.move_stage("OMI-2", "running")
                 profiles, outcomes = [], [resumed, "ok"]
                 ports = self._ports("Status: DONE\nRulings: none\n")
-                ports.agents.resume = lambda key, message_file, profile=None: \
+                ports.agents.resume = lambda key, message_file, profile=None, prefer=None: \
                     profiles.append(profile) or Outcome(outcomes.pop(0), "")
                 self._run(ports, profile="eng-b")
                 self.assertEqual(profiles, want)
