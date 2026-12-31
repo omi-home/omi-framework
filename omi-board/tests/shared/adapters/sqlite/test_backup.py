@@ -1,7 +1,6 @@
 """omi_board.shared.adapters.sqlite.backup: backup()."""
 import io
 import os
-import re
 import stat
 import tempfile
 import unittest
@@ -10,10 +9,8 @@ from unittest import mock
 
 from helpers import make_root
 from omi_board.shared.adapters.sqlite import schema
-from omi_board.shared.adapters.sqlite.backup import backup
+from omi_board.shared.adapters.sqlite.backup import _BACKUP, backup
 from omi_board.shared.adapters.sqlite.connection import open_board
-
-_ROTATING = re.compile(r"^board-\d{8}T\d{6}Z(?:-\d+)?\.db$")
 
 
 class Backup(unittest.TestCase):
@@ -45,7 +42,7 @@ class Backup(unittest.TestCase):
             backup(root)
         self.assertTrue(copies[0].exists())
         self.assertEqual(len([p for p in (root / ".omi/board/backups").glob("board-*.db")
-                              if _ROTATING.match(p.name)]), 10)
+                              if _BACKUP.match(p.name)]), 10)
 
 
 if __name__ == "__main__":

@@ -17,7 +17,10 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 
 - `<workspace>/.omi/board/board.db`: SQLite, WAL mode, `busy_timeout` 5 s, so parallel processes can write. Schema and erDiagram: [docs/database/board.md](docs/database/board.md).
 - `<workspace>/.omi/board/backups/board-<UTC time>.db`: `import-plan` makes one when the board already has items; `backup` makes one on demand; the newest 10 are kept.
-- `<workspace>/.omi/board/backups/board-before-v<n>-<UTC time>.db`: made before the first command upgrades an older board to schema v`<n>`; the stderr notice gives the path. These copies are never rotated out by `backup`. To go back: stop every omi-board and squad command, install the older plugins, delete `board.db-wal` and `board.db-shm`, then copy the file over `board.db` (use the path from the notice in place of the example below).
+- `<workspace>/.omi/board/backups/board-before-v<n>-<UTC time>.db`: made before the first command upgrades an older board to schema v`<n>`; the stderr notice gives the path. These copies are never rotated out by `backup`.
+- Item keys are `<prefix>-<n>` (`OMI-12`), findings `F-<n>`; numbers are never reused. The prefix is `board.idPrefix` in `.omi/omi-setting.json` (default `OMI`, 2–10 capital letters or digits).
+
+To go back: stop every omi-board and squad command, install the older plugins, delete `board.db-wal` and `board.db-shm`, then copy the file over `board.db` (use the path from the notice in place of the example below). When several board-before-v<n> copies come from one upgrade, restore the oldest: the later ones were made of a board that was already partly upgraded.
 
 PowerShell:
 
@@ -32,7 +35,6 @@ POSIX shell:
 rm -f .omi/board/board.db-wal .omi/board/board.db-shm
 cp .omi/board/backups/board-before-v20-20261230T120000Z.db .omi/board/board.db
 ```
-- Item keys are `<prefix>-<n>` (`OMI-12`), findings `F-<n>`; numbers are never reused. The prefix is `board.idPrefix` in `.omi/omi-setting.json` (default `OMI`, 2–10 capital letters or digits).
 
 ## Commands
 

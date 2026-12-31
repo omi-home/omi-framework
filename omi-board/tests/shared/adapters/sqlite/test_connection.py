@@ -30,13 +30,13 @@ class Connection(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def _old_board(self, name="A", number=1):
+    def _old_board(self):
         """A board one version behind, with one row."""
         root = make_root(tempfile.mkdtemp(dir=self.tmp))
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:-1]):
             conn = open_board(root)
-        conn.execute("INSERT INTO items(project_id, number, key, kind, title) VALUES (1, ?, ?, 'task', ?)",
-                     (number, "OMI-" + str(number), name))
+        conn.execute("INSERT INTO items(project_id, number, key, kind, title)"
+                     " VALUES (1, 1, 'OMI-1', 'task', 'A')")
         conn.commit()
         conn.close()
         return root
@@ -293,6 +293,13 @@ class Connection(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, err)
         copies = self._copies(root)
         self.assertIn(len(copies), (1, 2))
+        for copy in copies:
+            old = sqlite3.connect(copy)
+            try:
+                self.assertEqual([r[0] for r in old.execute("SELECT version FROM schema_version ORDER BY version")],
+                                 list(range(1, len(schema.MIGRATIONS))))
+            finally:
+                old.close()
         raw = sqlite3.connect(root / ".omi/board/board.db")
         try:
             self.assertEqual([r[0] for r in raw.execute("SELECT version FROM schema_version ORDER BY version")],
@@ -301,6 +308,69 @@ class Connection(unittest.TestCase):
                              [("OMI-1", "A"), ("OMI-2", "T2"), ("OMI-3", "T3")])
         finally:
             raw.close()
+
+    def test_failed_upgrade_prints_the_copy_path_and_keeps_it_at_the_old_version(self):
+        root = self._old_board()
+        target_version = len(schema.MIGRATIONS)
+        broken = [*schema.MIGRATIONS[:-1],
+                  schema.MIGRATIONS[-1] + "\nINSERT INTO no_such_table VALUES (1);"]
+        err = io.StringIO()
+        with mock.patch.object(schema, "MIGRATIONS", broken), redirect_stderr(err):
+            with self.assertRaises(sqlite3.OperationalError):
+                open_board(root)
+        copies = self._copies(root)
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(err.getvalue(),
+                         f"omi-board: the upgrade to v{target_version} did not finish; "
+                         f"the board before it: {copies[0]}\n")
+        self.assertNotIn("board upgraded", err.getvalue())
+        old = sqlite3.connect(copies[0])
+        try:
+            self.assertEqual([r[0] for r in old.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, target_version)))
+            self.assertEqual([tuple(r) for r in old.execute("SELECT key, title FROM items")], [("OMI-1", "A")])
+        finally:
+            old.close()
+        raw = sqlite3.connect(root / ".omi/board/board.db")
+        try:
+            self.assertEqual([r[0] for r in raw.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, target_version)))
+        finally:
+            raw.close()
+
+    def test_failed_upgrade_of_new_board_prints_no_extra_line(self):
+        root = make_root(self.tmp)
+        err = io.StringIO()
+        with mock.patch.object(schema, "MIGRATIONS", ["INSERT INTO no_such_table VALUES (1);"]), \
+                redirect_stderr(err):
+            with self.assertRaises(sqlite3.OperationalError):
+                open_board(root)
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(self._copies(root), [])
+
+    def test_second_pending_check_under_lock_prevents_a_copy(self):
+        root = self._old_board()
+        err = io.StringIO()
+        with mock.patch.object(schema, "pending", side_effect=[True, False]), redirect_stderr(err):
+            open_board(root).close()
+        self.assertEqual(self._copies(root), [])
+        self.assertEqual(err.getvalue(), "")
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_upgrade_copy_is_private_while_it_is_written(self):
+        root = self._old_board()
+        modes = []
+        real = sqlite3.connect
+
+        def spy(path, *args, **kwargs):
+            if "board-before-v" in str(path):
+                modes.append(stat.S_IMODE(os.stat(path).st_mode))
+            return real(path, *args, **kwargs)
+
+        with mock.patch("omi_board.shared.adapters.sqlite.connection.sqlite3.connect", spy):
+            with redirect_stderr(io.StringIO()):
+                open_board(root).close()
+        self.assertEqual(modes, [0o600])
 
     def test_upgrade_notice_does_not_pollute_json_stdout(self):
         root = self._old_board()
