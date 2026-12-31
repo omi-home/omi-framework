@@ -778,6 +778,22 @@ class Items(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertIn(expected, out.splitlines())
 
+    def test_plan_review_open_records_state_and_findings(self):
+        run_cli(self.root, "add", "feature", "F")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("UPDATE items SET plan_path='docs/plans/f.md' WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        code, out, err = run_cli(self.root, "plan-review", "OMI-1", "open", "--findings", "2")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "OMI-1: plan_review")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["plan_review"],
+                         {"state": "open", "findings": 2})
+        events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("plan_review", None, "open (2 findings)"), events)
+
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(self.root), "add", "task", f"t{i}", "--json"],

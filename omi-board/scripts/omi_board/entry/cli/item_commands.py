@@ -1,5 +1,5 @@
 from ...items.domain import catalog, sections
-from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, show_item, template as template_case
+from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, set_plan_review, show_item, template as template_case
 from ...shared.adapters.workspace_root import id_prefix
 from ...shared.domain.errors import BoardError
 from .. import wiring
@@ -66,6 +66,11 @@ def _cmd_edit(args, conn, root):
 def _cmd_move(args, conn, root):
     fields = {"status": args.status} if args.status is not None else {"stage": args.stage}
     return _changed(args.key, set_fields.set_fields(wiring.items_ports(conn, root), args.key, args.actor, reason=args.reason, **fields))
+
+
+def _cmd_plan_review(args, conn, root):
+    state = None if args.state == "none" else args.state
+    return _changed(args.key, set_plan_review.set_plan_review(wiring.items_ports(conn, root), args.key, state, args.findings, args.actor))
 
 
 def _cmd_assign(args, conn, root):
@@ -142,6 +147,9 @@ def register(sub, common, command):
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--status"); group.add_argument("--stage")
     p.add_argument("--reason", help="required with --status cancelled")
+
+    p = command("plan-review", _cmd_plan_review, "record a parent's plan review")
+    p.add_argument("key"); p.add_argument("state"); p.add_argument("--findings", type=int)
 
     p = command("assign", _cmd_assign, "set the assignee ('none' clears)")
     p.add_argument("key"); p.add_argument("who")
