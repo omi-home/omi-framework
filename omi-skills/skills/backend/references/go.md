@@ -40,8 +40,9 @@ An app with `layers` follows its table, not the feature layout in this file; por
 I/O packages: `net` and everything under it except `net/url`, `net/netip` and `net/mail`,
 `os` and `os/*`, `io/ioutil`, `database/sql`, `syscall`, and the drivers `pgx`, `lib/pq`,
 `sqlx`, `gorm`, `go-redis`. A test sits beside its source; `main_test.go`, `export_test.go`,
-`helpers_test.go`, `fake_*` and `e2e/` need no source. A file with Go's
-`// Code generated ... DO NOT EDIT.` line (sqlc output) is skipped by every rule.
+`helpers_test.go`, `fake_*`, `e2e/` and a file with a `//go:build` line before `package` need
+no source. `x_internal_test.go` may sit beside `x.go` instead of `x_internal.go`. A file with
+Go's `// Code generated ... DO NOT EDIT.` line (sqlc output) is skipped by every rule.
 
 omi-check enforces the folders and the import directions. Run `golangci-lint run ./...`
 too (it is in the app's `lint`; `setup` writes `.golangci.yml` and prints the install

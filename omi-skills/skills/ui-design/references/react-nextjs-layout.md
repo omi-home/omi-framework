@@ -33,8 +33,7 @@ web/
   next.config.ts
   next-env.d.ts
   components.json
-  middleware.ts                          (or proxy.ts)
-  proxy.ts
+  proxy.ts                               (middleware.ts before Next.js 16)
   proxy.test.ts                          a test beside an entry file
   app/layout.tsx                         route files only
   app/page.tsx

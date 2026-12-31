@@ -67,7 +67,7 @@ test missing from both.
 - Level is the cheapest engineer that fits: low is mechanical and fully specified; medium is an ordinary task in one module with interfaces given; high crosses modules, concurrency, security or secrets, schema, an open algorithm, or failed once at medium. Level defaults to the Risk; a lower Level needs a reason (every case is listed): `**Level:** low (cherry-pick only)`. `import-plan` refuses a Level below the Risk with no reason in `(...)`.
 - A task that removes tests on purpose adds `**Tests:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of test definitions or assertion lines.
 - A task that deletes comments on purpose adds `**Comments:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of comment, docstring or `shortcut:` lines.
-- A task whose report needs no checked `Proof:` lines adds `**Proof:** not checked (<reason>)` on its own line of the task; otherwise the gate refuses a `Proof:` line that does not name a changed file and a real test.
+- A task whose report needs no checked `Proof:` lines adds `**Proof:** not checked (<reason>)` on its own line of the task; otherwise the gate refuses a `Proof:` line that does not name `a real file and a real test`.
 - When Spec is none, the plan gets an `## Acceptance criteria` section: what the finished product does, seen by running it; process rules never go there. quality-control reads it before the Goal. A plan that covers a part of its spec also gets its own `## Acceptance criteria`, the criteria of the spec's list it covers, copied word for word: quality-control reads the plan's list before the spec's. Each one is checkable with this workspace alone: quality-control sees no other project, so give a small sample the check can create instead. A criterion that points to a table or an example names it.
 - A plan longer than its code has written the code. Lines that decide nothing ("TBD",
   "handle edge cases", "add validation", "write tests", a type no task defines) are the
@@ -184,7 +184,7 @@ With the spec in front of you, fix inline (no second review):
 
 ## Handoff
 
-Run `omi-lint.py plan <plan> --repo <repo>` before asking for approval, and fix every line and warning it prints.
+Run `omi-lint.py plan <plan> --repo <repo>` before asking for approval, and fix every line and warning it prints. In a project that keeps `skills.architecture` false on purpose, tell the user the `architecture rules off` warning instead of fixing it.
 
 "Plan saved to `docs/plans/<filename>.md`. Please review it. Does it capture what you
 want?" Wait for approval, then implement it with the `execute` skill.

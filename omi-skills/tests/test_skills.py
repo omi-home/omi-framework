@@ -240,6 +240,18 @@ class SkillLint(unittest.TestCase):
         for needle in ("1-4 source files", "12 rules", "one testable result"):
             self.assertIn(needle, text)
 
+    def test_skills_state_the_current_check_rules(self):
+        plan = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("a real file and a real test", plan)
+        self.assertIn("`architecture rules off` warning instead of fixing it", plan)
+        layout = (SKILLS / "ui-design/references/react-nextjs-layout.md").read_text(encoding="utf-8")
+        for line in layout.splitlines():
+            self.assertFalse(line.lstrip().startswith("middleware.ts"), line)
+        self.assertIn("(middleware.ts before Next.js 16)", layout)
+        go = (SKILLS / "backend/references/go.md").read_text(encoding="utf-8")
+        self.assertIn("_internal_test.go", go)
+        self.assertIn("//go:build", go)
+
     def test_core_names_solid_clean_architecture(self):
         # Catches: the always-on conventions losing the one-responsibility rules every session starts with.
         core = (PLUGIN / "core" / "core.md").read_text(encoding="utf-8")
