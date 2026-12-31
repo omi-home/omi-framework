@@ -9,9 +9,10 @@ from pathlib import Path
 from unittest import mock
 
 from fake_squad import FakeSquad, add_account
+from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
+from omi_board.shared.adapters.sqlite.connection import open_readonly
 from helpers import STREAM_LIMIT
 from helpers import git, make_root
-from omi_squad.shared.adapters.board_client import BoardClient
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases.agent_run import AGENT_RUN_SECONDS
 from omi_squad.agents.use_cases.collect import collect
@@ -235,16 +236,22 @@ class Runs(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             outcome = self.dispatch()
-        board = BoardClient(framework)
-        return outcome, err.getvalue(), board.call("list", "--label", "field-feedback")
+        conn = open_readonly(framework)
+        try:
+            reports = SqliteReports(conn).list()
+        finally:
+            conn.close()
+        return outcome, err.getvalue(), reports
 
     def test_framework_issue_reaches_the_framework_board(self):
         # Catches: an agent's framework issue lost, sent to the project's own board, or changing the outcome.
-        outcome, err, items = self.dispatch_reporting(self.ISSUE)
+        outcome, err, reports = self.dispatch_reporting(self.ISSUE)
         self.assertEqual(outcome, Outcome("ok", ""))
-        self.assertEqual(len(items), 1, items)
+        self.assertEqual(len(reports), 1, reports)
+        self.assertEqual((reports[0]["key"], reports[0]["status"]), ("FB-1", "new"))
+        self.assertIn("- ", reports[0]["body"])
         self.assertIn("omi-squad: OMI-2 reported to omi-framework: ", err)
-        self.assertIn(" (new)", err)
+        self.assertIn("FB-1 (new)", err)
         self.assertTrue((self.fake.runs("OMI-2") / "framework-issues-sent-1.md").exists())
         self.assertFalse((self.fake.runs("OMI-2") / "framework-issues.md").exists())
         self.assertEqual(self.board.call("list", "--label", "field-feedback"), [])
@@ -252,9 +259,9 @@ class Runs(unittest.TestCase):
     def test_framework_issue_with_project_code_is_refused_and_kept(self):
         code = "```go\n" + "".join(f"line{i} := {i}\n" for i in range(10)) + "```\n"
         issue = self.ISSUE.replace("It runs them.\n", "It runs them.\n\n" + code)
-        outcome, err, items = self.dispatch_reporting(issue)
+        outcome, err, reports = self.dispatch_reporting(issue)
         self.assertEqual(outcome, Outcome("ok", ""))
-        self.assertEqual(items, [])
+        self.assertEqual(reports, [])
         self.assertIn("omi-squad: OMI-2 framework issue refused (too much project detail): "
                       "runs/OMI-2/framework-issues.md", err)
         self.assertEqual((self.fake.runs("OMI-2") / "framework-issues.md").read_text(encoding="utf-8"), issue)

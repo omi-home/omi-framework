@@ -3,7 +3,7 @@ import re
 
 from omi_board.shared.domain.errors import BoardError
 
-KINDS = ("bug", "change")
+KINDS = ("bug", "change", "idea")
 REQUIRED = ("What happened", "Expected", "Framework", "Reproduce")
 _TITLE = re.compile(r"^\s*([A-Za-z0-9][\w.-]*):\s+\S")
 _HEADING = re.compile(r"^##\s+(.+?)\s*$", re.M)
@@ -23,9 +23,13 @@ def section(body: str, name: str) -> str | None:
 
 def check_form(kind: str, title: str, body: str) -> None:
     if kind not in KINDS:
-        raise BoardError(f"field-feedback: kind '{kind}' must be bug|change")
+        raise BoardError(f"field-feedback: kind '{kind}' must be bug|change|idea")
     if not _TITLE.match(title):
         raise BoardError(f"field-feedback: title '{title}' must be '<plugin>: <short problem>'")
+    if kind == "idea":
+        if not body.strip():
+            raise BoardError("field-feedback: the body is empty")
+        return
     for name in REQUIRED:
         text = section(body, name)
         if text is None:

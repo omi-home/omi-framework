@@ -1,0 +1,115 @@
+import pytest
+from helpers import make_root
+
+from omi_board.entry.wiring import items_ports
+from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
+from omi_board.items.use_cases.add_item import add_item
+from omi_board.items.use_cases.set_fields import set_fields
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+from omi_board.shared.domain.errors import BoardError
+
+DICT_KEYS = {"key", "kind", "status", "plugin", "title", "body", "blocked", "reason", "same_as",
+             "former_item", "fixes", "created_at"}
+
+
+@pytest.fixture
+def board(tmp_path):
+    conn = open_board(make_root(tmp_path))
+    yield conn
+    conn.close()
+
+
+def _add(reports, *, kind="bug", plugin="omi-squad", title="gate ignores verify paths", body="text",
+         blocked=False):
+    with transaction(reports.conn):
+        return reports.add(kind, plugin, title, body, blocked)
+
+
+def _fix_item(conn, title, status=None):
+    ip = items_ports(conn)
+    with transaction(conn):
+        key = add_item(ip, "OMI", "task", title, body="", risk=None, level=None, repo=None, parent=None,
+                       actor="main")
+        if status:
+            set_fields(ip, key, "main", status=status, reason="closed" if status == "cancelled" else None)
+        return ip.items.get_item(key)["id"]
+
+
+def _link(conn, report_key, item_id):
+    report_id = conn.execute("SELECT id FROM feedback_reports WHERE key=?", (report_key,)).fetchone()[0]
+    conn.execute("INSERT INTO feedback_fixes(report_id, item_id, origin) VALUES (?,?, 'plan')", (report_id, item_id))
+
+
+def test_add_number_is_highest_plus_one_and_get_returns_the_report(board):
+    reports = SqliteReports(board)
+    conn = board
+    conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body)"
+                 " VALUES (1, 7, 'FB-7', 'bug', '', 'old', 'body')")
+    assert _add(reports) == "FB-8"
+    assert _add(reports, kind="idea", plugin="omi-board", title="more room", body="An idea.", blocked=True) == "FB-9"
+    d = reports.get("FB-9")
+    assert set(d) == DICT_KEYS
+    assert (d["key"], d["kind"], d["status"], d["plugin"], d["title"], d["body"],
+            d["blocked"], d["reason"], d["same_as"], d["former_item"], d["fixes"]) == (
+        "FB-9", "idea", "new", "omi-board", "more room", "An idea.", True, None, None, None, [])
+    assert d["created_at"]
+
+
+def test_get_of_an_unknown_key_is_refused(board):
+    with pytest.raises(BoardError, match="unknown feedback FB-9"):
+        SqliteReports(board).get("FB-9")
+
+
+def test_update_changes_fields(board):
+    reports = SqliteReports(board)
+    key = _add(reports)
+    with transaction(board):
+        reports.update(key, status="dismissed", reason="same problem", blocked=True)
+    d = reports.get(key)
+    assert (d["status"], d["reason"], d["blocked"]) == ("dismissed", "same problem", True)
+    with pytest.raises(BoardError, match="unknown feedback FB-9"):
+        reports.update("FB-9", status="done")
+
+
+def test_list_is_by_number_with_worked_out_status_and_fixes_by_number(board):
+    reports = SqliteReports(board)
+    first = _add(reports, title="first")
+    second = _add(reports, title="second")
+    third = _add(reports, title="third")
+    done_item = _fix_item(board, "Fix A", "done")
+    todo_item = _fix_item(board, "Fix B", "todo")
+    cancelled_item = _fix_item(board, "Fix C", "cancelled")
+    with transaction(board):
+        _link(board, second, done_item)
+        _link(board, second, todo_item)
+        _link(board, third, cancelled_item)
+        second_id = board.execute("SELECT id FROM feedback_reports WHERE key=?", (second,)).fetchone()[0]
+        first_id = board.execute("SELECT id FROM feedback_reports WHERE key=?", (first,)).fetchone()[0]
+        board.execute("UPDATE feedback_reports SET same_as_id=? WHERE id=?", (first_id, second_id))
+    rows = reports.list()
+    assert [r["key"] for r in rows] == [first, second, third]
+    assert [r["status"] for r in rows] == ["new", "planned", "new"]
+    assert rows[1]["fixes"] == ["OMI-1", "OMI-2"]
+    assert rows[1]["same_as"] == first and rows[0]["same_as"] is None
+    with transaction(board):
+        set_fields(items_ports(board), "OMI-2", "main", status="done")
+    assert [r["status"] for r in reports.list()] == ["new", "done", "new"]
+
+
+def test_list_reads_all_fixes_in_one_query(board):
+    reports = SqliteReports(board)
+    for n in range(3):
+        key = _add(reports, title=f"problem {n}")
+        _link(board, key, _fix_item(board, f"Fix {n}", "todo"))
+    selects = []
+
+    def trace(sql):
+        if sql.lstrip().upper().startswith("SELECT"):
+            selects.append(sql)
+    board.set_trace_callback(trace)
+    try:
+        rows = reports.list()
+    finally:
+        board.set_trace_callback(None)
+    assert len(rows) == 3
+    assert sum("feedback_fixes" in s for s in selects) == 1

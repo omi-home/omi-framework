@@ -33,7 +33,7 @@ def test_an_empty_section_is_named():
 
 
 def test_kind_task_is_refused():
-    with pytest.raises(BoardError, match="bug|change"):
+    with pytest.raises(BoardError, match=r"kind 'task' must be bug\|change\|idea"):
         check_form("task", "omi-squad: gate ignores verify paths", _body(SECTIONS))
 
 
@@ -41,3 +41,12 @@ def test_kind_task_is_refused():
 def test_a_title_without_the_plugin_form_is_refused(title):
     with pytest.raises(BoardError, match="<plugin>: <short problem>"):
         check_form("bug", title, _body(SECTIONS))
+
+
+def test_an_idea_needs_only_the_title_form_and_a_nonempty_body():
+    check_form("idea", "omi-board: a feedback page", "One line of text.\n")
+    check_form("idea", "omi-board: a feedback page", "   \nOne line of text.\n")
+    with pytest.raises(BoardError, match=r"field-feedback: the body is empty"):
+        check_form("idea", "omi-board: a feedback page", "  \n")
+    with pytest.raises(BoardError, match="<plugin>: <short problem>"):
+        check_form("idea", "a feedback page", "One line of text.\n")
