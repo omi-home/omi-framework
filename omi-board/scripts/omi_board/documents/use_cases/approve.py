@@ -2,7 +2,6 @@ from ...plans.domain.plan_parser import parse_plan
 from ...plans.domain.run_steps import line as check_line
 from ...shared.domain.errors import BoardError
 from ..domain.doc_paths import kind_of, norm
-from ..domain.plan_changes import PlanChanges
 from ..domain.review_state import next_step
 from ..ports import Ports
 
@@ -24,7 +23,7 @@ def _review_refusal(p: Ports, rel: str, repo: str | None, current: str) -> str |
         return f"{rel} waits for its second review: run {command}"
     if review is None and approved is None:
         return f"{rel} was never reviewed: run {command}"
-    ch = step.changes or PlanChanges()
+    ch = step.changes
     what = ", ".join([*(f"Task {n}" for n in ch.tasks), *(f"new Task {n}" for n in ch.new_tasks), *ch.parts])
     return f"{rel} changed since its review ({what}): run {command}"
 

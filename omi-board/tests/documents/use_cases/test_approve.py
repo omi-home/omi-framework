@@ -178,7 +178,7 @@ class Approve(unittest.TestCase):
                          (1, "skipped", "no quota", data["approved_number"], []))
         self.assertEqual(data["approved_number"], 2)
 
-    def reviewed_plan(self, text=PLAN_TEXT, findings=(), *, round=1, kind="reviewed", reason=None, approve=False):
+    def reviewed_plan(self, text=PLAN_TEXT, findings=(), *, kind="reviewed", approve=False):
         self.write(PLAN, text)
         self.p.syncer.sync([PLAN])
         doc_id = self.p.documents.require(PLAN)["id"]
@@ -186,7 +186,7 @@ class Approve(unittest.TestCase):
         if approve:
             self.p.documents.set_approved(doc_id, version_id, "user")
         if kind or findings:
-            self.p.reviews.add(doc_id, version_id, round, kind, reason, list(findings))
+            self.p.reviews.add(doc_id, version_id, 1, kind, None, list(findings))
         return doc_id
 
     def test_plan_without_review_is_refused(self):
@@ -253,12 +253,13 @@ class Approve(unittest.TestCase):
         self.assertEqual(self.p.reviews.latest(doc_id)["version"], 1)
 
     def test_legacy_approved_plan_allows_a_path_and_refuses_a_task(self):
-        doc_id = self.reviewed_plan(approve=True)
-        self.write(PLAN, PLAN_TEXT.replace("- Create: `a.py`", "- Create: `a.py`\n- Test: `tests/test_a.py`"))
+        doc_id = self.reviewed_plan(kind=None, approve=True)
+        paths_added = PLAN_TEXT.replace("- Create: `a.py`", "- Create: `a.py`\n- Test: `tests/test_a.py`")
+        self.write(PLAN, paths_added)
         data = approve(self.p, PLAN, repo="r")
         self.assertEqual(data["status"], "approved")
         self.assertEqual(data["approved_number"], 2)
-        self.write(PLAN, PLAN_TEXT + "\n### Task 9: Ninth\n\n**Files:**\n- Create: `n.py`\n\n"
+        self.write(PLAN, paths_added + "\n### Task 9: Ninth\n\n**Files:**\n- Create: `n.py`\n\n"
                    "**Depends:** Task 2 · **Risk:** low · **Level:** low\n\n"
                    "**Interfaces:**\n- `n()` in `n.py`\n\n- [ ] **Step 1: Do n**\n")
         with self.assertRaises(BoardError) as caught:
