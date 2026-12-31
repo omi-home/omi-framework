@@ -109,3 +109,63 @@ test("stripShellHtml is the squad bar shell with the chevron toggle", () => {
   assert.match(html, /id="squad-body"/);
   assert.match(html, /class="hinfo"/);
 });
+
+const QC_NOW = Date.parse("2026-12-30T15:00:00Z");
+const QC_SINCE = "2026-12-30T14:40:00Z";
+const QC_AGENT = {
+  slot: "senior-qc-1", profile: "senior-qc-1", model: "claude-opus-5-5", effort: "high",
+  harness: "claudecode", account: "acc", outcome: "running", at: "2026-12-30T14:56:00Z",
+};
+const QC_LIVE = { state: "working", at: "2026-12-30T14:59:45Z", done: 14, total: 36 };
+const QC_STALE = { state: "working", at: "2026-12-30T14:58:00Z", done: 14, total: 36 };
+const qc = (o = {}) => it("OMI-327", {
+  kind: "chore", labels: ["quality-control"], status: "in_progress", stage: "running",
+  stage_since: QC_SINCE, cost_usd: 1.84, agents: { engineer: null, review: null, quality: null }, ...o,
+});
+
+test("a quality chore has its own QC badge and Prepare step", () => {
+  // Catches: a quality control shown as a task with Engineer and Gate ticked.
+  const { body } = renderStripHtml(withItems(qc()), { nowMs: QC_NOW });
+  assert.match(body, /<span class="badge qcb">QC<\/span>/);
+  assert.match(body, /class="step now"[^>]*><span class="n">[\s\S]*?<\/span><span class="lbl">Prepare<\/span><span class="meta"><span data-since="2026-12-30T14:40:00Z">/);
+  assert.doesNotMatch(body, /Engineer|Gate|qbar/);
+});
+
+test("Check shows the agent, clock, bar and count", () => {
+  // Catches: no progress bar or no count on a quality control that is checking criteria.
+  const { body } = renderStripHtml(withItems(qc({ agents: { quality: QC_AGENT }, live: QC_LIVE })), { nowMs: QC_NOW });
+  assert.match(body, /class="step done"[^>]*><span class="n">[\s\S]*?<\/span><span class="lbl">Prepare<\/span>/);
+  assert.match(body, /class="step now"[^>]*><span class="n">[\s\S]*?<\/span><span class="lbl">Check<\/span><span class="meta"><span class="slot">senior-qc-1<\/span> <span data-since="2026-12-30T14:40:00Z">/);
+  assert.match(body, /<span class="qbar" role="img" aria-label="14 of 36 criteria checked"><i style="width:39%"><\/i><\/span><span class="meta">14 \/ 36<\/span>/);
+});
+
+test("Check without a count has no bar", () => {
+  const { body } = renderStripHtml(withItems(qc({ agents: { quality: QC_AGENT }, live: { state: "working", at: QC_LIVE.at } })), { nowMs: QC_NOW });
+  assert.match(body, /class="slot">senior-qc-1<\/span>/);
+  assert.doesNotMatch(body, /qbar|14 \/ 36/);
+});
+
+test("a stale quality sign stops Check and keeps the count", () => {
+  // Catches: a cut-off quality run still shown running, or losing its 14 / 36.
+  const { body } = renderStripHtml(withItems(qc({ agents: { quality: QC_AGENT }, live: QC_STALE })), { nowMs: QC_NOW });
+  assert.match(body, /class="step stopped"/);
+  assert.match(body, /after 18m · 14 \/ 36 kept/);
+  assert.doesNotMatch(body, /qbar/);
+});
+
+test("an older squad at stage review sits at Check with no agent or count", () => {
+  const { body } = renderStripHtml(withItems(qc({ status: "in_review", stage: "review" })), { nowMs: QC_NOW });
+  assert.match(body, /class="step now"[^>]*><span class="n">[\s\S]*?<\/span><span class="lbl">Check<\/span>/);
+  assert.doesNotMatch(body, /class="slot"|qbar/);
+});
+
+test("a quality run from the week before leaves Prepare current", () => {
+  const { body } = renderStripHtml(withItems(qc({ agents: { quality: { ...QC_AGENT, at: "2026-12-23T10:00:00Z" } } })), { nowMs: QC_NOW });
+  assert.match(body, /class="step now"[^>]*><span class="n">[\s\S]*?<\/span><span class="lbl">Prepare<\/span>/);
+});
+
+test("a quality count with a total of 0 renders no bar", () => {
+  const { body } = renderStripHtml(withItems(qc({ agents: { quality: QC_AGENT }, live: { ...QC_LIVE, done: 0, total: 0 } })), { nowMs: QC_NOW });
+  assert.match(body, /class="step now"[^>]*><span class="n">[\s\S]*?<\/span><span class="lbl">Check<\/span>/);
+  assert.doesNotMatch(body, /qbar|0 \/ 0/);
+});

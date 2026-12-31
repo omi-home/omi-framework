@@ -1,6 +1,7 @@
 // Pure page logic for the omi-board web view. No DOM access.
 
 import { shownStatus } from "./labels.js";
+import { isQuality, qualityStarted, qualitySteps } from "./quality_flow.js";
 
 export const ACTIVE_STAGES = ["running", "fixing", "gate", "review", "merging"];
 export const COLUMNS = ["ready", "waiting", "in_progress", "in_review", "blocked"];
@@ -110,8 +111,10 @@ export function onlySignsChanged(prev, next, nowMs = Date.now()) {
   const withoutLive = (x) => { const { live, ...rest } = x || {}; return rest; };
   if (JSON.stringify((prev.items || []).map(withoutLive)) !== JSON.stringify((next.items || []).map(withoutLive))) return false;
   const sameKeys = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
+  const counts = (items) => JSON.stringify((items || []).map((x) => [x?.live?.done ?? null, x?.live?.total ?? null]));
   return sameKeys(stoppedKeys(prev.items, nowMs), stoppedKeys(next.items, nowMs))
-    && sameKeys(slotWaitKeys(prev.items, nowMs), slotWaitKeys(next.items, nowMs));
+    && sameKeys(slotWaitKeys(prev.items, nowMs), slotWaitKeys(next.items, nowMs))
+    && counts(prev.items) === counts(next.items);
 }
 
 // The text of the amber pill: an item stopped where main must act, with the time since it stopped.
@@ -144,7 +147,8 @@ export function agentRows(items, nowMs = Date.now()) {
     if (x.status === "blocked" || x.queued || isStopped(x, nowMs) || waitsForSlot(x, nowMs)) continue;
     const ag = x.agents || {};
     let agent, model;
-    if (x.stage === "running" || x.stage === "fixing") [agent, model] = [ag.engineer?.slot, modelOf(ag.engineer)];
+    if (isQuality(x)) [agent, model] = qualityStarted(x) ? [ag.quality?.slot, modelOf(ag.quality)] : [null, ""];
+    else if (x.stage === "running" || x.stage === "fixing") [agent, model] = [ag.engineer?.slot, modelOf(ag.engineer)];
     else if (x.stage === "review") [agent, model] = [ag.review?.slot, modelOf(ag.review)];
     else [agent, model] = ["gate", "script"];
     if (agent) rows.push({ agent, key: x.key, stage: x.stage, model });
@@ -175,6 +179,7 @@ export function runCost(run) {
 }
 
 export function flowSteps(item, nowMs) {
+  if (isQuality(item)) return qualitySteps(item, nowMs);
   const cur = stepIndex(item);
   const trail = item.trail || {};
   const ag = item.agents || {};

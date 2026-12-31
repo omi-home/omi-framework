@@ -4,6 +4,7 @@ import {
   columns, filterItems, agentRows, diffSnapshots, elapsed, money, runCost, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
   STALE_MS, isStopped, waitsForSlot, stoppedKeys, onlySignsChanged,
 } from "../../../../scripts/omi_board/web/board/model/board.js";
+import { pill } from "../../../../scripts/omi_board/web/board/components/fragments.js";
 
 
 const SRC_FILES = ["main.js", "board/components/chrome.js", "board/components/strip.js", "board/components/hierarchy.js", "board/components/kanban.js", "board/components/documents.js", "board/components/findings.js", "board/components/panel.js", "board/components/tooltip.js", "filters/components/filter_bar.js", "board/model/labels.js"];
@@ -759,4 +760,52 @@ test("the Kanban CSS has five columns, waits and needs-main", async () => {
   assert.match(css, /\.card \.waits\s*\{/);
   assert.match(css, /\.card \.waits b\s*\{/);
   assert.match(css, /\.badge\.needs-main\s*\{/);
+});
+
+const QC_NOW = Date.parse("2026-12-30T15:00:00Z");
+const QC_AGENT = {
+  slot: "senior-qc-1", profile: "senior-qc-1", model: "claude-opus-5-5", effort: "high",
+  harness: "claudecode", account: "acc", outcome: "running", at: "2026-12-30T14:56:00Z",
+};
+const qcItem = (o = {}) => it("OMI-327", {
+  kind: "chore", labels: ["quality-control"], status: "in_progress", stage: "running",
+  stage_since: "2026-12-30T14:40:00Z", agents: { quality: QC_AGENT },
+  live: { state: "working", at: "2026-12-30T14:59:45Z", done: 14, total: 36 }, ...o,
+});
+
+test("agentRows gives the quality slot only once Check began and the item is live", () => {
+  // Catches: a quality control without a name in the squad chips, or one named while still preparing.
+  assert.deepEqual(agentRows([qcItem()], QC_NOW), [{ agent: "senior-qc-1", key: "OMI-327", stage: "running", model: "Opus 5.5 · high" }]);
+  const prepare = qcItem({ agents: { quality: { ...QC_AGENT, at: "2026-12-23T10:00:00Z" } }, live: null });
+  assert.deepEqual(agentRows([prepare], QC_NOW), []);
+  const stopped = qcItem({ live: { state: "working", at: "2026-12-30T14:58:00Z", done: 14, total: 36 } });
+  assert.deepEqual(agentRows([stopped], QC_NOW), []);
+  assert.deepEqual(agentRows([qcItem({ stage: "review", status: "in_review", agents: {}, live: null })], QC_NOW), []);
+});
+
+test("onlySignsChanged is false when a sign's done or total changed", () => {
+  // Catches: a criterion count going up hidden by the no-render shortcut.
+  const base = liveItem("running", { live: { state: "working", at: "2026-12-24T14:19:00Z", done: 14, total: 36 } });
+  const prev = { generated_at: "t0", totals: { cost_usd: 1 }, items: [base] };
+  const beat = (o) => ({ ...prev, generated_at: "t1", items: [{ ...base, live: { ...base.live, at: "2026-12-24T14:19:45Z", ...o } }] });
+  assert.equal(onlySignsChanged(prev, beat({}), LIVE_NOW), true);
+  assert.equal(onlySignsChanged(prev, beat({ done: 15 }), LIVE_NOW), false);
+  assert.equal(onlySignsChanged(prev, beat({ total: 37 }), LIVE_NOW), false);
+});
+
+test("a quality pill is In QC with the count and the qc colour", () => {
+  const item = qcItem();
+  assert.match(pill(item, item.stage_since, QC_NOW), /class="pill s-in_qc[^"]*"><span class="d"><\/span>In QC · 14 \/ 36<\/span>/);
+  const plain = pill({ ...item, live: { ...item.live, done: null, total: null } }, item.stage_since, QC_NOW);
+  assert.match(plain, /class="pill s-in_qc[^"]*"><span class="d"><\/span>In QC<\/span>/);
+  assert.doesNotMatch(plain, /\d+ \/ \d+/);
+});
+
+test("quality control has the prototype's badge and bar CSS", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /--qc:\s*var\(--st-qc\)/);
+  assert.match(css, /\.badge\.qcb\s*\{[^}]*color:\s*var\(--qc\)/);
+  assert.match(css, /\.qbar\s*\{[^}]*width:\s*90px;\s*height:\s*6px/);
+  assert.match(css, /\.qbar i\s*\{[^}]*background:\s*var\(--qc\)/);
 });

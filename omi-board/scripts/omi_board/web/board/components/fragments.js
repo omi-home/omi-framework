@@ -1,4 +1,5 @@
 import { ACTIVE_STAGES, elapsed, isStopped, isWaiting, waitingLabel } from "../model/board.js";
+import { isQuality, qualityCount } from "../model/quality_flow.js";
 import { ICON, KIND_TAG, STATUS_LABEL, shownStatus } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
 
@@ -13,6 +14,12 @@ export function pill(x, since = x.stage_since, nowMs = Date.now(), tip = "") {
   const title = tip ? ` title="${esc(tip)}"` : "";
   if (isWaiting(x)) {
     return `<span class="pill s-waiting"${title}><span class="d"></span>${waitingLabel({ ...x, stage_since: null })}${since ? ` · <span data-since="${esc(since)}">${clock(since)}</span>` : ""}</span>`;
+  }
+  if (isQuality(x)) {
+    const count = qualityCount(x);
+    const stopped = isStopped(x, nowMs);
+    const label = "In QC" + (count ? ` · ${count.done} / ${count.total}` : "") + (stopped ? " · stopped" : "");
+    return `<span class="pill s-in_qc ${ACTIVE_STAGES.includes(x.stage) && !stopped ? "active" : ""}"${title}><span class="d"></span>${esc(label)}</span>`;
   }
   const shown = shownStatus(x);
   const label = STATUS_LABEL[shown] + (x.stage && x.stage !== "done" && x.stage !== "ready" ? " · " + x.stage : "");
