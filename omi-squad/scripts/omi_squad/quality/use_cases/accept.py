@@ -28,10 +28,13 @@ def accept(p: Ports, sq: Squad, repo: str, ids: list[str] | None, reason: str) -
     partial = partial_line(p.reports.report_text(key) or "")
     if partial:
         text = _with_partial(text, partial)
-    p.reports.write_report(key, text)
+    # Before the write, so an error here accepts nothing.
+    criteria = []
     if sha == p.git.hub_sha(repo):   # an older report says nothing about what was merged since
         features = features_since(p, repo, unreleased_tasks(p, sq, repo))
-        settle(p, [row for feature in features for row in criteria_for(feature, p.docs.read)], rows)
+        criteria = [row for feature in features for row in criteria_for(feature, p.docs.read)]
+    p.reports.write_report(key, text)
+    settle(p, criteria, rows)
     return {"repo": repo, "key": key, "sha": sha, "accepted": accepted, "reason": reason,
             "rows": _with_texts(rows, p.reports.criterion_texts(key))}
 

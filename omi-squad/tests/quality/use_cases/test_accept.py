@@ -3,13 +3,16 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import helpers  # noqa: F401  (puts the plugin scripts on sys.path)
 from fake_ports import FakeWarnings
 from omi_squad.quality.adapters.report_files import ReportFiles
 from omi_squad.quality.domain.report import partial_line
+from omi_squad.quality.use_cases import accept as accept_module
 from omi_squad.quality.use_cases.accept import accept, not_verified
 from omi_squad.shared.adapters.git import Git
+from omi_squad.shared.domain.errors import InfraError
 from omi_squad.shared.domain.squad import Squad
 
 
@@ -95,6 +98,14 @@ class Accept(unittest.TestCase):
         self.assertEqual(result["accepted"], ["OMI-1.2"])
         self.assertIn("accepted: checked by hand", self.reports.report_text("OMI-2"))
         self.assertEqual(self.board.feature["status"], "in_review")
+
+    def test_a_board_that_fails_leaves_the_report_unchanged(self):
+        # Catches: an error shown for an accept that was already written.
+        self.reports.write_report("OMI-2", WHOLE_REPORT)
+        with mock.patch.object(accept_module, "features_since", side_effect=InfraError("board: busy")), \
+                self.assertRaises(InfraError):
+            accept(self.p, self.sq, "sandbox/api", ["OMI-1.2"], "checked by hand")
+        self.assertEqual(self.reports.report_text("OMI-2"), WHOLE_REPORT)
 
 
 def row(id_, result, evidence, accepted=None):
