@@ -142,7 +142,9 @@ class DeclaredLayers(unittest.TestCase):
         self.assertIn("declared/internal/domain/a.go", out)
         self.assertNotIn("plain/internal/orders/service.go", out)
         self.assertNotIn("declared/plugin/scripts/pkg/helpers.py", out)
-        self.assertNotIn("architecture rules off", out)
+        self.assertIn("warning: architecture rules off: layers, flat files and mirrored tests are not checked "
+                      "(skills.architecture)", out)
+        self.assertNotIn("\narchitecture rules off\n", out)
 
     def test_plan_prints_architecture_rules_off_when_nothing_is_on(self):
         root = make_project(self.tmp, {"apps": [{"path": "plain", "stack": "go"}], "architecture": False},
@@ -150,6 +152,66 @@ class DeclaredLayers(unittest.TestCase):
         plan_file = Path(self.tmp) / "plan.md"
         plan_file.write_text("# Plan\n\n### Task 1: Alpha\n\n**Files:**\n"
                              "- Create: `plain/internal/orders/service.go`\n", encoding="utf-8")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "warning: architecture rules off: layers, flat files and mirrored tests "
+                                      "are not checked (skills.architecture)")
+
+
+class PlanVerdict(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def _plan(self, *bullets):
+        plan_file = Path(self.tmp) / "plan.md"
+        plan_file.write_text("# Plan\n\n### Task 1: Alpha\n\n**Files:**\n"
+                             + "\n".join(bullets) + "\n", encoding="utf-8")
+        return plan_file
+
+    def test_architecture_off_warning_exits_0(self):
+        root = make_project(self.tmp, {"apps": [{"path": "web", "stack": "nextjs"}], "architecture": False},
+                            {"web/.keep": ""})
+        plan_file = self._plan("- Create: `web/src/features/orders/OrderList.tsx`")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "warning: architecture rules off: layers, flat files and mirrored tests "
+                                      "are not checked (skills.architecture)")
+
+    def test_unregistered_warning_exits_0(self):
+        root = make_project(self.tmp, {"apps": [{"path": "web", "stack": "nextjs"}], "architecture": True},
+                            {"web/.keep": ""})
+        plan_file = self._plan("- Create: `newapp/src/a.ts`", "- Create: `newapp/src/b.ts`")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "warning: outside every app of skills.apps, not checked: "
+                                      "newapp/src/a.ts, newapp/src/b.ts; register the app with the setup skill first")
+
+    def test_name_finding_with_architecture_off_exits_1(self):
+        root = make_project(self.tmp, {"apps": [{"path": "web", "stack": "nextjs"}], "architecture": False},
+                            {"web/.keep": ""})
+        plan_file = self._plan("- Create: `web/src/features/orders/components/orderList.tsx`")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 1, out)
+        self.assertIn("Task 1: web/src/features/orders/components/orderList.tsx: "
+                      "'orderList.tsx' is not a PascalCase component (or useHook)", out)
+        self.assertIn("warning: architecture rules off: layers, flat files and mirrored tests are not checked "
+                      "(skills.architecture)", out)
+
+    def test_path_both_checks_refuse_prints_one_line(self):
+        root = make_project(self.tmp, {"apps": [{"path": "web", "stack": "nextjs"}], "architecture": True},
+                            {"web/.keep": ""})
+        plan_file = self._plan("- Create: `web/src/features/orders/orderList.tsx`")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 1, out)
+        self.assertEqual(len(out.strip().splitlines()), 1, out)
+        self.assertIn("Task 1: web/src/features/orders/orderList.tsx: file outside a layer folder: flat", out)
+        self.assertNotIn("PascalCase", out)
+
+    def test_no_settings_still_prints_architecture_rules_off(self):
+        root = make_project(self.tmp, None, {})
+        plan_file = self._plan("- Create: `api/a.go`")
         code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
         self.assertEqual(code, 0)
         self.assertEqual(out.strip(), "architecture rules off")
