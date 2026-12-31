@@ -98,6 +98,19 @@ test("why explains a running review, quality control and a done parent", () => {
   assert.deepEqual(why(done, [done, child]), [["Tasks", "1 of 1 done"], ["Plan review", "finished"], ["QC", "passed"]]);
 });
 
+test("why names only tasks for a parent without a plan or for an epic", () => {
+  const epic = it("E", { kind: "epic", status: "done" });
+  const epicKids = [1, 2, 3].map((n) => it(`A${n}`, { parent: "E", status: "done" }));
+  assert.deepEqual(why(epic, [epic, ...epicKids]), [["Tasks", "3 of 3 done"]]);
+  const noPlan = it("P", { kind: "feature", status: "done", has_plan: false });
+  const noPlanKids = [it("A", { parent: "P", status: "done" }), it("B", { parent: "P", status: "done" })];
+  assert.deepEqual(why(noPlan, [noPlan, ...noPlanKids]), [["Tasks", "2 of 2 done"]]);
+  const planned = it("P", { kind: "feature", status: "done", has_plan: true });
+  assert.deepEqual(why(planned, [planned, ...noPlanKids]), [
+    ["Tasks", "2 of 2 done"], ["Plan review", "finished"], ["QC", "passed"],
+  ]);
+});
+
 test("why names what a waiting item waits for", () => {
   const dep = it("OMI-1", { status: "in_progress" });
   const t = it("OMI-2", { status: "todo", waits_for: ["OMI-1"] });

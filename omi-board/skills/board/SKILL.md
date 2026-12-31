@@ -39,7 +39,7 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
 - **The user wants to watch the board:** tell them to run `<omi-board> web` in their own terminal
   (read-only live page in the browser; it serves until Ctrl+C).
 - **What is going on:** `<omi-board> list` (filters `--status` — `ready`, `waiting`, or `todo` for both — `--stage`, `--kind`, `--assignee`, `--milestone`, `--label`, `--repo`), `<omi-board> show OMI-12` (adds
-  `waiting for: OMI-1`; an `in_review` parent says `plan review to come`, `plan review running`, `plan review: 2 open findings` or `waits for quality control`; a deleted key says `deleted <date> by <actor>: <reason>`), `<omi-board> history OMI-12`, `<omi-board> list --deleted`. A `todo` item prints `ready` or `waiting`, never `todo`.
+  `waiting for: OMI-1`; an `in_review` parent with a plan says `plan review to come`, `plan review running`, `plan review: 2 open findings` or `waits for quality control`; without omi-squad nothing runs quality control, so a feature of a plan stays `in_review` after its last task: close it by hand with `<omi-board> move <KEY> --status done`; a deleted key says `deleted <date> by <actor>: <reason>`), `<omi-board> history OMI-12`, `<omi-board> list --deleted`. A `todo` item prints `ready` or `waiting`, never `todo`.
 - **Types:** `epic` (Epic: groups features), `feature` (FR), `nfr` (NFR: a measurable
   non-functional requirement), `change` (CR: a change to an agreed requirement), `task`, `bug`,
   `chore`. An epic has no parent and holds only FR/NFR/CR (`--parent OMI-3`); tasks, bugs and

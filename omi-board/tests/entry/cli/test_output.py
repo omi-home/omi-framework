@@ -73,6 +73,9 @@ class Output(unittest.TestCase):
             self.assertIn(expected, lines)
         task = _show_text(_item(kind="task", status="in_review")).splitlines()
         self.assertNotIn("plan review to come", task)
+        no_plan = _show_text(_item(kind="feature", status="in_review")).splitlines()
+        self.assertFalse([line for line in no_plan
+                          if line.startswith(("plan review", "waits for quality control"))])
 
     def test_table_shows_ready_and_waiting_never_todo(self):
         text = _table([_item(key="OMI-1"), _item(key="OMI-2", waits_for=["OMI-1"])])

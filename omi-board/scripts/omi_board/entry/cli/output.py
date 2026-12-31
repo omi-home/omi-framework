@@ -24,7 +24,7 @@ _PARENT_KINDS = ("epic",) + catalog.EPIC_CHILD_KINDS
 
 
 def _review_wait(item: dict):
-    if item.get("status") != "in_review" or item.get("kind") not in _PARENT_KINDS:
+    if item.get("status") != "in_review" or item.get("kind") not in _PARENT_KINDS or not item.get("has_plan"):
         return None
     review = item.get("plan_review")
     if not review:

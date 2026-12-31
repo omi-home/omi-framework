@@ -1,3 +1,5 @@
+import { shownStatus, STATUS_LABEL } from "./labels.js";
+
 const ORDER = ["blocked", "in_progress", "in_review", "in_qc", "waiting", "ready", "done"];
 
 export function progress(item, items) {
@@ -26,11 +28,10 @@ export function why(item, items) {
   const waits = item.waits_for || [];
   if (item.status === "todo" && waits.length) {
     const byKey = new Map(items.map((x) => [x.key, x]));
-    const shown = (x) => x.status === "todo" ? ((x.waits_for || []).length ? "waiting" : "ready") : x.status;
     const names = waits.map((k) => {
       const d = byKey.get(k);
-      const s = d ? shown(d) : null;
-      return s ? `${k} (${LABEL[s] || s})` : k;
+      const s = d ? shownStatus(d) : null;
+      return s ? `${k} (${STATUS_LABEL[s] || s})` : k;
     });
     return [["Waits for", names.join(", ")]];
   }
@@ -38,6 +39,7 @@ export function why(item, items) {
   if (item.status === "in_review" || item.status === "in_qc" || item.status === "done") {
     const p = progress(item, items);
     const rows = [["Tasks", `${p.done} of ${p.all} done`]];
+    if (p.review === null) return rows;
     const state = item.plan_review?.state;
     if (item.status === "done") {
       rows.push(["Plan review", "finished"], ["QC", "passed"]);
@@ -57,24 +59,12 @@ export function why(item, items) {
   if (kids.length) {
     const counts = {};
     for (const x of kids) {
-      const label = x.status === "todo"
-        ? ((x.waits_for || []).length ? "waiting" : "ready")
-        : x.status;
+      const label = shownStatus(x);
       counts[label] = (counts[label] || 0) + 1;
     }
     return ORDER
       .filter((s) => counts[s])
-      .map((s) => [LABEL[s] || s, String(counts[s])]);
+      .map((s) => [STATUS_LABEL[s] || s, String(counts[s])]);
   }
   return [];
 }
-
-const LABEL = {
-  blocked: "Blocked",
-  in_progress: "In progress",
-  in_review: "In review",
-  in_qc: "In QC",
-  waiting: "Waiting",
-  ready: "Ready",
-  done: "Done",
-};

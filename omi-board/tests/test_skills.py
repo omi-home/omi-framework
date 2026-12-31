@@ -86,6 +86,13 @@ class Skill(unittest.TestCase):
         self.assertIn("<omi-board> feedback dismiss", body)
         self.assertIn("<omi-board> field-feedback add --kind idea", body)
 
+    def test_skill_closes_a_planned_feature_by_hand(self):
+        # Catches: the board skill leaving a plan's feature in_review with no way to close it without omi-squad.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        flat = " ".join(body.split())
+        sentences = re.split(r"(?<=[.!?])\s+", flat)
+        self.assertTrue(any("in_review" in s and "move <KEY> --status done" in s for s in sentences))
+
     def test_squad_config_account_commands_exist(self):
         # Catches: the skill teaching an account command the CLI renamed (probe became refresh).
         _, body = _split(SKILL.read_text(encoding="utf-8"))
