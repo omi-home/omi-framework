@@ -21,6 +21,9 @@ def _dispatch_resumable(*args):
 
 STDERR_KEPT = 2000   # last chars of the harness stderr kept when its stdout has no JSON result
 START_RETRY_SECONDS = (5, 15, 30)   # a start that dies on the shared database lock retries the same pick (OMI-531)
+# the message file's prefix and the reason it names, for `_session_to_continue`
+SILENT_STOP = ("silent", "because the model's stream went silent")
+MODEL_DOWN_STOP = ("model-down", "because its model was unavailable")
 AGENT_RUN_SECONDS = 60 * 60   # the limit of a role RUN_SECONDS does not name
 # shortcut: a fixed table of limits by role, move it to a board setting when a workspace needs its own
 RUN_SECONDS = {"quality-control-engineer": 120 * 60}
@@ -81,7 +84,10 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     run; none left → Outcome("infra"), or Outcome("quota") while one of them
     rests. A start that dies on the shared database lock (`h.start_locked`) finishes its row as `error` and
     retries the same pick, sleeping `START_RETRY_SECONDS` between tries, at most three retries per step;
-    without one left the run ends as a plain failure. `model`/`effort` override the profile's."""
+    without one left the run ends as a plain failure. The first run of the step whose stream went silent (`silent`
+    of the parsed run) resumes its session on the same pick, pushed first with `finish`; a second one, or one with
+    no session, moves on as for a model that is down, or ends as a plain failure on a forced profile.
+    `model`/`effort` override the profile's."""
     item = p.board.show(key)
     repo = item["repo"] or ""
     level = level or item["effective_level"]
@@ -104,6 +110,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     skipped: tuple[str, ...] = ()   # profiles passed by in this step: their model is unavailable
     unavailable: set[tuple[str, str]] = set()   # (account, model) of each `provider_unavailable` in this step
     provider_error = None
+    silent_runs = 0   # runs of this step whose stream went silent: only the first resumes on its pick
     start_retries = 0   # locked-database retries spent in this step (OMI-531)
     try:
         while True:
@@ -234,7 +241,19 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     time.sleep(START_RETRY_SECONDS[start_retries])
                     start_retries += 1
                     continue   # the same pick (answer kept), the same session when there was one
-                if not parsed["ok"] and not profile and h.provider_unavailable(result.stdout, result.stderr):
+                silent = not parsed["ok"] and parsed.get("silent", False)
+                if silent:
+                    silent_runs += 1
+                    if silent_runs == 1 and parsed["session_id"]:
+                        keep_run(result.stdout, result.stderr, parsed["session_id"])
+                        finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
+                        if finish:
+                            push()   # as for a model that is down
+                        session = _session_to_continue(p, key, parsed, run, *SILENT_STOP)
+                        continued = True
+                        continue   # the same pick (answer kept)
+                if not parsed["ok"] and not profile and \
+                        (silent or h.provider_unavailable(result.stdout, result.stderr)):
                     keep_run(result.stdout, result.stderr, parsed["session_id"])
                     finish_row(p, key, {**run, "slot": role, "role": role}, parsed, "error")
                     if finish:
@@ -243,8 +262,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                     unavailable.add((answer["account"], run_model))
                     provider_error = parsed["error"]
                     if h.RESUME_ACROSS_ACCOUNTS and parsed["session_id"]:
-                        session = _session_to_continue(p, key, parsed, run, "model-down",
-                                                       "because its model was unavailable")
+                        stop = SILENT_STOP if silent else MODEL_DOWN_STOP
+                        session = _session_to_continue(p, key, parsed, run, *stop)
                         continued = True
                     tried.remove(answer["account"])   # never rested: the account's other models still work
                     answer = None

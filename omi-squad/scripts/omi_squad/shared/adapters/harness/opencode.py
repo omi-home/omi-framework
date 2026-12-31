@@ -16,6 +16,7 @@ names: check it when VERSION changes."""
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -184,6 +185,21 @@ def _live_errors(events: list[dict]) -> list[dict]:
     return [e for e in events[last_finish + 1:] if e.get("type") == "error"]
 
 
+def _silent(events: list[dict]) -> bool:
+    """The stream stopped inside a step with no error to say why: a step started after the last finished one."""
+    kinds = [e.get("type") for e in events if e.get("type") in ("step_start", "step_finish")]
+    return kinds[-1:] == ["step_start"] and not _live_errors(events)
+
+
+def _silent_error(last: dict) -> str:
+    """The error text of a silent run; `last` is its last event, whose `timestamp` is in milliseconds."""
+    text = "opencode run did not finish: the model's stream went silent in an unfinished step"
+    stamp = last.get("timestamp")
+    if not isinstance(stamp, (int, float)) or isinstance(stamp, bool):
+        return text
+    return f"{text}, last event at {time.strftime('%H:%M:%S', time.gmtime(stamp / 1000))} UTC"
+
+
 def _unavailable_events(errors: list[dict]) -> list[dict]:
     return [e for e in errors if _status_code(e) in MODEL_DOWN or PROVIDER_UNAVAILABLE.search(_error_message(e))]
 
@@ -212,7 +228,7 @@ def parse_result(stdout: str, model: str | None = None) -> dict:
     empty = {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None,
              "cache_read_tokens": None, "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None,
              "turns": None, "model": None, "error": None, "rate_limit_events": [], "usage_limit_text": None,
-             "skills": {}, "cut_off": False}
+             "skills": {}, "cut_off": False, "silent": False}
     if not events:
         detail = " ".join((stdout or "").split())[:200]
         return {**empty, "error": f"opencode run did not finish: {detail}"}
@@ -237,9 +253,13 @@ def parse_result(stdout: str, model: str | None = None) -> dict:
     duration_ms = int(stamps[-1] - stamps[0]) if len(stamps) >= 2 else None
     live_errors = _live_errors(events)
     errors = [_error_message(e) for e in live_errors]
-    ok = bool(finishes) and finishes[-1].get("reason") == "stop" and not errors
-    cut_off = bool(finishes) and finishes[-1].get("reason") == "length" and not errors
-    if cut_off:
+    silent = _silent(events)
+    ended = finishes[-1].get("reason") if finishes and not errors and not silent else None
+    ok = ended == "stop"
+    cut_off = ended == "length"
+    if silent:
+        error = _silent_error(events[-1])
+    elif cut_off:
         tokens = finishes[-1].get("tokens") or {}
         error = (f"output limit: {tokens.get('reasoning') or 0} reasoning + "
                  f"{tokens.get('output') or 0} output tokens in one step")
@@ -255,7 +275,7 @@ def parse_result(stdout: str, model: str | None = None) -> dict:
     return {**empty, "duration_ms": duration_ms, "session_id": next((e["sessionID"] for e in events if e.get("sessionID")), None), "ok": ok, "input_tokens": totals["input"],
             "output_tokens": totals["output"], "cache_read_tokens": totals["read"],
             "cache_creation_tokens": totals["write"], "cost_usd": totals["cost"] if totals["cost"] > 0 else None,
-            "turns": len(finishes), "skills": skills, "cut_off": cut_off,
+            "turns": len(finishes), "skills": skills, "cut_off": cut_off, "silent": silent,
             "error": error, "usage_limit_text": _go_limit(events)}
 
 

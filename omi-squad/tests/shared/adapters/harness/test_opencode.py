@@ -265,6 +265,41 @@ class OpenCode(unittest.TestCase):
         self.assertEqual(r["error"], "output limit: 32000 reasoning + 2 output tokens in one step")
         self.assertFalse(opencode.provider_unavailable(stdout, ""))
 
+    SILENT = "opencode run did not finish: the model's stream went silent in an unfinished step"
+
+    @staticmethod
+    def _step_start(**extra):
+        return json.dumps({"type": "step_start", "sessionID": "ses_abc", "part": {"type": "step-start"}, **extra}) + "\n"
+
+    def test_silent_stream_names_the_time_of_its_last_event(self):
+        # Catches: a stream that hung in its first step reported as a raw JSON tail (OMI-740).
+        last = json.dumps({"type": "text", "sessionID": "ses_abc", "timestamp": 1767225909500, "part": {}}) + "\n"
+        r = opencode.parse_result(self._step_start(timestamp=1767225600000) + last)
+        self.assertEqual((r["ok"], r["silent"], r["session_id"]), (False, True, "ses_abc"))
+        self.assertEqual(r["error"], self.SILENT + ", last event at 00:05:09 UTC")
+
+    def test_silent_stream_without_a_timestamp(self):
+        r = opencode.parse_result(self._step_start())
+        self.assertEqual((r["ok"], r["silent"], r["error"]), (False, True, self.SILENT))
+
+    def test_silent_in_a_step_after_a_finished_one(self):
+        # Catches: only a hang in the first step seen; one after a finished step is the usual case.
+        for reason in ("tool-calls", "length", "stop"):
+            with self.subTest(reason=reason):
+                finish = json.dumps({"type": "step_finish", "sessionID": "ses_abc", "part": {"reason": reason}}) + "\n"
+                r = opencode.parse_result(self._step_start() + finish + self._step_start())
+                self.assertEqual((r["ok"], r["silent"], r["cut_off"], r["error"]), (False, True, False, self.SILENT))
+
+    def test_live_error_in_an_unfinished_step_is_not_silent(self):
+        # Catches: a run that named its error resumed as if its stream had only gone quiet.
+        r = opencode.parse_result(self._step_start() + self._http_error(503), "m1")
+        self.assertEqual((r["ok"], r["silent"], r["error"]), (False, False, "HTTP 503 from m1: upstream failed"))
+
+    def test_finished_or_empty_run_is_not_silent(self):
+        for stdout in (FIXTURE.read_text(encoding="utf-8"), "", "boom\n"):
+            with self.subTest(stdout=stdout[:10]):
+                self.assertIs(opencode.parse_result(stdout)["silent"], False)
+
     def test_start_locked_on_a_database_lock_at_startup(self):
         # Catches: opencode engineers sharing the home volume failing on the SQLite lock at startup
         # instead of the start being retried (OMI-531).
