@@ -107,8 +107,8 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
 
     slot = slots_use.claim(p, sq, kind, key)
     tried, answer, continued, n, name = [], None, False, 0, None
-    skipped: tuple[str, ...] = ()   # profiles passed by in this step: their model is unavailable
-    unavailable: set[tuple[str, str]] = set()   # (account, model) of each `provider_unavailable` in this step
+    skipped: tuple[str, ...] = ()   # profiles passed by in this step: their model is unavailable, or whose stream went silent
+    unavailable: set[tuple[str, str]] = set()   # (account, model) of each `provider_unavailable` in this step, or whose stream went silent
     provider_error = None
     silent_runs = 0   # runs of this step whose stream went silent: only the first resumes on its pick
     start_retries = 0   # locked-database retries spent in this step (OMI-531)
