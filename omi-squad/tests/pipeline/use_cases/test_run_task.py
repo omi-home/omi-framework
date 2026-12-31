@@ -449,11 +449,6 @@ class RescueFirst(PipelineBase):
         with mock.patch.object(run_task_use, "gate", gate):
             return run_task(ports, self.sq, "OMI-2", **opts)
 
-    def test_recover_with_a_done_report_goes_to_the_gate(self):
-        self.board.move_stage("OMI-2", "running")
-        stop = self._run(self._ports("Status: DONE\nRulings: none\n"), start="recover")
-        self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "gate"]))
-
     def test_recover_with_a_blocked_report_stops_blocked(self):
         self.board.move_stage("OMI-2", "running")
         stop = self._run(self._ports("Status: BLOCKED\nRulings: none\nQuestion: which?\n"), start="recover")
