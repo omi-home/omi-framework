@@ -801,6 +801,15 @@ test("a quality pill is In QC with the count and the qc colour", () => {
   assert.doesNotMatch(plain, /\d+ \/ \d+/);
 });
 
+test("a quality pill with a sign older than 90 s is stopped and not active", () => {
+  // Catches: a cut-off quality run still pulsing active or hiding that it stopped.
+  const item = qcItem({ live: { state: "working", at: "2026-12-30T14:58:00Z", done: 14, total: 36 } });
+  const html = pill(item, item.stage_since, QC_NOW);
+  assert.match(html, /class="pill s-in_qc\s*"/);
+  assert.doesNotMatch(html, /active/);
+  assert.match(html, /In QC · 14 \/ 36 · stopped/);
+});
+
 test("a quality chore that is not running on shows its own status, not In QC", () => {
   // Catches: a done, cancelled, ready or blocked quality chore still wearing the In QC pill.
   const cases = [
