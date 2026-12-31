@@ -145,20 +145,20 @@ test("modelLabel", () => {
   assert.equal(modelLabel("gpt-4o"), "gpt-4o");
 });
 
-test("containerDone", () => {
+test("containerDone is status === done", () => {
   const f = it("F", { kind: "feature" });
   const t = (k, status, o = {}) => it(k, { parent: "F", status, ...o });
-  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "done")]), true);
-  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "todo")]), false);
   assert.equal(containerDone({ ...f, status: "done" }, [{ ...f, status: "done" }]), true);
-  assert.equal(containerDone(f, [f]), false);
-  const e = it("E", { kind: "epic" }), fr = { ...f, parent: "E" };
-  assert.equal(containerDone(e, [e, fr, t("A", "done"), t("B", "todo")]), false);
-  assert.equal(containerDone(e, [e, fr, t("A", "done")]), true);
-  // Done plus cancelled (no open leaf) folds too; cancelled alone does not count as done work.
-  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "cancelled")]), true);
-  assert.equal(containerDone(f, [f, t("A", "cancelled"), t("B", "cancelled")]), false);
-  assert.equal(containerDone(f, [f, t("A", "cancelled"), t("B", "todo")]), false);
+  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "done")]), false);
+  assert.equal(containerDone({ ...f, status: "in_review" }, [f, t("A", "done"), t("B", "done")]), false);
+  assert.equal(containerDone({ ...f, status: "cancelled" }, [f]), false);
+});
+
+test("Hide done keeps a parent in review even when every child is done", () => {
+  const items = [it("F", { kind: "feature", status: "in_review" }), it("A", { parent: "F", status: "done" }),
+    it("G", { kind: "feature", status: "done" }), it("B", { parent: "G", status: "done" })];
+  const keys = filterItems(items, { filter: { hideDone: true } }).map((x) => x.key);
+  assert.deepEqual(keys, ["F"]);
 });
 
 test("filterItems hideDone hides cancelled leaves too", () => {
@@ -166,7 +166,7 @@ test("filterItems hideDone hides cancelled leaves too", () => {
     it("B", { parent: "F", status: "cancelled" }), it("C", { parent: "F", status: "todo" })];
   const f = { milestone: [], kind: [], status: [], priority: [], risk: [], hideDone: true };
   assert.deepEqual(filterItems(items, { filter: f }).map((x) => x.key), ["F", "C"]);
-  const allClosed = [it("F", { kind: "feature" }), it("A", { parent: "F", status: "done" }),
+  const allClosed = [it("F", { kind: "feature", status: "done" }), it("A", { parent: "F", status: "done" }),
     it("B", { parent: "F", status: "cancelled" })];
   assert.deepEqual(filterItems(allClosed, { filter: f }).map((x) => x.key), []);
 });
@@ -201,8 +201,8 @@ test("isWaiting and the waiting pill", () => {
   assert.equal(isWaiting(it("B", { stage: "merging" })), false);
   assert.equal(isWaiting(it("C")), false);
   const now = Date.parse("2026-12-07T10:30:00Z");
-  assert.equal(waitingLabel(it("A", { stage: "waiting", stage_since: "2026-12-07T10:00:00Z" }), now), "waiting for main · 30m");
-  assert.equal(waitingLabel(it("A", { stage: "waiting" }), now), "waiting for main");
+  assert.equal(waitingLabel(it("A", { stage: "waiting", stage_since: "2026-12-07T10:00:00Z" }), now), "needs main · 30m");
+  assert.equal(waitingLabel(it("A", { stage: "waiting" }), now), "needs main");
   assert.equal(agentRows([it("A", { stage: "waiting", status: "in_review" })]).length, 0);
 });
 
@@ -228,7 +228,7 @@ test("stripChips: one chip per row, in row order; one idle chip when empty", () 
 });
 
 test("filterItems hideDone hides a container whose leaves are all done", () => {
-  const items = [it("E", { kind: "epic" }), it("F1", { kind: "feature", parent: "E" }), it("A", { parent: "F1", status: "done" }), it("B", { parent: "F1", status: "done" }),
+  const items = [it("E", { kind: "epic" }), it("F1", { kind: "feature", parent: "E", status: "done" }), it("A", { parent: "F1", status: "done" }), it("B", { parent: "F1", status: "done" }),
     it("F2", { kind: "feature", parent: "E" }), it("C", { parent: "F2", status: "done" }), it("D", { parent: "F2" })];
   const keys = filterItems(items, { filter: { hideDone: true } }).map((x) => x.key);
   assert.deepEqual(keys, ["E", "F2", "D"]);
@@ -719,4 +719,20 @@ test("quota rows share one grid, the time left does not wrap, and the old bar ru
   assert.doesNotMatch(css, /\.set-wrap td \.bar/);
   assert.doesNotMatch(css, /^\.bar(?![-\w])/m);
   assert.match(css, /\.progress \.bar\s*\{/);
+});
+
+test("the parent status and progress bar have the prototype's new CSS rules", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  for (const token of ["--st-ready", "--st-dep", "--st-qc: #39c5cf"]) assert.ok(css.includes(token), token);
+  for (const rule of [
+    /\.s-ready\s*\{\s*--c:\s*var\(--st-ready\)/, /\.s-dep\s*\{\s*--c:\s*var\(--st-dep\)/, /\.s-in_qc\s*\{\s*--c:\s*var\(--st-qc\)/,
+    /\.pill\.s-dep \.d\s*\{[^}]*border:[^}]*dashed/,
+    /\.hrow \.pbar\s*\{[^}]*grid-column:\s*span 2/,
+    /\.pbar \.ptrack\s*\{/, /\.pbar \.pseg\.pkids\s*\{/, /\.pbar \.pseg\.pstep\s*\{/,
+    /\.pbar \.pfull\s*\{/, /\.pbar \.ppart\s*\{/, /\.pbar \.pnow\s*\{[^}]*pulse/, /\.pbar \.ptxt\s*\{/,
+    /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.pbar \.pnow\s*\{\s*animation:\s*none/,
+    /body:has\(\.tab\[data-view="feedback"\]\[aria-current="page"\]\) \.topbar \.repo\s*\{[^}]*visibility:\s*hidden/,
+  ]) assert.match(css, rule, String(rule));
+  assert.doesNotMatch(css, /\.v-feedback \.topbar \.search/);
 });

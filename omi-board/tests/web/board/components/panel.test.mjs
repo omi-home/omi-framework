@@ -13,11 +13,12 @@ test("itemPanelHtml renders a leaf item (d.key lookup, no ReferenceError)", () =
   assert.match(html, /todo/);
 });
 
-test("itemPanelHtml renders a container with progress", () => {
-  const d = { key: "OMI-1", kind: "epic", title: "Epic one", parent: null, milestone: "M1", repo: "r", risk: null, assignee: null, depends_on: [], links: [], documents: [], body: "", files: [], runs: [], findings: [], history: [], totals: { cost_usd: 0 } };
+test("itemPanelHtml renders a container with the same bar and lines", () => {
+  const d = { key: "OMI-1", kind: "epic", status: "todo", title: "Epic one", parent: null, milestone: "M1", repo: "r", risk: null, assignee: null, depends_on: [], links: [], documents: [], body: "", files: [], runs: [], findings: [], history: [], totals: { cost_usd: 0 } };
   const html = itemPanelHtml(d, snap);
-  assert.match(html, /Progress/);
-  assert.match(html, /tasks done/);
+  assert.match(html, /<dt>Progress<\/dt><dd><span class="pbar" role="img" aria-label="0 of 1 tasks done"/);
+  assert.match(html, /<span class="ptxt">0\/1<\/span>/);
+  assert.match(html, /<dt>Ready<\/dt><dd>1<\/dd>/);
 });
 
 test("a stopped item's pill has no active class and In stage for stands still at the last sign", () => {
@@ -31,6 +32,41 @@ test("a stopped item's pill has no active class and In stage for stands still at
   const instage = html.slice(html.indexOf("In stage for"), html.indexOf("In stage for") + 300);
   assert.doesNotMatch(instage, /data-since/);
   assert.match(instage, /14m/);
+});
+
+test("the panel of a task that waits names what it waits for", () => {
+  const s = { items: [{ key: "OMI-1", kind: "feature", status: "in_progress", title: "One" },
+    { key: "OMI-2", kind: "task", status: "todo", title: "Two", waits_for: ["OMI-1"] }] };
+  const d = { ...s.items[1], milestone: "M1", repo: "r", depends_on: ["OMI-1"], links: [], documents: [], body: "", files: [], runs: [], findings: [], history: [], totals: { cost_usd: 0 } };
+  const html = itemPanelHtml(d, s);
+  assert.match(html, /class="pill s-dep "/);
+  assert.match(html, /<span class="d"><\/span>Waiting<\/span>/);
+  assert.match(html, /waiting for OMI-1/);
+});
+
+test("the panel of a parent in review shows the bar, why lines and tooltip", () => {
+  const items = [
+    { key: "OMI-10", kind: "change", status: "in_review", title: "Hardening 15", has_plan: true, plan_review: { state: "open", findings: 2 } },
+    ...Array.from({ length: 4 }, (_, i) => ({ key: `T-${i}`, kind: "task", parent: "OMI-10", status: "done" })),
+  ];
+  const d = { ...items[0], milestone: "M1", repo: "r", depends_on: [], links: [], documents: [], body: "", files: [], runs: [], findings: [], history: [], totals: { cost_usd: 0 } };
+  const html = itemPanelHtml(d, { items });
+  assert.match(html, /class="pill s-in_review " title="Tasks: 4 of 4 done · Plan review: 2 open findings · QC: to come"/);
+  assert.match(html, /aria-label="4 of 4 tasks done; plan review running; quality control to come"/);
+  assert.match(html, /<dt>Plan review<\/dt><dd>2 open findings<\/dd>/);
+  assert.match(html, /<dt>QC<\/dt><dd>to come<\/dd>/);
+});
+
+test("a title with <b> is escaped in the panel and in the pill tooltip", () => {
+  const items = [
+    { key: "P", kind: "feature", status: "todo", title: "<b>Bold</b>", waits_for: ["<b>OMI-9</b>"] },
+    { key: "<b>OMI-9</b>", kind: "task", status: "in_progress", title: "Other" },
+  ];
+  const d = { ...items[0], milestone: "M1", repo: "r", depends_on: [], links: [], documents: [], body: "", files: [], runs: [], findings: [], history: [], totals: { cost_usd: 0 } };
+  const html = itemPanelHtml(d, { items });
+  assert.match(html, /&lt;b&gt;Bold&lt;\/b&gt;/);
+  assert.match(html, /title="Waits for: &lt;b&gt;OMI-9&lt;\/b&gt; \(In progress\)"/);
+  assert.doesNotMatch(html, /<b>/);
 });
 
 test("docPanelHtml renders a doc with versions and markdown", () => {

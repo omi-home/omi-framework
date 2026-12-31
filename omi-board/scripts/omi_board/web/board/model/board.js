@@ -54,21 +54,7 @@ export function exactKey(items, text) {
 
 export const TASK_KINDS = ["task", "bug", "chore"];
 
-// A container is done when marked done, or when it has leaves under it (any depth), at least one is done,
-// and none is open (every leaf is done or cancelled).
-export function containerDone(item, items) {
-  if (item.status === "done") return true;
-  const leaves = [];
-  const walk = (key) => {
-    for (const x of items) {
-      if (x.parent !== key) continue;
-      if (TASK_KINDS.includes(x.kind)) leaves.push(x);
-      else walk(x.key);
-    }
-  };
-  walk(item.key);
-  return leaves.length > 0 && leaves.some((x) => x.status === "done") && leaves.every(isClosed);
-}
+export const containerDone = (item) => item.status === "done";
 
 export function columns(items) {
   const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
@@ -128,7 +114,7 @@ export function onlySignsChanged(prev, next, nowMs = Date.now()) {
 // The text of the amber pill: an item stopped where main must act, with the time since it stopped.
 export function waitingLabel(item, nowMs) {
   const t = elapsed(item.stage_since, nowMs);
-  return t ? `waiting for main · ${t}` : "waiting for main";
+  return t ? `needs main · ${t}` : "needs main";
 }
 
 export function modelLabel(model) {
