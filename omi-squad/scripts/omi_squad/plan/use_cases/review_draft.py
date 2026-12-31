@@ -1,7 +1,7 @@
 """review-draft <plan>: the script checks, then an independent reviewer on the plan's text, recorded on the board."""
-from ..domain.draft_request import finding_line, request
+from ..domain.draft_request import finding_line, request, task_numbers, unreadable
 from ..ports import Board, Ports
-from ...pipeline.domain.findings import FINDING, new_findings, unread_verdict
+from ...pipeline.domain.findings import new_findings
 from ...pipeline.domain.stops import Stop
 from ...shared.domain.errors import SquadError
 from ...shared.domain.squad import Squad
@@ -26,6 +26,10 @@ def _script_checks(p: Ports, plan_rel: str, repo: str) -> tuple[list[str], list[
     tasks = p.board.tasks_of_plan(plan_rel)
     closed = {t["plan_task_number"] for t in tasks if t["status"] in ("done", "cancelled")}
     lines = [f["line"] for f in checked["missing"] if f["task"] not in closed]
+    if tasks:   # plan_check looks only at the numbers it gets: a task not imported yet needs its own entry
+        imported = {t["plan_task_number"] for t in tasks}
+        tasks = tasks + [{"repo": repo, "status": "todo", "plan_task_number": n}
+                         for n in task_numbers(p.runs.read_workspace(plan_rel) or "") if n not in imported]
     try:
         p.repos.plan_check(plan_rel, tasks or [{"repo": repo, "status": "todo"}])
     except SquadError as exc:
@@ -89,7 +93,7 @@ def _run(p: Ports, sq: Squad, plan_rel: str, repo: str, key: str, shown: dict) -
     if not (written or "").strip():
         return Stop(plan_rel, "blocked", "the reviewer wrote no review.md")
     found = [line for severity, line in new_findings(written) if severity != "nit"]
-    if unread_verdict(written) or not all(map(_has_text, found)):
+    if unreadable(written):
         return Stop(plan_rel, "blocked", f"a finding could not be read: runs/{key}/review.md")
     # Only the lines counted here: the board would also record an earlier finding restated as fixed.
     p.board.call("doc", "review-add", plan_rel, "--version", version, "--round", str(round_), "--from", "-",
@@ -97,12 +101,6 @@ def _run(p: Ports, sq: Squad, plan_rel: str, repo: str, key: str, shown: dict) -
     if not found:
         return Stop(plan_rel, "clean", "")
     return _findings_stop(plan_rel, p.board.call("doc", "review-show", plan_rel)["findings"])
-
-
-def _has_text(line: str) -> bool:
-    """False for a finding line with nothing after its severity: the board skips it without a word."""
-    line += " "   # `new_findings` strips the space FINDING ends with
-    return bool(line[FINDING.match(line).end():].strip())
 
 
 def _write_files(p: Ports, sq: Squad, plan_rel: str, repo: str, key: str, shown: dict, round_: int) -> None:

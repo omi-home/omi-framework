@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.plan.domain.draft_request import finding_line, request
+from omi_squad.plan.domain.draft_request import finding_line, request, task_numbers, unreadable
 
 PLAN = "docs/plans/p.md"
 CHECKS = """\
@@ -35,7 +35,9 @@ class Request(unittest.TestCase):
                      "/runs/OMI-9/plan.md", "/runs/OMI-9/spec.md", "/runs/OMI-9/design/orders/",
                      "/runs/OMI-9/constraints.md", CHECKS, "Write /runs/OMI-9/review.md",
                      "`plan.md:L<a>: <bug|risk|q>: <text>`", "`No findings.`", "never a `nit`",
-                     "Never edit the plan"):
+                     "Never edit the plan",
+                     "always names the line of plan.md, also when its cause is in the repo's code",
+                     "the code's path goes into the text"):
             self.assertIn(part, got)
         for part in ("Read only", "second review", "last round"):
             self.assertNotIn(part, got)
@@ -64,3 +66,44 @@ class Request(unittest.TestCase):
     def test_a_finding_line_names_its_task_only_when_it_has_one(self):
         self.assertEqual(["1. plan.md:L12 [Task 2] bug: no such function", "2. plan.md:L3 q: which port?"],
                          [finding_line(f) for f in FINDINGS])
+
+
+class Unreadable(unittest.TestCase):
+    def test_a_review_that_is_not_read_whole(self):
+        for review in ("plan.md:120: bug: x", "plan.md:L5: Bug: x", "plan.md:L5: **bug**: x",
+                       "plan.md:L5: bug: x\nplan.md:120: risk: y", "plan.md, L5 (Task 2): bug: x",
+                       "plan.md:L5: nit: x\nplan.md:L6: Q: y", "No findings.\nplan.md:120: risk: y"):
+            with self.subTest(review=review):
+                self.assertTrue(unreadable(review))
+
+    def test_a_review_with_nothing_counted_must_say_so(self):
+        for review in ("I could not read the plan", "I have No findings. yet", "## Previous findings\n- fixed: it"):
+            with self.subTest(review=review):
+                self.assertTrue(unreadable(review))
+        for review in ("No findings.", "No findings", "- No findings.", "**No findings.**", "- **No findings**.",
+                       "No findings.\nVerdict: ship", "plan.md:L5: nit: x"):
+            with self.subTest(review=review):
+                self.assertFalse(unreadable(review))
+
+    def test_a_verdict_to_fix_with_nothing_counted(self):
+        self.assertTrue(unreadable("No findings.\nVerdict: fix"))
+
+    def test_a_finding_with_no_text(self):
+        self.assertTrue(unreadable("plan.md:L5: bug: "))
+
+    def test_a_finding_on_another_file(self):
+        self.assertTrue(unreadable("src/a.go:L9: bug: x"))
+        for review in ("L9: bug: x", "plan.md:L9: bug: x", "src/a.go:L9: nit: x\nplan.md:L9: q: y"):
+            with self.subTest(review=review):
+                self.assertFalse(unreadable(review))
+
+    def test_the_previous_findings_section_is_left_to_new_findings(self):
+        section = "No findings.\n\n## Previous findings\n- fixed: plan.md:120: Bug: x\n"
+        self.assertFalse(unreadable(section))
+        self.assertTrue(unreadable(f"{section}\n## More\nplan.md:120: bug: y\n"))
+
+
+class TaskNumbers(unittest.TestCase):
+    def test_each_heading_outside_a_code_fence(self):
+        self.assertEqual([1, 3], task_numbers("# P\n### Task 1: a\n```\n### Task 9: no\n```\n### Task 3: b\n"
+                                              "#### Task 4: no\nsee ### Task 5: no\n"))

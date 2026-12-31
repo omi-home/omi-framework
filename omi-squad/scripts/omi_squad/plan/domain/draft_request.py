@@ -1,4 +1,7 @@
-"""The review request of a draft plan: what the reviewer reads, checks and writes (pure)."""
+"""The review of a draft plan as text: the request, and what is read in the plan and in the review (pure)."""
+import re
+
+from ...pipeline.domain.findings import FINDING, HEADING, PREVIOUS, new_findings, unread_verdict
 
 # Word for word from "What the reviewer checks" in the design of the draft review.
 CHECKS = """\
@@ -12,6 +15,47 @@ CHECKS = """\
 
 `bug`: the task cannot work as written. `risk`: it will probably cost a round. `q`: only the user can decide. \
 A `nit` is not written."""
+
+# A line number and later a severity with a colon, however it is written: `plan.md:120: **Bug**: `.
+_FINDING_LIKE = re.compile(r"[:L]\d+.*\b(bug|risk|q)\b\W{0,3}:", re.I)
+_NO_FINDINGS = re.compile(r"^\s*(?:- )?(?:\*\*)?No findings\.?(?:\*\*)?\.?\s*$", re.M)
+_TASK = re.compile(r"### Task (\d+):")
+
+
+def task_numbers(plan: str) -> list[int]:
+    """The number of each `### Task <n>:` heading, without those in code fences (fences as omi-board reads them)."""
+    numbers, fenced = [], False
+    for line in plan.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and (found := _TASK.match(line)):
+            numbers.append(int(found.group(1)))
+    return numbers
+
+
+def _on_the_plan(line: str) -> bool:
+    """False for a finding line the board would record wrongly: one on another file, whose line number is none of
+    the plan's, or one with no text, which the board skips without a word."""
+    line += " "   # `new_findings` strips the space FINDING ends with
+    found = FINDING.match(line)
+    return found.group(1) in (None, "plan.md") and bool(line[found.end():].strip())
+
+
+def unreadable(review: str) -> bool:
+    """True when a review holds something that would be lost or recorded wrongly, so nothing of it may be recorded.
+    Lines of its "Previous findings" section are left to `new_findings`."""
+    counted = new_findings(review)
+    if unread_verdict(review) or not (counted or _NO_FINDINGS.search(review)):
+        return True
+    if not all(_on_the_plan(line) for severity, line in counted if severity != "nit"):
+        return True
+    inside = False
+    for line in review.splitlines():
+        if HEADING.match(line) or PREVIOUS.match(line):
+            inside = bool(PREVIOUS.match(line))
+        if not inside and _FINDING_LIKE.search(line) and not FINDING.match(line):
+            return True
+    return False
 
 
 def finding_line(finding: dict) -> str:
@@ -56,5 +100,7 @@ def request(plan_rel: str, repo: str, key: str, *, round: int, has_spec: bool, d
                   "This is the last round.", ""]
     lines += ["Check:", "", CHECKS, "",
               f"Write {folder}/review.md, one finding per line, with the line number in plan.md:",
-              "`plan.md:L<a>: <bug|risk|q>: <text>`, or `No findings.`; never a `nit`."]
+              "`plan.md:L<a>: <bug|risk|q>: <text>`, or `No findings.`; never a `nit`.",
+              "A finding always names the line of plan.md, also when its cause is in the repo's code: "
+              "the code's path goes into the text."]
     return "\n".join(lines) + "\n"

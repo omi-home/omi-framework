@@ -158,6 +158,23 @@ class ReviewDraft(unittest.TestCase):
         self.stop()
         self.assertEqual([{"repo": REPO, "status": "todo"}], self.repos.checked)
 
+    def checked(self, statuses, plan):
+        """What plan_check gets for imported tasks 1, 2, ... of these statuses and the plan's text."""
+        tasks = [{"plan_task_number": n, "status": status, "repo": REPO} for n, status in enumerate(statuses, 1)]
+        self.build(Board(tasks=tasks), workspace={PLAN: plan})
+        self.stop()
+        return [(t["plan_task_number"], t["status"], t["repo"]) for t in self.repos.checked]
+
+    def test_a_task_not_imported_yet_is_checked_too(self):
+        plan = "### Task 1: a\n### Task 2: b\n### Task 3: c\n"
+        self.assertEqual([(1, "todo", REPO), (2, "todo", REPO), (3, "todo", REPO)],
+                         self.checked(["todo", "todo"], plan))
+        self.assertEqual([(1, "done", REPO), (2, "done", REPO), (3, "todo", REPO)],
+                         self.checked(["done", "done"], plan))
+
+    def test_a_task_heading_in_a_code_fence_is_no_task(self):
+        self.assertEqual([(1, "todo", REPO)], self.checked(["todo"], "### Task 1: a\n```\n### Task 9: x\n```\n"))
+
     # Steps 2 and 3: the answers, and what the board says is next
 
     def test_next_none_is_reviewed_with_no_agent(self):
@@ -298,10 +315,16 @@ class ReviewDraft(unittest.TestCase):
                 self.assert_not_recorded("blocked", "the reviewer wrote no review.md")
 
     def test_a_finding_that_cannot_be_read_is_blocked(self):
-        for line in ("plan.md, L5 (Task 2): bug: no such function", "plan.md:L5: bug: "):
+        for line in ("plan.md, L5 (Task 2): bug: no such function", "plan.md:L5: bug: ", "plan.md:120: risk: y",
+                     "src/a.go:L9: bug: x"):
             with self.subTest(line=line):
                 self.build(Board(), review=f"{RISK}\n{line}\n")
                 self.assert_not_recorded("blocked", f"a finding could not be read: runs/{KEY}/review.md")
+
+    def test_a_finding_that_names_no_file_is_recorded(self):
+        self.build(Board(), review="L9: bug: x\n")
+        self.assertEqual("findings", self.stop().kind)
+        self.assertEqual("L9: bug: x\n", self.board.stdin["review-add"])
 
     def test_a_run_that_is_not_ok_gives_its_own_stop(self):
         self.build(Board(), review=RISK, outcome=Outcome("quota", "A rests until 10:00"))
