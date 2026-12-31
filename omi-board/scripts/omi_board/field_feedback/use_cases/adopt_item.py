@@ -1,8 +1,5 @@
-from types import SimpleNamespace
-
 from omi_board.shared.domain.errors import BoardError
 
-from ...items.use_cases.close_parent import sync_feature
 from ..ports import Ports
 
 
@@ -29,9 +26,5 @@ def adopt_item(p: Ports, key: str, *, kind=None, plugin=None) -> str:
         blocked=item["priority"] in ("p0", "p1"),
         status=status, reason=reason)
     if item["parent_item_id"] is not None:
-        closed = SimpleNamespace(
-            get_item=p.items.get_item, key_of=p.items.key_of,
-            child_statuses=lambda parent_id: p.items.child_statuses(parent_id) + ["done"],
-            log_event=p.items.log_event, update_item=p.items.update_item)
-        sync_feature(SimpleNamespace(items=closed), item["parent_item_id"])
+        p.items.sync_feature(item["parent_item_id"], item["id"])
     return feedback

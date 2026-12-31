@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 from ...field_feedback.adapters.sqlite_reports import SqliteReports
 from ...field_feedback.domain.report_form import KINDS
@@ -6,7 +7,17 @@ from ...field_feedback.ports import Ports
 from ...field_feedback.use_cases.adopt_item import adopt_item
 from ...field_feedback.use_cases.handle_report import STATUSES, dismiss, list_reports, plan, same, show
 from ...items.adapters.sqlite_items import SqliteItems
+from ...items.use_cases import close_parent
 from .. import wiring
+
+
+class _AdoptItems(SqliteItems):
+    def sync_feature(self, parent_id, adopted_id):
+        closed = SimpleNamespace(
+            get_item=self.get_item, key_of=self.key_of,
+            child_statuses=lambda pid: self.child_statuses(pid) + ["done"],
+            log_event=self.log_event, update_item=self.update_item)
+        close_parent.sync_feature(SimpleNamespace(items=closed), parent_id)
 
 _FIELDS = ("key", "kind", "status", "plugin", "title", "blocked", "reason", "same_as", "former_item",
            "fixes", "created_at")
@@ -58,7 +69,7 @@ def _cmd_same(args, conn, root):
 
 
 def _cmd_adopt(args, conn, root):
-    p = Ports(reports=SqliteReports(conn), items=SqliteItems(conn))
+    p = Ports(reports=SqliteReports(conn), items=_AdoptItems(conn))
     feedback = adopt_item(p, args.key, kind=args.kind, plugin=args.plugin)
     return {"key": args.key, "feedback": feedback}, f"{args.key} is now {feedback}"
 

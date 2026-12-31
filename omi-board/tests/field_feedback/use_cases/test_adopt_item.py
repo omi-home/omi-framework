@@ -2,10 +2,10 @@ import pytest
 from helpers import make_root, run_cli
 
 from omi_board.entry import wiring
+from omi_board.entry.cli.feedback_commands import _AdoptItems
 from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
 from omi_board.field_feedback.ports import Ports
 from omi_board.field_feedback.use_cases.adopt_item import adopt_item
-from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.items.use_cases.dependencies import add_dependency
 from omi_board.items.use_cases.set_fields import set_fields
@@ -16,7 +16,7 @@ from omi_board.shared.domain.errors import BoardError
 @pytest.fixture
 def board(tmp_path):
     conn = open_board(make_root(tmp_path))
-    yield conn, Ports(reports=SqliteReports(conn), items=SqliteItems(conn))
+    yield conn, Ports(reports=SqliteReports(conn), items=_AdoptItems(conn))
     conn.close()
 
 
