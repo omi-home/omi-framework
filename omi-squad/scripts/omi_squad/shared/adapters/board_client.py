@@ -56,14 +56,20 @@ class BoardClient:
         if result.returncode != 0:
             raise InfraError(self._message(result))
 
-    def live_beat(self, states: dict[str, str]) -> None:
-        self._live_call("live", "beat", *(f"{key}={state}" for key, state in states.items()))
+    def live_beat(self, states: dict[str, str | tuple[str, tuple[int, int]]]) -> None:
+        items = (f"{key}={state}" if isinstance(state, str)
+                 else f"{key}={state[0]}:{state[1][0]}/{state[1][1]}"
+                 for key, state in states.items())
+        self._live_call("live", "beat", *items)
 
     def live_clear(self, key: str) -> None:
         self._live_call("live", "clear", key)
 
     def show(self, key: str) -> dict:
-        return self.call("show", key)
+        data = self.call("show", key)
+        if "deleted" in data:
+            raise SquadError(f"unknown item {key} (deleted {data['deleted']['deleted_at'][:10]})")
+        return data
 
     def doc(self, path: str) -> dict | None:
         """The board document of a workspace-relative spec/plan file or design folder; None when the board has none."""

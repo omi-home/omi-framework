@@ -4,6 +4,7 @@ import {
   columns, filterItems, agentRows, diffSnapshots, elapsed, money, runCost, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
   STALE_MS, isStopped, waitsForSlot, stoppedKeys, onlySignsChanged,
 } from "../../../../scripts/omi_board/web/board/model/board.js";
+import { pill } from "../../../../scripts/omi_board/web/board/components/fragments.js";
 
 
 const SRC_FILES = ["main.js", "board/components/chrome.js", "board/components/strip.js", "board/components/hierarchy.js", "board/components/kanban.js", "board/components/documents.js", "board/components/findings.js", "board/components/panel.js", "board/components/tooltip.js", "filters/components/filter_bar.js", "board/model/labels.js"];
@@ -35,12 +36,17 @@ test("stepDetail", () => {
   assert.deepEqual(stepDetail({ ...s, account: null }), { model: "Opus 5.5 · high", harness: "claudecode", account: "" });
 });
 
-test("columns", () => {
-  const c = columns([it("F", { kind: "feature" }), it("A", { status: "blocked" }), it("B", { status: "done" }), it("C")]);
+test("columns sorts tasks by shownStatus into ready, waiting and the rest", () => {
+  const c = columns([it("F", { kind: "feature" }), it("A", { status: "blocked" }), it("B", { status: "done" }),
+    it("C"), it("D", { status: "todo", waits_for: ["OMI-1"] }), it("E", { status: "in_progress" }),
+    it("G", { status: "in_review" }), it("H", { status: "in_qc" })]);
+  assert.deepEqual(Object.keys(c), ["ready", "waiting", "in_progress", "in_review", "blocked"]);
+  assert.deepEqual(c.ready.map((x) => x.key), ["C"]);
+  assert.deepEqual(c.waiting.map((x) => x.key), ["D"]);
+  assert.deepEqual(c.in_progress.map((x) => x.key), ["E"]);
+  assert.deepEqual(c.in_review.map((x) => x.key), ["G"]);
   assert.deepEqual(c.blocked.map((x) => x.key), ["A"]);
-  assert.deepEqual(c.todo.map((x) => x.key), ["C"]);
-  assert.equal("done" in c, false);
-  assert.equal(Object.values(c).flat().some((x) => x.key === "F" || x.key === "B"), false);
+  assert.equal(Object.values(c).flat().some((x) => ["F", "B", "H"].includes(x.key)), false);
 });
 
 test("filterItems", () => {
@@ -59,6 +65,15 @@ test("filterItems with a view filter", () => {
   assert.deepEqual(filterItems(items, { filter: f({ milestone: ["M1"], hideDone: true }) }).map((x) => x.key), ["F", "A"]);
   assert.deepEqual(filterItems(items, { filter: f({ milestone: ["gone"] }) }), []);
   assert.equal(filterItems(items, { repo: "", text: "", filter: null }).length, 4);
+});
+
+test("a status filter compares shownStatus", () => {
+  const items = [it("W", { status: "todo", waits_for: ["OMI-9"] }), it("R", { status: "todo" }),
+    it("P", { status: "in_progress" }), it("Q", { status: "in_qc" })];
+  const f = (o) => ({ milestone: [], kind: [], status: [], priority: [], risk: [], hideDone: false, ...o });
+  assert.deepEqual(filterItems(items, { filter: f({ status: ["waiting"] }) }).map((x) => x.key), ["W"]);
+  assert.deepEqual(filterItems(items, { filter: f({ status: ["ready"] }) }).map((x) => x.key), ["R"]);
+  assert.deepEqual(filterItems(items, { filter: f({ status: ["in_qc"] }) }).map((x) => x.key), ["Q"]);
 });
 
 test("agentRows", () => {
@@ -145,20 +160,20 @@ test("modelLabel", () => {
   assert.equal(modelLabel("gpt-4o"), "gpt-4o");
 });
 
-test("containerDone", () => {
+test("containerDone is status === done", () => {
   const f = it("F", { kind: "feature" });
   const t = (k, status, o = {}) => it(k, { parent: "F", status, ...o });
-  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "done")]), true);
-  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "todo")]), false);
   assert.equal(containerDone({ ...f, status: "done" }, [{ ...f, status: "done" }]), true);
-  assert.equal(containerDone(f, [f]), false);
-  const e = it("E", { kind: "epic" }), fr = { ...f, parent: "E" };
-  assert.equal(containerDone(e, [e, fr, t("A", "done"), t("B", "todo")]), false);
-  assert.equal(containerDone(e, [e, fr, t("A", "done")]), true);
-  // Done plus cancelled (no open leaf) folds too; cancelled alone does not count as done work.
-  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "cancelled")]), true);
-  assert.equal(containerDone(f, [f, t("A", "cancelled"), t("B", "cancelled")]), false);
-  assert.equal(containerDone(f, [f, t("A", "cancelled"), t("B", "todo")]), false);
+  assert.equal(containerDone(f, [f, t("A", "done"), t("B", "done")]), false);
+  assert.equal(containerDone({ ...f, status: "in_review" }, [f, t("A", "done"), t("B", "done")]), false);
+  assert.equal(containerDone({ ...f, status: "cancelled" }, [f]), false);
+});
+
+test("Hide done keeps a parent in review even when every child is done", () => {
+  const items = [it("F", { kind: "feature", status: "in_review" }), it("A", { parent: "F", status: "done" }),
+    it("G", { kind: "feature", status: "done" }), it("B", { parent: "G", status: "done" })];
+  const keys = filterItems(items, { filter: { hideDone: true } }).map((x) => x.key);
+  assert.deepEqual(keys, ["F"]);
 });
 
 test("filterItems hideDone hides cancelled leaves too", () => {
@@ -166,7 +181,7 @@ test("filterItems hideDone hides cancelled leaves too", () => {
     it("B", { parent: "F", status: "cancelled" }), it("C", { parent: "F", status: "todo" })];
   const f = { milestone: [], kind: [], status: [], priority: [], risk: [], hideDone: true };
   assert.deepEqual(filterItems(items, { filter: f }).map((x) => x.key), ["F", "C"]);
-  const allClosed = [it("F", { kind: "feature" }), it("A", { parent: "F", status: "done" }),
+  const allClosed = [it("F", { kind: "feature", status: "done" }), it("A", { parent: "F", status: "done" }),
     it("B", { parent: "F", status: "cancelled" })];
   assert.deepEqual(filterItems(allClosed, { filter: f }).map((x) => x.key), []);
 });
@@ -201,8 +216,8 @@ test("isWaiting and the waiting pill", () => {
   assert.equal(isWaiting(it("B", { stage: "merging" })), false);
   assert.equal(isWaiting(it("C")), false);
   const now = Date.parse("2026-12-07T10:30:00Z");
-  assert.equal(waitingLabel(it("A", { stage: "waiting", stage_since: "2026-12-07T10:00:00Z" }), now), "waiting for main · 30m");
-  assert.equal(waitingLabel(it("A", { stage: "waiting" }), now), "waiting for main");
+  assert.equal(waitingLabel(it("A", { stage: "waiting", stage_since: "2026-12-07T10:00:00Z" }), now), "needs main · 30m");
+  assert.equal(waitingLabel(it("A", { stage: "waiting" }), now), "needs main");
   assert.equal(agentRows([it("A", { stage: "waiting", status: "in_review" })]).length, 0);
 });
 
@@ -228,7 +243,7 @@ test("stripChips: one chip per row, in row order; one idle chip when empty", () 
 });
 
 test("filterItems hideDone hides a container whose leaves are all done", () => {
-  const items = [it("E", { kind: "epic" }), it("F1", { kind: "feature", parent: "E" }), it("A", { parent: "F1", status: "done" }), it("B", { parent: "F1", status: "done" }),
+  const items = [it("E", { kind: "epic" }), it("F1", { kind: "feature", parent: "E", status: "done" }), it("A", { parent: "F1", status: "done" }), it("B", { parent: "F1", status: "done" }),
     it("F2", { kind: "feature", parent: "E" }), it("C", { parent: "F2", status: "done" }), it("D", { parent: "F2" })];
   const keys = filterItems(items, { filter: { hideDone: true } }).map((x) => x.key);
   assert.deepEqual(keys, ["E", "F2", "D"]);
@@ -288,7 +303,7 @@ test("stepTip: waiting item shows blocked heading and reason", () => {
   const step = flowSteps(item, 0).find((s) => s.state === "fail");
   const t = stepTip(item, step, 0);
   assert.match(t.heading, / · blocked$/);
-  assert.deepEqual(t.rows.at(-1), ["Reason", "waiting for main"]);
+  assert.deepEqual(t.rows.at(-1), ["Reason", "needs main"]);
 });
 
 test("flowSteps: a waiting item that is not blocked waits, it does not run", () => {
@@ -298,7 +313,7 @@ test("flowSteps: a waiting item that is not blocked waits, it does not run", () 
   assert.equal(step.state, "wait");
   const t = stepTip(item, step, now);
   assert.match(t.heading, / · waiting$/);
-  assert.deepEqual(t.rows.filter((r) => r[0] === "Elapsed" || r[0] === "Reason"), [["Elapsed", "12m"], ["Reason", "waiting for main"]]);
+  assert.deepEqual(t.rows.filter((r) => r[0] === "Elapsed" || r[0] === "Reason"), [["Elapsed", "12m"], ["Reason", "needs main"]]);
 });
 
 test("a low risk item skips the review step before, at and after Merge and at Done", () => {
@@ -719,4 +734,102 @@ test("quota rows share one grid, the time left does not wrap, and the old bar ru
   assert.doesNotMatch(css, /\.set-wrap td \.bar/);
   assert.doesNotMatch(css, /^\.bar(?![-\w])/m);
   assert.match(css, /\.progress \.bar\s*\{/);
+});
+
+test("the parent status and progress bar have the prototype's new CSS rules", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  for (const token of ["--st-ready", "--st-dep", "--st-qc: #39c5cf"]) assert.ok(css.includes(token), token);
+  for (const rule of [
+    /\.s-ready\s*\{\s*--c:\s*var\(--st-ready\)/, /\.s-dep\s*\{\s*--c:\s*var\(--st-dep\)/, /\.s-in_qc\s*\{\s*--c:\s*var\(--st-qc\)/,
+    /\.pill\.s-dep \.d\s*\{[^}]*border:[^}]*dashed/,
+    /\.hrow \.pbar\s*\{[^}]*grid-column:\s*span 2/,
+    /\.pbar \.ptrack\s*\{/, /\.pbar \.pseg\.pkids\s*\{/, /\.pbar \.pseg\.pstep\s*\{/,
+    /\.pbar \.pfull\s*\{/, /\.pbar \.ppart\s*\{/, /\.pbar \.pnow\s*\{[^}]*pulse/, /\.pbar \.ptxt\s*\{/,
+    /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.pbar \.pnow\s*\{\s*animation:\s*none/,
+    /body:has\(\.tab\[data-view="feedback"\]\[aria-current="page"\]\) \.topbar \.repo\s*\{[^}]*visibility:\s*hidden/,
+  ]) assert.match(css, rule, String(rule));
+  assert.doesNotMatch(css, /\.v-feedback \.topbar \.search/);
+});
+
+test("the Kanban CSS has five columns, waits and needs-main", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.board\.five\s*\{[^}]*repeat\(5,\s*minmax\(200px,\s*1fr\)\)/);
+  assert.match(css, /\.col\.dep header \.d\s*\{[^}]*dashed/);
+  assert.match(css, /\.card \.waits\s*\{/);
+  assert.match(css, /\.card \.waits b\s*\{/);
+  assert.match(css, /\.badge\.needs-main\s*\{/);
+});
+
+const QC_NOW = Date.parse("2026-12-30T15:00:00Z");
+const QC_AGENT = {
+  slot: "senior-qc-1", profile: "senior-qc-1", model: "claude-opus-5-5", effort: "high",
+  harness: "claudecode", account: "acc", outcome: "running", at: "2026-12-30T14:56:00Z",
+};
+const qcItem = (o = {}) => it("OMI-327", {
+  kind: "chore", labels: ["quality-control"], status: "in_progress", stage: "running",
+  stage_since: "2026-12-30T14:40:00Z", agents: { quality: QC_AGENT },
+  live: { state: "working", at: "2026-12-30T14:59:45Z", done: 14, total: 36 }, ...o,
+});
+
+test("agentRows gives the quality slot only once Check began and the item is live", () => {
+  // Catches: a quality control without a name in the squad chips, or one named while still preparing.
+  assert.deepEqual(agentRows([qcItem()], QC_NOW), [{ agent: "senior-qc-1", key: "OMI-327", stage: "running", model: "Opus 5.5 · high" }]);
+  const prepare = qcItem({ agents: { quality: { ...QC_AGENT, at: "2026-12-23T10:00:00Z" } }, live: null });
+  assert.deepEqual(agentRows([prepare], QC_NOW), []);
+  const stopped = qcItem({ live: { state: "working", at: "2026-12-30T14:58:00Z", done: 14, total: 36 } });
+  assert.deepEqual(agentRows([stopped], QC_NOW), []);
+  assert.deepEqual(agentRows([qcItem({ stage: "review", status: "in_review", agents: {}, live: null })], QC_NOW), []);
+});
+
+test("onlySignsChanged is false when a sign's done or total changed", () => {
+  // Catches: a criterion count going up hidden by the no-render shortcut.
+  const base = liveItem("running", { live: { state: "working", at: "2026-12-24T14:19:00Z", done: 14, total: 36 } });
+  const prev = { generated_at: "t0", totals: { cost_usd: 1 }, items: [base] };
+  const beat = (o) => ({ ...prev, generated_at: "t1", items: [{ ...base, live: { ...base.live, at: "2026-12-24T14:19:45Z", ...o } }] });
+  assert.equal(onlySignsChanged(prev, beat({}), LIVE_NOW), true);
+  assert.equal(onlySignsChanged(prev, beat({ done: 15 }), LIVE_NOW), false);
+  assert.equal(onlySignsChanged(prev, beat({ total: 37 }), LIVE_NOW), false);
+});
+
+test("a quality pill is In QC with the count and the qc colour", () => {
+  const item = qcItem();
+  assert.match(pill(item, item.stage_since, QC_NOW), /class="pill s-in_qc[^"]*"><span class="d"><\/span>In QC · 14 \/ 36<\/span>/);
+  const plain = pill({ ...item, live: { ...item.live, done: null, total: null } }, item.stage_since, QC_NOW);
+  assert.match(plain, /class="pill s-in_qc[^"]*"><span class="d"><\/span>In QC<\/span>/);
+  assert.doesNotMatch(plain, /\d+ \/ \d+/);
+});
+
+test("a quality pill with a sign older than 90 s is stopped and not active", () => {
+  // Catches: a cut-off quality run still pulsing active or hiding that it stopped.
+  const item = qcItem({ live: { state: "working", at: "2026-12-30T14:58:00Z", done: 14, total: 36 } });
+  const html = pill(item, item.stage_since, QC_NOW);
+  assert.match(html, /class="pill s-in_qc\s*"/);
+  assert.doesNotMatch(html, /active/);
+  assert.match(html, /In QC · 14 \/ 36 · stopped/);
+});
+
+test("a quality chore that is not running on shows its own status, not In QC", () => {
+  // Catches: a done, cancelled, ready or blocked quality chore still wearing the In QC pill.
+  const cases = [
+    [{ status: "done", stage: "done" }, /class="pill s-done[^"]*".*>Done/],
+    [{ status: "cancelled", stage: null }, /class="pill s-cancelled[^"]*".*>Cancelled/],
+    [{ status: "todo", stage: "ready" }, /class="pill s-ready[^"]*".*>Ready/],
+    [{ status: "blocked", stage: "running" }, /class="pill s-blocked[^"]*".*>Blocked/],
+  ];
+  for (const [patch, want] of cases) {
+    const html = pill(qcItem(patch), patch.stage, QC_NOW);
+    assert.match(html, want, JSON.stringify(patch));
+    assert.doesNotMatch(html, /In QC/, JSON.stringify(patch));
+  }
+});
+
+test("quality control has the prototype's badge and bar CSS", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /--qc:\s*var\(--st-qc\)/);
+  assert.match(css, /\.badge\.qcb\s*\{[^}]*color:\s*var\(--qc\)/);
+  assert.match(css, /\.qbar\s*\{[^}]*width:\s*90px;\s*height:\s*6px/);
+  assert.match(css, /\.qbar i\s*\{[^}]*background:\s*var\(--qc\)/);
 });

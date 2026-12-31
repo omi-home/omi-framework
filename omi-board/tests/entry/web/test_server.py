@@ -17,6 +17,7 @@ from helpers import make_root, run_cli, run_cli_json
 from omi_board.entry.web import server
 from omi_board.entry.web.server import WEB
 from omi_board.shared.adapters.sqlite import schema
+from omi_board.shared.adapters.sqlite.connection import open_board
 from omi_board.shared.domain.errors import RootError
 
 
@@ -258,7 +259,11 @@ class Server(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)
             with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:2]):
-                run_cli(root, "add", "feature", "Old")
+                conn = open_board(root)
+                conn.execute("INSERT INTO items(project_id, number, key, kind, title)"
+                             " VALUES (1, 1, 'OMI-1', 'feature', 'Old')")
+                conn.commit()
+                conn.close()
             made = []
 
             def capture(*args, **kwargs):

@@ -6,6 +6,8 @@ from helpers import make_root
 from omi_board.entry.wiring import items_ports
 from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.items.use_cases.add_item import add_item
+from omi_board.items.use_cases.delete_items import delete_items
+from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -117,6 +119,32 @@ def test_depends_on_leaves_out_a_moved_item(board):
     assert repo.item_dict(repo.get_item("OMI-3"))["depends_on"] == ["OMI-2"]
 
 
+def test_readiness_rows_in_two_queries_and_without_moved_items(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "feature", "F")
+        add_item(p, "OMI", "task", "Moved", parent="OMI-1")
+        add_item(p, "OMI", "task", "Blocker")
+        add_item(p, "OMI", "task", "Dependent")
+        moved_id, blocker_id, dependent_id = (repo.get_item(k)["id"] for k in ("OMI-2", "OMI-3", "OMI-4"))
+        conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                     " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (moved_id,))
+        repo.add_dependency(dependent_id, moved_id, False)
+        repo.add_dependency(dependent_id, blocker_id, False)
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        rows = repo.readiness_rows()
+    finally:
+        conn.set_trace_callback(None)
+    assert len(statements) == 2
+    assert rows == [
+        {"key": "OMI-1", "number": 1, "kind": "feature", "status": "todo", "parent": None, "depends_on": []},
+        {"key": "OMI-3", "number": 3, "kind": "task", "status": "todo", "parent": None, "depends_on": []},
+        {"key": "OMI-4", "number": 4, "kind": "task", "status": "todo", "parent": None, "depends_on": ["OMI-3"]},
+    ]
+
+
 def test_depends_on_leaves_out_a_report_moved_by_the_upgrade(tmp_path):
     root = make_root(tmp_path)
     with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:18]):
@@ -136,3 +164,31 @@ def test_depends_on_leaves_out_a_report_moved_by_the_upgrade(tmp_path):
         assert repo.item_dict(repo.get_item("OMI-1"))["depends_on"] == []
     finally:
         conn.close()
+
+
+def test_next_number_stays_above_the_deleted_items(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "task", "A")
+        add_item(p, "OMI", "task", "B")
+        set_fields(p, "OMI-2", "main", status="cancelled", reason="dropped")
+    assert delete_items(p, ["OMI-2"], False, "dropped", "main") == ["OMI-2"]
+    with transaction(conn):
+        assert repo.next_number() == 3
+        assert add_item(p, "OMI", "task", "C") == "OMI-3"
+    assert [r["key"] for r in repo.list_items()] == ["OMI-1", "OMI-3"]
+
+
+def test_get_item_names_the_date_of_a_deleted_key(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "task", "A")
+        set_fields(p, "OMI-1", "main", status="cancelled", reason="dropped")
+    assert delete_items(p, ["OMI-1"], False, "dropped", "main") == ["OMI-1"]
+    date = conn.execute("SELECT deleted_at FROM deleted_items WHERE key='OMI-1'").fetchone()[0][:10]
+    with pytest.raises(BoardError) as exc:
+        repo.get_item("OMI-1")
+    assert str(exc.value) == f"unknown item OMI-1 (deleted {date})"
+    with pytest.raises(BoardError) as exc:
+        repo.get_item("OMI-9")
+    assert str(exc.value) == "unknown item OMI-9"

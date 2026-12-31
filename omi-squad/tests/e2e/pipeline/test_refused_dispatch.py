@@ -15,6 +15,30 @@ from omi_squad.shared.domain.errors import InfraError, SquadError
 
 
 class RefusedDispatch(PipelineBase):
+    def _dead_key(self):
+        key = self.board.call("add", "task", "Dead task", "--repo", "sandbox/api")["key"]
+        self.board.call("move", key, "--status", "cancelled", "--reason", "dropped")
+        self.board.call("delete", key, "--reason", "dropped")
+        return key
+
+    def test_run_of_a_deleted_key_is_refused_without_a_traceback(self):
+        # Catches: a deleted key's unlock error killing the worker thread instead of a refused stop.
+        from helpers import run_cli
+        key = self._dead_key()
+        date = self.board.call("list", "--deleted")[0]["deleted_at"][:10]
+        code, out, err = run_cli(self.sq.root, "run", key)
+        self.assertEqual(code, 10)
+        self.assertIn(f"{key} refused: unknown item {key} (deleted {date})", out)
+        self.assertNotIn("Traceback", out + err)
+        self.assertNotIn("worker thread died", out + err)
+
+    def test_run_of_a_deleted_and_a_ready_key_refuses_one_and_runs_the_other(self):
+        dead = self._dead_key()
+        date = self.board.call("list", "--deleted")[0]["deleted_at"][:10]
+        stops = run(self.ports(), self.sq, [dead, "OMI-2"])
+        self.assertEqual(self.kinds(stops), [(dead, "refused"), ("OMI-2", "merged")])
+        self.assertEqual(stops[0].detail, f"unknown item {dead} (deleted {date})")
+
     def test_refused_before_engineer_frees_item(self):
         # Catches: an item left locked and in stage running after dispatch failed before the engineer started (OMI-18).
         real = self.board.agent_run_start

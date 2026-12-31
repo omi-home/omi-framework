@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import SCRIPT, make_root, run_cli, run_cli_json
 from omi_board.entry import wiring
@@ -333,7 +334,8 @@ class Items(unittest.TestCase):
         self.assertEqual([i["key"] for i in run_cli_json(self.root, "list", "--kind", "bug", "--assignee", "eng-1")], ["OMI-2"])
         self.assertEqual([i["key"] for i in run_cli_json(self.root, "list", "--repo", "sandbox/api")], ["OMI-1"])
         code, out, _ = run_cli(self.root, "list")
-        self.assertEqual(code, 0); self.assertIn("OMI-2", out); self.assertIn("todo", out)
+        self.assertEqual(code, 0); self.assertIn("OMI-2", out); self.assertIn("ready", out)
+        self.assertNotIn("todo", out)
 
     def test_epic_parent_rules(self):
         # Catches: a task hung straight under an epic, or an epic nested under something.
@@ -598,12 +600,464 @@ class Items(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out.splitlines()[0], "OMI-2 is now FB-1")
         self.assertIn("[Bug] omi-board: list fails", out)
-        self.assertIn("status: todo", out)
+        self.assertIn("status: ready", out)
         self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["feedback"], "FB-1")
         self.assertIsNone(run_cli_json(self.root, "show", "OMI-1")["feedback"])
         self.assertEqual([e["field"] for e in run_cli_json(self.root, "history", "OMI-2")],
                          ["created", "milestone"])
         self.assertEqual(run_cli_json(self.root, "feedback", "show", "FB-1")["former_item"], "OMI-2")
+
+    def test_waits_for_follows_dependencies_and_done(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "add", "task", "C")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        run_cli(self.root, "depend", "OMI-3", "OMI-2")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["waits_for"], ["OMI-1"])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["waits_for"], ["OMI-2"])
+        run_cli(self.root, "move", "OMI-1", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["waits_for"], [])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["waits_for"], ["OMI-2"])
+        run_cli(self.root, "move", "OMI-2", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["waits_for"], [])
+
+    def test_parent_waits_for_its_children(self):
+        run_cli(self.root, "add", "epic", "E")
+        run_cli(self.root, "add", "feature", "F", "--parent", "OMI-1")
+        run_cli(self.root, "add", "task", "Blocker")
+        run_cli(self.root, "add", "task", "A", "--parent", "OMI-2")
+        run_cli(self.root, "add", "task", "B", "--parent", "OMI-2")
+        run_cli(self.root, "depend", "OMI-4", "OMI-3")
+        run_cli(self.root, "depend", "OMI-5", "OMI-3")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["waits_for"], ["OMI-3"])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["waits_for"], ["OMI-3"])
+        run_cli(self.root, "move", "OMI-3", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-4")["waits_for"], [])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["waits_for"], [])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["waits_for"], [])
+
+    def test_list_carries_readiness_and_plan_fields(self):
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "add", "task", "Blocker")
+        run_cli(self.root, "add", "task", "T", "--parent", "OMI-1")
+        run_cli(self.root, "depend", "OMI-3", "OMI-2")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("UPDATE items SET plan_path='docs/plans/f.md' WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        got = {i["key"]: i for i in run_cli_json(self.root, "list")}
+        self.assertEqual(got["OMI-3"]["waits_for"], ["OMI-2"])
+        self.assertEqual(got["OMI-1"]["waits_for"], ["OMI-2"])
+        self.assertEqual((got["OMI-1"]["has_plan"], got["OMI-1"]["plan_review"]), (True, None))
+        self.assertEqual((got["OMI-3"]["has_plan"], got["OMI-3"]["plan_review"]), (False, None))
+
+    def test_list_over_300_items_uses_two_readiness_queries(self):
+        import argparse
+        from omi_board.entry.cli import item_commands
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.executemany(
+                    "INSERT INTO items(project_id, number, key, kind, title, body, status, priority)"
+                    " VALUES (1, ?, ?, 'task', ?, '', 'todo', 'p2')",
+                    [(n, f"OMI-{n}", f"T{n}") for n in range(1, 301)])
+            statements = []
+            conn.set_trace_callback(statements.append)
+            try:
+                args = argparse.Namespace(status=None, stage=None, kind=None, assignee=None,
+                                          milestone=None, label=None, repo=None)
+                data, _ = item_commands._cmd_list(args, conn, self.root)
+            finally:
+                conn.set_trace_callback(None)
+            self.assertEqual(len(data), 300)
+            readiness = sum(1 for s in statements if "i.kind, i.status" in s or "d.item_id, i.number" in s)
+            self.assertGreater(readiness, 0)
+            self.assertLessEqual(readiness, 2)
+        finally:
+            conn.close()
+
+    def test_list_shows_ready_and_waiting_never_todo(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        code, out, err = run_cli(self.root, "list")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("todo", out)
+        rows = {line.split()[0]: line for line in out.splitlines()[1:]}
+        self.assertIn("ready", rows["OMI-1"])
+        self.assertIn("waiting", rows["OMI-2"])
+        run_cli(self.root, "move", "OMI-1", "--status", "done")
+        _, out, _ = run_cli(self.root, "list")
+        rows = {line.split()[0]: line for line in out.splitlines()[1:]}
+        self.assertIn("ready", rows["OMI-2"])
+        self.assertNotIn("waiting", rows["OMI-2"])
+
+    def test_list_status_filters_ready_waiting_and_todo(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        run_cli(self.root, "add", "task", "C")
+        run_cli(self.root, "move", "OMI-3", "--status", "done")
+
+        def keys(status):
+            return [i["key"] for i in run_cli_json(self.root, "list", "--status", status)]
+
+        self.assertEqual(keys("ready"), ["OMI-1"])
+        self.assertEqual(keys("waiting"), ["OMI-2"])
+        self.assertEqual(keys("todo"), ["OMI-1", "OMI-2"])
+
+    def test_list_status_rejects_unknown_value_and_lists_the_values(self):
+        code, out, err = run_cli(self.root, "list", "--status", "redy")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("status 'redy' must be one of", err)
+        for value in ("ready", "waiting", "todo"):
+            self.assertIn(value, err)
+
+    def test_list_waiting_json_keeps_stored_status(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        data = run_cli_json(self.root, "list", "--status", "waiting")
+        self.assertEqual([(i["key"], i["status"], i["waits_for"]) for i in data],
+                         [("OMI-2", "todo", ["OMI-1"])])
+
+    def test_move_refuses_ready_and_waiting(self):
+        run_cli(self.root, "add", "task", "T")
+        for status in ("ready", "waiting"):
+            code, out, err = run_cli(self.root, "move", "OMI-1", "--status", status)
+            self.assertEqual(code, 1)
+            self.assertEqual(out, "")
+            self.assertIn("OMI-1: the board works out ready and waiting from the dependencies; "
+                          "use --status todo", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "todo")[0], 0)
+
+    def test_show_names_what_an_item_waits_for(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "add", "task", "C")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        run_cli(self.root, "depend", "OMI-2", "OMI-3")
+        code, out, err = run_cli(self.root, "show", "OMI-2")
+        self.assertEqual(code, 0, err)
+        lines = out.splitlines()
+        self.assertIn("status: waiting", lines)
+        self.assertIn("waiting for: OMI-1, OMI-3", lines)
+        run_cli(self.root, "move", "OMI-1", "--status", "done")
+        run_cli(self.root, "move", "OMI-3", "--status", "done")
+        _, out, _ = run_cli(self.root, "show", "OMI-2")
+        lines = out.splitlines()
+        self.assertIn("status: ready", lines)
+        self.assertFalse([line for line in lines if line.startswith("waiting for:")])
+
+    def test_show_explains_an_in_review_parent(self):
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "add", "task", "T", "--parent", "OMI-1")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("UPDATE items SET plan_path='docs/plans/f.md' WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        run_cli(self.root, "move", "OMI-2", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "in_review")
+        for state, findings, expected in ((None, None, "plan review to come"),
+                                          ("running", None, "plan review running"),
+                                          ("open", 2, "plan review: 2 open findings"),
+                                          ("clean", None, "waits for quality control")):
+            conn = open_board(self.root)
+            try:
+                with transaction(conn):
+                    conn.execute("UPDATE items SET plan_review=?, plan_review_findings=? WHERE key='OMI-1'",
+                                 (state, findings))
+            finally:
+                conn.close()
+            code, out, err = run_cli(self.root, "show", "OMI-1")
+            self.assertEqual(code, 0, err)
+            self.assertIn(expected, out.splitlines())
+
+    def test_plan_review_open_records_state_and_findings(self):
+        run_cli(self.root, "add", "feature", "F")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("UPDATE items SET plan_path='docs/plans/f.md' WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        code, out, err = run_cli(self.root, "plan-review", "OMI-1", "open", "--findings", "2")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "OMI-1: plan_review")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["plan_review"],
+                         {"state": "open", "findings": 2})
+        events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("plan_review", None, "open (2 findings)"), events)
+
+    def test_edit_parent_refuses_a_plan_task(self):
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "add", "feature", "Other")
+        code, out, err = run_cli(self.root, "edit", "OMI-2", "--parent", "OMI-5")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("OMI-2 is a task of plan.md; import-plan would move it back", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["parent"], "OMI-1")
+
+    def test_move_with_reason_and_parent_is_refused_before_any_write(self):
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "add", "bug", "B")
+        code, out, err = run_cli(self.root, "move", "OMI-2", "--parent", "OMI-1", "--reason", "why")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("a cancel reason needs --status cancelled", err)
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-2")["parent"])
+        self.assertEqual([e["field"] for e in run_cli_json(self.root, "history", "OMI-2")], ["created"])
+        code, out, err = run_cli(self.root, "move", "OMI-2", "--stage", "done", "--reason", "why")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("a cancel reason needs --status cancelled", err)
+        self.assertEqual([e["field"] for e in run_cli_json(self.root, "history", "OMI-2")], ["created"])
+
+    def test_move_several_keys_with_status_is_a_usage_error(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        code, out, err = run_cli(self.root, "move", "OMI-1", "OMI-2", "--status", "done")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("--parent", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+
+    def test_move_several_to_parent_gives_a_list_and_warnings_on_stderr(self):
+        run_cli(self.root, "add", "feature", "F", "--repo", "a")
+        run_cli(self.root, "add", "bug", "B1", "--repo", "b")
+        run_cli(self.root, "add", "bug", "B2", "--repo", "b")
+        code, out, err = run_cli(self.root, "move", "OMI-2", "OMI-3", "--parent", "OMI-1", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), [{"key": "OMI-2", "changed": ["parent"]},
+                                           {"key": "OMI-3", "changed": ["parent"]}])
+        self.assertIn("OMI-2 is in b, OMI-1 in a: quality control and the release work per repo", err)
+        self.assertIn("OMI-3 is in b, OMI-1 in a: quality control and the release work per repo", err)
+        code, out, err = run_cli(self.root, "move", "OMI-2", "--parent", "none", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {"key": "OMI-2", "changed": ["parent"]})
+        self.assertEqual(err, "")
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-2")["parent"])
+
+    def test_cancel_parent_with_open_children_is_refused_without_children(self):
+        run_cli(self.root, "add", "feature", "F")              # OMI-1
+        run_cli(self.root, "add", "task", "A", "--parent", "OMI-1")  # OMI-2
+        run_cli(self.root, "add", "task", "B", "--parent", "OMI-1")  # OMI-3
+        code, out, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("OMI-1 has open children: OMI-2, OMI-3; add --children to cancel them too", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["status"], "todo")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["status"], "todo")
+
+    def test_cancel_with_children_cancels_the_open_ones_and_parent_with_the_reason(self):
+        run_cli(self.root, "add", "feature", "F")              # OMI-1
+        for title in ("Done", "A", "B"):
+            run_cli(self.root, "add", "task", title, "--parent", "OMI-1")
+        self.assertEqual(run_cli(self.root, "move", "OMI-2", "--status", "done")[0], 0)
+        code, out, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled",
+                                 "--reason", "scope cut", "--children", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {"keys": ["OMI-3", "OMI-4", "OMI-1"]})
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["status"], "done")
+        for key in ("OMI-1", "OMI-3", "OMI-4"):
+            self.assertEqual(run_cli_json(self.root, "show", key)["status"], "cancelled")
+            fields = [(e["field"], e["new"]) for e in run_cli_json(self.root, "history", key)]
+            self.assertIn(("cancelled", "scope cut"), fields)
+
+    def test_children_with_anything_else_is_a_usage_error(self):
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "add", "task", "T")
+        for args in (("move", "OMI-1", "--status", "done", "--children"),
+                     ("move", "OMI-1", "--stage", "running", "--children"),
+                     ("move", "OMI-2", "--parent", "OMI-1", "--children"),
+                     ("move", "OMI-1", "OMI-2", "--status", "cancelled", "--reason", "x", "--children")):
+            code, out, err = run_cli(self.root, *args)
+            self.assertEqual(code, 1, args)
+            self.assertEqual(out, "")
+            self.assertIn("--children", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-2")["parent"])
+
+    def test_delete_removes_a_cancelled_item_and_printed_backup_keeps_it(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "not needed")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""), err)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "deleted: OMI-1")
+        self.assertTrue(lines[1].startswith("backup: "))
+        path = Path(lines[1].split("backup: ", 1)[1])
+        self.assertTrue(path.is_file())
+        conn = sqlite3.connect(path)
+        try:
+            self.assertEqual(conn.execute("SELECT key, status FROM items").fetchall(), [("OMI-1", "cancelled")])
+        finally:
+            conn.close()
+        self.assertEqual(run_cli_json(self.root, "list"), [])
+        code, out, err = run_cli(self.root, "show", "OMI-1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertRegex(out.splitlines()[0], r"^OMI-1 deleted \d{4}-\d{2}-\d{2} by main: cleaning up$")
+
+    def test_delete_dry_run_lists_the_same_keys_and_changes_nothing(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        for key in ("OMI-1", "OMI-2"):
+            run_cli(self.root, "move", key, "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "OMI-2", "--reason", "cleaning up", "--dry-run", "--json")
+        self.assertEqual((code, err), (0, ""), err)
+        self.assertEqual(json.loads(out), {"deleted": ["OMI-1", "OMI-2"], "backup": None, "dry_run": True})
+        self.assertEqual([i["key"] for i in run_cli_json(self.root, "list")], ["OMI-1", "OMI-2"])
+        self.assertEqual(run_cli_json(self.root, "list", "--deleted"), [])
+        backups = self.root / ".omi/board/backups"
+        self.assertFalse(backups.exists() and any(backups.iterdir()))
+
+    def test_delete_refused_writes_no_backup(self):
+        run_cli(self.root, "add", "task", "T")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("OMI-1 is todo: only cancelled items are deleted", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        self.assertFalse((self.root / ".omi/board/backups").exists())
+
+    def test_delete_with_blank_reason_writes_no_backup(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "  ")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("delete needs a reason", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+        self.assertFalse((self.root / ".omi/board/backups").exists())
+
+    def test_delete_with_failing_backup_deletes_nothing(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        (self.root / ".omi/board/backups").write_text("not a folder", encoding="utf-8")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, out), (1, ""))
+        self.assertTrue(err.strip())
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_show_and_edit_a_deleted_key(self):
+        run_cli(self.root, "add", "bug", "Bad crash")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "duplicate")
+        run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up", "--actor", "eng-1")
+        code, out, err = run_cli(self.root, "show", "OMI-1")
+        self.assertEqual((code, err), (0, ""))
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertRegex(lines[0], r"^OMI-1 deleted \d{4}-\d{2}-\d{2} by eng-1: cleaning up$")
+        self.assertIn("bug", lines[1])
+        self.assertIn("Bad crash", lines[2])
+        data = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual(set(data), {"key", "deleted"})
+        self.assertEqual((data["key"], data["deleted"]["reason"], data["deleted"]["actor"],
+                          data["deleted"]["kind"], data["deleted"]["title"]),
+                         ("OMI-1", "cleaning up", "eng-1", "bug", "Bad crash"))
+        code, out, err = run_cli(self.root, "edit", "OMI-1", "--title", "New")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("unknown item OMI-1 (deleted ", err)
+
+    def test_list_deleted_is_newest_first(self):
+        run_cli(self.root, "add", "task", "First")
+        run_cli(self.root, "add", "task", "Second")
+        for key in ("OMI-1", "OMI-2"):
+            run_cli(self.root, "move", key, "--status", "cancelled", "--reason", "dropped")
+        run_cli(self.root, "delete", "OMI-1", "--reason", "first")
+        run_cli(self.root, "delete", "OMI-2", "--reason", "second")
+        data = run_cli_json(self.root, "list", "--deleted")
+        self.assertEqual([(d["key"], d["reason"]) for d in data], [("OMI-2", "second"), ("OMI-1", "first")])
+        code, out, err = run_cli(self.root, "list", "--deleted")
+        self.assertEqual((code, err), (0, ""))
+        self.assertLess(out.index("OMI-2"), out.index("OMI-1"))
+
+    def test_delete_warns_when_the_plan_still_has_the_task(self):
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "move", "OMI-3", "--status", "cancelled", "--reason", "dropped")
+        run_cli(self.root, "delete", "OMI-3", "--reason", "cleaning up")
+        run_cli(self.root, "move", "OMI-2", "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["deleted"], ["OMI-2"])
+        self.assertEqual(err.strip(), "warning: OMI-2 is still Task 1 of plan.md: import-plan will create it again")
+
+    def _plan_cancelled_task(self):
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        for key in ("OMI-3", "OMI-2"):
+            run_cli(self.root, "move", key, "--status", "cancelled", "--reason", "dropped")
+        run_cli(self.root, "delete", "OMI-3", "--reason", "cleaning up")
+        return plan
+
+    def test_delete_warns_when_the_plan_file_is_not_valid_utf8(self):
+        plan = self._plan_cancelled_task()
+        plan.write_bytes(b"\xff\xfe\n### Task 1: Alpha\n")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual(code, 0, err)
+        self.assertIn("OMI-2 is still Task 1 of plan.md: import-plan will create it again", err)
+
+    def test_delete_backup_sqlite_error_exits_1_and_deletes_nothing(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        with mock.patch("omi_board.entry.cli.item_commands.backup",
+                                 side_effect=sqlite3.DatabaseError("disk I/O error")):
+            code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("delete could not back up the board: disk I/O error", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_delete_backup_locked_error_exits_3_and_deletes_nothing(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        with mock.patch("omi_board.entry.cli.item_commands.backup",
+                                 side_effect=sqlite3.OperationalError("database is locked")):
+            code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, out), (3, ""))
+        self.assertIn("omi-board: database busy, retry:", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_delete_warns_nothing_when_the_plan_file_is_gone(self):
+        plan = self._plan_cancelled_task()
+        plan.unlink()
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_delete_warns_nothing_when_the_task_heading_is_only_fenced(self):
+        plan = self._plan_cancelled_task()
+        plan.write_text("```markdown\n### Task 1: Alpha\n```\n", encoding="utf-8")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_delete_warns_when_the_plan_heading_number_is_padded(self):
+        plan = self._plan_cancelled_task()
+        plan.write_text(plan.read_text(encoding="utf-8").replace("### Task 1: Alpha", "### Task 01: Alpha"),
+                        encoding="utf-8")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual(code, 0, err)
+        self.assertIn("OMI-2 is still Task 1 of plan.md: import-plan will create it again", err)
+
+    def test_delete_warns_nothing_when_the_plan_cannot_be_parsed(self):
+        plan = self._plan_cancelled_task()
+        plan.write_text("### Task 1: Alpha\n\n**Files:**\n- Weird: a.py\n", encoding="utf-8")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_list_deleted_refuses_other_filters(self):
+        for flag in ("status", "stage", "kind", "assignee", "milestone", "label", "repo"):
+            code, out, err = run_cli(self.root, "list", "--deleted", f"--{flag}", "x")
+            self.assertEqual((code, out), (1, ""), flag)
+            self.assertIn("--deleted takes no other filter", err)
 
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".

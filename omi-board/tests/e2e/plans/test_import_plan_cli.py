@@ -74,6 +74,16 @@ class ImportPlan(unittest.TestCase):
         self.assertNotIn("design", [link["kind"] for link in t3["links"]])
         self.assertEqual(len(list((self.root / ".omi/board/backups").glob("*.db"))), 1)
 
+    def test_import_twice_on_one_plan_moves_nothing(self):
+        # Review Focus 3: re-import sets the parent of plan tasks through set_fields, so the move rule
+        # must not refuse them or move them away from their feature.
+        first = run_cli_json(self.root, "import-plan", str(self.plan))
+        second = run_cli_json(self.root, "import-plan", str(self.plan))
+        self.assertEqual(second["created"], [])
+        self.assertEqual(second["updated"], [])
+        for key in first["created"][1:]:
+            self.assertEqual(run_cli_json(self.root, "show", key)["parent"], first["feature"])
+
     def test_import_reads_level(self):
         # Catches: the Level part of the header line ignored, or kept after the plan drops it.
         text = self.plan.read_text(encoding="utf-8")

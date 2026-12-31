@@ -34,6 +34,26 @@ def _cmd_queue(args, conn, root):
     return {"key": args.key}, f"{args.key}: queue {args.action}"
 
 
+def _beat_error(item):
+    return BoardError(f"live beat needs KEY=STATE[:<done>/<total>], got '{item}'")
+
+
+def _parse_beat_item(item):
+    key, sep, rest = item.partition("=")
+    if not sep or not key or not rest:
+        raise _beat_error(item)
+    state, colon, count = rest.partition(":")
+    if not colon:
+        return key, state, None, None
+    done_text, slash, total_text = count.partition("/")
+    if not slash or not done_text.isdigit() or not total_text.isdigit():
+        raise _beat_error(item)
+    done, total = int(done_text), int(total_text)
+    if done > total:
+        raise _beat_error(item)
+    return key, state, done, total
+
+
 def _cmd_live(args, conn, root):
     if args.action == "list":
         data = live_case.live_signs(wiring.coordination_ports(conn))
@@ -47,12 +67,12 @@ def _cmd_live(args, conn, root):
         raise BoardError("live beat needs KEY=STATE")
     states = {}
     for item in args.items:
-        key, sep, state = item.partition("=")
-        if not sep or not key or not state:
-            raise BoardError(f"live beat needs KEY=STATE, got '{item}'")
-        states[key] = state
+        key, state, done, total = _parse_beat_item(item)
+        states[key] = (state, done, total)
     live_case.beat(wiring.coordination_ports(conn), states)
-    return {"states": states}, ", ".join(f"{k}={v}" for k, v in states.items())
+    return ({"states": {k: v[0] for k, v in states.items()}},
+            ", ".join(f"{k}={v[0]}" + (f":{v[1]}/{v[2]}" if v[1] is not None else "")
+                      for k, v in states.items()))
 
 
 def register(sub, common, command):

@@ -12,7 +12,7 @@ You are the main session of this workspace: project manager, BA, architect, UI/U
 2. UI work: iterate prototypes in `docs/design/<feature>/` with the user; when the user approves, `omi_board.py doc approve docs/design/<feature>`.
 3. Import the plan with the `board` skill, then run it with the `squad` skill (`init`, `run --wave` in the background).
 4. Wait for the background command to finish; never poll. Read only its stop lines, `report.md`, `review.md` and gate logs.
-5. When the plan is done: `review-plan` (one `quick` review of the whole plan diff); accepted findings become `bug` items; tell the user.
+5. When the plan is done: `review-plan` (one `quick` review of the whole plan diff); accepted findings become `bug` items; tell the user. The feature is `in_review` until quality control runs (`in_qc`), and `done` only after quality control passed.
 6. Release only when the user says so.
 
 ## Stop points (the command ends, you act)

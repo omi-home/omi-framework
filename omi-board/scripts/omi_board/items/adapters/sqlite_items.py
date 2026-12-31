@@ -16,8 +16,11 @@ class SqliteItems:
         )
 
     def next_number(self):
+        # A deleted item's number is never handed out again, so its key and run folder stay its own.
         return self.conn.execute(
-            "SELECT coalesce(max(number), 0) + 1 FROM items WHERE project_id=1"
+            "SELECT coalesce(max(number), 0) + 1 FROM ("
+            "SELECT number FROM items WHERE project_id=1"
+            " UNION ALL SELECT number FROM deleted_items WHERE project_id=1)"
         ).fetchone()[0]
 
     def insert_item(self, values):
@@ -31,6 +34,9 @@ class SqliteItems:
     def get_item(self, key):
         row = self.conn.execute("SELECT * FROM items WHERE key=?", (key,)).fetchone()
         if row is None:
+            deleted = self.conn.execute("SELECT deleted_at FROM deleted_items WHERE key=?", (key,)).fetchone()
+            if deleted is not None:
+                raise BoardError(f"unknown item {key} (deleted {deleted[0][:10]})")
             raise BoardError(f"unknown item {key}")
         return row
 
@@ -107,6 +113,44 @@ class SqliteItems:
             )
         ]
 
+    def dependent_keys(self, item_id):
+        return [
+            row[0]
+            for row in self.conn.execute(
+                "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.item_id "
+                "WHERE d.depends_on_item_id=? "
+                "AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) "
+                "ORDER BY i.number",
+                (item_id,),
+            )
+        ]
+
+    def moved_key(self, key):
+        row = self.conn.execute(
+            "SELECT r.key FROM feedback_reports r JOIN items i ON i.id=r.former_item_id WHERE i.key=?", (key,)
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def run_totals(self, item_id):
+        sums = ", ".join(f"coalesce(sum({c}), 0)" for c in
+                         ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd"))
+        return self.conn.execute(
+            f"SELECT count(*), {sums} FROM agent_runs WHERE item_id=?", (item_id,)).fetchone()
+
+    def delete_blocker(self, item_id):
+        """What stops this item from being deleted: a file lock, a merge queue row, or a live sign
+        of the last 90 s (an older one is a dead command's leftover, as the page judges it)."""
+        if self.conn.execute("SELECT 1 FROM file_locks WHERE item_id=?", (item_id,)).fetchone():
+            return "it holds a file lock"
+        if self.queue_state(item_id) is not None:
+            return "it is in the merge queue"
+        if self.conn.execute(
+            "SELECT 1 FROM live_signs WHERE item_id=?"
+            " AND signed_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 seconds')", (item_id,)
+        ).fetchone():
+            return "a squad command is live on it"
+        return None
+
     def queue_state(self, item_id):
         row = self.conn.execute(
             "SELECT state FROM merge_queue WHERE item_id=?", (item_id,)
@@ -141,6 +185,23 @@ class SqliteItems:
             + " AND ".join(where) + " ORDER BY i.number", params
         ).fetchall()
 
+    def readiness_rows(self):
+        rows = self.conn.execute(
+            "SELECT i.id, i.number, i.key, i.kind, i.status, p.key FROM items i "
+            "LEFT JOIN items p ON p.id=i.parent_item_id WHERE i.project_id=1 AND NOT EXISTS "
+            "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) ORDER BY i.number"
+        ).fetchall()
+        deps = {}
+        for item_id, _, dep_key in self.conn.execute(
+            "SELECT d.item_id, i.number, i.key FROM item_dependencies d JOIN items i ON i.id=d.depends_on_item_id "
+            "WHERE i.project_id=1 AND NOT EXISTS "
+            "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) ORDER BY i.number"
+        ):
+            deps.setdefault(item_id, []).append(dep_key)
+        return [{"key": key, "number": number, "kind": kind, "status": status,
+                 "parent": parent, "depends_on": deps.get(item_id, [])}
+                for item_id, number, key, kind, status, parent in rows]
+
     def item_dict(self, row, full=False):
         from ..domain.catalog import effective_level
         iid = row["id"]
@@ -161,6 +222,9 @@ class SqliteItems:
             "links": [{"kind": r[0], "target": r[1]} for r in self.conn.execute(
                 "SELECT kind,target FROM item_links WHERE item_id=? ORDER BY id", (iid,)
             )],
+            "has_plan": row["plan_path"] is not None,
+            "plan_review": None if row["plan_review"] is None else
+                           {"state": row["plan_review"], "findings": row["plan_review_findings"]},
         }
         if full:
             data["body"] = row["body"]

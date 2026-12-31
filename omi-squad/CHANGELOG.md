@@ -1,3 +1,27 @@
+## 0.27.0 (2026-12-31)
+
+### Features
+
+- quality control tells how far it is
+- review-plan reports to the parent
+- quality control sets each parent's status
+- a parent's status follows its children
+
+### Fixes
+
+- accept keeps a shared criterion's id, and a deleted key is refused
+- carry run notes when the final done move fails
+- address review of review-plan reporting
+- reuse a stored suite result in review-plan (F-294)
+- no parent is done when develop moved during quality control
+- a failed accept leaves the report unchanged
+- name the feature statuses quality control takes (F-327)
+
+### Other
+
+- raise the earlier error inside quality control check
+- list quota and infra in review-draft stops (F-318)
+
 ## 0.26.0 (2026-12-31)
 
 ### Features

@@ -274,16 +274,31 @@ class Snapshot(unittest.TestCase):
             self.assertEqual({k: got[key][k] for k in expected}, expected)
 
     def test_live_sign(self):
-        # Catches: an item's sign of life (or its absence) missing from the snapshot.
+        # Catches: an item's sign of life (or its absence) or its count missing from the snapshot.
         self.assertIsNone(self.items()[self.t1]["live"])
-        run_cli(self.root, "live", "beat", self.t1 + "=working", self.t3 + "=waiting_slot")
+        run_cli(self.root, "live", "beat", self.t1 + "=working:14/36", self.t3 + "=waiting_slot")
         items = self.items()
         self.assertEqual(items[self.t1]["live"]["state"], "working")
         self.assertTrue(items[self.t1]["live"]["at"])
+        self.assertEqual((items[self.t1]["live"]["done"], items[self.t1]["live"]["total"]), (14, 36))
         self.assertEqual(items[self.t3]["live"]["state"], "waiting_slot")
+        self.assertEqual((items[self.t3]["live"]["done"], items[self.t3]["live"]["total"]), (None, None))
         self.assertIsNone(items[self.t2]["live"])
         run_cli(self.root, "live", "clear", self.t1)
         self.assertIsNone(self.items()[self.t1]["live"])
+
+    def test_quality_agent_in_snapshot(self):
+        # Catches: a quality control run missing from agents, or an item without one showing a quality agent.
+        chore = run_cli_json(self.root, "add", "chore", "Quality control")["key"]
+        run_cli(self.root, "agent-run", "add", chore, "--slot", "quality-control-engineer",
+                "--profile", "quality-control-engineer", "--model", "opus", "--harness", "claudecode",
+                "--outcome", "pass")
+        items = self.items()
+        quality = items[chore]["agents"]["quality"]
+        self.assertEqual((quality["slot"], quality["profile"], quality["model"], quality["harness"]),
+                         ("quality-control-engineer", "quality-control-engineer", "opus", "claudecode"))
+        self.assertTrue(quality["at"])
+        self.assertIsNone(items[self.t1]["agents"]["quality"])
 
     def test_first_fixing_is_not_a_rework_from_the_newest_event(self):
         # Catches: a first hand-placed `fixing` reading the newest event as its predecessor, so an item
@@ -299,6 +314,45 @@ class Snapshot(unittest.TestCase):
         got = self.items()
         self.assertEqual((got[self.t1]["level"], got[self.t1]["effective_level"]), ("low", "low"))
         self.assertEqual((got[self.t2]["level"], got[self.t2]["effective_level"]), (None, "low"))
+
+
+    def test_waits_for_and_plan_fields(self):
+        run_cli(self.root, "add", "task", "Blocker")
+        run_cli(self.root, "depend", self.t3, "OMI-5")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("UPDATE items SET plan_path='docs/plans/shop.md', plan_review='open',"
+                             " plan_review_findings=2 WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        items = self.items()
+        self.assertEqual(items[self.t3]["waits_for"], ["OMI-5"])
+        self.assertEqual(items[self.t1]["waits_for"], [])
+        self.assertEqual((items["OMI-1"]["has_plan"], items["OMI-1"]["plan_review"]),
+                         (True, {"state": "open", "findings": 2}))
+        self.assertEqual((items[self.t3]["has_plan"], items[self.t3]["plan_review"]), (False, None))
+
+    def test_readiness_queries_over_300_items(self):
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.executemany(
+                    "INSERT INTO items(project_id, number, key, kind, title, body, status, priority)"
+                    " VALUES (1, ?, ?, 'task', ?, '', 'todo', 'p2')",
+                    [(n, f"OMI-{n}", f"T{n}") for n in range(5, 305)])
+        finally:
+            conn.close()
+        statements = []
+        self.conn.set_trace_callback(statements.append)
+        try:
+            snap = snapshot(views_ports(self.conn))
+        finally:
+            self.conn.set_trace_callback(None)
+        self.assertEqual(len(snap["items"]), 304)
+        readiness = sum(1 for s in statements if "i.kind, i.status" in s or "d.item_id, i.number" in s)
+        self.assertGreater(readiness, 0)
+        self.assertLessEqual(readiness, 2)
 
 
 class SnapshotWholeDict(unittest.TestCase):
@@ -341,22 +395,24 @@ class SnapshotWholeDict(unittest.TestCase):
                 {"key": "OMI-1", "kind": "feature", "title": "Shop", "status": "todo", "stage": None,
                  "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
                  "estimate": None, "repo": None, "plan_task_number": None, "parent": None, "milestone": None,
-                 "labels": [], "files": [], "depends_on": [], "links": [], "rechecking": False, "queued": False,
+                 "labels": [], "files": [], "depends_on": [], "links": [], "waits_for": [], "has_plan": False,
+                 "plan_review": None, "rechecking": False, "queued": False,
                  "live": None,
                  "stage_since": None, "stage_before": None, "cost_usd": 0, "runs": 0, "last_run": None,
                  "open_findings": 0, "trail": {}, "reworks": {},
-                 "agents": {"engineer": None, "review": None}},
+                 "agents": {"engineer": None, "review": None, "quality": None}},
                 {"key": "OMI-2", "kind": "task", "title": "Build it", "status": "todo", "stage": None,
                  "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
                  "estimate": None, "repo": None, "plan_task_number": None, "parent": "OMI-1", "milestone": None,
-                 "labels": [], "files": [], "depends_on": [], "links": [], "rechecking": False, "queued": False,
+                 "labels": [], "files": [], "depends_on": [], "links": [], "waits_for": [], "has_plan": False,
+                 "plan_review": None, "rechecking": False, "queued": False,
                  "live": None,
                  "stage_since": None, "stage_before": None, "cost_usd": 0.31, "runs": 1,
                  "last_run": {"slot": "eng-1", "outcome": "pass", "model": "opus", "at": "T"},
                  "open_findings": 1, "trail": {}, "reworks": {},
                  "agents": {"engineer": {"slot": "eng-1", "model": "opus", "effort": None, "profile": None,
                                          "harness": None, "account": None, "outcome": "pass", "at": "T"},
-                            "review": None}},
+                            "review": None, "quality": None}},
             ],
             "locks": [],
             "queue": [],

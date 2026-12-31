@@ -1,14 +1,17 @@
-from ..domain.catalog import _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, check_parent, check_value
+from ..domain.catalog import EPIC_CHILD_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_parent, check_value
 from . import close_parent
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
 
 _ACTIVE_STAGES = ("running", "fixing", "gate", "review", "merging")
+_TASK_STATUSES = tuple(s for s in STATUSES if s != "in_qc")
 
 
 def set_fields(p: Ports, key, actor, reason=None, **fields):
     item = p.items.get_item(key)
+    if fields.get("status") in ("ready", "waiting"):
+        raise BoardError(f"{key}: the board works out ready and waiting from the dependencies; use --status todo")
     hand_done = fields.get("status") == "done" and fields.get("stage") is None
     if fields.get("stage") is not None and "status" not in fields:
         check_value("stage", fields["stage"], STAGES)
@@ -37,6 +40,8 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         if name not in _FIELDS:
             raise BoardError(f"unknown field {name}")
         column, allowed = _FIELDS[name]
+        if name == "status" and item["kind"] not in EPIC_CHILD_KINDS:
+            allowed = _TASK_STATUSES
         if value is None and name in _NOT_NULL:
             raise BoardError(f"{name} cannot be empty")
         check_value(name, value, allowed)

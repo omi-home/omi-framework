@@ -43,13 +43,14 @@ def test_last_child_done_closes_feature(board):
     _set(board, b, status="done")
     assert _status(board, f) == "done"
     events = history(board[1], f)
-    assert any((e["actor"], e["field"], e["old"], e["new"]) == ("board", "status", "todo", "done") for e in events)
+    assert [(e["actor"], e["field"], e["old"], e["new"]) for e in events if e["actor"] == "board"] == [
+        ("board", "status", "todo", "in_progress"), ("board", "status", "in_progress", "done")]
 
 
 def test_one_open_child_keeps_feature_open(board):
     f, (a, _) = _feature(board)
     _set(board, a, status="done")
-    assert _status(board, f) == "todo"
+    assert _status(board, f) == "in_progress"
 
 
 def test_cancelled_child_counts_as_closed(board):
@@ -64,7 +65,7 @@ def test_new_child_reopens_done_feature(board):
     _set(board, a, status="done")
     _set(board, b, status="done")
     _add(board, "task", "T3", parent=f)
-    assert _status(board, f) == "todo"
+    assert _status(board, f) == "in_progress"
 
 
 def test_cancelled_feature_untouched(board):
@@ -86,7 +87,7 @@ def test_task_moved_under_done_feature_reopens_it(board):
     assert _status(board, f) == "done"
     other = _add(board, "task", "Loose")
     _set(board, other, parent=f)
-    assert _status(board, f) == "todo"
+    assert _status(board, f) == "in_progress"
 
 
 def test_last_open_child_moved_out_closes_old_feature(board):
@@ -101,4 +102,67 @@ def test_done_child_back_to_todo_reopens_feature(board):
     _set(board, a, status="done")
     assert _status(board, f) == "done"
     _set(board, a, status="in_progress")
-    assert _status(board, f) == "todo"
+    assert _status(board, f) == "in_progress"
+
+
+def _plan(board, key):
+    conn, _ = board
+    with transaction(conn):
+        conn.execute("UPDATE items SET plan_path='docs/plans/p.md' WHERE key=?", (key,))
+
+
+def test_last_child_of_a_planned_feature_puts_it_in_review(board):
+    f, (a, b) = _feature(board)
+    _plan(board, f)
+    _set(board, a, status="done")
+    _set(board, b, status="done")
+    assert _status(board, f) == "in_review"
+    assert any(e["actor"] == "board" for e in history(board[1], f))
+
+
+def test_bug_added_to_a_planned_feature_reopens_it(board):
+    f, (a, b) = _feature(board)
+    _plan(board, f)
+    _set(board, a, status="done")
+    _set(board, b, status="done")
+    conn, _ = board
+    with transaction(conn):
+        conn.execute("UPDATE items SET plan_review='clean', plan_review_findings=0 WHERE key=?", (f,))
+    _add(board, "bug", "B", parent=f)
+    row = get_item(board[1], f)
+    assert (row["status"], row["plan_review"], row["plan_review_findings"]) == ("in_progress", None, None)
+
+
+def test_feature_going_to_in_progress_moves_its_epic(board):
+    epic = _add(board, "epic", "E")
+    f = _add(board, "feature", "F", parent=epic)
+    _add(board, "task", "T", parent=f)
+    _set(board, f, status="in_progress")
+    assert _status(board, epic) == "in_progress"
+
+
+def test_task_of_a_change_under_a_feature_in_an_epic_starts_all_ancestors(board):
+    epic = _add(board, "epic", "E")
+    f = _add(board, "feature", "F", parent=epic)
+    cr = _add(board, "change", "C", parent=f)
+    t = _add(board, "task", "T", parent=cr)
+    _set(board, t, status="in_progress")
+    assert (_status(board, cr), _status(board, f), _status(board, epic)) == (
+        "in_progress", "in_progress", "in_progress")
+
+
+def test_bug_under_a_blocked_task_keeps_the_task_blocked(board):
+    t = _add(board, "task", "T")
+    _set(board, t, status="blocked")
+    _add(board, "bug", "B", parent=t)
+    assert _status(board, t) == "blocked"
+
+
+def test_task_start_under_two_features_parented_to_each_other(board):
+    a = _add(board, "feature", "A")
+    b = _add(board, "feature", "B")
+    _set(board, a, parent=b)
+    _set(board, b, parent=a)
+    t = _add(board, "task", "T", parent=a)
+    _set(board, t, status="in_progress")
+    assert (_status(board, a), _status(board, b)) == ("in_progress", "in_progress")

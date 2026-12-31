@@ -27,7 +27,7 @@ def _seed_board(conn):
     inserted last (row id order is queue order) and the finding needs its number/key."""
     conn.execute("INSERT INTO milestones(project_id, name) VALUES (1, 'M1')")
     conn.execute("INSERT INTO items(project_id, number, key, kind, title, status, priority, risk, repo_path, parent_item_id, milestone_id, plan_path, plan_task_number)"
-                 " VALUES (1, 1, 'OMI-1', 'feature', 'Shop', 'todo', 'p2', NULL, 'sandbox/api', NULL, 1, 'docs/plans/shop.md', 0),"
+                 " VALUES (1, 1, 'OMI-1', 'feature', 'Shop', 'in_progress', 'p2', NULL, 'sandbox/api', NULL, 1, 'docs/plans/shop.md', 0),"
                  " (1, 2, 'OMI-2', 'task', 'Alpha', 'todo', 'p2', 'low', 'sandbox/api', 1, 1, 'docs/plans/shop.md', 1),"
                  " (1, 3, 'OMI-3', 'task', 'Beta', 'in_progress', 'p2', 'high', 'sandbox/api', 1, 1, 'docs/plans/shop.md', 2),"
                  " (1, 4, 'OMI-4', 'task', 'Gamma', 'todo', 'p2', NULL, 'sandbox/api', 1, 1, 'docs/plans/shop.md', 3),"
@@ -313,15 +313,25 @@ class Schema(unittest.TestCase):
         conn.close()
 
     def test_upgraded_board_accepts_stage_waiting(self):
-        # Catches: the stage CHECK of an upgraded or draft-4 board refusing `waiting`.
+        # Catches: the stage CHECK of an upgraded board refusing `waiting`.
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:3]):
-            run_cli(root, "add", "task", "T")
+            conn = open_board(root)
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title)"
+                         " VALUES (1, 1, 'OMI-1', 'task', 'T')")
+            conn.commit()
+            conn.close()
         self.assertEqual(run_cli(root, "move", "OMI-1", "--stage", "waiting")[0], 0)
         conn = open_board(root)
         self.assertEqual(conn.execute("SELECT stage FROM items").fetchone()[0], "waiting")
-        conn.execute("UPDATE items SET stage = NULL")
-        # a board that applied a draft of migration 4 (stage CHECK without `waiting`)
+        conn.close()
+
+    def test_draft_migration_4_board_accepts_stage_waiting(self):
+        # Catches: a board that applied a draft of migration 4 (stage CHECK without `waiting`) refusing `waiting`.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:4]):
+            conn = open_board(root)
+        conn.execute("INSERT INTO items(project_id, number, key, kind, title) VALUES (1, 1, 'OMI-1', 'task', 'T')")
         conn.execute("PRAGMA foreign_keys=OFF")
         sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='items'").fetchone()[0]
         conn.execute(re.sub(r'TABLE "?items"?', "TABLE items_new", sql, count=1).replace(",'waiting'", ""))
@@ -409,7 +419,11 @@ class Schema(unittest.TestCase):
         # (no items.level yet), so the board no longer opens.
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:4]):
-            run_cli(root, "add", "task", "T", "--risk", "high")
+            conn = open_board(root)
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title, risk)"
+                         " VALUES (1, 1, 'OMI-1', 'task', 'T', 'high')")
+            conn.commit()
+            conn.close()
         conn = sqlite3.connect(root / ".omi/board/board.db", isolation_level=None)
         conn.execute("ALTER TABLE items DROP COLUMN level")
         conn.close()
@@ -729,6 +743,244 @@ class Schema(unittest.TestCase):
                 {"feedback_reports_same_as_id", "feedback_fixes_item_id"})
         finally:
             conn.close()
+
+    def _board_at_19(self):
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:19]):
+            return root, open_board(root)
+
+    def _full_board_at_19(self):
+        """A v19 board with a row in every table the work on items writes; returns its root, columns, rows, indexes."""
+        root, conn = self._board_at_19()
+        _seed_board(conn)
+        for sql in (
+            "INSERT INTO items(id, project_id, number, key, kind, title, body, status, priority, level, assignee,"
+            " estimate, created_at, updated_at) VALUES"
+            " (40, 1, 6, 'OMI-6', 'bug', 'Moved', 'text', 'blocked', 'p1', 'high', 'ann', '2h', 'c6', 'u6'),"
+            " (30, 1, 7, 'OMI-7', 'chore', 'Dropped', '', 'cancelled', 'p3', 'low', NULL, NULL, 'c7', 'u7')",
+            "INSERT INTO item_events(id, item_id, actor, field, old_value, new_value, created_at) VALUES"
+            " (4, 3, 'main', 'status', 'todo', 'in_progress', 'c1'), (9, 30, 'main', 'status', 'todo', 'cancelled', 'c2')",
+            "INSERT INTO live_signs(id, item_id, state, signed_at, created_at, updated_at) VALUES"
+            " (5, 3, 'working', 's1', 'c3', 'u3'), (8, 2, 'waiting_slot', 's2', 'c4', 'u4')",
+            "INSERT INTO feedback_reports(id, project_id, number, key, kind, title, body, former_item_id) VALUES"
+            " (3, 1, 1, 'FB-1', 'bug', 'Moved', 'text', 40), (6, 1, 2, 'FB-2', 'idea', 'Fixed', 'text', NULL)",
+            "INSERT INTO feedback_fixes(report_id, item_id, origin) VALUES (6, 4, 'plan')",
+            "INSERT INTO documents(project_id, path, kind, title) VALUES (1, 'docs/plans/shop.md', 'plan', 'Shop')",
+            "INSERT INTO document_versions(document_id, number, sha256, content) VALUES (1, 1, 'abc', 'x')",
+            "INSERT INTO plan_reviews(document_id, version_id, round, kind) VALUES (1, 1, 1, 'reviewed')",
+            "INSERT INTO plan_review_findings(plan_review_id, number, severity, line_start, text)"
+            " VALUES (1, 1, 'risk', 3, 'x')",
+        ):
+            conn.execute(sql)
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'"
+                                             " AND name <> 'schema_version' AND name NOT LIKE 'sqlite_%'")]
+        columns = _columns(conn, tables)
+        state = root, columns, _rows(conn, columns), self._indexes(conn, tables)
+        conn.close()
+        return state
+
+    def _indexes(self, conn, tables):
+        return sorted(tuple(r) for r in conn.execute(
+            "SELECT tbl_name, name, coalesce(sql, '') FROM sqlite_master WHERE type='index'") if r[0] in tables)
+
+    def test_migration_20_keeps_every_row(self):
+        # Catches: the rebuild of items or live_signs losing, renumbering or restamping a row, an index or a key.
+        root, columns, before, indexes = self._full_board_at_19()
+        for table in ("items", "item_labels", "item_files", "item_dependencies", "agent_runs", "item_events", "findings",
+                      "file_locks", "live_signs", "feedback_reports", "feedback_fixes", "plan_review_findings"):
+            self.assertTrue(before[table], table)
+        conn = open_board(root)
+        try:
+            self.assertEqual(_rows(conn, columns), before)
+            self.assertEqual(self._indexes(conn, columns), indexes)
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual({(r["from"], r["table"]) for r in conn.execute("PRAGMA foreign_key_list(items)")},
+                             {("project_id", "projects"), ("parent_item_id", "items"), ("milestone_id", "milestones")})
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT DISTINCT plan_review, plan_review_findings"
+                                                             " FROM items")], [(None, None)])
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT done_count, total_count FROM live_signs")],
+                             [(None, None)] * 2)
+            self.assertEqual(conn.execute("SELECT count(*) FROM deleted_items").fetchone()[0], 0)
+        finally:
+            conn.close()
+
+    def test_migration_20_that_fails_leaves_the_board_at_19(self):
+        # Catches: a part of the migration staying behind when its last statement fails.
+        root, columns, before, indexes = self._full_board_at_19()
+        broken = [*schema.MIGRATIONS[:19], schema.MIGRATIONS[19] + "\nINSERT INTO no_such_table VALUES (1);"]
+        with mock.patch.object(schema, "MIGRATIONS", broken), self.assertRaises(sqlite3.OperationalError):
+            open_board(root)
+        conn = sqlite3.connect(root / ".omi/board/board.db")
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")], list(range(1, 20)))
+            tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'"
+                                                 " AND name <> 'schema_version' AND name NOT LIKE 'sqlite_%'")]
+            self.assertEqual(sorted(tables), sorted(columns))
+            self.assertEqual(_columns(conn, columns), columns)
+            self.assertEqual(_rows(conn, columns), before)
+            self.assertEqual(self._indexes(conn, columns), indexes)
+        finally:
+            conn.close()
+
+    def test_migration_20_takes_the_new_values(self):
+        # Catches: a new status, column or table missing, or one of their constraints too narrow or too wide.
+        conn = open_board(make_root(self.tmp))
+        values = {"project_id": 1, "number": 7, "key": "OMI-7", "kind": "task", "title": "T", "reason": "r",
+                  "actor": "main", "deleted_at": "d"}
+
+        def delete(**changed):
+            row = {**values, **changed}
+            conn.execute(f"INSERT INTO deleted_items({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                         tuple(row.values()))
+
+        try:
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title, status, plan_review_findings)"
+                         " VALUES (1, 1, 'OMI-1', 'feature', 'F', 'in_qc', 2)")
+            for state in ("running", "open", "clean", None):
+                conn.execute("UPDATE items SET plan_review=?", (state,))
+            for column in ("status", "plan_review"):
+                with self.subTest(column), self.assertRaisesRegex(sqlite3.IntegrityError, "CHECK"):
+                    conn.execute(f"UPDATE items SET {column}='other'")
+            conn.execute("INSERT INTO live_signs(item_id, state, signed_at, done_count, total_count)"
+                         " VALUES (1, 'working', 's', 14, 36)")
+            delete()
+            delete(number=8, key="OMI-8", parent_key="OMI-7", runs=2, input_tokens=1, output_tokens=2,
+                   cache_read_tokens=3, cache_creation_tokens=4, cost_usd=0.5)
+            for error, wrong in [
+                ("UNIQUE", {"number": 9}), ("UNIQUE", {"key": "OMI-9"}),
+                ("FOREIGN KEY", {"project_id": 9, "number": 9, "key": "OMI-9"}),
+                *(("NOT NULL", {"number": 9, "key": "OMI-9", c: None}) for c in values),
+            ]:
+                with self.subTest(**wrong), self.assertRaisesRegex(sqlite3.IntegrityError, error):
+                    delete(**wrong)
+        finally:
+            conn.close()
+
+    def _statuses_after_20(self, parents, moved=()):
+        """Open a v19 board with these parents: name -> (kind, status, has a plan, name of its parent, statuses of its
+        children). A child whose (parent, position) is in `moved` became a feedback report. Returns the board, with
+        the status and the board's status events of each parent."""
+        root, conn = self._board_at_19()
+        ids = {}
+
+        def add(kind, title, status, plan, parent):
+            number = conn.execute("SELECT count(*) + 1 FROM items").fetchone()[0]
+            return conn.execute(
+                "INSERT INTO items(project_id, number, key, kind, title, status, plan_path, plan_task_number,"
+                " parent_item_id, updated_at) VALUES (1,?,?,?,?,?,?,?,?,'before')",
+                (number, f"OMI-{number}", kind, title, status, f"docs/plans/{title}.md" if plan else None,
+                 0 if plan else None, parent)).lastrowid
+
+        for name, (kind, status, plan, parent, children) in parents.items():
+            ids[name] = add(kind, name, status, plan, None)
+            for position, child in enumerate(children):
+                child_id = add("task", f"{name} {position}", child, False, ids[name])
+                if (name, position) in moved:
+                    conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, title, body,"
+                                 " former_item_id) VALUES (1, ?, ?, 'bug', 't', 'b', ?)",
+                                 (child_id, f"FB-{child_id}", child_id))
+        for name, (_, _, _, parent, _) in parents.items():   # last: a parent may come after its child, or be in a circle
+            conn.execute("UPDATE items SET parent_item_id=? WHERE id=?", (ids.get(parent), ids[name]))
+        conn.close()
+        conn = open_board(root)
+        try:
+            result = {}
+            for name, id_ in ids.items():
+                status, updated = conn.execute("SELECT status, updated_at FROM items WHERE id=?", (id_,)).fetchone()
+                events = [tuple(r) for r in conn.execute(
+                    "SELECT actor, field, old_value, new_value FROM item_events WHERE item_id=? ORDER BY id", (id_,))]
+                old = parents[name][1]
+                self.assertEqual(events, [] if status == old else [("board", "status", old, status)], name)
+                self.assertEqual(updated == "before", status == old, name)
+                result[name] = status
+            self.assertEqual(conn.execute("SELECT count(*) FROM items WHERE kind='task' AND updated_at<>'before'")
+                             .fetchone()[0], 0)
+            return result
+        finally:
+            conn.close()
+
+    def test_migration_20_gives_each_parent_the_status_of_its_children(self):
+        cases = {  # name: kind, status before, has a plan, children, status after
+            "nothing started": ("feature", "in_progress", True, ["todo", "todo", "cancelled"], "todo"),
+            "still todo": ("feature", "todo", True, ["todo"], "todo"),
+            "one runs": ("feature", "todo", True, ["todo", "in_progress"], "in_progress"),
+            "one in review": ("nfr", "todo", True, ["in_review"], "in_progress"),
+            "one blocked": ("change", "todo", False, ["blocked"], "in_progress"),
+            "one done": ("feature", "todo", False, ["done", "todo"], "in_progress"),
+            "was blocked": ("feature", "blocked", True, ["done", "todo"], "in_progress"),
+            "plan closed": ("feature", "in_progress", True, ["done", "cancelled"], "in_review"),
+            "no plan closed": ("feature", "todo", False, ["done", "done"], "done"),
+            "plan cancelled": ("change", "todo", True, ["cancelled", "cancelled"], "done"),
+            "no plan cancelled": ("nfr", "todo", False, ["cancelled"], "done"),
+            "already done": ("feature", "done", True, ["done", "todo"], "done"),
+            "already cancelled": ("feature", "cancelled", True, ["in_progress"], "cancelled"),
+            "no child": ("feature", "blocked", True, [], "blocked"),
+            "a bug with a task": ("bug", "todo", False, ["done"], "todo"),
+        }
+        after = self._statuses_after_20({name: (kind, status, plan, None, children)
+                                         for name, (kind, status, plan, children, _) in cases.items()})
+        self.assertEqual(after, {name: case[-1] for name, case in cases.items()})
+
+    def test_migration_20_gives_an_epic_the_new_status_of_its_features(self):
+        # Catches: an epic judged by the status its features had before the migration, or treated as a plan's parent.
+        after = self._statuses_after_20({
+            "running epic": ("epic", "todo", False, None, []),
+            "half done": ("feature", "todo", True, "running epic", ["done", "todo"]),
+            "waiting epic": ("epic", "todo", False, None, []),
+            "to be checked": ("feature", "todo", True, "waiting epic", ["done"]),
+            "closed epic": ("epic", "todo", True, None, []),
+            "closed": ("feature", "todo", False, "closed epic", ["done"]),
+            "done epic": ("epic", "done", False, None, []),
+            "goes on": ("feature", "todo", False, "done epic", ["in_progress"]),
+        })
+        self.assertEqual(after, {"running epic": "in_progress", "half done": "in_progress",
+                                 "waiting epic": "in_progress", "to be checked": "in_review",
+                                 "closed epic": "done", "closed": "done",
+                                 "done epic": "done", "goes on": "in_progress"})
+
+    def test_migration_20_sets_a_parent_after_every_parent_below_it(self):
+        # Catches: an outer parent judged by the status a nested one had before, or logged with a status in between.
+        # The ids run down one board and up the next, so neither order of ids gives the right result.
+        chains = {
+            "epic": ("epic", "todo", False, None, []),
+            "feature in epic": ("feature", "todo", False, "epic", []),
+            "change in feature": ("change", "todo", False, "feature in epic", ["in_progress"]),
+            "feature": ("feature", "todo", False, None, []),
+            "change": ("change", "todo", False, "feature", []),
+            "nfr": ("nfr", "todo", False, "change", ["in_progress"]),
+            "closed feature": ("feature", "todo", False, None, []),
+            "closed change": ("change", "todo", False, "closed feature", ["done"]),
+        }
+        expected = {name: "done" if name.startswith("closed") else "in_progress" for name in chains}
+        for order in (list(chains), list(reversed(chains))):
+            with self.subTest(first=order[0]), tempfile.TemporaryDirectory() as self.tmp:
+                self.assertEqual(self._statuses_after_20({name: chains[name] for name in order}), expected)
+
+    def test_migration_20_leaves_a_task_with_a_bug_under_it(self):
+        after = self._statuses_after_20({"task": ("task", "blocked", False, None, []),
+                                         "bug": ("bug", "todo", False, "task", [])})
+        self.assertEqual(after, {"task": "blocked", "bug": "todo"})
+
+    def test_migration_20_ends_on_parents_in_a_circle(self):
+        # Catches: the upgrade running forever, guessing a status in a circle, or giving up on a parent below one.
+        after = self._statuses_after_20({
+            "one": ("feature", "todo", False, "other", ["in_progress"]),
+            "other": ("feature", "todo", False, "one", []),
+            "below": ("change", "todo", False, "other", ["in_progress"]),
+        })
+        self.assertEqual(after, {"one": "todo", "other": "todo", "below": "in_progress"})
+
+    def test_migration_20_leaves_out_a_child_that_was_moved(self):
+        # Catches: a parent kept open, or closed, by an item that is a feedback report now.
+        after = self._statuses_after_20({
+            "epic": ("epic", "todo", False, None, []),
+            "the rest is done": ("feature", "todo", False, "epic", ["done", "todo"]),
+            "only child": ("feature", "todo", False, None, ["todo"]),
+            "only child, closed": ("feature", "todo", False, None, ["done"]),
+            "only child, started": ("feature", "in_progress", False, None, ["todo"]),
+        }, moved={("only child, started", 0), ("the rest is done", 1), ("only child", 0), ("only child, closed", 0)})
+        self.assertEqual(after, {"epic": "done", "the rest is done": "done", "only child": "todo",
+                                 "only child, closed": "todo", "only child, started": "in_progress"})
 
     def test_older_board_migrates_on_open(self):
         # Catches: an older board being left unmigrated (or refused) instead of migrating as today.

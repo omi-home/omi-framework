@@ -19,3 +19,12 @@ test("repoOptionsHtml lists sorted unique repos with the current one selected", 
   assert.match(html, /<option selected value="a">a<\/option>/);
   assert.ok(html.indexOf('value="a"') < html.indexOf('value="b"'));
 });
+
+test("the hierarchy status filter offers Ready, Waiting and In QC", () => {
+  const h = filterOptions("hierarchy", {});
+  assert.deepEqual(h.status, [
+    ["ready", "Ready"], ["waiting", "Waiting"], ["in_progress", "In progress"],
+    ["in_review", "In review"], ["in_qc", "In QC"], ["blocked", "Blocked"],
+    ["done", "Done"], ["cancelled", "Cancelled"],
+  ]);
+});

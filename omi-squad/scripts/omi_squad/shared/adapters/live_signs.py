@@ -4,6 +4,7 @@
 board failure is dropped, so a failed sign write never stops or slows a task.
 """
 import threading
+from collections.abc import Callable
 
 WORKING = "working"
 WAITING = "waiting_slot"
@@ -15,6 +16,7 @@ class LiveSigns:
         self.interval = interval
         self._cond = threading.Condition()
         self._states: dict[str, str] = {}
+        self._progress: dict[str, Callable[[], tuple[int, int] | None]] = {}
         self._thread: threading.Thread | None = None
         self._writing = False
         self._dirty = False
@@ -52,11 +54,19 @@ class LiveSigns:
         except Exception:   # noqa: BLE001
             pass
 
+    def progress(self, key: str, read: Callable[[], tuple[int, int] | None]) -> None:
+        try:
+            with self._cond:
+                self._progress[key] = read
+        except Exception:   # noqa: BLE001
+            pass
+
     def stop(self, key: str) -> None:
         """Take `key` out, wait for the write on its way (if any) to finish, then clear it: after this
         returns no sign of `key` is written, and the clear cannot land before that beat."""
         try:
             with self._cond:
+                self._progress.pop(key, None)
                 if key not in self._states:
                     return
                 del self._states[key]
@@ -79,10 +89,21 @@ class LiveSigns:
                 if not self._states:
                     continue
                 snapshot = dict(self._states)
+                reads = {key: self._progress.get(key) for key in snapshot}
                 self._writing = True
                 self._dirty = False
+            beats = {}
+            for key, state in snapshot.items():
+                read = reads[key]
+                count = None
+                if read is not None:
+                    try:
+                        count = read()
+                    except Exception:   # noqa: BLE001 - a broken read sends the beat without a count
+                        count = None
+                beats[key] = (state, count) if count is not None else state
             try:
-                self.board.live_beat(snapshot)
+                self.board.live_beat(beats)
             except Exception:   # noqa: BLE001 - dropped; the next write follows
                 pass
             with self._cond:

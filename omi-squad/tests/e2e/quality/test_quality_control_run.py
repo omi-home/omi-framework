@@ -2,12 +2,13 @@
 import dataclasses
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from fake_ports import FakeWarnings
-from fake_squad import FakeSquad
+from fake_squad import FakeSquad, key_of, result_json
 from helpers import enable_quality_control, git, run_cli
 from omi_squad.agents.domain.report import Outcome
 from omi_squad.agents.use_cases import agent_run as agents_agent_run
@@ -44,7 +45,8 @@ class QualityControlRun(unittest.TestCase):
         runs.mkdir(parents=True, exist_ok=True)
         (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
         self.board.move_status("OMI-2", "done")
-        self.board.move_status("OMI-3", "done")  # the last child closing closes OMI-1 by itself
+        self.board.move_status("OMI-3", "done")  # the last child closing sets OMI-1 in_review by itself
+        self.board.call("plan-review", "OMI-1", "clean")
 
     def tearDown(self):
         self.fake.__exit__(None, None, None)
@@ -58,6 +60,45 @@ class QualityControlRun(unittest.TestCase):
         items = [i for i in self.board.call("list") if i["title"] == "Quality control before release of sandbox/api"]
         self.assertEqual(len(items), 1)
         return items[0]
+
+    def status(self, key):
+        return self.board.show(key)["status"]
+
+    def moves(self, key):
+        """Every status the item was given, oldest first."""
+        return [e["new"] for e in self.board.call("history", key) if e["field"] == "status"]
+
+    def sign(self, key):
+        return self.board.call("live", "list").get(key)
+
+    def wait_for_sign(self, key, done, total, timeout=5):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            sign = self.sign(key)
+            if sign and (sign["done"], sign["total"]) == (done, total):
+                return sign
+            time.sleep(0.01)
+        return self.sign(key)
+
+    def write_many_criteria(self, count=36):
+        """Replace the plan's criteria with `count` bullets, so `criteria_for` gives OMI-1.1..OMI-1.<count>."""
+        plan = self.sq.root / "docs" / "plans" / "p.md"
+        plan.write_text(plan.read_text(encoding="utf-8") + "\n## Acceptance criteria\n" +
+                        "".join(f"- Criterion {i}\n" for i in range(1, count + 1)), encoding="utf-8")
+
+    def seed_carried(self, count=4, total=36):
+        """A previous report on the old develop with `count` PASS rows; after an unrelated merge they carry over."""
+        key = quality_control._chore_key(self.board, "sandbox/api")
+        ports = self.ports()
+        ports.reports.make_run_folder(key)
+        criteria = [{"id": f"OMI-1.{i}", "text": f"Criterion {i}",
+                     "source": "docs/plans/p.md:Acceptance criteria"} for i in range(1, total + 1)]
+        ports.reports.write_criteria(key, criteria)
+        rows = HEAD + "".join(f"| OMI-1.{i} | PASS | ran it |  |  |\n" for i in range(1, count + 1))
+        ports.reports.write_report(key, f"develop: {self.sha}\n\n{rows}")
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        return key
 
     def test_all_pass_gives_passed(self):
         self.fake.quality_control = self.fake.quality_control_writes(
@@ -94,14 +135,14 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(seen["plan"], (self.fake.root / "docs/plans/p.md").read_bytes())
         self.assertTrue(seen["board"])
 
-    def test_snapshot_failure_never_stages_review(self):
-        # Catches: a failed context copy leaving the chore at `review` with no lock (orphaned for good), or the
+    def test_snapshot_failure_never_stages_running(self):
+        # Catches: a failed context copy leaving the chore at `running` with no lock (orphaned for good), or the
         # lock taken for the run still held.
         ports = self.ports()
         with mock.patch.object(type(ports.reports), "snapshot_board", side_effect=InfraError("disk full")):
             with self.assertRaises(InfraError):
                 run(ports, self.sq, "sandbox/api")
-        self.assertNotEqual(self.qc_item()["stage"], "review")
+        self.assertEqual(self.qc_item()["stage"], "done")
         self.assertFalse(ports.locks.held(f"live-{self.qc_item()['key']}"))
         self.assertEqual(self.fake.qc_argvs(), [])
 
@@ -147,7 +188,7 @@ class QualityControlRun(unittest.TestCase):
             run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(str(ctx.exception),
                          "sandbox/api: 2 task(s) merged since the last release but no criteria to check: "
-                         f"OMI-2, {orphan}. Each needs a done feature with a spec or plan: OMI-1 (todo), none")
+                         f"OMI-2, {orphan}. Each needs a feature in review, in QC or done with a spec or plan: OMI-1 (todo), none")
         self.assertEqual(self.fake.qc_argvs(), [])
         self.assertFalse(list((self.fake.root / ".omi/squad/runs").glob("*/acceptance.md")))
 
@@ -221,7 +262,8 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn("quality_control_docker is on but the host's Docker socket cannot be reached", str(ctx.exception))
         self.assertEqual(self.fake.qc_argvs(), [])
         self.assertEqual([c for c in self.fake.docker.named("run") if "--name" in c], [])
-        self.assertNotEqual(self.qc_item()["stage"], "review")
+        self.assertEqual(self.qc_item()["stage"], "done")
+        self.assertEqual(self.status("OMI-1"), "in_review")
 
     def docker_on(self):
         """The squad and its quality Ports with `quality_control_docker` on."""
@@ -311,7 +353,7 @@ class QualityControlRun(unittest.TestCase):
         folder = self.fake.runs(first.key)
         self.fake.push_to_develop({"a.go": "package a // touched\n"})
         plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
-        self.board.move_stage(first.key, "review")
+        self.board.move_stage(first.key, "running")
         (folder / "criteria.md").write_text("of the running one\n", encoding="utf-8")
         report = (folder / "acceptance.md").read_bytes()
         self.throwaway()
@@ -327,10 +369,11 @@ class QualityControlRun(unittest.TestCase):
                     self.assertIn("sandbox/api: a quality control of this repo is already running",
                                   str(ctx.exception))
                     self.assertEqual(self.fake.docker.calls, [])
+                    self.assertEqual(self.status("OMI-1"), "done")   # not `in_qc`: the lock comes first
                     self.assertTrue(Path(qc_work_dir(self.sq, first.key)).exists())
                     self.assertEqual((folder / "acceptance.md").read_bytes(), report)
                     self.assertEqual((folder / "criteria.md").read_text(encoding="utf-8"), "of the running one\n")
-                    self.assertEqual(self.board.show(first.key)["stage"], "review")
+                    self.assertEqual(self.board.show(first.key)["stage"], "running")
                     self.assertEqual(len(self.fake.qc_argvs()), agents)
                     self.assertTrue(self.ports().locks.held(f"live-{first.key}"))
         finally:
@@ -373,7 +416,7 @@ class QualityControlRun(unittest.TestCase):
                 self.assertEqual(str(ctx.exception), message)
                 gone.args = ("docker ps: daemon gone",)
                 self.assertEqual(report.read_bytes(), old)
-                self.assertNotEqual(self.qc_item()["stage"], "review")
+                self.assertEqual(self.qc_item()["stage"], "done")
                 self.assertEqual(len(self.fake.qc_argvs()), agents)
 
     def test_notes_of_a_run_that_fails_after_the_cleanup(self):
@@ -392,6 +435,45 @@ class QualityControlRun(unittest.TestCase):
                     run(dataclasses.replace(ports, warnings=warnings), sq, "sandbox/api")
                 self.assertEqual(str(ctx.exception), message)
                 self.assertEqual(warnings.lines, warned)
+
+    def test_notes_when_only_the_final_done_move_fails(self):
+        # Catches: a failed final `move_stage(done)` losing the Docker notes of the run.
+        note = "Docker changed during the run: new container stray"
+        self.fake.docker.add_container("db")
+        self.fake.quality_control = self.agent_that(self.throwaway)
+        ports, sq = self.docker_on()
+        real = ports.board.move_stage
+
+        def move_stage(key, stage):
+            if stage == "done":
+                raise SquadError("board: done failed")
+            return real(key, stage)
+
+        with mock.patch.object(ports.board, "move_stage", side_effect=move_stage), \
+                self.assertRaises(SquadError) as ctx:
+            run(ports, sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception), f"board: done failed; {note}")
+
+    def test_notes_when_an_earlier_error_and_the_final_done_move_both_fail(self):
+        # Catches: an earlier error carrying notes, then the final done move failing too and hiding them.
+        note = "Docker changed during the run: new container stray"
+        self.fake.docker.add_container("db")
+        self.fake.quality_control = self.agent_that(self.throwaway)
+        ports, sq = self.docker_on()
+        real = ports.board.move_stage
+        first = SquadError("board: busy")
+
+        def move_stage(key, stage):
+            if stage == "done":
+                raise SquadError("board: done failed")
+            return real(key, stage)
+
+        with mock.patch.object(ports.board, "move_stage", side_effect=move_stage), \
+                mock.patch.object(ports.reports, "write_report", side_effect=first), \
+                self.assertRaises(SquadError) as ctx:
+            run(ports, sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception), f"board: done failed; {note}")
+        self.assertIs(ctx.exception.__context__, first)
 
     def test_failing_cleanup_keeps_the_result_and_the_report(self):
         # Catches: Docker dying after the agent losing a paid run, or its leftovers staying unsaid.
@@ -426,8 +508,6 @@ class QualityControlRun(unittest.TestCase):
 
     def test_notes_when_the_agent_wrote_no_report(self):
         # Catches: a blocked run hiding what it left on the host's Docker.
-        from fake_squad import result_json
-
         def silent(slot, argv, cwd):
             self.fake.docker.add_container("stray")
             return result_json(session="qc-1")
@@ -482,14 +562,14 @@ class QualityControlRun(unittest.TestCase):
         first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "failed")
         bug = [i for i in self.board.call("list") if i["kind"] == "bug"][0]
-        self.assertEqual(self.board.show("OMI-1")["status"], "todo")  # the open bug keeps the feature open
-        self.board.move_status(bug["key"], "done")  # the fix lands: the feature closes by itself
-        self.assertEqual(self.board.show("OMI-1")["status"], "done")
+        self.assertEqual(self.board.show("OMI-1")["status"], "in_progress")  # the open bug keeps the feature open
+        self.board.move_status(bug["key"], "done")  # the fix lands: the feature waits for quality control
+        self.assertEqual(self.board.show("OMI-1")["status"], "in_review")
         second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
         self.assertEqual(len(bugs), 2)
-        self.assertEqual(self.board.show("OMI-1")["status"], "todo")
+        self.assertEqual(self.board.show("OMI-1")["status"], "in_progress")
 
     def test_cancelled_quality_bug_is_not_reused(self):
         # Catches: a quality FAIL reusing a cancelled bug, which never runs again, instead of
@@ -1001,6 +1081,125 @@ class QualityControlRun(unittest.TestCase):
         self.assertIn("1 of 2 criteria kept", stop.detail)
         self.assert_partial(stop.key, {"OMI-1.1": "PASS", "OMI-1.2": "CANNOT_CHECK"})
 
+    def test_each_feature_gets_the_status_of_its_own_rows(self):
+        # Catches: one failing feature holding back another, or the status set only after the bug was filed.
+        self.second_feature()
+        plan = self.sq.root / "docs" / "plans" / "q.md"
+        plan.write_text(plan.read_text(encoding="utf-8").replace(
+            "## Review Focus", "## Acceptance criteria\n\n- The second one runs\n\n## Review Focus"), encoding="utf-8")
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: HEAD + "| OMI-1.1 | PASS | ran it |  |  |\n| OMI-4.1 | FAIL | ran it | runs vs fails |  |\n")
+        stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(stop.kind, "failed")
+        self.assertEqual((self.status("OMI-1"), self.status("OMI-4")), ("done", "in_progress"))
+        self.assertEqual(self.moves("OMI-1")[-2:], ["in_qc", "done"])
+        self.assertEqual(self.moves("OMI-4")[-3:], ["in_qc", "in_review", "in_progress"])
+
+    def test_a_shared_criterion_that_passes_sets_both_features_done(self):
+        self.second_feature()
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: HEAD + "| OMI-1.1 | PASS | ran both |  |  |\n")
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+        self.assertEqual((self.status("OMI-1"), self.status("OMI-4")), ("done", "done"))
+
+    def test_a_feature_is_in_qc_while_the_agent_runs(self):
+        seen = []
+        self.fake.quality_control = self.agent_that(lambda: seen.append(self.status("OMI-1")),
+                                                    "| OMI-1.1 | PASS | ran it |  |  |\n")
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "cannot_check")
+        self.assertEqual((seen, self.status("OMI-1")), (["in_qc"], "in_review"))   # OMI-1.2 has no row
+
+    def test_a_stalled_run_leaves_the_feature_in_review(self):
+        # Catches: every row of a cut-off run counted as a finished report.
+        self.fake.quality_control = self.stalls_after(lambda key, sha: HEAD + PASS_ROWS)
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "stalled")
+        self.assertEqual(self.moves("OMI-1")[-2:], ["in_qc", "in_review"])
+
+    def test_a_run_that_stops_for_quota_leaves_the_feature_in_review(self):
+        with mock.patch.object(agents_agent_run, "agent_run", side_effect=self.writes_then(
+                PASS_ROWS, lambda: Outcome("quota", "no profile can run"))):
+            self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "quota")
+        self.assertEqual(self.moves("OMI-1")[-2:], ["in_qc", "in_review"])
+
+    def test_a_run_that_raises_leaves_the_feature_in_review(self):
+        with mock.patch.object(agents_agent_run, "agent_run", side_effect=InfraError("docker exec: boom")), \
+                self.assertRaises(InfraError) as ctx:
+            run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception), "docker exec: boom")
+        self.assertEqual(self.moves("OMI-1")[-2:], ["in_qc", "in_review"])
+
+    def test_a_run_where_every_row_carries_over_settles_the_feature(self):
+        self.fake.quality_control = self.agent_that(lambda: None)
+        run(self.ports(), self.sq, "sandbox/api")
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        agents = len(self.fake.qc_argvs())
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+        self.assertEqual(len(self.fake.qc_argvs()), agents)
+        self.assertEqual(self.moves("OMI-1")[-4:], ["in_qc", "done", "in_qc", "done"])
+
+    def test_a_feature_that_got_an_open_child_meanwhile_stays_in_progress(self):
+        self.fake.quality_control = self.agent_that(lambda: self.board.call(
+            "add", "task", "Late task", "--repo", "sandbox/api", "--parent", "OMI-1"))
+        self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
+        self.assertEqual(self.status("OMI-1"), "in_progress")
+
+    def test_a_merge_that_lands_while_the_agent_runs_leaves_the_feature_in_review(self):
+        # Catches: a feature `done` on a develop that holds a merge nobody checked.
+        self.fake.quality_control = self.agent_that(
+            lambda: self.fake.push_to_develop({"a.go": "package a // late\n"}))
+        stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertNotEqual(git(self.fake.hub(), "rev-parse", "develop"), self.sha)
+        self.assertEqual((stop.kind, stop.detail), ("passed", ""))
+        self.assertTrue(self.report(stop.key).startswith(f"develop: {self.sha}\n"))
+        self.assertEqual(self.moves("OMI-1")[-2:], ["in_qc", "in_review"])
+
+    def test_an_unreadable_develop_after_the_run_is_a_warning(self):
+        # Catches: the failed read ending a paid run, or taken for a develop that did not move.
+        self.fake.quality_control = self.agent_that(lambda: None)
+        ports, warnings = self.ports(), FakeWarnings()
+        with mock.patch.object(type(ports.git), "hub_sha", side_effect=[self.sha, SquadError("no hub develop")]):
+            stop = run(dataclasses.replace(ports, warnings=warnings), self.sq, "sandbox/api")
+        self.assertEqual((stop.kind, stop.detail), ("passed", ""))
+        self.assertEqual(self.moves("OMI-1")[-2:], ["in_qc", "in_review"])
+        self.assertEqual(warnings.lines,
+                         ["sandbox/api: develop not read after the run, no feature set to done: no hub develop"])
+
+    def test_accept_of_the_last_open_row_sets_the_feature_done(self):
+        self.fake.quality_control = self.agent_that(
+            lambda: None, "| OMI-1.1 | PASS | ran it |  |  |\n| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
+        run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(self.status("OMI-1"), "in_review")
+        accept(self.ports(), self.sq, "sandbox/api", ["OMI-1.2"], "checked by hand")
+        self.assertEqual(self.status("OMI-1"), "done")
+
+    def test_a_plan_review_that_never_ended_clean_is_a_warning(self):
+        self.board.call("plan-review", "OMI-1", "none")
+        self.fake.quality_control = self.agent_that(lambda: None)
+        warnings = FakeWarnings()
+        stop = run(dataclasses.replace(self.ports(), warnings=warnings), self.sq, "sandbox/api")
+        self.assertEqual((stop.kind, stop.detail), ("passed", ""))
+        self.assertEqual(warnings.lines, ["OMI-1: no clean plan review since its last task or bug"])
+
+    def test_a_board_that_refuses_the_status_changes_neither_report_nor_stop(self):
+        self.fake.quality_control = self.agent_that(lambda: None)
+        ports, warnings, real = self.ports(), FakeWarnings(), self.board
+
+        class Refusing:
+            def __getattr__(_, name):
+                return getattr(real, name)
+
+            def call(_, *args, **kwargs):
+                if args[:3] == ("move", "OMI-1", "--status"):
+                    raise SquadError("board: refused")
+                return real.call(*args, **kwargs)
+
+        stop = run(dataclasses.replace(ports, board=Refusing(), warnings=warnings), self.sq, "sandbox/api")
+        self.assertEqual((stop.kind, stop.detail), ("passed", ""))
+        self.assertEqual(len(require_accepted(ports, self.sq, "sandbox/api", self.sha)), 2)
+        self.assertEqual(warnings.lines, ["OMI-1: status not set to in_qc: board: refused",
+                                          "OMI-1: status not set to done: board: refused"])
+
     def test_a_run_that_raises_keeps_its_rows(self):
         def boom():
             raise InfraError("docker exec: boom")
@@ -1089,6 +1288,7 @@ class QualityControlRun(unittest.TestCase):
         (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
         self.board.move_status("OMI-5", "done")
         self.board.move_status("OMI-6", "done")
+        self.board.call("plan-review", "OMI-4", "clean")
 
     def test_a_shared_criterion_is_checked_again_after_a_merge_in_any_of_its_features(self):
         # Catches: a merged criterion carried over because only its first feature was untouched, or its bug given
@@ -1145,8 +1345,8 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual([f["path"] for f in bugs[0]["files"]], ["a.go", "shared.go"])
         self.assertNotIn("zz-superseded.go", bugs[0].get("body", ""))
 
-    def test_chore_stage_is_review_while_agent_runs(self):
-        # F7: the chore sits at stage review during the run.
+    def test_chore_stage_is_running_while_agent_runs(self):
+        # F7: the chore sits at stage running during the run, not review.
         seen = []
 
         def probe(key_, sha):
@@ -1156,11 +1356,89 @@ class QualityControlRun(unittest.TestCase):
         self.fake.quality_control = self.fake.quality_control_writes(probe)
         stop = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(stop.kind, "passed")
-        self.assertEqual(seen, ["review"])
+        self.assertEqual(seen, ["running"])
         # Fix round 2: the chore always ends done, never back to its prior stage (ready would
-        # list it as a task to run), and _chore_key/_reports find it whatever its stage.
+        # list it as a task to run), and _chore_key/reports find it whatever its stage.
         self.assertEqual(self.board.show(stop.key)["stage"], "done")
+        self.assertNotIn(stop.key, self.board.call("live", "list"))
         self.assertNotIn(stop.key, [t["key"] for t in plan_next_tasks(wiring.plan_ports(self.sq, self.board), self.sq)])
+
+    def test_docker_clean_raising_before_the_agent_stages_running_and_ends_done(self):
+        # Catches: the preparation not shown, or a failed clean leaving the chore at running.
+        ports, sq = self.docker_on()
+        seen = []
+        host = mock.Mock()
+
+        def clean(key):
+            seen.append(self.qc_item()["stage"])
+            raise InfraError("docker ps: daemon gone")
+
+        host.clean.side_effect = clean
+        with self.assertRaises(InfraError) as ctx:
+            run(dataclasses.replace(ports, host_docker=host), sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception), "docker ps: daemon gone")
+        self.assertEqual(seen, ["running"])
+        self.assertEqual(self.qc_item()["stage"], "done")
+        self.assertEqual(self.fake.qc_argvs(), [])
+
+    def test_progress_counts_carried_and_whole_asked_rows(self):
+        # 36 criteria, 4 carried, 10 whole rows written -> 14/36; a cut-off row and a row of a criterion
+        # that was not asked do not count.
+        self.write_many_criteria(36)
+        key = self.seed_carried(4, 36)
+        ports = self.ports()
+        ports.signs.interval = 0.02
+        partial = (HEAD + "".join(f"| OMI-1.{i} | PASS | ran it |  |  |\n" for i in range(5, 15))
+                   + "| OMI-1.15 | PASS | cut off"
+                   + "\n| OMI-1.1 | FAIL | not asked |  |  |\n")
+
+        def agent(slot, argv, cwd):
+            key_, sha = key_of(argv), git(self.fake.hub(), "rev-parse", "develop")
+            folder = self.fake.runs(key_)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "acceptance.md").write_text(f"develop: {sha}\n\n{partial}", encoding="utf-8")
+            sign = self.wait_for_sign(key_, 14, 36)
+            self.assertEqual((sign["state"], sign["done"], sign["total"]), ("working", 14, 36))
+            (folder / "acceptance.md").write_text(
+                f"develop: {sha}\n\n" + HEAD +
+                "".join(f"| OMI-1.{i} | PASS | ran it |  |  |\n" for i in range(5, 37)), encoding="utf-8")
+            return result_json(session="qc-1")
+
+        self.fake.quality_control = agent
+        stop = run(ports, self.sq, "sandbox/api")
+        self.assertEqual((stop.key, stop.kind), (key, "passed"))
+        self.assertNotIn(key, self.board.call("live", "list"))
+
+    def test_progress_without_acceptance_md_counts_only_carried(self):
+        self.write_many_criteria(36)
+        key = self.seed_carried(4, 36)
+        ports = self.ports()
+        ports.signs.interval = 0.02
+
+        def agent(slot, argv, cwd):
+            key_ = key_of(argv)
+            self.assertFalse((self.fake.runs(key_) / "acceptance.md").exists())
+            sign = self.wait_for_sign(key_, 4, 36)
+            self.assertEqual((sign["state"], sign["done"], sign["total"]), ("working", 4, 36))
+            (self.fake.runs(key_) / "acceptance.md").write_text(
+                "develop: " + git(self.fake.hub(), "rev-parse", "develop") + "\n\n" + HEAD +
+                "".join(f"| OMI-1.{i} | PASS | ran it |  |  |\n" for i in range(5, 37)), encoding="utf-8")
+            return result_json(session="qc-1")
+
+        self.fake.quality_control = agent
+        stop = run(ports, self.sq, "sandbox/api")
+        self.assertEqual(stop.kind, "passed", stop.detail)
+
+    def test_every_row_carries_over_with_no_stage_change(self):
+        self.fake.quality_control = self.agent_that(lambda: None)
+        first = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(first.kind, "passed")
+        self.fake.push_to_develop({"other.txt": "unrelated\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        with mock.patch.object(self.board, "move_stage", wraps=self.board.move_stage) as move_stage:
+            second = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(second.kind, "passed")
+        move_stage.assert_not_called()
 
     def test_finish_keeps_report_and_criteria(self):
         # Fix round 3: after the run the chore holds no group, so the run's finish never _cleanups it
@@ -1181,12 +1459,12 @@ class QualityControlRun(unittest.TestCase):
         result = accept(self.ports(), self.sq, "sandbox/api", None, "checked by hand")
         self.assertEqual(result["accepted"], ["OMI-1.2"])
 
-    def test_chore_left_at_review_by_killed_run_ends_done(self):
-        # Fix round 2: a chore parked at review by a killed run still ends done after a fresh run.
+    def test_chore_left_at_running_by_killed_run_ends_done(self):
+        # Fix round 2: a chore parked at running by a killed run still ends done after a fresh run.
         self.fake.quality_control = self.fake.quality_control_writes(
             lambda key, sha: "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n" + PASS_ROWS)
         first = run(self.ports(), self.sq, "sandbox/api")
-        self.board.move_stage(first.key, "review")
+        self.board.move_stage(first.key, "running")
         second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.key, first.key)
         self.assertEqual(self.board.show(first.key)["stage"], "done")

@@ -34,12 +34,12 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   design: `<omi-board> doc approve <path>`, e.g. `docs/specs/<spec>.md`, or the design folder `docs/design/<feature>`). A plan refuses on a missing test: a test that uses a module a task modifies
   but is not in its Files (and not `- Unaffected:`) stops the approval with `files-check`'s lines. It also refuses without a review (`review-draft`, see the `squad` skill);
   `--no-review "<reason>"` approves without one only when the user says so. It snapshots the file and records the approval on the board; memory no longer records approvals.
-  `<omi-board> doc list` shows `CHANGED yes` for a document edited since approval, the review in column `REVIEW`, `<omi-board> doc diff`
-  `<path>` what changed; `doc sync` snapshots without approving, `doc supersede <old> --by <new>` retires one.
+  `<omi-board> doc list` shows `CHANGED yes` for a document edited since approval, the review in column `REVIEW`, `<omi-board> doc diff <path>`
+  what changed; `doc sync` snapshots without approving, `doc supersede <old> --by <new>` retires one.
 - **The user wants to watch the board:** tell them to run `<omi-board> web` in their own terminal
   (read-only live page in the browser; it serves until Ctrl+C).
-- **What is going on:** `<omi-board> list` (filters `--status`, `--stage`, `--kind`, `--assignee`,
-  `--milestone`, `--label`, `--repo`), `<omi-board> show OMI-12`, `<omi-board> history OMI-12`.
+- **What is going on:** `<omi-board> list` (filters `--status` — `ready`, `waiting`, or `todo` for both — `--stage`, `--kind`, `--assignee`, `--milestone`, `--label`, `--repo`), `<omi-board> show OMI-12` (adds
+  `waiting for: OMI-1`; an `in_review` parent with a plan says `plan review to come`, `plan review running`, `plan review: 2 open findings` or `waits for quality control`; without omi-squad nothing runs quality control, so a feature of a plan stays `in_review` after its last task: close it by hand with `<omi-board> move <KEY> --status done`; a deleted key says `deleted <date> by <actor>: <reason>`), `<omi-board> history OMI-12`, `<omi-board> list --deleted`. A `todo` item prints `ready` or `waiting`, never `todo`.
 - **Types:** `epic` (Epic: groups features), `feature` (FR), `nfr` (NFR: a measurable
   non-functional requirement), `change` (CR: a change to an agreed requirement), `task`, `bug`,
   `chore`. An epic has no parent and holds only FR/NFR/CR (`--parent OMI-3`); tasks, bugs and
@@ -49,7 +49,8 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   --body-file bug.md --priority p1 --repo <repo>` (or `--body "..."`). A body missing a required
   section is refused; `add` with no body stores the empty template. Priority `p0`–`p3`.
 - **Move work by hand** (the squad moves its own items): `<omi-board> move OMI-12 --status blocked`
-  or `--stage done`; `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`.
+  or `--stage done` (`ready`/`waiting` refused: the board works them out, use `todo`); cancel with `--status cancelled --reason "<why>"` (refused with open children: add `--children` to cancel them too); `<omi-board> move OMI-12 OMI-13 --parent OMI-3`
+  (`--parent none` detaches, all or nothing, a plan's task cannot move); `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`; `<omi-board> delete OMI-12 --reason "<why>" [--children] [--dry-run]` (only `cancelled` items, backs the board up first and prints the path; warns when a plan still has the task).
 - **Group into a release:** `<omi-board> milestone add v0.2.0 --due 2026-12-31`, then
   `<omi-board> edit OMI-12 --milestone v0.2.0`; `<omi-board> milestone list` shows open/done counts.
 - **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.

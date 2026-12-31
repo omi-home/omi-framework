@@ -6,7 +6,8 @@ _STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NU
 
 # items rebuilt with `waiting` in the stage CHECK (SQLite cannot widen a CHECK) and the level column last, as
 # ALTER TABLE ADD COLUMN placed it. Used by migration 4, with risk widened by migration 6, with status widened by
-# migration 12, and by _widen_stage for a dev board that applied a draft of it.
+# migration 12, with status widened and the plan review added by migration 20, and by _widen_stage for a dev board
+# that applied a draft of migration 4.
 _ITEMS_REBUILD = f"""
 CREATE TABLE items_new (
     id INTEGER PRIMARY KEY,
@@ -584,6 +585,85 @@ FROM (
       AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.item_id = i.id)
       AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_item_id = i.id)
 ) ORDER BY position;
+""",
+    # 20: status accepts in_qc, and a parent keeps the state of its plan review (items rebuilt: SQLite cannot widen a
+    # CHECK); a sign of life may carry a count; a record of each deleted item. Every row, id and index is kept, then
+    # the open parents get the status of their children, logged as `board`: a copy of the rule at this version, as a
+    # migration does not import a use case. A child that became a feedback report does not count. The trigger sets
+    # one parent per row of parent_status, and the rows come in order of the number of items below the parent: a
+    # parent has more below it than any parent under it, so it reads their new status. Parents in a circle keep theirs.
+    _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").replace(
+        "status IN ('todo','in_progress','in_review','done','blocked')",
+        "status IN ('todo','in_progress','in_review','in_qc','done','blocked','cancelled')").replace(
+        "    level TEXT CHECK (level IN ('low','medium','high')),\n",
+        "    level TEXT CHECK (level IN ('low','medium','high')),\n"
+        "    plan_review TEXT CHECK (plan_review IN ('running','open','clean')),\n"
+        "    plan_review_findings INTEGER,\n").format(fill=", NULL, NULL") + f"""
+CREATE TABLE live_signs_new (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL UNIQUE REFERENCES items(id),
+    state TEXT NOT NULL CHECK (state IN ('working','waiting_slot')),
+    signed_at TEXT NOT NULL,
+    done_count INTEGER,
+    total_count INTEGER,
+    {_STAMPS}
+);
+INSERT INTO live_signs_new(id, item_id, state, signed_at, created_at, updated_at)
+SELECT id, item_id, state, signed_at, created_at, updated_at FROM live_signs;
+DROP TABLE live_signs;
+ALTER TABLE live_signs_new RENAME TO live_signs;
+CREATE TABLE deleted_items (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    parent_key TEXT,
+    reason TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    runs INTEGER,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_creation_tokens INTEGER,
+    cost_usd REAL,
+    {_STAMPS},
+    UNIQUE (project_id, number)
+);
+CREATE TEMP TABLE parent_status (item_id INTEGER PRIMARY KEY, old_status TEXT, reviewed INTEGER, new_status TEXT);
+CREATE TEMP TRIGGER parent_follows_children AFTER INSERT ON parent_status BEGIN
+    UPDATE parent_status SET new_status = (
+        SELECT CASE WHEN sum(c.status NOT IN ('done','cancelled')) = 0 THEN
+                         CASE WHEN NEW.reviewed AND sum(c.status = 'done') > 0 THEN 'in_review' ELSE 'done' END
+                    WHEN sum(c.status NOT IN ('todo','cancelled')) > 0 THEN 'in_progress'
+                    ELSE 'todo' END
+        FROM items c
+        WHERE c.parent_item_id = NEW.item_id
+          AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id = c.id)
+        GROUP BY c.parent_item_id
+    ) WHERE item_id = NEW.item_id;
+    INSERT INTO item_events(item_id, actor, field, old_value, new_value)
+    SELECT item_id, 'board', 'status', old_status, new_status FROM parent_status
+    WHERE item_id = NEW.item_id AND new_status <> old_status;
+    UPDATE items SET status = (SELECT new_status FROM parent_status WHERE item_id = NEW.item_id), updated_at = {_NOW}
+    WHERE id = NEW.item_id AND status <> (SELECT new_status FROM parent_status WHERE item_id = NEW.item_id);
+END;
+WITH RECURSIVE above(item_id, parent_id) AS (
+    SELECT id, parent_item_id FROM items WHERE parent_item_id IS NOT NULL
+    UNION
+    SELECT a.item_id, i.parent_item_id FROM above a JOIN items i ON i.id = a.parent_id
+    WHERE i.parent_item_id IS NOT NULL
+)
+INSERT INTO parent_status(item_id, old_status, reviewed)
+SELECT p.id, p.status, p.kind <> 'epic' AND p.plan_path IS NOT NULL
+FROM above a JOIN items p ON p.id = a.parent_id
+WHERE p.kind IN ('epic','feature','nfr','change') AND p.status NOT IN ('done','cancelled')
+GROUP BY p.id
+HAVING sum(a.item_id = a.parent_id) = 0
+ORDER BY count(*);
+DROP TABLE temp.parent_status;
 """,
 ]
 

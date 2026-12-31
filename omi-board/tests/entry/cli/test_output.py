@@ -1,7 +1,13 @@
 """entry/cli/output.py: the moved output helpers keep today's text."""
 import unittest
 
-from omi_board.entry.cli.output import _account_line, _changed, _finding_line, _usage_text
+from omi_board.entry.cli.output import _account_line, _changed, _finding_line, _show_text, _table, _usage_text
+
+
+def _item(**fields):
+    base = {"key": "OMI-1", "kind": "task", "title": "T", "status": "todo", "stage": None,
+            "level": None, "effective_level": "low", "waits_for": []}
+    return {**base, **fields}
 
 
 class Output(unittest.TestCase):
@@ -47,6 +53,36 @@ class Output(unittest.TestCase):
     def test_usage_text_unknown(self):
         usage = {"five_hour": None, "hourly": None, "seven_day": None, "weekly": None, "balance": None}
         self.assertEqual(_usage_text("huy", usage), "huy: unknown")
+
+    def test_show_text_says_ready_or_waiting_and_names_waits(self):
+        ready = _show_text(_item()).splitlines()
+        self.assertIn("status: ready", ready)
+        self.assertFalse([line for line in ready if line.startswith("waiting for:")])
+        waiting = _show_text(_item(waits_for=["OMI-1", "OMI-2"])).splitlines()
+        self.assertIn("status: waiting", waiting)
+        self.assertIn("waiting for: OMI-1, OMI-2", waiting)
+
+    def test_show_text_explains_an_in_review_parent(self):
+        cases = ((None, "plan review to come"),
+                 ({"state": "running", "findings": None}, "plan review running"),
+                 ({"state": "open", "findings": 2}, "plan review: 2 open findings"),
+                 ({"state": "clean", "findings": None}, "waits for quality control"))
+        for review, expected in cases:
+            lines = _show_text(_item(kind="feature", status="in_review", has_plan=True,
+                                     plan_review=review)).splitlines()
+            self.assertIn(expected, lines)
+        task = _show_text(_item(kind="task", status="in_review")).splitlines()
+        self.assertNotIn("plan review to come", task)
+        no_plan = _show_text(_item(kind="feature", status="in_review")).splitlines()
+        self.assertFalse([line for line in no_plan
+                          if line.startswith(("plan review", "waits for quality control"))])
+
+    def test_table_shows_ready_and_waiting_never_todo(self):
+        text = _table([_item(key="OMI-1"), _item(key="OMI-2", waits_for=["OMI-1"])])
+        self.assertNotIn("todo", text)
+        rows = {line.split()[0]: line for line in text.splitlines()[1:]}
+        self.assertIn("ready", rows["OMI-1"])
+        self.assertIn("waiting", rows["OMI-2"])
 
 
 if __name__ == "__main__":

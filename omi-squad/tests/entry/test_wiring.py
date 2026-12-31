@@ -59,6 +59,7 @@ class WiringTests(PipelineBase):
         q = wiring.quality_ports(self.sq, self.board)
         q_signs = getattr(q.locks, "signs", None)
         self.assertIsInstance(q_signs, LiveSigns)
+        self.assertIs(q.signs, q_signs)
         self.assertIs(getattr(q.agents, "signs", None), q_signs)
         self.assertIsNot(q_signs, signs)   # one LiveSigns per command's ports
         # Workspace passes none: its lock never signs.

@@ -26,13 +26,14 @@ from ..field_feedback.use_cases.handle_report import list_reports as list_report
 from ..findings.adapters.sqlite_findings import SqliteFindings
 from ..findings.ports import Ports as FindingsPorts
 from ..findings.use_cases.list_findings import list_findings as list_findings_case
+from ..items.adapters.sqlite_deleted_items import SqliteDeletedItems
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
 from ..items.ports import Ports
 from ..items.use_cases import add_item, close_parent, dependencies, labels, links, set_fields, set_files
 from ..items.use_cases.history import history as history_case
 from ..items.use_cases.list_items import list_items as list_items_case
-from ..items.use_cases.show_item import get_item as show_get_item, item_dict as item_dict_case
+from ..items.use_cases.show_item import get_item as show_get_item, item_dict as item_dict_case, waits_for as show_waits_for
 from ..milestones.adapters.sqlite_milestones import SqliteMilestones
 from ..milestones.ports import Ports as MilestonesPorts
 from ..milestones.use_cases.list_milestones import list_milestones as list_milestones_case
@@ -134,7 +135,8 @@ class _CoordinationLocks:
 
 
 def items_ports(conn: sqlite3.Connection, root: Path | None = None) -> Ports:
-    return Ports(items=SqliteItems(conn), templates=TemplateFiles(), locks=_CoordinationLocks(conn))
+    return Ports(items=SqliteItems(conn), templates=TemplateFiles(), locks=_CoordinationLocks(conn),
+                 deleted=SqliteDeletedItems(conn))
 
 
 class _PlansItems:
@@ -180,9 +182,10 @@ class _PlansItems:
 
 class _AdoptItems(SqliteItems):
     def sync_feature(self, parent_id):
+        only = parent_id if not self.child_statuses(parent_id) else None
         closed = SimpleNamespace(
             get_item=self.get_item, key_of=self.key_of,
-            child_statuses=lambda pid: self.child_statuses(pid) + ["done"],
+            child_statuses=lambda pid: ["done"] if pid == only else self.child_statuses(pid),
             log_event=self.log_event, update_item=self.update_item)
         close_parent.sync_feature(SimpleNamespace(items=closed), parent_id)
 
@@ -367,8 +370,11 @@ class _ViewsItems:
     def list_items(self, **filters):
         return list_items_case(items_ports(self.conn), **filters)
 
-    def item_dict(self, row, full=False):
-        return item_dict_case(items_ports(self.conn), row, full)
+    def item_dict(self, row, full=False, waits=None):
+        return item_dict_case(items_ports(self.conn), row, full, waits)
+
+    def waits_for(self):
+        return show_waits_for(items_ports(self.conn))
 
     def get_item(self, key):
         return show_get_item(items_ports(self.conn), key)

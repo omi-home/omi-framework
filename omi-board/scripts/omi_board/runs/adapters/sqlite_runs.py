@@ -38,9 +38,14 @@ class SqliteRuns:
             params).fetchall()
 
     def totals_row(self, item_id):
-        where, params = ("WHERE r.item_id=?", (item_id,)) if item_id is not None else ("", ())
         sums = ", ".join(f"coalesce(sum({c}), 0)" for c in (*TOKEN_COLUMNS, "cost_usd"))
-        return self.conn.execute(f"SELECT count(*), {sums} FROM agent_runs r {where}", params).fetchone()
+        if item_id is not None:
+            return self.conn.execute(f"SELECT count(*), {sums} FROM agent_runs r WHERE r.item_id=?",
+                                     (item_id,)).fetchone()
+        # The whole board keeps the cost and tokens of deleted items, from the record they left.
+        live = self.conn.execute(f"SELECT count(*), {sums} FROM agent_runs").fetchone()
+        gone = self.conn.execute(f"SELECT coalesce(sum(runs), 0), {sums} FROM deleted_items").fetchone()
+        return tuple(a + b for a, b in zip(live, gone))
 
     def rename_account(self, new_name, name):
         # agent_runs.account holds the name, not the id: keep the run history with the account.

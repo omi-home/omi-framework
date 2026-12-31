@@ -5,6 +5,7 @@ from omi_board.items.domain.catalog import (
     check_parent,
     check_value,
     effective_level,
+    shown_status,
     tagged,
 )
 from omi_board.shared.domain.errors import BoardError
@@ -53,3 +54,14 @@ def test_check_parent_no_parent_is_allowed():
     check_parent("epic", None)
     check_parent("task", None)
     check_parent("task", {"kind": "feature", "key": "OMI-2"})
+
+
+def test_shown_status_derives_ready_and_waiting_for_todo():
+    assert shown_status({"status": "todo", "waits_for": []}) == "ready"
+    assert shown_status({"status": "todo", "waits_for": ["OMI-1"]}) == "waiting"
+    assert shown_status({"status": "todo"}) == "ready"
+
+
+@pytest.mark.parametrize("status", ["in_progress", "in_review", "in_qc", "done", "blocked", "cancelled"])
+def test_shown_status_keeps_other_statuses(status):
+    assert shown_status({"status": status, "waits_for": ["OMI-1"]}) == status

@@ -1,7 +1,10 @@
 // Pure page logic for the omi-board web view. No DOM access.
 
+import { shownStatus } from "./labels.js";
+import { isQuality, qualityStarted, qualitySteps } from "./quality_flow.js";
+
 export const ACTIVE_STAGES = ["running", "fixing", "gate", "review", "merging"];
-export const COLUMNS = ["todo", "in_progress", "in_review", "blocked"];
+export const COLUMNS = ["ready", "waiting", "in_progress", "in_review", "blocked"];
 export const STEPS = [["ready", "Ready"], ["running", "Engineer"], ["gate", "Gate"], ["review", "Review"], ["merging", "Merge"], ["done", "Done"]];
 
 const WHY = { gate: "gate failed", review: "review findings", merging: "merge conflict or failed re-check" };
@@ -25,17 +28,16 @@ const reviewSkipped = (item) => {
 
 const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
 
-function inFilter(x, filter, items) {
+function inFilter(x, filter) {
   if (!filter) return true;
-  if (filter.hideDone && !TASK_KINDS.includes(x.kind) && containerDone(x, items)) return false;
   if (filter.hideDone && isClosed(x)) return false;
-  return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(x[k]));
+  return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(k === "status" ? shownStatus(x) : x[k]));
 }
 
 export function filterItems(items, { repo = null, text = "", filter = null } = {}) {
   const q = (text || "").toLowerCase();
   const ok = (x) =>
-    (!repo || x.repo === repo) && inFilter(x, filter, items) &&
+    (!repo || x.repo === repo) && inFilter(x, filter) &&
     (!q || x.key.toLowerCase().includes(q) || (x.title || "").toLowerCase().includes(q));
   const matched = new Set(items.filter(ok).map((x) => x.key));
   const keep = new Set(matched);
@@ -54,26 +56,14 @@ export function exactKey(items, text) {
 
 export const TASK_KINDS = ["task", "bug", "chore"];
 
-// A container is done when marked done, or when it has leaves under it (any depth), at least one is done,
-// and none is open (every leaf is done or cancelled).
-export function containerDone(item, items) {
-  if (item.status === "done") return true;
-  const leaves = [];
-  const walk = (key) => {
-    for (const x of items) {
-      if (x.parent !== key) continue;
-      if (TASK_KINDS.includes(x.kind)) leaves.push(x);
-      else walk(x.key);
-    }
-  };
-  walk(item.key);
-  return leaves.length > 0 && leaves.some((x) => x.status === "done") && leaves.every(isClosed);
-}
+export const containerDone = (item) => item.status === "done";
 
 export function columns(items) {
   const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
   for (const x of items) {
-    if (TASK_KINDS.includes(x.kind) && out[x.status]) out[x.status].push(x);
+    if (!TASK_KINDS.includes(x.kind)) continue;
+    const status = shownStatus(x);
+    if (out[status]) out[status].push(x);
   }
   return out;
 }
@@ -110,9 +100,10 @@ export function slotWaitKeys(items, nowMs = Date.now()) {
 }
 
 // True when prev and next are the same snapshot but for `generated_at` and the items'
-// `live` signs, and the stopped and slot-waiting keys are the same at `nowMs`: a beat
-// every 30s must not re-render the page (scroll jumps), but a task that turns stopped,
-// resumes, or starts waiting for a slot must. False without prev.
+// `live` signs (except their done/total counts), and the stopped and slot-waiting keys
+// are the same at `nowMs`: a beat every 30s must not re-render the page (scroll jumps),
+// but a task that turns stopped, resumes, starts waiting for a slot, or reports a new
+// criterion count must. False without prev.
 export function onlySignsChanged(prev, next, nowMs = Date.now()) {
   if (!prev || !next) return false;
   const { generated_at: _p, items: _pi, ...prevRest } = prev;
@@ -121,14 +112,16 @@ export function onlySignsChanged(prev, next, nowMs = Date.now()) {
   const withoutLive = (x) => { const { live, ...rest } = x || {}; return rest; };
   if (JSON.stringify((prev.items || []).map(withoutLive)) !== JSON.stringify((next.items || []).map(withoutLive))) return false;
   const sameKeys = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
+  const counts = (items) => JSON.stringify((items || []).map((x) => [x?.live?.done ?? null, x?.live?.total ?? null]));
   return sameKeys(stoppedKeys(prev.items, nowMs), stoppedKeys(next.items, nowMs))
-    && sameKeys(slotWaitKeys(prev.items, nowMs), slotWaitKeys(next.items, nowMs));
+    && sameKeys(slotWaitKeys(prev.items, nowMs), slotWaitKeys(next.items, nowMs))
+    && counts(prev.items) === counts(next.items);
 }
 
 // The text of the amber pill: an item stopped where main must act, with the time since it stopped.
 export function waitingLabel(item, nowMs) {
   const t = elapsed(item.stage_since, nowMs);
-  return t ? `waiting for main · ${t}` : "waiting for main";
+  return t ? `needs main · ${t}` : "needs main";
 }
 
 export function modelLabel(model) {
@@ -155,7 +148,8 @@ export function agentRows(items, nowMs = Date.now()) {
     if (x.status === "blocked" || x.queued || isStopped(x, nowMs) || waitsForSlot(x, nowMs)) continue;
     const ag = x.agents || {};
     let agent, model;
-    if (x.stage === "running" || x.stage === "fixing") [agent, model] = [ag.engineer?.slot, modelOf(ag.engineer)];
+    if (isQuality(x)) [agent, model] = qualityStarted(x) ? [ag.quality?.slot, modelOf(ag.quality)] : [null, ""];
+    else if (x.stage === "running" || x.stage === "fixing") [agent, model] = [ag.engineer?.slot, modelOf(ag.engineer)];
     else if (x.stage === "review") [agent, model] = [ag.review?.slot, modelOf(ag.review)];
     else [agent, model] = ["gate", "script"];
     if (agent) rows.push({ agent, key: x.key, stage: x.stage, model });
@@ -186,6 +180,7 @@ export function runCost(run) {
 }
 
 export function flowSteps(item, nowMs) {
+  if (isQuality(item)) return qualitySteps(item, nowMs);
   const cur = stepIndex(item);
   const trail = item.trail || {};
   const ag = item.agents || {};
@@ -270,7 +265,7 @@ export function stepTip(item, step, nowMs) {
     : isMergeTip && item.queued ? "waits for its turn to merge"
     : slotWait ? "waits for a free gate slot"
     : isMergeTip && item.rechecking ? "develop moved: the gate runs again on the rebased branch"
-    : isWaiting(item) ? "waiting for main" : "";
+    : isWaiting(item) ? "needs main" : "";
   const rows = [
     ["Agent", script ? "script (no model)" : step.agent],
     ...(script ? [] : [["Profile", step.profile], ["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),

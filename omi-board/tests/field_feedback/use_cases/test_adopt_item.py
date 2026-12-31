@@ -165,6 +165,16 @@ def test_adopt_syncs_the_parent_after_the_only_open_child_moves(board):
     assert [e["field"] for e in p.items.history(p.items.get_item(parent)["id"])] == ["created", "status"]
 
 
+def test_adopt_of_one_of_two_children_keeps_the_feature_and_epic_todo(board):
+    conn, p = board
+    epic = _add(conn, kind="epic")
+    parent = _add(conn, kind="feature", parent=epic)
+    first = _add(conn, parent=parent)
+    _add(conn, parent=parent)
+    assert adopt_item(p, first) == "FB-1"
+    assert (p.items.get_item(parent)["status"], p.items.get_item(epic)["status"]) == ("todo", "todo")
+
+
 def test_adopt_cli_prints_the_key_and_returns_one_on_refusal(tmp_path):
     root = make_root(tmp_path)
     assert run_cli(root, "add", "bug", "omi-board: list fails", "--priority", "p1")[0] == 0

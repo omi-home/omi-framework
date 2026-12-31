@@ -6,7 +6,7 @@ export function filterOptions(view, snap) {
   return {
     milestone: (snap.milestones || []).map((m) => m.name),
     kind: kinds.map((k) => [k, KIND_TAG[k]]),
-    status: ["todo", "in_progress", "in_review", "blocked", "done", "cancelled"].map((s) => [s, STATUS_LABEL[s]]),
+    status: ["ready", "waiting", "in_progress", "in_review", "in_qc", "blocked", "done", "cancelled"].map((s) => [s, STATUS_LABEL[s]]),
     priority: ["p0", "p1", "p2", "p3"], risk: ["high", "medium", "low"],
   };
 }

@@ -42,3 +42,10 @@ test("the risk filter offers high, medium and low", async () => {
   const src = await readFile(new URL("../../../../scripts/omi_board/web/board/components/filter_options.js", import.meta.url), "utf8");
   assert.match(src, /risk: \["high", "medium", "low"\]/);
 });
+
+test("loadSaved turns a saved todo status into ready and waiting, each once", () => {
+  const s = mem({ "omi-board.hfilters": JSON.stringify([{ name: "Old", filter: { status: ["todo", "waiting", "todo"], risk: ["high"] } }]) });
+  const [saved] = loadSaved(s, "hierarchy");
+  assert.deepEqual(saved.filter.status, ["ready", "waiting"]);
+  assert.deepEqual(saved.filter.risk, ["high"]);
+});
