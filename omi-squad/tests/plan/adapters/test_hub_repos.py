@@ -39,7 +39,7 @@ class HubReposAdapter(unittest.TestCase):
         (self.root / "docs" / "plans").mkdir(parents=True)
         shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
         add_account(self.root, "A", "tok-A", "--kind", "subscription")
 
     def tearDown(self):

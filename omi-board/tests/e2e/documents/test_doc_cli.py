@@ -89,7 +89,7 @@ class DocCli(unittest.TestCase):
         make_plan_repo(self.root, PLAN, self.plan_missing().replace(
             "- Test: `omi-board/tests/test_a.py`", "- Test: `omi-board/tests/test_a.py`, `omi-board/tests/test_c.py`"))
         self.conn.commit()
-        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r")
+        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r", "--no-review", "test")
         self.assertEqual(code, 0, err)
         self.assertIn(f"{PLAN}: approved v1 by user", out)
         self.assertEqual(get_doc(self.p(), PLAN)["status"], "approved")
@@ -97,7 +97,7 @@ class DocCli(unittest.TestCase):
     def test_approve_plan_approved_when_unaffected(self):
         make_plan_repo(self.root, PLAN, self.plan_missing("- Unaffected: `omi-board/tests/test_c.py` (fixtures only)\n"))
         self.conn.commit()
-        code, _, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r")
+        code, _, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r", "--no-review", "test")
         self.assertEqual(code, 0, err)
         self.assertEqual(get_doc(self.p(), PLAN)["status"], "approved")
 
@@ -124,7 +124,7 @@ class DocCli(unittest.TestCase):
         self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
                           " VALUES ('OMI-3', 1, 3, 'task', 'B', '', 'p2', 'r', ?, 2, 'todo')", (PLAN,))
         self.conn.commit()
-        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r")
+        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r", "--no-review", "test")
         self.assertEqual(code, 0, err)
         self.assertEqual(out.strip(), f"{PLAN}: approved v1 by user\nwarning: Task 1: Step 2 runs the whole folder omi-board/tests:"
                          " run only the task's test files (the gate runs the suites) (done task)")
@@ -140,7 +140,7 @@ class DocCli(unittest.TestCase):
         self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, body, priority, repo_path, plan_path, plan_task_number, status)"
                           " VALUES ('OMI-3', 1, 3, 'task', 'B', '', 'p2', 'r', ?, 2, 'todo')", (PLAN,))
         self.conn.commit()
-        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r")
+        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--repo", "r", "--no-review", "test")
         self.assertEqual(code, 0, err)
         self.assertIn("warning: Task 1: Step 2 runs the whole folder omi-board/tests:"
                       " run only the task's test files (the gate runs the suites) (cancelled task)", out)
@@ -165,7 +165,7 @@ class DocCli(unittest.TestCase):
     def test_approve_plan_no_repo_known_warns_and_approves(self):
         make_plan_repo(self.root, PLAN, self.plan_missing())
         self.conn.commit()
-        code, out, err = run_cli(self.root, "doc", "approve", PLAN)
+        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--no-review", "test")
         self.assertEqual(code, 0, err)
         self.assertEqual(out.strip(), f"{PLAN}: approved v1 by user\nwarning: Files not checked: pass --repo <repo>")
         self.assertEqual(get_doc(self.p(), PLAN)["status"], "approved")
@@ -176,7 +176,7 @@ class DocCli(unittest.TestCase):
         self.conn.execute("INSERT INTO items(key, project_id, number, kind, title, priority, repo_path, plan_path, plan_task_number)"
                           " VALUES ('OMI-1', 1, 1, 'feature', 'P', 'p2', 'r', ?, 0)", (PLAN,))
         self.conn.commit()
-        code, out, err = run_cli(self.root, "doc", "approve", PLAN)
+        code, out, err = run_cli(self.root, "doc", "approve", PLAN, "--no-review", "test")
         self.assertEqual(code, 0, err)
         self.assertIn("warning: Files not checked: pass --repo <repo>", out)
         self.assertEqual(get_doc(self.p(), PLAN)["status"], "approved")

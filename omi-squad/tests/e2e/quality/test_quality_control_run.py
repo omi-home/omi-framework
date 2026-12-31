@@ -1083,7 +1083,7 @@ class QualityControlRun(unittest.TestCase):
                 .replace("# Two Tasks Plan", "# Second Plan"), encoding="utf-8")
         self.assertEqual(self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"],
                          ["OMI-4", "OMI-5", "OMI-6"])
-        self.board.call("doc", "approve", "docs/plans/q.md")
+        self.board.call("doc", "approve", "docs/plans/q.md", "--no-review", "test")
         runs = self.fake.runs("OMI-5")
         runs.mkdir(parents=True, exist_ok=True)
         (runs / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))

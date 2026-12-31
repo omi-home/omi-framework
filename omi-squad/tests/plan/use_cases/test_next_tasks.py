@@ -30,7 +30,7 @@ class Next(unittest.TestCase):
         (self.root / "docs" / "plans").mkdir(parents=True)
         shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
         add_account(self.root, "A", "tok-A", "--kind", "subscription")
 
     def tearDown(self):
@@ -78,7 +78,7 @@ class Next(unittest.TestCase):
             "# Q\n\n### Task 1: Other\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Modify: `other.go`\n",
             encoding="utf-8")
         self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/q.md")
+        self.board.call("doc", "approve", "docs/plans/q.md", "--no-review", "test")
         other = self.board.call("list", "--kind", "task")
         other_key = [t["key"] for t in other if t["title"] == "Other"][0]
         self.board.move_stage(other_key, "ready")
@@ -97,7 +97,7 @@ class Next(unittest.TestCase):
             "# Q\n\n### Task 1: Other\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Modify: `other.go`\n",
             encoding="utf-8")
         self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/q.md")
+        self.board.call("doc", "approve", "docs/plans/q.md", "--no-review", "test")
         other_key = [t["key"] for t in self.board.call("list", "--kind", "task") if t["title"] == "Other"][0]
         self.board.move_status(other_key, "done")
         self.board.call("depend", "OMI-3", other_key)   # plan A's OMI-3 also depends on plan B's done task

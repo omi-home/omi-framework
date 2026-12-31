@@ -35,7 +35,7 @@ class Hub(unittest.TestCase):
         (self.root / "docs" / "plans").mkdir(parents=True)
         shutil.copy(FIXTURES / "plan-two-tasks.md", self.root / "docs" / "plans" / "p.md")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")   # OMI-1 feature, OMI-2, OMI-3
-        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
         add_account(self.root, "A", "tok-A", "--kind", "subscription")   # init picks an engineer account
 
     def tearDown(self):
@@ -93,7 +93,7 @@ class Hub(unittest.TestCase):
             init(self._ports(), self.sq, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "plan changed since approval: omi_board.py doc diff docs/plans/p.md, "
                                              "then doc approve docs/plans/p.md")
-        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
 
     def test_init_refuses_a_task_with_no_repo(self):
@@ -311,7 +311,7 @@ class InitFilesCheck(unittest.TestCase):
     def write_plan(self, extra):
         self.plan.write_text(self.PLAN.format(extra=extra), encoding="utf-8")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
 
     def hub_commit(self, files, message="feat: on hub"):
         scratch = Path(self._tmp.name) / f"scratch-{len(message)}-{len(files)}"
@@ -343,7 +343,7 @@ class InitFilesCheck(unittest.TestCase):
             "- Modify: `omi-board/scripts/omi_board/other.py`\n", encoding="utf-8")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("edit", "OMI-3", "--repo", "sandbox/web")
-        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
         with self.assertRaises(SquadError) as ctx:
             init(self._ports(), self.sq, "docs/plans/p.md")
         # test_y.py (repo web) uses Task 1's module, but Task 1 is in repo api: not reported
@@ -392,7 +392,7 @@ class InitFilesCheck(unittest.TestCase):
             "- [ ] **Step 2: Run**\n\nRun: `python3 -m pytest -q sandbox/api/tests`\nExpected: FAIL\n",
             encoding="utf-8")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2"])
 
     def test_checks_run_after_sync(self):
