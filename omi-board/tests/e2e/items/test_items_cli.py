@@ -333,7 +333,8 @@ class Items(unittest.TestCase):
         self.assertEqual([i["key"] for i in run_cli_json(self.root, "list", "--kind", "bug", "--assignee", "eng-1")], ["OMI-2"])
         self.assertEqual([i["key"] for i in run_cli_json(self.root, "list", "--repo", "sandbox/api")], ["OMI-1"])
         code, out, _ = run_cli(self.root, "list")
-        self.assertEqual(code, 0); self.assertIn("OMI-2", out); self.assertIn("todo", out)
+        self.assertEqual(code, 0); self.assertIn("OMI-2", out); self.assertIn("ready", out)
+        self.assertNotIn("todo", out)
 
     def test_epic_parent_rules(self):
         # Catches: a task hung straight under an epic, or an epic nested under something.
@@ -598,7 +599,7 @@ class Items(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out.splitlines()[0], "OMI-2 is now FB-1")
         self.assertIn("[Bug] omi-board: list fails", out)
-        self.assertIn("status: todo", out)
+        self.assertIn("status: ready", out)
         self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["feedback"], "FB-1")
         self.assertIsNone(run_cli_json(self.root, "show", "OMI-1")["feedback"])
         self.assertEqual([e["field"] for e in run_cli_json(self.root, "history", "OMI-2")],
@@ -675,6 +676,107 @@ class Items(unittest.TestCase):
             self.assertLessEqual(readiness, 2)
         finally:
             conn.close()
+
+    def test_list_shows_ready_and_waiting_never_todo(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        code, out, err = run_cli(self.root, "list")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("todo", out)
+        rows = {line.split()[0]: line for line in out.splitlines()[1:]}
+        self.assertIn("ready", rows["OMI-1"])
+        self.assertIn("waiting", rows["OMI-2"])
+        run_cli(self.root, "move", "OMI-1", "--status", "done")
+        _, out, _ = run_cli(self.root, "list")
+        rows = {line.split()[0]: line for line in out.splitlines()[1:]}
+        self.assertIn("ready", rows["OMI-2"])
+        self.assertNotIn("waiting", rows["OMI-2"])
+
+    def test_list_status_filters_ready_waiting_and_todo(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        run_cli(self.root, "add", "task", "C")
+        run_cli(self.root, "move", "OMI-3", "--status", "done")
+
+        def keys(status):
+            return [i["key"] for i in run_cli_json(self.root, "list", "--status", status)]
+
+        self.assertEqual(keys("ready"), ["OMI-1"])
+        self.assertEqual(keys("waiting"), ["OMI-2"])
+        self.assertEqual(keys("todo"), ["OMI-1", "OMI-2"])
+
+    def test_list_status_rejects_unknown_value_and_lists_the_values(self):
+        code, out, err = run_cli(self.root, "list", "--status", "redy")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("status 'redy' must be one of", err)
+        for value in ("ready", "waiting", "todo"):
+            self.assertIn(value, err)
+
+    def test_list_waiting_json_keeps_stored_status(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        data = run_cli_json(self.root, "list", "--status", "waiting")
+        self.assertEqual([(i["key"], i["status"], i["waits_for"]) for i in data],
+                         [("OMI-2", "todo", ["OMI-1"])])
+
+    def test_move_refuses_ready_and_waiting(self):
+        run_cli(self.root, "add", "task", "T")
+        for status in ("ready", "waiting"):
+            code, out, err = run_cli(self.root, "move", "OMI-1", "--status", status)
+            self.assertEqual(code, 1)
+            self.assertEqual(out, "")
+            self.assertIn("OMI-1: the board works out ready and waiting from the dependencies; "
+                          "use --status todo", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        self.assertEqual(run_cli(self.root, "move", "OMI-1", "--status", "todo")[0], 0)
+
+    def test_show_names_what_an_item_waits_for(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "add", "task", "C")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        run_cli(self.root, "depend", "OMI-2", "OMI-3")
+        code, out, err = run_cli(self.root, "show", "OMI-2")
+        self.assertEqual(code, 0, err)
+        lines = out.splitlines()
+        self.assertIn("status: waiting", lines)
+        self.assertIn("waiting for: OMI-1, OMI-3", lines)
+        run_cli(self.root, "move", "OMI-1", "--status", "done")
+        run_cli(self.root, "move", "OMI-3", "--status", "done")
+        _, out, _ = run_cli(self.root, "show", "OMI-2")
+        lines = out.splitlines()
+        self.assertIn("status: ready", lines)
+        self.assertFalse([line for line in lines if line.startswith("waiting for:")])
+
+    def test_show_explains_an_in_review_parent(self):
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "add", "task", "T", "--parent", "OMI-1")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("UPDATE items SET plan_path='docs/plans/f.md' WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        run_cli(self.root, "move", "OMI-2", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "in_review")
+        for state, findings, expected in ((None, None, "plan review to come"),
+                                          ("running", None, "plan review running"),
+                                          ("open", 2, "plan review: 2 open findings"),
+                                          ("clean", None, "waits for quality control")):
+            conn = open_board(self.root)
+            try:
+                with transaction(conn):
+                    conn.execute("UPDATE items SET plan_review=?, plan_review_findings=? WHERE key='OMI-1'",
+                                 (state, findings))
+            finally:
+                conn.close()
+            code, out, err = run_cli(self.root, "show", "OMI-1")
+            self.assertEqual(code, 0, err)
+            self.assertIn(expected, out.splitlines())
 
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".

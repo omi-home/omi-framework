@@ -10,6 +10,8 @@ _TASK_STATUSES = tuple(s for s in STATUSES if s != "in_qc")
 
 def set_fields(p: Ports, key, actor, reason=None, **fields):
     item = p.items.get_item(key)
+    if fields.get("status") in ("ready", "waiting"):
+        raise BoardError(f"{key}: the board works out ready and waiting from the dependencies; use --status todo")
     hand_done = fields.get("status") == "done" and fields.get("stage") is None
     if fields.get("stage") is not None and "status" not in fields:
         check_value("stage", fields["stage"], STAGES)

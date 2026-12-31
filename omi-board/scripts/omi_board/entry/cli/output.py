@@ -11,7 +11,8 @@ def _table(rows: list[dict]) -> str:
     if not rows:
         return "(no items)"
     cols = ("key", "status", "stage", "level", "kind", "title")
-    shown = {"title": lambda r: catalog.tagged(r["kind"], r["title"]), "level": lambda r: r["effective_level"]}
+    shown = {"title": lambda r: catalog.tagged(r["kind"], r["title"]), "level": lambda r: r["effective_level"],
+             "status": catalog.shown_status}
     cells = [[str((shown[c](r) if c in shown else r[c]) or "-") for c in cols] for r in rows]
     widths = [max(len(c.upper()), *(len(row[i]) for row in cells)) for i, c in enumerate(cols)]
     lines = ["  ".join(c.upper().ljust(w) for c, w in zip(cols, widths)).rstrip()]
@@ -19,9 +20,32 @@ def _table(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+_PARENT_KINDS = ("epic",) + catalog.EPIC_CHILD_KINDS
+
+
+def _review_wait(item: dict):
+    if item.get("status") != "in_review" or item.get("kind") not in _PARENT_KINDS:
+        return None
+    review = item.get("plan_review")
+    if not review:
+        return "plan review to come"
+    if review.get("state") == "running":
+        return "plan review running"
+    if review.get("state") == "open":
+        return f"plan review: {review.get('findings') or 0} open findings"
+    return "waits for quality control"
+
+
 def _show_text(data: dict) -> str:
-    return "\n".join(f"{name}: {json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value}"
-                     for name, value in data.items())
+    shown = {**data, "status": catalog.shown_status(data)} if "status" in data else data
+    lines = [f"{name}: {json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value}"
+             for name, value in shown.items()]
+    if data.get("waits_for"):
+        lines.append("waiting for: " + ", ".join(data["waits_for"]))
+    review = _review_wait(data)
+    if review:
+        lines.append(review)
+    return "\n".join(lines)
 
 
 def _changed(key, changed):

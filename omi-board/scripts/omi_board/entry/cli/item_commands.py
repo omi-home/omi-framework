@@ -6,6 +6,8 @@ from .. import wiring
 from .args import _file_arg, _nullable, _read_text
 from .output import _changed, _show_text, _table
 
+_LIST_STATUSES = ("ready", "waiting", *catalog.STATUSES)
+
 
 def _cmd_add(args, conn, root):
     p = wiring.items_ports(conn, root)
@@ -36,10 +38,14 @@ def _cmd_template(args, conn, root):
 
 
 def _cmd_list(args, conn, root):
+    catalog.check_value("status", args.status, _LIST_STATUSES)
     p = wiring.items_ports(conn, root)
-    rows = list_items_case.list_items(p, status=args.status, stage=args.stage, kind=args.kind, assignee=args.assignee, milestone=args.milestone, label=args.label, repo=args.repo)
+    stored = "todo" if args.status in ("ready", "waiting") else args.status
+    rows = list_items_case.list_items(p, status=stored, stage=args.stage, kind=args.kind, assignee=args.assignee, milestone=args.milestone, label=args.label, repo=args.repo)
     waits = show_item.waits_for(p)
     data = [show_item.item_dict(p, r, waits=waits) for r in rows]
+    if args.status in ("ready", "waiting"):
+        data = [d for d in data if bool(d["waits_for"]) == (args.status == "waiting")]
     return data, _table(data)
 
 

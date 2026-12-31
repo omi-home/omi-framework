@@ -22,6 +22,11 @@ def check_value(field: str, value, allowed) -> None:
 def effective_level(level, risk) -> str:
     return level or risk or "low"
 
+def shown_status(item: dict) -> str:
+    if item["status"] != "todo":
+        return item["status"]
+    return "waiting" if item.get("waits_for") else "ready"
+
 def tagged(kind: str, title: str) -> str:
     return f"[{KIND_TAG.get(kind, kind)}] {title}"
 
