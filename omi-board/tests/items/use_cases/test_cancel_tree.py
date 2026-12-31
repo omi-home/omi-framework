@@ -200,3 +200,16 @@ def test_only_open_child_moved_to_feedback_works_without_children(board):
         assert cancel_tree(p, parent, "dropped", False, "main") == [parent]
     assert _row(board, parent)["status"] == "cancelled"
     assert _row(board, child)["status"] == "todo"
+
+
+@pytest.mark.parametrize("children", [False, True])
+def test_moved_item_can_be_cancelled_by_its_old_key(board, children):
+    parent = _add(board, "feature", "F")
+    moved = _add(board, "task", "Moved", parent=parent)
+    conn, p = board
+    with transaction(conn):
+        assert adopt_item(wiring.field_feedback_ports(conn), moved) == "FB-1"
+        assert cancel_tree(p, moved, "dropped", children, "main") == [moved]
+    assert _row(board, moved)["status"] == "cancelled"
+    assert ("cancelled", None, "dropped", "main") in _events(board, moved)
+    assert _row(board, parent)["status"] == "done"

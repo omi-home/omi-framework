@@ -35,7 +35,7 @@ def check_tree(p: Ports, key: str, reason: str, children: bool) -> list[str]:
     while remaining:
         done = set(ordered)
         ready = [k for k in remaining if dependents[k] <= done]
-        pick = max(ready or remaining, key=lambda k: (depth[k], -by_key[k]["number"]))
+        pick = max(ready or remaining, key=lambda k: (depth[k], -p.items.get_item(k)["number"]))
         ordered.append(pick)
         remaining.remove(pick)
     errors = []
