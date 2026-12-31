@@ -255,7 +255,7 @@ export function stepTip(item, step, nowMs) {
     : isMergeTip && item.queued ? "waits for its turn to merge"
     : slotWait ? "waits for a free gate slot"
     : isMergeTip && item.rechecking ? "develop moved: the gate runs again on the rebased branch"
-    : isWaiting(item) ? "waiting for main" : "";
+    : isWaiting(item) ? "needs main" : "";
   const rows = [
     ["Agent", script ? "script (no model)" : step.agent],
     ...(script ? [] : [["Profile", step.profile], ["Model", step.model], ["Harness", step.harness], ["Account", step.account]]),

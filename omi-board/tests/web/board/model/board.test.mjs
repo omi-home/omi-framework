@@ -288,7 +288,7 @@ test("stepTip: waiting item shows blocked heading and reason", () => {
   const step = flowSteps(item, 0).find((s) => s.state === "fail");
   const t = stepTip(item, step, 0);
   assert.match(t.heading, / · blocked$/);
-  assert.deepEqual(t.rows.at(-1), ["Reason", "waiting for main"]);
+  assert.deepEqual(t.rows.at(-1), ["Reason", "needs main"]);
 });
 
 test("flowSteps: a waiting item that is not blocked waits, it does not run", () => {
@@ -298,7 +298,7 @@ test("flowSteps: a waiting item that is not blocked waits, it does not run", () 
   assert.equal(step.state, "wait");
   const t = stepTip(item, step, now);
   assert.match(t.heading, / · waiting$/);
-  assert.deepEqual(t.rows.filter((r) => r[0] === "Elapsed" || r[0] === "Reason"), [["Elapsed", "12m"], ["Reason", "waiting for main"]]);
+  assert.deepEqual(t.rows.filter((r) => r[0] === "Elapsed" || r[0] === "Reason"), [["Elapsed", "12m"], ["Reason", "needs main"]]);
 });
 
 test("a low risk item skips the review step before, at and after Merge and at Done", () => {
