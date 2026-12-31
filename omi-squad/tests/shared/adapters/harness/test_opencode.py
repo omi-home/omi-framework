@@ -207,6 +207,64 @@ class OpenCode(unittest.TestCase):
         self.assertEqual(opencode.parse_result(stdout, "m1")["error"],
                          "HTTP 401 from m1: No active credentials for provider: x")
 
+    def test_error_recovered_before_stop_is_a_finished_run(self):
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        err = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "ContextOverflowError", "data": {"message": "context overflow"}}})
+        stdout = "\n".join([lines[0], err, *lines[1:]]) + "\n"
+        r = opencode.parse_result(stdout)
+        self.assertTrue(r["ok"])
+        self.assertIsNone(r["error"])
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
+    def test_error_after_stop_fails_the_run(self):
+        err = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "bad key"}}})
+        stdout = FIXTURE.read_text(encoding="utf-8") + err + "\n"
+        r = opencode.parse_result(stdout)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"], "opencode run did not finish: bad key")
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
+    def test_http_error_recovered_before_stop_is_not_provider_unavailable(self):
+        stdout = self._http_error(503) + FIXTURE.read_text(encoding="utf-8")
+        r = opencode.parse_result(stdout, "m1")
+        self.assertTrue(r["ok"])
+        self.assertIsNone(r["error"])
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
+    def test_http_error_after_a_step_finish_is_provider_unavailable(self):
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        stdout = "\n".join(lines[:4]) + "\n" + self._http_error(503)
+        r = opencode.parse_result(stdout, "m1")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"], "HTTP 503 from m1: upstream failed")
+        self.assertTrue(opencode.provider_unavailable(stdout, ""))
+
+    def test_error_without_a_step_finish_fails_the_run(self):
+        stdout = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "connection reset"}}}) + "\n"
+        r = opencode.parse_result(stdout)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"], "opencode run did not finish: connection reset")
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
+    def test_error_before_a_length_finish_reports_the_output_limit(self):
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        last = json.loads(lines[-1])
+        last["part"]["reason"] = "length"
+        last["part"]["tokens"] = {"input": 1500, "output": 2, "reasoning": 32000,
+                                   "cache": {"read": 900, "write": 0}}
+        lines[-1] = json.dumps(last)
+        err = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "connection reset"}}})
+        stdout = "\n".join([lines[0], err, *lines[1:]]) + "\n"
+        r = opencode.parse_result(stdout)
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["cut_off"])
+        self.assertEqual(r["error"], "output limit: 32000 reasoning + 2 output tokens in one step")
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
     def test_start_locked_on_a_database_lock_at_startup(self):
         # Catches: opencode engineers sharing the home volume failing on the SQLite lock at startup
         # instead of the start being retried (OMI-531).
