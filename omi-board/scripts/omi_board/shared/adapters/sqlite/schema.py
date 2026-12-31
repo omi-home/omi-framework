@@ -511,6 +511,31 @@ DROP TABLE account_usage_samples;
 ALTER TABLE account_usage_samples_new RENAME TO account_usage_samples;
 CREATE INDEX account_usage_samples_account_window ON account_usage_samples(account_id, window, observed_at);
 """,
+    # 18: the reviews of a plan's text, tied to the version the reviewer read; findings carry their answers.
+    f"""
+CREATE TABLE plan_reviews (
+    id INTEGER PRIMARY KEY,
+    document_id INTEGER NOT NULL REFERENCES documents(id),
+    version_id INTEGER NOT NULL REFERENCES document_versions(id),
+    round INTEGER NOT NULL CHECK (round IN (1, 2)),
+    kind TEXT NOT NULL CHECK (kind IN ('reviewed','skipped')),
+    reason TEXT,
+    {_STAMPS}
+);
+CREATE INDEX plan_reviews_document_id ON plan_reviews(document_id);
+CREATE TABLE plan_review_findings (
+    id INTEGER PRIMARY KEY,
+    plan_review_id INTEGER NOT NULL REFERENCES plan_reviews(id),
+    number INTEGER NOT NULL,
+    severity TEXT NOT NULL CHECK (severity IN ('bug','risk','q')),
+    line_start INTEGER NOT NULL,
+    task_number INTEGER,
+    text TEXT NOT NULL,
+    answer TEXT,
+    {_STAMPS},
+    UNIQUE (plan_review_id, number)
+);
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
