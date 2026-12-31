@@ -31,3 +31,11 @@ test("onFilterEvent toggles a dropdown and closes it on Escape", () => {
   assert.equal(onFilterEvent({ type: "keydown", key: "Escape" }, "kanban", st, mem()), true);
   assert.equal(st.open, null);
 });
+
+test("applying a saved filter with todo selects ready and waiting", () => {
+  const storage = mem({ "omi-board.hfilters": JSON.stringify([{ name: "Old", filter: { status: ["todo", "todo"] } }]) });
+  const st = { filter: emptyFilter("hierarchy"), current: null, open: "saved" };
+  const click = { type: "click", target: { closest: (s) => (s === "[data-apply]" ? { dataset: { apply: "Old" } } : null) } };
+  assert.equal(onFilterEvent(click, "hierarchy", st, storage), true);
+  assert.deepEqual(st.filter.status, ["ready", "waiting"]);
+});

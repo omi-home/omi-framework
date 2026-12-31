@@ -35,12 +35,17 @@ test("stepDetail", () => {
   assert.deepEqual(stepDetail({ ...s, account: null }), { model: "Opus 5.5 · high", harness: "claudecode", account: "" });
 });
 
-test("columns", () => {
-  const c = columns([it("F", { kind: "feature" }), it("A", { status: "blocked" }), it("B", { status: "done" }), it("C")]);
+test("columns sorts tasks by shownStatus into ready, waiting and the rest", () => {
+  const c = columns([it("F", { kind: "feature" }), it("A", { status: "blocked" }), it("B", { status: "done" }),
+    it("C"), it("D", { status: "todo", waits_for: ["OMI-1"] }), it("E", { status: "in_progress" }),
+    it("G", { status: "in_review" }), it("H", { status: "in_qc" })]);
+  assert.deepEqual(Object.keys(c), ["ready", "waiting", "in_progress", "in_review", "blocked"]);
+  assert.deepEqual(c.ready.map((x) => x.key), ["C"]);
+  assert.deepEqual(c.waiting.map((x) => x.key), ["D"]);
+  assert.deepEqual(c.in_progress.map((x) => x.key), ["E"]);
+  assert.deepEqual(c.in_review.map((x) => x.key), ["G"]);
   assert.deepEqual(c.blocked.map((x) => x.key), ["A"]);
-  assert.deepEqual(c.todo.map((x) => x.key), ["C"]);
-  assert.equal("done" in c, false);
-  assert.equal(Object.values(c).flat().some((x) => x.key === "F" || x.key === "B"), false);
+  assert.equal(Object.values(c).flat().some((x) => ["F", "B", "H"].includes(x.key)), false);
 });
 
 test("filterItems", () => {
@@ -59,6 +64,15 @@ test("filterItems with a view filter", () => {
   assert.deepEqual(filterItems(items, { filter: f({ milestone: ["M1"], hideDone: true }) }).map((x) => x.key), ["F", "A"]);
   assert.deepEqual(filterItems(items, { filter: f({ milestone: ["gone"] }) }), []);
   assert.equal(filterItems(items, { repo: "", text: "", filter: null }).length, 4);
+});
+
+test("a status filter compares shownStatus", () => {
+  const items = [it("W", { status: "todo", waits_for: ["OMI-9"] }), it("R", { status: "todo" }),
+    it("P", { status: "in_progress" }), it("Q", { status: "in_qc" })];
+  const f = (o) => ({ milestone: [], kind: [], status: [], priority: [], risk: [], hideDone: false, ...o });
+  assert.deepEqual(filterItems(items, { filter: f({ status: ["waiting"] }) }).map((x) => x.key), ["W"]);
+  assert.deepEqual(filterItems(items, { filter: f({ status: ["ready"] }) }).map((x) => x.key), ["R"]);
+  assert.deepEqual(filterItems(items, { filter: f({ status: ["in_qc"] }) }).map((x) => x.key), ["Q"]);
 });
 
 test("agentRows", () => {
@@ -735,4 +749,14 @@ test("the parent status and progress bar have the prototype's new CSS rules", as
     /body:has\(\.tab\[data-view="feedback"\]\[aria-current="page"\]\) \.topbar \.repo\s*\{[^}]*visibility:\s*hidden/,
   ]) assert.match(css, rule, String(rule));
   assert.doesNotMatch(css, /\.v-feedback \.topbar \.search/);
+});
+
+test("the Kanban CSS has five columns, waits and needs-main", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../../../scripts/omi_board/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.board\.five\s*\{[^}]*repeat\(5,\s*minmax\(200px,\s*1fr\)\)/);
+  assert.match(css, /\.col\.dep header \.d\s*\{[^}]*dashed/);
+  assert.match(css, /\.card \.waits\s*\{/);
+  assert.match(css, /\.card \.waits b\s*\{/);
+  assert.match(css, /\.badge\.needs-main\s*\{/);
 });

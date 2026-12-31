@@ -399,3 +399,37 @@ test("feedback page: key 6, Enter opens a report, reload keeps it, filters, fix 
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+test("in the browser a dependency that becomes done moves its card from Waiting to Ready with no reload",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+    assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
+    const root = mkdtempSync(join(tmpdir(), "omi-board-waiting-"));
+    let server, browser, page;
+    const errors = [];
+    try {
+      const { feat } = seedBoard(root);
+      const dep = JSON.parse(cli(root, ["add", "task", "Smoke dependency", "--parent", feat])).key;
+      const waiting = JSON.parse(cli(root, ["add", "task", "Smoke waiting", "--parent", feat])).key;
+      cli(root, ["depend", waiting, dep]);
+      server = await startServer(root);
+      browser = await chromium.launch();
+      page = await browser.newPage();
+      page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForSelector(`.col.dep [data-key="${waiting}"]`);
+      assert.ok((await page.locator(`[data-key="${waiting}"]`).innerText()).includes(`waits for ${dep}`));
+      await page.evaluate(() => { window.__noReload = true; });
+      cli(root, ["move", dep, "--status", "done"]);
+      await page.waitForSelector(`.col.ready [data-key="${waiting}"]`);
+      assert.equal(await page.locator(`.col.dep [data-key="${waiting}"]`).count(), 0);
+      assert.equal(await page.evaluate(() => window.__noReload), true);
+      assert.deepEqual(errors, []);
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      if (server) { server.child.kill("SIGTERM"); }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });

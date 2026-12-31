@@ -312,9 +312,11 @@ i.dot.off { background: transparent; border: 1.5px solid var(--text-faint); }
 .s-done { --c: var(--st-done); } .s-blocked { --c: var(--st-blocked); } .s-waiting { --c: var(--st-waiting); } .s-cancelled { --c: var(--st-cancelled); }
 .s-ready { --c: var(--st-ready); } .s-dep { --c: var(--st-dep); } .s-in_qc { --c: var(--st-qc); }
 .pill.s-dep .d { background: transparent; border: 1.5px dashed var(--c); width: 8px; height: 8px; }
+.col.dep header .d { background: transparent; border: 1.5px dashed var(--c); }
 .badge { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-strong); color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
 .badge.high { color: var(--risk-high); border-color: color-mix(in srgb, var(--risk-high) 45%, transparent); }
 .badge.medium { color: var(--risk-medium); border-color: color-mix(in srgb, var(--risk-medium) 45%, transparent); }
+.badge.needs-main { color: var(--st-waiting); border-color: color-mix(in srgb, var(--st-waiting) 40%, transparent); }
 .chip-slot { font: 12px var(--mono); color: var(--text-muted); background: var(--surface-3); border-radius: 4px; padding: 0 6px; }
 
 /* ---------- hierarchy ---------- */
@@ -372,6 +374,7 @@ i.dot.off { background: transparent; border: 1.5px solid var(--text-faint); }
 
 /* ---------- kanban ---------- */
 .board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: start; min-height: 100%; min-width: 0; overflow-x: auto; }
+.board.five { grid-template-columns: repeat(5, minmax(200px, 1fr)); min-height: 0; }
 .col { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; min-height: 240px; }
 .col header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 13px; }
 .col header .d { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--c); }
@@ -392,6 +395,8 @@ i.dot.off { background: transparent; border: 1.5px solid var(--text-faint); }
 .card .parent { font-size: 12px; color: var(--text-faint); display: flex; align-items: center; gap: 5px; margin-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .foot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); flex-wrap: wrap; }
 .card .foot .sp { margin-left: auto; display: flex; gap: 10px; align-items: center; font-variant-numeric: tabular-nums; }
+.card .waits { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-muted); }
+.card .waits b { font: 500 12px var(--mono); color: var(--text); }
 .card .finding { color: var(--st-progress); display: inline-flex; gap: 3px; align-items: center; }
 .empty { color: var(--text-faint); font-size: 12.5px; text-align: center; padding: 18px 0; border: 1px dashed var(--border); border-radius: var(--radius); }
 

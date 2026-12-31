@@ -1,7 +1,9 @@
 // Pure page logic for the omi-board web view. No DOM access.
 
+import { shownStatus } from "./labels.js";
+
 export const ACTIVE_STAGES = ["running", "fixing", "gate", "review", "merging"];
-export const COLUMNS = ["todo", "in_progress", "in_review", "blocked"];
+export const COLUMNS = ["ready", "waiting", "in_progress", "in_review", "blocked"];
 export const STEPS = [["ready", "Ready"], ["running", "Engineer"], ["gate", "Gate"], ["review", "Review"], ["merging", "Merge"], ["done", "Done"]];
 
 const WHY = { gate: "gate failed", review: "review findings", merging: "merge conflict or failed re-check" };
@@ -28,7 +30,7 @@ const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
 function inFilter(x, filter) {
   if (!filter) return true;
   if (filter.hideDone && isClosed(x)) return false;
-  return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(x[k]));
+  return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(k === "status" ? shownStatus(x) : x[k]));
 }
 
 export function filterItems(items, { repo = null, text = "", filter = null } = {}) {
@@ -58,7 +60,9 @@ export const containerDone = (item) => item.status === "done";
 export function columns(items) {
   const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
   for (const x of items) {
-    if (TASK_KINDS.includes(x.kind) && out[x.status]) out[x.status].push(x);
+    if (!TASK_KINDS.includes(x.kind)) continue;
+    const status = shownStatus(x);
+    if (out[status]) out[status].push(x);
   }
   return out;
 }

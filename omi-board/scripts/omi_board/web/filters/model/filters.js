@@ -14,7 +14,15 @@ export function isActive(filter) {
 export function loadSaved(storage, view) {
   try {
     const v = JSON.parse(storage.getItem(FILTER_VIEWS[view].store));
-    return Array.isArray(v) ? v.filter((x) => x && typeof x.name === "string") : [];
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((x) => x && typeof x.name === "string")
+      .map((x) => {
+        const status = x.filter?.status;
+        if (!Array.isArray(status) || !status.includes("todo")) return x;
+        const migrated = [...new Set(status.flatMap((s) => s === "todo" ? ["ready", "waiting"] : [s]))];
+        return { ...x, filter: { ...x.filter, status: migrated } };
+      });
   } catch {
     return [];
   }
