@@ -23,6 +23,12 @@ class SqliteReports:
         except BoardError:
             return None
 
+    def same_as_of(self, key):
+        try:
+            return self.get(key)["same_as"]
+        except BoardError:
+            return None
+
     def _next(self):
         number = self.conn.execute(
             "SELECT coalesce(max(number), 0) + 1 FROM feedback_reports WHERE project_id=1").fetchone()[0]

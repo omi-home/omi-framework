@@ -152,3 +152,10 @@ test("main opens a Fixed by key as an item before the feedback row opens the rep
   assert.ok(js.includes(fix));
   assert.ok(js.indexOf(fix) < js.indexOf('e.target.closest("[data-feedback]")'));
 });
+
+test("main opens the feedback panel only from the feedback address", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../../../scripts/omi_board/web/main.js", import.meta.url), "utf8");
+  assert.match(js, /openPanel\(state\.fb, true\)/);
+  assert.doesNotMatch(js, /isFeedbackKey/);
+});

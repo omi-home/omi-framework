@@ -60,6 +60,20 @@ def test_get_of_an_unknown_key_is_refused(board):
         SqliteReports(board).get("FB-9")
 
 
+def test_same_as_of_gives_the_key_a_merged_report_was_merged_into(board):
+    reports = SqliteReports(board)
+    target = _add(reports, title="target")
+    merged = _add(reports, title="merged")
+    dismissed = _add(reports, title="dismissed")
+    with transaction(board):
+        reports.update(merged, status="dismissed", reason=f"same as {target}", same_as=target)
+        reports.update(dismissed, status="dismissed", reason="not ours")
+    assert reports.same_as_of(merged) == target
+    assert reports.same_as_of(dismissed) is None
+    assert reports.same_as_of(target) is None
+    assert reports.same_as_of("FB-99") is None
+
+
 def test_update_changes_fields(board):
     reports = SqliteReports(board)
     key = _add(reports)

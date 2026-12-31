@@ -33,7 +33,6 @@ const shown = new Map();
 let openKey = null;
 let docOpen = false;
 let fbOpen = false;
-const isFeedbackKey = (k) => /^FB-\d+$/.test(String(k));
 
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
@@ -194,10 +193,10 @@ async function refreshDoc() {
   $("#panel").innerHTML = docPanelHtml(d, diff, state);
 }
 
-async function openPanel(key) {
+async function openPanel(key, feedback = false) {
   openKey = key;
   docOpen = false;
-  fbOpen = isFeedbackKey(key);
+  fbOpen = feedback;
   if (!fbOpen && state.fb) { state.fb = null; writeHash(state); }
   document.body.classList.add("open");
   await refreshPanel();
@@ -273,7 +272,7 @@ function render() {
   if (state.view === "docs") { if (state.doc) refreshDoc(); else if (docOpen) closePanel(); }
   else if (docOpen) closePanel();
   if (state.view === "feedback") {
-    if (state.fb && (!fbOpen || openKey !== state.fb)) openPanel(state.fb);
+    if (state.fb && (!fbOpen || openKey !== state.fb)) openPanel(state.fb, true);
     else if (!state.fb && fbOpen) closePanel();
   } else if (fbOpen) closePanel();
   renderStrip();

@@ -1,9 +1,12 @@
+from unittest import mock
+
 import pytest
 from helpers import make_root
 
 from omi_board.entry.wiring import items_ports
 from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.items.use_cases.add_item import add_item
+from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
 
@@ -91,3 +94,45 @@ def test_moved_items_leave_lists_and_child_statuses_but_keep_get_and_history(boa
     from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
     assert SqliteReports(conn).former_of(item_id) == "FB-1"
     assert SqliteReports(conn).former_of(repo.get_item("OMI-3")["id"]) is None
+
+
+def test_depends_on_leaves_out_a_moved_item(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "task", "Moved")
+        add_item(p, "OMI", "task", "Stays")
+        add_item(p, "OMI", "task", "Dependent")
+        moved_id = repo.get_item("OMI-1")["id"]
+        stays_id = repo.get_item("OMI-2")["id"]
+        dependent_id = repo.get_item("OMI-3")["id"]
+        conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                     " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (moved_id,))
+        repo.add_dependency(dependent_id, moved_id, False)
+    assert repo.item_dict(repo.get_item("OMI-3"))["depends_on"] == []
+    with transaction(conn):
+        repo.add_dependency(dependent_id, stays_id, False)
+    assert repo.item_dict(repo.get_item("OMI-3"))["depends_on"] == ["OMI-2"]
+    with transaction(conn):
+        repo.add_dependency(dependent_id, moved_id, True)
+    assert repo.item_dict(repo.get_item("OMI-3"))["depends_on"] == ["OMI-2"]
+
+
+def test_depends_on_leaves_out_a_report_moved_by_the_upgrade(tmp_path):
+    root = make_root(tmp_path)
+    with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:18]):
+        conn = open_board(root)
+    conn.execute("INSERT INTO items(project_id, number, key, kind, title, body, status, priority)"
+                 " VALUES (1, 1, 'OMI-1', 'task', 'Open task', '', 'todo', 'p2')")
+    conn.execute("INSERT INTO items(project_id, number, key, kind, title, body, status, priority)"
+                 " VALUES (1, 2, 'OMI-2', 'bug', 'omi-board: old report', '', 'done', 'p2')")
+    conn.execute("INSERT INTO item_labels(item_id, label) VALUES (2, 'field-feedback')")
+    conn.execute("INSERT INTO item_dependencies(item_id, depends_on_item_id) VALUES (1, 2)")
+    conn.commit()
+    conn.close()
+    conn = open_board(root)
+    try:
+        repo = SqliteItems(conn)
+        assert conn.execute("SELECT key FROM feedback_reports WHERE former_item_id=2").fetchone()[0] == "FB-1"
+        assert repo.item_dict(repo.get_item("OMI-1"))["depends_on"] == []
+    finally:
+        conn.close()

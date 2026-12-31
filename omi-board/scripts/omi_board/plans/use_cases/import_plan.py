@@ -105,6 +105,10 @@ def _validate_fixes(p: Ports, tasks: list[dict]) -> None:
             if status is None:
                 raise BoardError(f"Task {task['number']}: Fixes: unknown feedback {word}")
             if status == "dismissed":
+                same_as = p.feedback.same_as_of(word)
+                if same_as:
+                    raise BoardError(
+                        f"Task {task['number']}: Fixes: {word} is dismissed: same as {same_as}, write {same_as} instead")
                 raise BoardError(f"Task {task['number']}: Fixes: {word} is dismissed")
 
 

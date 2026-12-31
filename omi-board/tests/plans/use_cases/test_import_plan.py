@@ -6,6 +6,7 @@ import pytest
 from helpers import workspace
 
 from omi_board.entry.wiring import field_feedback_ports, items_ports, plans_ports
+from omi_board.field_feedback.use_cases.handle_report import same
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.items.use_cases.show_item import get_item
 from omi_board.plans.use_cases.import_plan import import_plan
@@ -217,6 +218,20 @@ def test_import_plan_refuses_a_dismissed_feedback_key(board):
     key = _add_report(conn, status="dismissed")
     _plan_with_fixes(root, plan, {1: [key]})
     with pytest.raises(BoardError, match=f"Task 1: Fixes: {key} is dismissed"):
+        _import(conn, root, plan)
+    assert _nothing_written(conn)
+
+
+def test_import_plan_refuses_a_dismissed_report_and_names_the_one_it_is_same_as(board):
+    conn, root, plan = board
+    first = _add_report(conn)
+    second = _add_report(conn)
+    p = field_feedback_ports(conn)
+    with transaction(conn):
+        same(p, first, second)
+    _plan_with_fixes(root, plan, {1: [first]})
+    with pytest.raises(BoardError,
+                       match=f"Task 1: Fixes: {first} is dismissed: same as {second}, write {second} instead"):
         _import(conn, root, plan)
     assert _nothing_written(conn)
 

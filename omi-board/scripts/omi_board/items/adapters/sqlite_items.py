@@ -154,7 +154,9 @@ class SqliteItems:
             "labels": [r[0] for r in self.conn.execute("SELECT label FROM item_labels WHERE item_id=? ORDER BY label", (iid,))],
             "files": [{"action": r[0], "path": r[1]} for r in self.files_of(iid)],
             "depends_on": [r[0] for r in self.conn.execute(
-                "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.depends_on_item_id WHERE d.item_id=? ORDER BY i.number", (iid,)
+                "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.depends_on_item_id"
+                " WHERE d.item_id=? AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id)"
+                " ORDER BY i.number", (iid,)
             )],
             "links": [{"kind": r[0], "target": r[1]} for r in self.conn.execute(
                 "SELECT kind,target FROM item_links WHERE item_id=? ORDER BY id", (iid,)
