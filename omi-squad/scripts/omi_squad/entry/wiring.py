@@ -35,6 +35,7 @@ from ..shared.adapters.settings_file import repo_of
 from ..shared.adapters.run_files import RunFiles
 from ..shared.adapters.run_state import RunState
 from ..shared.adapters.stderr_warnings import StderrWarnings
+from ..shared.domain.paths import runs_dir
 from ..agents.adapters.feedback_board import FeedbackBoard
 from ..agents.adapters.files import RealFiles
 from ..agents.adapters.slot_lock import SlotLock
@@ -67,9 +68,24 @@ class _AgentsFiles(RunFiles, RealFiles):
     """The packet's workspace copies (RealFiles) and the task's run folder (RunFiles, whose `exists` wins)."""
 
 
+class _PlanRuns(RunFiles):
+    """A draft-plan review's run folder, and the workspace design folders it copies into `design/`."""
+
+    def remove_tree(self, path: str) -> None:
+        shutil.rmtree(path, ignore_errors=True)
+
+    def copy_design(self, key: str, rel: str) -> None:
+        src = Path(self.sq.root) / rel
+        target = Path(runs_dir(self.sq, key)) / "design" / src.name
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(src, target)
+
+
 def plan_ports(sq: Squad, board: BoardClient) -> PlanPorts:
+    signs = LiveSigns(board)
     return PlanPorts(board=board, git=Git(), repos=HubRepos(sq), state=RunState(sq),
-                     containers=DockerContainers(sq))
+                     containers=DockerContainers(sq), agents=_Agents(sq, board, signs=signs),
+                     locks=MergeLock(sq, signs=signs), runs=_PlanRuns(sq))
 
 
 def agents_ports(sq: Squad, board: BoardClient, signs=None) -> AgentsPorts:
