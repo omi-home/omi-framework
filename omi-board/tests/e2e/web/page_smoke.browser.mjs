@@ -298,3 +298,41 @@ test("a stale sign turns the strip and the open panel stopped with no new data",
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+test("feedback page: key 6, Enter opens a report, reload keeps it",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+    assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
+
+    const root = mkdtempSync(join(tmpdir(), "omi-board-feedback-"));
+    let server, browser, page;
+    const errors = [];
+    try {
+      seedBoard(root);
+      const fb = JSON.parse(cli(root, ["field-feedback", "add", "--kind", "idea",
+        "--title", "omi-board: smoke feedback", "--body-file", "-", "--project", "smoke-workspace"], "A smoke idea\n")).key;
+      server = await startServer(root);
+      browser = await chromium.launch();
+      page = await browser.newPage();
+      page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.keyboard.press("6");
+      await page.waitForSelector(`[data-feedback="${fb}"]`);
+      assert.ok((await page.locator("#content").innerText()).includes("smoke feedback"));
+      await page.focus(`[data-feedback="${fb}"]`);
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#panel header");
+      assert.ok((await page.locator("#panel").innerText()).includes("smoke feedback"));
+      assert.ok(page.url().includes(`fb=${fb}`));
+      await page.reload({ waitUntil: "load" });
+      await page.waitForSelector("#panel header");
+      assert.ok((await page.locator("#panel").innerText()).includes("smoke feedback"));
+      assert.deepEqual(errors, []);
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      if (server) { server.child.kill("SIGTERM"); }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });

@@ -8,6 +8,7 @@ export function chromeHtml(state) {
     <a class="tab" data-view="hierarchy" href="#view=hierarchy" title="Hierarchy (2)">${ICON.hier}<span class="lbl">Hierarchy</span><kbd>2</kbd></a>
     <a class="tab" data-view="docs" href="#view=docs" title="Docs (3)">${ICON.doc}<span class="lbl">Docs</span><kbd>3</kbd></a>
     <a class="tab" data-view="findings" href="#view=findings" title="Findings (5)">${ICON.flag}<span class="lbl"><span class="lt"><span class="txt">Findings</span><span class="badge" id="findings-count"></span></span></span><kbd>5</kbd></a>
+    <a class="tab" data-view="feedback" href="#view=feedback" title="Feedback (6)">${ICON.bug}<span class="lbl"><span class="lt"><span class="txt">Feedback</span><span class="badge" id="feedback-count"></span></span></span><kbd>6</kbd></a>
     <a class="tab" data-view="settings" href="#view=settings" title="Settings (4)">${ICON.gear}<span class="lbl">Settings</span><kbd>4</kbd></a>
     <div class="live off" id="live" title="Server-sent events"><span class="dot"></span><span class="lbl" id="liveTxt">Offline</span></div>
   </nav>
