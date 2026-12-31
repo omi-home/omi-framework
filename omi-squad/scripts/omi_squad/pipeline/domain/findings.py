@@ -14,11 +14,24 @@ HEADING = re.compile(r"^\s*#+\s")
 PREVIOUS = re.compile(r"^\s*(?:#+\s*|\*\*\s*)Previous findings", re.I)
 KEEP = ("report.md", "review.md", "summary.md", "state.json", "acceptance.md", "criteria.md")
 
+_CLOSED_WORD = r"(?:fixed|closed|answered)"
+_CLOSED_START = re.compile(rf"^\s*[-*]*\s*{_CLOSED_WORD}\b", re.I)
+_CLOSED_AFTER = re.compile(rf"(?:[—–→(\[:]| - )\s*{_CLOSED_WORD}\b", re.I)
+_CLOSED_LAST = re.compile(rf"{_CLOSED_WORD}\b[\s.!?,;:)*\]'\"]*$", re.I)
+_NOT_CLOSED = re.compile(r"\b(?:not\s+(?:fixed|closed|answered)|still\s+open)\b", re.I)
+
+
+def _closed(line: str) -> bool:
+    """True when a line marks a finding as fixed, closed or answered rather than still open."""
+    if _NOT_CLOSED.search(line):
+        return False
+    return bool(_CLOSED_START.match(line) or _CLOSED_AFTER.search(line) or _CLOSED_LAST.search(line))
+
 
 def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:
     """Each finding line `has_findings` counts: `(severity, line stripped)`, in order. A line inside the
     "Previous findings" section (its heading to the next `#` heading) whose file and start line match a
-    finding of the previous review does not count."""
+    finding of the previous review, or that is closed, does not count."""
     old = {(m.group(1), m.group(2)) for m in FINDING.finditer(previous)}
     found_lines = []
     inside = False
@@ -26,7 +39,7 @@ def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:
         if HEADING.match(line) or PREVIOUS.match(line):
             inside = bool(PREVIOUS.match(line))
         found = FINDING.match(line)
-        if found and not (inside and found.groups()[:2] in old):
+        if found and not (inside and (found.groups()[:2] in old or _closed(line))):
             found_lines.append((found.group(3), line.strip()))
     return found_lines
 

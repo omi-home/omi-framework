@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.findings import FINDING, _numbered, _slug, has_findings, new_findings, unread_verdict
+from omi_squad.pipeline.domain.findings import FINDING, _closed, _numbered, _slug, has_findings, new_findings, unread_verdict
 
 
 class FindingLine(unittest.TestCase):
@@ -60,6 +60,47 @@ class HasFindings(unittest.TestCase):
     def test_the_section_ends_at_the_next_heading(self):
         text = "## Previous findings\n\na.go:L3: bug: x\n\n## Other\n\na.go:L3: bug: x\n"
         self.assertTrue(has_findings(text, "a.go:L3: bug: x\n"))
+
+    def test_closed_finding_after_a_dash_is_ignored_even_at_a_new_line(self):
+        # Catches: a closed previous finding moved to a new line stopping the task (OMI-663, OMI-666).
+        text = "## Previous findings\n\n- a.go:L9: q: may two commits stay? — fixed\n"
+        self.assertFalse(has_findings(text, "a.go:L5: q: may two commits stay?\n"))
+
+    def test_answered_in_parentheses_is_ignored(self):
+        text = "## Previous findings\n\n- a.go:L9: q: may two commits stay? (answered in fix-1)\n"
+        self.assertFalse(has_findings(text, "a.go:L5: q: may two commits stay?\n"))
+
+    def test_last_word_closed_is_ignored(self):
+        text = "## Previous findings\n\n- a.go:L9: risk: no limit. Closed.\n"
+        self.assertFalse(has_findings(text, "a.go:L5: q: no limit?\n"))
+
+    def test_not_fixed_inside_the_section_counts(self):
+        text = "## Previous findings\n\n- a.go:L9: risk: no limit — not fixed\n"
+        self.assertEqual(new_findings(text, "a.go:L5: q: no limit?\n"),
+                         [("risk", "- a.go:L9: risk: no limit — not fixed")])
+
+    def test_still_open_inside_the_section_counts(self):
+        text = "## Previous findings\n\n- a.go:L9: risk: no limit — still open\n"
+        self.assertEqual(new_findings(text, "a.go:L5: q: no limit?\n"),
+                         [("risk", "- a.go:L9: risk: no limit — still open")])
+
+    def test_fixed_in_the_middle_of_a_finding_counts(self):
+        text = "## Previous findings\n\n- a.go:L9: risk: a fixed size buffer overflows\n"
+        self.assertEqual(new_findings(text, "a.go:L5: q: size?\n"),
+                         [("risk", "- a.go:L9: risk: a fixed size buffer overflows")])
+
+    def test_a_closed_line_outside_the_section_counts(self):
+        text = "a.go:L9: risk: no limit — fixed\n\n## Previous findings\n\n- a.go:L5: q: no limit? — fixed\n"
+        self.assertEqual(new_findings(text, "a.go:L5: q: no limit?\n"),
+                         [("risk", "a.go:L9: risk: no limit — fixed")])
+
+    def test_closed_marker_positions(self):
+        # Catches: `_closed` not reading a marker at the start, after a bracket, colon, arrow or ` - `.
+        for line in ("- fixed: a.go:L9: risk: x", "* closed: a.go:L9: risk: x",
+                     "- a.go:L9: risk: x [answered]", "a.go:L9: risk: closed",
+                     "- a.go:L9: risk: x → fixed", "- a.go:L9: risk: x - closed"):
+            with self.subTest(line):
+                self.assertTrue(_closed(line), line)
 
 
 class NewFindings(unittest.TestCase):
