@@ -137,6 +137,14 @@ class SkillLint(unittest.TestCase):
                 lines = (d / "SKILL.md").read_text(encoding="utf-8").splitlines()
                 self.assertLessEqual(len(lines), 500)
 
+    def test_plan_handoff_runs_the_plan_check_before_approval(self):
+        # Catches: a plan writer asking for approval while the plan check's warnings go unseen.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        handoff = text.split("## Handoff", 1)[1].strip()
+        self.assertIn("omi-lint.py plan <plan> --repo <repo>", handoff)
+        self.assertIn("before asking for approval", handoff)
+        self.assertIn("fix every line and warning it prints", handoff)
+
     def test_plan_reads_project_constraints_before_approval(self):
         # Catches: a plan repeating or contradicting the constraints in omi-setting.json instead of raising it.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")

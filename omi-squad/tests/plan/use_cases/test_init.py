@@ -57,8 +57,12 @@ class Hub(unittest.TestCase):
         return git(scratch, "rev-parse", "HEAD")
 
     def test_init_creates_hub_and_marks_ready(self):
+        setting = self.root / ".omi" / "omi-setting.json"
+        setting.write_text(setting.read_text(encoding="utf-8").replace('"apps"', '"architecture": true, "apps"'),
+                           encoding="utf-8")
         result = init(self._ports(), self.sq, "docs/plans/p.md")
-        self.assertEqual(result, {"repos": ["sandbox/api"], "ready": ["OMI-2", "OMI-3"], "synced": {}, "not_synced": {}})
+        self.assertEqual(result, {"repos": ["sandbox/api"], "ready": ["OMI-2", "OMI-3"],
+                                  "synced": {}, "not_synced": {}, "warnings": []})
         self.assertEqual(hub_path(self.sq, "sandbox/api"),
                          self.root / ".omi" / "squad" / "hub" / "sandbox--api.git")
         self.assertEqual(git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"),
@@ -234,6 +238,23 @@ class Hub(unittest.TestCase):
                 raise InfraError(DAEMON_DOWN)
         with self.assertRaises(InfraError):
             init(self._ports(containers=Down()), self.sq, "docs/plans/p.md")
+
+    def test_init_returns_plan_check_warnings(self):
+        with mock.patch("omi_squad.plan.adapters.hub_repos.HubRepos.plan_check", return_value=["a"]):
+            result = init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertEqual(result["warnings"], ["a"])
+
+    def test_cli_init_prints_plan_check_warnings(self):
+        with mock.patch.object(DockerContainers, "ensure_daemon", lambda self: None), \
+                mock.patch("omi_squad.shared.adapters.board_client.locate_plugin", return_value=SCRIPT.parent.parent), \
+                mock.patch("omi_squad.plan.adapters.hub_repos.HubRepos.plan_check", return_value=["a", "b"]):
+            code, out, err = run_cli(self.root, "init", "docs/plans/p.md")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.splitlines(), [
+            "repos sandbox/api; ready OMI-2, OMI-3",
+            "warning: a",
+            "warning: b",
+        ])
 
     def test_cli_init_next_sync(self):
         with mock.patch.object(DockerContainers, "ensure_daemon", lambda self: None), \

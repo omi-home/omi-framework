@@ -45,14 +45,16 @@ class HubRepos:
         except SquadError as exc:
             raise SquadError(f"{repo}: cannot push the tags to the hub: {exc}") from None
 
-    def plan_check(self, plan_rel: str, tasks: list[dict]) -> None:
+    def plan_check(self, plan_rel: str, tasks: list[dict]) -> list[str]:
         """Refuse (before any push) a plan creating a file outside the layout, when the
         architecture rules are on; omi-check --plan exits 1 with one line per finding.
+        Return the warning texts of its stdout, once each over all repos.
         Plan paths are repo-relative, so each `--repo` used by the plan is passed."""
         sq = self.sq
         plan = Path(sq.root) / plan_rel
         if not plan.is_file() or not tasks:
-            return
+            return []
+        warnings: list[str] = []
         script = Path(locate_plugin("omi-lint", sq.root, "OMI_LINT_DIR")) / "scripts" / "omi-check.py"
         for repo in dict.fromkeys(t["repo"] for t in tasks if t.get("repo")):
             # A closed task never refuses init (as in check_tests): its number is left out,
@@ -72,3 +74,9 @@ class HubRepos:
                 raise SquadError(result.stdout.strip() or result.stderr.strip() or "plan check failed")
             if result.returncode != 0:
                 raise SquadError(f"plan check failed: {(result.stderr.strip().splitlines() or ['?'])[-1]}")
+            for line in result.stdout.splitlines():
+                if line.startswith("warning: "):
+                    text = line[len("warning: "):]
+                    if text not in warnings:
+                        warnings.append(text)
+        return warnings

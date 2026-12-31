@@ -176,5 +176,7 @@ With the spec in front of you, fix inline (no second review):
 
 ## Handoff
 
+Run `omi-lint.py plan <plan> --repo <repo>` before asking for approval, and fix every line and warning it prints.
+
 "Plan saved to `docs/plans/<filename>.md`. Please review it. Does it capture what you
 want?" Wait for approval, then implement it with the `execute` skill.

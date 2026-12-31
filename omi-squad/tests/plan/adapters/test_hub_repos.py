@@ -230,7 +230,51 @@ class PlanCheck(unittest.TestCase):
         # Catches (fix-2 F1): a done task's flat Create: refusing, although a closed task never
         # refuses init (check_tests skips it); also covers a repo with all tasks closed.
         self._flat_plan(True)
-        HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks(status="done"))
+        self.assertEqual(HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks(status="done")), [])
+
+    def _two_repo_tasks(self):
+        return [{"key": "OMI-2", "repo": "sandbox/api", "status": "todo", "plan_task_number": 1},
+                {"key": "OMI-3", "repo": "sandbox/web", "status": "todo", "plan_task_number": 2}]
+
+    def test_plan_check_returns_each_warning_once_over_all_repos(self):
+        # Catches: a warning being dropped or printed twice when two repos check the same plan.
+        self._flat_plan(None)
+        done = subprocess.CompletedProcess([], 0, "warning: a\n", "")
+        with mock.patch("omi_squad.plan.adapters.hub_repos.subprocess.run", return_value=done) as run:
+            self.assertEqual(HubRepos(self.sq).plan_check("docs/plans/p.md", self._two_repo_tasks()), ["a"])
+        self.assertEqual(run.call_count, 2)
+
+    def test_plan_check_returns_warnings_in_order_without_the_prefix(self):
+        # Catches: warnings losing their order, keeping "warning: ", or mixing in other stdout lines.
+        self._flat_plan(None)
+        results = [subprocess.CompletedProcess([], 0, "warning: b\nwarning: a\n", ""),
+                   subprocess.CompletedProcess([], 0, "warning: a\nwarning: c\narchitecture rules off\n", "")]
+        with mock.patch("omi_squad.plan.adapters.hub_repos.subprocess.run", side_effect=results):
+            self.assertEqual(HubRepos(self.sq).plan_check("docs/plans/p.md", self._two_repo_tasks()),
+                             ["b", "a", "c"])
+
+    def test_plan_check_returns_empty_when_no_stdout(self):
+        # Catches: an empty warning list being reported as a warning line.
+        self._flat_plan(None)
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch("omi_squad.plan.adapters.hub_repos.subprocess.run", return_value=done):
+            self.assertEqual(HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks()), [])
+
+    def test_plan_check_ignores_lines_without_the_warning_prefix(self):
+        # Catches: the "architecture rules off" line of a workspace with no settings becoming a warning.
+        self._flat_plan(None)
+        done = subprocess.CompletedProcess([], 0, "architecture rules off\n", "")
+        with mock.patch("omi_squad.plan.adapters.hub_repos.subprocess.run", return_value=done):
+            self.assertEqual(HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks()), [])
+
+    def test_plan_check_exit_1_raises_with_stdout(self):
+        # Catches: a plan check finding being returned as a warning instead of refusing init.
+        self._flat_plan(True)
+        done = subprocess.CompletedProcess([], 1, "Task 1: a.go: flat\n", "")
+        with mock.patch("omi_squad.plan.adapters.hub_repos.subprocess.run", return_value=done), \
+                self.assertRaises(SquadError) as ctx:
+            HubRepos(self.sq).plan_check("docs/plans/p.md", self._tasks())
+        self.assertEqual(str(ctx.exception), "Task 1: a.go: flat")
 
     def test_plan_check_refuses_an_unmirrored_test(self):
         # Catches: plan_check passing a plan creating an unmirrored test, because plan paths are
