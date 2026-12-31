@@ -1,5 +1,3 @@
-import pytest
-
 from omi_board.documents.domain.plan_changes import PlanChanges, changes, task_at
 
 BASE = """# Shop Implementation Plan
@@ -189,3 +187,48 @@ def test_task_at_ignores_heading_inside_code_fence():
     fake = text.splitlines().index("### Task 9: fake") + 1
     assert task_at(text, fake) == 2
     assert task_at(text, fake + 2) == 2
+
+
+def test_task_at_line_under_acceptance_criteria_is_none():
+    line = BASE.splitlines().index("- Everything works.") + 1
+    assert task_at(BASE, line) is None
+
+
+def test_task_at_line_under_notes_heading_is_none():
+    text = BASE.replace("## Acceptance criteria", "### Notes\n\n- a note\n\n## Acceptance criteria")
+    line = text.splitlines().index("- a note") + 1
+    assert task_at(text, line) is None
+
+
+def test_criterion_changed_under_subheading_of_acceptance_criteria():
+    text = BASE.replace("- Everything works.", "### Web\n\n- Everything works.")
+    new = text.replace("- Everything works.", "- Everything works in a browser.")
+    assert changes(text, new) == PlanChanges((), (), ("Acceptance criteria",))
+
+
+def test_constraint_changed_under_subheading_of_global_constraints():
+    text = BASE.replace("- stdlib only.", "### Names\n\n- stdlib only.")
+    new = text.replace("- stdlib only.", "- Python stdlib only.")
+    assert changes(text, new) == PlanChanges((), (), ("Global Constraints",))
+
+
+def test_step_changed_when_task_1_follows_global_constraints_directly():
+    text = BASE.replace("## Review Focus\n\n- Check Task 2.\n\n---\n\n", "")
+    new = text.replace("**Step 1: Write a**", "**Step 1: Write a and b**")
+    assert not changes(text, new)
+
+
+def test_constraint_after_fenced_heading_inside_global_constraints():
+    text = BASE.replace("- stdlib only.", "```\n## x\n```\n- stdlib only.")
+    new = text.replace("- stdlib only.", "- stdlib only, no deps.")
+    assert changes(text, new) == PlanChanges((), (), ("Global Constraints",))
+
+
+def test_interfaces_after_fenced_task_heading_in_task_3():
+    text = _edit_task(
+        BASE, 3,
+        "**Interfaces:**\n- `c()` in `c.py`",
+        "**Interfaces:**\n```\n### Task 9: fake\n```\n- `c()` in `c.py`",
+    )
+    new = text.replace("- `c()` in `c.py`", "- `c(x)` in `c.py`")
+    assert changes(text, new) == PlanChanges((3,), (), ())

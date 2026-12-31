@@ -127,3 +127,9 @@ def test_round_two_answered_with_unnamed_task_or_new_task_or_part_changed():
     part = BASE.replace("- stdlib only.", "- stdlib only and nothing else.")
     assert next_step(review, BASE, None, part) == Step("review", "answered", 0,
                                                        PlanChanges((), (), ("Global Constraints",)))
+
+
+def test_review_compares_reviewed_version_not_approved_version():
+    review = _review()
+    approved = _interfaces_changed(BASE, 2)
+    assert next_step(review, BASE, approved, approved) == Step("review", "clean", 0, PlanChanges((2,), (), ()))

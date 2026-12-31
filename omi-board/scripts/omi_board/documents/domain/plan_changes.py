@@ -1,9 +1,11 @@
 from dataclasses import dataclass
+import re
 
 from omi_board.plans.domain.plan_parser import _HEADING, _TASK, _unfenced, parse_plan
 
 _PART_NAMES = ("Global Constraints", "Acceptance criteria")
 _STEP_PREFIXES = ("- [ ] **Step", "- [x] **Step")
+_PART_END = re.compile(r"^#{1,2} ")
 
 
 @dataclass(frozen=True)
@@ -22,23 +24,8 @@ def _trim(lines: list[str]) -> tuple[str, ...]:
     return tuple(lines)
 
 
-def _sections(text: str) -> dict[int, list[str]]:
-    sections, number, lines = {}, None, []
-    for line, fenced in _unfenced(text.lstrip("\ufeff").splitlines()):
-        if not fenced and _HEADING.match(line):
-            if number is not None:
-                sections[number] = lines
-            number, lines = None, []
-            if m := _TASK.match(line):
-                number = int(m.group(1))
-        elif number is not None:
-            lines.append(line)
-    if number is not None:
-        sections[number] = lines
-    return sections
-
-
-def _interfaces(lines: list[str]) -> tuple[str, ...]:
+def _interfaces(body: str) -> tuple[str, ...]:
+    lines = body.splitlines()
     start = next((i for i, line in enumerate(lines) if line.startswith("**Interfaces:**")), None)
     if start is None:
         return ()
@@ -53,7 +40,7 @@ def _interfaces(lines: list[str]) -> tuple[str, ...]:
 def _parts(text: str) -> dict[str, tuple[str, ...]]:
     found, current, lines = {}, None, []
     for line, fenced in _unfenced(text.lstrip("\ufeff").splitlines()):
-        if not fenced and _HEADING.match(line):
+        if not fenced and (_PART_END.match(line) or _TASK.match(line)):
             if current is not None:
                 found[current] = _trim(lines)
                 current, lines = None, []
@@ -69,7 +56,6 @@ def _parts(text: str) -> dict[str, tuple[str, ...]]:
 def changes(old: str, new: str) -> PlanChanges:
     old_tasks = {t["number"]: t for t in parse_plan(old)["tasks"]}
     new_tasks = {t["number"]: t for t in parse_plan(new)["tasks"]}
-    old_sections, new_sections = _sections(old), _sections(new)
     old_parts, new_parts = _parts(old), _parts(new)
     tasks = [n for n in sorted(old_tasks) if n not in new_tasks]
     added = []
@@ -80,7 +66,7 @@ def changes(old: str, new: str) -> PlanChanges:
         old_paths = {p for _, p in old_tasks[number]["files"]}
         new_paths = {p for _, p in new_tasks[number]["files"]}
         if (old_paths - new_paths
-                or _interfaces(old_sections.get(number, [])) != _interfaces(new_sections.get(number, []))):
+                or _interfaces(old_tasks[number]["body"]) != _interfaces(new_tasks[number]["body"])):
             tasks.append(number)
     parts = [name for name in _PART_NAMES if old_parts.get(name) != new_parts.get(name)]
     return PlanChanges(tuple(sorted(tasks)), tuple(added), tuple(parts))
@@ -89,8 +75,8 @@ def changes(old: str, new: str) -> PlanChanges:
 def task_at(text: str, line: int) -> int | None:
     number = None
     for current, (content, fenced) in enumerate(_unfenced(text.lstrip("\ufeff").splitlines()), 1):
-        if not fenced and (m := _TASK.match(content)):
-            number = int(m.group(1))
+        if not fenced and _HEADING.match(content):
+            number = int(m.group(1)) if (m := _TASK.match(content)) else None
         if current == line:
             return number
     return None

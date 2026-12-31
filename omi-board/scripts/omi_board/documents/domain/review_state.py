@@ -23,7 +23,7 @@ def next_step(review: dict | None, reviewed: str | None, approved: str | None, c
     if unanswered:
         return Step("answer", f"open {unanswered}", unanswered, None)
 
-    ch = changes(reviewed if reviewed is not None else (approved or ""), current)
+    ch = changes(reviewed, current)
     if review.get("kind") == "skipped":
         return Step("none" if not ch else "review", "skipped", 0, ch)
     if not findings:
