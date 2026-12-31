@@ -73,7 +73,8 @@ class Request(unittest.TestCase):
                    changed={"tasks": [3], "new_tasks": [], "parts": ["Global Constraints"]})
         self.assertNotIn("Read only", got)
         self.assertIn("Look only at the tasks the findings name and at these parts, which changed since the "
-                      "first review and which nobody has read: Task 3, Global Constraints.", got)
+                      "first review and which nobody has read: Task 3, Global Constraints. "
+                      "A task named here that the plan no longer has was removed.", got)
 
     def test_round_2_with_unchanged_parts_has_no_changed_parts_sentence(self):
         got = text(round=2, findings=FINDINGS,
@@ -81,6 +82,7 @@ class Request(unittest.TestCase):
         self.assertNotIn("Read only", got)
         self.assertIn("Look only at the tasks the findings name.", got)
         self.assertNotIn("which nobody has read", got)
+        self.assertNotIn("A task named here that the plan no longer has was removed.", got)
 
     def test_a_finding_line_names_its_task_only_when_it_has_one(self):
         self.assertEqual(["1. plan.md:L12 [Task 2] bug: no such function", "2. plan.md:L3 q: which port?"],

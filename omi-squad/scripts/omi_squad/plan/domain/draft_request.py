@@ -97,7 +97,8 @@ def request(plan_rel: str, repo: str, key: str, *, round: int, has_spec: bool, d
         for finding in findings:
             lines += [finding_line(finding), f"   Answer: {finding['answer']}"]
         look = ("Look only at the tasks the findings name and at these parts, which changed since the first review "
-                f"and which nobody has read: {', '.join(parts)}." if parts else
+                f"and which nobody has read: {', '.join(parts)}. "
+                "A task named here that the plan no longer has was removed." if parts else
                 "Look only at the tasks the findings name.")
         lines += ["", "Check that a fix fixes its finding and that a reason holds. " + look,
                   "Restate each earlier finding in a `## Previous findings` section at the end of review.md, "
