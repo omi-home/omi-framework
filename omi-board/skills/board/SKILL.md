@@ -49,7 +49,8 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   --body-file bug.md --priority p1 --repo <repo>` (or `--body "..."`). A body missing a required
   section is refused; `add` with no body stores the empty template. Priority `p0`–`p3`.
 - **Move work by hand** (the squad moves its own items): `<omi-board> move OMI-12 --status blocked`
-  or `--stage done` (`ready`/`waiting` refused: the board works them out, use `todo`); `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`.
+  or `--stage done` (`ready`/`waiting` refused: the board works them out, use `todo`); `<omi-board> move OMI-12 OMI-13 --parent OMI-3`
+  (`--parent none` detaches, all or nothing, a plan's task cannot move); `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`.
 - **Group into a release:** `<omi-board> milestone add v0.2.0 --due 2026-12-31`, then
   `<omi-board> edit OMI-12 --milestone v0.2.0`; `<omi-board> milestone list` shows open/done counts.
 - **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.

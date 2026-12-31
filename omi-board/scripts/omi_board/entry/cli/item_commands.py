@@ -1,5 +1,7 @@
+import sys
+
 from ...items.domain import catalog, sections
-from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, set_fields, set_files, set_plan_review, show_item, template as template_case
+from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, set_fields, set_files, set_plan_review, show_item, template as template_case
 from ...shared.adapters.workspace_root import id_prefix
 from ...shared.domain.errors import BoardError
 from .. import wiring
@@ -7,6 +9,11 @@ from .args import _file_arg, _nullable, _read_text
 from .output import _changed, _show_text, _table
 
 _LIST_STATUSES = ("ready", "waiting", *catalog.STATUSES)
+
+
+def _warn(warnings):
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
 
 
 def _cmd_add(args, conn, root):
@@ -50,22 +57,38 @@ def _cmd_list(args, conn, root):
 
 
 def _cmd_edit(args, conn, root):
+    p = wiring.items_ports(conn, root)
     fields = {name: getattr(args, name) for name in ("title", "body", "priority", "estimate")
               if getattr(args, name) is not None}
     fields.update({name: _nullable(getattr(args, name)) for name in ("risk", "level", "repo", "parent", "milestone")
                    if getattr(args, name) is not None})
-    changed = set_fields.set_fields(wiring.items_ports(conn, root), args.key, args.actor, **fields)
+    has_parent = "parent" in fields
+    parent = fields.pop("parent", None)
+    changed = set_fields.set_fields(p, args.key, args.actor, **fields)
+    if has_parent:
+        moves, warnings = move_items_case.move_items(p, [args.key], parent, args.actor)
+        changed.extend(moves[0]["changed"])
+        _warn(warnings)
     given = getattr(args, "file", None)
     if given is not None:
         files = [] if any(action == "none" for action, _ in given) else list(given)
-        if set_files.set_files(wiring.items_ports(conn, root), args.key, files, args.actor):
+        if set_files.set_files(p, args.key, files, args.actor):
             changed.append("files")
     return _changed(args.key, changed)
 
 
 def _cmd_move(args, conn, root):
+    p = wiring.items_ports(conn, root)
+    if args.parent is not None:
+        changes, warnings = move_items_case.move_items(p, args.keys, _nullable(args.parent), args.actor)
+        _warn(warnings)
+        if len(args.keys) == 1:
+            return _changed(args.keys[0], changes[0]["changed"])
+        return changes, "\n".join(f"{c['key']}: {', '.join(c['changed']) or 'no change'}" for c in changes)
+    if len(args.keys) > 1:
+        raise BoardError("move <KEY>... takes --parent; --status and --stage take one key")
     fields = {"status": args.status} if args.status is not None else {"stage": args.stage}
-    return _changed(args.key, set_fields.set_fields(wiring.items_ports(conn, root), args.key, args.actor, reason=args.reason, **fields))
+    return _changed(args.keys[0], set_fields.set_fields(p, args.keys[0], args.actor, reason=args.reason, **fields))
 
 
 def _cmd_plan_review(args, conn, root):
@@ -142,9 +165,10 @@ def register(sub, common, command):
     p.add_argument("--file", action="append", type=_file_arg, metavar="<create|modify|test>:<path>|none",
                    help="replace the item's Files (repeatable; repeated paths dropped); 'none' clears them")
 
-    p = command("move", _cmd_move, "set status or stage (stage also sets its status)")
-    p.add_argument("key")
+    p = command("move", _cmd_move, "set status or stage, or move one or several items under a parent")
+    p.add_argument("keys", nargs="+")
     group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--parent", help="a parent key or none (several keys take only --parent)")
     group.add_argument("--status"); group.add_argument("--stage")
     p.add_argument("--reason", help="required with --status cancelled")
 

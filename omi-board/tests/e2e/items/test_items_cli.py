@@ -794,6 +794,42 @@ class Items(unittest.TestCase):
         events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")]
         self.assertIn(("plan_review", None, "open (2 findings)"), events)
 
+    def test_edit_parent_refuses_a_plan_task(self):
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "add", "feature", "Other")
+        code, out, err = run_cli(self.root, "edit", "OMI-2", "--parent", "OMI-5")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("OMI-2 is a task of plan.md; import-plan would move it back", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["parent"], "OMI-1")
+
+    def test_move_several_keys_with_status_is_a_usage_error(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        code, out, err = run_cli(self.root, "move", "OMI-1", "OMI-2", "--status", "done")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("--parent", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+
+    def test_move_several_to_parent_gives_a_list_and_warnings_on_stderr(self):
+        run_cli(self.root, "add", "feature", "F", "--repo", "a")
+        run_cli(self.root, "add", "bug", "B1", "--repo", "b")
+        run_cli(self.root, "add", "bug", "B2", "--repo", "b")
+        code, out, err = run_cli(self.root, "move", "OMI-2", "OMI-3", "--parent", "OMI-1", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), [{"key": "OMI-2", "changed": ["parent"]},
+                                           {"key": "OMI-3", "changed": ["parent"]}])
+        self.assertIn("OMI-2 is in b, OMI-1 in a: quality control and the release work per repo", err)
+        self.assertIn("OMI-3 is in b, OMI-1 in a: quality control and the release work per repo", err)
+        code, out, err = run_cli(self.root, "move", "OMI-2", "--parent", "none", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {"key": "OMI-2", "changed": ["parent"]})
+        self.assertEqual(err, "")
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-2")["parent"])
+
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(self.root), "add", "task", f"t{i}", "--json"],
