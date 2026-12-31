@@ -56,7 +56,8 @@ class LintResult(unittest.TestCase):
     def test_linters_off_is_told_apart_from_the_groups_to_check(self):
         # Catches: the reviewer asked to run linters, which it cannot, or a heading with no group under it.
         heading = "These groups are off, so they are yours to check:"
-        none_ran = "The project has no linter commands for the changed apps, so no linter ran."
+        none_ran = ("omi-lint ran no linter (the settings name none for the changed apps); "
+                    "a linter inside a test command shows in the gate logs.")
         for off, expected in ((["linters", "architecture"], [heading, "- architecture", none_ran]),
                               (["linters"], [none_ran]), (["architecture"], [heading, "- architecture"])):
             with self.subTest(off=off):

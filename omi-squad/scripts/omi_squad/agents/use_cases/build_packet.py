@@ -2,6 +2,7 @@
 
 Main never adds to the packet (spec 6.6). Paths in the packet are container paths (/runs/<KEY>/..., /ws/<repo>).
 """
+import re
 from pathlib import PurePath
 
 from ...shared.domain.errors import SquadError
@@ -61,6 +62,13 @@ def _findings(p: Ports, key: str) -> list[dict]:
     return matched
 
 
+def _unnamed(findings: list[dict], item: dict) -> list[dict]:
+    """Planned findings the item's title or body does not name as a whole word; they stay planned."""
+    text = "\n".join((item.get("title") or "", item.get("body") or ""))
+    return [f for f in findings
+            if re.search(rf"(?<![\w-]){re.escape(f['key'])}(?![\w-])", text) is None]
+
+
 def _project_constraints(p: Ports, sq: Squad) -> str:
     """The `## Project Constraints` section, read from the workspace at each build; a file gone, blank or not UTF-8
     since the settings were loaded stops the build instead of a packet without the rules."""
@@ -83,7 +91,7 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     plan_text = ""
     for target in _links(item, "plan")[:1]:
         plan_text = p.files.read_workspace(target) or ""
-    findings = _findings(p, key)
+    findings = _unnamed(_findings(p, key), item)
     report = f"/runs/{key}/report.md"
     out = [f"# {key}: {item['title']}", "",
            f"Branch: {branch} (already checked out in {'/ws/' + item['repo'] if item['repo'] else '/ws'})", "",

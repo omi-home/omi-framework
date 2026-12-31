@@ -72,5 +72,6 @@ def review_lines(groups: dict | None) -> list[str]:
     if yours:
         lines += ["These groups are off, so they are yours to check:", *(f"- {name}" for name in yours)]
     if "linters" in groups["off"]:
-        lines.append("The project has no linter commands for the changed apps, so no linter ran.")
+        lines.append("omi-lint ran no linter (the settings name none for the changed apps); "
+                     "a linter inside a test command shows in the gate logs.")
     return lines

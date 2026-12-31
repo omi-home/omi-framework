@@ -54,7 +54,8 @@ class HighRisk(PipelineBase):
         ran = "omi-lint ran these rules on this diff without a violation; do not look for them again:\n"
         proof = "\nEngineer's proof that tests fail without the code"
         self.assertIn(f"{ran}- layout: names\nThese groups are off, so they are yours to check:\n- architecture\n"
-                      f"The project has no linter commands for the changed apps, so no linter ran.\n{proof}",
+                      f"omi-lint ran no linter (the settings name none for the changed apps); "
+                      f"a linter inside a test command shows in the gate logs.\n{proof}",
                       (folder / "review-request.md").read_text(encoding="utf-8"))
         (folder / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})

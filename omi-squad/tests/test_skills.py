@@ -334,6 +334,12 @@ class Skill(unittest.TestCase):
         self.assertTrue(bullet.startswith("- When the packet has a `## Layout` section,"), bullet[:80])
         self.assertIn("by that table", bullet)
 
+    def test_reviewer_template_says_fix_round_commits_are_normal(self):
+        # Catches: the reviewer raising a finding or q for the extra commits a fix round adds.
+        reviewer = (PLUGIN / "templates" / "reviewer" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Commits that a fix round added are normal: never a finding or a `q`, also when the "
+                      "plan asks for one commit per task.", reviewer)
+
     def test_a_hung_test_is_stopped_by_name(self):
         # Catches: a hung test killing the whole run without naming which one (OP: OMI-561 lost ~28 min).
         with tempfile.TemporaryDirectory() as tmp:
