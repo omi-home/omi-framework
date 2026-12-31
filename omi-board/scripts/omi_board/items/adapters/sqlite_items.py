@@ -92,10 +92,6 @@ class SqliteItems:
     def has_agent_runs(self, item_id):
         return bool(self.conn.execute("SELECT 1 FROM agent_runs WHERE item_id=?", (item_id,)).fetchone())
 
-    def feedback_key(self, item_id):
-        row = self.conn.execute("SELECT key FROM feedback_reports WHERE former_item_id=?", (item_id,)).fetchone()
-        return None if row is None else row[0]
-
     def update_item(self, item_id, changes):
         update_row(self.conn, "items", item_id, **changes)
 
@@ -105,6 +101,7 @@ class SqliteItems:
             for row in self.conn.execute(
                 "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.item_id "
                 "WHERE d.depends_on_item_id=? AND i.status NOT IN ('done','cancelled') "
+                "AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) "
                 "ORDER BY i.number",
                 (item_id,),
             )

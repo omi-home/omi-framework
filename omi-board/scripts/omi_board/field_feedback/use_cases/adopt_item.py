@@ -15,6 +15,9 @@ def adopt_item(p: Ports, key: str, *, kind=None, plugin=None) -> str:
         raise BoardError(f"{key} has children: it stays an item")
     if deps := p.items.dependent_open_keys(item["id"]):
         raise BoardError(f"{key}: {deps[0]} depends on it")
+    for report_key in p.reports.fixes_of(item["id"]):
+        if p.reports.get(report_key)["status"] not in ("done", "dismissed"):
+            raise BoardError(f"{key} fixes {report_key}: it stays an item")
     head, colon, rest = item["title"].partition(":")
     status = "done" if item["status"] == "done" else "dismissed" if item["status"] == "cancelled" else "open"
     reason = "closed before the Feedback section" if item["status"] == "cancelled" else None

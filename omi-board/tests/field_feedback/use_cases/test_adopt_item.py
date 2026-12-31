@@ -2,9 +2,6 @@ import pytest
 from helpers import make_root, run_cli
 
 from omi_board.entry import wiring
-from omi_board.entry.cli.feedback_commands import _AdoptItems
-from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
-from omi_board.field_feedback.ports import Ports
 from omi_board.field_feedback.use_cases.adopt_item import adopt_item
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.items.use_cases.dependencies import add_dependency
@@ -16,7 +13,7 @@ from omi_board.shared.domain.errors import BoardError
 @pytest.fixture
 def board(tmp_path):
     conn = open_board(make_root(tmp_path))
-    yield conn, Ports(reports=SqliteReports(conn), items=_AdoptItems(conn))
+    yield conn, wiring.field_feedback_ports(conn)
     conn.close()
 
 
@@ -113,6 +110,50 @@ def test_adopt_refuses_an_item_another_open_item_depends_on(board):
         add_dependency(wiring.items_ports(conn), other, key, "main")
     with pytest.raises(BoardError, match=r"OMI-1: OMI-2 depends on it"):
         adopt_item(p, key)
+
+
+def test_adopt_allows_an_item_a_moved_item_depended_on(board):
+    conn, p = board
+    first = _add(conn)
+    second = _add(conn)
+    with transaction(conn):
+        add_dependency(wiring.items_ports(conn), second, first, "main")
+    assert adopt_item(p, second) == "FB-1"
+    assert adopt_item(p, first) == "FB-2"
+
+
+def test_cancel_allows_an_item_a_moved_item_depended_on(board):
+    conn, p = board
+    first = _add(conn)
+    second = _add(conn)
+    with transaction(conn):
+        add_dependency(wiring.items_ports(conn), second, first, "main")
+    assert adopt_item(p, second) == "FB-1"
+    with transaction(conn):
+        set_fields(wiring.items_ports(conn), first, "main", status="cancelled", reason="no longer needed")
+    assert p.items.get_item(first)["status"] == "cancelled"
+
+
+def test_adopt_refuses_a_fix_of_an_open_report(board):
+    conn, p = board
+    key = _add(conn)
+    report = p.reports.add("bug", "omi-squad", "a report", "text", False)
+    with transaction(conn):
+        p.reports.add_fix(report, key, "plan")
+    with pytest.raises(BoardError, match=r"OMI-1 fixes FB-1: it stays an item"):
+        adopt_item(p, key)
+
+
+@pytest.mark.parametrize("status", ["done", "dismissed"])
+def test_adopt_allows_a_fix_of_a_closed_report(board, status):
+    conn, p = board
+    key = _add(conn)
+    report = p.reports.add("bug", "omi-squad", "a report", "text", False)
+    with transaction(conn):
+        p.reports.add_fix(report, key, "hand")
+        if status != "open":
+            p.reports.update(report, status=status, reason="reason" if status == "dismissed" else None)
+    assert adopt_item(p, key) == "FB-2"
 
 
 def test_adopt_syncs_the_parent_after_the_only_open_child_moves(board):

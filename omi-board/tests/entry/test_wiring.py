@@ -7,7 +7,9 @@ from helpers import SCRIPTS, make_root
 from omi_board.coordination.adapters.sqlite_coordination import SqliteCoordination
 from omi_board.documents.adapters.doc_files import DocFiles
 from omi_board.documents.adapters.sqlite_documents import SqliteDocuments
-from omi_board.entry.wiring import coordination_ports, documents_ports, findings_ports, items_ports, milestones_ports, plans_ports
+from omi_board.entry.wiring import (coordination_ports, documents_ports, field_feedback_ports, findings_ports,
+                                    items_ports, milestones_ports, plans_ports)
+from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
 from omi_board.findings.adapters.sqlite_findings import SqliteFindings
 from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.milestones.adapters.sqlite_milestones import SqliteMilestones
@@ -68,6 +70,12 @@ def test_plans_ports_binds_sqlite_files_and_bridges(conn, tmp_path):
                                 actor="main")
         assert pp.items.get_item(key)["title"] == "T"
         assert pp.milestones.exists("M1") is False
+
+
+def test_field_feedback_ports_binds_sqlite_and_items(conn):
+    fp = field_feedback_ports(conn)
+    assert isinstance(fp.reports, SqliteReports)
+    assert hasattr(fp.items, "sync_feature") and not hasattr(fp.items, "reports")
 
 
 def test_read_cost_and_profile_providers_come_from_the_quota_sources():

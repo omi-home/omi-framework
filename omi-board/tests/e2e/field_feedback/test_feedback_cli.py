@@ -206,6 +206,15 @@ class FeedbackCli(unittest.TestCase):
         key = self._add()
         self.assertEqual(self._cli("same", key, key), (1, "", f"omi-board: {key} cannot be the same as itself\n"))
 
+    def test_plan_with_a_moved_item_exits_1_and_stores_no_fix(self):
+        key = self._add()
+        run_cli(self.root, "add", "task", "A")
+        self.assertEqual(self._cli("adopt", "OMI-1"), (0, "OMI-1 is now FB-2\n", ""))
+        self.assertEqual(self._cli("plan", key, "--item", "OMI-1"),
+                         (1, "", "omi-board: OMI-1 is now FB-2\n"))
+        self.assertEqual(self._json("show", key)["fixes"], [])
+        self.assertEqual(self._json("show", key)["status"], "new")
+
     def test_adopt_overrides_kind_and_plugin(self):
         run_cli(self.root, "add", "chore", "omi-board: list fails")
         self.assertEqual(self._cli("adopt", "OMI-1", "--kind", "change", "--plugin", "omi-squad"),

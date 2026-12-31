@@ -113,6 +113,21 @@ def test_plan_with_a_cancelled_item_is_refused_and_stores_no_fix(board):
     assert reports.get(key)["status"] == "new"
 
 
+def test_plan_with_a_moved_item_is_refused_and_stores_no_fix(board):
+    reports = SqliteReports(board)
+    p = field_feedback_ports(board)
+    key = _add(reports)
+    item = _item(board)
+    with transaction(board):
+        from omi_board.field_feedback.use_cases.adopt_item import adopt_item
+        assert adopt_item(p, item) == "FB-2"
+    with pytest.raises(BoardError, match=f"{item} is now FB-2"):
+        with transaction(board):
+            plan(p, key, item)
+    assert reports.get(key)["fixes"] == []
+    assert reports.get(key)["status"] == "new"
+
+
 def test_plan_returns_the_status_worked_out_from_the_done_fix(board):
     reports = SqliteReports(board)
     p = field_feedback_ports(board)

@@ -49,6 +49,16 @@ class SqliteReports:
         row = self.conn.execute("SELECT key FROM feedback_reports WHERE former_item_id=?", (item_id,)).fetchone()
         return None if row is None else row[0]
 
+    def moved_key(self, item_key):
+        row = self.conn.execute("SELECT r.key FROM feedback_reports r JOIN items i ON i.id=r.former_item_id"
+                                " WHERE i.key=?", (item_key,)).fetchone()
+        return None if row is None else row[0]
+
+    def fixes_of(self, item_id):
+        return [r[0] for r in self.conn.execute(
+            "SELECT r.key FROM feedback_fixes f JOIN feedback_reports r ON r.id=f.report_id"
+            " WHERE f.item_id=? ORDER BY r.number, r.id", (item_id,))]
+
     def item_status(self, item_key):
         row = self.conn.execute("SELECT status FROM items WHERE key=?", (item_key,)).fetchone()
         if row is None:

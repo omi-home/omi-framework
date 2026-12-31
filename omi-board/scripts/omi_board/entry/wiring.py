@@ -1,6 +1,7 @@
 import os
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 from ..accounts.adapters.dpapi_secret_box import DpapiSecretBox
 from ..accounts.adapters.sqlite_accounts import SqliteAccounts
@@ -27,7 +28,7 @@ from ..findings.use_cases.list_findings import list_findings as list_findings_ca
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
 from ..items.ports import Ports
-from ..items.use_cases import add_item, dependencies, labels, links, set_fields, set_files
+from ..items.use_cases import add_item, close_parent, dependencies, labels, links, set_fields, set_files
 from ..items.use_cases.history import history as history_case
 from ..items.use_cases.list_items import list_items as list_items_case
 from ..items.use_cases.show_item import get_item as show_get_item, item_dict as item_dict_case
@@ -176,8 +177,17 @@ class _PlansItems:
         items_ports(self.conn).items.log_event(item_id, actor, field, old, new)
 
 
+class _AdoptItems(SqliteItems):
+    def sync_feature(self, parent_id):
+        closed = SimpleNamespace(
+            get_item=self.get_item, key_of=self.key_of,
+            child_statuses=lambda pid: self.child_statuses(pid) + ["done"],
+            log_event=self.log_event, update_item=self.update_item)
+        close_parent.sync_feature(SimpleNamespace(items=closed), parent_id)
+
+
 def field_feedback_ports(conn: sqlite3.Connection) -> FieldFeedbackPorts:
-    return FieldFeedbackPorts(reports=SqliteReports(conn))
+    return FieldFeedbackPorts(reports=SqliteReports(conn), items=_AdoptItems(conn))
 
 
 class _MilestoneNames:

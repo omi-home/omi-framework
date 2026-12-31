@@ -41,6 +41,8 @@ def show(p: Ports, key: str) -> dict:
 
 def plan(p: Ports, key: str, item_key: str) -> str:
     _require_open(p.reports.get(key))
+    if moved := p.reports.moved_key(item_key):
+        raise BoardError(f"{item_key} is now {moved}")
     if p.reports.item_status(item_key) == "cancelled":
         raise BoardError(f"{item_key} is cancelled")
     p.reports.add_fix(key, item_key, "hand")

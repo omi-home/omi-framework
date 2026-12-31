@@ -22,7 +22,7 @@ def _cmd_show(args, conn, root):
     p = wiring.items_ports(conn, root)
     row = show_item.get_item(p, args.key)
     data = show_item.item_dict(p, row, full=True)
-    data["feedback"] = p.items.feedback_key(row["id"])
+    data["feedback"] = wiring.field_feedback_ports(conn).reports.former_of(row["id"])
     text = _show_text({**{k: v for k, v in data.items() if k != "feedback"},
                        "title": catalog.tagged(data["kind"], data["title"])})
     if data["feedback"] is not None:

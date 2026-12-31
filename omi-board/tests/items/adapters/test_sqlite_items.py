@@ -88,5 +88,6 @@ def test_moved_items_leave_lists_and_child_statuses_but_keep_get_and_history(boa
     assert repo.child_statuses(1) == []
     assert repo.get_item("OMI-2")["title"] == "Moved"
     assert [r["field"] for r in repo.history(item_id)] == ["created"]
-    assert repo.feedback_key(item_id) == "FB-1"
-    assert repo.feedback_key(repo.get_item("OMI-3")["id"]) is None
+    from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
+    assert SqliteReports(conn).former_of(item_id) == "FB-1"
+    assert SqliteReports(conn).former_of(repo.get_item("OMI-3")["id"]) is None
