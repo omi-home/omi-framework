@@ -109,7 +109,59 @@ class Check(unittest.TestCase):
             (root / "docs/plans/p.md").write_text(PLAN, encoding="utf-8")
             out = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r")
         self.assertEqual(out, {"missing": [{"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS,
-                                              "line": line({"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS})}]})
+                                               "line": line({"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS})}],
+                               "warnings": []})
+
+
+def _big_plan():
+    sources = "".join(f"- Create: `pkg/f{i}.py`\n" for i in range(4))
+    rules = "\n".join(f"- `f{i}()`" for i in range(13))
+    return (PLAN.replace("- Create: `omi-board/scripts/omi_board/new.py`\n", sources)
+            + f"\n**Interfaces:**\n{rules}\n")
+
+
+BIG_WARNING = ("Task 1: 5 source files (limit 4), 13 rules (limit 12):"
+               " split it, or add '**Size:** <reason>'")
+
+
+class SizeWarnings(unittest.TestCase):
+    def test_text_and_json_print_the_warning_after_the_missing_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            (root / "docs/plans/p.md").write_text(_big_plan(), encoding="utf-8")
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r")
+            parsed = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r")
+        self.assertEqual(code, 0, err)
+        missing = line({"task": 1, "test": "omi-board/tests/test_c.py", "module": ITEMS})
+        self.assertEqual(out.strip().splitlines(), [missing, f"warning: {BIG_WARNING}"])
+        self.assertEqual(parsed["warnings"], [BIG_WARNING])
+        self.assertEqual([f["line"] for f in parsed["missing"]], [missing])
+
+    def test_task_and_tasks_limit_the_warnings_and_fix_prints_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            second = "\n### Task 2: B\n\n**Files:**\n- Create: `pkg/other.py`\n\n**Interfaces:**\n- `b()`\n"
+            plan_file.write_text(_big_plan() + second, encoding="utf-8")
+            first_json = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r", "--task", "1")
+            second_json = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r", "--task", "2")
+            code1, out1, _ = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r",
+                                     "--fix", "--tasks", "1")
+            code2, out2, _ = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r",
+                                     "--fix", "--tasks", "2")
+            code3, out3, _ = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r", "--fix")
+        self.assertEqual(first_json["warnings"], [BIG_WARNING])
+        self.assertEqual(second_json["warnings"], [])
+        self.assertEqual(code1, 0)
+        self.assertIn(f"warning: {BIG_WARNING}", out1.splitlines())
+        self.assertEqual(code2, 0)
+        self.assertNotIn("warning:", out2)
+        self.assertEqual(code3, 0)
+        self.assertIn(f"warning: {BIG_WARNING}", out3.splitlines())
 
 
 if __name__ == "__main__":

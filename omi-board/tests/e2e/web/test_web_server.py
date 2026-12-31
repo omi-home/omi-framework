@@ -8,6 +8,8 @@ import urllib.request
 
 from helpers import make_root, run_cli, run_cli_json
 from omi_board.entry.web import server
+from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 
 
 class WebServer(unittest.TestCase):
@@ -62,6 +64,21 @@ class WebServer(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("history", json.loads(body))
         status, _, body = self.get("/api/item/OMI-999")
+        self.assertEqual(status, 404)
+        self.assertIn("error", json.loads(body))
+
+    def test_feedback_route(self):
+        # Catches: feedback detail missing, or an unknown key crashing the handler instead of a 404.
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                key = SqliteReports(conn).add("bug", "omi-squad", "gate ignores paths", "text", False)
+        finally:
+            conn.close()
+        status, _, body = self.get(f"/api/feedback/{key}")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), run_cli_json(self.root, "feedback", "show", key))
+        status, _, body = self.get("/api/feedback/FB-999")
         self.assertEqual(status, 404)
         self.assertIn("error", json.loads(body))
 

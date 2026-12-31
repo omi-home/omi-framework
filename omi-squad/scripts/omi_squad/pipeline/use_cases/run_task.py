@@ -227,6 +227,10 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         attempts = p.state.load(key)["attempts"]
         stop = _max_attempts(key, attempts, sq.max_attempts)
     else:
+        if start == "dispatch" and profile:
+            state = p.state.load(key)
+            state["named_profile"] = profile
+            p.state.save(key, state)
         stop = _nudge_no_report(p, sq, key, _outcome_stop(key, p.agents.dispatch(key, profile, model, effort)))
 
     def done(stop: Stop) -> Stop:

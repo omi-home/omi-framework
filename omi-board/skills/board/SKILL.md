@@ -31,12 +31,11 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   `**Milestone:** v0.2.0` (on the plan's item and every task; create it first with `milestone add`).
   Fix every `warning:` line import-plan prints; `files-check <plan> --repo <repo> --fix` (or `--tasks 10-11`) adds each flagged test to its task's Files (`added: Task n: <path>` lines), then run import-plan again.
 - **After the user approves a spec, plan or design:** `<omi-board> doc approve docs/plans/<plan>.md --repo <repo>` (a spec or
-  design: `<omi-board> doc approve <path>`, e.g. `docs/specs/<spec>.md`, or the design folder
-  `docs/design/<feature>`). A plan refuses on a missing test: a test that uses a module a task modifies
-  but is not in its Files (and not `- Unaffected:`) stops the approval with `files-check`'s lines.
-  It snapshots the file and records the approval on the board; memory no longer records approvals.
-  `<omi-board> doc list` shows `CHANGED yes` for a document edited since approval, `<omi-board> doc diff
-  <path>` what changed; `doc sync` snapshots without approving, `doc supersede <old> --by <new>` retires one.
+  design: `<omi-board> doc approve <path>`, e.g. `docs/specs/<spec>.md`, or the design folder `docs/design/<feature>`). A plan refuses on a missing test: a test that uses a module a task modifies
+  but is not in its Files (and not `- Unaffected:`) stops the approval with `files-check`'s lines. It also refuses without a review (`review-draft`, see the `squad` skill);
+  `--no-review "<reason>"` approves without one only when the user says so. It snapshots the file and records the approval on the board; memory no longer records approvals.
+  `<omi-board> doc list` shows `CHANGED yes` for a document edited since approval, the review in column `REVIEW`, `<omi-board> doc diff`
+  `<path>` what changed; `doc sync` snapshots without approving, `doc supersede <old> --by <new>` retires one.
 - **The user wants to watch the board:** tell them to run `<omi-board> web` in their own terminal
   (read-only live page in the browser; it serves until Ctrl+C).
 - **What is going on:** `<omi-board> list` (filters `--status`, `--stage`, `--kind`, `--assignee`,
@@ -54,8 +53,8 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
 - **Group into a release:** `<omi-board> milestone add v0.2.0 --due 2026-12-31`, then
   `<omi-board> edit OMI-12 --milestone v0.2.0`; `<omi-board> milestone list` shows open/done counts.
 - **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.
-- **Field feedback, in the framework workspace at session start:** `<omi-board> list --label field-feedback --status todo`; report the items to the user and check each claim against the framework code:
-  a fix becomes a plan task, a gap goes to `brainstorm`, not the framework's fault is `<omi-board> move OMI-170 --status cancelled --reason "<why>"`.
+- **Field feedback, in the framework workspace at session start:** `<omi-board> feedback list --status new`; report them to the user and check each claim against the framework code: a fix becomes a plan task with a line `**Fixes:** FB-n`, or `<omi-board> feedback plan FB-n --item OMI-n`;
+  the same problem twice is `<omi-board> feedback same FB-n FB-m`; not the framework's fault is `<omi-board> feedback dismiss FB-n --reason "<why>"`; main's own ideas: `<omi-board> field-feedback add --kind idea ...`, never a loose item.
 
 ## Squad settings
 

@@ -1,4 +1,5 @@
 from ..domain.doc_paths import norm
+from ..domain.review_state import next_step
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
@@ -17,6 +18,15 @@ def list_docs(p: Ports, kind=None, status=None) -> list[dict]:
     for r in p.documents.filtered(kind, status):
         d = p.documents.doc_dict(r)
         d["missing"] = not p.files.exists(d["path"], d["kind"])
+        d["review"] = "-"
+        if d["kind"] == "plan":
+            review = p.reviews.latest(d["id"])
+            reviewed = p.documents.version_content(d["id"], review["version"]) if review else None
+            approved = (p.documents.version_content(d["id"], d["approved_number"])
+                        if d["approved_number"] is not None else None)
+            current = p.documents.version_content(d["id"], d["latest"])
+            state = next_step(review, reviewed, approved, current).state
+            d["review"] = f"skipped ({review['reason']})" if review and review["kind"] == "skipped" else state
         out.append(d)
     return out
 

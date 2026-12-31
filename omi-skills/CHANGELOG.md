@@ -1,3 +1,10 @@
+## 0.22.1 (2026-12-31)
+
+### Other
+
+- a plan is reviewed before its approval
+- how feedback is read and closed
+
 ## 0.22.0 (2026-12-31)
 
 ### Features

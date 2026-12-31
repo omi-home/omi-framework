@@ -47,6 +47,21 @@ def test_sqlite_documents_round_trip(board):
             repo.require("../x")
 
 
+def test_sqlite_documents_version_id(board):
+    conn, repo = board
+    with transaction(conn):
+        doc_id = repo.insert_document(SPEC, "spec", "Shop")
+        other_id = repo.insert_document("docs/specs/other.md", "spec", "Other")
+        v1 = repo.add_version(doc_id, "c1", "s1")
+        repo.add_version(doc_id, "c2", "s2")
+        v3 = repo.add_version(other_id, "c3", "s3")
+    assert repo.version_id(doc_id, 1) == v1
+    assert repo.version_id(doc_id, 2) != v1
+    assert repo.version_id(other_id, 1) == v3
+    assert repo.version_id(doc_id, 9) is None
+    assert repo.version_id(999, 1) is None
+
+
 def test_sqlite_documents_dict_and_updates(board):
     conn, repo = board
     with transaction(conn):

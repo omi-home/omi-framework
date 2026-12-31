@@ -26,7 +26,8 @@ class SqliteMilestones:
 
     def counts(self, milestone_id):
         done, total = self.conn.execute(
-            "SELECT coalesce(sum(status IN ('done','cancelled')), 0), count(*) FROM items WHERE milestone_id=?",
+            "SELECT coalesce(sum(status IN ('done','cancelled')), 0), count(*) FROM items WHERE milestone_id=? "
+            "AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id)",
             (milestone_id,)).fetchone()
         return done, total
 

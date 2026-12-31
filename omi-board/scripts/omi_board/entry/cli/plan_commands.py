@@ -3,6 +3,7 @@ from pathlib import Path
 
 from ...plans.domain.plan_parser import parse_plan
 from ...plans.domain.run_steps import line as check_line
+from ...plans.domain.task_size import size_warnings
 from ...plans.use_cases.board_has_items import has_items as board_has_items
 from ...plans.use_cases.files_check import check as files_check
 from ...plans.use_cases.files_check import fix as files_fix
@@ -48,16 +49,27 @@ def _task_range(value: str) -> set[int]:
     return set(range(first, last + 1))
 
 
+def _with_warnings(text: str, warnings: list[str]) -> str:
+    return "\n".join([text] + [f"warning: {w}" for w in warnings])
+
+
+def _limited_warnings(parsed: dict, tasks: set[int] | None) -> list[str]:
+    return [w for w in size_warnings(parsed)
+            if tasks is None or any(w.startswith(f"Task {n}:") for n in tasks)]
+
+
 def _cmd_files_check(args, conn, root):
     plan = Path(args.plan)
     path = plan if plan.is_absolute() else root / plan
     ports = wiring.plans_ports(conn, root, root / args.repo)
     text = ports.files.read_plan(path)
     parsed = parse_plan(text, args.plan)
+    tasks = _task_range(args.tasks) if args.tasks else None
+    warnings = _limited_warnings(parsed, {args.task} if args.task is not None else tasks)
     if not args.fix:
         found = files_check(ports, parsed, task=args.task)
-        return {"missing": found}, "\n".join(check_line(f) for f in found) or "(no missing tests)"
-    tasks = _task_range(args.tasks) if args.tasks else None
+        base = "\n".join(check_line(f) for f in found) or "(no missing tests)"
+        return {"missing": found, "warnings": warnings}, _with_warnings(base, warnings)
     if conn is None and tasks is None:
         conn = open_board(root)
         try:
@@ -69,14 +81,15 @@ def _cmd_files_check(args, conn, root):
         fixed, added = files_fix(ports, path, text, parsed, tasks)
     if fixed != text:
         path.write_text(fixed, encoding="utf-8")
-    return {"added": added}, "\n".join(added) or "(nothing added)"
+    base = "\n".join(added) or "(nothing added)"
+    return {"added": added, "warnings": warnings}, _with_warnings(base, warnings)
 
 
 def register(sub, common, command):
     p = command("import-plan", _cmd_import_plan, "import or re-import a plan as a feature and its tasks")
     p.add_argument("plan"); p.add_argument("--repo", help="repo path the tasks belong to, e.g. sandbox/api")
 
-    p = command("files-check", _cmd_files_check, "list what a plan misses: tests, importers and callers of a changed module, wrong paths, step-files, whole-folder or serial Run steps (--json: {\"missing\": [{task, test|kind|step, ..., line}]})")
+    p = command("files-check", _cmd_files_check, "list what a plan misses: tests, importers and callers of a changed module, wrong paths, step-files, whole-folder or serial Run steps (--json: {\"missing\": [{task, test|kind|step, ..., line}], \"warnings\": [text]})")
     p.add_argument("plan"); p.add_argument("--repo", required=True, help="repo path, e.g. sandbox/api")
     p.add_argument("--task", type=int, help="check only this task")
     p.add_argument("--fix", action="store_true", help="add each flagged test to its task's Files in the plan")

@@ -50,6 +50,11 @@ class Skill(unittest.TestCase):
         self.assertIn("<omi-board> doc approve docs/plans/<plan>.md --repo <repo>", body)
         self.assertIn("refuses on a missing test", body)
 
+    def test_doc_approve_names_no_review_override(self):
+        # Catches: the board skill not saying how a plan without a review is approved.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("--no-review", body)
+
     def test_only_nit_findings_are_attached(self):
         # Catches: a `risk` finding reaching an engineer through `finding match` instead of a plan task.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
@@ -73,9 +78,13 @@ class Skill(unittest.TestCase):
     def test_framework_triages_field_feedback(self):
         # Catches: field-feedback reports piling up on the framework board without a session-start triage.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
-        self.assertIn("<omi-board> list --label field-feedback --status todo", body)
-        self.assertIn("`brainstorm`", body)
-        self.assertIn('<omi-board> move OMI-170 --status cancelled --reason "<why>"', body)
+        self.assertIn("<omi-board> feedback list --status new", body)
+        self.assertNotIn("list --label field-feedback", body)
+        self.assertIn("**Fixes:** FB-", body)
+        self.assertIn("<omi-board> feedback plan", body)
+        self.assertIn("<omi-board> feedback same", body)
+        self.assertIn("<omi-board> feedback dismiss", body)
+        self.assertIn("<omi-board> field-feedback add --kind idea", body)
 
     def test_squad_config_account_commands_exist(self):
         # Catches: the skill teaching an account command the CLI renamed (probe became refresh).

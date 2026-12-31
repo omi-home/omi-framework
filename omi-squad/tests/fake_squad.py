@@ -203,7 +203,7 @@ class FakeSquad:
         shutil.copy(FIXTURES / plan, self.root / "docs" / "plans" / "p.md")
         self.board = BoardClient(self.root, SCRIPT)
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
-        self.board.call("doc", "approve", "docs/plans/p.md")
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
         add_account(self.root, "A", "tok-A", "--kind", "subscription")   # every run picks an account
         for name, value in (squad or {}).items():   # squad settings live on the board: {"maxAttempts": 2}
             self.board.call("squad-config", "set", re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower(), value)

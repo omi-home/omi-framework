@@ -77,6 +77,12 @@ class DispatchFakes(unittest.TestCase):
             resume(self._resume_ports(), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md", profile="B")
         self.assertEqual((run.call_args.kwargs["profile"], run.call_args.kwargs["prefer"]), ("B", None))
 
+    def test_resume_with_prefer_overrides_last(self):
+        # Catches: `prefer` from a failed-round switch ignored in favour of the role's last profile.
+        with mock.patch.object(dispatch_use, "agent_run", return_value=Outcome("ok", "")) as run:
+            resume(self._resume_ports(), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md", prefer="B")
+        self.assertEqual((run.call_args.kwargs["profile"], run.call_args.kwargs["prefer"]), (None, "B"))
+
     def test_resume_without_profile_prefers_last(self):
         with mock.patch.object(dispatch_use, "agent_run", return_value=Outcome("ok", "")) as run:
             resume(self._resume_ports(), self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")

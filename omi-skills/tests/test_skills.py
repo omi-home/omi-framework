@@ -145,6 +145,11 @@ class SkillLint(unittest.TestCase):
         self.assertIn("before asking for approval", handoff)
         self.assertIn("fix every line and warning it prints", handoff)
 
+    def test_plan_handoff_names_draft_review(self):
+        # Catches: a plan asking for approval without the independent review.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("review-draft", text.split("## Handoff", 1)[1])
+
     def test_plan_reads_project_constraints_before_approval(self):
         # Catches: a plan repeating or contradicting the constraints in omi-setting.json instead of raising it.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
@@ -177,6 +182,12 @@ class SkillLint(unittest.TestCase):
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
         for term in ("**Depends:**", "**Risk:** low | medium | high · **Level:** low | medium | high", "**Design:**"):
             self.assertIn(term, text)
+
+    def test_plan_names_feedback_it_fixes(self):
+        # Catches: a plan task fixing a board feedback report without naming it, so the report never closes.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("**Fixes:** FB-81, FB-90", text)
+        self.assertIn("the report closes when the task is done", text)
 
     def test_plan_runs_only_the_task_tests(self):
         # Catches: a plan whose Run step names a whole test folder, so the engineer reruns a suite the gate runs.

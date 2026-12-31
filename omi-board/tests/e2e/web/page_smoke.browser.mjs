@@ -298,3 +298,104 @@ test("a stale sign turns the strip and the open panel stopped with no new data",
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+test("feedback page: key 6, Enter opens a report, reload keeps it, filters, fix links and closing",
+  { skip: noPlaywright && !GATE ? `playwright not available: ${importError?.message}` : false },
+  async () => {
+    assert.ok(chromium, `OMI_GATE_BROWSER=1 but playwright cannot be imported (${importError?.message}); install playwright or run in the browser image`);
+
+    const root = mkdtempSync(join(tmpdir(), "omi-board-feedback-"));
+    let server, browser, page;
+    const errors = [];
+    try {
+      seedBoard(root);
+      const fix = JSON.parse(cli(root, ["add", "task", "Smoke fix task"])).key;
+      const bug = JSON.parse(cli(root, ["field-feedback", "add", "--kind", "bug",
+        "--title", "omi-squad: smoke bug", "--body-file", "-", "--project", "smoke-workspace"],
+        "## What happened\nIt broke.\n\n## Expected\nIt works.\n\n## Framework\nomi-board 0.1\n\n## Reproduce\n1. Run.\n")).key;
+      cli(root, ["feedback", "plan", bug, "--item", fix]);
+      const fb = JSON.parse(cli(root, ["field-feedback", "add", "--kind", "idea",
+        "--title", "omi-board: smoke feedback", "--body-file", "-", "--project", "smoke-workspace"], "A smoke idea\n")).key;
+      server = await startServer(root);
+      browser = await chromium.launch();
+      page = await browser.newPage();
+      page.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text()}`); });
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.keyboard.press("6");
+      await page.waitForSelector(`[data-feedback="${fb}"]`);
+      assert.ok((await page.locator("#content").innerText()).includes("smoke feedback"));
+      await page.focus(`[data-feedback="${fb}"]`);
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#panel header");
+      assert.ok((await page.locator("#panel").innerText()).includes("smoke feedback"));
+      assert.ok(page.url().includes(`fb=${fb}`));
+      await page.reload({ waitUntil: "load" });
+      await page.waitForSelector("#panel header");
+      assert.ok((await page.locator("#panel").innerText()).includes("smoke feedback"));
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.body.classList.contains("open"));
+      assert.ok(!page.url().includes("fb="));
+
+      await page.click('[data-t="planned"]');
+      await page.waitForFunction(() => location.hash.includes("fbs=planned"));
+      assert.equal(await page.locator('[data-t="planned"]').getAttribute("aria-pressed"), "true");
+      await page.waitForSelector(`[data-feedback="${bug}"]`);
+      assert.equal(await page.locator(`[data-feedback="${fb}"]`).count(), 0);
+      await page.click('[data-t="open"]');
+      await page.waitForFunction(() => location.hash.includes("view=feedback") && !location.hash.includes("fbs="));
+      await page.selectOption("#f-plugin", "omi-squad");
+      await page.waitForFunction(() => location.hash.includes("fbp=omi-squad"));
+      await page.waitForSelector(`[data-feedback="${bug}"]`);
+      assert.equal(await page.locator(`[data-feedback="${fb}"]`).count(), 0);
+      await page.selectOption("#f-plugin", "");
+      await page.selectOption("#f-kind", "bug");
+      await page.waitForFunction(() => location.hash.includes("fbk=bug"));
+      await page.waitForSelector(`[data-feedback="${bug}"]`);
+      assert.equal(await page.locator(`[data-feedback="${fb}"]`).count(), 0);
+      await page.selectOption("#f-kind", "");
+
+      await page.click(`[data-feedback="${bug}"] .link[data-key="${fix}"]`);
+      await page.waitForFunction((k) => document.querySelector("#panel")?.innerText.includes("Smoke fix task"), fix);
+      assert.equal(await page.locator("#panel .md").count(), 0);
+      assert.ok(!page.url().includes(`fb=${bug}`));
+      await page.click("#panel #close");
+      await page.waitForFunction(() => !document.body.classList.contains("open"));
+
+      await page.click(`[data-feedback="${bug}"]`);
+      await page.waitForSelector("#panel .md");
+      await page.click(`#panel .link[data-key="${fix}"]`);
+      await page.waitForFunction((k) => document.querySelector("#panel")?.innerText.includes("Smoke fix task"), fix);
+      assert.equal(await page.locator("#panel .md").count(), 0);
+      assert.ok(!page.url().includes(`fb=${bug}`));
+      await page.click("#panel #close");
+      await page.waitForFunction(() => !document.body.classList.contains("open"));
+
+      for (const close of ["escape", "scrim", "button"]) {
+        await page.click(`[data-feedback="${fb}"]`);
+        await page.waitForSelector("#panel header");
+        assert.ok(page.url().includes(`fb=${fb}`));
+        if (close === "escape") await page.keyboard.press("Escape");
+        else if (close === "scrim") await page.click("#scrim", { position: { x: 5, y: 5 } });
+        else await page.click("#panel #close");
+        await page.waitForFunction(() => !document.body.classList.contains("open"));
+        assert.ok(!page.url().includes("fb="));
+      }
+
+      await page.click(`[data-feedback="${fb}"]`);
+      await page.waitForSelector("#panel header");
+      await page.keyboard.press("1");
+      await page.waitForFunction(() => {
+        const p = document.querySelector("#panel");
+        return !document.body.classList.contains("open") && !location.hash.includes("fb=")
+          && p.getBoundingClientRect().left >= innerWidth - 1;
+      });
+      await page.waitForSelector("#content .card");
+      assert.deepEqual(errors, []);
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      if (server) { server.child.kill("SIGTERM"); }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });

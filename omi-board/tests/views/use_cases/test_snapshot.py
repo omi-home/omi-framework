@@ -5,7 +5,8 @@ import unittest
 
 from helpers import make_root, run_cli, run_cli_json
 from omi_board.entry.wiring import views_ports
-from omi_board.shared.adapters.sqlite.connection import open_readonly
+from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
+from omi_board.shared.adapters.sqlite.connection import open_board, open_readonly, transaction
 from omi_board.views.use_cases.snapshot import snapshot
 
 
@@ -242,6 +243,29 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(set(got["F-1"]), {"key", "status", "severity", "repo", "file", "line_start", "line_end",
                                            "text", "found_in", "fixed_by", "created_at"})
 
+    def test_feedback_rows_have_no_body_and_a_last_seen_date(self):
+        # Catches: feedback missing from the snapshot, a report's body leaking in, or a wrong seen/last_seen.
+        body = ("## What happened\n\nIt broke.\n\n## Expected\n\nIt works.\n\n## Framework\n\nomi-board 0.1\n\n"
+                "## Reproduce\n\n1. Run.\n\n## Occurrences\n\n- 2026-12-11 other omi-board 0.1\n"
+                "- 2026-12-09 minibox omi-board 0.1\n")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                reports = SqliteReports(conn)
+                first = reports.add("bug", "omi-squad", "gate ignores paths", body, False)
+                second = reports.add("idea", "omi-board", "a page for feedback", "text", False)
+        finally:
+            conn.close()
+        feedback = {r["key"]: r for r in self.snap()["feedback"]}
+        self.assertEqual(set(feedback), {first, second})
+        self.assertEqual(set(feedback[first]),
+                         {"key", "kind", "status", "plugin", "title", "blocked", "reason", "same_as",
+                          "former_item", "fixes", "created_at", "seen", "last_seen"})
+        self.assertEqual((feedback[first]["status"], feedback[first]["seen"], feedback[first]["last_seen"]),
+                         ("new", 2, "2026-12-11"))
+        self.assertEqual((feedback[second]["status"], feedback[second]["seen"]), ("new", 0))
+        self.assertEqual(feedback[second]["last_seen"], feedback[second]["created_at"][:10])
+
     def test_items_match_cli(self):
         cli = {i["key"]: i for i in run_cli_json(self.root, "list")}
         got = self.items()
@@ -340,6 +364,7 @@ class SnapshotWholeDict(unittest.TestCase):
                 {"key": "F-1", "status": "open", "severity": "nit", "repo": None, "file": "a.py",
                  "line_start": 3, "line_end": None, "text": "x", "found_in": "OMI-2", "fixed_by": None,
                  "created_at": "T"}],
+            "feedback": [],
             "documents": [],
             "events": [
                 {"key": "OMI-2", "at": "T", "actor": "main", "field": "finding", "old": None, "new": "F-1 open"},

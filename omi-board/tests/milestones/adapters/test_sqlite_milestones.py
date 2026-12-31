@@ -31,3 +31,20 @@ def test_sqlite_milestones_require_unknown_raises(conn):
     repo = SqliteMilestones(conn)
     with pytest.raises(BoardError, match="unknown milestone nope"):
         repo.require("nope")
+
+
+def test_counts_leave_moved_items_out(conn):
+    from omi_board.shared.adapters.sqlite.connection import transaction
+    repo = SqliteMilestones(conn)
+    with transaction(conn):
+        repo.insert_milestone("v1", "2026-12-31")
+        mid = repo.row_of("v1")["id"]
+        for number, status in ((1, "todo"), (2, "done"), (3, "cancelled")):
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title, status, milestone_id)"
+                         " VALUES (1,?,?, 'task', ?,?,?)", (number, f"OMI-{number}", f"Item {number}", status, mid))
+        assert repo.counts(mid) == (2, 3)
+        conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                     " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Item 1', 'body', 1)")
+    assert repo.counts(mid) == (2, 2)
+    assert (repo.milestone_dict(repo.row_of("v1"))["open_items"],
+            repo.milestone_dict(repo.row_of("v1"))["done_items"]) == (0, 2)

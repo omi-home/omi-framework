@@ -1,5 +1,5 @@
 """Parse an implementation plan (the omi-skills `plan` format): its header lines and one dict per `### Task <n>:`
-section with its Files, Depends, Risk, Level and Design. Examples inside ``` fences are never read."""
+section with its Files, Depends, Fixes, Risk, Level and Design. Examples inside ``` fences are never read as plan metadata."""
 import re
 
 from ...items.domain.catalog import LEVELS, RISKS
@@ -10,6 +10,8 @@ _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
 _FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):\s*(.*)$")
 _DEPENDS = re.compile(r"\*\*Depends:\*\*\s*([^·]*)")
+_FIXES = re.compile(r"(?:^|·)\s*\*\*Fixes:\*\*\s*([^·]*)")
+_FIXES_WORD = re.compile(r"[A-Za-z0-9_-]+")
 _RISK = re.compile(r"\*\*Risk:\*\*\s*(\S+)")
 _LEVEL = re.compile(r"\*\*Level:\*\*\s*(\S+)(\s*\([^)]+\))?")
 _DESIGN = re.compile(r"\*\*Design:\*\*\s*`([^`]+)`")
@@ -80,8 +82,8 @@ def _depends(text: str) -> list[int]:
 
 def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "plan") -> dict:
     task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "unaffected": [], "depends": [],
-            "risk": None, "level": None, "design": None}
-    seen, in_files, got_depends, reason = set(), False, False, ""
+            "fixes": [], "risk": None, "level": None, "design": None}
+    seen, in_files, got_depends, got_fixes, reason = set(), False, False, False, ""
     for line, fenced in _unfenced(lines):
         if fenced:
             in_files = False
@@ -110,6 +112,8 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
         in_files = False
         if not got_depends and (m := _DEPENDS.search(line)):
             task["depends"], got_depends = _depends(m.group(1)), True
+        if not got_fixes and (m := _FIXES.search(line)):
+            task["fixes"], got_fixes = list(dict.fromkeys(_FIXES_WORD.findall(m.group(1)))), True
         if task["risk"] is None and (m := _RISK.search(line)):
             risk = m.group(1).strip("*`.,").lower()
             if risk not in RISKS:

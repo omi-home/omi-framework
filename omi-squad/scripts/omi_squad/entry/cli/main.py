@@ -60,6 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile", help="resume on this engineer profile instead of the task's last one")
     p.add_argument("--retry", action="store_true",
                    help="a task stopped at max_attempts: reset its attempts and resume the engineer")
+    p = command("review-draft", review_commands._cmd_review_draft,
+                "review a draft plan before its approval (background)")
+    p.add_argument("plan")
+    p.add_argument("--repo", required=True, help="repo path the plan's tasks belong to, e.g. sandbox/api")
+    p.add_argument("--answers", help="answers file, one line per finding")
     command("review-plan", review_commands._cmd_review_plan, "one quick review of a finished plan's whole diff (background)") \
         .add_argument("plan")
     p = command("quality-control", review_commands._cmd_quality_control,

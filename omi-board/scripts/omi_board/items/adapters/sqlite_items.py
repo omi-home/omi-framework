@@ -86,7 +86,11 @@ class SqliteItems:
 
     def child_statuses(self, parent_id):
         return [r[0] for r in self.conn.execute(
-            "SELECT status FROM items WHERE parent_item_id=? ORDER BY number", (parent_id,))]
+            "SELECT status FROM items WHERE parent_item_id=? AND NOT EXISTS "
+            "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id) ORDER BY number", (parent_id,))]
+
+    def has_agent_runs(self, item_id):
+        return bool(self.conn.execute("SELECT 1 FROM agent_runs WHERE item_id=?", (item_id,)).fetchone())
 
     def update_item(self, item_id, changes):
         update_row(self.conn, "items", item_id, **changes)
@@ -97,6 +101,7 @@ class SqliteItems:
             for row in self.conn.execute(
                 "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.item_id "
                 "WHERE d.depends_on_item_id=? AND i.status NOT IN ('done','cancelled') "
+                "AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) "
                 "ORDER BY i.number",
                 (item_id,),
             )
@@ -119,7 +124,8 @@ class SqliteItems:
         ).fetchall()
 
     def list_items(self, **filters):
-        where = ["i.project_id=1"]
+        where = ["i.project_id=1",
+                 "NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id)"]
         params = []
         for column, value in (("i.status", filters.get("status")), ("i.stage", filters.get("stage")),
                               ("i.kind", filters.get("kind")), ("i.assignee", filters.get("assignee")),
@@ -148,7 +154,9 @@ class SqliteItems:
             "labels": [r[0] for r in self.conn.execute("SELECT label FROM item_labels WHERE item_id=? ORDER BY label", (iid,))],
             "files": [{"action": r[0], "path": r[1]} for r in self.files_of(iid)],
             "depends_on": [r[0] for r in self.conn.execute(
-                "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.depends_on_item_id WHERE d.item_id=? ORDER BY i.number", (iid,)
+                "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.depends_on_item_id"
+                " WHERE d.item_id=? AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id)"
+                " ORDER BY i.number", (iid,)
             )],
             "links": [{"kind": r[0], "target": r[1]} for r in self.conn.execute(
                 "SELECT kind,target FROM item_links WHERE item_id=? ORDER BY id", (iid,)

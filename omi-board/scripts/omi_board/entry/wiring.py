@@ -1,6 +1,7 @@
 import os
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 from ..accounts.adapters.dpapi_secret_box import DpapiSecretBox
 from ..accounts.adapters.sqlite_accounts import SqliteAccounts
@@ -15,17 +16,20 @@ from ..coordination.use_cases.locks import locks as locks_case, unlock
 from ..coordination.use_cases.queue import queue_list as queue_list_case
 from ..documents.adapters.doc_files import DocFiles
 from ..documents.adapters.sqlite_documents import SqliteDocuments
+from ..documents.adapters.sqlite_plan_reviews import SqlitePlanReviews
 from ..documents.ports import Ports as DocumentsPorts
 from ..documents.use_cases.show_docs import list_docs as list_docs_case
 from ..documents.use_cases.sync import sync as sync_documents
+from ..field_feedback.adapters.sqlite_reports import SqliteReports
 from ..field_feedback.ports import Ports as FieldFeedbackPorts
+from ..field_feedback.use_cases.handle_report import list_reports as list_reports_case
 from ..findings.adapters.sqlite_findings import SqliteFindings
 from ..findings.ports import Ports as FindingsPorts
 from ..findings.use_cases.list_findings import list_findings as list_findings_case
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
 from ..items.ports import Ports
-from ..items.use_cases import add_item, dependencies, labels, links, set_fields, set_files
+from ..items.use_cases import add_item, close_parent, dependencies, labels, links, set_fields, set_files
 from ..items.use_cases.history import history as history_case
 from ..items.use_cases.list_items import list_items as list_items_case
 from ..items.use_cases.show_item import get_item as show_get_item, item_dict as item_dict_case
@@ -112,7 +116,8 @@ def documents_ports(conn: sqlite3.Connection, root: Path | None = None) -> Docum
     docs = SqliteDocuments(conn)
     files = DocFiles(root if root is not None else _root_of(conn))
     ports = DocumentsPorts(docs, files, syncer=_DocumentsSyncer(lambda: ports),
-                           items=_DocumentsItems(conn), plans=_DocumentsPlans(conn, root))
+                           items=_DocumentsItems(conn), plans=_DocumentsPlans(conn, root),
+                           reviews=SqlitePlanReviews(conn))
     return ports
 
 
@@ -173,28 +178,17 @@ class _PlansItems:
         items_ports(self.conn).items.log_event(item_id, actor, field, old, new)
 
 
-class _FieldFeedbackItems:
-    """The items use cases a field-feedback report calls, each with the items Ports of the same connection."""
-
-    def __init__(self, conn):
-        self.conn = conn
-
-    def add_item(self, prefix, kind, title, *, body, priority, actor):
-        return add_item.add_item(items_ports(self.conn), prefix, kind, title, body=body, priority=priority, actor=actor)
-
-    def add_label(self, key, label, actor):
-        return labels.add_label(items_ports(self.conn), key, label, actor)
-
-    def set_fields(self, key, actor, **fields):
-        return set_fields.set_fields(items_ports(self.conn), key, actor, **fields)
-
-    def list_items(self, label):
-        p = items_ports(self.conn)
-        return [item_dict_case(p, row, full=True) for row in list_items_case(p, label=label)]
+class _AdoptItems(SqliteItems):
+    def sync_feature(self, parent_id):
+        closed = SimpleNamespace(
+            get_item=self.get_item, key_of=self.key_of,
+            child_statuses=lambda pid: self.child_statuses(pid) + ["done"],
+            log_event=self.log_event, update_item=self.update_item)
+        close_parent.sync_feature(SimpleNamespace(items=closed), parent_id)
 
 
 def field_feedback_ports(conn: sqlite3.Connection) -> FieldFeedbackPorts:
-    return FieldFeedbackPorts(items=_FieldFeedbackItems(conn))
+    return FieldFeedbackPorts(reports=SqliteReports(conn), items=_AdoptItems(conn))
 
 
 class _MilestoneNames:
@@ -210,7 +204,8 @@ def plans_ports(conn: sqlite3.Connection, root: Path | None = None, repo_dir: Pa
     root = root if root is not None else _root_of(conn)
     return PlansPorts(plans=SqlitePlans(conn), files=RepoFiles(root, repo_dir), items=_PlansItems(conn),
                       milestones=_MilestoneNames(conn),
-                      documents=_DocumentsSyncer(lambda: documents_ports(conn, root)))
+                      documents=_DocumentsSyncer(lambda: documents_ports(conn, root)),
+                      feedback=field_feedback_ports(conn).reports)
 
 
 def _read_cost(source: str | None):
@@ -434,8 +429,17 @@ class _ViewsMilestones:
         return list_milestones_case(milestones_ports(self.conn))
 
 
+class _ViewsFeedback:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def list_reports(self, *, status=None, plugin=None):
+        return list_reports_case(field_feedback_ports(self.conn), status=status, plugin=plugin)
+
+
 def views_ports(conn: sqlite3.Connection, root: Path | None = None) -> ViewsPorts:
     """The web's reads."""
     return ViewsPorts(views=SqliteViews(conn), items=_ViewsItems(conn), runs=_ViewsRuns(conn),
-                      findings=_ViewsFindings(conn), coordination=_ViewsCoordination(conn),
+                      findings=_ViewsFindings(conn), feedback=_ViewsFeedback(conn),
+                      coordination=_ViewsCoordination(conn),
                       documents=_ViewsDocuments(conn, root), milestones=_ViewsMilestones(conn))

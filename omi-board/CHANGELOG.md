@@ -1,3 +1,53 @@
+## 0.25.0 (2026-12-31)
+
+### Features
+
+- a page for feedback
+- the web board gets the feedback
+- moved reports leave the lists of work
+- a plan's task names the feedback it fixes
+- list, plan, join and dismiss feedback
+- doc approve asks for a review of the plan
+- files-check warns about a task that is too big
+- a framework report gets its own key and makes no item
+- doc list shows the review of a plan
+- tables for feedback, and the old reports moved into them
+- record and answer the review of a plan
+- keep the reviews of a plan
+- copy the board before an upgrade
+- decide what a changed plan needs from its review
+
+### Fixes
+
+- a moved item blocks no task
+- an unreadable old plan text and changes before round 2 need a review
+- address the review of the feedback page
+- address the review of moved items and adoption
+- keep parent sync wiring in the entry layer
+- read Fixes only where it is plan metadata
+- address the review of feedback commands
+- cover legacy approvals without a review row
+- resolve report links in the LEFT JOIN of the report SELECT
+- read the matched report before adding an occurrence
+- address the review of plan review commands
+- address the review of migration 18
+- harden the pre-upgrade board copy and its notices
+- answer the review of plan change detection
+
+### Other
+
+- simplify the non-answered review state branch
+- a plan is reviewed before its approval
+- put board-before-v<n> in backticks (F-309)
+- how feedback is read and closed
+- assert the feedback panel closes offscreen on view switch
+- keep feedback detail out of the views ports
+- drop the dead status check in adopt test (F-315)
+- simplify the parent sync port
+- use the add helper's kind and title parameters in idea tests
+- drop unused transaction and guards in SqliteReports
+- cover planned and worked-out done reports on repeat sightings
+
 ## 0.24.0 (2026-12-30)
 
 ### Features

@@ -20,10 +20,18 @@ erDiagram
     items ||--o{ item_events : "history of"
     items |o--o{ findings : "found in (found_in_item_id)"
     items |o--o{ findings : "fixed by (fixed_by_item_id)"
+    projects ||--o{ feedback_reports : has
+    items |o--o| feedback_reports : "moved to (former_item_id)"
+    feedback_reports |o--o{ feedback_reports : "same as (same_as_id)"
+    feedback_reports ||--o{ feedback_fixes : "fixed by"
+    items ||--o{ feedback_fixes : fixes
     projects ||--o{ documents : has
     documents ||--o{ document_versions : "versions of"
     document_versions |o--o{ documents : "approved as (approved_version_id)"
     documents |o--o{ documents : "superseded by (superseded_by_id)"
+    documents ||--o{ plan_reviews : "reviews of"
+    document_versions ||--o{ plan_reviews : "reviewed version"
+    plan_reviews ||--o{ plan_review_findings : "has"
     accounts |o--o{ profiles : "pinned by (account_id)"
     accounts ||--o{ account_models : offers
     accounts ||--o{ account_usage_samples : "quota of"
@@ -133,6 +141,25 @@ erDiagram
         text reason
         integer fixed_by_item_id FK
     }
+    feedback_reports {
+        integer project_id FK
+        integer number
+        text key UK
+        text kind "bug|change|idea"
+        text plugin
+        text title
+        text body
+        integer blocked "0|1"
+        text status "open|done|dismissed"
+        text reason
+        integer same_as_id FK
+        integer former_item_id FK,UK
+    }
+    feedback_fixes {
+        integer report_id FK
+        integer item_id FK
+        text origin "plan|hand"
+    }
     documents {
         integer project_id FK
         text path
@@ -149,6 +176,22 @@ erDiagram
         integer number
         text sha256
         text content
+    }
+    plan_reviews {
+        integer document_id FK
+        integer version_id FK
+        integer round "1|2"
+        text kind "reviewed|skipped"
+        text reason
+    }
+    plan_review_findings {
+        integer plan_review_id FK
+        integer number
+        text severity "bug|risk|q"
+        integer line_start
+        integer task_number
+        text text
+        text answer
     }
     squad_settings {
         text key UK
@@ -240,8 +283,12 @@ erDiagram
 - `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome, and (v4) the name of the account it used (`account`, kept as history, not a foreign key: accounts may be deleted), and (v4) the skills it used (`skills`, a JSON object of skill name → count such as `{"omi-skills:execute": 1}`, null when unknown).
 - `item_events`: history of every item field change (actor, field, old → new).
 - `findings`: non-blocking review findings `F-<n>`: file and lines, severity `bug|risk|nit|q`, status `open|planned|fixed|dismissed`, the item they were found in and the item that fixes them.
+- `feedback_reports`: reports about the framework `FB-<n>` (v19): kind `bug|change|idea`, `plugin` (`''` when unknown), title without the plugin, body, `blocked` (1 = it stopped work), stored status `open|done|dismissed` with the `reason`, `same_as_id` (the report of the same problem) and `former_item_id` (the item it was before v19: the migration copied every item labelled `field-feedback` that had no run, no child and no plan task number, and left the item as it was).
+- `feedback_fixes`: the items that fix a report (v19), unique per `(report_id, item_id)`; `origin` `plan` (named by a plan) or `hand` (linked by main).
 - `documents`: a spec (`docs/specs/*.md`), plan (`docs/plans/*.md`) or design folder (`docs/design/<feature>`) of the workspace, path unique per project (v3); the file stays the source, the board never writes it. Kind `spec|plan|design`, title, status `draft|approved|superseded`, the approved version and who/when, the document that supersedes it; "changed since approval" = the approved version's sha256 ≠ the latest one's, computed, not stored. Item ↔ document relations are `item_links` (`spec|plan|design`, target = path).
 - `document_versions`: a snapshot of a document's content, numbered 1, 2, … per document, append-only, a new one only when the sha256 differs from the latest (it may repeat an older one); a design snapshot is its files by name, each `--- <name>` then the text (`.md/.html/.css/.js/.txt` up to 512 KiB; other files only named, `(not stored)`).
+- `plan_reviews`: reviews of a plan's text (v18), each tied to the `version_id` of the plan version the reviewer read (never the latest one), with `round` `1|2`, `kind` `reviewed|skipped` and `reason` (why a review was skipped).
+- `plan_review_findings`: the findings of a review (v18), one row each, numbered 1, 2, … in the review (unique per `(plan_review_id, number)`): `severity` `bug|risk|q`, `line_start`, `task_number` (null when the line is in no task), `text`, and `answer` once main fixed or rejected it.
 - `squad_settings`: omi-squad settings, one row per key `runner|base_branch|max_parallel|max_attempts|quota_threshold|account_pick|gate_slots|quota_refresh_minutes|quality_control_docker` with a text value (v4; `account_pick` is `priority|least_used|round_robin`, added by migration 5, which rebuilt the key CHECK; `gate_slots` is a whole number 1..8, default 2, added by migration 7, which rebuilt the key CHECK again; `quota_refresh_minutes` is a whole number 0..1440, default 10, 0 = no periodic read, added by migration 8, which rebuilt it once more; `quality_control_docker` is `on|off`, default `off`, added by migration 15, which rebuilt it again); a missing row means the default kept in code.
 - `accounts`: harness accounts omi-squad runs agents with (v4): unique name, kind `subscription|api`, `protocol` `anthropic-messages|openai-chat|openai-responses|google` (null for a subscription, required for api), `auth_header` `bearer|x-api-key` (api + anthropic-messages only), `base_url` (api only; required unless anthropic-messages + x-api-key, checked by `squad_config`), the secret sealed by `secret_box` (Windows DPAPI for the board's Windows user; plain UTF-8 elsewhere) and its `secret_hint` (`...` + last 4; a hint stored earlier keeps `…` until its secret is set again), the optional `fast_model` (one of its models), failover priority among subscriptions (null for api: an api account is used only by a profile that pins it), enabled, `resting_until` and `last_error` after a usage limit (`last_error` also after a failed quota read), `usage_retry_after` (when a quota refresh may ask the usage endpoint again, from its 429 `Retry-After`), prices per million tokens (input, output, cache read, cache write), and (v14) `quota_source` (the id of the quota source its quota is read from, one of `shared/domain/quota_sources.py`'s `QUOTA_SOURCES`, fitting the account's kind; null = no quota read, never skipped for quota; migration 14 set `claude-subscription` on every subscription), `min_balance` (in the source's unit, only with a balance source; null = never skipped for balance) and `quota_url` (an `https://` URL the source reads instead of its default, only for a source whose URL is overridable).
 - `account_models`: the model names an account offers to profiles (v4), unique per account; deleted with the account.

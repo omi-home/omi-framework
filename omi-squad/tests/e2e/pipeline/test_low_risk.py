@@ -696,10 +696,10 @@ class LowRisk(PipelineBase):
         real_resume = agents_resume
         seen = {}
 
-        def resume(ports, sq, key, message_file, role="engineer", profile=None):
+        def resume(ports, sq, key, message_file, role="engineer", profile=None, prefer=None):
             seen["text"] = (self.fake.runs(key) / Path(message_file).name).read_text(encoding="utf-8")
             self.fake.agent = self.fake.agent_writes({}, also=resolve)
-            return real_resume(ports, sq, key, message_file, role, profile)
+            return real_resume(ports, sq, key, message_file, role, profile, prefer=prefer)
 
         with mock.patch.object(agents_dispatch_mod, "resume", resume):
             stops = run(self.ports(), self.sq, ["OMI-2"])

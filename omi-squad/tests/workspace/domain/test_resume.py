@@ -12,6 +12,10 @@ class ResumeCommand(unittest.TestCase):
         item = {"key": "OMI-9", "stage": "running", "labels": ["quality-control"], "repo": "sandbox/api"}
         self.assertEqual(resume_command(item, []), "omi_squad.py quality-control sandbox/api")
 
+    def test_plan_review_chore_reruns_review_draft(self):
+        item = {"key": "OMI-9", "stage": "review", "labels": ["plan-review"], "repo": "sandbox/api"}
+        self.assertEqual(resume_command(item, []), "omi_squad.py review-draft <plan> --repo sandbox/api")
+
     def test_fixing_item_resumes_the_highest_numbered_fix_file(self):
         # Catches: fix-10.md losing to fix-2.md in a string sort.
         item = {"key": "OMI-2", "stage": "fixing", "labels": []}

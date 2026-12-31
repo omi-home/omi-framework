@@ -1,8 +1,10 @@
 """SQLite connection for `<root>/.omi/board/board.db`: open, transactions, row updates."""
 import os
 import sqlite3
+import sys
 import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from ..workspace_root import _make_private, board_dir, check_root, id_prefix
@@ -29,6 +31,47 @@ def _switch_to_wal(conn, wait_seconds: float = 5.0) -> None:
         raise RootError(f"board.db cannot use WAL mode (journal mode is {mode}); put the workspace on a local disk")
 
 
+def _copy_before_upgrade(conn: sqlite3.Connection, root: Path) -> Path | None:
+    """Copy the board before the first missing migration, under the write lock so parallel opens make one copy.
+
+    A separate lock connection holds BEGIN IMMEDIATE: sqlite3.Connection.backup deadlocks if its source
+    connection holds a write transaction; closing it ends the transaction. Returns the copy's path."""
+    if not schema.pending(conn):
+        return None
+    target_dir = board_dir(root) / "backups"
+    lock = sqlite3.connect(board_dir(root) / "board.db", timeout=5, isolation_level=None)
+    try:
+        lock.execute("BEGIN IMMEDIATE")
+        if not schema.pending(conn):     # another process already upgraded while we waited for the lock
+            return None
+        version = len(schema.MIGRATIONS)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        target, counter = target_dir / f"board-before-v{version}-{stamp}.db", 0
+        created = False
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            while True:
+                try:
+                    target.touch(mode=0o600, exist_ok=False)
+                    created = True
+                    break
+                except FileExistsError:
+                    counter += 1
+                    target = target_dir / f"board-before-v{version}-{stamp}-{counter}.db"
+            dst = sqlite3.connect(target)
+            try:
+                conn.backup(dst)
+            finally:
+                dst.close()
+        except (OSError, sqlite3.Error) as exc:
+            if created:
+                target.unlink(missing_ok=True)
+            raise RootError(f"cannot copy board.db into {target_dir}: {exc}") from exc
+        return target
+    finally:
+        lock.close()
+
+
 def open_board(root: Path) -> sqlite3.Connection:
     """Check the root and config, open (creating if needed) the board with its pragmas, migrate it."""
     root = Path(root)
@@ -41,7 +84,17 @@ def open_board(root: Path) -> sqlite3.Connection:
         conn.execute("PRAGMA busy_timeout=5000")
         conn.execute("PRAGMA foreign_keys=ON")
         _switch_to_wal(conn)
-        schema.migrate(conn)
+        copy = _copy_before_upgrade(conn, root)
+        try:
+            schema.migrate(conn)
+        except BaseException:
+            if copy:
+                print(f"omi-board: the upgrade to v{len(schema.MIGRATIONS)} did not finish; "
+                      f"the board before it: {copy}", file=sys.stderr)
+            raise
+        if copy:
+            print(f"omi-board: board upgraded to v{len(schema.MIGRATIONS)}; the board before it: {copy}",
+                  file=sys.stderr)
         if not conn.execute("SELECT 1 FROM projects WHERE id=1").fetchone():
             conn.execute("INSERT OR IGNORE INTO projects(id, name) VALUES (1, ?)", (root.resolve().name,))
         if os.name != "nt":
