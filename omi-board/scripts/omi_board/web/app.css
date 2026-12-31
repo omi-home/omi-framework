@@ -457,6 +457,7 @@ i.dot.off { background: transparent; border: 1.5px solid var(--text-faint); }
 
 /* ---------- Docs tab ---------- */
 .v-docs .topbar .repo, .v-docs .topbar .search { visibility: hidden; }
+body:has(.tab[data-view="feedback"][aria-current="page"]) .topbar .repo { visibility: hidden; }
 .dtools { display: flex; gap: 8px; margin-bottom: 10px; }
 .dtable { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .drow { display: grid; grid-template-columns: 70px minmax(0, 1fr) 110px 150px 80px 90px; gap: 10px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 13px; }
