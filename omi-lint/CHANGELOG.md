@@ -1,3 +1,16 @@
+## 0.4.3 (2026-12-31)
+
+### Fixes
+
+- the plan check takes --repo . and an internal test
+- accept a Go package in the folder above its migrations
+- accept a test beside a web app's entry file
+- the plan check gives the verdict of the check
+- the plan check gives the verdict of the check
+- accept internal and build-tagged Go tests
+- a Go app may declare layers beside internal
+- the plan check skips paths the settings ignore
+
 ## 0.4.2 (2026-12-30)
 
 ### Fixes

@@ -1,3 +1,21 @@
+## 0.22.0 (2026-12-31)
+
+### Features
+
+- the plan skill limits the size of a task
+- init shows what the plan check could not check
+
+### Fixes
+
+- accept a Go package in the folder above its migrations
+- accept a test beside a web app's entry file
+- a Go app may declare layers beside internal
+
+### Other
+
+- the skills say what the checks do
+- the architecture check names each stack's layout
+
 ## 0.21.0 (2026-12-30)
 
 ### Features

@@ -1,3 +1,30 @@
+## 0.25.0 (2026-12-31)
+
+### Features
+
+- init shows what the plan check could not check
+
+### Fixes
+
+- resume a silent OpenCode stream that ends in a read timeout
+- a cut-off quality control keeps every row it can
+- a ruling omi-lint refuses goes back to the engineer
+- a task's own finding is not listed again
+- resume an OpenCode run whose stream went silent
+- gate goes on from a finished report
+- only whole closing words mark a previous finding fixed
+- a finding marked fixed does not stop the task
+- a re-review after a rebase reads the right commits
+- an error OpenCode recovered from does not fail the run
+- a Go app may declare layers beside internal
+
+### Other
+
+- _silent_error docstring names its last non-error event
+- comments cover a silent run too (F-308)
+- drop the always-true error check in _unavailable_events (F-302)
+- sample plans follow the Go layout
+
 ## 0.24.0 (2026-12-30)
 
 ### Features
