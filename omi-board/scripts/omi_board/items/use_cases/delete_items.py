@@ -79,17 +79,22 @@ def check_delete(p: Ports, keys: list[str], children: bool) -> list:
 def delete_items(p: Ports, keys: list[str], children: bool, reason, actor: str) -> list[str]:
     if not (reason and str(reason).strip()):
         raise BoardError("delete needs a reason (--reason <text>)")
-    ordered = check_delete(p, keys, children)
-    ids = {row["id"] for row in ordered}
-    parents = {row["parent_item_id"] for row in ordered
-               if row["parent_item_id"] is not None and row["parent_item_id"] not in ids}
+    # The write lock comes first, so nothing can change between the check and the erase; check_delete
+    # opens no transaction of its own, and the command's --dry-run calls it alone (the next task).
     with p.items.transaction():
+        ordered = check_delete(p, keys, children)
+        ids = {row["id"] for row in ordered}
+        # Every parent key is read before the first erase: an item gone earlier in the same
+        # delete is still the parent of one that goes later, circle of parents included.
+        parent_keys = {row["id"]: p.items.key_of(row["parent_item_id"]) for row in ordered}
+        parents = {row["parent_item_id"] for row in ordered
+                   if row["parent_item_id"] is not None and row["parent_item_id"] not in ids}
         for row in ordered:
             totals = p.items.run_totals(row["id"])
             p.deleted.add({
                 "project_id": row["project_id"], "number": row["number"], "key": row["key"],
                 "kind": row["kind"], "title": row["title"],
-                "parent_key": p.items.key_of(row["parent_item_id"]),
+                "parent_key": parent_keys[row["id"]],
                 "reason": str(reason).strip(), "actor": actor,
                 "deleted_at": stamp(datetime.now(timezone.utc)),
                 "runs": totals[0], "input_tokens": totals[1], "output_tokens": totals[2],

@@ -1,4 +1,6 @@
 """items/use_cases/delete_items.py: the rules that gate a delete, and the record it keeps."""
+import dataclasses
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -11,7 +13,7 @@ from omi_board.items.use_cases.delete_items import check_delete, delete_items
 from omi_board.items.use_cases.dependencies import add_dependency
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.items.use_cases.show_item import get_item
-from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+from omi_board.shared.adapters.sqlite.connection import board_file, open_board, transaction
 from omi_board.shared.domain.errors import BoardError
 from omi_board.shared.domain.stamps import stamp
 
@@ -316,3 +318,61 @@ def test_check_delete_returns_the_items_deepest_first(board):
     rows = check_delete(board[1], [feature], True)
     assert [r["key"] for r in rows] == [deeper, first, feature]
     assert [r["id"] for r in rows] == [get_item(board[1], k)["id"] for k in (deeper, first, feature)]
+
+
+class _WritesBeforeTheLock:
+    """The items repo with one change a second connection writes just before the write lock is taken."""
+
+    def __init__(self, inner, other, item_id):
+        self.inner, self.other, self.item_id = inner, other, item_id
+
+    def transaction(self):
+        self.other.execute("UPDATE items SET status='todo' WHERE id=?", (self.item_id,))
+        return self.inner.transaction()
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def test_a_change_just_before_the_transaction_refuses_the_delete(board):
+    target = _add(board, "task", "T")
+    _cancel(board, target)
+    conn, p = board
+    tid = get_item(p, target)["id"]
+    other = sqlite3.connect(board_file(conn), isolation_level=None)
+    try:
+        sneaky = dataclasses.replace(p, items=_WritesBeforeTheLock(p.items, other, tid))
+        with pytest.raises(BoardError) as exc:
+            delete_items(sneaky, [target], False, "dropped", "main")
+    finally:
+        other.close()
+    assert str(exc.value) == f"{target} is todo: only cancelled items are deleted"
+    assert get_item(p, target)["status"] == "todo"
+    assert p.deleted.list() == []
+
+
+def test_items_that_are_each_others_parent_keep_their_parent_keys(board):
+    first = _add(board, "task", "A")
+    second = _add(board, "task", "B", parent=first)
+    conn, p = board
+    with transaction(conn):   # a circle of parents, as edit --parent accepts one today
+        set_fields(p, first, "main", parent=second)
+    for key in (first, second):
+        _cancel(board, key)
+    assert _delete(board, [first], children=True) == [first, second]
+    records = {r["key"]: r for r in p.deleted.list()}
+    assert records[first]["parent_key"] == second
+    assert records[second]["parent_key"] == first
+    for key in (first, second):
+        with pytest.raises(BoardError):
+            get_item(p, key)
+
+
+def test_an_unknown_and_a_todo_key_name_both_and_delete_nothing(board):
+    todo = _add(board, "task", "T")
+    conn, p = board
+    with pytest.raises(BoardError) as exc:
+        _delete(board, ["OMI-9", todo])
+    assert str(exc.value) == f"unknown item OMI-9\n{todo} is todo: only cancelled items are deleted"
+    assert get_item(p, todo)["status"] == "todo"
+    assert p.deleted.list() == []
