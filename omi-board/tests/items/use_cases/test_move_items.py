@@ -82,17 +82,17 @@ def test_plan_task_among_three_refuses_every_key(board):
 
 def test_every_bad_key_is_named_before_the_first_write(board):
     epic = _add(board, "epic", "E")
-    feature = _add(board, "feature", "F")
-    a, b, c = _add(board, "bug", "A"), _add(board, "bug", "B"), _add(board, "bug", "C")
+    good = _add(board, "feature", "Good")
+    b, c = _add(board, "bug", "B"), _add(board, "bug", "C")
     _plan_task(board, b)
     conn, p = board
     with transaction(conn), pytest.raises(BoardError) as exc:
-        move_items(p, [a, b, c], epic, "main")
+        move_items(p, [good, b, c, "OMI-99"], epic, "main")
     message = str(exc.value)
+    assert "unknown item OMI-99" in message
     assert f"{b} is a task of docs/plans/p.md; import-plan would move it back" in message
     assert f"a bug cannot be in epic {epic}: an epic holds only feature, nfr, change" in message
-    assert all(_row(board, key)["parent"] is None for key in (a, b, c))
-    assert _row(board, feature)["status"] == "todo"
+    assert all(_row(board, key)["parent"] is None for key in (good, b, c))
 
 
 def test_bug_under_epic_uses_check_parent_message(board):
@@ -127,6 +127,33 @@ def test_parent_equal_or_below_item_is_refused(board, same):
         move_items(p, [top], target, "main")
     assert str(exc.value) == f"{top} cannot go under itself"
     assert _row(board, below)["parent"] == top
+
+
+def test_parent_cycle_ends_and_move_succeeds(board):
+    a = _add(board, "feature", "A")
+    b = _add(board, "feature", "B")
+    conn, p = board
+    with transaction(conn):
+        set_fields(p, b, "main", parent=a)
+        set_fields(p, a, "main", parent=b)
+    c = _add(board, "bug", "C")
+    with transaction(conn):
+        changes, warnings = move_items(p, [c], a, "main")
+    assert changes == [{"key": c, "changed": ["parent"]}]
+    assert warnings == []
+    assert _row(board, c)["parent"] == a
+
+
+def test_plan_feature_with_number_zero_moves_under_epic(board):
+    epic = _add(board, "epic", "E")
+    feature = _add(board, "feature", "F")
+    _plan_task(board, feature, number=0)
+    conn, p = board
+    with transaction(conn):
+        changes, warnings = move_items(p, [feature], epic, "main")
+    assert changes == [{"key": feature, "changed": ["parent"]}]
+    assert warnings == []
+    assert _row(board, feature)["parent"] == epic
 
 
 def test_repo_mismatch_moves_with_warning(board):

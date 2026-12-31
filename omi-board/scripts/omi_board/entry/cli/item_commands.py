@@ -80,6 +80,8 @@ def _cmd_edit(args, conn, root):
 def _cmd_move(args, conn, root):
     p = wiring.items_ports(conn, root)
     if args.parent is not None:
+        if args.reason is not None:
+            raise BoardError("a cancel reason needs --status cancelled")
         changes, warnings = move_items_case.move_items(p, args.keys, _nullable(args.parent), args.actor)
         _warn(warnings)
         if len(args.keys) == 1:

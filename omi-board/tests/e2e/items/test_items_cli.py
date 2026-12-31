@@ -805,6 +805,21 @@ class Items(unittest.TestCase):
         self.assertIn("OMI-2 is a task of plan.md; import-plan would move it back", err)
         self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["parent"], "OMI-1")
 
+    def test_move_with_reason_and_parent_is_refused_before_any_write(self):
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "add", "bug", "B")
+        code, out, err = run_cli(self.root, "move", "OMI-2", "--parent", "OMI-1", "--reason", "why")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("a cancel reason needs --status cancelled", err)
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-2")["parent"])
+        self.assertEqual([e["field"] for e in run_cli_json(self.root, "history", "OMI-2")], ["created"])
+        code, out, err = run_cli(self.root, "move", "OMI-2", "--stage", "done", "--reason", "why")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("a cancel reason needs --status cancelled", err)
+        self.assertEqual([e["field"] for e in run_cli_json(self.root, "history", "OMI-2")], ["created"])
+
     def test_move_several_keys_with_status_is_a_usage_error(self):
         run_cli(self.root, "add", "task", "A")
         run_cli(self.root, "add", "task", "B")
