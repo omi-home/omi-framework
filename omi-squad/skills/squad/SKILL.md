@@ -71,7 +71,7 @@ write them in `quick` form to a file and `omi_board.py finding add --item OMI-n 
 
 ## End of plan
 
-When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one `quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`. Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`) and run like any task. A `q` quoting a project constraint against the plan goes to the user; the plan or the project file is corrected, never settled here. The feature is `in_review` until quality control runs (`in_qc`), and `done` only after quality control passed. Then tell the user.
+When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the background: one `quick` review of the plan's whole diff since `init`, written to the feature item's `review.md`. Filter it with `review-feedback`; findings you accept become `bug` items (`omi_board.py add bug ...`) and run like any task. A `q` quoting a project constraint against the plan goes to the user; the plan or the project file is corrected, never settled here. The feature is `in_review` until quality control runs (`in_qc`), and `done` only after quality control passed. A `bug` under the feature clears its plan review; a second `review-plan` after the fixes is optional and main decides; without one the board says `plan review to come` and quality control warns, and neither blocks the release. Then tell the user.
 
 ## Quality control
 

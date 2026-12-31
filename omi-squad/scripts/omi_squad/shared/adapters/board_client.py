@@ -66,7 +66,10 @@ class BoardClient:
         self._live_call("live", "clear", key)
 
     def show(self, key: str) -> dict:
-        return self.call("show", key)
+        data = self.call("show", key)
+        if "deleted" in data:
+            raise SquadError(f"unknown item {key} (deleted {data['deleted']['deleted_at'][:10]})")
+        return data
 
     def doc(self, path: str) -> dict | None:
         """The board document of a workspace-relative spec/plan file or design folder; None when the board has none."""

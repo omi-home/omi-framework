@@ -43,6 +43,14 @@ class Skill(unittest.TestCase):
         _, body = _split(SKILL.read_text(encoding="utf-8"))
         self.assertIn("review-draft", body)
 
+    def test_skill_documents_plan_review_after_a_bug(self):
+        # Catches: main not told a bug clears the plan review and that skipping the second review only warns.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        end = body.split("## End of plan")[1].split("\n## ")[0]
+        for text in ("bug", "clears its plan review", "second `review-plan`", "main decides",
+                     "plan review to come", "quality control warns", "neither blocks the release"):
+            self.assertIn(text, end)
+
     def test_skill_documents_project_constraint_decision(self):
         # Catches: main sending an engineer to settle a contradiction instead of correcting the plan or project file.
         _, body = _split(SKILL.read_text(encoding="utf-8"))

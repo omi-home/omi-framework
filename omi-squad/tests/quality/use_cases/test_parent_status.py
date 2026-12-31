@@ -54,7 +54,8 @@ class Start(unittest.TestCase):
             with self.subTest(review=review):
                 p = ports({"OMI-1": "in_review"})
                 start(p, [{"key": "OMI-1", "has_plan": True, "plan_review": review}])
-                self.assertEqual(p.warnings.lines, ["OMI-1: its plan review never ended clean"] if warned else [])
+                self.assertEqual(p.warnings.lines,
+                                 ["OMI-1: no clean plan review since its last task or bug"] if warned else [])
                 self.assertEqual(p.board.statuses, {"OMI-1": "in_qc"})
 
     def test_a_refused_move_is_a_warning_and_the_next_feature_still_moves(self):

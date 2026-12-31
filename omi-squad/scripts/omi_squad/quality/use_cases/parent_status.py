@@ -17,7 +17,7 @@ def _move(p: Ports, key: str, status: str, only_from: tuple[str, ...] | None = N
 def start(p: Ports, features: list[dict]) -> None:
     for feature in features:
         if feature.get("has_plan") and (feature.get("plan_review") or {}).get("state") != "clean":
-            p.warnings.warn(f"{feature['key']}: its plan review never ended clean")
+            p.warnings.warn(f"{feature['key']}: no clean plan review since its last task or bug")
         _move(p, feature["key"], "in_qc")
 
 

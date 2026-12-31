@@ -1179,7 +1179,7 @@ class QualityControlRun(unittest.TestCase):
         warnings = FakeWarnings()
         stop = run(dataclasses.replace(self.ports(), warnings=warnings), self.sq, "sandbox/api")
         self.assertEqual((stop.kind, stop.detail), ("passed", ""))
-        self.assertEqual(warnings.lines, ["OMI-1: its plan review never ended clean"])
+        self.assertEqual(warnings.lines, ["OMI-1: no clean plan review since its last task or bug"])
 
     def test_a_board_that_refuses_the_status_changes_neither_report_nor_stop(self):
         self.fake.quality_control = self.agent_that(lambda: None)

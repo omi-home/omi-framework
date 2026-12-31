@@ -108,6 +108,82 @@ class Accept(unittest.TestCase):
         self.assertEqual(self.reports.report_text("OMI-2"), WHOLE_REPORT)
 
 
+SHARED_SPEC = "## Acceptance criteria\n- It runs\n"
+
+
+class SharedSpecBoard:
+    """Two features with one spec, a merged task under OMI-2, and no OMI-8 (deleted)."""
+
+    def __init__(self, statuses):
+        links = [{"kind": "spec", "target": "docs/specs/s.md"}]
+        self.items = {key: {"key": key, "kind": "feature", "status": status, "repo": "sandbox/api",
+                            "links": links} for key, status in statuses.items()}
+        self.items["OMI-3"] = {"key": "OMI-3", "kind": "task", "status": "done",
+                               "parent": "OMI-2", "repo": "sandbox/api"}
+        self.items["OMI-9"] = {"key": "OMI-9", "kind": "chore",
+                               "title": "Quality control before release of sandbox/api", "repo": "sandbox/api"}
+
+    def show(self, key):
+        assert key != "OMI-8", "a deleted key was asked of the board"
+        return self.items[key]
+
+    def call(self, verb, *args):
+        if verb == "list":
+            rows = list(self.items.values())
+            if "--status" in args:
+                rows = [r for r in rows if r.get("status") == args[args.index("--status") + 1]]
+            if "--repo" in args:
+                rows = [r for r in rows if r.get("repo") == args[args.index("--repo") + 1]]
+            return rows
+        if verb == "move":
+            key, flag, status = args
+            assert flag == "--status"
+            self.items[key]["status"] = status
+        return None
+
+
+class SharedCriterion(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.sq = Squad(root=Path(self._tmp.name), base_branch="develop", max_parallel=1, max_attempts=3,
+                        gate_slots=1, profiles={}, apps=[{"path": "sandbox/api"}], label="x")
+        self.board = SharedSpecBoard({"OMI-1": "in_review", "OMI-2": "in_review"})
+        self.warnings, self.develop = FakeWarnings(), "abc123"
+        self.reports = ReportFiles(self.sq, self.board, Git())
+        self.reports.make_run_folder("OMI-9")
+        self.p = SimpleNamespace(
+            reports=self.reports, board=self.board, warnings=self.warnings,
+            docs=SimpleNamespace(read=lambda path: SHARED_SPEC),
+            git=SimpleNamespace(hub_sha=lambda repo: self.develop, before=lambda *a: False),
+            release=SimpleNamespace(plugins=lambda host: None, last_tag=lambda host, pattern: None),
+            state=SimpleNamespace(merge_sha=lambda key: (self.develop, None)))
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def accept_last_open(self, rows):
+        self.reports.write_report("OMI-9", "develop: abc123\n\n" + HEAD + rows)
+        return accept(self.p, self.sq, "sandbox/api", None, "checked by hand")
+
+    def test_a_shared_criterion_keeps_the_reports_id_when_one_feature_reopened(self):
+        # Catches: criteria taken from features_since only, which drops a reopened feature and its row's id.
+        self.board.items["OMI-1"]["status"] = "in_progress"
+        self.accept_last_open("| OMI-1.1 | PASS | ran it |  |  |\n")
+        self.assertEqual((self.board.items["OMI-1"]["status"], self.board.items["OMI-2"]["status"]),
+                         ("in_progress", "done"))
+        self.assertEqual(self.warnings.lines, [])
+
+    def test_a_shared_criterion_settles_both_when_both_are_in_review(self):
+        self.accept_last_open("| OMI-1.1 | PASS | ran it |  |  |\n")
+        self.assertEqual((self.board.items["OMI-1"]["status"], self.board.items["OMI-2"]["status"]),
+                         ("done", "done"))
+
+    def test_a_feature_deleted_since_the_report_is_left_out(self):
+        self.accept_last_open("| OMI-1.1 | PASS | ran it |  |  |\n| OMI-8.1 | PASS | ran it |  |  |\n")
+        self.assertEqual((self.board.items["OMI-1"]["status"], self.board.items["OMI-2"]["status"]),
+                         ("done", "done"))
+
+
 def row(id_, result, evidence, accepted=None):
     return {"id": id_, "result": result, "evidence": evidence, "accepted": accepted, "text": f"text of {id_}"}
 

@@ -48,7 +48,11 @@ def _guarded(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
     try:
         stop = run_task_use.run_task(p, sq, key, **opts)
     except SquadError as exc:
-        return _free_unstarted(p, sq, key, Stop(key, "refused", str(exc)))
+        stop = Stop(key, "refused", str(exc))
+        try:
+            return _free_unstarted(p, sq, key, stop)
+        except SquadError:
+            return stop
     except Exception as exc:   # InfraError or a dead worker: a stop, never a missing key in `stops`
         stop = Stop(key, "infra", str(exc) if isinstance(exc, InfraError) else f"{type(exc).__name__}: {exc}")
         try:

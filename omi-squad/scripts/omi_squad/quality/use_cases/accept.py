@@ -31,7 +31,12 @@ def accept(p: Ports, sq: Squad, repo: str, ids: list[str] | None, reason: str) -
     # Before the write, so an error here accepts nothing.
     criteria = []
     if sha == p.git.hub_sha(repo):   # an older report says nothing about what was merged since
-        features = features_since(p, repo, unreleased_tasks(p, sq, repo))
+        items = {item["key"]: item for item in p.board.call("list", "--repo", repo)}
+        keys = list(dict.fromkeys(row["id"].rsplit(".", 1)[0] for row in rows))
+        features = [items[key] for key in keys if key in items]
+        seen = set(keys)
+        features += [item for item in features_since(p, repo, unreleased_tasks(p, sq, repo))
+                     if item["key"] not in seen]
         criteria = [row for feature in features for row in criteria_for(feature, p.docs.read)]
     p.reports.write_report(key, text)
     settle(p, criteria, rows)

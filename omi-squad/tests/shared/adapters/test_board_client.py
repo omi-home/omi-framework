@@ -61,6 +61,16 @@ class BoardClientTests(unittest.TestCase):
             self.board.show("OMI-99")
         self.assertTrue(str(ctx.exception).startswith("omi-board:"), str(ctx.exception))
 
+    def test_show_of_a_deleted_item_names_the_date(self):
+        # Catches: a deleted key answered as an ordinary item, or its deletion date lost.
+        self.board.call("add", "task", "T1")
+        self.board.call("move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        self.board.call("delete", "OMI-1", "--reason", "dropped")
+        date = self.board.call("list", "--deleted")[0]["deleted_at"][:10]
+        with self.assertRaises(SquadError) as ctx:
+            self.board.show("OMI-1")
+        self.assertEqual(str(ctx.exception), f"unknown item OMI-1 (deleted {date})")
+
     def test_config_error_is_config_error(self):
         (self.root / ".git").mkdir()
         with self.assertRaises(ConfigError):
