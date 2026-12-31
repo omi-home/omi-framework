@@ -928,6 +928,17 @@ class Schema(unittest.TestCase):
                                  "closed epic": "done", "closed": "done",
                                  "done epic": "done", "goes on": "in_progress"})
 
+    def test_migration_20_leaves_out_a_child_that_was_moved(self):
+        # Catches: a parent kept open, or closed, by an item that is a feedback report now.
+        after = self._statuses_after_20({
+            "epic": ("epic", "todo", False, None, []),
+            "the rest is done": ("feature", "todo", False, "epic", ["done", "todo"]),
+            "only child": ("feature", "todo", False, None, ["todo"]),
+            "only child, closed": ("feature", "todo", False, None, ["done"]),
+        }, moved={("the rest is done", 1), ("only child", 0), ("only child, closed", 0)})
+        self.assertEqual(after, {"epic": "done", "the rest is done": "done", "only child": "todo",
+                                 "only child, closed": "todo"})
+
     def test_older_board_migrates_on_open(self):
         # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
         root = make_root(self.tmp)

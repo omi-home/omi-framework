@@ -41,7 +41,7 @@ CREATE INDEX items_milestone_id ON items(milestone_id);
 """
 
 # Migration 20 gives the open parents of these kinds the status their children have, and logs it as `board`. A copy of
-# the rule at that version: a migration does not import a use case.
+# the rule at that version: a migration does not import a use case. A child that became a feedback report does not count.
 _PARENTS_FOLLOW_CHILDREN = f"""
 CREATE TEMP TABLE parent_status AS
 SELECT p.id, p.status AS old_status,
@@ -52,6 +52,7 @@ SELECT p.id, p.status AS old_status,
             ELSE 'todo' END AS new_status
 FROM items p JOIN items c ON c.parent_item_id = p.id
 WHERE p.kind IN ({{kinds}}) AND p.status NOT IN ('done','cancelled')
+  AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id = c.id)
 GROUP BY p.id;
 DELETE FROM temp.parent_status WHERE new_status = old_status;
 INSERT INTO item_events(item_id, actor, field, old_value, new_value)
