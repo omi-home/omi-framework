@@ -982,6 +982,28 @@ class Schema(unittest.TestCase):
         self.assertEqual(after, {"epic": "done", "the rest is done": "done", "only child": "todo",
                                  "only child, closed": "todo", "only child, started": "in_progress"})
 
+    def test_migration_21_keeps_every_file_locked(self):
+        # Catches: an upgrade that loses a file, or marks one run-only so that its lock is gone.
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:20]):
+            conn = open_board(root)
+            _seed_board(conn)
+            conn.execute("INSERT INTO item_files(item_id, path, action, origin) VALUES (3, 'tests/test_x.py', 'test', 'scope')")
+            columns = _columns(conn, ["item_files"])
+            before = _rows(conn, columns)
+            conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual(_rows(conn, columns), before)
+            self.assertGreater(len(before["item_files"]), 1)
+            self.assertEqual({r[0] for r in conn.execute("SELECT run_only FROM item_files")}, {0})
+            add = "INSERT INTO item_files(item_id, path, action, run_only) VALUES (3, ?, 'test', ?)"
+            conn.execute(add, ("tests/test_y.py", 1))
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(add, ("tests/test_z.py", 2))
+        finally:
+            conn.close()
+
     def test_older_board_migrates_on_open(self):
         # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
         root = make_root(self.tmp)

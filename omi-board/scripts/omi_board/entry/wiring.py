@@ -155,8 +155,8 @@ class _PlansItems:
     def set_fields(self, key, actor, **fields):
         return set_fields.set_fields(items_ports(self.conn), key, actor, **fields)
 
-    def set_files(self, key, files, actor):
-        return set_files.set_files(items_ports(self.conn), key, files, actor)
+    def set_files(self, key, files, actor, run_only=()):
+        return set_files.set_files(items_ports(self.conn), key, files, actor, run_only)
 
     def add_label(self, key, label, actor):
         return labels.add_label(items_ports(self.conn), key, label, actor)

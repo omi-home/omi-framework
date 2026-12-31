@@ -5,10 +5,11 @@ from pathlib import Path
 import pytest
 from helpers import workspace
 
-from omi_board.entry.wiring import field_feedback_ports, items_ports, plans_ports
+from omi_board.coordination.use_cases.locks import lock
+from omi_board.entry.wiring import coordination_ports, field_feedback_ports, items_ports, plans_ports
 from omi_board.field_feedback.use_cases.handle_report import same
 from omi_board.items.use_cases.set_fields import set_fields
-from omi_board.items.use_cases.show_item import get_item
+from omi_board.items.use_cases.show_item import get_item, item_dict
 from omi_board.plans.use_cases.import_plan import import_plan
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -304,3 +305,50 @@ def test_cancelling_both_tasks_of_a_report_makes_it_new(board):
             set_fields(items_ports(conn), task_key, "main", status="cancelled", reason="dropped")
     assert _report(conn, key)["status"] == "new"
     assert set(_report(conn, key)["fixes"]) == set(out["created"][1:])
+
+
+def _plan_of_two(plan, first, second):
+    """A plan of two tasks, each (its Files bullets, its step)."""
+    plan.write_text("# Shop Implementation Plan\n\n**Goal:** Sell things online.\n\n" + "".join(
+        f"### Task {n}: Task {n}\n\n**Files:**\n{files}\n\n**Depends:** none · **Risk:** low\n\n"
+        f"- [ ] **Step 1:** {step}\n\n" for n, (files, step) in enumerate((first, second), start=1)), encoding="utf-8")
+
+
+USES_A, USES_B = "- Test: `t.py` (uses a.py)", "- Test: `t.py` (uses b.py)"
+
+
+@pytest.mark.parametrize("first, second, depends, locks_both", [
+    pytest.param((USES_A, "Go."), (USES_B, "Go."), False, True, id="both-run"),
+    pytest.param((USES_A, "Extend `t.py`."), (USES_B, "Go."), False, True, id="first-edits"),
+    pytest.param((USES_A, "Extend `t.py`."), (USES_B, "Extend `t.py`."), True, False, id="both-name-it-in-a-step"),
+    pytest.param(("- Test: `t.py`", "Go."), ("- Test: `t.py`", "Go."), True, False, id="plain-tests"),
+    pytest.param(("- Modify: `a.py`", "Go."), ("- Modify: `a.py`", "Go."), True, False, id="both-modify"),
+    pytest.param(("- Create: `t.py`", "Go."), (USES_B, "Go."), True, True, id="first-creates"),
+    pytest.param(("- Modify: `t.py`\n" + USES_A, "Go."), ("- Modify: `t.py`", "Go."), True, False, id="modify-and-uses"),
+])
+def test_only_a_file_both_tasks_edit_makes_a_dependency_and_a_lock_conflict(board, first, second, depends, locks_both):
+    conn, root, plan = board
+    _plan_of_two(plan, first, second)
+    _, one, two = _import(conn, root, plan)["created"]
+    p, cp = items_ports(conn), coordination_ports(conn)
+    assert item_dict(p, get_item(p, two))["depends_on"] == ([one] if depends else [])
+    with transaction(conn):
+        lock(cp, one, "main")
+        if locks_both:
+            lock(cp, two, "main")
+        else:
+            with pytest.raises(BoardError, match=rf"locked: [at]\.py \({one}\)"):
+                lock(cp, two, "main")
+
+
+def test_a_reimport_marks_run_only_files(board):
+    conn, root, plan = board
+    other = ("- Create: `c.py`", "Go.")
+    _plan_of_two(plan, ("- Modify: `a.py`\n- Test: `t.py`", "Go."), other)
+    key = _import(conn, root, plan)["created"][1]
+    _plan_of_two(plan, ("- Modify: `a.py`\n" + USES_A, "Go."), other)
+    assert _import(conn, root, plan)["updated"] == [key]
+    p = items_ports(conn)
+    assert item_dict(p, get_item(p, key))["files"] == [
+        {"action": "modify", "path": "a.py"}, {"action": "test", "path": "t.py", "run_only": True}]
+    assert _import(conn, root, plan)["updated"] == []

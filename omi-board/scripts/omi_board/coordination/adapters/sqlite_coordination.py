@@ -9,7 +9,9 @@ class SqliteCoordination:
         return transaction(self.conn)
 
     def items_files_of(self, item_id):
-        return [r[0] for r in self.conn.execute("SELECT path FROM item_files WHERE item_id=? ORDER BY id", (item_id,))]
+        """The files the item edits: a test it only runs is not locked."""
+        return [r[0] for r in self.conn.execute(
+            "SELECT path FROM item_files WHERE item_id=? AND run_only=0 ORDER BY id", (item_id,))]
 
     def lock_holder(self, repo_path, path, exclude_item_id):
         row = self.conn.execute("SELECT i.key FROM file_locks l JOIN items i ON i.id=l.item_id"

@@ -62,10 +62,10 @@ class SqliteItems:
 
     def files_of(self, item_id):
         return self.conn.execute(
-            "SELECT action, path FROM item_files WHERE item_id=? ORDER BY id", (item_id,)
+            "SELECT action, path, run_only FROM item_files WHERE item_id=? ORDER BY id", (item_id,)
         ).fetchall()
 
-    def replace_files(self, item_id, files):
+    def replace_files(self, item_id, files, run_only=()):
         # A plan re-import replaces the plan's files; files the squad added during a run (`scope`) of an
         # item that is not done stay, so the task keeps what it already changed.
         row = self.conn.execute("SELECT status FROM items WHERE id=?", (item_id,)).fetchone()
@@ -77,8 +77,8 @@ class SqliteItems:
         scope_paths = set() if done else {r[0] for r in self.conn.execute(
             "SELECT path FROM item_files WHERE item_id=? AND origin='scope'", (item_id,))}
         self.conn.executemany(
-            "INSERT INTO item_files(item_id,path,action,origin) VALUES (?,?,?,'plan')",
-            [(item_id, path, action) for action, path in files if path not in scope_paths],
+            "INSERT INTO item_files(item_id,path,action,origin,run_only) VALUES (?,?,?,'plan',?)",
+            [(item_id, path, action, int(path in run_only)) for action, path in files if path not in scope_paths],
         )
 
     def add_files(self, item_id, paths, origin):
@@ -213,7 +213,7 @@ class SqliteItems:
             "repo": row["repo_path"], "plan_task_number": row["plan_task_number"],
             "parent": self.key_of(row["parent_item_id"]), "milestone": self.milestone_name(row["milestone_id"]),
             "labels": [r[0] for r in self.conn.execute("SELECT label FROM item_labels WHERE item_id=? ORDER BY label", (iid,))],
-            "files": [{"action": r[0], "path": r[1]} for r in self.files_of(iid)],
+            "files": [{"action": r[0], "path": r[1], **({"run_only": True} if r[2] else {})} for r in self.files_of(iid)],
             "depends_on": [r[0] for r in self.conn.execute(
                 "SELECT i.key FROM item_dependencies d JOIN items i ON i.id=d.depends_on_item_id"
                 " WHERE d.item_id=? AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id)"

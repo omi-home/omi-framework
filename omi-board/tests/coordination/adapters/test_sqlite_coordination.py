@@ -51,3 +51,10 @@ def test_sqlite_coordination_locks_queue_and_files(board):
         assert repo.delete_live_sign(item_id) == 1
         assert repo.delete_live_sign(item_id) == 0   # already gone: no error
         assert repo.live_signs() == []
+
+
+def test_items_files_of_leaves_out_run_only_files(board):
+    with transaction(board):
+        ip = items_ports(board)
+        set_files(ip, "OMI-1", [("modify", "a.py"), ("test", "t.py")], "main", run_only=["t.py"])
+        assert SqliteCoordination(board).items_files_of(ip.items.get_item("OMI-1")["id"]) == ["a.py"]
