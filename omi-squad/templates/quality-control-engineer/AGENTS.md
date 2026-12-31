@@ -11,7 +11,7 @@ evidence for every criterion: the exact command and an output excerpt, or a scre
 `PASS`, `FAIL`, and `CANNOT_CHECK`. For `FAIL`, state the expected and observed behavior and the likely files
 involved. For `CANNOT_CHECK`, explain why it could not be checked.
 
-Write the report to `/runs/<key>/acceptance.md` as you go: first the develop sha (`develop: <sha>`) and the
+Write the report to `/runs/<key>/acceptance.md` as you go: first the develop sha (`develop: <the full output of git rev-parse HEAD>`) and the
 table header `| id | result | evidence | expected vs seen | files |`, then each row as soon as it has its result.
 The run has a time limit of 120 minutes. When it stops the run, the squad keeps every whole row you wrote under
 this develop sha, and the next run asks only for the others.

@@ -3,6 +3,18 @@ import re
 from collections.abc import Callable
 
 RESULTS = ("PASS", "FAIL", "CANNOT_CHECK")
+PARTIAL = "partial:"   # the header line of the report a run that did not finish left
+
+
+def partial_line(text: str) -> str | None:
+    """The whole line of a report that starts with `partial:`, None without one."""
+    return next((line.strip() for line in text.splitlines() if line.strip().startswith(PARTIAL)), None)
+
+
+def _with_partial(text: str, line: str) -> str:
+    """Write `line` as the second line of a rendered report (after `develop: <sha>`)."""
+    head, _, rest = text.partition("\n")
+    return f"{head}\n{line}\n{rest}"
 
 
 def _parse_row(line: str) -> dict | None:

@@ -10,7 +10,7 @@ from unittest import mock
 from fake_ports import FakeContainers, FakeJobs, FakeWarnings
 from helpers import PLUGIN, git, make_repo, make_root, run_cli, write_acceptance
 from omi_squad.entry import wiring
-from omi_squad.quality.use_cases.accept import require_accepted
+from omi_squad.quality.use_cases.accept import accept, require_accepted
 from omi_squad.quality.use_cases.quality_control import run as quality_run
 from omi_squad.release.use_cases import start as start_use
 from omi_squad.release.use_cases.finish import finish
@@ -157,6 +157,21 @@ class Release(unittest.TestCase):
             os.utime(stale, (t, t))
         rows = require_accepted(wiring.quality_ports(self.sq, self.board), self.sq, "sandbox/api", sha)
         self.assertEqual([r["id"] for r in rows], ["OMI-1.1"])
+
+    def test_start_proceeds_when_a_partial_report_was_accepted(self):
+        # Catches: accept dropping the `partial:` line of a cut-off report, so the release gate sees an
+        # accepted report that the next quality-control run cannot carry over.
+        key, sha = self.accepted([("OMI-1.1", "PASS", "ran it", "", ""),
+                                  ("OMI-1.2", "CANNOT_CHECK", "no browser", "", "")])
+        path = self.root / ".omi" / "squad" / "runs" / key / "acceptance.md"
+        lines = path.read_text(encoding="utf-8").splitlines()
+        lines.insert(1, "partial: 1 of 2 criteria kept")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        result = accept(wiring.quality_ports(self.sq, self.board), self.sq, "sandbox/api", None, "by hand")
+        self.assertEqual(result["accepted"], ["OMI-1.2"])
+        self.assertEqual(path.read_text(encoding="utf-8").splitlines()[1], "partial: 1 of 2 criteria kept")
+        data = start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.assertEqual(data, {"version": "v0.1.0", "pr": 7})
 
     def test_start_proceeds_with_empty_report_for_sha(self):
         # F5: a release with no finished features: quality-control wrote an empty report for this sha.

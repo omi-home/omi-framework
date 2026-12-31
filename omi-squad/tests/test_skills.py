@@ -206,6 +206,16 @@ class Skill(unittest.TestCase):
         self.assertIn("squad-config set quality_control_docker on", section)
         self.assertIn("host", section)
 
+    def test_skill_documents_stalled_quality_control(self):
+        # Catches: main not told that a stalled quality control kept rows and that rerunning asks only for the rest.
+        lines = _split(SKILL.read_text(encoding="utf-8"))[1].splitlines()
+        cannot = next(i for i, line in enumerate(lines) if line.startswith("| `quality-control <repo> cannot_check:"))
+        stalled = [i for i, line in enumerate(lines)
+                   if line.startswith("| `quality-control <repo> stalled: ... <n> of <m> criteria kept`")]
+        self.assertEqual(len(stalled), 1)
+        self.assertGreater(stalled[0], cannot)
+        self.assertIn("run `<omi-squad> quality-control <repo>` again: it asks only for the rest", lines[stalled[0]])
+
     def test_quality_control_template_names_context(self):
         # Catches: the QC agent not told where the cited plans and the board snapshot are.
         text = (PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(encoding="utf-8")
@@ -225,7 +235,7 @@ class Skill(unittest.TestCase):
         from omi_squad.agents.use_cases.agent_run import RUN_SECONDS
         text = " ".join((PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(
             encoding="utf-8").split())
-        self.assertIn("first the develop sha (`develop: <sha>`) and the table header", text)
+        self.assertIn("first the develop sha (`develop: <the full output of git rev-parse HEAD>`) and the table header", text)
         self.assertIn("then each row as soon as it has its result", text)
         self.assertIn(f"time limit of {RUN_SECONDS['quality-control-engineer'] // 60} minutes", text)
 

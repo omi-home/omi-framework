@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401  (puts the plugin scripts on sys.path)
-from omi_squad.quality.domain.report import _render_report, parse_report, stand_in
+from omi_squad.quality.domain.report import _render_report, parse_report, partial_line, stand_in
 
 
 class ReportRoundTripTests(unittest.TestCase):
@@ -35,6 +35,17 @@ class ReportRoundTripTests(unittest.TestCase):
         row_lines = [line for line in rendered.splitlines() if line.startswith("| OMI-1.1")]
         self.assertEqual(len(row_lines), 1)
         self.assertEqual(" ".join(rows[0]["text"].split()), "first line second line")
+
+
+class PartialLine(unittest.TestCase):
+    def test_returns_the_whole_partial_line(self):
+        text = ("develop: abc123\n"
+                "partial: 1 of 2 criteria kept\n\n"
+                "| id | result | evidence | expected vs seen | files |\n")
+        self.assertEqual(partial_line(text), "partial: 1 of 2 criteria kept")
+
+    def test_none_without_a_partial_line(self):
+        self.assertIsNone(partial_line("develop: abc123\n\n| id | result |\n"))
 
 
 class StandIn(unittest.TestCase):

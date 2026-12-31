@@ -1,10 +1,9 @@
 """quality-control <repo>: write the criteria of the features since the last release, run the quality control
 agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows)."""
-import re
-
 from ..domain.criteria import criteria_for, merge_equal
 from ..domain.docker_changes import Resource, changes
-from ..domain.report import _carried_rows, _render_report, parse_report, stand_in
+from ..domain.report import (PARTIAL, _carried_rows, _render_report, _with_partial, parse_report, partial_line,
+                             stand_in)
 from ..ports import Board, Ports
 from .bugs import bug_files, create_bug, open_qc_bugs, sync_bug_files
 from .features_since import features_since, unreleased_tasks
@@ -16,7 +15,6 @@ from ...shared.domain.squad import Squad
 ROLE = "quality-control-engineer"
 LABEL = "quality-control"
 NOT_REPORTED = "not reported by the quality control agent"
-PARTIAL = "partial:"   # the header line of the report a run that did not finish left
 
 
 def _chore_key(board: Board, repo: str) -> str:
@@ -56,8 +54,9 @@ def _previous(p: Ports, sq: Squad, key: str, criteria: list[dict], new_sha: str)
     if not p.reports.has_report(key):
         return [], {row["id"] for row in criteria}
     prev_sha = p.reports.report_sha(key)
-    if prev_sha == new_sha and _partial(p.reports.report_text(key) or ""):
-        prev = {row["id"]: row for row in p.reports.rows(key) if row["evidence"] != NOT_REPORTED}
+    if prev_sha == new_sha and partial_line(p.reports.report_text(key) or ""):
+        prev = {row["id"]: row for row in p.reports.rows(key)
+                if row["evidence"] != NOT_REPORTED and not (sq.quality_control_docker and stand_in(row))}
         carried = [{**prev[row["id"]], "text": row["text"]} for row in criteria
                    if row["id"] in prev and _same(prev[row["id"]].get("text", ""), row["text"])]
         return carried, {row["id"] for row in criteria} - {row["id"] for row in carried}
@@ -104,10 +103,6 @@ def _merged_rows(criteria: list[dict], reported: list[dict], carried: list[dict]
     return rows
 
 
-def _partial(text: str) -> bool:
-    return re.search(rf"^{PARTIAL}", text, re.M) is not None
-
-
 def _whole_rows(text: str) -> list[dict]:
     """The rows of a report cut off while it was written: only a line closed by its last `|` counts."""
     return parse_report("\n".join(line for line in text.splitlines()
@@ -121,14 +116,15 @@ def _keep_partial(p: Ports, key: str, sha: str, criteria: list[dict], check_ids:
     for those). Else no row is kept and the agent's file goes. Returns the `<n> of <m> criteria kept` note, None
     when nothing was kept."""
     reported = []
-    if p.reports.has_report(key) and p.reports.report_sha(key) == sha:
+    prev_sha = p.reports.report_sha(key) if p.reports.has_report(key) else None
+    if prev_sha and len(prev_sha) >= 7 and sha.startswith(prev_sha):
         reported = [row for row in _whole_rows(p.reports.report_text(key) or "") if row["id"] in check_ids]
     if not reported and not carried:
         p.reports.remove_report(key)
         return None
     kept = f"{len({row['id'] for row in reported})} of {len(check_ids)} criteria kept"
-    head, _, rest = _render_report(sha, _merged_rows(criteria, reported, carried)).partition("\n")
-    p.reports.write_report(key, f"{head}\n{PARTIAL} {kept}\n{rest}")
+    text = _with_partial(_render_report(sha, _merged_rows(criteria, reported, carried)), f"{PARTIAL} {kept}")
+    p.reports.write_report(key, text)
     return kept
 
 

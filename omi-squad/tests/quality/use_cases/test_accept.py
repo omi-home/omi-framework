@@ -1,8 +1,58 @@
-"""The release-notes lines of what quality control did not really verify."""
+"""The release-notes lines of what quality control did not really verify, and accepting CANNOT_CHECK rows."""
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 import helpers  # noqa: F401  (puts the plugin scripts on sys.path)
-from omi_squad.quality.use_cases.accept import not_verified
+from omi_squad.quality.adapters.report_files import ReportFiles
+from omi_squad.quality.domain.report import partial_line
+from omi_squad.quality.use_cases.accept import accept, not_verified
+from omi_squad.shared.adapters.git import Git
+from omi_squad.shared.domain.squad import Squad
+
+
+HEAD = "| id | result | evidence | expected vs seen | files |\n|---|---|---|---|---|\n"
+PARTIAL_REPORT = ("develop: abc123\npartial: 0 of 2 criteria kept\n\n" + HEAD
+                  + "| OMI-1.1 | PASS | ran it |  |  |\n"
+                    "| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
+WHOLE_REPORT = ("develop: abc123\n\n" + HEAD
+                + "| OMI-1.1 | PASS | ran it |  |  |\n"
+                  "| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
+
+
+class FakeBoard:
+    def call(self, *args):
+        return [{"kind": "chore", "title": "Quality control before release of sandbox/api", "key": "OMI-2"}]
+
+
+class Accept(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.sq = Squad(root=Path(self._tmp.name), base_branch="develop", max_parallel=1, max_attempts=3,
+                        gate_slots=1, profiles={}, apps=[{"path": "sandbox/api"}], label="x")
+        self.reports = ReportFiles(self.sq, FakeBoard(), Git())
+        self.reports.make_run_folder("OMI-2")
+        self.p = SimpleNamespace(reports=self.reports)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_accept_of_a_partial_report_keeps_the_partial_line(self):
+        self.reports.write_report("OMI-2", PARTIAL_REPORT)
+        result = accept(self.p, self.sq, "sandbox/api", ["OMI-1.2"], "checked by hand")
+        self.assertEqual(result["accepted"], ["OMI-1.2"])
+        text = self.reports.report_text("OMI-2")
+        self.assertEqual(text.splitlines()[1], "partial: 0 of 2 criteria kept")
+        self.assertEqual(partial_line(text), "partial: 0 of 2 criteria kept")
+        rows = {r["id"]: r for r in self.reports.rows("OMI-2")}
+        self.assertEqual(rows["OMI-1.2"]["evidence"], "accepted: checked by hand")
+
+    def test_accept_of_a_whole_report_writes_no_partial_line(self):
+        self.reports.write_report("OMI-2", WHOLE_REPORT)
+        result = accept(self.p, self.sq, "sandbox/api", ["OMI-1.2"], "checked by hand")
+        self.assertEqual(result["accepted"], ["OMI-1.2"])
+        self.assertIsNone(partial_line(self.reports.report_text("OMI-2")))
 
 
 def row(id_, result, evidence, accepted=None):

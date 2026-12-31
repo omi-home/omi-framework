@@ -836,6 +836,83 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual((second.kind, len(self.fake.qc_argvs())), ("failed", agents))
         self.assertIn("OMI-1.2", second.detail)
 
+    def test_accept_after_a_cut_off_run_keeps_the_accepted_row_and_asks_for_the_rest(self):
+        # Catches: accept losing the `partial:` line, so the next run for this sha re-checks every criterion
+        # and drops the accepted row.
+        self.fake.quality_control = self.stalls_after(
+            lambda key, sha: HEAD + "| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
+        first = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(first.kind, "stalled")
+        self.assertIn("1 of 2 criteria kept", first.detail)
+        result = accept(self.ports(), self.sq, "sandbox/api", ["OMI-1.2"], "checked by hand")
+        self.assertEqual(result["accepted"], ["OMI-1.2"])
+        self.assertEqual(self.report(first.key).splitlines()[1], "partial: 1 of 2 criteria kept")
+        asked = []
+
+        def rest(key, sha):
+            asked.append((self.fake.runs(key) / "criteria.md").read_text(encoding="utf-8"))
+            return HEAD + "| OMI-1.1 | PASS | ran it |  |  |\n"
+
+        self.fake.quality_control = self.fake.quality_control_writes(rest)
+        second = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(len(asked), 1)
+        self.assertIn("OMI-1.1", asked[0])
+        self.assertNotIn("OMI-1.2", asked[0])
+        self.assertEqual(second.kind, "passed")
+        rows = {r["id"]: r for r in parse_report(self.report(first.key))}
+        self.assertEqual((rows["OMI-1.1"]["result"], rows["OMI-1.2"]["result"]), ("PASS", "CANNOT_CHECK"))
+        self.assertEqual(rows["OMI-1.2"]["accepted"], "checked by hand")
+        self.assertNotIn("partial:", self.report(first.key))
+        self.assertEqual(len(require_accepted(self.ports(), self.sq, "sandbox/api", self.sha)), 2)
+
+    def test_docker_on_rechecks_a_stand_in_row_of_a_partial_report(self):
+        # Catches: a stand-in PASS of a cut-off run carried over once real Docker is turned on.
+        self.fake.quality_control = self.stalls_after(
+            lambda key, sha: HEAD + "| OMI-1.1 | PASS | not on real Docker: fake |  |  |\n")
+        first = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(first.kind, "stalled")
+        self.assertIn("partial: 1 of 2 criteria kept", self.report(first.key))
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: HEAD + "| OMI-1.1 | PASS | ran on real Docker |  |  |\n"
+                                   "| OMI-1.2 | PASS | ran it |  |  |\n")
+        ports, sq = self.docker_on()
+        second = run(ports, sq, "sandbox/api")
+        self.assertEqual((second.kind, second.detail), ("passed", ""))
+        criteria = (self.fake.runs(first.key) / "criteria.md").read_text(encoding="utf-8")
+        self.assertIn("OMI-1.1", criteria)
+        self.assertIn("OMI-1.2", criteria)
+        rows = {r["id"]: r for r in parse_report(self.report(first.key))}
+        self.assertEqual((rows["OMI-1.1"]["evidence"], rows["OMI-1.2"]["evidence"]),
+                         ("ran on real Docker", "ran it"))
+
+    def test_a_cut_off_report_belongs_to_the_sha_or_a_prefix_of_at_least_seven_chars(self):
+        # Catches: a 6-char prefix (or another sha) trusted as this run's rows, or a 7-char prefix kept
+        # under the short sha instead of the full one.
+        key = self.board.call("add", "chore", "Quality control before release of sandbox/api",
+                              "--repo", "sandbox/api", "--level", "high")["key"]
+        for header, kept in ((self.sha, True), (self.sha[:7], True), (self.sha[:6], False),
+                             ("1" * 7, False), (None, False)):
+            with self.subTest(header=header):
+                path = self.fake.runs(key) / "acceptance.md"
+                path.unlink(missing_ok=True)
+                text = (f"develop: {header}\n\n" if header else "") + HEAD + "| OMI-1.1 | PASS | ok |  |  |\n"
+
+                def agent(slot, argv, cwd):
+                    path.write_text(text, encoding="utf-8")
+                    raise DockerTimeout("docker exec timed out after 7200 s", stdout="", stderr="")
+
+                self.fake.quality_control = agent
+                stop = run(self.ports(), self.sq, "sandbox/api")
+                self.assertEqual(stop.key, key)
+                if kept:
+                    self.assertIn("1 of 2 criteria kept", stop.detail)
+                    report = self.report(key)
+                    self.assertTrue(report.startswith(f"develop: {self.sha}\n"), report)
+                    self.assertEqual(report.splitlines()[1], "partial: 1 of 2 criteria kept")
+                else:
+                    self.assertNotIn("kept", stop.detail)
+                    self.assertFalse(path.exists())
+
     def test_a_failed_board_snapshot_keeps_the_partial_report(self):
         # Catches: the rows a cut-off run kept removed by a next run that stops before its agent starts.
         self.fake.quality_control = self.stalls_after(lambda key, sha: HEAD + "| OMI-1.1 | PASS | ok |  |  |\n")
