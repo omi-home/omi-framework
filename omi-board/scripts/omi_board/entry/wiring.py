@@ -32,7 +32,7 @@ from ..items.ports import Ports
 from ..items.use_cases import add_item, close_parent, dependencies, labels, links, set_fields, set_files
 from ..items.use_cases.history import history as history_case
 from ..items.use_cases.list_items import list_items as list_items_case
-from ..items.use_cases.show_item import get_item as show_get_item, item_dict as item_dict_case
+from ..items.use_cases.show_item import get_item as show_get_item, item_dict as item_dict_case, waits_for as show_waits_for
 from ..milestones.adapters.sqlite_milestones import SqliteMilestones
 from ..milestones.ports import Ports as MilestonesPorts
 from ..milestones.use_cases.list_milestones import list_milestones as list_milestones_case
@@ -368,8 +368,11 @@ class _ViewsItems:
     def list_items(self, **filters):
         return list_items_case(items_ports(self.conn), **filters)
 
-    def item_dict(self, row, full=False):
-        return item_dict_case(items_ports(self.conn), row, full)
+    def item_dict(self, row, full=False, waits=None):
+        return item_dict_case(items_ports(self.conn), row, full, waits)
+
+    def waits_for(self):
+        return show_waits_for(items_ports(self.conn))
 
     def get_item(self, key):
         return show_get_item(items_ports(self.conn), key)

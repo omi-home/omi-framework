@@ -117,6 +117,32 @@ def test_depends_on_leaves_out_a_moved_item(board):
     assert repo.item_dict(repo.get_item("OMI-3"))["depends_on"] == ["OMI-2"]
 
 
+def test_readiness_rows_in_two_queries_and_without_moved_items(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "feature", "F")
+        add_item(p, "OMI", "task", "Moved", parent="OMI-1")
+        add_item(p, "OMI", "task", "Blocker")
+        add_item(p, "OMI", "task", "Dependent")
+        moved_id, blocker_id, dependent_id = (repo.get_item(k)["id"] for k in ("OMI-2", "OMI-3", "OMI-4"))
+        conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                     " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (moved_id,))
+        repo.add_dependency(dependent_id, moved_id, False)
+        repo.add_dependency(dependent_id, blocker_id, False)
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        rows = repo.readiness_rows()
+    finally:
+        conn.set_trace_callback(None)
+    assert len(statements) == 2
+    assert rows == [
+        {"key": "OMI-1", "number": 1, "kind": "feature", "status": "todo", "parent": None, "depends_on": []},
+        {"key": "OMI-3", "number": 3, "kind": "task", "status": "todo", "parent": None, "depends_on": []},
+        {"key": "OMI-4", "number": 4, "kind": "task", "status": "todo", "parent": None, "depends_on": ["OMI-3"]},
+    ]
+
+
 def test_depends_on_leaves_out_a_report_moved_by_the_upgrade(tmp_path):
     root = make_root(tmp_path)
     with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:18]):

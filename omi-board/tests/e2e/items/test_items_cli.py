@@ -605,6 +605,77 @@ class Items(unittest.TestCase):
                          ["created", "milestone"])
         self.assertEqual(run_cli_json(self.root, "feedback", "show", "FB-1")["former_item"], "OMI-2")
 
+    def test_waits_for_follows_dependencies_and_done(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "add", "task", "C")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        run_cli(self.root, "depend", "OMI-3", "OMI-2")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["waits_for"], ["OMI-1"])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["waits_for"], ["OMI-2"])
+        run_cli(self.root, "move", "OMI-1", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["waits_for"], [])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["waits_for"], ["OMI-2"])
+        run_cli(self.root, "move", "OMI-2", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["waits_for"], [])
+
+    def test_parent_waits_for_its_children(self):
+        run_cli(self.root, "add", "epic", "E")
+        run_cli(self.root, "add", "feature", "F", "--parent", "OMI-1")
+        run_cli(self.root, "add", "task", "Blocker")
+        run_cli(self.root, "add", "task", "A", "--parent", "OMI-2")
+        run_cli(self.root, "add", "task", "B", "--parent", "OMI-2")
+        run_cli(self.root, "depend", "OMI-4", "OMI-3")
+        run_cli(self.root, "depend", "OMI-5", "OMI-3")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["waits_for"], ["OMI-3"])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["waits_for"], ["OMI-3"])
+        run_cli(self.root, "move", "OMI-3", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-4")["waits_for"], [])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["waits_for"], [])
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["waits_for"], [])
+
+    def test_list_carries_readiness_and_plan_fields(self):
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "add", "task", "Blocker")
+        run_cli(self.root, "add", "task", "T", "--parent", "OMI-1")
+        run_cli(self.root, "depend", "OMI-3", "OMI-2")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("UPDATE items SET plan_path='docs/plans/f.md' WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        got = {i["key"]: i for i in run_cli_json(self.root, "list")}
+        self.assertEqual(got["OMI-3"]["waits_for"], ["OMI-2"])
+        self.assertEqual(got["OMI-1"]["waits_for"], ["OMI-2"])
+        self.assertEqual((got["OMI-1"]["has_plan"], got["OMI-1"]["plan_review"]), (True, None))
+        self.assertEqual((got["OMI-3"]["has_plan"], got["OMI-3"]["plan_review"]), (False, None))
+
+    def test_list_over_300_items_uses_two_readiness_queries(self):
+        import argparse
+        from omi_board.entry.cli import item_commands
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.executemany(
+                    "INSERT INTO items(project_id, number, key, kind, title, body, status, priority)"
+                    " VALUES (1, ?, ?, 'task', ?, '', 'todo', 'p2')",
+                    [(n, f"OMI-{n}", f"T{n}") for n in range(1, 301)])
+            statements = []
+            conn.set_trace_callback(statements.append)
+            try:
+                args = argparse.Namespace(status=None, stage=None, kind=None, assignee=None,
+                                          milestone=None, label=None, repo=None)
+                data, _ = item_commands._cmd_list(args, conn, self.root)
+            finally:
+                conn.set_trace_callback(None)
+            self.assertEqual(len(data), 300)
+            readiness = sum(1 for s in statements if "i.kind, i.status" in s or "d.item_id, i.number" in s)
+            self.assertGreater(readiness, 0)
+            self.assertLessEqual(readiness, 2)
+        finally:
+            conn.close()
+
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(self.root), "add", "task", f"t{i}", "--json"],

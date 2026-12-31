@@ -141,6 +141,23 @@ class SqliteItems:
             + " AND ".join(where) + " ORDER BY i.number", params
         ).fetchall()
 
+    def readiness_rows(self):
+        rows = self.conn.execute(
+            "SELECT i.id, i.number, i.key, i.kind, i.status, p.key FROM items i "
+            "LEFT JOIN items p ON p.id=i.parent_item_id WHERE i.project_id=1 AND NOT EXISTS "
+            "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) ORDER BY i.number"
+        ).fetchall()
+        deps = {}
+        for item_id, _, dep_key in self.conn.execute(
+            "SELECT d.item_id, i.number, i.key FROM item_dependencies d JOIN items i ON i.id=d.depends_on_item_id "
+            "WHERE i.project_id=1 AND NOT EXISTS "
+            "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) ORDER BY i.number"
+        ):
+            deps.setdefault(item_id, []).append(dep_key)
+        return [{"key": key, "number": number, "kind": kind, "status": status,
+                 "parent": parent, "depends_on": deps.get(item_id, [])}
+                for item_id, number, key, kind, status, parent in rows]
+
     def item_dict(self, row, full=False):
         from ..domain.catalog import effective_level
         iid = row["id"]
@@ -161,6 +178,9 @@ class SqliteItems:
             "links": [{"kind": r[0], "target": r[1]} for r in self.conn.execute(
                 "SELECT kind,target FROM item_links WHERE item_id=? ORDER BY id", (iid,)
             )],
+            "has_plan": row["plan_path"] is not None,
+            "plan_review": None if row["plan_review"] is None else
+                           {"state": row["plan_review"], "findings": row["plan_review_findings"]},
         }
         if full:
             data["body"] = row["body"]

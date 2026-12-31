@@ -301,6 +301,45 @@ class Snapshot(unittest.TestCase):
         self.assertEqual((got[self.t2]["level"], got[self.t2]["effective_level"]), (None, "low"))
 
 
+    def test_waits_for_and_plan_fields(self):
+        run_cli(self.root, "add", "task", "Blocker")
+        run_cli(self.root, "depend", self.t3, "OMI-5")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("UPDATE items SET plan_path='docs/plans/shop.md', plan_review='open',"
+                             " plan_review_findings=2 WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        items = self.items()
+        self.assertEqual(items[self.t3]["waits_for"], ["OMI-5"])
+        self.assertEqual(items[self.t1]["waits_for"], [])
+        self.assertEqual((items["OMI-1"]["has_plan"], items["OMI-1"]["plan_review"]),
+                         (True, {"state": "open", "findings": 2}))
+        self.assertEqual((items[self.t3]["has_plan"], items[self.t3]["plan_review"]), (False, None))
+
+    def test_readiness_queries_over_300_items(self):
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.executemany(
+                    "INSERT INTO items(project_id, number, key, kind, title, body, status, priority)"
+                    " VALUES (1, ?, ?, 'task', ?, '', 'todo', 'p2')",
+                    [(n, f"OMI-{n}", f"T{n}") for n in range(5, 305)])
+        finally:
+            conn.close()
+        statements = []
+        self.conn.set_trace_callback(statements.append)
+        try:
+            snap = snapshot(views_ports(self.conn))
+        finally:
+            self.conn.set_trace_callback(None)
+        self.assertEqual(len(snap["items"]), 304)
+        readiness = sum(1 for s in statements if "i.kind, i.status" in s or "d.item_id, i.number" in s)
+        self.assertGreater(readiness, 0)
+        self.assertLessEqual(readiness, 2)
+
+
 class SnapshotWholeDict(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -341,7 +380,8 @@ class SnapshotWholeDict(unittest.TestCase):
                 {"key": "OMI-1", "kind": "feature", "title": "Shop", "status": "todo", "stage": None,
                  "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
                  "estimate": None, "repo": None, "plan_task_number": None, "parent": None, "milestone": None,
-                 "labels": [], "files": [], "depends_on": [], "links": [], "rechecking": False, "queued": False,
+                  "labels": [], "files": [], "depends_on": [], "links": [], "waits_for": [], "has_plan": False,
+                  "plan_review": None, "rechecking": False, "queued": False,
                  "live": None,
                  "stage_since": None, "stage_before": None, "cost_usd": 0, "runs": 0, "last_run": None,
                  "open_findings": 0, "trail": {}, "reworks": {},
@@ -349,7 +389,8 @@ class SnapshotWholeDict(unittest.TestCase):
                 {"key": "OMI-2", "kind": "task", "title": "Build it", "status": "todo", "stage": None,
                  "priority": "p2", "assignee": None, "risk": None, "level": None, "effective_level": "low",
                  "estimate": None, "repo": None, "plan_task_number": None, "parent": "OMI-1", "milestone": None,
-                 "labels": [], "files": [], "depends_on": [], "links": [], "rechecking": False, "queued": False,
+                  "labels": [], "files": [], "depends_on": [], "links": [], "waits_for": [], "has_plan": False,
+                  "plan_review": None, "rechecking": False, "queued": False,
                  "live": None,
                  "stage_since": None, "stage_before": None, "cost_usd": 0.31, "runs": 1,
                  "last_run": {"slot": "eng-1", "outcome": "pass", "model": "opus", "at": "T"},

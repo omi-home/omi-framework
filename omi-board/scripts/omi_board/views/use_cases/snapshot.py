@@ -35,9 +35,9 @@ def _rework_stage(events, i) -> str:
     return events[i]["old_value"]
 
 
-def _item_extra(p: Ports, row, stage_events, queued_keys, signs) -> dict:
+def _item_extra(p: Ports, row, stage_events, queued_keys, signs, waits) -> dict:
     key, item_id = row["key"], row["id"]
-    data = p.items.item_dict(row)
+    data = p.items.item_dict(row, waits=waits)
     events = stage_events.get(item_id, [])
     trail, reworks = {}, {}
     for i, e in enumerate(events):
@@ -98,6 +98,7 @@ def _feedback_rows(p: Ports) -> list[dict]:
 
 
 def snapshot(p: Ports) -> dict:
+    waits = p.items.waits_for()
     stage_events = p.views.stage_events()
     signs = p.coordination.live_signs()
     queue = p.coordination.queue_list()
@@ -108,7 +109,7 @@ def snapshot(p: Ports) -> dict:
         "project": p.views.project_name(),
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "milestones": p.milestones.list_milestones(),
-        "items": [_item_extra(p, r, stage_events, queued_keys, signs) for r in p.items.list_items()],
+        "items": [_item_extra(p, r, stage_events, queued_keys, signs, waits) for r in p.items.list_items()],
         "locks": p.coordination.locks(),
         "queue": queue,
         "findings": _unhandled_findings(p),

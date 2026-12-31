@@ -38,7 +38,8 @@ def _cmd_template(args, conn, root):
 def _cmd_list(args, conn, root):
     p = wiring.items_ports(conn, root)
     rows = list_items_case.list_items(p, status=args.status, stage=args.stage, kind=args.kind, assignee=args.assignee, milestone=args.milestone, label=args.label, repo=args.repo)
-    data = [show_item.item_dict(p, r) for r in rows]
+    waits = show_item.waits_for(p)
+    data = [show_item.item_dict(p, r, waits=waits) for r in rows]
     return data, _table(data)
 
 
