@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from fake_board import run_board
-from fake_squad import FakeSquad
+from fake_squad import FakeSquad, result_json
 from helpers import commit, run_cli
 
 PLAN = "docs/plans/draft.md"
@@ -146,6 +146,35 @@ class ReviewDraftCli(unittest.TestCase):
         self.assertEqual(code, 0, (out, err))
         self.assertEqual(sorted(p.name for p in folder.iterdir()), ["index.html"])
         self.assertEqual((folder / "index.html").read_text(encoding="utf-8"), "<h1>new</h1>\n")
+
+    def test_missing_design_folder_refused_and_lock_free(self):
+        (self.fake.root / PLAN).write_text(TEXT.replace(
+            "**Depends:** none · **Risk:** medium\n",
+            "**Depends:** none · **Risk:** medium\n**Design:** `docs/design/none/index.html`\n"), encoding="utf-8")
+        self.board.call("import-plan", PLAN, "--repo", REPO)
+        for _ in range(2):
+            code, _, err = self.review()
+            self.assertEqual(code, 1, (code, err))
+            self.assertIn("docs/design/none: no such design folder", err)
+        self.assertEqual(self.runs(), [])
+
+    def test_infra_reviewer_exit_3_records_nothing(self):
+        self.fake.reviewer = lambda slot, argv, cwd: result_json(ok=False)
+        code, out, err = self.review()
+        self.assertEqual(code, 3, (out, err))
+        self.assertIn(f"{PLAN} infra:", out)
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        shown = self.board.call("doc", "review-show", PLAN)
+        self.assertEqual((shown["next"], shown["findings"]), ("review", []))
+
+    def test_answers_file_with_bom_is_recorded(self):
+        self.fake.reviewer = self.fake.reviewer_writes(FINDING, "No findings.")
+        code, _, err = self.review()
+        self.assertEqual(code, 10, (code, err))
+        self.answers.write_text("\ufeff1: fixed\n", encoding="utf-8")
+        code, out, err = self.review("--answers", str(self.answers))
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(out.strip(), f"{PLAN} clean")
 
     def test_missing_answers_file_and_plan_file(self):
         answer = self.fake.tmp / "gone.md"

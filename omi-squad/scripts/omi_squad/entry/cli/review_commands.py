@@ -10,7 +10,7 @@ from ...quality.use_cases.quality_control import run as quality_run
 from ...shared.adapters import settings_file
 from ...shared.adapters.board_client import BoardClient
 from ...shared.domain.errors import SquadError
-from .output import _stops_out
+from .output import _stop_line, _stops_out
 
 
 def _cmd_quality_control(args, root):
@@ -40,7 +40,7 @@ def _cmd_review_draft(args, root):
         source = source if source.is_absolute() or source.exists() else root / source
         if not source.is_file():
             raise SquadError(f"{args.answers}: no such file")
-        answers = source.read_text(encoding="utf-8")
+        answers = source.read_text(encoding="utf-8-sig")
     plan_rel = Path(args.plan).as_posix()
     if not (root / plan_rel).is_file():
         raise SquadError(f"{args.plan}: no such plan file")
@@ -48,7 +48,7 @@ def _cmd_review_draft(args, root):
                                                    answers=answers)
     data = {"key": stop.key, "kind": stop.kind, "detail": stop.detail, "warnings": warnings}
     lines = [f"warning: {w}" for w in warnings]
-    lines.append(f"{stop.key} {stop.kind}" + (f": {stop.detail}" if stop.detail else ""))
+    lines.append(_stop_line(stop))
     code = 0 if stop.kind in ("clean", "reviewed") else 3 if stop.kind == "infra" else 10
     return data, "\n".join(lines), code
 

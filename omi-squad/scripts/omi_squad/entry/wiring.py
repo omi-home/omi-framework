@@ -35,6 +35,7 @@ from ..shared.adapters.settings_file import repo_of
 from ..shared.adapters.run_files import RunFiles
 from ..shared.adapters.run_state import RunState
 from ..shared.adapters.stderr_warnings import StderrWarnings
+from ..shared.domain.errors import SquadError
 from ..shared.domain.paths import runs_dir
 from ..agents.adapters.feedback_board import FeedbackBoard
 from ..agents.adapters.files import RealFiles
@@ -76,6 +77,8 @@ class _PlanRuns(RunFiles):
 
     def copy_design(self, key: str, rel: str) -> None:
         src = Path(self.sq.root) / rel
+        if not src.is_dir():
+            raise SquadError(f"{rel}: no such design folder")
         target = Path(runs_dir(self.sq, key)) / "design" / src.name
         shutil.rmtree(target, ignore_errors=True)
         shutil.copytree(src, target)
