@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from fake_ports import FakeBoard, FakeFiles, FakeState, lint_payload, pipeline_fake_ports, violation
 from fake_squad import PipelineBase, ReviewAgents
-from omi_squad.agents.domain.report import Outcome
+from omi_squad.agents.domain.report import Outcome, parse_report
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import run_task as run_task_use
 from omi_squad.pipeline.use_cases.review import review
@@ -411,11 +411,22 @@ class RescueFirst(PipelineBase):
     def _ports(self, report=None, rescue_error=None, resumed=Outcome("infra", "stop here")):
         """Real ports; `rescue` records the killed run as the real one does. `self.seen` is the order of calls."""
         self.seen = seen = []
+        self.collect_args = []
         test, ports = self, self.ports()
 
         class Agents:
             def __getattr__(self, name):
                 return getattr(ports.agents, name)
+
+            def collect(self, key, finished=False):
+                test.collect_args.append(finished)
+                folder = test.fake.runs(key)
+                report_text = (folder / "report.md").read_text(encoding="utf-8") \
+                    if finished and (folder / "report.md").exists() else ""
+                report = parse_report(report_text) if finished else {"status": None, "question": ""}
+                if report["status"] is None:
+                    return Outcome("infra", "the killed run failed")
+                return Outcome("ok" if report["status"] == "DONE" else report["status"].lower(), report["question"])
 
             def rescue(self, key):
                 seen.append("rescue")
@@ -428,7 +439,7 @@ class RescueFirst(PipelineBase):
                 (folder / "run-1.json").write_text(json.dumps({"meta": {
                     "profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
                     "account": "A", "run_id": run_id, "slot": "engineer", "role": "engineer"},
-                    "stdout": "", "timed_out": True}), encoding="utf-8")
+                    "stdout": ""}), encoding="utf-8")
                 if report:
                     (folder / "report.md").write_text(report, encoding="utf-8")
 
@@ -461,18 +472,21 @@ class RescueFirst(PipelineBase):
         self.assertEqual((stop.kind, self.seen), ("uncollected", ["rescue", "/runs/OMI-2/report-nudge.md", "gate"]))
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
 
-    def test_recover_with_a_done_report_and_a_failed_last_run_resumes_the_engineer_once(self):
-        # Catches: the recovered run's failure stopping as infra for main even though the engineer wrote a
-        # DONE report, so the recovery is parked and the same stop names `run` and fails the same way
-        # forever; instead the engineer resumes once, uncounted, and a second infra failure of that resume
-        # stops as infra.
+    def test_recover_after_a_failed_run_with_a_done_report_runs_no_engineer(self):
+        # Catches: a recovered failed run with a valid DONE report asking the engineer to write it again
+        # instead of going on to the gate.
         self.board.move_stage("OMI-2", "running")
-        ports = self._ports("Status: DONE\nRulings: none\n", resumed=Outcome("infra", "stop here"))
-        ports.agents.collect = lambda key: Outcome("infra", "the killed run failed")
-        stop = self._run(ports, start="recover")
-        self.assertEqual((stop.kind, stop.detail, self.seen),
+        stop = self._run(self._ports("Status: DONE\nRulings: none\n"), start="recover")
+        self.assertEqual((stop.kind, self.seen, self.collect_args), ("uncollected", ["rescue", "gate"], [True]))
+
+    def test_recover_after_a_failed_run_without_a_report_asks_for_it(self):
+        # Catches: a recovered failed run with no valid report stopping as infra for main instead of
+        # resuming the engineer once, uncounted, to write it; a second infra failure stops as infra.
+        self.board.move_stage("OMI-2", "running")
+        stop = self._run(self._ports(resumed=Outcome("infra", "stop here")), start="recover")
+        self.assertEqual((stop.kind, stop.detail, self.seen, self.collect_args),
                          ("infra", "stop here; resume with `omi_squad.py gate OMI-2`",
-                          ["rescue", "/runs/OMI-2/report-nudge.md"]))
+                          ["rescue", "/runs/OMI-2/report-nudge.md"], [True]))
         self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)   # the resume is not an attempt
 
     def test_run_with_a_profile_resumes_a_killed_run_on_it(self):

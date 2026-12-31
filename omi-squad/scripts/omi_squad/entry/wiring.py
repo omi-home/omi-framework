@@ -111,8 +111,8 @@ class _Agents:
     def agent_run(self, key: str, **kwargs):
         return agents_agent_run.agent_run(self._ports(), self.sq, key, **kwargs)
 
-    def collect(self, key: str):
-        return agents_collect.collect(self._ports(), key)
+    def collect(self, key: str, finished: bool = False):
+        return agents_collect.collect(self._ports(), key, finished=finished)
 
     def rescue(self, key: str) -> None:
         agents_rescue.rescue(self._ports(), self.sq, key)

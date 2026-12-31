@@ -68,11 +68,12 @@ def _summary(p: Ports, key: str, report: dict) -> None:
     p.files.write(key, "summary.md", "\n".join(lines))
 
 
-def collect(p: Ports, key: str) -> Outcome:
+def collect(p: Ports, key: str, finished: bool = False) -> Outcome:
     """Record unrecorded runs, then read the latest one and the report. Safe to run again. Then forward the run's
-    framework issues, whatever the outcome (their lines are warnings)."""
+    framework issues, whatever the outcome (their lines are warnings). `finished` says the caller knows the run
+    has finished, so a failed engineer run's valid report.md is collected as if it had timed out."""
     try:
-        return _collect(p, key)
+        return _collect(p, key, finished)
     finally:
         _forward_issues(p, key)
 
@@ -87,7 +88,7 @@ def _forward_issues(p: Ports, key: str) -> None:
         p.warnings.warn(line)
 
 
-def _collect(p: Ports, key: str) -> Outcome:
+def _collect(p: Ports, key: str, finished: bool = False) -> Outcome:
     state = p.state.load(key)
     files = run_names(p, key)
     if not files:
@@ -95,9 +96,9 @@ def _collect(p: Ports, key: str) -> Outcome:
     latest = [_record(p, key, state, f) for f in files][-1]
     p.state.save(key, state)
     if not latest["ok"]:
-        # A finished-but-hung engineer run, marked timed_out by agent_run (harness-neutral: a session
-        # proves nothing for opencode), with a valid report.md. Without the flag: unchanged infra.
-        hung = latest["role"] == "engineer" and latest["timed_out"]
+        # A finished engineer run, marked timed_out by agent_run or known finished by the caller
+        # (harness-neutral: a session proves nothing for opencode), with a valid report.md.
+        hung = latest["role"] == "engineer" and (finished or latest["timed_out"])
         report = parse_report(p.files.read(key, "report.md") or "") if hung else None
         if report is None or report["status"] is None:
             # An engineer run cut off by the output limit (the adapter's typed flag, not its error text):
