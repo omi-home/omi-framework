@@ -1,3 +1,50 @@
+## 0.26.0 (2026-12-31)
+
+### Features
+
+- quality control has its own flow
+- a live sign carries a count
+- add the delete command
+- delete cancelled items and keep a record
+- cancel a parent with its children
+- move several items to a parent
+- Ready and Waiting on the Kanban and in the filters
+- a parent's status and progress on the page
+- record a plan's review
+- list and show say ready or waiting
+- work out a parent's progress
+- tell what an item waits for
+- a parent's status follows its children
+- store quality control, plan review and deleted items
+
+### Fixes
+
+- claim no review or quality control that never ran
+- cover done and blocked quality steps, drop unused slot wait
+- show the In QC pill only while a quality run is on
+- address review of the delete command
+- address review of the delete rules
+- cancel a moved item by its old key
+- cover unknown keys, cycles and move reason guard
+- call the waiting-for-main reason needs main (F-330)
+- hide the repo filter on the Feedback page (F-320)
+- cover readiness branches and tidy snapshot test
+- the upgrade sets a parent after every parent below it
+- the upgrade closes a parent whose open child was moved (F-319)
+
+### Other
+
+- note that list --deleted takes no other filter (F-338)
+- name the criterion count in onlySignsChanged
+- pin the stopped quality pill
+- keep DeletedItems.list off the Protocol until a use case names it
+- normalize whitespace in the waiting card smoke check
+- drop the dead containerDone filter check (F-329)
+- list plan-review among top-level commands
+- keep doc diff example in one span (F-317)
+- tighten the parent status rule and drop unused constants
+- former_item_id is also set by feedback adopt (F-323)
+
 ## 0.25.0 (2026-12-31)
 
 ### Features
