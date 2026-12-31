@@ -39,13 +39,24 @@ python omi-lint/scripts/omi-lint.py db plan-check <script.sql>
 - `check --task FILE` judges the committed change of `<root>/<task.repo>` against a `lint.json`
   task file, after the tree's lines: files outside the task's Files (`scope`), lost tests,
   assertions, comments or `shortcut:` markers, duplicate or hidden tests, added test files
-  no verify command runs, and `Proof:` lines of the report that do not name a changed file
-  and a real test (`proof`). Rules on a change always block, in every `skills.mode`. A `Proof:`
-  line must have the form `Proof: <file>:<line> <change> -> <test> failed`: the file is changed
-  by the branch, its line is inside the file at HEAD, and every test it names exists at HEAD;
-  free-text test names are never called missing, and a proof of a `.js`, `.jsx`, `.mjs`, `.cjs`,
-  `.ts`, `.tsx`, `.mts`, `.cts` or `.vue` file has only such names. `allow: proof` turns the rule
-  off, as does a report file that is not there; `omi-check.py --task` never judges the report. `linters` runs the project's own commands (`apps[].lint`): each
+  no verify command runs, and `Proof:` lines of the report that do not name a real file and
+  a real test (`proof`). Rules on a change always block, in every `skills.mode`. A `Proof:`
+  line has the form `Proof: <file>:<line>[-<line>][,<line>...] <change> -> <test> failed`:
+  one line may hold more than one proof (`3,7-9`): every named line exists in the file at HEAD,
+  every test named after `->` exists at HEAD
+  (free-text test names are never called missing for `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`,
+  `.tsx`, `.mts`, `.cts` or `.vue` files), and one line may hold more than one proof. The path
+  is tried as written, then without `<task.repo>/` or its last folder; it must name a file
+  changed by the branch, or an unchanged file at HEAD when the change touches a test file
+  (a task that adds only tests proves on production code). `Proof: none (<reason>)` names
+  nothing. `allow: proof` turns the rule off, as does a report file that is not there;
+  `omi-check.py --task` never judges the report. A `Ruling: <path> <reason>` line of the report
+  (also after `Rulings: `) excuses a file outside Files: omi-lint prints it with
+  `(explained by a Ruling line)` and exits 0, but it stays in `"change"` so the squad gate
+  still stops for main on it. `Ruling: comment <path> <reason>` excuses a lost comment and
+  removes it from `"change"`. Lost tests, assertions and `shortcut:` markers are never
+  excused. Both kinds of excused violation appear in the JSON key `"ruled"`; the exit code is 1
+  only for violations not in `"ruled"`. `linters` runs the project's own commands (`apps[].lint`): each
   one of an app of the repo that the change touches, or, when it has `paths`, that changes under
   one of them; a path under two apps belongs to the deepest one. The command runs in the app's
   folder, its output goes to stderr, and an exit other than 0 is a violation. Only
@@ -55,7 +66,15 @@ python omi-lint/scripts/omi-lint.py db plan-check <script.sql>
   workspace-relative path; only its changed files that are not tests are looked at, and a line the
   coverage file does not name is no finding. It is a report: it exits 0 with or without findings,
   and 2 when a file cannot be read or is of another form. `--json` prints `{"untested": [...]}`.
-- `plan PATH` checks a plan's `Create:` paths against the layout (the old `--plan PATH` job).
+- `plan PATH` checks a plan's `Create:` paths against the layout (the old `--plan PATH` job;
+  `--repo .`, `--repo ./` or an empty repo counts as no repo). It prints one line per finding
+  (`Task <n>: <path>: <problem> → <fix>`) and exits 1 when there is one. It also prints on
+  stdout `warning: architecture rules off: layers, flat files and mirrored tests are not checked
+  (skills.architecture)` when `skills.architecture` is false and a non-database app has no
+  `layers`, and `warning: outside every app of skills.apps, not checked: <path>, ...; register the
+  app with the setup skill first` for created code paths outside every registered app; neither
+  warning changes the exit code. Without `.omi/omi-setting.json` it prints `architecture rules off`
+  and exits 0.
 - `baseline` accepts all current violations (the old `--write-baseline`).
 - `db docs` prints the Mermaid erDiagram of a project's database.
 - `db entry` writes a PostgreSQL database project's `schema.sql` in load order.
@@ -68,7 +87,8 @@ listed automatically, reported back instead of refused), `allow` (`tests`, `comm
 `proof`, turning the lost-test/comment/proof rules off), `excused` (files a finding told the
 engineer to fix), `test_commands` (a list of `{"app": ..., "command": ...}` verify commands) and
 `report` (the report file's path). With `--task --json` the payload adds `"change"` (the change's
-violations), `"auto_scope"`, `"mode"` and `"clean"`: `{"group", "checks"}` for each rule group
+violations), `"ruled"` (the violations a `Ruling:` line explains, empty for `omi-check.py`),
+`"auto_scope"`, `"mode"` and `"clean"`: `{"group", "checks"}` for each rule group
 (`architecture`, `layout`, `database`, `scope`, `losses`, `tests`, `proof`, `linters`) that ran
 without a new violation. Its `"off"` names the groups that did not run: `architecture`, `proof`
 (no report) and `linters` (no touched app has a command); the text form prints `proof: off` and

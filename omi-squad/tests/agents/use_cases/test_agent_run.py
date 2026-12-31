@@ -336,6 +336,116 @@ class AgentRunFakes(unittest.TestCase):
         self.assertEqual((outcome.kind, outcome.detail),
                          ("infra", "HTTP 503 from m1: upstream failed; no other engineer profile of level medium can run"))
 
+    SILENT = json.dumps({"type": "step_start", "sessionID": "ses_1", "part": {"type": "step-start"}}) + "\n"
+    SILENT_NO_SESSION = json.dumps({"type": "step_start", "part": {"type": "step-start"}}) + "\n"
+
+    def test_first_silent_run_resumes_its_session_on_the_same_pick(self):
+        # Catches: a run whose stream went silent stopping the task, resting its account or losing its work (OMI-740).
+        outcome, board, runs, commands = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m1", "B")], [self.SILENT, self.WORKS], finish=True)
+        self.assertIsNone(outcome)
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows], [("p1", "error"), ("p1", "running")])
+        self.assertEqual(len([c for c in board.calls if c[0] == "pick_for"]), 1)
+        self.assertFalse([c for c in board.calls if c[0] == "call" and "rest" in c[1]])
+        self.assertEqual(runs[1][4:6], ["--session", "ses_1"])
+        self.assertIn("Read /runs/OMI-2/silent-1.md and act on it.", runs[1][-1])
+        kept = self.files.runs["OMI-2"]
+        self.assertIn("stopped because the model's stream went silent. Continue", kept["silent-1.md"])
+        self.assertEqual(json.loads(kept["run-1.json"])["stdout"], self.SILENT)
+        steps = [" ".join(c[:2]) for c in commands]
+        resumed = [i for i, c in enumerate(commands) if c[0] == "opencode"][1]
+        self.assertIn("slot_job finish", steps[:resumed])
+        self.assertNotIn("gate_job lint", steps[:resumed])
+        self.assertNotIn("git reset", steps)   # the same workspace, as it is
+        self.assertEqual(len(self.jobs.prepared_calls), 1)
+
+    def test_second_silent_run_moves_to_the_next_profile(self):
+        # Catches: a model that hangs every time resumed for ever, or its model tried again by another profile.
+        outcome, board, runs, _ = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m1", "A"), ("p3", "m1", "B")], [self.SILENT, self.SILENT, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows],
+                         [("p1", "error"), ("p1", "error"), ("p3", "running")])
+        self.assertFalse([c for c in board.calls if c[0] == "call" and "rest" in c[1]])
+        self.assertEqual(runs[2][4:6], ["--session", "ses_1"])
+        self.assertIn("Read /runs/OMI-2/silent-2.md and act on it.", runs[2][-1])
+        self.assertIn("the model's stream went silent", self.files.runs["OMI-2"]["silent-2.md"])
+
+    def test_silent_run_of_the_next_profile_is_not_resumed(self):
+        # Catches: the one resume counted per profile instead of per step.
+        outcome, board, _, _ = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m1", "B")], [self.SILENT] * 3)
+        self.assertEqual(outcome.kind, "infra")
+        self.assertEqual([r["profile"] for r in board.run_rows], ["p1", "p1", "p2"])
+
+    def test_second_silent_run_with_no_profile_left_is_infra(self):
+        outcome, board, _, commands = self._run_opencode([("p1", "m1", "A")], [self.SILENT] * 2, finish=True)
+        self.assertEqual((outcome.kind, outcome.detail),
+                         ("infra", "opencode run did not finish: the model's stream went silent in an unfinished step; "
+                                   "no other engineer profile of level medium can run"))
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["error", "error"])
+        self.assertEqual([" ".join(c[:2]) for c in commands if c[0].endswith("_job")], ["slot_job finish"] * 2)
+
+    def test_silent_run_without_a_session_moves_to_the_next_profile(self):
+        # Catches: a resume with no session to resume.
+        outcome, board, runs, _ = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m1", "B")], [self.SILENT_NO_SESSION, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual([r["profile"] for r in board.run_rows], ["p1", "p2"])
+        self.assertNotIn("--session", runs[1])
+
+    def test_forced_profile_silent_twice_is_a_plain_failure(self):
+        # Catches: `run --profile P` moved to another profile, or resumed more than once.
+        outcome, board, runs, _ = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m1", "B")], [self.SILENT] * 2, profile="p1")
+        self.assertIsNone(outcome)   # collect reads the failed run
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows], [("p1", "error"), ("p1", "running")])
+        self.assertEqual(runs[1][4:6], ["--session", "ses_1"])
+        self.assertIn("run-2.json", self.files.runs["OMI-2"])
+
+    def test_forced_profile_silent_without_a_session_is_a_plain_failure(self):
+        outcome, board, _, _ = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m1", "B")], [self.SILENT_NO_SESSION], profile="p1")
+        self.assertIsNone(outcome)
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows], [("p1", "running")])
+
+    def test_silent_run_of_a_reviewer_resumes_and_pushes_nothing(self):
+        # Catches: a reviewer's scratch files committed to the task branch, or its silent run not resumed.
+        outcome, board, runs, commands = self._run_opencode(
+            [("p1", "m1", "A")], [self.SILENT, self.WORKS], role="reviewer")
+        self.assertIsNone(outcome)
+        self.assertEqual([r["outcome"] for r in board.run_rows], ["error", "running"])
+        self.assertEqual(runs[1][4:6], ["--session", "ses_1"])
+        self.assertNotIn("slot_job finish", [" ".join(c[:2]) for c in commands])
+
+    def test_stream_timeout_event_list_resumes_then_moves_to_the_next_profile(self):
+        # Catches: OpenCode's SSE read timeout ending a run as a plain failure (OMI-783).
+        events = [
+            {"type": "step_start", "sessionID": "ses_1", "timestamp": 1767225600000, "part": {"type": "step-start"}},
+            {"type": "tool_use", "sessionID": "ses_1", "timestamp": 1767225601000, "part": {"tool": "bash"}},
+            {"type": "step_finish", "sessionID": "ses_1", "timestamp": 1767225602000, "part": {"reason": "tool-calls"}},
+        ]
+        events += [{"type": "step_start", "sessionID": "ses_1", "timestamp": 1767225900000 + i * 300000,
+                    "part": {"type": "step-start"}} for i in range(6)]
+        events.append({"type": "error", "sessionID": "ses_1", "timestamp": 1767227401000, "error": {
+            "name": "APIError", "data": {"message": "SSE read timed out", "isRetryable": True,
+                                         "metadata": {"code": "ProviderResponseStreamError"}}}})
+        stdout = "".join(json.dumps(e) + "\n" for e in events)
+        parsed = opencode.parse_result(stdout)
+        self.assertEqual((parsed["ok"], parsed["silent"], parsed["session_id"]), (False, True, "ses_1"))
+        self.assertEqual(parsed["error"], "opencode run did not finish: the model's stream went silent in an "
+                                          "unfinished step, last event at 00:30:00 UTC")
+        outcome, board, runs, _ = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m1", "A"), ("p3", "m1", "B")], [stdout, stdout, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows],
+                         [("p1", "error"), ("p1", "error"), ("p3", "running")])
+        self.assertEqual(runs[1][4:6], ["--session", "ses_1"])
+        self.assertEqual(runs[2][4:6], ["--session", "ses_1"])
+        self.assertIn("Read /runs/OMI-2/silent-1.md and act on it.", runs[1][-1])
+        self.assertIn("Read /runs/OMI-2/silent-2.md and act on it.", runs[2][-1])
+        self.assertFalse([c for c in board.calls if c[0] == "call" and "rest" in c[1]])
+
     def _locked_ports(self, picks, results, outputs):
         board = FakeBoard(picks=picks)
         containers = FakeContainers(results=[subprocess.CompletedProcess([], 0, out, err)

@@ -22,6 +22,7 @@ def _cmd_init(args, root):
     sq = settings_file.load(root)
     data = plan_init(wiring.plan_ports(sq, board), sq, Path(args.plan).as_posix())
     lines = [f"repos {', '.join(data['repos'])}; ready {', '.join(data['ready']) or '-'}"]
+    lines += [f"warning: {text}" for text in data["warnings"]]
     lines += [f"synced {repo}" for repo in data.get("synced", {})]
     lines += [f"not synced {repo}: {reason}" for repo, reason in data.get("not_synced", {}).items()]
     return data, "\n".join(lines)

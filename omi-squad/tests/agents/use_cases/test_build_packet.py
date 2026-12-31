@@ -272,6 +272,49 @@ class Packet(unittest.TestCase):
             build_packet.build(ports, self._layout_sq([broken]), "OMI-2", "task/OMI-2")
         self.assertIn("sandbox/api/services/identity", str(ctx.exception))
 
+    def _fake_findings_packet(self, title, body, keys=("F-1", "F-2")):
+        board = FakeBoard(item={"key": "OMI-2", "repo": "sandbox/api", "title": title, "body": body,
+                                "parent": None, "effective_level": "medium", "files": [], "links": []},
+                          findings=[{"key": k, "status": "planned", "fixed_by": "OMI-2", "file": f"{k.lower()}.go",
+                                     "line_start": 3, "line_end": None, "severity": "nit", "text": f"tidy {k}",
+                                     "repo": "sandbox/api"} for k in keys])
+        files = FakeFiles()
+        build_packet.build(fake_ports(board=board, files=files), self._layout_sq([]), "OMI-2", "task/OMI-2")
+        return files.read("OMI-2", "task.md")
+
+    def test_finding_named_in_the_body_is_not_listed_again(self):
+        # Catches: an engineer asked to fix a finding the task body already names, paid for twice.
+        section = self._fake_findings_packet("Orders list", "Tidy F-2 as part of this task.").partition(
+            "## Also fix\n")[2].partition("\n## ")[0]
+        self.assertIn("F-1 sandbox/api/f-1.go:L3 nit: tidy F-1", section)
+        self.assertNotIn("F-2", section)
+
+    def test_finding_named_in_the_title_is_not_listed_again(self):
+        # Catches: a finding named in the title still appearing under Also fix.
+        section = self._fake_findings_packet("Orders list (F-2)", "build it").partition(
+            "## Also fix\n")[2].partition("\n## ")[0]
+        self.assertIn("F-1 sandbox/api/f-1.go:L3 nit: tidy F-1", section)
+        self.assertNotIn("F-2", section)
+
+    def test_f12_in_the_body_does_not_hide_f1(self):
+        # Catches: a finding key matched as a prefix of a longer finding key.
+        section = self._fake_findings_packet("Orders list", "Fix F-12.", keys=("F-1", "F-12")).partition(
+            "## Also fix\n")[2].partition("\n## ")[0]
+        self.assertIn("F-1 sandbox/api/f-1.go:L3 nit: tidy F-1", section)
+        self.assertNotIn("F-12 sandbox/api/f-12.go:L3 nit: tidy F-12", section)
+
+    def test_finding_key_must_be_a_whole_word(self):
+        # Catches: a key matched inside a longer word in the task's body.
+        section = self._fake_findings_packet("Orders list", "Fix AF-1 and F-1x.", keys=("F-1", "F-12")).partition(
+            "## Also fix\n")[2].partition("\n## ")[0]
+        self.assertIn("F-1 sandbox/api/f-1.go:L3 nit: tidy F-1", section)
+        self.assertIn("F-12 sandbox/api/f-12.go:L3 nit: tidy F-12", section)
+
+    def test_no_also_fix_when_every_finding_is_named(self):
+        # Catches: an empty Also fix section left once every planned finding is named in the task.
+        text = self._fake_findings_packet("Orders list", "Fix F-1 and F-2.")
+        self.assertNotIn("## Also fix", text)
+
     def test_rebuild_never_matches_new_findings(self):
         # Catches: a rebuild (task.md exists) planning an open finding that matches the item's files.
         build_packet.build(wiring.agents_ports(settings_file.load(self.root), self.board), settings_file.load(self.root), "OMI-2", "task/OMI-2")

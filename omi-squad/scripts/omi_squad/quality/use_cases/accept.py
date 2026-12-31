@@ -1,5 +1,5 @@
 """Accepting CANNOT_CHECK rows by hand, and the release gate on the newest report for a sha."""
-from ..domain.report import _render_report, _with_texts, stand_in
+from ..domain.report import _render_report, _with_partial, _with_texts, partial_line, stand_in
 from ..ports import Ports
 from ...shared.domain.errors import SquadError
 from ...shared.domain.squad import Squad
@@ -21,7 +21,11 @@ def accept(p: Ports, sq: Squad, repo: str, ids: list[str] | None, reason: str) -
     if ids and not accepted:
         raise SquadError(f"{repo}: no CANNOT_CHECK row for {', '.join(ids)}")
     sha = p.reports.report_sha(key) or ""
-    p.reports.write_report(key, _render_report(sha, rows))
+    text = _render_report(sha, rows)
+    partial = partial_line(p.reports.report_text(key) or "")
+    if partial:
+        text = _with_partial(text, partial)
+    p.reports.write_report(key, text)
     return {"repo": repo, "key": key, "sha": sha, "accepted": accepted, "reason": reason,
             "rows": _with_texts(rows, p.reports.criterion_texts(key))}
 

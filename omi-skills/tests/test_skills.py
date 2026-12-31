@@ -137,6 +137,14 @@ class SkillLint(unittest.TestCase):
                 lines = (d / "SKILL.md").read_text(encoding="utf-8").splitlines()
                 self.assertLessEqual(len(lines), 500)
 
+    def test_plan_handoff_runs_the_plan_check_before_approval(self):
+        # Catches: a plan writer asking for approval while the plan check's warnings go unseen.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        handoff = text.split("## Handoff", 1)[1].strip()
+        self.assertIn("omi-lint.py plan <plan> --repo <repo>", handoff)
+        self.assertIn("before asking for approval", handoff)
+        self.assertIn("fix every line and warning it prints", handoff)
+
     def test_plan_reads_project_constraints_before_approval(self):
         # Catches: a plan repeating or contradicting the constraints in omi-setting.json instead of raising it.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
@@ -225,6 +233,24 @@ class SkillLint(unittest.TestCase):
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("a lower Level needs a reason", text)
         self.assertIn("**Level:** low (cherry-pick only)", text)
+
+    def test_plan_skill_limits_the_size_of_a_task(self):
+        # Catches: a plan with oversized or over-split tasks, so the engineer pays for extra gates and reviews.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        for needle in ("1-4 source files", "12 rules", "one testable result"):
+            self.assertIn(needle, text)
+
+    def test_skills_state_the_current_check_rules(self):
+        plan = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("a real file and a real test", plan)
+        self.assertIn("`architecture rules off` warning instead of fixing it", plan)
+        layout = (SKILLS / "ui-design/references/react-nextjs-layout.md").read_text(encoding="utf-8")
+        for line in layout.splitlines():
+            self.assertFalse(line.lstrip().startswith("middleware.ts"), line)
+        self.assertIn("(middleware.ts before Next.js 16)", layout)
+        go = (SKILLS / "backend/references/go.md").read_text(encoding="utf-8")
+        self.assertIn("_internal_test.go", go)
+        self.assertIn("//go:build", go)
 
     def test_core_names_solid_clean_architecture(self):
         # Catches: the always-on conventions losing the one-responsibility rules every session starts with.
@@ -323,6 +349,20 @@ class SkillLint(unittest.TestCase):
         self.assertIn("adapter/postgres/db/", (SKILLS / "backend/references/go.md").read_text(encoding="utf-8"))
         self.assertIn("named by its", (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8"))
 
+    def test_review_architecture_check_names_each_stacks_layout(self):
+        # Catches: the reviewer applying one stack's flat layout to another, or missing a declared layer table.
+        text = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
+        section = " ".join(text.partition("6. **Architecture**")[2].partition("7. **Lean:**")[0].split())
+        for term in ("In a React or Next.js app `use-cases` call `api`, and `components` never do.",
+                     "Python `domain/`, `use_cases/`, `adapters/`, `ports.py`",
+                     "Go `domain/`, `usecase/`, `adapter/<technology>/`",
+                     "React and Next.js `features/<feature>/{model,use-cases,api,components}`",
+                     "layer table in the task packet's Global Constraints",
+                     "A flat path that the task's Files fixed is one `risk` that ends with",
+                     "`outside Files: <path>`: it goes to the board and does not stop the task."):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
+
     def test_declared_layers_followed_by_backend_go_review_and_setup(self):
         # Catches: an engineer, reviewer or setup telling a by-layer app to use feature folders the table replaces.
         backend = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")
@@ -358,6 +398,22 @@ class SkillLint(unittest.TestCase):
         self.assertIn('"related": {"run": "python3 -m pytest -q {tests}", "match": "omi-squad/tests/**/test_*.py"}',
                       text)
         self.assertIn("`?`, and every other character, `[` too, is literal", text)
+
+    def test_config_documents_layers_below_the_app_but_cmd(self):
+        # Catches: config.md still restricting declared Go layers to internal/ and omitting contracts/.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| `apps[].layers` |"))
+        self.assertIn("any folder below the app but `cmd`", row)
+        self.assertIn("`contracts` for the event types other services import", row)
+        self.assertIn('"contracts": []', row)
+
+    def test_config_documents_go_package_above_migrations(self):
+        # Catches: config.md still refusing a Go package in the folder above its migrations.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| `apps[].migrations` |"))
+        self.assertIn("a Go app with a `database`", row)
+        self.assertIn("a Go package may sit in the first folder of the path", row)
+        self.assertIn("`database/embed.go` for `database/scripts/migrations`", row)
 
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.

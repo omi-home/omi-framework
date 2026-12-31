@@ -20,9 +20,13 @@ def names_path(ruling: str, path: str) -> bool:
 
 def returnable(result: dict, rulings: list[str]) -> list[dict]:
     """The violations the engineer can fix before the gate. The others are for main: a test no gate command
-    collects, and a file outside Files that one of the report's `rulings` explains."""
+    collects, and a file outside Files omi-lint calls ruled (or, before `ruled`, a `Ruling:` line explains)."""
+    has_ruled = "ruled" in result
+    ruled_paths = {v["path"] for v in result.get("ruled", []) if v["rule"] == "scope"}
     return [v for v in blocking(result) if v["rule"] != "uncollected-test"
-            and not (v["rule"] == "scope" and any(names_path(r, v["path"]) for r in rulings))]
+            and not (v["rule"] == "scope" and (
+                v["path"] in ruled_paths if has_ruled
+                else any(names_path(r, v["path"]) for r in rulings)))]
 
 
 def ruled_comments(result: dict) -> list[str]:
@@ -55,8 +59,8 @@ def untested_lines(places: list[dict]) -> list[str]:
     if not places:
         return []
     more = [f"- and {len(places) - 30} more, see summary.md"] if len(places) > 30 else []
-    return ["Added lines no test runs (a report, not a refusal; a missing test for a branch that matters is a "
-            "`risk`):", *(f"- {v['path']}: {v['problem']}" for v in places[:30]), *more]
+    return ["Added lines no test the gate ran covers (a report, not a refusal; a missing test for a branch "
+            "that matters is a `risk`):", *(f"- {v['path']}: {v['problem']}" for v in places[:30]), *more]
 
 
 def review_lines(groups: dict | None) -> list[str]:
@@ -72,5 +76,6 @@ def review_lines(groups: dict | None) -> list[str]:
     if yours:
         lines += ["These groups are off, so they are yours to check:", *(f"- {name}" for name in yours)]
     if "linters" in groups["off"]:
-        lines.append("The project has no linter commands for the changed apps, so no linter ran.")
+        lines.append("omi-lint ran no linter (the settings name none for the changed apps); "
+                     "a linter inside a test command shows in the gate logs.")
     return lines

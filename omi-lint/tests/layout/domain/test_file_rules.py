@@ -3,6 +3,7 @@ import unittest
 import helpers  # noqa: F401
 from omi_lint.layout.domain.file_rules import path_violations
 from omi_lint.shared.domain.config import App
+from omi_lint.shared.domain.layer_table import LayerTable
 from omi_lint.shared.domain.stacks import STACKS
 
 
@@ -24,10 +25,55 @@ class FileRules(unittest.TestCase):
         old = path_violations(app, STACKS["python"], "src/shop_api/main.py", set())
         self.assertEqual(old, [])
 
+    def test_go_declared_layer_outside_internal_is_in_the_layout(self):
+        # Catches: a .go file in a declared layer beside internal/ reported as `layout`,
+        # or a whole-part prefix (contractsx) accepted because it starts with the layer name.
+        app = App(path="api", stack="go", layers=LayerTable({"contracts": ()}))
+        self.assertEqual(path_violations(app, STACKS["go"], "contracts/events.go", set()), [])
+        self.assertEqual(path_violations(app, STACKS["go"], "contracts/sub/events.go", set()), [])
+        plain = App(path="api", stack="go")
+        self.assertEqual([(v.rule, v.path) for v in path_violations(plain, STACKS["go"], "contracts/events.go", set())],
+                         [("layout", "api/contracts/events.go")])
+        self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["go"], "contractsx/a.go", set())],
+                         [("layout", "api/contractsx/a.go")])
+
+    def test_go_package_above_migrations_is_in_the_layout(self):
+        # Catches: a Go package in the first folder of a Go app's migrations path reported as `layout`.
+        app = App(path="api", stack="go", database="postgres",
+                  migrations="database/scripts/migrations")
+        self.assertEqual(path_violations(app, STACKS["go"], "database/embed.go", set()), [])
+        self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["go"], "database/sub/x.go", set())],
+                         [("layout", "api/database/sub/x.go")])
+        self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["go"], "other/x.go", set())],
+                         [("layout", "api/other/x.go")])
+        plain = App(path="api", stack="go", migrations="database/scripts/migrations")
+        self.assertEqual([(v.rule, v.path) for v in path_violations(plain, STACKS["go"], "database/embed.go", set())],
+                         [("layout", "api/database/embed.go")])
+
     def test_nextjs_proxy_is_an_entry(self):
         app = App(path="web", stack="nextjs")
         for rel in ("proxy.ts", "src/proxy.ts", "proxy.js", "middleware.ts"):
             self.assertEqual(path_violations(app, STACKS["nextjs"], rel, set()), [], rel)
+
+    def test_nextjs_entry_tests_are_accepted(self):
+        app = App(path="web", stack="nextjs")
+        for rel in ("src/proxy.test.ts", "middleware.spec.ts", "src/instrumentation.test.ts"):
+            self.assertEqual(path_violations(app, STACKS["nextjs"], rel, set()), [], rel)
+
+    def test_react_entry_tests_are_accepted(self):
+        app = App(path="web", stack="react")
+        for rel in ("src/App.test.tsx", "src/main.spec.ts"):
+            self.assertEqual(path_violations(app, STACKS["react"], rel, set()), [], rel)
+
+    def test_nextjs_helper_test_is_outside_layout(self):
+        app = App(path="web", stack="nextjs")
+        self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["nextjs"], "src/helper.test.ts", set())],
+                         [("layout", "web/src/helper.test.ts")])
+
+    def test_react_proxy_test_is_outside_layout(self):
+        app = App(path="web", stack="react")
+        self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["react"], "src/proxy.test.ts", set())],
+                         [("layout", "web/src/proxy.test.ts")])
 
 
 if __name__ == "__main__":

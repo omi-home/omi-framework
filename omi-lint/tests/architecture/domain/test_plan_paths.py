@@ -37,6 +37,19 @@ class PathFinding(unittest.TestCase):
         self.assertTrue(problem.endswith(": mirror"))
         self.assertIsNone(path_finding("go", rel, lambda p: p == "internal/orders/usecase/create_order.go"))
 
+    def test_go_internal_test_accepts_either_source(self):
+        rel = "internal/a/domain/x_internal_test.go"
+        self.assertIsNone(path_finding("go", rel, lambda p: p == "internal/a/domain/x.go"))
+        self.assertIsNone(path_finding("go", rel, lambda p: p == "internal/a/domain/x_internal.go"))
+
+    def test_go_internal_test_without_sources(self):
+        problem, _ = path_finding("go", "internal/a/domain/x_internal_test.go", NONE, "app/")
+        self.assertEqual(
+            problem,
+            "test does not mirror an existing file (expected "
+            "app/internal/a/domain/x_internal.go or app/internal/a/domain/x.go): mirror",
+        )
+
     def test_web_flat_refused_for_react_and_next(self):
         for stack in ("react", "nextjs"):
             problem, _ = path_finding(stack, "src/features/orders/OrderList.tsx", NONE)
@@ -59,6 +72,18 @@ class PathFinding(unittest.TestCase):
         self.assertEqual(problem, "module without its mirrored test (expected app/internal/domain/a_test.go): mirror")
         self.assertIsNone(path_finding("go", "internal/domain/a.go", NONE, no_test=True, layers=TABLE))
         self.assertIsNone(path_finding("go", "cmd/api/main.go", NONE, layers=TABLE))
+
+    def test_go_source_accepts_an_internal_test(self):
+        # Catches: a created source whose only mirrored test is `<name>_internal_test.go` being refused.
+        rel = "internal/orders/usecase/a.go"
+        internal_test = "internal/orders/usecase/a_internal_test.go"
+        self.assertIsNone(path_finding("go", rel, lambda p: p == internal_test))
+        self.assertIsNone(path_finding("go", "internal/domain/a.go",
+                                      lambda p: p == "internal/domain/a_internal_test.go", layers=TABLE))
+        problem, fix = path_finding("go", rel, NONE, "app/")
+        self.assertEqual(problem,
+                         "module without its mirrored test (expected app/internal/orders/usecase/a_test.go): mirror")
+        self.assertIn("- Create: app/internal/orders/usecase/a_test.go", fix)
 
     def test_other_stack_ignored(self):
         self.assertIsNone(path_finding("python", "x.py", NONE))

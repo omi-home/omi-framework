@@ -125,6 +125,26 @@ class Problem(unittest.TestCase):
         self.assertIsNotNone(found)
         self.assertEqual(found[1], "move the shared code out of cmd/: internal/domain may import no other layer")
 
+    def test_declared_layer_outside_internal_is_judged_by_the_table(self):
+        # Catches: a declared layer beside internal/ (contracts/) skipped by the import table.
+        allowed = LayerTable({"internal/app": ("contracts",), "contracts": ()}, ())
+        self.assertIsNone(problem(allowed, "internal/app", "example.com/x/contracts", "contracts"))
+        refused = LayerTable({"internal/domain": (), "contracts": ()}, ())
+        self.assertEqual(
+            problem(refused, "internal/domain", "example.com/x/contracts", "contracts"),
+            ("internal/domain imports contracts (example.com/x/contracts)",
+             "internal/domain may import no other layer"))
+        outside = LayerTable({"contracts": (), "internal/domain": ()}, ())
+        self.assertEqual(
+            problem(outside, "contracts", "example.com/x/internal/domain", "internal/domain"),
+            ("contracts imports internal/domain (example.com/x/internal/domain)",
+             "contracts may import no other layer"))
+
+    def test_undeclared_folder_outside_internal_is_allowed(self):
+        # Catches: an undeclared folder beside internal/ (tools/) refused like an unlisted internal/ one.
+        table = LayerTable({"internal/domain": ()}, ())
+        self.assertIsNone(problem(table, "internal/domain", "example.com/x/tools", "tools"))
+
     def test_pkg_import_is_no_finding(self):
         # Catches: a folder outside internal/ and cmd/ (pkg/) refused as if it were an unlisted layer.
         self.assertIsNone(problem(TABLE, "internal/domain", "example.com/x/pkg/db", "pkg/db"))

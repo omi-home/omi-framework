@@ -163,6 +163,26 @@ class MissingTest(unittest.TestCase):
         found = findings(plan("- Create: `omi-squad/scripts/omi_squad/entry/jobs/slot.py`"))
         self.assertEqual(found, [])
 
+    def test_ignored_go_test_is_not_checked(self):
+        # Catches: a created test path the settings ignore still reported as unmirrored.
+        tmp = tempfile.mkdtemp()
+        root = make_project(tmp, {**GO_APP, "ignore": ["internal/orders/usecase/**_test.go"]}, {})
+        cfg = load_config(root)
+        found = check_plan(cfg, plan("- Create: `internal/orders/usecase/a_test.go`"),
+                           FakeFileSource({}, root))
+        self.assertEqual(found, [])
+
+    def test_source_that_is_ignored_still_counts_as_created(self):
+        # Catches: dropping ignored paths from created_proj before checking the other paths,
+        # so an ignored x.go no longer satisfies the mirror rule of x_test.go.
+        tmp = tempfile.mkdtemp()
+        root = make_project(tmp, {**GO_APP, "ignore": ["internal/orders/usecase/x.go"]}, {})
+        cfg = load_config(root)
+        found = check_plan(cfg, plan(
+            "- Create: `internal/orders/usecase/x.go`",
+            "- Create: `internal/orders/usecase/x_test.go`"), FakeFileSource({}, root))
+        self.assertEqual(found, [])
+
 
 class CheckPlan(unittest.TestCase):
     def test_two_package_pair_is_clean(self):
@@ -475,6 +495,17 @@ class CheckPlanStacks(unittest.TestCase):
         self.assertTrue(found and found[0][2].endswith(": mirror"))
         found = stack_findings(p, self.GO, {"internal/orders/usecase/create_order.go": "package usecase\n"})
         self.assertEqual(found, [])
+
+    def test_go_migrations_home_test_without_source(self):
+        # Catches: a planned Go test in the folder above its migrations refused as `mirror`.
+        apps = [{"path": ".", "stack": "go", "database": "postgres",
+                 "migrations": "database/scripts/migrations"}]
+        self.assertEqual(stack_findings(plan("- Create: `database/database_test.go`"), apps), [])
+        found = stack_findings(plan(
+            "- Create: `database/database_test.go`",
+            "- Create: `other/x_test.go`"), apps)
+        self.assertEqual([(f[1], f[2].rsplit(": ", 1)[1]) for f in found],
+                         [("other/x_test.go", "mirror")])
 
     def test_app_in_repo(self):
         apps = [{"path": "omi/api", "stack": "go"}]

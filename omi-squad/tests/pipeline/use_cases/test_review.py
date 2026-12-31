@@ -1,5 +1,7 @@
 """review: the engineer's proof lines in the review request."""
+import dataclasses
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
@@ -14,15 +16,29 @@ CONSTRAINT_RULE = ("The packet's Project Constraints and Global Constraints bind
 PROOF = ("a.go:3 limit removed -> TestLimit failed", "a.go:9 refusal removed -> TestRefused failed")
 
 
+class FakeGit:
+    def __init__(self, merge_base="g1"):
+        self.merge_base = merge_base
+        self.calls = []
+
+    def run(self, repo, *args, check=True):
+        self.calls.append((str(repo), args, check))
+        return self.merge_base if args[0] == "merge-base" else ""
+
+
 class ProofInRequest(unittest.TestCase):
-    def _requests(self, report, state=None, files=(), constraints=None, review_text="No findings.", expected_stop=None):
+    def _requests(self, report, state=None, files=(), constraints=None, review_text="No findings.",
+                  expected_stop=None, merge_base="g1"):
         """The run folder after a review of OMI-2 whose engineer wrote `report` (None: no report.md)."""
         runs = FakeFiles(runs={"OMI-2": {} if report is None else {"report.md": report}})
         item = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "medium", "stage": "gate",
                 "files": [{"path": p} for p in files], "parent": None}
-        p = pipeline_fake_ports(board=FakeBoard(item=item), state=FakeState({"OMI-2": {"gated_sha": "g2", **(state or {})}}),
-                                runs=runs, agents=ReviewAgents(runs, review_text))
-        stop = review(p, SimpleNamespace(base_branch="develop", constraints=constraints), "OMI-2")
+        git = FakeGit(merge_base)
+        p = dataclasses.replace(pipeline_fake_ports(
+            board=FakeBoard(item=item), state=FakeState({"OMI-2": {"gated_sha": "g2", **(state or {})}}),
+            runs=runs, agents=ReviewAgents(runs, review_text)), git=git)
+        self.git = git
+        stop = review(p, SimpleNamespace(root=Path("/w"), base_branch="develop", constraints=constraints), "OMI-2")
         if expected_stop is None:
             self.assertIsNone(stop)
         else:
@@ -117,6 +133,48 @@ class ProofInRequest(unittest.TestCase):
         request = runs.read("OMI-2", "review-request.md")
         self.assertIn("Diff to review: `git diff g1..HEAD`", request)
         self.assertNotIn("git diff g1..HEAD -- ", request)
+
+    def test_re_review_asks_merge_base_on_the_hub(self):
+        # Catches: assuming the reviewed commit is still on the branch without checking the hub.
+        self._requests("Status: DONE\n", {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode",
+                                          "reviewed_sha": "g1"})
+        self.assertEqual(self.git.calls, [("/w/.omi/squad/hub/sandbox--api.git", ("merge-base", "g1", "g2"), False)])
+
+    def test_re_review_at_reviewed_sha_keeps_the_since_diff(self):
+        # Catches: telling the reviewer to re-read the whole branch when nothing was rebased.
+        runs = self._requests("Status: DONE\n", {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode",
+                                                "reviewed_sha": "g1"}, files=("a.go",), merge_base="g1")
+        self.assertIn("Diff to review: `git diff g1..HEAD -- a.go` (changes since your last review in this task's "
+                      "Files; when that commit is unknown here, read the whole diff: "
+                      "`git diff origin/develop...HEAD`)", runs.read("OMI-2", "review-request.md"))
+
+    def test_re_review_after_a_rebase_uses_range_diff(self):
+        # Catches: `git diff <reviewed_sha>..HEAD` after a rebase, which shows the reviewer rewritten commits
+        # they already read as changes (OMI-658).
+        runs = self._requests("Status: DONE\n", {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode",
+                                                "reviewed_sha": "g1"}, files=("a.go",), merge_base="g0")
+        expected = ("Diff to review: `git range-diff origin/develop g1 HEAD` (the branch was rebased since your "
+                    "last review: commits marked `=` you have read; read each one marked `!` or `>` with "
+                    "`git show <sha>`; when the old commit is unknown here, read the whole diff: "
+                    "`git diff origin/develop...HEAD`)")
+        self.assertIn(expected, runs.read("OMI-2", "review-request.md"))
+        self.assertNotIn("git diff g1..HEAD", runs.read("OMI-2", "review-request.md"))
+        self.assertIn("Diff to review: `git diff origin/develop...HEAD`",
+                      runs.read("OMI-2", "review-request-full.md"))
+
+    def test_re_review_with_an_unknown_commit_uses_range_diff(self):
+        # Catches: a `merge-base` that returned empty (the old commit is gone) still getting `git diff g1..HEAD`.
+        runs = self._requests("Status: DONE\n", {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode",
+                                                "reviewed_sha": "g1"}, merge_base="")
+        self.assertIn("Diff to review: `git range-diff origin/develop g1 HEAD` (the branch was rebased since your "
+                      "last review:", runs.read("OMI-2", "review-request.md"))
+
+    def test_request_asks_for_fixed_or_open_lines_in_previous_findings(self):
+        # Catches: a re-review restating closed findings in a form the parser reads as new findings (OMI-660).
+        runs = self._requests("Status: DONE\n", {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode",
+                                                "reviewed_sha": "g1"})
+        self.assertIn("in the form `- fixed: <finding line>` or `- open: <finding line>`",
+                      runs.read("OMI-2", "review-request.md"))
 
 
 if __name__ == "__main__":

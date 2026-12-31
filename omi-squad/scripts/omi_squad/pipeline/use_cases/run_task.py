@@ -115,10 +115,10 @@ def _nudge_proof(p: Ports, sq: Squad, key: str, profile: str | None = None) -> S
 
 
 def _collect_killed(p: Ports, key: str) -> Stop | None:
-    """The outcome of a rescued run. An `infra` outcome means the killed run was cut short, whatever
-    report survived it, so `no_report` and the engineer resumes uncounted. A new infra failure of that
-    resume stops as `infra` as usual."""
-    outcome = p.agents.collect(key)
+    """The outcome of a rescued run. An `infra` outcome means no valid report exists for the killed run,
+    so `no_report` and the engineer resumes uncounted. A new infra failure of that resume stops as
+    `infra` as usual."""
+    outcome = p.agents.collect(key, finished=True)
     if outcome.kind == "infra":
         outcome = Outcome("no_report", outcome.detail)
     return _outcome_stop(key, outcome)

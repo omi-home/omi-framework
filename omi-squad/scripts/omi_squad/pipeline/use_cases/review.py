@@ -7,6 +7,7 @@ from ..domain.lint_result import removed_comment_lines, review_lines, untested_l
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...agents.domain.report import parse_report
+from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 
 
@@ -52,13 +53,21 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
 
     def text(since: bool) -> str:
         if since:
-            # Limit the re-review diff to the task's Files: reviewed_sha..HEAD also holds other
-            # tasks' commits that landed on the base since (a running task holds its Files' locks,
-            # so no other task changes them and the limit stays exact).
-            quoted = [shlex.quote(f["path"]) for f in item.get("files") or []]
-            diff = f"git diff {state['reviewed_sha']}..HEAD" + (f" -- {' '.join(quoted)}" if quoted else "")
-            suffix = (f" (changes since your last review in this task's Files; when that commit is unknown here, "
-                      f"read the whole diff: `git diff origin/{sq.base_branch}...HEAD`)")
+            base = p.git.run(hub_path(sq, item["repo"]), "merge-base", state["reviewed_sha"],
+                             state["gated_sha"], check=False)
+            if base == state["reviewed_sha"]:
+                # Limit the re-review diff to the task's Files: reviewed_sha..HEAD also holds other
+                # tasks' commits that landed on the base since (a running task holds its Files' locks,
+                # so no other task changes them and the limit stays exact).
+                quoted = [shlex.quote(f["path"]) for f in item.get("files") or []]
+                diff = f"git diff {state['reviewed_sha']}..HEAD" + (f" -- {' '.join(quoted)}" if quoted else "")
+                suffix = (f" (changes since your last review in this task's Files; when that commit is unknown here, "
+                          f"read the whole diff: `git diff origin/{sq.base_branch}...HEAD`)")
+            else:
+                diff = f"git range-diff origin/{sq.base_branch} {state['reviewed_sha']} HEAD"
+                suffix = (" (the branch was rebased since your last review: commits marked `=` you have read; "
+                          "read each one marked `!` or `>` with `git show <sha>`; when the old commit is unknown "
+                          f"here, read the whole diff: `git diff origin/{sq.base_branch}...HEAD`)")
         else:
             diff = f"git diff origin/{sq.base_branch}...HEAD"
             suffix = ""
@@ -75,7 +84,8 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
         if again or answered:
             lines += [f"Your previous findings: /runs/{key}/review-previous.md. Mark each as fixed or still open "
                       "in a `## Previous findings` section after the findings, just before the last line "
-                      "`Verdict: ...`, and repeat each still-open one as a finding line outside it: inside that "
+                      "`Verdict: ...`, in the form `- fixed: <finding line>` or `- open: <finding line>`, "
+                      "and repeat each still-open one as a finding line outside it: inside that "
                       "section, only lines restating a previous finding are ignored.", ""]
             if fixes:
                 lines += [f"Main's answer to them: /runs/{key}/fix-{max(fixes)}.md. A question answered there, or a "

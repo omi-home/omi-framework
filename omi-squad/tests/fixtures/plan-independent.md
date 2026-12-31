@@ -24,6 +24,6 @@
 **Depends:** none · **Risk:** low
 
 **Files:**
-- Create: `b.go`
+- Modify: `b.go`
 
 - [ ] **Step 1: Write the failing test.**

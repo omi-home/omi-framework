@@ -16,6 +16,7 @@ names: check it when VERSION changes."""
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -151,6 +152,8 @@ DATABASE_LOCKED = re.compile(r"database is locked|Failed query:", re.I)
 
 PROVIDER_UNAVAILABLE = re.compile(r"no active credentials for provider|provider .*(unavailable|not available)", re.I)
 
+STREAM_TIMEOUT = re.compile(r"\bSSE read timed out\b", re.I)
+
 
 def start_locked(stdout: str, stderr: str) -> bool:
     """The start died before any event while creating or opening the shared home volume's SQLite database:
@@ -178,15 +181,37 @@ def _status_code(event: dict) -> int | None:
     return code if isinstance(code, int) else None
 
 
-def _unavailable_events(events: list[dict]) -> list[dict]:
-    return [e for e in events if e.get("type") == "error" and
-            (_status_code(e) in MODEL_DOWN or PROVIDER_UNAVAILABLE.search(_error_message(e)))]
+def _live_errors(events: list[dict]) -> list[dict]:
+    """The `error` events after the last `step_finish`; an earlier one was recovered from."""
+    last_finish = max((i for i, e in enumerate(events) if e.get("type") == "step_finish"), default=-1)
+    return [e for e in events[last_finish + 1:] if e.get("type") == "error"]
+
+
+def _silent(events: list[dict]) -> bool:
+    """The stream stopped inside a step with no error to say why, or only a read timeout: a step started after the
+    last finished one."""
+    kinds = [e.get("type") for e in events if e.get("type") in ("step_start", "step_finish")]
+    return kinds[-1:] == ["step_start"] and all(STREAM_TIMEOUT.search(_error_message(e))
+                                               for e in _live_errors(events))
+
+
+def _silent_error(last: dict) -> str:
+    """The error text of a silent run; `last` is its last event that is no `error`, whose `timestamp` is in milliseconds."""
+    text = "opencode run did not finish: the model's stream went silent in an unfinished step"
+    stamp = last.get("timestamp")
+    if not isinstance(stamp, (int, float)) or isinstance(stamp, bool):
+        return text
+    return f"{text}, last event at {time.strftime('%H:%M:%S', time.gmtime(stamp / 1000))} UTC"
+
+
+def _unavailable_events(errors: list[dict]) -> list[dict]:
+    return [e for e in errors if _status_code(e) in MODEL_DOWN or PROVIDER_UNAVAILABLE.search(_error_message(e))]
 
 
 def provider_unavailable(stdout: str, stderr: str) -> bool:
     """The model is down (`MODEL_DOWN`) or the gateway has no working credentials for its provider: another profile
     of the level may run. Only the error events and stderr count; a tool's output may quote anything."""
-    return bool(_unavailable_events(_events(stdout)) or PROVIDER_UNAVAILABLE.search(stderr or ""))
+    return bool(_unavailable_events(_live_errors(_events(stdout))) or PROVIDER_UNAVAILABLE.search(stderr or ""))
 
 
 def _go_limit(events: list[dict]) -> dict | None:
@@ -207,7 +232,7 @@ def parse_result(stdout: str, model: str | None = None) -> dict:
     empty = {"session_id": None, "ok": False, "input_tokens": None, "output_tokens": None,
              "cache_read_tokens": None, "cache_creation_tokens": None, "cost_usd": None, "duration_ms": None,
              "turns": None, "model": None, "error": None, "rate_limit_events": [], "usage_limit_text": None,
-             "skills": {}, "cut_off": False}
+             "skills": {}, "cut_off": False, "silent": False}
     if not events:
         detail = " ".join((stdout or "").split())[:200]
         return {**empty, "error": f"opencode run did not finish: {detail}"}
@@ -230,14 +255,19 @@ def parse_result(stdout: str, model: str | None = None) -> dict:
                 skills[name] = skills.get(name, 0) + 1
     stamps = [e["timestamp"] for e in events if isinstance(e.get("timestamp"), (int, float)) and not isinstance(e["timestamp"], bool)]
     duration_ms = int(stamps[-1] - stamps[0]) if len(stamps) >= 2 else None
-    errors = [_error_message(e) for e in events if e.get("type") == "error"]
-    ok = bool(finishes) and finishes[-1].get("reason") == "stop" and not errors
-    cut_off = bool(finishes) and finishes[-1].get("reason") == "length" and not errors
-    if cut_off:
+    live_errors = _live_errors(events)
+    errors = [_error_message(e) for e in live_errors]
+    silent = _silent(events)
+    ended = finishes[-1].get("reason") if finishes and not errors and not silent else None
+    ok = ended == "stop"
+    cut_off = ended == "length"
+    if silent:
+        error = _silent_error(next(e for e in reversed(events) if e.get("type") != "error"))
+    elif cut_off:
         tokens = finishes[-1].get("tokens") or {}
         error = (f"output limit: {tokens.get('reasoning') or 0} reasoning + "
                  f"{tokens.get('output') or 0} output tokens in one step")
-    elif down := next((e for e in _unavailable_events(events) if _status_code(e)), None):
+    elif down := next((e for e in _unavailable_events(live_errors) if _status_code(e)), None):
         source = f" from {model}" if model else ""
         error = f"HTTP {_status_code(down)}{source}: {' '.join(_error_message(down).split())[:200]}"
     elif not ok:
@@ -249,7 +279,7 @@ def parse_result(stdout: str, model: str | None = None) -> dict:
     return {**empty, "duration_ms": duration_ms, "session_id": next((e["sessionID"] for e in events if e.get("sessionID")), None), "ok": ok, "input_tokens": totals["input"],
             "output_tokens": totals["output"], "cache_read_tokens": totals["read"],
             "cache_creation_tokens": totals["write"], "cost_usd": totals["cost"] if totals["cost"] > 0 else None,
-            "turns": len(finishes), "skills": skills, "cut_off": cut_off,
+            "turns": len(finishes), "skills": skills, "cut_off": cut_off, "silent": silent,
             "error": error, "usage_limit_text": _go_limit(events)}
 
 

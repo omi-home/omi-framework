@@ -32,6 +32,7 @@ from omi_lint.shared.adapters.file_source import FileSource
 from omi_lint.shared.domain.config import SETTINGS_PATH, App, ConfigError
 from omi_lint.shared.adapters.settings_file import load_config
 from omi_lint.layout.use_cases.check_layout import check_layout
+from omi_lint.layout.use_cases.check_plan_names import check_plan_names, unregistered
 from omi_lint.database.adapters.migration_files import MigrationFiles
 from omi_lint.database.adapters.state_files import StateFiles
 from omi_lint.database.use_cases.accept_docs_state import accept_docs_state
@@ -102,13 +103,11 @@ def _print_summary(result: CheckResult, examples: int = 3, report_off: bool = Fa
 
 
 def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[int] | None = None) -> int:
-    """`--plan PATH`: print one line per finding; exit 1 when any, 0 when the rules are off."""
+    """`--plan PATH`: print one line per finding; exit 1 when there is one."""
+    if repo in ("", ".", "./"):
+        repo = None
     cfg = load_config(root)
     if cfg is None:
-        print("architecture rules off")
-        return 0
-    declared = any(app.layers is not None for app in cfg.apps)
-    if not cfg.architecture and not declared:
         print("architecture rules off")
         return 0
     try:
@@ -116,10 +115,22 @@ def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[in
     except OSError as e:
         print(f"omi-check: cannot read plan {plan_path}: {e.strerror or e}", file=sys.stderr)
         return 2
-    findings = check_plan(cfg, text, FileSource(), repo=repo, tasks=tasks,
-                          declared_only=not cfg.architecture)
+    declared = any(app.layers is not None for app in cfg.apps)
+    findings = []
+    if cfg.architecture or declared:
+        findings = check_plan(cfg, text, FileSource(), repo=repo, tasks=tasks,
+                              declared_only=not cfg.architecture)
+    named = {path for _, path, _, _ in findings}
+    findings += check_plan_names(cfg, text, FileSource(), repo=repo, tasks=tasks, skip=named)
     for task, path, problem, fix in findings:
         print(f"Task {task}: {path}: {problem} → {fix}")
+    if not cfg.architecture and any(app.stack != "database" and app.layers is None for app in cfg.apps):
+        print("warning: architecture rules off: layers, flat files and mirrored tests are not checked "
+              "(skills.architecture)")
+    outside = unregistered(cfg, text, FileSource(), repo=repo, tasks=tasks)
+    if outside:
+        print(f"warning: outside every app of skills.apps, not checked: {', '.join(outside)}; "
+              "register the app with the setup skill first")
     return 1 if findings else 0
 
 

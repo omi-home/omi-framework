@@ -195,6 +195,46 @@ class CollectFakes(unittest.TestCase):
         outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
         self.assertEqual(outcome.kind, "infra")
 
+    def _failed_run(self, role="engineer", report=None):
+        meta = {"profile": role, "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                "account": "A", "slot": role, "role": role, "run_id": 1}
+        data = {"type": "result", "subtype": "error_max_turns", "is_error": True, "session_id": "s-1",
+                "total_cost_usd": 0.01, "duration_ms": 5, "num_turns": 1, "result": "hit max turns",
+                "usage": {"input_tokens": 1, "output_tokens": 2}}
+        self.files.write("OMI-2", "run-1.json", json.dumps({"meta": meta, "stdout": json.dumps(data)}))
+        if report is not None:
+            self.files.write("OMI-2", "report.md", report)
+
+    def test_failed_engineer_with_done_report_and_finished_is_ok(self):
+        self._failed_run(report="Status: DONE\nRulings: none\n")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2", finished=True)
+        self.assertEqual(outcome.kind, "ok", outcome.detail)
+
+    def test_failed_engineer_with_blocked_question_and_finished_is_blocked(self):
+        self._failed_run(report="Status: BLOCKED\nRulings: none\nQuestion: which port?\n")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2", finished=True)
+        self.assertEqual((outcome.kind, outcome.detail), ("blocked", "which port?"))
+
+    def test_failed_engineer_without_valid_report_and_finished_is_infra(self):
+        for report in (None, "Status: UNKNOWN\n"):
+            with self.subTest(report=report):
+                files = FakeFiles()
+                self.files = files
+                self._failed_run(report=report)
+                outcome = collect(fake_ports(board=self.board, state=FakeState(), files=files),
+                                  "OMI-2", finished=True)
+                self.assertEqual((outcome.kind, outcome.detail), ("infra", "error_max_turns: hit max turns"))
+
+    def test_failed_engineer_with_done_report_without_finished_is_infra(self):
+        self._failed_run(report="Status: DONE\nRulings: none\n")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2")
+        self.assertEqual((outcome.kind, outcome.detail), ("infra", "error_max_turns: hit max turns"))
+
+    def test_failed_reviewer_with_done_report_and_finished_is_infra(self):
+        self._failed_run(role="reviewer", report="Status: DONE\nRulings: none\n")
+        outcome = collect(fake_ports(board=self.board, state=FakeState(), files=self.files), "OMI-2", finished=True)
+        self.assertEqual((outcome.kind, outcome.detail), ("infra", "error_max_turns: hit max turns"))
+
 
 ISSUE = "# omi-squad: gate ignores verify paths\n\n## What happened\n\nIt ran nothing.\n"
 

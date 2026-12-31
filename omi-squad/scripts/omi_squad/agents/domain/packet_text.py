@@ -148,8 +148,10 @@ def layout(apps: list[dict], repo: str | None) -> str:
         table: dict[str, tuple[str, ...]] = {}
         for key, value in layers.items():
             folder = _folder(key)
-            if not folder.startswith("internal/"):
-                raise SquadError(f"{where}: layer '{folder}' is not below 'internal/'")
+            if folder.split("/")[0] == "cmd":
+                raise SquadError(f"{where}: layer '{folder}' is the entry, not a layer")
+            if not folder or folder.startswith("/"):
+                raise SquadError(f"{where}: layer '{key}' must be a folder below the app")
             if ".." in folder.split("/"):
                 raise SquadError(f"{where}: layer '{folder}' must not contain '..'")
             if folder in table:

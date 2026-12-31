@@ -54,7 +54,8 @@ class HighRisk(PipelineBase):
         ran = "omi-lint ran these rules on this diff without a violation; do not look for them again:\n"
         proof = "\nEngineer's proof that tests fail without the code"
         self.assertIn(f"{ran}- layout: names\nThese groups are off, so they are yours to check:\n- architecture\n"
-                      f"The project has no linter commands for the changed apps, so no linter ran.\n{proof}",
+                      f"omi-lint ran no linter (the settings name none for the changed apps); "
+                      f"a linter inside a test command shows in the gate logs.\n{proof}",
                       (folder / "review-request.md").read_text(encoding="utf-8"))
         (folder / "fix-1.md").write_text("check the error\n", encoding="utf-8")
         self.fake.agent = self.fake.agent_writes({"shared.go": "package a // beta, checked\n"})
@@ -97,15 +98,15 @@ class HighRisk(PipelineBase):
         # Catches: the real omi-lint command and the gate job not fitting together.
         self._cover("mode: set\nshared.go:1.1,1.20 1 0\n")
         request, summary = self._request_and_summary()
-        self.assertIn("Added lines no test runs (a report, not a refusal; a missing test for a branch that matters "
-                      "is a `risk`):\n- shared.go: no test runs line 1\n\nEngineer's proof", request)
+        self.assertIn("Added lines no test the gate ran covers (a report, not a refusal; a missing test for a "
+                      "branch that matters is a `risk`):\n- shared.go: no test runs line 1\n\nEngineer's proof", request)
         self.assertIn("shared.go:1: [untested-lines] no test runs line 1", summary)
 
     def test_missing_coverage_file_is_named_and_the_gate_passes(self):
         self._cover(None)
         request, summary = self._request_and_summary()
         self.assertIn("untested-lines: not checked for sandbox/api: omi-lint: cannot read coverage", summary)
-        self.assertNotIn("Added lines no test runs", request)
+        self.assertNotIn("Added lines no test the gate ran covers", request)
 
     def test_manual_gate_after_infra_reviews_then_merges(self):
         # Catches: a passing manual gate skipping the review of a high-risk item.
@@ -424,8 +425,8 @@ class HighRisk(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "merged")])
 
-    def test_re_review_diff_lists_only_the_tasks_files_after_develop_moves(self):
-        # Catches: a re-review diffing <reviewed>..HEAD unconstrained and showing the reviewer
+    def test_re_review_range_diff_after_develop_moves_excludes_the_other_task(self):
+        # Catches: a re-review diffing <reviewed>..HEAD after a rebase and showing the reviewer
         # another task's commit that landed on develop between the rounds.
         self._findings_stop()
         self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})
@@ -443,14 +444,17 @@ class HighRisk(PipelineBase):
         self.fake.reviewer = reviewer
         stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
-        self.assertIn("git diff ", seen["request"])
-        self.assertIn("-- shared.go", seen["request"])
+        cmd = re.search(r"git range-diff [^\n`]+", seen["request"]).group(0)
         clone = seen["cwd"]   # the reviewer's clone root (/ws/sandbox/api on the host)
-        # Run the request's own command in the reviewer's clone (with --name-only): only the
-        # task's file may list, never the other.go commit that landed meanwhile.
-        cmd = re.search(r"git diff [^\n`]+", seen["request"]).group(0)
-        listed = git(clone, "diff", "--name-only", *cmd.split()[2:]).splitlines()
-        self.assertEqual(listed, ["shared.go"])
+        # Run the request's own command in the reviewer's clone: only this task's commits may show,
+        # never the other.go commit that landed on develop meanwhile.
+        shown = git(clone, *cmd.split()[1:])
+        self.assertIn("= 1:", shown)   # the earlier commit was already read
+        self.assertIn("> 2:", shown)   # the fix commit to read with `git show <sha>`
+        self.assertNotIn("other.go", shown)
+        self.assertNotIn("feat: elsewhere", shown)
+        new_sha = re.search(r"> 2:  ([0-9a-f]+)", shown).group(1)
+        self.assertIn("shared.go", git(clone, "show", "--stat", new_sha))
         # The merged develop carries both the engineer's first and second change.
         self.assertIn("beta, checked", git(self.fake.hub(), "show", "develop:shared.go"))
         self.assertIn("other.go", git(self.fake.hub(), "ls-tree", "-r", "--name-only", "develop"))

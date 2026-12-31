@@ -56,6 +56,7 @@ session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Need
 | `quality-control <repo> passed` | `<omi-squad> release <repo>` (its gate finds the accepted report for HEAD). It may carry `not on real Docker: <ids>`: tell the user, the release writes them under `### Not verified` |
 | `quality-control <repo> failed: <ids>` | each FAIL is a `bug` item with Files; run the bugs, then `<omi-squad> quality-control <repo>` again (re-checks only non-PASS criteria) |
 | `quality-control <repo> cannot_check: <ids>` | list them to the user; on acceptance run `<omi-squad> quality-control accept <repo> [--criterion <id> ...] --reason "<text>"`, then release |
+| `quality-control <repo> stalled: ... <n> of <m> criteria kept` | run `<omi-squad> quality-control <repo>` again: it asks only for the rest |
 | any `quality-control` stop with `Docker changed during the run: ...` or `not removed: ...` | tell the user before the next run, which takes it for what was always there; remove nothing yourself. A `gone ... (this workspace's own)` needs no report when a task merged during the run: the merge removed its own group |
 | `infra` / `refused` / `sync` | tell the user the cause and the one command that fixes it. `infra` parked: run the command the stop names (`resume with ...`) once the cause is fixed |
 
@@ -99,8 +100,7 @@ one PR for all of them.
 
 - `<omi-squad> status`: every task with stage, slot, attempts, tokens and cost; totals; Docker
   resources held; blocked work kept with its branch and session.
-- `run` stops the slots by itself when nothing is left (sessions of waiting tasks are kept).
-  `<omi-squad> clean` removes what the squad left in Docker (`--all`: images too).
+- `run` stops the slots by itself when nothing is left (sessions of waiting tasks are kept); `<omi-squad> clean` removes what the squad left in Docker (`--all`: images too).
 - Recovery after an interrupted command: `<omi-squad> status`, then the command each orphaned line
   names; `<omi-squad> merge` takes back an interrupted merge. Both go on to a stop line like `run`.
   `<omi-squad> sync` fast-forwards the host

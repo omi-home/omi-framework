@@ -419,6 +419,7 @@ class PlanFakeRepos:
 
     def plan_check(self, plan_rel, tasks):
         self.calls.append(("plan_check", plan_rel))
+        return []
 
 
 class PlanFakeDaemon:

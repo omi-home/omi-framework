@@ -42,7 +42,7 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
     findings = {repo: p.board.files_check(plan_rel, repo)
                 for repo in dict.fromkeys(task["repo"] for task in tasks)}
     check_tests(findings, plan_rel, tasks)   # after sync: the host is at develop, as the task will run
-    p.repos.plan_check(plan_rel, tasks)   # before any push
+    warnings = p.repos.plan_check(plan_rel, tasks)   # before any push
     for repo in names:
         try:
             p.repos.push_base(repo)
@@ -61,4 +61,4 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
         if task["stage"] is None and task["status"] == "todo":
             p.board.move_stage(task["key"], "ready")
             ready.append(task["key"])
-    return {"repos": names, "ready": ready, "synced": synced, "not_synced": not_synced}
+    return {"repos": names, "ready": ready, "synced": synced, "not_synced": not_synced, "warnings": warnings}

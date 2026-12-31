@@ -1,9 +1,10 @@
 """check_go: rules flat/layers/mirror/sections over each go app's tree."""
 from omi_lint.shared.domain.violation import Violation
+from omi_lint.shared.domain.migrations_home import in_migrations_home
 from omi_lint.shared.ports import FileSource
 from ..domain import divider
 from ..domain.go_dependency import go_fix, go_problem
-from ..domain.go_layout import go_flat_fix, go_place, go_test_source
+from ..domain.go_layout import go_flat_fix, go_place, go_test_sources, has_build_tag
 from ..domain.go_layers import flat_fix, layer_of, problem
 from ..ports import GoReader
 
@@ -66,11 +67,12 @@ def check_go(cfg, files: FileSource, reader: GoReader, declared_only: bool = Fal
                                      "section divider in a single-responsibility file",
                                      "split the file at each divider"))
             if is_test:
-                source = go_test_source(rel)
-                if source is not None and source not in rel_set:
-                    out.append(Violation("mirror", prel, None,
-                                         f"test does not mirror an existing file (expected {source})",
-                                         f"put the test beside its source, or add {source}"))
+                if not has_build_tag(text) and not in_migrations_home(app, rel):
+                    sources = go_test_sources(rel)
+                    if sources and not any(s in rel_set for s in sources):
+                        out.append(Violation("mirror", prel, None,
+                                             f"test does not mirror an existing file (expected {' or '.join(sources)})",
+                                             f"put the test beside its source, or add {sources[0]}"))
                 continue
             if app.layers is not None:
                 fix = flat_fix(app.layers, rel)

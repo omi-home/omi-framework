@@ -43,7 +43,15 @@ test missing from both.
 
 - **A task** is the smallest unit with its own test cycle that a reviewer could reject
   while approving its neighbour. Fold setup, config, scaffolding and docs into the task
-  that needs them. Each ends with a testable deliverable.
+  that needs them. Never split below one testable result: each task costs a gate and maybe a review.
+- A task has 1-4 source files (tests and documents do not count) and about 12 rules in
+  its Interfaces; above that, split it, or give the reason in the task.
+- A medium or high task lists its error and edge cases as a table, input to result; each
+  row is a test, and each message is given word for word.
+- A task names an existing function or file whose pattern to copy, and the signature of
+  each neighbour it calls.
+- Before writing Files, grep for every copy and every plugin that uses what the task
+  changes: a rule with a copy left behind is the most common fault of a plan.
 - **A step** is one action with a checkable result: write the failing test; run it and
   see it fail; implement the minimal code; run and see it pass; commit (git projects).
 - When `.omi/omi-setting.json` has `constraints`, read that file before writing tasks; do not repeat its lines in Global Constraints, compare the plan with it before asking for approval, and ask the user which text to correct on a contradiction. An exception for one plan belongs in the project file.
@@ -55,11 +63,11 @@ test missing from both.
   - verification step: the command and the output that means it passed. Run steps name only the task's own test files (or test ids), never a whole test folder or
     suite, because the gate runs the configured suites after the engineer; a pytest step on whole files adds `-n 10 --dist worksteal`. One test command per test root: two plugins or packages whose tests share a top-level module name (`helpers`) cannot be collected together;
   - another task's output: point to its Interfaces block, don't repeat its code.
-- Risk is high when the task touches auth, money, schema or migrations, concurrency, or input from outside; medium for a non-trivial change of behaviour in shared code or across modules; low for the rest. Depends lists the tasks whose output this one consumes; tasks sharing a file depend on each other.
-- Level is the cheapest engineer that fits: low is mechanical and fully specified; medium is an ordinary task in one module with interfaces given; high crosses modules, concurrency, security or secrets, schema, an open algorithm, or failed once at medium. Level and risk are independent: a small change to auth is Level low, Risk high. Level defaults to the Risk; a lower Level needs a reason: `**Level:** low (cherry-pick only)`. `import-plan` refuses a Level below the Risk with no reason in `(...)`.
+- Risk is what can break, not the size: high when the task touches auth, money, schema or migrations, concurrency, or input from outside; medium for a non-trivial change of behaviour in shared code or across modules; low for the rest. Depends lists the tasks whose output this one consumes; tasks sharing a file depend on each other.
+- Level is the cheapest engineer that fits: low is mechanical and fully specified; medium is an ordinary task in one module with interfaces given; high crosses modules, concurrency, security or secrets, schema, an open algorithm, or failed once at medium. Level defaults to the Risk; a lower Level needs a reason (every case is listed): `**Level:** low (cherry-pick only)`. `import-plan` refuses a Level below the Risk with no reason in `(...)`.
 - A task that removes tests on purpose adds `**Tests:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of test definitions or assertion lines.
 - A task that deletes comments on purpose adds `**Comments:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of comment, docstring or `shortcut:` lines.
-- A task whose report needs no checked `Proof:` lines adds `**Proof:** not checked (<reason>)` on its own line of the task; otherwise the gate refuses a `Proof:` line that does not name a changed file and a real test.
+- A task whose report needs no checked `Proof:` lines adds `**Proof:** not checked (<reason>)` on its own line of the task; otherwise the gate refuses a `Proof:` line that does not name `a real file and a real test`.
 - When Spec is none, the plan gets an `## Acceptance criteria` section: what the finished product does, seen by running it; process rules never go there. quality-control reads it before the Goal. A plan that covers a part of its spec also gets its own `## Acceptance criteria`, the criteria of the spec's list it covers, copied word for word: quality-control reads the plan's list before the spec's. Each one is checkable with this workspace alone: quality-control sees no other project, so give a small sample the check can create instead. A criterion that points to a table or an example names it.
 - A plan longer than its code has written the code. Lines that decide nothing ("TBD",
   "handle edge cases", "add validation", "write tests", a type no task defines) are the
@@ -175,6 +183,8 @@ With the spec in front of you, fix inline (no second review):
    unambiguous.
 
 ## Handoff
+
+Run `omi-lint.py plan <plan> --repo <repo>` before asking for approval, and fix every line and warning it prints. In a project that keeps `skills.architecture` false on purpose, tell the user the `architecture rules off` warning instead of fixing it.
 
 "Plan saved to `docs/plans/<filename>.md`. Please review it. Does it capture what you
 want?" Wait for approval, then implement it with the `execute` skill.

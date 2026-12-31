@@ -35,6 +35,16 @@ GOOD_APPS = [
         "stack": "go",
         "layers": {"internal/domain": [], "internal/app": ["internal/domain"]},
     },
+    {
+        "path": "minibox/api",
+        "stack": "go",
+        "layers": {"contracts": [], "internal/app": ["contracts"]},
+    },
+    {
+        "path": "minibox/domain-only",
+        "stack": "go",
+        "layers": {"domain": []},
+    },
 ]
 
 BROKEN_APPS = [
@@ -44,7 +54,7 @@ BROKEN_APPS = [
     {"stack": "go", "layers": []},
     {"stack": "go", "layers": "internal/domain"},
     {"stack": "go", "layers": {"cmd/api": []}},
-    {"stack": "go", "layers": {"domain": []}},
+    {"stack": "go", "layers": {"contracts/../x": []}},
     {"stack": "go", "layers": {"internal/../domain": []}},
     {"stack": "go", "layers": {"internal/a/../b": []}},
     {"stack": "go", "layers": {"/internal/domain": []}},

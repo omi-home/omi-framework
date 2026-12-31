@@ -207,6 +207,160 @@ class OpenCode(unittest.TestCase):
         self.assertEqual(opencode.parse_result(stdout, "m1")["error"],
                          "HTTP 401 from m1: No active credentials for provider: x")
 
+    def test_error_recovered_before_stop_is_a_finished_run(self):
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        err = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "ContextOverflowError", "data": {"message": "context overflow"}}})
+        stdout = "\n".join([lines[0], err, *lines[1:]]) + "\n"
+        r = opencode.parse_result(stdout)
+        self.assertTrue(r["ok"])
+        self.assertIsNone(r["error"])
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
+    def test_error_after_stop_fails_the_run(self):
+        err = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "bad key"}}})
+        stdout = FIXTURE.read_text(encoding="utf-8") + err + "\n"
+        r = opencode.parse_result(stdout)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"], "opencode run did not finish: bad key")
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
+    def test_http_error_recovered_before_stop_is_not_provider_unavailable(self):
+        stdout = self._http_error(503) + FIXTURE.read_text(encoding="utf-8")
+        r = opencode.parse_result(stdout, "m1")
+        self.assertTrue(r["ok"])
+        self.assertIsNone(r["error"])
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
+    def test_http_error_after_a_step_finish_is_provider_unavailable(self):
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        stdout = "\n".join(lines[:4]) + "\n" + self._http_error(503)
+        r = opencode.parse_result(stdout, "m1")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"], "HTTP 503 from m1: upstream failed")
+        self.assertTrue(opencode.provider_unavailable(stdout, ""))
+
+    def test_error_without_a_step_finish_fails_the_run(self):
+        stdout = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "connection reset"}}}) + "\n"
+        r = opencode.parse_result(stdout)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"], "opencode run did not finish: connection reset")
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
+    def test_error_before_a_length_finish_reports_the_output_limit(self):
+        lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+        last = json.loads(lines[-1])
+        last["part"]["reason"] = "length"
+        last["part"]["tokens"] = {"input": 1500, "output": 2, "reasoning": 32000,
+                                   "cache": {"read": 900, "write": 0}}
+        lines[-1] = json.dumps(last)
+        err = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "connection reset"}}})
+        stdout = "\n".join([lines[0], err, *lines[1:]]) + "\n"
+        r = opencode.parse_result(stdout)
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["cut_off"])
+        self.assertEqual(r["error"], "output limit: 32000 reasoning + 2 output tokens in one step")
+        self.assertFalse(opencode.provider_unavailable(stdout, ""))
+
+    SILENT = "opencode run did not finish: the model's stream went silent in an unfinished step"
+
+    @staticmethod
+    def _step_start(**extra):
+        return json.dumps({"type": "step_start", "sessionID": "ses_abc", "part": {"type": "step-start"}, **extra}) + "\n"
+
+    def test_silent_stream_names_the_time_of_its_last_event(self):
+        # Catches: a stream that hung in its first step reported as a raw JSON tail (OMI-740).
+        last = json.dumps({"type": "text", "sessionID": "ses_abc", "timestamp": 1767225909500, "part": {}}) + "\n"
+        r = opencode.parse_result(self._step_start(timestamp=1767225600000) + last)
+        self.assertEqual((r["ok"], r["silent"], r["session_id"]), (False, True, "ses_abc"))
+        self.assertEqual(r["error"], self.SILENT + ", last event at 00:05:09 UTC")
+
+    def test_silent_stream_without_a_timestamp(self):
+        r = opencode.parse_result(self._step_start())
+        self.assertEqual((r["ok"], r["silent"], r["error"]), (False, True, self.SILENT))
+
+    def test_silent_in_a_step_after_a_finished_one(self):
+        # Catches: only a hang in the first step seen; one after a finished step is the usual case.
+        for reason in ("tool-calls", "length", "stop"):
+            with self.subTest(reason=reason):
+                finish = json.dumps({"type": "step_finish", "sessionID": "ses_abc", "part": {"reason": reason}}) + "\n"
+                r = opencode.parse_result(self._step_start() + finish + self._step_start())
+                self.assertEqual((r["ok"], r["silent"], r["cut_off"], r["error"]), (False, True, False, self.SILENT))
+
+    def test_live_error_in_an_unfinished_step_is_not_silent(self):
+        # Catches: a run that named its error resumed as if its stream had only gone quiet.
+        r = opencode.parse_result(self._step_start() + self._http_error(503), "m1")
+        self.assertEqual((r["ok"], r["silent"], r["error"]), (False, False, "HTTP 503 from m1: upstream failed"))
+
+    def test_finished_or_empty_run_is_not_silent(self):
+        for stdout in (FIXTURE.read_text(encoding="utf-8"), "", "boom\n"):
+            with self.subTest(stdout=stdout[:10]):
+                self.assertIs(opencode.parse_result(stdout)["silent"], False)
+
+    @staticmethod
+    def _tool_use(**extra):
+        return json.dumps({"type": "tool_use", "sessionID": "ses_abc", "part": {"tool": "bash"}, **extra}) + "\n"
+
+    @staticmethod
+    def _step_finish(reason="tool-calls", **extra):
+        return json.dumps({"type": "step_finish", "sessionID": "ses_abc", "part": {"reason": reason}, **extra}) + "\n"
+
+    @staticmethod
+    def _timeout_error(**extra):
+        return json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "SSE read timed out", "isRetryable": True,
+                                         "metadata": {"code": "ProviderResponseStreamError"}}}, **extra}) + "\n"
+
+    def test_silent_step_start_without_a_live_error(self):
+        stdout = (self._step_start(timestamp=1767225600000) + self._tool_use() +
+                  self._step_finish(timestamp=1767225601000) + self._step_start(timestamp=1767225900000))
+        r = opencode.parse_result(stdout)
+        self.assertEqual((r["ok"], r["silent"], r["error"]),
+                         (False, True, self.SILENT + ", last event at 00:05:00 UTC"))
+
+    def test_six_stream_timeouts_in_an_unfinished_step_are_silent(self):
+        # Catches: OpenCode's retry loop ending in an SSE read timeout failing the run (OMI-783).
+        starts = [self._step_start(timestamp=1767225900000 + i * 300000) for i in range(6)]
+        stdout = (self._step_start(timestamp=1767225600000) + self._tool_use() +
+                  self._step_finish(timestamp=1767225601000) + "".join(starts) +
+                  self._timeout_error(timestamp=1767227401000))
+        r = opencode.parse_result(stdout)
+        self.assertEqual((r["ok"], r["silent"], r["session_id"]), (False, True, "ses_abc"))
+        self.assertEqual(r["error"], self.SILENT + ", last event at 00:30:00 UTC")
+
+    def test_step_start_after_a_stream_timeout_uses_its_time(self):
+        stdout = (self._step_finish() + self._step_start(timestamp=1767225600000) +
+                  self._timeout_error(timestamp=1767225700000) + self._step_start(timestamp=1767225909500))
+        r = opencode.parse_result(stdout)
+        self.assertEqual((r["ok"], r["silent"], r["error"]),
+                         (False, True, self.SILENT + ", last event at 00:05:09 UTC"))
+
+    def test_stream_timeout_then_503_is_not_silent(self):
+        stdout = self._step_finish() + self._step_start() + self._timeout_error() + self._http_error(503)
+        r = opencode.parse_result(stdout, "m1")
+        self.assertEqual((r["ok"], r["silent"], r["error"]), (False, False, "HTTP 503 from m1: upstream failed"))
+        self.assertTrue(opencode.provider_unavailable(stdout, ""))
+
+    def test_stream_timeout_then_another_error_is_not_silent(self):
+        other = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "bad key"}}}) + "\n"
+        r = opencode.parse_result(self._step_finish() + self._step_start() + self._timeout_error() + other)
+        self.assertEqual((r["ok"], r["silent"], r["error"]),
+                         (False, False, "opencode run did not finish: SSE read timed out"))
+
+    def test_stream_timeout_without_a_step_start_is_not_silent(self):
+        r = opencode.parse_result(self._timeout_error())
+        self.assertEqual((r["ok"], r["silent"], r["error"]),
+                         (False, False, "opencode run did not finish: SSE read timed out"))
+
+    def test_stream_timeout_recovered_before_a_stop_is_finished(self):
+        stdout = self._timeout_error() + self._step_start() + self._step_finish("stop")
+        r = opencode.parse_result(stdout)
+        self.assertEqual((r["ok"], r["silent"], r["error"]), (True, False, None))
+
     def test_start_locked_on_a_database_lock_at_startup(self):
         # Catches: opencode engineers sharing the home volume failing on the SQLite lock at startup
         # instead of the start being retried (OMI-531).

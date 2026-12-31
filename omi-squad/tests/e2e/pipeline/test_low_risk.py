@@ -145,7 +145,7 @@ class LowRisk(PipelineBase):
         text = plan.read_text(encoding="utf-8")
         self.fake.push_to_develop({"extra.go": "package a\n"})   # so the new Modify path exists on develop
         git(self.fake.host, "pull", "-q", "--ff-only", str(self.fake.hub()), "develop")
-        plan.write_text(text.replace("- Create: `a.go`", "- Create: `a.go`\n- Modify: `extra.go`", 1), encoding="utf-8")
+        plan.write_text(text.replace("- Modify: `a.go`", "- Modify: `a.go`\n- Modify: `extra.go`", 1), encoding="utf-8")
         self.board.call("doc", "approve", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.assertIn("extra.go", [f["path"] for f in self.board.show("OMI-2")["files"]])
@@ -172,7 +172,7 @@ class LowRisk(PipelineBase):
         text = plan.read_text(encoding="utf-8")
         self.fake.push_to_develop({"extra.go": "package a\n"})
         git(self.fake.host, "pull", "-q", "--ff-only", str(self.fake.hub()), "develop")
-        plan.write_text(text.replace("- Create: `a.go`", "- Create: `a.go`\n- Modify: `extra.go`", 1), encoding="utf-8")
+        plan.write_text(text.replace("- Modify: `a.go`", "- Modify: `a.go`\n- Modify: `extra.go`", 1), encoding="utf-8")
         self.board.call("doc", "approve", "docs/plans/p.md", "--repo", "sandbox/api")
         self.board.call("import-plan", "docs/plans/p.md", "--repo", "sandbox/api")
         self.fake.verify_plan.write_text("1")

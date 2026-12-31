@@ -64,9 +64,10 @@ def by_layer(mod=MOD):
     }
 
 
-def run(app_path, files):
+def run(app_path, files, extra=None):
     tmp = tempfile.mkdtemp()
-    root = make_project(tmp, {"apps": [{"path": app_path, "stack": "go"}], "architecture": True},
+    app = {"path": app_path, "stack": "go", **(extra or {})}
+    root = make_project(tmp, {"apps": [app], "architecture": True},
                         {f"{app_path}/.keep": ""} if app_path != "." else {})
     cfg = load_config(root)
     base = "" if app_path == "." else app_path + "/"
@@ -74,12 +75,12 @@ def run(app_path, files):
     return check_go(cfg, FakeFileSource(texts, root), GoImports())
 
 
-def run_layers(app_path, gomod_at, files, extra=None):
+def run_layers(app_path, gomod_at, files, extra=None, layers=None, pure_layers=None):
     """check_go for a by-layer app (`layers` in its settings) with the nearest go.mod at
     `gomod_at`; `files` are app-relative with `{M}` for the app's import path."""
     tmp = tempfile.mkdtemp()
-    app = {"path": app_path, "stack": "go", "layers": LAYERS,
-           "pure_layers": ["internal/domain", "internal/app"]}
+    app = {"path": app_path, "stack": "go", "layers": LAYERS if layers is None else layers,
+           "pure_layers": ["internal/domain", "internal/app"] if pure_layers is None else pure_layers}
     root = make_project(tmp, {"apps": [app], "architecture": True}, {f"{app_path}/.keep": ""})
     below = app_path if gomod_at == "." else app_path[len(gomod_at) + 1:]
     prefix = MOD if below == "" else f"{MOD}/{below}"
@@ -112,8 +113,8 @@ def run_at(app_path, gomod_at, files, extra=None, gomod_text=None):
 
 
 class CheckGo(unittest.TestCase):
-    def both(self, files):
-        a, b = run(".", files), run("api", files)
+    def both(self, files, extra=None):
+        a, b = run(".", files, extra), run("api", files, extra)
         self.assertEqual(a and [(v.rule, v.path, v.line, v.problem, v.fix) for v in a],
                          b and [(v.rule, v.path[4:], v.line, v.problem, v.fix) for v in b])
         return a
@@ -171,6 +172,64 @@ class CheckGo(unittest.TestCase):
         files = clean("")
         files["internal/orders/domain/order_test.go"] = 'package domain\nimport "net/http"\n'
         self.assertEqual(self.both(files), [])
+
+    def test_internal_test_accepts_named_source(self):
+        files = clean("")
+        files["internal/a/domain/x.go"] = "package domain\n"
+        files["internal/a/domain/x_internal_test.go"] = "package domain\n"
+        self.assertEqual(self.both(files), [])
+
+    def test_internal_test_accepts_exact_source(self):
+        files = clean("")
+        files["internal/a/domain/x_internal.go"] = "package domain\n"
+        files["internal/a/domain/x_internal_test.go"] = "package domain\n"
+        self.assertEqual(self.both(files), [])
+
+    def test_internal_test_without_sources(self):
+        files = clean("")
+        files["internal/a/domain/x_internal_test.go"] = "package domain\n"
+        (v,) = self.both(files)
+        self.assertEqual((v.rule, v.path), ("mirror", "internal/a/domain/x_internal_test.go"))
+        self.assertIn("internal/a/domain/x_internal.go or internal/a/domain/x.go", v.problem)
+        self.assertIn("internal/a/domain/x_internal.go", v.fix)
+
+    def test_build_tagged_test_without_source(self):
+        files = clean("")
+        files["internal/a/domain/flow_test.go"] = "//go:build integration\n\npackage domain\n"
+        self.assertEqual(self.both(files), [])
+
+    def test_build_tag_in_string_after_package_is_not_a_tag(self):
+        files = clean("")
+        files["internal/a/domain/flow_test.go"] = 'package domain\nvar s = "//go:build x"\n'
+        (v,) = self.both(files)
+        self.assertEqual((v.rule, v.path), ("mirror", "internal/a/domain/flow_test.go"))
+        self.assertIn("flow.go", v.fix)
+
+    def test_internal_test_file_name_only(self):
+        files = clean("")
+        files["internal/a/domain/internal_test.go"] = "package domain\n"
+        (v,) = self.both(files)
+        self.assertEqual((v.rule, v.path), ("mirror", "internal/a/domain/internal_test.go"))
+        self.assertIn("expected internal/a/domain/internal.go)", v.problem)
+        self.assertNotIn(" or ", v.problem)
+
+    def test_migrations_home_test_without_source(self):
+        # Catches: a Go test in the folder above its migrations refused as `mirror`.
+        db = {"database": "postgres", "migrations": "database/scripts/migrations"}
+        files = clean("")
+        files["database/database_test.go"] = "package database\n"
+        self.assertEqual(self.both(files, db), [])
+        files["other/x_test.go"] = "package other\n"
+        (v,) = self.both(files, db)
+        self.assertEqual((v.rule, v.path), ("mirror", "other/x_test.go"))
+
+    def test_migrations_home_keeps_other_rules(self):
+        # Catches: skipping the whole file in the migrations home, not only the mirror rule.
+        db = {"database": "postgres", "migrations": "database/scripts/migrations"}
+        files = clean("")
+        files["database/embed.go"] = "package database\n// ------ part two\n"
+        (v,) = self.both(files, db)
+        self.assertEqual((v.rule, v.path), ("sections", "database/embed.go"))
 
     def test_section_divider(self):
         files = clean("")
@@ -240,6 +299,18 @@ class CheckGo(unittest.TestCase):
         # Catches: a declared layers table ignored, so a by-layer app is read as feature folders.
         self.assertEqual(run_layers("api", "api", by_layer("{M}")), [])
         self.assertEqual(run_layers("services/api", ".", by_layer("{M}")), [])
+
+    def test_declared_contracts_layer_is_clean(self):
+        # Catches: a declared layer beside internal/ treated as feature folders or refused as `layout`.
+        files = {
+            "contracts/events.go": 'package contracts\nimport "time"\n',
+            "contracts/events_test.go": "package contracts\n",
+            "internal/app/create.go": 'package app\nimport "{M}/contracts"\n',
+            "internal/app/create_test.go": "package app\n",
+            "cmd/api/main.go": 'package main\nimport "{M}/internal/app"\n',
+        }
+        layers = {"contracts": [], "internal/app": ["contracts"]}
+        self.assertEqual(run_layers("api", "api", files, layers=layers, pure_layers=[]), [])
 
     def test_by_layer_refusals(self):
         # Catches: imports a declared table forbids passing, and flat files passing,

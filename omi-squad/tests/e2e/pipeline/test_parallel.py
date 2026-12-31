@@ -16,6 +16,11 @@ from omi_squad.shared.domain.errors import InfraError
 class Parallel(PipelineBase):
     plan = "plan-independent.md"
 
+    def setUp(self):
+        super().setUp()
+        self.fake.push_to_develop({"b.go": "package a\n"})
+        git(self.fake.host, "pull", "-q", "--ff-only", str(self.fake.hub()), "develop")
+
     def test_two_tasks_merge_serially(self):
         # Review Focus 2: both merge, one at a time, develop only fast-forwards.
         self.fake.agent = self.fake.agent_writes(

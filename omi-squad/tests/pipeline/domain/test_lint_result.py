@@ -21,6 +21,22 @@ class LintResult(unittest.TestCase):
         self.assertEqual(returnable(result, ["Ruling: lib/b.go holds the wiring"]), [lost, scope, *result["new"]])
         self.assertEqual(returnable({**result, "mode": "warn"}, []), [lost, scope])
 
+    def test_returnable_leaves_out_only_the_scope_omi_lint_calls_ruled(self):
+        # Catches: a ruled path beside one that is not, or the report's rulings read instead of omi-lint's.
+        lost = violation("lost-tests", "b.go")
+        scope, other = violation("scope", "b.go"), violation("scope", "c.go")
+        result = lint_payload(lost, scope, other, ruled=[scope], new=[violation("layout", "a.go")])
+        self.assertEqual(returnable(result, ["Ruling: c.go needed for the wiring"]), [lost, other, *result["new"]])
+        self.assertEqual(returnable({**result, "mode": "warn"}, []), [lost, other])
+
+    def test_refused_rulings_return_the_scope_violation(self):
+        # Catches: a comment ruling or a reasonless ruling excusing a file omi-lint calls unruled.
+        scope = violation("scope", "b.go")
+        result = lint_payload(scope, ruled=[])
+        for ruling in ("Ruling: comment b.go gone", "Ruling: b.go"):
+            with self.subTest(ruling):
+                self.assertEqual(returnable(result, [ruling]), [scope])
+
     def test_names_path_only_whole(self):
         for ruling, named in (("needs b.go.", True), ("needs `b.go`, sorry", True), ("needs lib/b.go", False),
                               ("needs b.go/x", False), ("needs b.gox", False), ("needs bxgo", False)):
@@ -56,15 +72,16 @@ class LintResult(unittest.TestCase):
     def test_linters_off_is_told_apart_from_the_groups_to_check(self):
         # Catches: the reviewer asked to run linters, which it cannot, or a heading with no group under it.
         heading = "These groups are off, so they are yours to check:"
-        none_ran = "The project has no linter commands for the changed apps, so no linter ran."
+        none_ran = ("omi-lint ran no linter (the settings name none for the changed apps); "
+                    "a linter inside a test command shows in the gate logs.")
         for off, expected in ((["linters", "architecture"], [heading, "- architecture", none_ran]),
                               (["linters"], [none_ran]), (["architecture"], [heading, "- architecture"])):
             with self.subTest(off=off):
                 self.assertEqual(review_lines({"clean": [], "off": off}), expected)
 
     def test_untested_lines_name_each_place(self):
-        head = ("Added lines no test runs (a report, not a refusal; a missing test for a branch that matters is a "
-                "`risk`):")
+        head = ("Added lines no test the gate ran covers (a report, not a refusal; a missing test for a branch "
+                "that matters is a `risk`):")
         place = violation("untested-lines", "a.go", "no test runs lines 3-4", line=3)
         self.assertEqual(untested_lines([]), [])
         self.assertEqual(untested_lines([place]), [head, "- a.go: no test runs lines 3-4"])

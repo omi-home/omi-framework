@@ -159,14 +159,15 @@ STACKS: dict[str, StackRules] = {
     ),
     "react": StackRules(
         WEB_EXTS,
-        _rx(r"^src/(features/[^/]+/.+|shared/.+|components/ui/.+|(main|App|index)\.(t|j)sx?|vite-env\.d\.ts)$",
-            CONFIG_FILE),
+        _rx(r"^src/(features/[^/]+/.+|shared/.+|components/ui/.+|(main|App|index)(\.(test|spec))?\.(t|j)sx?"
+            r"|vite-env\.d\.ts)$", CONFIG_FILE),
         "move into src/features/<feature>/ or src/shared/",
         web_names,
     ),
     "nextjs": StackRules(
         WEB_EXTS,
-        _rx(r"^(src/)?(features/[^/]+/.+|shared/.+|components/ui/.+|(middleware|proxy|instrumentation)\.(ts|js))$",
+        _rx(r"^(src/)?(features/[^/]+/.+|shared/.+|components/ui/.+"
+            r"|(middleware|proxy|instrumentation)(\.(test|spec))?\.(ts|js))$",
             CONFIG_FILE, r"^next-env\.d\.ts$"),
         "move into features/<feature>/ or shared/",
         web_names,

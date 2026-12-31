@@ -50,6 +50,17 @@ def test_diagram_tables_entity_both_relationship_ends_not_outside_text():
                                    "users", "sessions", "badges", "perks", "stores", "stalls", "orders", "offers", "clients", "deals", "quotes"}
 
 
+def test_mermaid_number_aliases_on_both_relationship_ends():
+    # Catches: Mermaid's numeric cardinality aliases not being read as relationship ends.
+    for line in (
+        "orders 1 to zero or more items : has",
+        "orders 1 to 0+ items : has",
+        "orders 1+ to many(0) items : has",
+        "orders only one optionally to many(1) items : has",
+    ):
+        assert diagram_tables(f"```mermaid\nerDiagram\n    {line}\n```\n") == {"orders", "items"}, line
+
+
 def app():
     return App("api", "go", "postgres", "migrations")
 

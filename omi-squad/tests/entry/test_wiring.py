@@ -12,6 +12,13 @@ class WiringTests(PipelineBase):
             wiring._Agents(self.sq, self.board).resume("OMI-2", "/runs/OMI-2/fix-1.md", "eng-b")
         self.assertEqual(resume.call_args.kwargs["profile"], "eng-b")
 
+    def test_agents_bridge_forwards_finished(self):
+        # Catches: the wiring bridge dropping `finished` before agents' collect.
+        from omi_squad.entry import wiring
+        with mock.patch.object(wiring.agents_collect, "collect") as collected:
+            wiring._Agents(self.sq, self.board).collect("OMI-2", finished=True)
+        self.assertEqual(collected.call_args.kwargs["finished"], True)
+
     def test_refresh_packet_writes_the_current_body(self):
         # Catches: a review or fix round reading a task.md older than the item's body on the board.
         from omi_squad.entry import wiring
