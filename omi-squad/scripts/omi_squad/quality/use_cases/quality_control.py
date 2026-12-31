@@ -266,56 +266,57 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str,
         return None, rows, []
     before, notes = {}, []
     try:
-        # Show the preparation on the board before the Docker clean, and end done in every case.
-        p.board.move_stage(key, "running")
-        if sq.quality_control_docker:
-            # What a killed run left goes first. Before the report goes: it raises when Docker is away.
-            p.containers.remove_group(key)
-            notes = p.host_docker.clean(key)   # with the previous run's record
-            p.host_docker.record(key)
-            before = p.host_docker.snapshot()
-        # The cited specs and plans (the `source` before its last `:`) and a board snapshot, for the agent to read.
-        cited = sorted({row["source"].rpartition(":")[0] or row["source"]
-                        for row in criteria if row["id"] in check_ids and row.get("source")})
-        p.reports.copy_context(key, cited)
-        p.reports.snapshot_board(key)
-        # F1: the previous report must not survive into this run (carried rows are already read above). Only now: a
-        # failure before the agent keeps it.
-        p.reports.remove_report(key)
-        rows, kept = None, None
         try:
-            p.signs.progress(key, _progress(p, key, criteria, check_ids, carried))
-            # The container is created from the browser image, not the base one (F-68); "docker-cli" also gives it
-            # the host's Docker, which only this role may get.
-            extra = ("browser", "docker-cli") if sq.quality_control_docker else ("browser",)
-            outcome = p.agents.agent_run(
-                key, kind="rev", role=ROLE, level="high", finish=False, extra=extra,
-                fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or p.agents.collect(key)
-            if outcome.kind == "ok" and p.reports.has_report(key):
-                rows = _merged_rows(criteria, p.reports.rows(key), carried)
-                p.reports.write_report(key, _render_report(sha, rows))
-            else:
-                kept = _keep_partial(p, key, sha, criteria, check_ids, carried)
-        except BaseException:
-            _keep_partial_or_remove(p, key, sha, criteria, check_ids, carried)
-            raise
+            # Show the preparation on the board before the Docker clean, and end done in every case.
+            p.board.move_stage(key, "running")
+            if sq.quality_control_docker:
+                # What a killed run left goes first. Before the report goes: it raises when Docker is away.
+                p.containers.remove_group(key)
+                notes = p.host_docker.clean(key)   # with the previous run's record
+                p.host_docker.record(key)
+                before = p.host_docker.snapshot()
+            # The cited specs and plans (the `source` before its last `:`) and a board snapshot, for the agent to read.
+            cited = sorted({row["source"].rpartition(":")[0] or row["source"]
+                            for row in criteria if row["id"] in check_ids and row.get("source")})
+            p.reports.copy_context(key, cited)
+            p.reports.snapshot_board(key)
+            # F1: the previous report must not survive into this run (carried rows are already read above). Only now: a
+            # failure before the agent keeps it.
+            p.reports.remove_report(key)
+            rows, kept = None, None
+            try:
+                p.signs.progress(key, _progress(p, key, criteria, check_ids, carried))
+                # The container is created from the browser image, not the base one (F-68); "docker-cli" also gives it
+                # the host's Docker, which only this role may get.
+                extra = ("browser", "docker-cli") if sq.quality_control_docker else ("browser",)
+                outcome = p.agents.agent_run(
+                    key, kind="rev", role=ROLE, level="high", finish=False, extra=extra,
+                    fresh=lambda h, m, e: h.build_cmd(f"/runs/{key}/criteria.md", ROLE, m, e)) or p.agents.collect(key)
+                if outcome.kind == "ok" and p.reports.has_report(key):
+                    rows = _merged_rows(criteria, p.reports.rows(key), carried)
+                    p.reports.write_report(key, _render_report(sha, rows))
+                else:
+                    kept = _keep_partial(p, key, sha, criteria, check_ids, carried)
+            except BaseException:
+                _keep_partial_or_remove(p, key, sha, criteria, check_ids, carried)
+                raise
+            finally:
+                # only after the rewrite: a dead daemon cannot leave the agent's raw file trusted
+                notes = _leave_docker(p, sq, key, before, notes)
+            kept_notes = [kept] if kept else []
+            if outcome.kind != "ok":
+                return Stop(key, outcome.kind, _joined(outcome.detail, kept_notes + notes)), [], []
+            if rows is None:
+                return Stop(key, "blocked",
+                            _joined("quality control agent wrote no acceptance.md", kept_notes + notes)), [], []
+            return None, rows, notes
         finally:
-            # only after the rewrite: a dead daemon cannot leave the agent's raw file trusted
-            notes = _leave_docker(p, sq, key, before, notes)
-        kept_notes = [kept] if kept else []
-        if outcome.kind != "ok":
-            return Stop(key, outcome.kind, _joined(outcome.detail, kept_notes + notes)), [], []
-        if rows is None:
-            return Stop(key, "blocked",
-                        _joined("quality control agent wrote no acceptance.md", kept_notes + notes)), [], []
-        return None, rows, notes
+            # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
+            # _chore_key/reports find the chore whatever its stage.
+            p.board.move_stage(key, "done")
     except BaseException as exc:
         _carry(p, repo, exc, notes)
         raise
-    finally:
-        # Fix round 2: always end done (never back to `before`, e.g. ready, which next_tasks would list);
-        # _chore_key/reports find the chore whatever its stage.
-        p.board.move_stage(key, "done")
 
 
 def _bug_files(board: Board, crit: dict, row: dict) -> list[dict] | None:

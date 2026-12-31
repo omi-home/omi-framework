@@ -436,6 +436,45 @@ class QualityControlRun(unittest.TestCase):
                 self.assertEqual(str(ctx.exception), message)
                 self.assertEqual(warnings.lines, warned)
 
+    def test_notes_when_only_the_final_done_move_fails(self):
+        # Catches: a failed final `move_stage(done)` losing the Docker notes of the run.
+        note = "Docker changed during the run: new container stray"
+        self.fake.docker.add_container("db")
+        self.fake.quality_control = self.agent_that(self.throwaway)
+        ports, sq = self.docker_on()
+        real = ports.board.move_stage
+
+        def move_stage(key, stage):
+            if stage == "done":
+                raise SquadError("board: done failed")
+            return real(key, stage)
+
+        with mock.patch.object(ports.board, "move_stage", side_effect=move_stage), \
+                self.assertRaises(SquadError) as ctx:
+            run(ports, sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception), f"board: done failed; {note}")
+
+    def test_notes_when_an_earlier_error_and_the_final_done_move_both_fail(self):
+        # Catches: an earlier error carrying notes, then the final done move failing too and hiding them.
+        note = "Docker changed during the run: new container stray"
+        self.fake.docker.add_container("db")
+        self.fake.quality_control = self.agent_that(
+            self.throwaway, "| OMI-1.1 | PASS | ran it |  |  |\n| OMI-1.2 | FAIL | ran it | big | a.go |\n")
+        ports, sq = self.docker_on()
+        real = ports.board.move_stage
+
+        def move_stage(key, stage):
+            if stage == "done":
+                raise SquadError("board: done failed")
+            return real(key, stage)
+
+        with mock.patch.object(ports.board, "move_stage", side_effect=move_stage), \
+                mock.patch("omi_squad.quality.use_cases.quality_control.create_bug",
+                           side_effect=SquadError("board: busy")), \
+                self.assertRaises(SquadError) as ctx:
+            run(ports, sq, "sandbox/api")
+        self.assertEqual(str(ctx.exception), f"board: done failed; {note}")
+
     def test_failing_cleanup_keeps_the_result_and_the_report(self):
         # Catches: Docker dying after the agent losing a paid run, or its leftovers staying unsaid.
         self.fake.quality_control = self.agent_that(lambda: None)
