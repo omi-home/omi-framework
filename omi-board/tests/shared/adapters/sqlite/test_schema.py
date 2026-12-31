@@ -606,6 +606,130 @@ class Schema(unittest.TestCase):
         finally:
             conn.close()
 
+    def _board_with_old_reports(self):
+        """A board at version 18 with the items migration 19 moves or leaves; ids run against the numbers."""
+        root = make_root(self.tmp)
+        items = [  # id, number, kind, title, status, priority, parent id, plan task number, labelled
+            (20, 1, "bug", "omi-board:  list fails: badly ", "todo", "p1", None, None, True),
+            (19, 2, "change", "omi-lint: a clearer line", "done", "p2", None, None, True),
+            (18, 3, "chore", "omi-skills: a new skill", "cancelled", "p0", None, None, True),
+            (17, 4, "bug", "omi-squad: was run", "todo", "p2", None, None, True),
+            (16, 5, "change", "omi-squad: has a child", "todo", "p2", None, None, True),
+            (15, 6, "task", "the child", "todo", "p2", 16, None, False),
+            (14, 7, "task", "No plugin here", "in_progress", "p3", None, None, True),
+            (13, 8, "task", "omi-board: a task of a plan", "todo", "p2", None, 1, True),
+            (12, 9, "feature", "omi-board: a plan", "todo", "p2", None, 0, True),
+            (11, 10, "bug", "omi-board: not a report", "todo", "p1", None, None, False),
+        ]
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:18]):
+            conn = open_board(root)
+        for id_, number, kind, title, status, priority, parent, task, labelled in sorted(items, reverse=True):
+            conn.execute("INSERT INTO items(id, project_id, number, key, kind, title, body, status, priority,"
+                         " parent_item_id, plan_path, plan_task_number, created_at, updated_at)"
+                         " VALUES (?,1,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (id_, number, f"OMI-{number}", kind, title, f" body {number}\n", status, priority, parent,
+                          None if task is None else "docs/plans/p.md", task, f"created {number}", f"updated {number}"))
+            conn.execute("INSERT INTO item_labels(item_id, label) VALUES (?, 'other')", (id_,))
+            if labelled:
+                conn.execute("INSERT INTO item_labels(item_id, label) VALUES (?, 'field-feedback')", (id_,))
+            conn.execute("INSERT INTO item_events(item_id, actor, field, new_value) VALUES (?, 'main', 'status', ?)",
+                         (id_, status))
+        conn.execute("INSERT INTO agent_runs(item_id, slot) VALUES (17, 'eng-1')")
+        conn.commit()
+        return root, conn
+
+    def test_feedback_migration_moves_the_old_reports(self):
+        # Catches: an old report lost, renumbered or changed on its way, an item the squad worked on or planned
+        # turned into a report, or the move touching the items it reads.
+        root, conn = self._board_with_old_reports()
+        columns = _columns(conn, ["items", "item_labels", "item_events", "agent_runs"])
+        before = _rows(conn, columns)
+        conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([tuple(r) for r in conn.execute(
+                "SELECT id, project_id, number, key, kind, plugin, title, body, blocked, status, reason, same_as_id,"
+                " former_item_id, created_at, updated_at FROM feedback_reports ORDER BY number")], [
+                (1, 1, 1, "FB-1", "bug", "omi-board", "list fails: badly", " body 1\n", 1, "open", None, None, 20,
+                 "created 1", "updated 1"),
+                (2, 1, 2, "FB-2", "change", "omi-lint", "a clearer line", " body 2\n", 0, "done", None, None, 19,
+                 "created 2", "updated 2"),
+                (3, 1, 3, "FB-3", "idea", "omi-skills", "a new skill", " body 3\n", 1, "dismissed",
+                 "closed before the Feedback section", None, 18, "created 3", "updated 3"),
+                (4, 1, 4, "FB-4", "idea", "", "No plugin here", " body 7\n", 0, "open", None, None, 14,
+                 "created 7", "updated 7"),
+            ])
+            self.assertEqual(conn.execute("SELECT count(*) FROM feedback_fixes").fetchone()[0], 0)
+            self.assertEqual(_rows(conn, columns), before)
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        finally:
+            conn.close()
+
+    def test_feedback_migration_upgrades_a_board_without_reports(self):
+        root = make_root(self.tmp)
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:18]):
+            conn = open_board(root)
+        _seed_board(conn)
+        conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            self.assertEqual(conn.execute("SELECT count(*) FROM feedback_reports").fetchone()[0], 0)
+        finally:
+            conn.close()
+
+    def test_feedback_tables_refuse_wrong_rows(self):
+        # Catches: a constraint of the two feedback tables missing or too narrow.
+        conn = open_board(make_root(self.tmp))
+
+        def add(table, **values):
+            conn.execute(f"INSERT INTO {table}({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                         tuple(values.values()))
+
+        def report(number, **values):
+            add("feedback_reports", **{"project_id": 1, "number": number, "key": f"FB-{number}", "kind": "bug",
+                                       "title": "t", "body": "b", **values})
+
+        def fix(**values):
+            add("feedback_fixes", **{"report_id": 1, "item_id": 1, "origin": "plan", **values})
+
+        try:
+            for number in (1, 2):
+                conn.execute("INSERT INTO items(project_id, number, key, kind, title) VALUES (1, ?, ?, 'task', 'T')",
+                             (number, f"OMI-{number}"))
+            report(1, former_item_id=1)
+            self.assertEqual(tuple(conn.execute("SELECT plugin, blocked, status, reason, same_as_id"
+                                                " FROM feedback_reports").fetchone()), ("", 0, "open", None, None))
+            report(2, kind="change", status="done", blocked=1)
+            report(3, kind="idea", status="dismissed", reason="same as FB-1", same_as_id=1)
+            fix()
+            fix(item_id=2, origin="hand")
+            for error, wrong in [
+                ("CHECK", {"kind": "chore"}), ("CHECK", {"status": "planned"}), ("CHECK", {"blocked": 2}),
+                ("UNIQUE", {"key": "FB-1"}), ("UNIQUE", {"number": 1}), ("UNIQUE", {"former_item_id": 1}),
+                ("FOREIGN KEY", {"project_id": 9}), ("FOREIGN KEY", {"same_as_id": 9}),
+                ("FOREIGN KEY", {"former_item_id": 9}),
+                *(("NOT NULL", {c: None}) for c in ("project_id", "number", "key", "kind", "plugin", "title", "body",
+                                                    "blocked", "status")),
+            ]:
+                with self.subTest(table="feedback_reports", **wrong), \
+                        self.assertRaisesRegex(sqlite3.IntegrityError, error):
+                    report(**{"number": 4, "key": "FB-4", **wrong})
+            for error, wrong in [
+                ("UNIQUE", {"origin": "hand"}), ("CHECK", {"report_id": 2, "origin": "scope"}),
+                ("FOREIGN KEY", {"report_id": 9}), ("FOREIGN KEY", {"item_id": 9}),
+                *(("NOT NULL", {c: None}) for c in ("report_id", "item_id", "origin")),
+            ]:
+                with self.subTest(table="feedback_fixes", **wrong), \
+                        self.assertRaisesRegex(sqlite3.IntegrityError, error):
+                    fix(**wrong)
+            self.assertEqual({r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL AND tbl_name LIKE 'feedback_%'")},
+                {"feedback_reports_same_as_id", "feedback_fixes_item_id"})
+        finally:
+            conn.close()
+
     def test_older_board_migrates_on_open(self):
         # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
         root = make_root(self.tmp)

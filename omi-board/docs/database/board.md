@@ -20,6 +20,11 @@ erDiagram
     items ||--o{ item_events : "history of"
     items |o--o{ findings : "found in (found_in_item_id)"
     items |o--o{ findings : "fixed by (fixed_by_item_id)"
+    projects ||--o{ feedback_reports : has
+    items |o--o| feedback_reports : "moved to (former_item_id)"
+    feedback_reports |o--o{ feedback_reports : "same as (same_as_id)"
+    feedback_reports ||--o{ feedback_fixes : "fixed by"
+    items ||--o{ feedback_fixes : fixes
     projects ||--o{ documents : has
     documents ||--o{ document_versions : "versions of"
     document_versions |o--o{ documents : "approved as (approved_version_id)"
@@ -135,6 +140,25 @@ erDiagram
         text status
         text reason
         integer fixed_by_item_id FK
+    }
+    feedback_reports {
+        integer project_id FK
+        integer number
+        text key UK
+        text kind "bug|change|idea"
+        text plugin
+        text title
+        text body
+        integer blocked "0|1"
+        text status "open|done|dismissed"
+        text reason
+        integer same_as_id FK
+        integer former_item_id FK,UK
+    }
+    feedback_fixes {
+        integer report_id FK
+        integer item_id FK
+        text origin "plan|hand"
     }
     documents {
         integer project_id FK
@@ -259,6 +283,8 @@ erDiagram
 - `agent_runs`: one row per agent run: slot, profile, harness, model, effort, the harness's session id (`harness_session`), tokens, cost, duration, outcome, and (v4) the name of the account it used (`account`, kept as history, not a foreign key: accounts may be deleted), and (v4) the skills it used (`skills`, a JSON object of skill name → count such as `{"omi-skills:execute": 1}`, null when unknown).
 - `item_events`: history of every item field change (actor, field, old → new).
 - `findings`: non-blocking review findings `F-<n>`: file and lines, severity `bug|risk|nit|q`, status `open|planned|fixed|dismissed`, the item they were found in and the item that fixes them.
+- `feedback_reports`: reports about the framework `FB-<n>` (v19): kind `bug|change|idea`, `plugin` (`''` when unknown), title without the plugin, body, `blocked` (1 = it stopped work), stored status `open|done|dismissed` with the `reason`, `same_as_id` (the report of the same problem) and `former_item_id` (the item it was before v19: the migration copied every item labelled `field-feedback` that had no run, no child and no plan task number, and left the item as it was).
+- `feedback_fixes`: the items that fix a report (v19), unique per `(report_id, item_id)`; `origin` `plan` (named by a plan) or `hand` (linked by main).
 - `documents`: a spec (`docs/specs/*.md`), plan (`docs/plans/*.md`) or design folder (`docs/design/<feature>`) of the workspace, path unique per project (v3); the file stays the source, the board never writes it. Kind `spec|plan|design`, title, status `draft|approved|superseded`, the approved version and who/when, the document that supersedes it; "changed since approval" = the approved version's sha256 ≠ the latest one's, computed, not stored. Item ↔ document relations are `item_links` (`spec|plan|design`, target = path).
 - `document_versions`: a snapshot of a document's content, numbered 1, 2, … per document, append-only, a new one only when the sha256 differs from the latest (it may repeat an older one); a design snapshot is its files by name, each `--- <name>` then the text (`.md/.html/.css/.js/.txt` up to 512 KiB; other files only named, `(not stored)`).
 - `plan_reviews`: reviews of a plan's text (v18), each tied to the `version_id` of the plan version the reviewer read (never the latest one), with `round` `1|2`, `kind` `reviewed|skipped` and `reason` (why a review was skipped).

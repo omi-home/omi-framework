@@ -536,6 +536,55 @@ CREATE TABLE plan_review_findings (
     UNIQUE (plan_review_id, number)
 );
 """,
+    # 19: reports about the framework and the items that fix them. The items labelled field-feedback become reports,
+    # numbered in the order of their number; one the squad ran, one with children and a plan's own stay items only.
+    f"""
+CREATE TABLE feedback_reports (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('bug','change','idea')),
+    plugin TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    blocked INTEGER NOT NULL DEFAULT 0 CHECK (blocked IN (0,1)),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','dismissed')),
+    reason TEXT,
+    same_as_id INTEGER REFERENCES feedback_reports(id),
+    former_item_id INTEGER UNIQUE REFERENCES items(id),
+    {_STAMPS},
+    UNIQUE (project_id, number)
+);
+CREATE INDEX feedback_reports_same_as_id ON feedback_reports(same_as_id);
+CREATE TABLE feedback_fixes (
+    id INTEGER PRIMARY KEY,
+    report_id INTEGER NOT NULL REFERENCES feedback_reports(id),
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    origin TEXT NOT NULL CHECK (origin IN ('plan','hand')),
+    {_STAMPS},
+    UNIQUE (report_id, item_id)
+);
+CREATE INDEX feedback_fixes_item_id ON feedback_fixes(item_id);
+INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body, blocked, status, reason,
+                             former_item_id, created_at, updated_at)
+SELECT project_id, position, 'FB-' || position,
+       CASE WHEN kind IN ('bug','change') THEN kind ELSE 'idea' END,
+       CASE WHEN colon > 0 THEN trim(substr(title, 1, colon - 1)) ELSE '' END,
+       CASE WHEN colon > 0 THEN trim(substr(title, colon + 1)) ELSE title END,
+       body, priority IN ('p0','p1'),
+       CASE status WHEN 'done' THEN 'done' WHEN 'cancelled' THEN 'dismissed' ELSE 'open' END,
+       CASE status WHEN 'cancelled' THEN 'closed before the Feedback section' END,
+       id, created_at, updated_at
+FROM (
+    SELECT i.*, instr(i.title, ':') AS colon, row_number() OVER (ORDER BY i.number, i.id) AS position
+    FROM items i
+    WHERE i.plan_task_number IS NULL
+      AND EXISTS (SELECT 1 FROM item_labels l WHERE l.item_id = i.id AND l.label = 'field-feedback')
+      AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.item_id = i.id)
+      AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_item_id = i.id)
+) ORDER BY position;
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
