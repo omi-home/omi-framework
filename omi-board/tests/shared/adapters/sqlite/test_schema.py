@@ -864,13 +864,15 @@ class Schema(unittest.TestCase):
                  0 if plan else None, parent)).lastrowid
 
         for name, (kind, status, plan, parent, children) in parents.items():
-            ids[name] = add(kind, name, status, plan, ids.get(parent))
+            ids[name] = add(kind, name, status, plan, None)
             for position, child in enumerate(children):
                 child_id = add("task", f"{name} {position}", child, False, ids[name])
                 if (name, position) in moved:
                     conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, title, body,"
                                  " former_item_id) VALUES (1, ?, ?, 'bug', 't', 'b', ?)",
                                  (child_id, f"FB-{child_id}", child_id))
+        for name, (_, _, _, parent, _) in parents.items():   # last: a parent may come after its child, or be in a circle
+            conn.execute("UPDATE items SET parent_item_id=? WHERE id=?", (ids.get(parent), ids[name]))
         conn.close()
         conn = open_board(root)
         try:
@@ -928,6 +930,38 @@ class Schema(unittest.TestCase):
                                  "closed epic": "done", "closed": "done",
                                  "done epic": "done", "goes on": "in_progress"})
 
+    def test_migration_20_sets_a_parent_after_every_parent_below_it(self):
+        # Catches: an outer parent judged by the status a nested one had before, or logged with a status in between.
+        # The ids run down one board and up the next, so neither order of ids gives the right result.
+        chains = {
+            "epic": ("epic", "todo", False, None, []),
+            "feature in epic": ("feature", "todo", False, "epic", []),
+            "change in feature": ("change", "todo", False, "feature in epic", ["in_progress"]),
+            "feature": ("feature", "todo", False, None, []),
+            "change": ("change", "todo", False, "feature", []),
+            "nfr": ("nfr", "todo", False, "change", ["in_progress"]),
+            "closed feature": ("feature", "todo", False, None, []),
+            "closed change": ("change", "todo", False, "closed feature", ["done"]),
+        }
+        expected = {name: "done" if name.startswith("closed") else "in_progress" for name in chains}
+        for order in (list(chains), list(reversed(chains))):
+            with self.subTest(first=order[0]), tempfile.TemporaryDirectory() as self.tmp:
+                self.assertEqual(self._statuses_after_20({name: chains[name] for name in order}), expected)
+
+    def test_migration_20_leaves_a_task_with_a_bug_under_it(self):
+        after = self._statuses_after_20({"task": ("task", "blocked", False, None, []),
+                                         "bug": ("bug", "todo", False, "task", [])})
+        self.assertEqual(after, {"task": "blocked", "bug": "todo"})
+
+    def test_migration_20_ends_on_parents_in_a_circle(self):
+        # Catches: the upgrade running forever, guessing a status in a circle, or giving up on a parent below one.
+        after = self._statuses_after_20({
+            "one": ("feature", "todo", False, "other", ["in_progress"]),
+            "other": ("feature", "todo", False, "one", []),
+            "below": ("change", "todo", False, "other", ["in_progress"]),
+        })
+        self.assertEqual(after, {"one": "todo", "other": "todo", "below": "in_progress"})
+
     def test_migration_20_leaves_out_a_child_that_was_moved(self):
         # Catches: a parent kept open, or closed, by an item that is a feedback report now.
         after = self._statuses_after_20({
@@ -935,9 +969,10 @@ class Schema(unittest.TestCase):
             "the rest is done": ("feature", "todo", False, "epic", ["done", "todo"]),
             "only child": ("feature", "todo", False, None, ["todo"]),
             "only child, closed": ("feature", "todo", False, None, ["done"]),
-        }, moved={("the rest is done", 1), ("only child", 0), ("only child, closed", 0)})
+            "only child, started": ("feature", "in_progress", False, None, ["todo"]),
+        }, moved={("only child, started", 0), ("the rest is done", 1), ("only child", 0), ("only child, closed", 0)})
         self.assertEqual(after, {"epic": "done", "the rest is done": "done", "only child": "todo",
-                                 "only child, closed": "todo"})
+                                 "only child, closed": "todo", "only child, started": "in_progress"})
 
     def test_older_board_migrates_on_open(self):
         # Catches: an older board being left unmigrated (or refused) instead of migrating as today.

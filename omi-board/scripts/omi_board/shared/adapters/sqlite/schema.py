@@ -40,28 +40,6 @@ CREATE INDEX items_parent_item_id ON items(parent_item_id);
 CREATE INDEX items_milestone_id ON items(milestone_id);
 """
 
-# Migration 20 gives the open parents of these kinds the status their children have, and logs it as `board`. A copy of
-# the rule at that version: a migration does not import a use case. A child that became a feedback report does not count.
-_PARENTS_FOLLOW_CHILDREN = f"""
-CREATE TEMP TABLE parent_status AS
-SELECT p.id, p.status AS old_status,
-       CASE WHEN sum(c.status NOT IN ('done','cancelled')) = 0 THEN
-                CASE WHEN p.kind <> 'epic' AND p.plan_path IS NOT NULL AND sum(c.status = 'done') > 0
-                     THEN 'in_review' ELSE 'done' END
-            WHEN sum(c.status NOT IN ('todo','cancelled')) > 0 THEN 'in_progress'
-            ELSE 'todo' END AS new_status
-FROM items p JOIN items c ON c.parent_item_id = p.id
-WHERE p.kind IN ({{kinds}}) AND p.status NOT IN ('done','cancelled')
-  AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id = c.id)
-GROUP BY p.id;
-DELETE FROM temp.parent_status WHERE new_status = old_status;
-INSERT INTO item_events(item_id, actor, field, old_value, new_value)
-SELECT id, 'board', 'status', old_status, new_status FROM temp.parent_status ORDER BY id;
-UPDATE items SET status = (SELECT new_status FROM temp.parent_status s WHERE s.id = items.id), updated_at = {_NOW}
-WHERE id IN (SELECT id FROM temp.parent_status);
-DROP TABLE temp.parent_status;
-"""
-
 MIGRATIONS: list[str] = [
     f"""
 CREATE TABLE schema_version (
@@ -610,7 +588,10 @@ FROM (
 """,
     # 20: status accepts in_qc, and a parent keeps the state of its plan review (items rebuilt: SQLite cannot widen a
     # CHECK); a sign of life may carry a count; a record of each deleted item. Every row, id and index is kept, then
-    # the open parents get the status of their children, the epics last: they read the new status of their features.
+    # the open parents get the status of their children, logged as `board`: a copy of the rule at this version, as a
+    # migration does not import a use case. A child that became a feedback report does not count. The trigger sets
+    # one parent per row of parent_status, and the rows come in order of the number of items below the parent: a
+    # parent has more below it than any parent under it, so it reads their new status. Parents in a circle keep theirs.
     _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").replace(
         "status IN ('todo','in_progress','in_review','done','blocked')",
         "status IN ('todo','in_progress','in_review','in_qc','done','blocked','cancelled')").replace(
@@ -651,7 +632,39 @@ CREATE TABLE deleted_items (
     {_STAMPS},
     UNIQUE (project_id, number)
 );
-""" + _PARENTS_FOLLOW_CHILDREN.format(kinds="'feature','nfr','change'") + _PARENTS_FOLLOW_CHILDREN.format(kinds="'epic'"),
+CREATE TEMP TABLE parent_status (item_id INTEGER PRIMARY KEY, old_status TEXT, reviewed INTEGER, new_status TEXT);
+CREATE TEMP TRIGGER parent_follows_children AFTER INSERT ON parent_status BEGIN
+    UPDATE parent_status SET new_status = (
+        SELECT CASE WHEN sum(c.status NOT IN ('done','cancelled')) = 0 THEN
+                         CASE WHEN NEW.reviewed AND sum(c.status = 'done') > 0 THEN 'in_review' ELSE 'done' END
+                    WHEN sum(c.status NOT IN ('todo','cancelled')) > 0 THEN 'in_progress'
+                    ELSE 'todo' END
+        FROM items c
+        WHERE c.parent_item_id = NEW.item_id
+          AND NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id = c.id)
+        GROUP BY c.parent_item_id
+    ) WHERE item_id = NEW.item_id;
+    INSERT INTO item_events(item_id, actor, field, old_value, new_value)
+    SELECT item_id, 'board', 'status', old_status, new_status FROM parent_status
+    WHERE item_id = NEW.item_id AND new_status <> old_status;
+    UPDATE items SET status = (SELECT new_status FROM parent_status WHERE item_id = NEW.item_id), updated_at = {_NOW}
+    WHERE id = NEW.item_id AND status <> (SELECT new_status FROM parent_status WHERE item_id = NEW.item_id);
+END;
+WITH RECURSIVE above(item_id, parent_id) AS (
+    SELECT id, parent_item_id FROM items WHERE parent_item_id IS NOT NULL
+    UNION
+    SELECT a.item_id, i.parent_item_id FROM above a JOIN items i ON i.id = a.parent_id
+    WHERE i.parent_item_id IS NOT NULL
+)
+INSERT INTO parent_status(item_id, old_status, reviewed)
+SELECT p.id, p.status, p.kind <> 'epic' AND p.plan_path IS NOT NULL
+FROM above a JOIN items p ON p.id = a.parent_id
+WHERE p.kind IN ('epic','feature','nfr','change') AND p.status NOT IN ('done','cancelled')
+GROUP BY p.id
+HAVING sum(a.item_id = a.parent_id) = 0
+ORDER BY count(*);
+DROP TABLE temp.parent_status;
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
