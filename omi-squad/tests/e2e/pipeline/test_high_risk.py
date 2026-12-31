@@ -98,15 +98,15 @@ class HighRisk(PipelineBase):
         # Catches: the real omi-lint command and the gate job not fitting together.
         self._cover("mode: set\nshared.go:1.1,1.20 1 0\n")
         request, summary = self._request_and_summary()
-        self.assertIn("Added lines no test runs (a report, not a refusal; a missing test for a branch that matters "
-                      "is a `risk`):\n- shared.go: no test runs line 1\n\nEngineer's proof", request)
+        self.assertIn("Added lines no test the gate ran covers (a report, not a refusal; a missing test for a "
+                      "branch that matters is a `risk`):\n- shared.go: no test runs line 1\n\nEngineer's proof", request)
         self.assertIn("shared.go:1: [untested-lines] no test runs line 1", summary)
 
     def test_missing_coverage_file_is_named_and_the_gate_passes(self):
         self._cover(None)
         request, summary = self._request_and_summary()
         self.assertIn("untested-lines: not checked for sandbox/api: omi-lint: cannot read coverage", summary)
-        self.assertNotIn("Added lines no test runs", request)
+        self.assertNotIn("Added lines no test the gate ran covers", request)
 
     def test_manual_gate_after_infra_reviews_then_merges(self):
         # Catches: a passing manual gate skipping the review of a high-risk item.
