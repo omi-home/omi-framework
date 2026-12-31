@@ -103,6 +103,43 @@ class HasFindings(unittest.TestCase):
                 self.assertTrue(_closed(line), line)
 
 
+class ClosedFindings(unittest.TestCase):
+    PREVIOUS = "a.go:L5: q: previous?\n"
+
+    def _counts(self, line):
+        return new_findings(f"## Previous findings\n\n{line}\n", self.PREVIOUS)
+
+    def test_unfixed_last_word_counts(self):
+        # Catches: `_CLOSED_LAST` matching a word that only ends in `fixed` (OMI-694 review finding 1).
+        line = "- a.go:L9: risk: no limit — unfixed"
+        self.assertEqual(self._counts(line), [("risk", line)])
+
+    def test_unanswered_last_word_counts(self):
+        line = "- a.go:L9: q: question left unanswered"
+        self.assertEqual(self._counts(line), [("q", line)])
+
+    def test_not_prefixed_last_word_counts(self):
+        line = "- a.go:L9: risk: names are not prefixed"
+        self.assertEqual(self._counts(line), [("risk", line)])
+
+    def test_fixed_after_the_severity_colon_counts(self):
+        # Catches: the severity's `:` being read as the closing `:` marker (OMI-694 review finding 2).
+        line = "- a.go:L9: risk: fixed size buffer overflows"
+        self.assertEqual(self._counts(line), [("risk", line)])
+
+    def test_never_closed_counts(self):
+        line = "- a.go:L9: risk: rows are never closed"
+        self.assertEqual(self._counts(line), [("risk", line)])
+
+    def test_not_yet_fixed_counts(self):
+        line = "- a.go:L9: risk: no limit — not yet fixed"
+        self.assertEqual(self._counts(line), [("risk", line)])
+
+    def test_fixed_marker_stays_closed(self):
+        line = "- a.go:L9: risk: no limit — fixed"
+        self.assertEqual(self._counts(line), [])
+
+
 class NewFindings(unittest.TestCase):
     def test_new_findings_severity(self):
         self.assertEqual(

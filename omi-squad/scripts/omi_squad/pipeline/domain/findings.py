@@ -17,15 +17,17 @@ KEEP = ("report.md", "review.md", "summary.md", "state.json", "acceptance.md", "
 _CLOSED_WORD = r"(?:fixed|closed|answered)"
 _CLOSED_START = re.compile(rf"^\s*[-*]*\s*{_CLOSED_WORD}\b", re.I)
 _CLOSED_AFTER = re.compile(rf"(?:[—–→(\[:]| - )\s*{_CLOSED_WORD}\b", re.I)
-_CLOSED_LAST = re.compile(rf"{_CLOSED_WORD}\b[\s.!?,;:)*\]'\"]*$", re.I)
-_NOT_CLOSED = re.compile(r"\b(?:not\s+(?:fixed|closed|answered)|still\s+open)\b", re.I)
+_CLOSED_LAST = re.compile(rf"\b{_CLOSED_WORD}\b[\s.!?,;:)*\]'\"]*$", re.I)
+_NOT_CLOSED = re.compile(r"\b(?:(?:not\s+yet|not|never)\s+(?:fixed|closed|answered)|still\s+open)\b", re.I)
 
 
 def _closed(line: str) -> bool:
     """True when a line marks a finding as fixed, closed or answered rather than still open."""
     if _NOT_CLOSED.search(line):
         return False
-    return bool(_CLOSED_START.match(line) or _CLOSED_AFTER.search(line) or _CLOSED_LAST.search(line))
+    found = FINDING.match(line)
+    tail = line[found.end():] if found else line
+    return bool(_CLOSED_START.match(line) or _CLOSED_AFTER.search(tail) or _CLOSED_LAST.search(line))
 
 
 def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:
@@ -46,7 +48,7 @@ def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:
 
 def has_findings(text: str, previous: str = "") -> bool:
     """A finding line, except one inside the "Previous findings" section (its heading to the next `#` heading)
-    whose file and start line match a finding of the previous review."""
+    whose file and start line match a finding of the previous review, or that is closed."""
     return bool(new_findings(text, previous))
 
 
