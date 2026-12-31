@@ -66,6 +66,26 @@ class FileSourceTests(unittest.TestCase):
         cfg = SimpleNamespace(ignore=[])
         self.assertFalse(FileSource().ignored(cfg, "web/legacy/x/A.tsx"))
 
+    def test_ignored_matches_an_ignored_dir_folder(self):
+        # Catches: a path under build/ still checked, although the walk prunes there.
+        cfg = SimpleNamespace(ignore=[])
+        self.assertTrue(FileSource().ignored(cfg, "api/build/gen.go"))
+
+    def test_ignored_matches_a_nested_ignored_dir_folder(self):
+        # Catches: a path under vendor/ still checked, although the walk prunes there.
+        cfg = SimpleNamespace(ignore=[])
+        self.assertTrue(FileSource().ignored(cfg, "api/vendor/x/y.go"))
+
+    def test_ignored_does_not_match_a_file_named_like_an_ignored_dir(self):
+        # Catches: a file's own name being treated as an ignored folder by the walk.
+        cfg = SimpleNamespace(ignore=[])
+        self.assertFalse(FileSource().ignored(cfg, "api/internal/build.go"))
+
+    def test_ignored_does_not_match_a_normal_package_folder(self):
+        # Catches: an ordinary internal package being pruned.
+        cfg = SimpleNamespace(ignore=[])
+        self.assertFalse(FileSource().ignored(cfg, "api/internal/a/domain/x.go"))
+
 
 if __name__ == "__main__":
     unittest.main()

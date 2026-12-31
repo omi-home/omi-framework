@@ -6,6 +6,7 @@ import helpers  # noqa: F401
 from fake_file_source import FakeFileSource
 from helpers import make_project
 from omi_lint.layout.use_cases.check_plan_names import check_plan_names, unregistered
+from omi_lint.shared.adapters.file_source import FileSource
 from omi_lint.shared.adapters.settings_file import load_config
 
 NEXT_APPS = {"apps": [{"path": "web", "stack": "nextjs"}]}
@@ -95,6 +96,19 @@ class CheckPlanNames(unittest.TestCase):
                 text = plan(bullet)
                 self.assertEqual(check_plan_names(cfg, text, source), [])
                 self.assertEqual(unregistered(cfg, text, source), [])
+
+    def test_an_ignored_dir_in_a_go_app_gives_nothing(self):
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}]}, {"api/go.mod": "module m\n"})
+        cfg = load_config(root)
+        self.assertEqual(check_plan_names(cfg, plan("- Create: `api/build/gen.go`"), FileSource()), [])
+        self.assertEqual(unregistered(cfg, plan("- Create: `api/build/gen.go`"), FileSource()), [])
+
+    def test_the_longest_registered_app_holds_the_path(self):
+        config = {"apps": [{"path": ".", "stack": "go"}, {"path": "web", "stack": "nextjs"}]}
+        files = {"go.mod": "module m\n", "web/.keep": ""}
+        cfg, source, _ = setup(self.tmp, config, files)
+        found = check_plan_names(cfg, plan("- Create: `web/src/features/a/components/orderList.tsx`"), source)
+        self.assertEqual([f[2] for f in found], ["'orderList.tsx' is not a PascalCase component (or useHook)"])
 
 
 if __name__ == "__main__":

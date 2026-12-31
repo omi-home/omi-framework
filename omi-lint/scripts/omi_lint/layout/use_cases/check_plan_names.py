@@ -29,10 +29,13 @@ def _seed_dirs(cfg, files: FileSource) -> set[str]:
     return seen
 
 
-def _creates(cfg, plan_text: str, files: FileSource, repo: str | None, tasks: set[int] | None):
+def _creates(cfg, plan_text: str, files: FileSource, repo: str | None, tasks: set[int] | None,
+             skip=frozenset()):
     prefix = f"{repo.rstrip('/')}/" if repo else ""
     for task, path, _ in parse_creates(plan_text):
         if tasks is not None and task not in tasks:
+            continue
+        if path in skip:
             continue
         proj = prefix + path
         if files.ignored(cfg, proj):
@@ -41,11 +44,12 @@ def _creates(cfg, plan_text: str, files: FileSource, repo: str | None, tasks: se
 
 
 def check_plan_names(cfg, plan_text: str, files: FileSource, repo: str | None = None,
-                     tasks: set[int] | None = None) -> list[tuple[int, str, str, str]]:
+                     tasks: set[int] | None = None,
+                     skip: set[str] = frozenset()) -> list[tuple[int, str, str, str]]:
     """(task, path as written, problem, fix) for created paths the layout or naming rules refuse."""
     seen_dirs = _seed_dirs(cfg, files)
     out: list[tuple[int, str, str, str]] = []
-    for task, path, proj in _creates(cfg, plan_text, files, repo, tasks):
+    for task, path, proj in _creates(cfg, plan_text, files, repo, tasks, skip):
         app = _plan_app(cfg, proj)
         if app is None:
             continue

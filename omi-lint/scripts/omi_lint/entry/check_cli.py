@@ -119,8 +119,7 @@ def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[in
         findings = check_plan(cfg, text, FileSource(), repo=repo, tasks=tasks,
                               declared_only=not cfg.architecture)
     named = {path for _, path, _, _ in findings}
-    findings += [f for f in check_plan_names(cfg, text, FileSource(), repo=repo, tasks=tasks)
-                 if f[1] not in named]
+    findings += check_plan_names(cfg, text, FileSource(), repo=repo, tasks=tasks, skip=named)
     for task, path, problem, fix in findings:
         print(f"Task {task}: {path}: {problem} → {fix}")
     if not cfg.architecture and any(app.stack != "database" and app.layers is None for app in cfg.apps):

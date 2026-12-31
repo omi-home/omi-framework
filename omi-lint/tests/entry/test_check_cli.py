@@ -216,6 +216,39 @@ class PlanVerdict(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out.strip(), "architecture rules off")
 
+    def test_a_named_path_does_not_hide_a_folder_finding_on_the_next_path(self):
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}], "architecture": True},
+                            {"api/go.mod": f"module {MOD}\n"})
+        plan_file = self._plan("- Create: `api/internal/orders/domain/Bad_Folder/a.go`",
+                               "- Create: `api/internal/orders/domain/Bad_Folder/b.go` (no test: types only)")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 1, out)
+        lines = out.strip().splitlines()
+        self.assertEqual(len(lines), 2, out)
+        self.assertIn("module without its mirrored test (expected "
+                      "api/internal/orders/domain/Bad_Folder/a_test.go): mirror", lines[0])
+        self.assertEqual(lines[1], "Task 1: api/internal/orders/domain/Bad_Folder/b.go: "
+                         "folder 'Bad_Folder' is not a Go package name (lowercase, no _ ) → "
+                         "rename to badfolder")
+
+    def test_architecture_off_with_only_a_database_app_prints_no_warning(self):
+        root = make_project(self.tmp, {"apps": [{"path": "db", "stack": "database",
+                                                "database": "postgres"}], "architecture": False},
+                            {"db/.keep": ""})
+        plan_file = self._plan("- Create: `db/public/tables/a.sql`")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.strip(), "")
+
+    def test_architecture_off_with_only_declared_layers_prints_no_warning(self):
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go",
+                                                "layers": {"internal/domain": []}}], "architecture": False},
+                            {"api/go.mod": f"module {MOD}\n"})
+        plan_file = self._plan("- Create: `api/internal/domain/a.go` (no test: wiring only)")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file)])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.strip(), "")
+
     def test_broken_table_exits_2_and_names_the_layer(self):
         # Catches: a table naming an unknown layer silently checking nothing.
         apps = [{"path": "api", "stack": "go",
