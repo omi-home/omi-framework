@@ -234,6 +234,12 @@ class SkillLint(unittest.TestCase):
         self.assertIn("a lower Level needs a reason", text)
         self.assertIn("**Level:** low (cherry-pick only)", text)
 
+    def test_plan_skill_limits_the_size_of_a_task(self):
+        # Catches: a plan with oversized or over-split tasks, so the engineer pays for extra gates and reviews.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        for needle in ("1-4 source files", "12 rules", "one testable result"):
+            self.assertIn(needle, text)
+
     def test_core_names_solid_clean_architecture(self):
         # Catches: the always-on conventions losing the one-responsibility rules every session starts with.
         core = (PLUGIN / "core" / "core.md").read_text(encoding="utf-8")
