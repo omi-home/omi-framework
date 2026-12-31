@@ -184,9 +184,8 @@ def _live_errors(events: list[dict]) -> list[dict]:
     return [e for e in events[last_finish + 1:] if e.get("type") == "error"]
 
 
-def _unavailable_events(events: list[dict]) -> list[dict]:
-    return [e for e in events if e.get("type") == "error" and
-            (_status_code(e) in MODEL_DOWN or PROVIDER_UNAVAILABLE.search(_error_message(e)))]
+def _unavailable_events(errors: list[dict]) -> list[dict]:
+    return [e for e in errors if _status_code(e) in MODEL_DOWN or PROVIDER_UNAVAILABLE.search(_error_message(e))]
 
 
 def provider_unavailable(stdout: str, stderr: str) -> bool:
