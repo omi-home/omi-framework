@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from fake_ports import FakeBoard, FakeFiles, FakeState, lint_payload, pipeline_fake_ports, violation
 from fake_squad import PipelineBase, ReviewAgents
-from omi_squad.agents.domain.report import Outcome, parse_report
+from omi_squad.agents.domain.report import Outcome
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import run_task as run_task_use
 from omi_squad.pipeline.use_cases.review import review
@@ -420,13 +420,7 @@ class RescueFirst(PipelineBase):
 
             def collect(self, key, finished=False):
                 test.collect_args.append(finished)
-                folder = test.fake.runs(key)
-                report_text = (folder / "report.md").read_text(encoding="utf-8") \
-                    if finished and (folder / "report.md").exists() else ""
-                report = parse_report(report_text) if finished else {"status": None, "question": ""}
-                if report["status"] is None:
-                    return Outcome("infra", "the killed run failed")
-                return Outcome("ok" if report["status"] == "DONE" else report["status"].lower(), report["question"])
+                return ports.agents.collect(key, finished=finished)
 
             def rescue(self, key):
                 seen.append("rescue")
@@ -439,7 +433,7 @@ class RescueFirst(PipelineBase):
                 (folder / "run-1.json").write_text(json.dumps({"meta": {
                     "profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
                     "account": "A", "run_id": run_id, "slot": "engineer", "role": "engineer"},
-                    "stdout": ""}), encoding="utf-8")
+                    "stdout": "", "timed_out": True}), encoding="utf-8")
                 if report:
                     (folder / "report.md").write_text(report, encoding="utf-8")
 
