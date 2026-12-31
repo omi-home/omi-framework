@@ -5,14 +5,29 @@ from unittest import mock
 
 from types import SimpleNamespace
 
-from fake_ports import FakeFiles, FakeState, pipeline_fake_ports
-from fake_squad import PipelineBase
+from fake_ports import FakeFiles, FakeState, FakeWarnings, pipeline_fake_ports
+from fake_squad import PipelineBase, result_json
 from helpers import git, run_cli
 from omi_squad.entry import wiring
 from omi_squad.pipeline.use_cases.review_plan import review_plan
 from omi_squad.pipeline.use_cases.run import run
 from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.domain.errors import InfraError, SquadError
+
+
+class NoPlanReviewBoard:
+    """The real board of the workspace, refusing `plan-review` calls so a test can see the warning."""
+
+    def __init__(self, board):
+        self.board = board
+
+    def tasks_of_plan(self, plan_rel):
+        return self.board.tasks_of_plan(plan_rel)
+
+    def call(self, *args, stdin=None):
+        if args and args[0] == "plan-review":
+            raise SquadError("board down")
+        return self.board.call(*args, stdin=stdin)
 
 
 class PlanReview(PipelineBase):
@@ -116,12 +131,14 @@ class PlanReview(PipelineBase):
     def test_review_plan_suite_runs_in_plan_group_and_is_removed(self):
         # Catches: review-plan's suite using the release group, or leaking its own container when the suite raises.
         run(self.ports(), self.sq, ["OMI-2"])
+        self.board.call("plan-review", "OMI-1", "running")
         suite, rm = mock.Mock(side_effect=InfraError("docker down")), mock.Mock()
         with self.assertRaises(InfraError):
             review_plan(self.ports(suite=suite, remove_group=rm), self.sq, "docs/plans/p.md")
         self.assertEqual(suite.call_args.kwargs["owner"], "OMI-1")
         self.assertEqual([c.args for c in rm.call_args_list], [("OMI-1",)] * 2)   # the stale clear, then the finally
         self.assertNotIn("release", [c.args[0] for c in rm.call_args_list])
+        self.assertIsNone(self.board.show("OMI-1")["plan_review"])
 
     def test_review_plan_runs_reviewer_after_passing_suite(self):
         run(self.ports(), self.sq, ["OMI-2"])
@@ -131,10 +148,67 @@ class PlanReview(PipelineBase):
         suite.assert_called_once()
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
 
+    def test_review_plan_records_running_then_clean(self):
+        # Catches: the parent's plan review not showing running while the reviewer works, or not clean after.
+        run(self.ports(), self.sq, ["OMI-2"])
+        seen = []
+        write = self.fake.reviewer_writes("No findings.")
+        self.fake.reviewer = lambda slot, argv, cwd: (seen.append(self.board.show("OMI-1")["plan_review"]),
+                                                       write(slot, argv, cwd))[1]
+        self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
+        self.assertEqual(seen, [{"state": "running", "findings": None}])
+        self.assertEqual(self.board.show("OMI-1")["plan_review"], {"state": "clean", "findings": None})
+
+    def test_review_plan_records_open_with_blocking_finding_count(self):
+        # Catches: a findings stop recording open without the number of bug, risk and q lines.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes(
+            "a.go:L1: bug: one\nb.go:L2: risk: two\nc.go:L3: q: three\nd.go:L4: nit: not counted")
+        stop = review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind), ("OMI-1", "findings"))
+        self.assertEqual(self.board.show("OMI-1")["plan_review"], {"state": "open", "findings": 3})
+
+    def test_review_plan_records_none_on_failing_suite(self):
+        # Catches: a red full suite leaving the parent's plan review running.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.board.call("plan-review", "OMI-1", "running")
+        p = self.ports(suite=mock.Mock(return_value=(False, "test-squad: FAIL exit 1")))
+        stop = review_plan(p, self.sq, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind), ("OMI-1", "suite_fail"))
+        self.assertIsNone(self.board.show("OMI-1")["plan_review"])
+
+    def test_review_plan_records_none_on_other_stop(self):
+        # Catches: a reviewer that wrote no review.md leaving the parent's plan review running.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.board.call("plan-review", "OMI-1", "running")
+        self.fake.reviewer = lambda slot, argv, cwd: result_json(session="r-1")
+        stop = review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind), ("OMI-1", "blocked"))
+        self.assertIsNone(self.board.show("OMI-1")["plan_review"])
+
+    def test_review_plan_board_failure_warns_and_keeps_the_stop(self):
+        # Catches: a board refusing plan-review ending the review or changing its stop.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: risk: unchecked")
+        warnings = FakeWarnings()
+        p = dataclasses.replace(wiring.pipeline_ports(self.sq, self.board),
+                                board=NoPlanReviewBoard(self.board), warnings=warnings)
+        stop = review_plan(p, self.sq, "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind), ("OMI-1", "findings"))
+        self.assertEqual(len(warnings.lines), 2)
+        self.assertTrue(all("board down" in line for line in warnings.lines))
+
 
 class PlanBoard:
+    def __init__(self):
+        self.calls = []
+
     def tasks_of_plan(self, plan_rel):
         return [{"key": "OMI-2", "parent": "OMI-1", "repo": "sandbox/api"}]
+
+    def call(self, *args, stdin=None):
+        self.calls.append(args)
+        return None
 
 
 class PlanCopyInMemory(unittest.TestCase):
