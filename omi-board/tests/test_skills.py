@@ -50,6 +50,11 @@ class Skill(unittest.TestCase):
         self.assertIn("<omi-board> doc approve docs/plans/<plan>.md --repo <repo>", body)
         self.assertIn("refuses on a missing test", body)
 
+    def test_doc_approve_names_no_review_override(self):
+        # Catches: the board skill not saying how a plan without a review is approved.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("--no-review", body)
+
     def test_only_nit_findings_are_attached(self):
         # Catches: a `risk` finding reaching an engineer through `finding match` instead of a plan task.
         _, body = _split(SKILL.read_text(encoding="utf-8"))

@@ -145,6 +145,11 @@ class SkillLint(unittest.TestCase):
         self.assertIn("before asking for approval", handoff)
         self.assertIn("fix every line and warning it prints", handoff)
 
+    def test_plan_handoff_names_draft_review(self):
+        # Catches: a plan asking for approval without the independent review.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("review-draft", text.split("## Handoff", 1)[1])
+
     def test_plan_reads_project_constraints_before_approval(self):
         # Catches: a plan repeating or contradicting the constraints in omi-setting.json instead of raising it.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")

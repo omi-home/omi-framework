@@ -40,6 +40,7 @@ Each gate container is limited to 2 to 4 CPUs of the host's share across the gat
 | `next` | ready tasks whose dependencies are done and whose files are free, with the level each runs at |
 | `run <KEY>... \| --wave [--profile --model --effort]` | dispatch → omi-lint's violations back to the engineer → gate → review (medium or high risk) → merge queue for each task, in parallel, until each reaches a stop; then sync the host repos and stop the slots if nothing else runs |
 | `fix <KEY> <file>` | resume the task's engineer session with the file (an answer or findings to fix), then continue from the gate |
+| `review-draft <plan> --repo <repo> [--answers <file>]` | check the plan's files and lint with the scripts, then have an independent reviewer read the draft before approval; stops as `clean` / `reviewed` / `findings` / `plan_check` / `blocked`; `--answers` gives the answers to the last findings for round 2 |
 | `review-plan <plan>` | one quick review of the finished plan's whole diff since `init` |
 | `release <repo>` / `release finish <repo>` | full suite (each app's `verify` commands, then its `lint` commands), version, CHANGELOG, push develop, PR develop → main (needs `gh`); after the user merges it on GitHub: tag main, sync develop, close the milestone |
 | `status` | every started task with stage, slot, attempts, tokens and cost; totals; Docker resources; kept work |
@@ -47,7 +48,7 @@ Each gate container is limited to 2 to 4 CPUs of the host's share across the gat
 | `clean [--all]` | remove everything labelled for this workspace in Docker (`--all`: images and build cache too) |
 | `collect <KEY>` / `gate <KEY>` / `merge` / `sync [<repo>]` | recovery steps of `run`, one at a time (`gate <KEY>` first rebases `task/<KEY>` on the base branch and force-pushes it) |
 
-`run`, `fix` and `review-plan` print one line per stop: `merged`, `needs_decision`, `blocked`, `findings`, `max_attempts`, `infra`, `refused`, `sync` or `suite_fail`.
+`run`, `fix` and `review-plan` print one line per stop: `merged`, `needs_decision`, `blocked`, `findings`, `max_attempts`, `infra`, `refused`, `sync` or `suite_fail`. `review-draft` prints `clean`, `reviewed`, `findings`, `plan_check` or `blocked`.
 
 ## Layout
 

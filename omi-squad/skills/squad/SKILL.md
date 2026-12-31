@@ -27,21 +27,18 @@ session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Need
 
 ## Running a plan
 
-1. The user approved the plan, you ran `omi_board.py doc approve docs/plans/<plan>.md`, and
-   imported it with the `board` skill. Designs are approved the same way:
-   `omi_board.py doc approve docs/design/<feature>`.
-2. `<omi-squad> init docs/plans/<plan>.md`: refuses a plan not approved or changed since its approval (`doc diff`,
-   ask the user, `doc approve` again), and one whose Files miss a test (add it, or mark `- Unaffected: \`path\`
-   (reason)`; `doc approve` again); checks Docker and git, pushes `develop` to the hub, marks the tasks ready. Each repo needs a `develop` branch.
-   A task whose design is not approved, or changed since, is refused at dispatch the same way.
-   After `import-plan` adds tasks to a started plan, run `init docs/plans/<plan>.md` again: the new tasks
-   come in without a stage until `init` checks them and marks them ready.
-3. `<omi-squad> next [--plan docs/plans/<plan>.md]`: ready tasks (dependencies done, files free) with the level each runs at
-   (the task's `**Level:**`, else its risk). Medium and high risk tasks are reviewed, at a reviewer of their risk's level; low risk tasks are not.
-4. Start of a plan: `<omi-squad> run --wave --plan docs/plans/<plan>.md`; later `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the background** (Bash `run_in_background`; dispatch, gate, review, merge). Each task prints its stop line when it stops, before the command ends: watch the output, answer a question meanwhile:
+0. Before approval, draft the plan, then `<omi-squad> review-draft docs/plans/<plan>.md --repo <repo>` **in the background**. It runs `files-check` and `omi-lint.py plan` first; fix or reject each finding, one line per finding in an answers file (`<number>: fixed` or `<number>: rejected: <reason>`), then run it again with `--answers <file>`.
+1. The user approved the plan, you ran `omi_board.py doc approve docs/plans/<plan>.md`, and imported it with the `board` skill. Designs are approved the same way: `omi_board.py doc approve docs/design/<feature>`.
+2. `<omi-squad> init docs/plans/<plan>.md`: refuses a plan not approved or changed since its approval (`doc diff`, ask the user, `doc approve` again), and one whose Files miss a test (add it, or mark `- Unaffected: \`path\` (reason)`; `doc approve` again); checks Docker and git, pushes `develop` to the hub, marks the tasks ready. Each repo needs a `develop` branch. A task whose design is not approved, or changed since, is refused at dispatch the same way. After `import-plan` adds tasks to a started plan, run `init docs/plans/<plan>.md` again: the new tasks come in without a stage until `init` checks them and marks them ready.
+3. `<omi-squad> next [--plan docs/plans/<plan>.md]`: ready tasks (dependencies done, files free) with the level each runs at (the task's `**Level:**`, else its risk). Medium and high risk tasks are reviewed, at a reviewer of their risk's level; low risk tasks are not.
+4. Start of a plan: `<omi-squad> run --wave --plan docs/plans/<plan>.md`; later `<omi-squad> run --wave` (or `run OMI-12 [--profile P --model M --effort E]`) **in the background** (Bash `run_in_background`; dispatch, gate, review, merge). The squad changes the engineer profile by itself after two failed rounds, so `--profile` is only for a choice of main's own. Each task prints its stop line when it stops, before the command ends: watch the output, answer a question meanwhile:
 
 | Stop line | Do |
 |---|---|
+| `<plan> clean` / `<plan> reviewed: ...` | show the user the plan and ask for approval |
+| `<plan> findings: ...` | fix the plan or reject with a reason, write the answers file, run again with `--answers` |
+| `<plan> plan_check: ...` | fix the lines, run again |
+| `<plan> blocked: ...` / `quota` / `infra` | read the named file or tell the user; run again |
 | `OMI-n merged: <sha>` / `merged: ... (M outside-Files finding(s) recorded: ...)` | next `run --wave`; when `next` is empty, the end-of-plan review; a detail naming outside-Files findings: plan a task for each (Files must list the path), `finding plan F-n --item OMI-m` |
 | `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design; when the answer changes only Files, `doc approve`, `import-plan`, then `gate OMI-n`. A contradiction with the project constraints always goes to the user; correct the plan (`doc approve`, `import-plan`) or the project file, then `fix OMI-n <file>` |
 | `OMI-n findings: runs/OMI-n/review.md` | only a new `bug`, `risk` or `q` finding stops; nit-only reviews merge and their lines become board findings `F-n`. A `q` quoting a project constraint against the plan goes to the user, who corrects the plan or the file; never settle it in a fix file |

@@ -38,6 +38,11 @@ class Skill(unittest.TestCase):
         for used in re.findall(r"<omi-squad> ([a-z-]+)", body):
             self.assertIn(used, known)
 
+    def test_skill_documents_draft_review(self):
+        # Catches: main not told to review a plan draft before asking the user to approve it.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        self.assertIn("review-draft", body)
+
     def test_skill_documents_project_constraint_decision(self):
         # Catches: main sending an engineer to settle a contradiction instead of correcting the plan or project file.
         _, body = _split(SKILL.read_text(encoding="utf-8"))
