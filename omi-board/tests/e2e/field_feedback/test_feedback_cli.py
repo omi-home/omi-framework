@@ -206,6 +206,61 @@ class FeedbackCli(unittest.TestCase):
         key = self._add()
         self.assertEqual(self._cli("same", key, key), (1, "", f"omi-board: {key} cannot be the same as itself\n"))
 
+    def test_adopt_overrides_kind_and_plugin(self):
+        run_cli(self.root, "add", "chore", "omi-board: list fails")
+        self.assertEqual(self._cli("adopt", "OMI-1", "--kind", "change", "--plugin", "omi-squad"),
+                         (0, "OMI-1 is now FB-1\n", ""))
+        data = self._json("show", "FB-1")
+        self.assertEqual((data["kind"], data["plugin"], data["title"], data["former_item"]),
+                         ("change", "omi-squad", "list fails", "OMI-1"))
+
+    def test_adopt_with_an_unknown_kind_exits_1(self):
+        run_cli(self.root, "add", "task", "A")
+        code, out, err = self._cli("adopt", "OMI-1", "--kind", "story")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("invalid choice: 'story'", err)
+        self.assertEqual(self._json("list"), [])
+
+    def test_adopt_refusals_exit_1(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        run_cli(self.root, "depend", "OMI-2", "OMI-1")
+        self.assertEqual(self._cli("adopt", "OMI-1"),
+                         (1, "", "omi-board: OMI-1: OMI-2 depends on it\n"))
+        run_cli(self.root, "depend", "OMI-2", "OMI-1", "--remove")
+        run_cli(self.root, "add", "task", "C", "--parent", "OMI-1")
+        self.assertEqual(self._cli("adopt", "OMI-1"),
+                         (1, "", "omi-board: OMI-1 has children: it stays an item\n"))
+        run_cli(self.root, "move", "OMI-3", "--status", "cancelled", "--reason", "dropped")
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("INSERT INTO agent_runs(item_id) VALUES (?)", (1,))
+        finally:
+            conn.close()
+        self.assertEqual(self._cli("adopt", "OMI-1"),
+                         (1, "", "omi-board: OMI-1 has agent runs: it stays an item\n"))
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("DELETE FROM agent_runs WHERE item_id=1")
+                conn.execute("UPDATE items SET plan_path='plan.md', plan_task_number=1 WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        self.assertEqual(self._cli("adopt", "OMI-1"),
+                         (1, "", "omi-board: OMI-1 belongs to a plan\n"))
+        conn = open_board(self.root)
+        try:
+            with transaction(conn):
+                conn.execute("UPDATE items SET plan_path=NULL, plan_task_number=NULL WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        self.assertEqual(self._cli("adopt", "OMI-3"), (0, "OMI-3 is now FB-1\n", ""))
+        self.assertEqual(self._cli("adopt", "OMI-1"), (0, "OMI-1 is now FB-2\n", ""))
+        self.assertEqual(self._cli("adopt", "OMI-1"),
+                         (1, "", "omi-board: OMI-1 is already FB-2\n"))
+
     def test_same_onto_a_dismissed_report_exits_1(self):
         first = self._add()
         second = self._add("other", status="dismissed", reason="not ours")

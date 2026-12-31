@@ -1,6 +1,11 @@
 import json
 
+from ...field_feedback.adapters.sqlite_reports import SqliteReports
+from ...field_feedback.domain.report_form import KINDS
+from ...field_feedback.ports import Ports
+from ...field_feedback.use_cases.adopt_item import adopt_item
 from ...field_feedback.use_cases.handle_report import STATUSES, dismiss, list_reports, plan, same, show
+from ...items.adapters.sqlite_items import SqliteItems
 from .. import wiring
 
 _FIELDS = ("key", "kind", "status", "plugin", "title", "blocked", "reason", "same_as", "former_item",
@@ -52,6 +57,12 @@ def _cmd_same(args, conn, root):
     return {"key": args.key, "same_as": args.other}, f"{args.key}: same as {args.other}"
 
 
+def _cmd_adopt(args, conn, root):
+    p = Ports(reports=SqliteReports(conn), items=SqliteItems(conn))
+    feedback = adopt_item(p, args.key, kind=args.kind, plugin=args.plugin)
+    return {"key": args.key, "feedback": feedback}, f"{args.key} is now {feedback}"
+
+
 def register(sub, common):
     feedback = sub.add_parser("feedback", help="reports of framework gaps")
     fsub = feedback.add_subparsers(dest="feedback_action", required=True)
@@ -71,3 +82,5 @@ def register(sub, common):
     p.add_argument("key"); p.add_argument("--reason", required=True)
     p = command("same", _cmd_same, "join a duplicate onto another report")
     p.add_argument("key"); p.add_argument("other")
+    p = command("adopt", _cmd_adopt, "move an old item into feedback")
+    p.add_argument("key"); p.add_argument("--kind", choices=KINDS); p.add_argument("--plugin")

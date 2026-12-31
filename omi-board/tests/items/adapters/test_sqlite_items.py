@@ -73,3 +73,20 @@ def test_child_statuses(board):
         add_item(p, "OMI", "task", "T", parent="OMI-1")
     assert repo.child_statuses(1) == ["todo"]
     assert repo.child_statuses(2) == []
+
+
+def test_moved_items_leave_lists_and_child_statuses_but_keep_get_and_history(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "feature", "F")
+        add_item(p, "OMI", "task", "Moved", parent="OMI-1")
+        add_item(p, "OMI", "task", "Kept")
+        item_id = repo.get_item("OMI-2")["id"]
+        conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                     " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (item_id,))
+    assert [r["key"] for r in repo.list_items()] == ["OMI-1", "OMI-3"]
+    assert repo.child_statuses(1) == []
+    assert repo.get_item("OMI-2")["title"] == "Moved"
+    assert [r["field"] for r in repo.history(item_id)] == ["created"]
+    assert repo.feedback_key(item_id) == "FB-1"
+    assert repo.feedback_key(repo.get_item("OMI-3")["id"]) is None

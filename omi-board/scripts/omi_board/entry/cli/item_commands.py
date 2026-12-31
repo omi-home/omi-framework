@@ -20,8 +20,14 @@ def _cmd_add(args, conn, root):
 
 def _cmd_show(args, conn, root):
     p = wiring.items_ports(conn, root)
-    data = show_item.item_dict(p, show_item.get_item(p, args.key), full=True)
-    return data, _show_text({**data, "title": catalog.tagged(data["kind"], data["title"])})
+    row = show_item.get_item(p, args.key)
+    data = show_item.item_dict(p, row, full=True)
+    data["feedback"] = p.items.feedback_key(row["id"])
+    text = _show_text({**{k: v for k, v in data.items() if k != "feedback"},
+                       "title": catalog.tagged(data["kind"], data["title"])})
+    if data["feedback"] is not None:
+        text = f"{args.key} is now {data['feedback']}\n" + text
+    return data, text
 
 
 def _cmd_template(args, conn, root):

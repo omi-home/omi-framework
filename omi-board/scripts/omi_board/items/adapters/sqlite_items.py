@@ -86,7 +86,15 @@ class SqliteItems:
 
     def child_statuses(self, parent_id):
         return [r[0] for r in self.conn.execute(
-            "SELECT status FROM items WHERE parent_item_id=? ORDER BY number", (parent_id,))]
+            "SELECT status FROM items WHERE parent_item_id=? AND NOT EXISTS "
+            "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id) ORDER BY number", (parent_id,))]
+
+    def has_agent_runs(self, item_id):
+        return bool(self.conn.execute("SELECT 1 FROM agent_runs WHERE item_id=?", (item_id,)).fetchone())
+
+    def feedback_key(self, item_id):
+        row = self.conn.execute("SELECT key FROM feedback_reports WHERE former_item_id=?", (item_id,)).fetchone()
+        return None if row is None else row[0]
 
     def update_item(self, item_id, changes):
         update_row(self.conn, "items", item_id, **changes)
@@ -119,7 +127,8 @@ class SqliteItems:
         ).fetchall()
 
     def list_items(self, **filters):
-        where = ["i.project_id=1"]
+        where = ["i.project_id=1",
+                 "NOT EXISTS (SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id)"]
         params = []
         for column, value in (("i.status", filters.get("status")), ("i.stage", filters.get("stage")),
                               ("i.kind", filters.get("kind")), ("i.assignee", filters.get("assignee")),

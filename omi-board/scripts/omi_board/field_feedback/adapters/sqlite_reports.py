@@ -23,15 +23,31 @@ class SqliteReports:
         except BoardError:
             return None
 
-    def add(self, kind, plugin, title, body, blocked):
+    def _next(self):
         number = self.conn.execute(
             "SELECT coalesce(max(number), 0) + 1 FROM feedback_reports WHERE project_id=1").fetchone()[0]
-        key = f"FB-{number}"
+        return number, f"FB-{number}"
+
+    def add(self, kind, plugin, title, body, blocked):
+        number, key = self._next()
         self.conn.execute(
             "INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body, blocked)"
             " VALUES (1,?,?,?,?,?,?,?)",
             (number, key, kind, plugin, title, body, int(bool(blocked))))
         return key
+
+    def adopt(self, item, *, kind, plugin, title, blocked, status, reason):
+        number, key = self._next()
+        self.conn.execute(
+            "INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body, blocked, status,"
+            " reason, former_item_id, created_at, updated_at) VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (number, key, kind, plugin, title, item["body"], int(bool(blocked)), status, reason, item["id"],
+             item["created_at"], item["updated_at"]))
+        return key
+
+    def former_of(self, item_id):
+        row = self.conn.execute("SELECT key FROM feedback_reports WHERE former_item_id=?", (item_id,)).fetchone()
+        return None if row is None else row[0]
 
     def item_status(self, item_key):
         row = self.conn.execute("SELECT status FROM items WHERE key=?", (item_key,)).fetchone()

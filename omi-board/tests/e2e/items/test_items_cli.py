@@ -14,8 +14,9 @@ from omi_board.entry import wiring
 from omi_board.items.domain.catalog import effective_level
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.items.use_cases.set_files import set_files
-from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+from omi_board.shared.adapters.sqlite.connection import open_board, open_readonly, transaction
 from omi_board.shared.domain.errors import BoardError
+from omi_board.views.use_cases.snapshot import snapshot
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "plan.md"
 
@@ -575,6 +576,34 @@ class Items(unittest.TestCase):
         code, _, err = run_cli(self.root, "add", "nope", "t")
         self.assertEqual(code, 1)
         self.assertEqual(len(err.strip().splitlines()), 1)
+
+    def test_moved_item_leaves_lists_snapshot_and_milestone_counts_and_show_names_feedback(self):
+        run_cli(self.root, "milestone", "add", "v1", "--due", "2026-12-31")
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "edit", "OMI-1", "--milestone", "v1")
+        run_cli(self.root, "add", "bug", "omi-board: list fails", "--priority", "p1", "--parent", "OMI-1")
+        run_cli(self.root, "edit", "OMI-2", "--milestone", "v1")
+        self.assertEqual(run_cli(self.root, "feedback", "adopt", "OMI-2"),
+                         (0, "OMI-2 is now FB-1\n", ""))
+        self.assertEqual([i["key"] for i in run_cli_json(self.root, "list")], ["OMI-1"])
+        conn = open_readonly(self.root)
+        try:
+            snap = snapshot(wiring.views_ports(conn))
+        finally:
+            conn.close()
+        self.assertEqual([i["key"] for i in snap["items"]], ["OMI-1"])
+        self.assertEqual((snap["milestones"][0]["open_items"], snap["milestones"][0]["done_items"]), (0, 1))
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+        code, out, err = run_cli(self.root, "show", "OMI-2")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines()[0], "OMI-2 is now FB-1")
+        self.assertIn("[Bug] omi-board: list fails", out)
+        self.assertIn("status: todo", out)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["feedback"], "FB-1")
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-1")["feedback"])
+        self.assertEqual([e["field"] for e in run_cli_json(self.root, "history", "OMI-2")],
+                         ["created", "milestone"])
+        self.assertEqual(run_cli_json(self.root, "feedback", "show", "FB-1")["former_item"], "OMI-2")
 
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".
