@@ -5,7 +5,9 @@ from omi_board.entry.wiring import field_feedback_ports, items_ports
 from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
 from omi_board.field_feedback.domain.occurrences import count_occurrences
 from omi_board.field_feedback.use_cases.add_report import add_report
+from omi_board.items.use_cases.add_item import add_item
 from omi_board.items.use_cases.list_items import list_items
+from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
 
@@ -60,6 +62,24 @@ def test_a_dismissed_report_is_not_a_duplicate(board):
     with transaction(board):
         field_feedback_ports(board).reports.update("FB-1", status="dismissed", reason="not ours")
     assert _add(board) == {"key": "FB-2", "new": True, "occurrences": 1}
+
+
+def test_a_planned_report_takes_an_occurrence_and_a_done_one_files_new(board):
+    _add(board)
+    ip = items_ports(board)
+    with transaction(board):
+        item_key = add_item(ip, "OMI", "task", "Fix the gate", body="", risk=None, level=None, repo=None,
+                            parent=None, actor="main")
+        report_id = board.execute("SELECT id FROM feedback_reports WHERE key='FB-1'").fetchone()[0]
+        item_id = ip.items.get_item(item_key)["id"]
+        board.execute("INSERT INTO feedback_fixes(report_id, item_id, origin) VALUES (?,?, 'plan')",
+                      (report_id, item_id))
+    assert SqliteReports(board).get("FB-1")["status"] == "planned"
+    assert _add(board, today="2026-12-10") == {"key": "FB-1", "new": False, "occurrences": 2}
+    with transaction(board):
+        set_fields(ip, item_key, "main", status="done")
+    assert SqliteReports(board).get("FB-1")["status"] == "done"
+    assert _add(board, today="2026-12-11") == {"key": "FB-2", "new": True, "occurrences": 1}
 
 
 def test_blocked_stays_true_on_a_second_sighting(board):
