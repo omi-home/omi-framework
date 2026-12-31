@@ -178,6 +178,16 @@ def _carry(p: Ports, repo: str, exc: BaseException, notes: list[str]) -> None:
         p.warnings.warn(f"{repo}: {'; '.join(notes)}")
 
 
+def _rows_of_develop(p: Ports, repo: str, sha: str, rows: list[dict]) -> list[dict]:
+    """`rows`, or none when develop is no longer the `sha` they were checked on (or cannot be read): a merge that
+    came during the run was not checked. Raises nothing: the run's own exception goes on."""
+    try:
+        return rows if p.git.hub_sha(repo) == sha else []
+    except Exception as exc:
+        p.warnings.warn(f"{repo}: develop not read after the run, no feature set to done: {exc}")
+        return []
+
+
 def run(p: Ports, sq: Squad, repo: str) -> Stop:
     key = _chore_key(p.board, repo)
     # Task 1 reopens the feature of a failed-criterion bug, so features_since would skip it.
@@ -215,7 +225,8 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
             start(p, features)
             stop, rows, notes = _check(p, sq, repo, key, sha, criteria)
         finally:
-            settle(p, written, rows)   # before the bugs: each one takes its feature back to `in_progress`
+            # Before the bugs: each one takes its feature back to `in_progress`.
+            settle(p, written, _rows_of_develop(p, repo, sha, rows))
         if stop:
             return stop
         try:

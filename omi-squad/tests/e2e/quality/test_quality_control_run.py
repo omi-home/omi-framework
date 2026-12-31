@@ -1074,6 +1074,27 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
         self.assertEqual(self.status("OMI-1"), "in_progress")
 
+    def test_a_merge_that_lands_while_the_agent_runs_leaves_the_feature_in_review(self):
+        # Catches: a feature `done` on a develop that holds a merge nobody checked.
+        self.fake.quality_control = self.agent_that(
+            lambda: self.fake.push_to_develop({"a.go": "package a // late\n"}))
+        stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertNotEqual(git(self.fake.hub(), "rev-parse", "develop"), self.sha)
+        self.assertEqual((stop.kind, stop.detail), ("passed", ""))
+        self.assertTrue(self.report(stop.key).startswith(f"develop: {self.sha}\n"))
+        self.assertEqual(self.moves("OMI-1")[-2:], ["in_qc", "in_review"])
+
+    def test_an_unreadable_develop_after_the_run_is_a_warning(self):
+        # Catches: the failed read ending a paid run, or taken for a develop that did not move.
+        self.fake.quality_control = self.agent_that(lambda: None)
+        ports, warnings = self.ports(), FakeWarnings()
+        with mock.patch.object(type(ports.git), "hub_sha", side_effect=[self.sha, SquadError("no hub develop")]):
+            stop = run(dataclasses.replace(ports, warnings=warnings), self.sq, "sandbox/api")
+        self.assertEqual((stop.kind, stop.detail), ("passed", ""))
+        self.assertEqual(self.moves("OMI-1")[-2:], ["in_qc", "in_review"])
+        self.assertEqual(warnings.lines,
+                         ["sandbox/api: develop not read after the run, no feature set to done: no hub develop"])
+
     def test_accept_of_the_last_open_row_sets_the_feature_done(self):
         self.fake.quality_control = self.agent_that(
             lambda: None, "| OMI-1.1 | PASS | ran it |  |  |\n| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
